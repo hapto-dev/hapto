@@ -77,7 +77,8 @@ reading how Hapto works inside, start with
   for, and the VST3 exporter's view is `vst3/view.rs`, with each system's
   window type in a file of its own in `vst3/view/`. The Audio Units
   exporter's view is `au/view.rs`. The `standalone` exporter (`standalone.rs`)
-  drives the same engine for an app with no host.
+  drives the same engine for an app with no host, and `Play` (`play.rs`, under
+  `test-host`) drives it for a plugin's tests.
 - `crates/bridge`: the page protocol, its native side (`Dispatcher`, which
   answers a page and tells it of every change to the parameters and to the
   values a plugin binds for it in `Values`), and the TypeScript generated from
