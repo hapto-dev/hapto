@@ -265,7 +265,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/cabi_midi.rs`: `a_note_off_in_a_block_of_no_frames_ends_its_note_at_the_next_block_s_first_frame`, `a_reset_asked_meanwhile_runs_before_the_kept_midi`, `an_activation_drops_the_midi_a_block_of_no_frames_kept`, `a_block_of_no_frames_before_an_activation_keeps_nothing`, `a_block_of_no_frames_on_one_thread_plays_in_the_next_block_on_another`, `an_activation_that_replaces_a_live_processor_drops_the_kept_midi`, `a_plugin_that_sends_midi_without_declaring_it_is_told_by_a_fault`
 - test `crates/host/tests/alloc_gate.rs`: `a_block_of_no_frames_and_the_block_after_it_through_the_c_interface_do_not_allocate`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_pedal_released_in_a_flush_reaches_the_next_block_at_its_first_frame`, `with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room`, `a_flush_lands_its_parameter_at_once_and_its_pedal_at_the_next_block`, `a_flush_with_more_than_the_room_holds_counts_the_rest_in_the_next_block`, `a_flush_before_an_activation_lands_its_parameter_and_keeps_no_midi`
-- `crates/host/src/spans.rs`: module, `Spans`, `Span`, `Block::spans`
+- `crates/midi/src/spans.rs`: module, `Spans`, `Spans::new`, `Span`
+- `crates/host/src/spans.rs`: module, `Block::spans`
 - `crates/audio/src/audio.rs`: `Audio::split_at`
 - `crates/midi/src/midi.rs`: `MidiList::read`, `MidiList::between`, `Midi`, `Midi::between`, `MidiOut`
 - test `crates/host/tests/spans.rs`: module, `spans_cover_the_block_once_with_every_message_where_it_arrived`, `a_clock_inside_a_span_is_in_its_packets_and_cuts_no_span`, `thru_sent_once_before_the_spans_keeps_each_packet_at_its_frame`
