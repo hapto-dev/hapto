@@ -444,37 +444,37 @@ macOS.
 - `examples/eq`: an EQ of six biquad bands and an output gain, as a VST3 module
   or a static library for the adapter.
 - `examples/midi-probe`: a plugin that makes a host's MIDI heard, for checks by
-  hand: a sine for each note, which its own pitch, bend, pressure and volume
-  move, the channel's bend and volume, and every message sent back out as it
-  came. It builds as a VST3 module, through the JUCE adapter, and as an app of
-  its own on the computer's MIDI devices.
+  hand: a sine for each note on `Poly`, which its own pitch, bend, pressure,
+  volume and pan move, the channel's bend, volume and sustain pedal, and every
+  message sent back out as it came. It builds as a VST3 module, through the
+  JUCE adapter, and as an app of its own on the computer's MIDI devices.
 - `xtask`: `cargo xtask gen` writes every generated file, and CI fails when one
   drifts. `cargo xtask wrap` holds comments and docs to 80 columns.
 - `cargo-hapto`: the plugin author's command, for a plugin crate in any
   workspace. `cargo hapto init` writes a new plugin crate, a gain with its page,
   a standalone binary and tests, with fresh ids, its Hapto crates from a
   checkout; `--instrument` writes an instrument instead, a sine for each note
-  with no page. `cargo hapto dev` runs the plugin's standalone binary with its
-  page from Vite, and rebuilds and restarts it after each change to Rust with
-  its saved block kept; `--host` runs it in the dev host. `cargo hapto serve`
-  runs the page's dev server alone, for the debug bundle in a real host. `cargo
-  hapto build` writes a plugin crate's page map, builds its page and the crate
-  in release, lays out its VST3 bundle under `target/bundle/` and installs it,
-  per user or for every user, on Windows, Linux and macOS. On Linux the bundle
-  carries the page's helper beside the module. On macOS the module is one
-  universal file for Apple silicon and Intel Macs, built for macOS 14, and the
-  bundle is signed ad hoc. There `build` also lays out the plugin's Audio Units
-  component beside the VST3 bundle, from the same module, with the
-  `AudioComponents` entry read from a record in the module, and an install has
-  macOS read its components again. Off Windows an install renames each new file
-  over the old one, so a host that has the module loaded keeps running. An
-  install removes what the new bundle lacks, and on Linux and macOS a refused
-  `--install-system` prints the commands, run with `sudo`, that install the
-  bundles. `cargo hapto validate` runs pluginval on the VST3 bundle as CI's
-  validator lane does, with `--pluginval` taking pluginval's app on macOS,
-  where `auval -strict` also checks the component, in process and out of
-  process. The examples and the crates that `init` writes export Audio Units by
-  default.
+  on `Poly` with no page, whose tests play it at several block sizes. `cargo
+  hapto dev` runs the plugin's standalone binary with its page from Vite, and
+  rebuilds and restarts it after each change to Rust with its saved block kept;
+  `--host` runs it in the dev host. `cargo hapto serve` runs the page's dev
+  server alone, for the debug bundle in a real host. `cargo hapto build` writes
+  a plugin crate's page map, builds its page and the crate in release, lays out
+  its VST3 bundle under `target/bundle/` and installs it, per user or for every
+  user, on Windows, Linux and macOS. On Linux the bundle carries the page's
+  helper beside the module. On macOS the module is one universal file for Apple
+  silicon and Intel Macs, built for macOS 14, and the bundle is signed ad hoc.
+  There `build` also lays out the plugin's Audio Units component beside the
+  VST3 bundle, from the same module, with the `AudioComponents` entry read from
+  a record in the module, and an install has macOS read its components again.
+  Off Windows an install renames each new file over the old one, so a host that
+  has the module loaded keeps running. An install removes what the new bundle
+  lacks, and on Linux and macOS a refused `--install-system` prints the
+  commands, run with `sudo`, that install the bundles. `cargo hapto validate`
+  runs pluginval on the VST3 bundle as CI's validator lane does, with
+  `--pluginval` taking pluginval's app on macOS, where `auval -strict` also
+  checks the component, in process and out of process. The examples and the
+  crates that `init` writes export Audio Units by default.
   `cargo hapto juce` writes the crate's settings for the JUCE adapter through a
   `juce_settings` test, which it adds the first time, and prints the CMake that
   builds it through JUCE, with the adapter beside the `hapto-host` that the
