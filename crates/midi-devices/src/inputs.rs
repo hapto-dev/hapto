@@ -1,11 +1,10 @@
-//! The app's MIDI in: devices opened on the main thread, and read into each
-//! block on the audio thread, every MIDI 1.0 device merged on one group as
-//! a host hands a plugin its MIDI.
+//! The app's MIDI in, with devices opened on the main thread and read into
+//! each block on the audio thread. Every MIDI 1.0 device is merged on one
+//! group, as a host hands a plugin its MIDI.
 
-// Audio-path code: the reader runs on the audio thread, where a panic ends
-// the app's audio, so indexing, unwrap, expect, panic and unchecked
-// arithmetic are refused, and a site that is provably safe says why in an
-// `#[expect]`.
+// The reader runs on the audio thread, where a panic ends the app's audio,
+// so indexing, unwrap, expect, panic and unchecked arithmetic are denied. A
+// provably safe site gives its reason in an `#[expect]`.
 #![cfg_attr(
     not(test),
     deny(
@@ -505,7 +504,7 @@ fn sysex_form(words: [u32; 4]) -> Option<SysExForm> {
 ///   other message is, so the loss is told at its frame. That SysEx then
 ///   goes out a packet at a time as it came.
 ///
-/// Open: a SysEx on two groups at once, as [`InputsReader`] says.
+/// Open: a SysEx on two groups at once, which [`InputsReader`] describes.
 fn ready(ring: &Consumer, now: Instant) -> Option<(Instant, usize)> {
     let first = ring.peek()?;
     if first.at >= now {

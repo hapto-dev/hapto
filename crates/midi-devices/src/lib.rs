@@ -19,10 +19,18 @@
 //! A device's messages pass between the system's thread and the audio thread
 //! through a ring that never waits, locks or allocates, either way.
 //!
-//! The backends are WinMM on Windows, MIDI 1.0 alone, and ALSA's sequencer
-//! on Linux, MIDI 1.0 both ways and MIDI 2.0 in where the kernel and
-//! alsa-lib support UMP. Open: Windows MIDI Services and CoreMIDI. On a
-//! system with no backend the list is empty and no input or output opens.
+//! Every device reads and writes UMP here, whatever the system's API carries.
+//! A MIDI 1.0 device's bytes become packets, upgraded to MIDI 2.0 by the
+//! device's own translation, and what goes out to one is downgraded to MIDI
+//! 1.0. Only an app links this crate, so a plugin in a host never sees a
+//! device.
+//!
+//! The backends are WinMM and ALSA. WinMM, on Windows, carries only MIDI
+//! 1.0. ALSA's sequencer, on Linux, carries MIDI 1.0 both ways, and MIDI 2.0
+//! in where the kernel and alsa-lib support UMP. Elsewhere the list is empty
+//! and no input or output opens.
+//!
+//! Open: backends for Windows MIDI Services and CoreMIDI.
 //!
 //! # Examples
 //!
