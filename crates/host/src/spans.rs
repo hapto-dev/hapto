@@ -1,5 +1,7 @@
-//! A block cut into spans, or played by voices: `Spans` and `Poly` are
-//! hapto-midi's, since each is only audio and MIDI, and a block makes them.
+//! Cutting a block into spans, and playing it with voices.
+//!
+//! `Spans` and `Poly` are in hapto-midi, because each needs only audio and
+//! MIDI.
 
 use hapto_midi::ToPlay;
 
@@ -7,10 +9,12 @@ use crate::layout::Layout;
 use crate::{Block, Spans};
 
 impl<'a, L: Layout> Block<'a, L> {
-    /// Splits the block at each frame a MIDI message arrives at: see
-    /// [`Spans`]. The block's [`midi_out`](Self::midi_out) goes with it, so a
-    /// plugin that sends MIDI as it plays its spans takes the block's fields
-    /// apart and calls [`Spans::new`] itself, as the second example does.
+    /// Splits the block at each frame where a MIDI message arrives, as
+    /// [`Spans`] describes.
+    ///
+    /// The block's [`midi_out`](Self::midi_out) is dropped, so a plugin that
+    /// sends MIDI as it plays its spans calls [`Spans::new`] with the block's
+    /// audio and MIDI and keeps `midi_out`, as the second example does.
     ///
     /// # Examples
     ///
@@ -19,8 +23,8 @@ impl<'a, L: Layout> Block<'a, L> {
     /// use hapto_host::midi::controller;
     /// use hapto_host::{Block, Processor, Status};
     ///
-    /// /// A gate the sustain pedal opens: each span plays at the pedal's state
-    /// /// as it starts.
+    /// /// A gate that the sustain pedal opens, so each span plays with the
+    /// /// pedal's state at its start.
     /// struct Pedal {
     ///     down: bool,
     /// }
@@ -89,10 +93,11 @@ impl<'a, L: Layout> Block<'a, L> {
     }
 }
 
-/// A block's audio and MIDI, for [`Poly::play`](hapto_midi::Poly::play):
-/// `self.voices.play(block)`. What the block sends is dropped; a plugin that
-/// sends hands the two over itself, `(block.audio, block.midi)`, and keeps
-/// `block.midi_out`.
+/// A block's audio and MIDI for [`Poly::play`](hapto_midi::Poly::play), as
+/// in `self.voices.play(block)`.
+///
+/// The block's `midi_out` is dropped, so a plugin that sends MIDI passes
+/// `(block.audio, block.midi)` instead and keeps `block.midi_out`.
 impl<'a, L: Layout> From<Block<'a, L>> for ToPlay<'a, L> {
     fn from(block: Block<'a, L>) -> Self {
         ToPlay::new(block.audio, block.midi)
