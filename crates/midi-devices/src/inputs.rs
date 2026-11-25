@@ -256,6 +256,13 @@ impl OpenDevices for Inputs {
 /// or goes out as it comes, and then gets every tick that waited at once. A
 /// patch dump of 4 KB down a MIDI cable holds the clock for over a second.
 ///
+/// Open: when a MIDI 2.0 device, which Linux reads with all its groups on
+/// one input, sends SysEx on two groups at once, neither reaches the block
+/// whole. The reader finds the SysEx it holds by the packets' forms alone,
+/// whatever their group: another group's start lets the one held go as far
+/// as it came, and another group's end lets it go early, with that end.
+/// Holding a SysEx for each group would mend it.
+///
 /// # Examples
 ///
 /// ```
@@ -497,6 +504,8 @@ fn sysex_form(words: [u32; 4]) -> Option<SysExForm> {
 /// - A start that is the first entry after a loss is ready alone, as any
 ///   other message is, so the loss is told at its frame. That SysEx then
 ///   goes out a packet at a time as it came.
+///
+/// Open: a SysEx on two groups at once, as [`InputsReader`] says.
 fn ready(ring: &Consumer, now: Instant) -> Option<(Instant, usize)> {
     let first = ring.peek()?;
     if first.at >= now {
