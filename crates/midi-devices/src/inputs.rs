@@ -1,6 +1,8 @@
 //! The app's MIDI in, with devices opened on the main thread and read into
-//! each block on the audio thread. Every MIDI 1.0 device is merged on one
-//! group, as a host hands a plugin its MIDI.
+//! each block on the audio thread.
+//!
+//! Every MIDI 1.0 device is merged on one group, as a host hands a plugin its
+//! MIDI.
 
 // The reader runs on the audio thread, where a panic ends the app's audio,
 // so indexing, unwrap, expect, panic and unchecked arithmetic are denied. A
@@ -255,12 +257,12 @@ impl OpenDevices for Inputs {
 /// or goes out as it comes, and then gets every tick that waited at once. A
 /// patch dump of 4 KB down a MIDI cable holds the clock for over a second.
 ///
-/// Open: when a MIDI 2.0 device, which Linux reads with all its groups on
-/// one input, sends SysEx on two groups at once, neither reaches the block
-/// whole. The reader finds the SysEx it holds by the packets' forms alone,
-/// whatever their group: another group's start lets the one held go as far
-/// as it came, and another group's end lets it go early, with that end.
-/// Holding a SysEx for each group would mend it.
+/// Open: when a MIDI 2.0 device sends SysEx on two groups at once, neither
+/// reaches the block whole. Linux reads all the device's groups on one input,
+/// and the reader matches packets to the SysEx it holds by their forms alone,
+/// whatever their group. Another group's start releases the held SysEx as
+/// far as it came, and another group's end releases it early, with that end.
+/// Holding a SysEx for each group would fix this.
 ///
 /// # Examples
 ///
