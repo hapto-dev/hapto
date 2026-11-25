@@ -429,8 +429,8 @@ fn a_block_through_the_standalone_exporter_does_not_allocate() {
     let (mut left, mut right) = (vec![0.0f32; 600], vec![0.0f32; 600]);
     let mut wide = vec![vec![0.0f32; 64]; MAX_CHANNELS + 1];
     let mut outputs: Vec<&mut [f32]> = wide.iter_mut().map(|c| &mut c[..]).collect();
-    // A controller, and an NRPN whose high byte the upgrade holds until the
-    // block's end, at frame 3, past the shortest block's end.
+    // A controller, and an NRPN whose high byte the upgrade sends at once, at
+    // frame 3, past the shortest block's end.
     let midi = [0x00B0_0764, 0x00B0_6302, 0x00B0_622C, 0x00B0_0640]
         .map(|bytes: u32| hapto_host::Event::new(3, [0x2000_0000 | bytes, 0, 0, 0]));
     assert_no_allocations("a block before the activation, which is silence", || {
