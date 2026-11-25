@@ -32,7 +32,8 @@ use hapto_ump::{ChannelMessage, Event, EventList, SysEx7, SysExJoin};
 /// speakers.
 const SYNTH: &str = "Microsoft GS Wavetable Synth";
 
-/// How a loopback port's name starts unless `HAPTO_LOOPBACK` says.
+/// How a loopback port's name starts, unless `HAPTO_LOOPBACK` names
+/// another start.
 const LOOPBACK: &str = if cfg!(windows) {
     "loopMIDI"
 } else {
@@ -370,7 +371,8 @@ fn a_sysex_that_the_inputs_room_holds_comes_in_whole() {
     let (sent, events) = long_sysex(4 * 1024);
     writer.write(Instant::now(), 48_000.0, &events);
     // Blocks of 10 ms, as an audio thread reads them, for up to 20 s: on
-    // Linux the SysEx goes out at a MIDI cable's pace, which takes ten.
+    // Linux the SysEx goes out at a MIDI cable's pace, which takes about
+    // ten for this one.
     let mut join = SysExJoin::with_room(64 * 1024);
     let mut came = None;
     for _ in 0..2000 {

@@ -33,12 +33,12 @@ use crate::ring::{Consumer, Producer, ring};
 
 // What a backend's output thread does with its ring, which only a backend
 // has.
-#[cfg(any(windows, all(target_os = "linux", not(miri)), test))]
+#[cfg(any(hapto_backend, test))]
 mod feed;
-#[cfg(any(windows, all(target_os = "linux", not(miri)), test))]
+#[cfg(any(hapto_backend, test))]
 mod sysex;
 
-#[cfg(any(windows, all(target_os = "linux", not(miri))))]
+#[cfg(hapto_backend)]
 pub(crate) use feed::{Feed, Next, Sink};
 
 /// How many outputs may be open at once.
@@ -253,8 +253,9 @@ impl OpenDevices for Outputs {
 /// sends only MIDI 1.0 for now, and on Linux the kernel upgrades it again
 /// for a MIDI 2.0 device. The thread sends each when its time comes, or at
 /// once if that has passed, so none goes early or is dropped for being late.
-/// A device's first message always begins a message that the plugin sent,
-/// however late in a block the device opened.
+/// On Linux, a burst or a long SysEx goes no faster than a MIDI cable
+/// carries one. A device's first message always begins a message that the
+/// plugin sent, however late in a block the device opened.
 ///
 /// - What MIDI 1.0 has no message for is dropped and counted in
 ///   [`untranslated`](Self::untranslated).

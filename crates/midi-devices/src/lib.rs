@@ -19,11 +19,10 @@
 //! A device's messages pass between the system's thread and the audio thread
 //! through a ring that never waits, locks or allocates, either way.
 //!
-//! The backends are the systems Hapto runs on: WinMM, MIDI 1.0 on Windows,
-//! and ALSA's sequencer on Linux, MIDI 1.0 and, where the kernel and
-//! alsa-lib have it, MIDI 2.0 in. Open: Windows MIDI Services and CoreMIDI;
-//! on a system with no backend the list is empty and no input or output
-//! opens.
+//! The backends are WinMM on Windows, MIDI 1.0 alone, and ALSA's sequencer
+//! on Linux, MIDI 1.0 both ways and MIDI 2.0 in where the kernel and
+//! alsa-lib support UMP. Open: Windows MIDI Services and CoreMIDI. On a
+//! system with no backend the list is empty and no input or output opens.
 //!
 //! # Examples
 //!
@@ -53,8 +52,8 @@
 // The nightly real-time sanitizer lane marks the audio thread's calls.
 #![cfg_attr(hapto_rtsan, feature(sanitize))]
 
-// Miri cannot call into alsa-lib: under it, Linux has no backend.
-#[cfg(all(target_os = "linux", not(miri)))]
+// Each backend where build.rs sets `hapto_backend`, and `none` elsewhere.
+#[cfg(all(target_os = "linux", hapto_backend))]
 #[allow(
     unsafe_code,
     reason = "a system boundary: every block says why it holds"
@@ -66,7 +65,7 @@ mod error;
 mod held;
 mod id;
 mod inputs;
-#[cfg(not(any(windows, all(target_os = "linux", not(miri)))))]
+#[cfg(not(hapto_backend))]
 mod none;
 mod outputs;
 mod ports;
@@ -81,9 +80,9 @@ mod thread;
 )]
 mod winmm;
 
-#[cfg(all(target_os = "linux", not(miri)))]
+#[cfg(all(target_os = "linux", hapto_backend))]
 use alsa as backend;
-#[cfg(not(any(windows, all(target_os = "linux", not(miri)))))]
+#[cfg(not(hapto_backend))]
 use none as backend;
 #[cfg(windows)]
 use winmm as backend;

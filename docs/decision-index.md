@@ -1477,6 +1477,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/winmm/output.rs`: module, `Sender::short`, `Sender::sysex`, `Sender::piece`, `pieces`, `again_if_busy`, `PIECE`, `Output::shut`, `send`, `raise_priority`, `RESET_WAIT`, `CLOSE_WAIT`
 - `crates/midi-devices/src/thread.rs`: module, `Thread`, `Thread::join_within`, `Join`
 - test `crates/midi-devices/src/thread.rs`: module
+- `crates/midi-devices/build.rs`: module
 - `crates/midi-devices/src/winmm/signal.rs`: module, `Signal`, `Timer::wait`
 - `crates/standalone/src/midi.rs`: module, `Midi::streams`, `Midi::stop`, `Midi::watch`, `Midi::tick`, `listed`, `follow`, `none_passes`, `say_none`, `drop_lines`, `look_at_drops`, `Said`, `Retry`, `LEFT_WAIT`, `RETRY`, `DROPS_LOOK`, `OUT_ROOM`
 - test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`, `a_device_kept_out_after_it_left_is_neither_listed_nor_named`, `a_device_that_another_app_holds_is_tried_until_it_opens`, `a_direction_whose_filter_passes_no_device_says_so_and_names_them`, `a_refused_device_is_tried_a_second_later_until_every_one_opens`, `each_kind_of_drop_is_said_once_until_its_count_moves`, `the_drops_are_looked_at_once_a_second_at_most`
@@ -1530,14 +1531,19 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d118-the-computers-midi-devices-on-linux)
 
 - `crates/midi-devices/src/lib.rs`: module
-- `crates/midi-devices/src/alsa/mod.rs`: module, `list`, `find`, `listed`, `is_listed`, `name`, `key`, `usb_key`
-- `crates/midi-devices/src/alsa/seq.rs`: `Client`, `Client::open`, `Client::with_input_room`, `Client::only_from`, `Client::has_port`, `Client::read`, `Client::send_sysex`, `Ump`, `ump`, `Parser`, `classify`, `OVERRUN`
-- `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `subscribe`, `read`, `UnderWay`
-- `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Sender`, `Sender::out`, `Pace`, `send`
+- `crates/midi-devices/src/alsa/mod.rs`: module, `list`, `find`, `listed`, `is_listed`, `name`, `key`, `card_key`, `usb_key`
+- `crates/midi-devices/src/alsa/seq/mod.rs`: module, `Client`, `Client::open`, `Client::with_input_room`, `Client::for_device`, `Caps`, `ROOM`
+- `crates/midi-devices/src/alsa/seq/event.rs`: `Client::read`, `Client::send_sysex`, `SendError`, `Parser`, `classify`, `OVERRUN`
+- `crates/midi-devices/src/alsa/seq/list.rs`: `Client::ports`, `Client::has_port`
+- `crates/midi-devices/src/alsa/seq/ump.rs`: module, `Ump`, `ump`
+- `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `UnderWay`
+- `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Sender`, `Line::send`, `Pace`, `send`
 - `crates/midi-devices/src/alsa/watch.rs`: `Watch`, `watch`
-- `crates/midi-devices/src/alsa/signal.rs`: `Signal`, `wait`
+- `crates/midi-devices/src/alsa/worker.rs`: `Waiter`, `Waiter::wait`, `Worker`
+- `crates/midi-devices/src/alsa/signal.rs`: `Signal`
 - test `crates/midi-devices/src/alsa/tests.rs`: module
-- test `crates/midi-devices/src/alsa/output.rs`: `the_pace_lets_half_a_page_ahead_of_a_cable_and_no_more`, `a_device_that_says_it_is_full_is_given_time_to_drain`
+- test `crates/midi-devices/src/alsa/input.rs`: `a_cut_ends_a_midi_2_sysex_and_passes_over_the_rest_of_it`
+- test `crates/midi-devices/src/alsa/output.rs`: `the_pace_keeps_a_busy_port_half_a_page_ahead_of_a_cable`, `a_device_that_says_it_is_full_is_given_time_to_drain`
 
 ## Parameters
 

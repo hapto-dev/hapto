@@ -78,12 +78,12 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 ///
 /// Every MIDI 1.0 device's messages arrive merged on group 1, as a host
 /// hands a plugin its MIDI, so a plugin gets the same MIDI in the app as in
-/// a host, and a mapping learned in one works in the other. A MIDI 2.0
-/// device's, which Linux reads, arrive on the groups it sends them on. A
-/// device that leaves while open is closed at the next [`tick`](Self::tick),
-/// and every input closes when this drops. Whether a device leaves or is
-/// closed, the reader ends the notes and pedals it holds down, as
-/// [`InputsReader`] says.
+/// a host, and a mapping learned in one works in the other. On Linux, a
+/// MIDI 2.0 device's messages arrive on the groups the device sends them
+/// on. A device that leaves while open is closed at the next
+/// [`tick`](Self::tick), and every input closes when this drops. Whether a
+/// device leaves or is closed, the reader ends the notes and pedals it holds
+/// down, as [`InputsReader`] says.
 ///
 /// A device that the system won't close leaves its buffers to the driver for
 /// good, 16 KB on WinMM, which was seen to refuse the close of a USB keyboard
