@@ -33,12 +33,12 @@ use crate::ring::{Consumer, Producer, ring};
 
 // What a backend's output thread does with its ring, which only a backend
 // has.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(target_os = "linux", not(miri)), test))]
 mod feed;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(target_os = "linux", not(miri)), test))]
 mod sysex;
 
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "linux", not(miri))))]
 pub(crate) use feed::{Feed, Next, Sink};
 
 /// How many outputs may be open at once.
