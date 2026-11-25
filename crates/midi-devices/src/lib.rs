@@ -6,8 +6,8 @@
 //!   [`tick`](Devices::tick) returns what came and went.
 //! - [`inputs`] makes the app's MIDI in. [`Inputs`] opens devices on the main
 //!   thread, and [`InputsReader`] reads them all into each block on the
-//!   audio thread, merged on group 1 as a host hands a plugin its MIDI, at
-//!   frames timed by one [`Instant`] clock.
+//!   audio thread, a MIDI 1.0 device's merged on group 1 as a host hands a
+//!   plugin its MIDI, at frames timed by one [`Instant`] clock.
 //! - [`outputs`] makes the app's MIDI out. [`Outputs`] opens devices on the
 //!   main thread, and [`OutputsWriter`] hands each block's MIDI to them on
 //!   the audio thread. Each device's own thread sends each message at its

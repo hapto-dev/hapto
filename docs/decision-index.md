@@ -1531,8 +1531,8 @@ move its line here; when a decision gains code, add one.
 
 - `crates/midi-devices/src/lib.rs`: module
 - `crates/midi-devices/src/alsa/mod.rs`: module, `list`, `find`, `listed`, `is_listed`, `name`, `key`, `usb_key`
-- `crates/midi-devices/src/alsa/seq.rs`: `Client`, `Client::open`, `Client::with_input_room`, `Client::read`, `Client::send_sysex`, `Ump`, `ump`, `Parser`, `classify`, `OVERRUN`
-- `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `subscribe`, `read`
+- `crates/midi-devices/src/alsa/seq.rs`: `Client`, `Client::open`, `Client::with_input_room`, `Client::only_from`, `Client::has_port`, `Client::read`, `Client::send_sysex`, `Ump`, `ump`, `Parser`, `classify`, `OVERRUN`
+- `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `subscribe`, `read`, `UnderWay`
 - `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Sender`, `Sender::out`, `Pace`, `send`
 - `crates/midi-devices/src/alsa/watch.rs`: `Watch`, `watch`
 - `crates/midi-devices/src/alsa/signal.rs`: `Signal`, `wait`

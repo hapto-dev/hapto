@@ -249,11 +249,12 @@ impl OpenDevices for Outputs {
 ///
 /// Each output queues the plugin's events, one in each slot of its room, in
 /// the order the plugin sent them. Its own thread downgrades each to MIDI
-/// 1.0 by the specification's Default Translation, because every device on
-/// the systems that Hapto reads now takes only MIDI 1.0, and sends it when
-/// its time comes, or at once if that has passed, so none goes early or is
-/// dropped for being late. A device's first message always begins a message
-/// that the plugin sent, however late in a block the device opened.
+/// 1.0 by the specification's Default Translation, because every backend
+/// sends only MIDI 1.0 for now, and on Linux the kernel upgrades it again
+/// for a MIDI 2.0 device. The thread sends each when its time comes, or at
+/// once if that has passed, so none goes early or is dropped for being late.
+/// A device's first message always begins a message that the plugin sent,
+/// however late in a block the device opened.
 ///
 /// - What MIDI 1.0 has no message for is dropped and counted in
 ///   [`untranslated`](Self::untranslated).
