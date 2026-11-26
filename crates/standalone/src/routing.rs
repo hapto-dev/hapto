@@ -47,8 +47,11 @@ impl fmt::Debug for Filters {
 /// device opens if it passes and isn't in `open`, and an open one closes if
 /// it no longer passes or isn't listed.
 #[cfg_attr(
-    all(not(windows), not(test)),
-    expect(dead_code, reason = "the app that applies it runs on Windows alone")
+    not(any(hapto_app, test)),
+    expect(
+        dead_code,
+        reason = "the app that applies it isn't built on this system"
+    )
 )]
 pub(crate) fn plan<K: PartialEq + Clone>(listed: &[(K, bool)], open: &[K]) -> (Vec<K>, Vec<K>) {
     let to_open = listed
