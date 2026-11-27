@@ -121,6 +121,7 @@ fn play<P: Plugin>(
         midi_in,
         midi_out: &mut out,
         midi_1_out,
+        midi_in_dropped: 0,
     };
     let (_, sent) = host.process_with_midi(&mut [&mut left[..], &mut right[..]], 16, midi);
     out.truncate(sent);
@@ -398,4 +399,20 @@ fn a_message_of_several_packets_goes_out_whole_or_not_at_all() {
     sysex.push(packet(1, 0x2080_3C40));
     assert_eq!(heads(&play(&host, &sysex, 1, true)), [0x2080_3C40]);
     assert_eq!(heads(&play(&host, &sysex, 1, false)), [0x4080_3C00]);
+}
+
+#[test]
+fn the_messages_a_caller_lost_reach_the_plugin_as_lost_messages() {
+    let host = recording();
+    HEARD.with_borrow_mut(Vec::clear);
+    let (mut left, mut right) = ([0.0_f32; 16], [0.0_f32; 16]);
+    let midi = MidiBlock {
+        midi_in: &[packet(0, 0x2090_3C7F)],
+        midi_in_dropped: 3,
+        ..MidiBlock::default()
+    };
+    host.process_with_midi(&mut [&mut left[..], &mut right[..]], 16, midi);
+    let (messages, dropped) = HEARD.with_borrow_mut(Vec::pop).expect("a block played");
+    assert_eq!(messages.len(), 1);
+    assert_eq!((dropped.messages, dropped.sysex), (3, 0));
 }

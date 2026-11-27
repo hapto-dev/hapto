@@ -639,7 +639,7 @@ unsafe extern "C" fn process<P: Plugin>(
             inputs,
             outputs,
             |_| {},
-            |into| midi::read_in(midi_in, 0, into),
+            |into| midi::read_in(midi_in, block.midi_in_dropped, into),
             // Inside this `unsafe` block, the header's contract for
             // `midi_out` gives what `send_out` requires.
             |sent| written = midi::send_out(block, sent),

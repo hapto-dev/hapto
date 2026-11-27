@@ -674,7 +674,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/cabi/midi.rs`: module, `read_in`, `send_out`, `extent`
 - `crates/host/src/engine/process.rs`: `SYSEX_BYTES`, `MidiIn::admit_sysex`
 - `adapters/juce/HaptoPluginProcessor.cpp`: `addPackets`, `PluginProcessor::addMessage`, `PluginProcessor::prepareToPlay`, `PluginProcessor::processBlock`, `midiOutBytes`, `sysexRoom`, `midiRoom`
-- test `crates/host/tests/cabi_midi.rs`: module, `midi_2_in_and_a_sysex_go_through_and_back_out`, `a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives`, `the_longest_sysex_arrives_and_one_byte_more_does_not`, `a_sysex_that_leaves_no_room_for_the_messages_after_it_is_dropped_and_they_arrive`, `a_message_of_several_packets_goes_out_whole_or_not_at_all`
+- test `crates/host/tests/cabi_midi.rs`: module, `midi_2_in_and_a_sysex_go_through_and_back_out`, `a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives`, `the_longest_sysex_arrives_and_one_byte_more_does_not`, `a_sysex_that_leaves_no_room_for_the_messages_after_it_is_dropped_and_they_arrive`, `a_message_of_several_packets_goes_out_whole_or_not_at_all`, `the_messages_a_caller_lost_reach_the_plugin_as_lost_messages`
 - test `crates/host/tests/alloc_gate.rs`: `midi_through_the_c_interface_with_learn_mapped_and_armed_does_not_allocate`
 - `crates/host/include/hapto.h`: module
 - `crates/host/src/boundary.rs`: `MainThread::bound`, `MainThread::unbound`, `MainThread::lend`, `MainThread::lend_or_wait`, `MainThread::is_owner`, `MainThread::owned`, `here`, `Wait`, `Lent`, `Refused`

@@ -591,6 +591,9 @@ c_structs! {
         pub midi_out: *mut HaptoPacket,
         /// Where the plugin writes how many packets it wrote to `midi_out`
         /// each block, or null if `midi_out` is.
+        ///
+        /// It counts the packets written, so a message dropped for room is
+        /// not in it, and the caller reads that many from the first slot.
         pub midi_out_count: *mut u32,
         /// How many packets `midi_out` has room for. A message that doesn't
         /// fit whole is dropped, uncounted, and a later, shorter one may
@@ -599,6 +602,13 @@ c_structs! {
         /// `HAPTO_MIDI_OUT_1` for a caller that takes only MIDI 1.0 out, else
         /// 0.
         pub flags: u32,
+        /// How many messages, of any kind, the caller's side lost before
+        /// `midi_in`, such as those past its own room.
+        ///
+        /// The plugin adds them to its block's lost messages. No one can read
+        /// what they were, so a note-off may be among them. A caller that lost
+        /// none passes 0.
+        pub midi_in_dropped: u32,
     }
 
     /// What the plugin calls back, only inside `idle` or `destroy`, on the
@@ -882,6 +892,7 @@ impl HaptoProcess {
         midi_out_count: std::ptr::null_mut(),
         midi_out_capacity: 0,
         flags: 0,
+        midi_in_dropped: 0,
     };
 }
 

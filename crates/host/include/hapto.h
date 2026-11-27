@@ -216,6 +216,9 @@ typedef struct HaptoProcess {
     HaptoPacket* midi_out;
     // Where the plugin writes how many packets it wrote to `midi_out`
     // each block, or null if `midi_out` is.
+    //
+    // It counts the packets written, so a message dropped for room is
+    // not in it, and the caller reads that many from the first slot.
     uint32_t* midi_out_count;
     // How many packets `midi_out` has room for. A message that doesn't
     // fit whole is dropped, uncounted, and a later, shorter one may
@@ -224,6 +227,13 @@ typedef struct HaptoProcess {
     // `HAPTO_MIDI_OUT_1` for a caller that takes only MIDI 1.0 out, else
     // 0.
     uint32_t flags;
+    // How many messages, of any kind, the caller's side lost before
+    // `midi_in`, such as those past its own room.
+    //
+    // The plugin adds them to its block's lost messages. No one can read
+    // what they were, so a note-off may be among them. A caller that lost
+    // none passes 0.
+    uint32_t midi_in_dropped;
 } HaptoProcess;
 
 // What the plugin calls back, only inside `idle` or `destroy`, on the
@@ -383,7 +393,7 @@ HAPTO_LAYOUT(offsetof(HaptoLayout, outputs) == 4);
 HAPTO_LAYOUT(sizeof(HaptoPacket) == 20);
 HAPTO_LAYOUT(offsetof(HaptoPacket, frame) == 0);
 HAPTO_LAYOUT(offsetof(HaptoPacket, words) == 4);
-HAPTO_LAYOUT(sizeof(HaptoProcess) == 64);
+HAPTO_LAYOUT(sizeof(HaptoProcess) == 72);
 HAPTO_LAYOUT(offsetof(HaptoProcess, inputs) == 0);
 HAPTO_LAYOUT(offsetof(HaptoProcess, outputs) == 8);
 HAPTO_LAYOUT(offsetof(HaptoProcess, input_count) == 16);
@@ -395,6 +405,7 @@ HAPTO_LAYOUT(offsetof(HaptoProcess, midi_out) == 40);
 HAPTO_LAYOUT(offsetof(HaptoProcess, midi_out_count) == 48);
 HAPTO_LAYOUT(offsetof(HaptoProcess, midi_out_capacity) == 56);
 HAPTO_LAYOUT(offsetof(HaptoProcess, flags) == 60);
+HAPTO_LAYOUT(offsetof(HaptoProcess, midi_in_dropped) == 64);
 HAPTO_LAYOUT(sizeof(HaptoHost) == 40);
 HAPTO_LAYOUT(offsetof(HaptoHost, context) == 0);
 HAPTO_LAYOUT(offsetof(HaptoHost, begin_edit) == 8);

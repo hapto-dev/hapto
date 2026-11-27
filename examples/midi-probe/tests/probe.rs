@@ -27,6 +27,7 @@ fn play(host: &TestHost<MidiProbe>, midi_in: &[HaptoPacket]) -> (u32, f32, Vec<H
         midi_in,
         midi_out: &mut out,
         midi_1_out: false,
+        midi_in_dropped: 0,
     };
     let (status, sent) = host.process_with_midi(&mut [&mut left[..], &mut right[..]], FRAMES, midi);
     let peak = left

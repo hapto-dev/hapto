@@ -706,6 +706,7 @@ impl AudioSide<'_> {
             midi_out_count: &raw mut sent,
             midi_out_capacity: u32::try_from(midi.midi_out.len()).expect("room fits"),
             flags: if midi.midi_1_out { MIDI_OUT_1 } else { 0 },
+            midi_in_dropped: midi.midi_in_dropped,
         };
         // SAFETY: `self.instance` is the host's live instance (see `Send`
         // above). The callers above fill each list with the given count of
@@ -812,6 +813,7 @@ unsafe extern "C" fn collect(context: *mut c_void, data: *const u8, length: usiz
 ///     midi_in: &[note],
 ///     midi_out: &mut room,
 ///     midi_1_out: true,
+///     midi_in_dropped: 0,
 /// };
 /// let channels = &mut [&mut left[..], &mut right[..]];
 /// let (_, sent) = host.process_with_midi(channels, 4, midi);
@@ -831,4 +833,6 @@ pub struct MidiBlock<'a> {
     /// Whether the host takes only MIDI 1.0 out, as JUCE's `MidiBuffer`
     /// does.
     pub midi_1_out: bool,
+    /// How many messages the host lost before `midi_in`.
+    pub midi_in_dropped: u32,
 }

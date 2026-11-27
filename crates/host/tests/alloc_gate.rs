@@ -333,6 +333,7 @@ fn midi_through_the_c_interface_with_learn_mapped_and_armed_does_not_allocate() 
                         midi_in: &midi_in,
                         midi_out: &mut out,
                         midi_1_out,
+                        midi_in_dropped: 0,
                     };
                     let block = &mut [&mut left[..frames], &mut right[..frames]];
                     sent += host.process_with_midi(block, frames, midi).1;

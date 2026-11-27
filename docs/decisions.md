@@ -1447,7 +1447,11 @@ each message after it, and counts it once, as the VST3 exporter does with a
 host's SysEx event. So a long SysEx never takes the room of a note-off behind
 it, and the JUCE adapter's C++ only copies. Its room in is four times
 `HAPTO_MAX_EVENTS`, and so is its room out, since a message downgraded to MIDI
-1.0 can take four packets. Out, the plugin writes each message whole or not at
+1.0 can take four packets. The caller passes `midi_in_dropped`, the messages
+its side lost before `midi_in`, which the plugin adds to its block's lost
+messages, since a note-off may be among them. The JUCE adapter copies each
+message whole or not at all, and counts there the messages its room could not
+take. Out, the plugin writes each message whole or not at
 all, a SysEx only when it fits to its end, so a caller never gets a parameter
 number's address without its value, or a bank select without its program.
 

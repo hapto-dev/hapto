@@ -42,20 +42,22 @@ constexpr int messageLength (std::uint32_t status) noexcept
 }
 
 // One whole MIDI 1.0 message, as a MidiBuffer holds it, as Universal MIDI
-// Packets on the first group, written to `packets` from `count` while they
-// have room: a channel message as message type 2, a system message as 1, a
-// SysEx as 7-bit SysEx packets of six bytes each. As the Rust side's
-// ByteStream does, it drops a message of an undefined status, a stray end of
-// SysEx, and one shorter than its status says.
-void addPackets (std::vector<HaptoPacket>& packets, std::uint32_t& count, const juce::uint8* bytes,
+// Packets on the first group, written to `packets` from `count` whole or not
+// at all: a channel message as message type 2, a system message as 1, a SysEx
+// as 7-bit SysEx packets of six bytes each. It only copies: the plugin judges
+// whether a SysEx is too long. Returns false for a message that has no room,
+// which the caller counts as lost. As the Rust side's ByteStream does, it
+// drops a message of an undefined status, a stray end of SysEx, and one
+// shorter than its status says.
+bool addPackets (std::vector<HaptoPacket>& packets, std::uint32_t& count, const juce::uint8* bytes,
                  int size, std::uint32_t frame) noexcept
 {
+    const auto left = packets.size() - count;
     const auto push = [&] (std::uint32_t first, std::uint32_t second) {
-        if (count < packets.size())
-            packets[count++] = HaptoPacket { frame, { first, second, 0, 0 } };
+        packets[count++] = HaptoPacket { frame, { first, second, 0, 0 } };
     };
     if (size <= 0)
-        return;
+        return true;
     const auto status = static_cast<std::uint32_t> (bytes[0]);
     if (status == 0xF0)
     {
@@ -64,6 +66,8 @@ void addPackets (std::vector<HaptoPacket>& packets, std::uint32_t& count, const 
         if (length > 0 && data[length - 1] == 0xF7)
             --length;
         const auto parts = juce::jmax (1, (length + 5) / 6);
+        if (static_cast<std::size_t> (parts) > left)
+            return false;
         for (int part = 0; part < parts; ++part)
         {
             const auto chunk = juce::jlimit (0, 6, length - part * 6);
@@ -74,15 +78,18 @@ void addPackets (std::vector<HaptoPacket>& packets, std::uint32_t& count, const 
             push (0x30000000u | form << 20 | static_cast<std::uint32_t> (chunk) << 16 | b[0] << 8 | b[1],
                   b[2] << 24 | b[3] << 16 | b[4] << 8 | b[5]);
         }
-        return;
+        return true;
     }
     const auto length = messageLength (status);
     if (length == 0 || size < length)
-        return;
+        return true;
+    if (left == 0)
+        return false;
     const std::uint32_t kind = status >= 0xF0 ? 0x1 : 0x2;
     const std::uint32_t first = length > 1 ? bytes[1] & 0x7Fu : 0;
     const std::uint32_t second = length > 2 ? bytes[2] & 0x7Fu : 0;
     push (kind << 28 | status << 16 | first << 8 | second, 0);
+    return true;
 }
 
 // The plugin's table, checked against the header this adapter was built with.
@@ -336,9 +343,11 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     // in goes to the plugin as packets, and only what the plugin sends goes
     // back out. Clearing keeps the buffer's storage.
     std::uint32_t received = 0;
+    std::uint32_t lost = 0;
     for (const auto message : midi)
-        addPackets (midiIn_, received, message.data, message.numBytes,
-                    static_cast<std::uint32_t> (juce::jmax (0, message.samplePosition)));
+        if (! addPackets (midiIn_, received, message.data, message.numBytes,
+                          static_cast<std::uint32_t> (juce::jmax (0, message.samplePosition))))
+            ++lost;
     midi.clear();
     // The first block after prepareToPlay hands the host's buffer the room
     // made there, so writing the plugin's MIDI into it allocates nothing.
@@ -371,6 +380,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     block.midi_out_capacity = static_cast<std::uint32_t> (midiOut_.size());
     // A MidiBuffer holds MIDI 1.0 alone.
     block.flags = HAPTO_MIDI_OUT_1;
+    block.midi_in_dropped = lost;
     plugin_.process (instance_, &block);
     for (std::uint32_t index = 0; index < sent && index < midiOut_.size(); ++index)
         addMessage (midi, midiOut_[index]);
