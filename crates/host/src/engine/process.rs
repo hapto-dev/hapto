@@ -186,7 +186,7 @@ impl MidiIn<'_> {
     /// its high byte, whatever order the queues come in. Past the block's
     /// room, the packet is dropped and counted.
     #[cfg_attr(
-        not(feature = "vst3"),
+        not(any(feature = "vst3", test)),
         expect(dead_code, reason = "VST3 alone hands controllers over apart")
     )]
     pub(crate) fn push_ranked(&mut self, event: Event, rank: Rank) {
@@ -208,7 +208,7 @@ impl MidiIn<'_> {
     /// Returns how many more packets the block has room for, less what
     /// waits from blocks of no frames.
     #[cfg_attr(
-        not(any(feature = "cabi", feature = "vst3")),
+        not(any(feature = "cabi", feature = "vst3", test)),
         expect(dead_code, reason = "no exporter reads a host's claims")
     )]
     pub(crate) fn room(&self) -> usize {
@@ -220,7 +220,7 @@ impl MidiIn<'_> {
     /// Counts `count` messages that the host sent and the exporter did not
     /// read for lack of room, or that its host lost before them.
     #[cfg_attr(
-        not(any(feature = "cabi", feature = "vst3")),
+        not(any(feature = "cabi", feature = "vst3", test)),
         expect(dead_code, reason = "no exporter reads a host's claims")
     )]
     pub(crate) fn add_dropped(&mut self, count: u32) {
@@ -237,7 +237,7 @@ impl MidiIn<'_> {
     /// note-off behind it. An exporter asks before it builds a packet, so a
     /// SysEx it refuses costs what a short one does.
     #[cfg_attr(
-        not(any(feature = "cabi", feature = "vst3")),
+        not(any(feature = "cabi", feature = "vst3", test)),
         expect(dead_code, reason = "no exporter hands a SysEx whole")
     )]
     pub(crate) fn admit_sysex(&mut self, bytes: usize, packets: usize, after: usize) -> bool {
@@ -278,7 +278,7 @@ impl Extend<Event> for MidiIn<'_> {
 /// parameter number's controllers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(
-    not(feature = "vst3"),
+    not(any(feature = "vst3", test)),
     expect(dead_code, reason = "VST3 alone hands controllers over apart")
 )]
 pub(crate) enum Rank {
