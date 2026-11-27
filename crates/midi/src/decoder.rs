@@ -13,8 +13,17 @@ use crate::values::{Centred, Channel, Group, Key, NoteId, Pitch, Program};
 /// How many notes a decoder made with [`Decoder::new`] keeps track of at
 /// once, across every group and channel.
 pub const NOTES: usize = 256;
-/// The longest SysEx message a decoder made with [`Decoder::new`] joins.
-pub const SYSEX_BYTES: usize = 4096;
+/// The longest SysEx message, in data bytes, that a decoder made with
+/// [`Decoder::new`] joins, and that the engine takes from a host whole.
+///
+/// A 7-bit SysEx comes whole up to it, and a longer one is dropped whole and
+/// counted. It admits a synth's bank dump, such as a DX7's 32 voices of 4,104
+/// bytes, and MIDI-CI has each receiver announce its longest SysEx, so a
+/// sender of MIDI 2.0 cuts its messages to fit.
+///
+/// Open: a plugin that declares a room of its own, which the engine and its
+/// exporters then read in place of this one.
+pub const SYSEX_BYTES: usize = 8192;
 
 /// The group, channel and host's note id, if any, of a channel voice message.
 #[derive(Debug, Clone, Copy)]
@@ -55,9 +64,10 @@ struct Sounding {
 /// - A note-on past the table's room takes the oldest note's place, counted in
 ///   [`dropped`](Self::dropped).
 ///
-/// A SysEx comes whole once its last packet arrives, by the rules of
+/// A 7-bit SysEx comes whole once its last packet arrives, by the rules of
 /// [`SysExJoin`](hapto_ump::SysExJoin), and one that is dropped is counted in
-/// [`dropped`](Self::dropped).
+/// [`dropped`](Self::dropped). An 8-bit SysEx and a mixed data set are not
+/// decoded, so a plugin reads them as packets.
 ///
 /// # Examples
 ///

@@ -77,7 +77,11 @@ fn a_sysex_goes_out_whole_or_not_at_all() {
     let (group, data) = (Group::FIRST, [0x7D_u8; 20]);
     // Four packets of six bytes, with room for three.
     let (lines, dropped) = sent(3, |out| out.send(0, Message::SysEx { group, data: &data }));
-    assert_eq!((lines.len(), dropped), (0, 4), "nothing half sent");
+    assert_eq!(
+        (lines.len(), dropped),
+        (0, 1),
+        "nothing half sent, one dropped"
+    );
     // Room for all four.
     let (lines, dropped) = sent(4, |out| out.send(0, Message::SysEx { group, data: &data }));
     assert_eq!((lines.len(), dropped), (1, 0));

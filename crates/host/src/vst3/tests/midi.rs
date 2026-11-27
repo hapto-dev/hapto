@@ -698,3 +698,104 @@ fn a_stale_note_off_under_the_pedal_ends_the_note_sounding_on_its_key() {
         .expect("active");
     assert_eq!(ended, [NoteId::hosts(220)]);
 }
+
+/// Returns a SysEx of `length` data bytes, framed by F0 and F7.
+fn sysex_of(length: usize) -> Vec<u8> {
+    let data = (0..length).map(|index| (index % 128) as u8);
+    [0xF0].into_iter().chain(data).chain([0xF7]).collect()
+}
+
+/// Returns the lengths of the last block's SysEx and how many notes it
+/// heard, with its drops.
+fn sysex_and_notes(host: &TestHost<Listener>) -> (Vec<usize>, usize, hapto_midi::Dropped) {
+    host.component()
+        .heard(|midi| {
+            let lengths = midi
+                .iter()
+                .filter_map(|(_, message)| match message {
+                    Message::SysEx { data, .. } => Some(data.len()),
+                    _ => None,
+                })
+                .collect();
+            let notes = midi
+                .iter()
+                .filter(|(_, message)| matches!(message, Message::NoteOn(_) | Message::NoteOff(_)))
+                .count();
+            (lengths, notes, midi.dropped())
+        })
+        .expect("active")
+}
+
+#[test]
+fn a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives() {
+    let mut host = running();
+    play(&mut host, &[note_on(0, 60, 1.0, 0.0, 1)], &[]);
+    let long = sysex_of(13_000);
+    let events = [
+        BusEvent::SysEx {
+            offset: 0,
+            bytes: &long,
+        },
+        note_off(1, 60, 1),
+    ];
+    play(&mut host, &events, &[]);
+    let (lengths, notes, dropped) = sysex_and_notes(&host);
+    assert_eq!((lengths, notes), (vec![], 1), "the note-off arrives");
+    assert_eq!((dropped.sysex, dropped.messages), (1, 0), "counted once");
+}
+
+#[test]
+fn a_synth_s_bank_dump_arrives_and_the_longest_sysex_does_too() {
+    let mut host = running();
+    // A DX7's bank of 32 voices is 4,104 bytes between F0 and F7.
+    for length in [4_104, hapto_midi::SYSEX_BYTES] {
+        let dump = sysex_of(length);
+        let events = [BusEvent::SysEx {
+            offset: 0,
+            bytes: &dump,
+        }];
+        play(&mut host, &events, &[]);
+        assert_eq!(sysex_and_notes(&host).0, [length]);
+    }
+    let over = sysex_of(hapto_midi::SYSEX_BYTES + 1);
+    play(
+        &mut host,
+        &[BusEvent::SysEx {
+            offset: 0,
+            bytes: &over,
+        }],
+        &[],
+    );
+    let (lengths, _, dropped) = sysex_and_notes(&host);
+    assert_eq!((lengths, dropped.sysex), (vec![], 1));
+}
+
+#[test]
+fn a_sysex_that_leaves_no_room_for_the_events_after_it_is_dropped_and_they_arrive() {
+    let mut host = running();
+    let dump = sysex_of(4_104);
+    let mut events = vec![BusEvent::SysEx {
+        offset: 0,
+        bytes: &dump,
+    }];
+    events.extend((0..1_500).map(|id| note_on(1, (id % 128) as i16, 1.0, 0.0, id)));
+    play(&mut host, &events, &[]);
+    let (lengths, notes, dropped) = sysex_and_notes(&host);
+    assert_eq!((lengths, notes), (vec![], 1_500));
+    assert_eq!((dropped.sysex, dropped.messages), (1, 0));
+}
+
+#[test]
+fn a_sysex_of_a_mebibyte_is_refused_before_a_packet_is_built() {
+    let mut host = running();
+    let huge = sysex_of(1 << 20);
+    let events = [BusEvent::SysEx {
+        offset: 0,
+        bytes: &huge,
+    }];
+    play(&mut host, &events, &[]);
+    // Had its packets been built, those past the room would count as lost
+    // messages.
+    let (lengths, _, dropped) = sysex_and_notes(&host);
+    assert_eq!((lengths, dropped.sysex, dropped.messages), (vec![], 1, 0));
+}

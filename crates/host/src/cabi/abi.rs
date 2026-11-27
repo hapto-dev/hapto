@@ -273,10 +273,13 @@ c_consts! {
     /// this many, and one of 0 for 1,024 frames; a longer block plays in
     /// pieces.
     pub const MAX_FRAMES = crate::MAX_FRAMES as u32 => "HAPTO_MAX_FRAMES";
-    /// The most MIDI packets that one block carries each way.
+    /// The most MIDI packets that the plugin takes in one block, and sends.
     ///
-    /// Room past it in `midi_in` or `midi_out` goes unused, and a block's
-    /// packets past it are dropped.
+    /// `midi_in` may hold more, so a SysEx too long for the room left is
+    /// dropped whole while the messages after it still fit, as
+    /// `HaptoProcess` says. Under `HAPTO_MIDI_OUT_1` a block may write up to
+    /// four times as many packets out, since one message can downgrade to
+    /// four.
     pub const MAX_EVENTS = crate::MAX_EVENTS as u32 => "HAPTO_MAX_EVENTS";
     /// `tail` answers this when the output falls silent with the input.
     pub const TAIL_NONE = 0 => "HAPTO_TAIL_NONE";
@@ -567,18 +570,31 @@ c_structs! {
         /// The plugin upgrades MIDI 1.0. The packets may come in any order,
         /// but those at one frame are read in the order given. A packet at or
         /// past the block's end plays at the last frame.
+        ///
+        /// It may hold more packets than `HAPTO_MAX_EVENTS`. The plugin takes
+        /// each 7-bit SysEx whole or not at all, judged by its packets in this
+        /// block. It drops one longer than its limit, or one whose packets
+        /// would leave no room for a packet of each message after it, and
+        /// counts it once. Other packets past the room are dropped and
+        /// counted. So pass a SysEx whole in one block, and pass a block's
+        /// messages even past the room, so a note-off behind a long SysEx
+        /// arrives.
         pub midi_in: *const HaptoPacket,
         /// Room for the block's MIDI out, as `midi_out_capacity` packets, or
         /// null for none.
         ///
         /// The plugin writes them in the order that it sent them, each at a
-        /// frame of the block.
+        /// frame of the block, and each message whole or not at all. A SysEx
+        /// is written only when it fits to its end. Under `HAPTO_MIDI_OUT_1`
+        /// a message may become as many as four packets, so a block may write
+        /// up to four times `HAPTO_MAX_EVENTS`.
         pub midi_out: *mut HaptoPacket,
         /// Where the plugin writes how many packets it wrote to `midi_out`
         /// each block, or null if `midi_out` is.
         pub midi_out_count: *mut u32,
-        /// How many packets `midi_out` has room for. Past it, a packet is
-        /// dropped.
+        /// How many packets `midi_out` has room for. A message that doesn't
+        /// fit whole is dropped, uncounted, and a later, shorter one may
+        /// still be written.
         pub midi_out_capacity: u32,
         /// `HAPTO_MIDI_OUT_1` for a caller that takes only MIDI 1.0 out, else
         /// 0.

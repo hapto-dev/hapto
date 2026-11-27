@@ -401,7 +401,13 @@ pub enum Message<'a> {
         /// The bank, its two 7-bit halves as one number, 0 to 16383.
         bank: Option<u16>,
     },
-    /// A whole SysEx message, without its F0 and F7.
+    /// A whole 7-bit SysEx message, without its F0 and F7.
+    ///
+    /// It is at most [`SYSEX_BYTES`](crate::SYSEX_BYTES) long, since a longer
+    /// one is dropped whole and counted in
+    /// [`Dropped::sysex`](crate::Dropped::sysex). An 8-bit SysEx or a mixed
+    /// data set comes only as packets, in
+    /// [`Midi::packets`](crate::Midi::packets).
     SysEx {
         /// Its group.
         group: Group,

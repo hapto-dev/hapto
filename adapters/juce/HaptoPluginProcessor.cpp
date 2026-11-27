@@ -14,11 +14,14 @@ namespace
 
 // What a MidiBuffer stores beside each message's bytes: its frame and size.
 constexpr std::size_t eventHeader = sizeof (juce::int32) + sizeof (juce::uint16);
-// The most MIDI packets one block carries each way, and the longest SysEx
-// the plugin may send whole, F0 and F7 included. A MidiBuffer walks its
-// messages by a 16-bit size that counts the header too, so a longer one,
+// The room for one block's MIDI packets each way, and the longest SysEx the
+// plugin may send whole, F0 and F7 included. In, it is four times what the
+// plugin takes, so the plugin, not this adapter, judges a long SysEx and drops
+// it whole while the messages after it still arrive. Out, one message the
+// plugin downgrades to MIDI 1.0 can take four packets. A MidiBuffer walks its
+// messages by a 16-bit size that counts the header too, so a longer SysEx,
 // which addEvent still takes, would break the walk.
-constexpr std::size_t midiRoom = HAPTO_MAX_EVENTS;
+constexpr std::size_t midiRoom = 4 * static_cast<std::size_t> (HAPTO_MAX_EVENTS);
 constexpr std::size_t sysexRoom = 65535 - eventHeader;
 // The most bytes one block's MIDI out takes in a MidiBuffer: each packet a
 // message of its own, at most six bytes and a SysEx's F0 and F7, and one

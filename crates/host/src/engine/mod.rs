@@ -48,11 +48,15 @@ pub(crate) use automation::Point;
 pub(crate) use automation::Points;
 #[cfg(any(feature = "vst3", feature = "standalone"))]
 pub(crate) use editor::{EditorSlot, Opened};
+#[cfg(any(feature = "vst3", feature = "cabi"))]
+pub(crate) use process::MidiIn;
 #[cfg(any(feature = "vst3", feature = "cabi", feature = "standalone"))]
 pub(crate) use process::Outcome;
-use process::{Active, PendingReset, install};
 #[cfg(feature = "vst3")]
-pub(crate) use process::{MidiIn, Rank};
+pub(crate) use process::Rank;
+#[cfg(any(feature = "vst3", feature = "cabi"))]
+pub(crate) use process::SYSEX_BYTES;
+use process::{Active, PendingReset, install};
 #[cfg(feature = "vst3")]
 use timer::{Handle, Timer};
 

@@ -27,6 +27,7 @@ mod abi;
 mod header;
 mod instance;
 mod juce;
+mod midi;
 #[cfg(any(test, feature = "test-host"))]
 mod test_host;
 
@@ -37,8 +38,6 @@ use std::ffi::c_void;
 use std::marker::PhantomData;
 
 use hapto_params::{Kind, ParamDecl, ParamId, audio_thread};
-
-use hapto_ump::Downgrade;
 
 pub use abi::{
     ABI_VERSION, CChar, HaptoHost, HaptoInstance, HaptoLayout, HaptoPacket, HaptoParamInfo,
@@ -56,8 +55,8 @@ pub use test_host::{AudioSide, HostCall, MidiBlock, ParamInfo, Refused, TestHost
 use crate::boundary::guard;
 use crate::engine::{LOAN_WAIT, Outcome, Release, Setup};
 use crate::layout::Width;
-use crate::{Event, Plugin, widths};
-use instance::{Callbacks, Instance, lent, lent_mut, silence, status_code};
+use crate::{Plugin, widths};
+use instance::{Callbacks, Instance, lent, silence, status_code};
 
 /// Returns a table for `P` whose instances keep the thread that calls `create`
 /// as their main thread.
@@ -601,44 +600,6 @@ unsafe extern "C" fn reset<P: Plugin>(pointer: *mut HaptoInstance) {
     }
 }
 
-/// Writes what the block sent into the caller's room, and returns how many
-/// packets it wrote.
-///
-/// A packet past the room is dropped. For a caller that takes only MIDI 1.0,
-/// the packets are downgraded, which drops what MIDI 1.0 has no message for,
-/// as [`Downgrade`] says. The caller gets no count of it, because its host
-/// could not take it.
-///
-/// # Safety
-///
-/// `block.midi_out` is null or valid for writing `block.midi_out_capacity`
-/// packets until the call that lends them returns.
-#[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-unsafe fn send_out(block: &HaptoProcess, sent: &[Event]) -> u32 {
-    // SAFETY: the caller's contract above.
-    let room = unsafe { lent_mut(block.midi_out, block.midi_out_capacity) };
-    let mut written = 0;
-    let mut put = |event: Event| {
-        if let Some(slot) = room.get_mut(written) {
-            *slot = event.into();
-            written += 1;
-        }
-    };
-    if block.flags & MIDI_OUT_1 != 0 {
-        let downgrade = Downgrade::new();
-        for event in sent {
-            // What MIDI 1.0 cannot carry is dropped, and the C interface
-            // reports no count of it.
-            downgrade.translate(event, &mut put);
-        }
-    } else {
-        for &event in sent {
-            put(event);
-        }
-    }
-    u32::try_from(written).unwrap_or(u32::MAX)
-}
-
 /// # Safety
 ///
 /// As [`HaptoPlugin::process`] and `hapto.h`'s pointer rules say.
@@ -678,10 +639,10 @@ unsafe extern "C" fn process<P: Plugin>(
             inputs,
             outputs,
             |_| {},
-            |into| into.extend(midi_in.iter().copied().map(Event::from)),
+            |into| midi::read_in(midi_in, 0, into),
             // Inside this `unsafe` block, the header's contract for
             // `midi_out` gives what `send_out` requires.
-            |sent| written = send_out(block, sent),
+            |sent| written = midi::send_out(block, sent),
         )
     };
     // SAFETY: the header's contract: `midi_out_count` is null or valid for

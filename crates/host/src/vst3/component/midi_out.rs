@@ -45,6 +45,7 @@ use super::super::events::{
     DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
 use super::midi::{Expression, Named, Notes};
+use crate::engine::SYSEX_BYTES;
 
 /// VST3's numbers for the MIDI 1.0 messages it carries as controllers.
 const PRESSURE: uint8 = ControllerNumbers_::kAfterTouch as uint8;
@@ -72,7 +73,7 @@ impl Out {
         let room = |bytes| if sends { bytes } else { 0 };
         Out {
             notes: Notes::new(),
-            joining: SysExJoin::with_room(room(hapto_midi::SYSEX_BYTES)),
+            joining: SysExJoin::with_room(room(SYSEX_BYTES)),
             block: Vec::with_capacity(room(hapto_midi::BLOCK_SYSEX_BYTES)),
             lost: 0,
         }

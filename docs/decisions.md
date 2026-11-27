@@ -1240,11 +1240,15 @@ setup promised plays in pieces.
 
 **MIDI.** For a plugin that takes MIDI, the host's events become MIDI 2.0
 packets (C5): a note-on, its tuning as its pitch attribute, a note-off, a note's
-pressure, and a whole SysEx as 7-bit SysEx packets. Each note carries VST3's
-`noteId` in its packet's `Origin::Note`, so a plugin knows it by the host's id
-(D116). The component lists the six note expressions VST3 defines through
-`INoteExpressionController`, and each becomes a registered per-note controller:
-the tuning as the note's absolute pitch, from its key and its note-on's tuning;
+pressure, and a whole SysEx as 7-bit SysEx packets. A SysEx longer than the
+engine's limit, or one whose packets would leave no room for a packet of each
+event after it, is dropped whole and counted once, before a packet is built, so
+it never starves a note-off behind it and costs what a short one does. Each note
+carries VST3's `noteId` in its packet's `Origin::Note`, so a plugin knows it by
+the host's id (D116). The component lists the six note expressions VST3 defines
+through `INoteExpressionController`, and each becomes a registered per-note
+controller: the tuning as the note's absolute pitch, from its key and its
+note-on's tuning;
 the volume as controller 7 on its own curve, whose gain is its value squared, so
 VST3's 0 dB reads as 1 and its boost past it is held there; the pan, expression
 and brightness as the controllers of those numbers; and the vibrato as
@@ -1434,6 +1438,18 @@ a 16-bit size that counts its 6-byte header too; a longer one is dropped. What a
 downgrade drops is what MIDI 1.0 has no message for, as the specification's
 Default Translation says, so the caller gets no count of it: its host could not
 take what was dropped.
+
+A SysEx is whole or absent both ways, by one rule written in Rust. The caller
+may lend more packets in than a block takes, and the plugin scans each 7-bit
+SysEx before its first packet goes in. It drops one longer than the engine's
+limit, 8,192 bytes, or one whose packets would leave no room for a packet of
+each message after it, and counts it once, as the VST3 exporter does with a
+host's SysEx event. So a long SysEx never takes the room of a note-off behind
+it, and the JUCE adapter's C++ only copies. Its room in is four times
+`HAPTO_MAX_EVENTS`, and so is its room out, since a message downgraded to MIDI
+1.0 can take four packets. Out, the plugin writes each message whole or not at
+all, a SysEx only when it fits to its end, so a caller never gets a parameter
+number's address without its value, or a bank select without its program.
 
 **Alternatives.** The alternatives were one exported function per call, or a
 table filled in by the adapter. For the main thread, they were:
@@ -3974,6 +3990,15 @@ note-off sent on carries it back. `NoteKey` is non-exhaustive and made with
 `NoteKey::new`, so both types can gain a field without breaking a plugin.
 
 A SysEx comes whole once its last packet does, from a buffer the decoder made.
+A 7-bit SysEx comes whole up to `SYSEX_BYTES`, 8,192 bytes, which admits a
+synth's bank dump such as a DX7's 4,104, and a longer one is dropped whole and
+counted. Every exporter reads the engine's copy of that limit and drops a
+longer SysEx before it builds a packet (D59, D62). MIDI-CI has each receiver
+announce its longest SysEx, so a sender of MIDI 2.0 cuts its messages to fit.
+An 8-bit SysEx and a mixed data set are not decoded, so a plugin reads their
+packets. Open: a room that a plugin declares, which the exporters then carry
+across blocks and MIDI-CI announces.
+
 The decoder's tables are made with it, so decoding allocates nothing and never
 panics: a note past its table takes the oldest's place, which is counted, so
 the newest notes are the ones a note-off finds, and a SysEx past its

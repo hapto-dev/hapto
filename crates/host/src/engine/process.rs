@@ -25,6 +25,7 @@ use std::sync::atomic::Ordering;
 use hapto_learn::LearnAudio;
 use hapto_midi::{Decoder, MidiList, MidiOut};
 use hapto_params::audio_thread;
+use hapto_ump::SysEx7;
 use hapto_ump::Upgrade;
 
 use super::{Engine, HostLink, Points, Setup};
@@ -32,6 +33,13 @@ use crate::boundary::{AudioSlot, Channels, FlushDenormals};
 use crate::faults::Fault;
 use crate::layout::Width;
 use crate::{Audio, Block, Event, EventList, Plugin, ProcessSetup, Processor, Status};
+
+/// The longest SysEx, in data bytes, that the engine's decoder joins and that
+/// each exporter hands it whole.
+///
+/// Every exporter reads it here, not from `hapto-midi`, so a room that a
+/// plugin declares later changes one place.
+pub(crate) const SYSEX_BYTES: usize = hapto_midi::SYSEX_BYTES;
 
 /// What the audio thread works with while the plugin is active.
 #[derive(Debug)]
@@ -43,6 +51,9 @@ pub(super) struct Active<R> {
     arrivals: Arrivals,
     /// The block's MIDI in, at frames from the block's start.
     events: EventList,
+    /// The whole SysEx that the exporter dropped from the block, which
+    /// `events` does not count.
+    sysex_dropped: u32,
     /// The upgrade of the host's MIDI 1.0, as it arrives.
     ///
     /// It holds an NRPN's high byte from block to block, so it lives with the
@@ -112,13 +123,14 @@ impl<R> Active<R> {
             channels: Channels::new(layout.inputs, layout.outputs, max_frames),
             arrivals: Arrivals::with_room(max_events),
             events: EventList::with_capacity(max_events),
+            sysex_dropped: 0,
             upgrade: Upgrade::new(),
             // A note-off may end several notes, so there is room for twice as
             // many messages as packets.
             midi: MidiList::with_room(
                 max_events.saturating_mul(2),
                 hapto_midi::BLOCK_SYSEX_BYTES,
-                Decoder::new(),
+                Decoder::with_room(hapto_midi::NOTES, SYSEX_BYTES),
             ),
             out_events: EventList::with_capacity(max_out_events),
             learn: None,
@@ -183,8 +195,8 @@ impl MidiIn<'_> {
 
     /// Returns how many more packets the block has room for.
     #[cfg_attr(
-        not(feature = "vst3"),
-        expect(dead_code, reason = "VST3 alone reads a host's claims")
+        not(any(feature = "cabi", feature = "vst3")),
+        expect(dead_code, reason = "no exporter reads a host's claims")
     )]
     pub(crate) fn room(&self) -> usize {
         self.arrivals
@@ -193,14 +205,48 @@ impl MidiIn<'_> {
             .saturating_sub(self.arrivals.packets.len())
     }
 
-    /// Counts `count` packets that the host sent and the exporter did not
-    /// read for lack of room.
+    /// Counts `count` messages that the host sent and the exporter did not
+    /// read for lack of room, or that its host lost before them.
     #[cfg_attr(
-        not(feature = "vst3"),
-        expect(dead_code, reason = "VST3 alone reads a host's claims")
+        not(any(feature = "cabi", feature = "vst3")),
+        expect(dead_code, reason = "no exporter reads a host's claims")
     )]
     pub(crate) fn add_dropped(&mut self, count: u32) {
         self.arrivals.dropped = self.arrivals.dropped.saturating_add(count);
+    }
+
+    /// Returns whether a SysEx of `bytes` data bytes in `packets` packets goes
+    /// into the block whole. One that doesn't is counted once, as a dropped
+    /// SysEx.
+    ///
+    /// It goes in when it is no longer than [`SYSEX_BYTES`], and its packets
+    /// fit the block's room with a packet left for each of the `after`
+    /// messages still to read, so a long SysEx never takes the room of a
+    /// note-off behind it. An exporter asks before it builds a packet, so a
+    /// SysEx it refuses costs what a short one does.
+    #[cfg_attr(
+        not(any(feature = "cabi", feature = "vst3")),
+        expect(dead_code, reason = "no exporter hands a SysEx whole")
+    )]
+    pub(crate) fn admit_sysex(&mut self, bytes: usize, packets: usize, after: usize) -> bool {
+        let fits = bytes <= SYSEX_BYTES && packets <= self.room().saturating_sub(after);
+        if !fits {
+            self.arrivals.sysex = self.arrivals.sysex.saturating_add(1);
+        }
+        fits
+    }
+
+    /// Pushes a whole SysEx's `data` at `offset` on the first group, or
+    /// counts it once if [`admit_sysex`](Self::admit_sysex) refuses it with
+    /// `after` messages still to read.
+    #[cfg_attr(
+        not(feature = "vst3"),
+        expect(dead_code, reason = "VST3 alone hands a SysEx as its bytes")
+    )]
+    pub(crate) fn push_sysex(&mut self, offset: u32, data: &[u8], after: usize) {
+        if self.admit_sysex(data.len(), SysEx7::count(data.len()), after) {
+            SysEx7::packets(0, data, |words| self.push(Event::new(offset, words)));
+        }
     }
 }
 
@@ -240,8 +286,10 @@ pub(crate) enum Rank {
 #[derive(Debug)]
 struct Arrivals {
     packets: Vec<(Event, Rank, usize)>,
-    /// The packets past the room.
+    /// The messages past the room, or lost before it.
     dropped: u32,
+    /// The whole SysEx that the exporter dropped.
+    sysex: u32,
 }
 
 impl Arrivals {
@@ -249,6 +297,7 @@ impl Arrivals {
         Arrivals {
             packets: Vec::with_capacity(room),
             dropped: 0,
+            sysex: 0,
         }
     }
 
@@ -265,6 +314,7 @@ impl Arrivals {
     fn clear(&mut self) {
         self.packets.clear();
         self.dropped = 0;
+        self.sysex = 0;
     }
 }
 
@@ -274,6 +324,7 @@ fn fill<R>(audio: &mut Active<R>, midi: impl FnOnce(&mut MidiIn<'_>)) {
     let Active {
         arrivals,
         events,
+        sysex_dropped,
         upgrade,
         ..
     } = audio;
@@ -288,6 +339,7 @@ fn fill<R>(audio: &mut Active<R>, midi: impl FnOnce(&mut MidiIn<'_>)) {
         .sort_unstable_by_key(|&(event, rank, order)| (event.offset, rank, order));
     events.clear();
     events.add_dropped(arrivals.dropped);
+    *sysex_dropped = arrivals.sysex;
     for (event, ..) in &arrivals.packets {
         upgrade.event(event, events);
     }
@@ -531,6 +583,7 @@ unsafe fn pieces<R: Processor>(
         processor,
         channels,
         events,
+        sysex_dropped,
         midi,
         out_events,
         learn,
@@ -540,6 +593,7 @@ unsafe fn pieces<R: Processor>(
         learn.process(events);
     }
     midi.read(events, frames);
+    midi.add_sysex_dropped(*sysex_dropped);
     out_events.clear();
     let mut status = Status::Continue;
     let mut offset = 0;

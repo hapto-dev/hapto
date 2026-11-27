@@ -42,9 +42,7 @@ use ::vst3::Steinberg::{
 };
 use hapto_midi::controller;
 use hapto_params::RESERVED_HOST_IDS;
-use hapto_ump::{
-    Attribute, ChannelMessage, ChannelVoice, Midi1Message, Midi1Voice, Origin, SysEx7, scale,
-};
+use hapto_ump::{Attribute, ChannelMessage, ChannelVoice, Midi1Message, Midi1Voice, Origin, scale};
 
 use super::super::events::{DATA, EXPRESSION, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank};
 use super::Component;
@@ -572,19 +570,28 @@ pub(super) unsafe fn read_events(
         if unsafe { events.getEvent(index, &mut event) } != kResultOk || event.busIndex != 0 {
             continue;
         }
+        let after = count
+            .saturating_sub(usize::try_from(index).unwrap_or(0))
+            .saturating_sub(1);
         // SAFETY: by the caller's contract, a SysEx event's bytes are alive
         // until this call returns.
-        unsafe { read_event(&event, notes.as_deref_mut(), midi) };
+        unsafe { read_event(&event, after, notes.as_deref_mut(), midi) };
     }
 }
 
-/// Reads one event, as [`read_events`] does.
+/// Reads one event, as [`read_events`] does, with `after` events still to
+/// read.
 ///
 /// # Safety
 ///
 /// A SysEx event's bytes are null or valid for reading `size` bytes until
 /// this call returns.
-unsafe fn read_event(event: &Event, notes: Option<&mut Notes>, midi: &mut MidiIn<'_>) {
+unsafe fn read_event(
+    event: &Event,
+    after: usize,
+    notes: Option<&mut Notes>,
+    midi: &mut MidiIn<'_>,
+) {
     let offset = u32::try_from(event.sampleOffset).unwrap_or(0);
     match event.r#type {
         NOTE_ON => {
@@ -635,7 +642,7 @@ unsafe fn read_event(event: &Event, notes: Option<&mut Notes>, midi: &mut MidiIn
             }
             // SAFETY: by this function's contract, `bytes` holds `size` bytes.
             let bytes = unsafe { std::slice::from_raw_parts(data.bytes, data.size as usize) };
-            sysex(bytes, offset, midi);
+            sysex(bytes, offset, after, midi);
         }
         _ => {}
     }
@@ -710,13 +717,13 @@ fn expression(value: &NoteExpressionValueEvent, offset: u32, notes: &Notes, midi
 /// SysEx message on the first group, because a format's SysEx event holds
 /// one.
 ///
-/// Each byte is masked to 7 bits.
-fn sysex(bytes: &[u8], offset: u32, midi: &mut MidiIn<'_>) {
+/// Each byte is masked to 7 bits. One too long, or one that would leave no
+/// room for the `after` events still to read, is dropped whole and counted
+/// once, before a packet is built, as [`MidiIn::admit_sysex`] says.
+fn sysex(bytes: &[u8], offset: u32, after: usize, midi: &mut MidiIn<'_>) {
     let data = bytes.strip_prefix(&[0xF0]).unwrap_or(bytes);
     let data = data.strip_suffix(&[0xF7]).unwrap_or(data);
-    SysEx7::packets(0, data, |words| {
-        midi.push(hapto_ump::Event::new(offset, words));
-    });
+    midi.push_sysex(offset, data, after);
 }
 
 /// Returns a note's channel and key, if both are in range.

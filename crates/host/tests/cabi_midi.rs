@@ -4,11 +4,15 @@
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
+use std::cell::RefCell;
+
 use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
 use hapto_host::layout::{Stereo, Width};
 use hapto_host::{
     AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
+use hapto_midi::Dropped;
+use hapto_ump::SysEx7;
 
 /// MIDI thru, each message at its frame.
 struct Thru;
@@ -247,4 +251,151 @@ fn a_data_entry_high_byte_sent_alone_reaches_the_plugin_before_what_the_host_sen
         [(0, 0x4020_0000), (1, 0x4090_3C00), (2, 0x40E0_0000)],
         "the bend range at its own frame, ahead of the note and the bend"
     );
+}
+
+/// What a recorder heard in one block: its messages as lines with their
+/// frames, and its drops.
+type Heard = (Vec<(usize, String)>, Dropped);
+
+thread_local! {
+    /// What a recorder on this thread heard in each block. The C test host
+    /// calls the plugin on the thread that calls it.
+    static HEARD: RefCell<Vec<Heard>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Records what each block decoded.
+struct Recorder;
+
+#[derive(Default)]
+struct Recording;
+
+impl Processor for Recording {
+    type Layout = Stereo;
+
+    fn process(&mut self, block: Block<'_, Stereo>) -> Status {
+        let messages = block
+            .midi
+            .iter()
+            .map(|(frame, message)| (frame, message.to_string()))
+            .collect();
+        HEARD.with_borrow_mut(|heard| heard.push((messages, block.midi.dropped())));
+        Status::Continue
+    }
+}
+
+impl Plugin for Recorder {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Recorder",
+        id: "dev.hapto.recorder",
+        vst3_class_id: [7; 16],
+        au_codes: AuCodes {
+            subtype: *b"reco",
+            manufacturer: *b"Hapt",
+        },
+        midi_output: false,
+        ..Thru::INFO
+    };
+    type Params = ();
+    type Processor = Recording;
+
+    fn new(_: (), _parts: Parts) -> Self {
+        Recorder
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Recording {
+        Recording
+    }
+}
+
+/// Plays `midi_in` through a recorder and returns what its block heard.
+fn heard(host: &TestHost<Recorder>, midi_in: &[HaptoPacket]) -> Heard {
+    HEARD.with_borrow_mut(Vec::clear);
+    play(host, midi_in, 0, false);
+    HEARD.with_borrow_mut(Vec::pop).expect("a block played")
+}
+
+fn recording() -> TestHost<Recorder> {
+    let host = TestHost::<Recorder>::new();
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    host
+}
+
+/// Returns `length` bytes of SysEx at `frame` as 7-bit SysEx packets.
+fn sysex_packets(frame: u32, length: usize) -> Vec<HaptoPacket> {
+    let data: Vec<u8> = (0..length).map(|index| (index % 128) as u8).collect();
+    let mut packets = Vec::new();
+    SysEx7::packets(0, &data, |words| {
+        packets.push(HaptoPacket { frame, words });
+    });
+    packets
+}
+
+fn lengths(messages: &[(usize, String)]) -> Vec<String> {
+    messages
+        .iter()
+        .filter(|(_, line)| line.starts_with("SysEx"))
+        .map(|(_, line)| line.split(':').next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives() {
+    let host = recording();
+    heard(&host, &[packet(0, 0x2090_3C7F)]);
+    // More packets than a block's room, which the caller may pass.
+    let mut midi_in = sysex_packets(0, 13_000);
+    midi_in.push(packet(1, 0x2080_3C40));
+    let (messages, dropped) = heard(&host, &midi_in);
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].1.starts_with("note off C4"), "{messages:?}");
+    assert_eq!((dropped.sysex, dropped.messages), (1, 0), "counted once");
+}
+
+#[test]
+fn the_longest_sysex_arrives_and_one_byte_more_does_not() {
+    let host = recording();
+    let longest = hapto_midi::SYSEX_BYTES;
+    let (messages, _) = heard(&host, &sysex_packets(0, longest));
+    assert_eq!(lengths(&messages), [format!("SysEx of {longest} bytes")]);
+    let (messages, dropped) = heard(&host, &sysex_packets(0, longest + 1));
+    assert_eq!((lengths(&messages).len(), dropped.sysex), (0, 1));
+}
+
+#[test]
+fn a_sysex_that_leaves_no_room_for_the_messages_after_it_is_dropped_and_they_arrive() {
+    let host = recording();
+    let mut midi_in = sysex_packets(0, 4_104);
+    midi_in.extend((0..1_500_u32).map(|index| packet(1, 0x2090_007F | (index % 128) << 8)));
+    let (messages, dropped) = heard(&host, &midi_in);
+    assert_eq!((lengths(&messages).len(), messages.len()), (0, 1_500));
+    assert_eq!((dropped.sysex, dropped.messages), (1, 0));
+}
+
+#[test]
+fn a_message_of_several_packets_goes_out_whole_or_not_at_all() {
+    let host = TestHost::<Echo>::new();
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    let control =
+        |frame, controller: u32, value: u32| packet(frame, 0x20B0_0000 | controller << 8 | value);
+    // The bend range, which goes out to MIDI 1.0 as four controllers, then
+    // a note-off.
+    let range = [
+        control(0, 101, 0),
+        control(0, 100, 0),
+        control(0, 6, 2),
+        control(0, 38, 0),
+        packet(1, 0x2080_3C40),
+    ];
+    let heads = |out: &[HaptoPacket]| -> Vec<u32> { out.iter().map(|p| p.words[0]).collect() };
+    assert_eq!(
+        heads(&play(&host, &range, 3, true)),
+        [0x2080_3C40],
+        "not 101 and 100 alone"
+    );
+    assert_eq!(heads(&play(&host, &range, 5, true)).len(), 5);
+    // A SysEx of two packets into room for one goes out not at all.
+    let mut sysex = sysex_packets(0, 8);
+    sysex.push(packet(1, 0x2080_3C40));
+    assert_eq!(heads(&play(&host, &sysex, 1, true)), [0x2080_3C40]);
+    assert_eq!(heads(&play(&host, &sysex, 1, false)), [0x4080_3C00]);
 }

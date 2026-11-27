@@ -188,6 +188,15 @@ impl MidiList {
         room.dropped.notes = after.notes.saturating_sub(before.notes);
     }
 
+    /// Adds `count` whole SysEx that were dropped before the block reached
+    /// the list to its [`Dropped::sysex`], as an exporter drops one too long
+    /// for the room.
+    #[doc(hidden)]
+    pub fn add_sysex_dropped(&mut self, count: u32) {
+        let dropped = &mut self.room.dropped.sysex;
+        *dropped = dropped.saturating_add(u64::from(count));
+    }
+
     /// Returns the whole block's MIDI.
     pub fn midi(&self) -> Midi<'_> {
         Midi {
@@ -533,8 +542,8 @@ impl<'a> MidiOut<'a> {
     /// match it. A note sent beside it takes an id from
     /// [`NoteId::own`](crate::NoteId::own). Values go out at `f32` precision,
     /// so for the exact packets, extend with [`Midi::packets`]. A SysEx goes
-    /// out whole or not at all, and one that doesn't fit is counted as dropped
-    /// packets.
+    /// out whole or not at all, and one that doesn't fit counts as one
+    /// dropped message.
     ///
     /// Thread: audio. Allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
@@ -547,8 +556,7 @@ impl<'a> MidiOut<'a> {
                 .capacity()
                 .saturating_sub(self.packets.as_slice().len());
             if needed > room {
-                self.packets
-                    .add_dropped(u32::try_from(needed).unwrap_or(u32::MAX));
+                self.packets.add_dropped(1);
                 return;
             }
         }
@@ -569,7 +577,7 @@ impl<'a> MidiOut<'a> {
         self.packets.push(packet);
     }
 
-    /// Returns how many packets found no room in the block.
+    /// Returns how many messages found no room in the block, a SysEx as one.
     pub fn dropped(&self) -> u32 {
         self.packets.dropped()
     }
