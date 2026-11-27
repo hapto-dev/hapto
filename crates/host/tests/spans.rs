@@ -107,3 +107,61 @@ proptest! {
         prop_assert_eq!(delivered, expected);
     }
 }
+
+/// Returns a list with a bend at frames 0 and 6 and the timing clock at
+/// frames 2 and 4, which no message stands for.
+fn clocked() -> MidiList {
+    let mut packets = EventList::with_capacity(4);
+    packets.push(Event::new(0, [0x40E0_0000, 0, 0, 0]));
+    packets.push(Event::new(2, [0x10F8_0000, 0, 0, 0]));
+    packets.push(Event::new(4, [0x10F8_0000, 0, 0, 0]));
+    packets.push(Event::new(6, [0x40E0_0000, u32::MAX, 0, 0]));
+    let mut list = MidiList::new();
+    list.read(&packets, 8);
+    list
+}
+
+#[test]
+fn a_clock_inside_a_span_is_in_its_packets_and_cuts_no_span() {
+    let list = clocked();
+    let mut buffer = AudioBuf::<Mono>::new(8);
+    let got: Vec<(usize, usize, Vec<(u32, u32)>)> = Spans::new(buffer.audio(), list.midi())
+        .map(|span| {
+            let packets = span
+                .midi
+                .packets()
+                .map(|packet| (packet.offset, packet.words[0]))
+                .collect();
+            (span.start, span.audio.frames(), packets)
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                0,
+                6,
+                vec![(0, 0x40E0_0000), (2, 0x10F8_0000), (4, 0x10F8_0000)]
+            ),
+            (6, 2, vec![(0, 0x40E0_0000)]),
+        ],
+        "each packet in its span, at frames from the span's start"
+    );
+}
+
+#[test]
+fn a_clock_inside_a_span_passes_through_thru() {
+    let list = clocked();
+    let mut buffer = AudioBuf::<Mono>::new(8);
+    let mut sent = EventList::with_capacity(8);
+    let mut out = hapto_host::MidiOut::new(&mut sent);
+    for span in Spans::new(buffer.audio(), list.midi()) {
+        out.thru(span.midi);
+    }
+    let clocks = sent
+        .as_slice()
+        .iter()
+        .filter(|packet| packet.words[0] == 0x10F8_0000)
+        .count();
+    assert_eq!(clocks, 2);
+}

@@ -44,8 +44,9 @@ pub struct Span<'a, L: Layout> {
     pub start: usize,
     /// The span's frames, in every channel.
     pub audio: Audio<'a, L>,
-    /// The messages at the first frame, in the order they came. Each is at
-    /// frame 0, so [`Midi::messages`] reads them.
+    /// The span's MIDI. Its messages are all at its first frame, in the order
+    /// they came, so [`Midi::messages`] reads them, and its packets are those
+    /// at each of its frames.
     pub midi: Midi<'a>,
 }
 
@@ -53,7 +54,13 @@ pub struct Span<'a, L: Layout> {
 ///
 /// A new span starts at each frame where a message arrives, so a plugin acts
 /// on each message and then renders until the next. None is empty, and
-/// [`Block::spans`] makes them.
+/// [`Block::spans`] makes them. What cuts a span:
+///
+/// - A note's or a channel's message, a SysEx, and a transport message once
+///   Hapto decodes one, since each can change what the plugin renders.
+/// - Not a packet that no message stands for, such as the timing clock,
+///   which comes up to 120 times a second and changes nothing that sounds.
+///   It is in the packets of the span whose frames hold it.
 ///
 /// A plugin that never cuts its block into spans keeps it whole, so a
 /// convolver or an FFT is never cut short.
@@ -195,7 +202,9 @@ impl<'a, L: Layout> Iterator for Spans<'a, L> {
         let length = next.min(self.most).min(left);
         let (audio, later) = rest.split_at(length);
         let start = self.at;
-        let midi = self.midi.between(start, start.saturating_add(1));
+        // Its messages are all at its first frame, since the next one ends
+        // it, and its packets are those at each of its frames.
+        let midi = self.midi.between(start, start.saturating_add(length));
         self.at = start.saturating_add(length);
         self.rest = (later.frames() > 0).then_some(later);
         Some(Span { start, audio, midi })
