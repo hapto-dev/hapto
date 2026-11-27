@@ -275,8 +275,12 @@ impl Decoder {
                 velocity,
                 attribute,
             } => Message::NoteOn(self.note_on(at, Key::new(note), velocity, attribute)),
-            ChannelMessage::NoteOff { note, velocity, .. } => {
-                return self.note_off(at, Key::new(note), velocity);
+            ChannelMessage::NoteOff {
+                note,
+                velocity,
+                attribute,
+            } => {
+                return self.note_off(at, Key::new(note), velocity, attribute);
             }
             ChannelMessage::ControlChange { controller, value } => {
                 // All Sound Off, All Notes Off and the mode messages end the
@@ -422,7 +426,7 @@ impl Decoder {
     /// A named note that the key doesn't hold ends the key's held notes
     /// instead. With none held, the host's id still ends, alone, for a note
     /// lost from the table or from before a reset.
-    fn note_off(&mut self, at: Place, key: Key, velocity: u16) -> Decoded {
+    fn note_off(&mut self, at: Place, key: Key, velocity: u16, attribute: Attribute) -> Decoded {
         let Place {
             group,
             channel,
@@ -453,6 +457,7 @@ impl Decoder {
             channel,
             key,
             velocity: scale::unit_of_16(velocity) as f32,
+            attribute,
         })
     }
 

@@ -1469,7 +1469,8 @@ move its line here; when a decision gains code, add one.
 
 - test `crates/midi/tests/block.rs`: `a_message_sent_reads_back_as_itself`, `a_sysex_split_across_two_blocks_comes_whole_in_the_second`, `a_new_sysex_on_its_group_cuts_the_one_under_way_short`
 - `crates/midi/src/values.rs`: `NoteId::own`
-- `crates/midi/src/message.rs`: `NoteOn::with_key`, `NoteOn::with_id`
+- `crates/midi/src/message.rs`: `NoteOn::with_key`, `NoteOn::with_id`, `NoteOff::attribute`, `NoteKey::new`
+- test `crates/midi/tests/decode.rs`: `a_note_off_keeps_its_attribute_in_and_out`
 - `crates/midi/src/controller.rs`: `Controller::registered`
 - `crates/midi/src/encode.rs`: `bend_range`
 - test `crates/midi/tests/send.rs`: module, `a_note_moved_to_another_key_moves_its_own_pitch_with_it`, `a_note_of_the_plugins_own_never_meets_a_hosts_or_a_made_up_one`, `a_bend_range_carries_its_cents_and_a_nan_is_none`, `a_registered_controller_on_the_bend_range_is_refused`

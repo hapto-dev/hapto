@@ -2,8 +2,8 @@
 //! and the MIDI that a block sends, encoded back into packets.
 
 use hapto_midi::{
-    Centred, Channel, Decoder, Group, Key, Message, Midi, MidiList, MidiOut, NoteId, NoteKey,
-    NoteOff, NoteOn, Pitch, Program,
+    Centred, Channel, Decoder, Group, Key, Message, Midi, MidiList, MidiOut, NoteKey, NoteOn,
+    Pitch, Program,
 };
 use hapto_ump::{Event, EventList, Origin};
 use proptest::prelude::*;
@@ -179,12 +179,15 @@ fn place() -> impl Strategy<Value = (Group, Channel)> {
 
 /// Generates a note's own key that names no note the decoder holds.
 fn note_key() -> impl Strategy<Value = NoteKey> {
-    (place(), 0_u8..128).prop_map(|((group, channel), key)| NoteKey {
-        group,
-        channel,
-        key: Key::new(key),
-        id: None,
-    })
+    (place(), 0_u8..128).prop_map(|((group, channel), key)| key_at(group, channel, key))
+}
+
+/// Returns `key` on `group` and `channel`, naming no note.
+fn key_at(group: Group, channel: Channel, key: u8) -> NoteKey {
+    let mut note = NoteKey::new(Key::new(key));
+    note.group = group;
+    note.channel = channel;
+    note
 }
 
 /// Generates every message that the decoder makes except SysEx.
@@ -204,13 +207,10 @@ fn note_message() -> impl Strategy<Value = Message<'static>> {
             Message::NoteOn(on)
         }),
         (place(), 0_u8..128, any::<u16>()).prop_map(|((group, channel), key, velocity)| {
-            Message::NoteOff(NoteOff {
-                id: NoteId::own(0),
-                group,
-                channel,
-                key: Key::new(key),
-                velocity: f32::from(velocity) / f32::from(u16::MAX),
-            })
+            let mut on = NoteOn::new(Key::new(key), 1.0);
+            on.group = group;
+            on.channel = channel;
+            Message::NoteOff(on.off(f32::from(velocity) / f32::from(u16::MAX)))
         }),
         // A note's registered controllers except its pitch, which comes back
         // as `NotePitch`.
@@ -297,23 +297,13 @@ fn channel_message() -> impl Strategy<Value = Message<'static>> {
         }),
         (place(), 0_u8..128, unit()).prop_map(|((group, channel), key, value)| {
             Message::NotePressure {
-                note: NoteKey {
-                    group,
-                    channel,
-                    key: Key::new(key),
-                    id: None,
-                },
+                note: key_at(group, channel, key),
                 value,
             }
         }),
         (place(), 0_u8..128, 0_u16..(127 * 512)).prop_map(|((group, channel), key, pitch)| {
             Message::NotePitch {
-                note: NoteKey {
-                    group,
-                    channel,
-                    key: Key::new(key),
-                    id: None,
-                },
+                note: key_at(group, channel, key),
                 pitch: Pitch::new(f32::from(pitch) / 512.0),
             }
         }),

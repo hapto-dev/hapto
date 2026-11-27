@@ -3968,7 +3968,10 @@ another key with `NoteOn::with_key`, its own pitch moving with it, and keeps its
 id, so its host knows it as the note it came from. A note it sends beside one it
 read, a chord's say, takes an id of its own, `NoteId::own`, which never meets a
 host's or one the decoder makes up. `Controller::registered` refuses 0/0, the
-bend range, which would never read.
+bend range, which would never read. A note-off keeps its attribute, which Hapto
+doesn't read, in a private field with an accessor, as a note-on does, so a
+note-off sent on carries it back. `NoteKey` is non-exhaustive and made with
+`NoteKey::new`, so both types can gain a field without breaking a plugin.
 
 A SysEx comes whole once its last packet does, from a buffer the decoder made.
 The decoder's tables are made with it, so decoding allocates nothing and never

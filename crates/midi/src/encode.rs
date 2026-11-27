@@ -1,7 +1,7 @@
 //! Encodes a block's outgoing messages as MIDI 2.0 packets.
 
 use hapto_ump::scale::{self, up_14_to_32};
-use hapto_ump::{Attribute, Bank, ChannelMessage, ChannelVoice, SysEx7};
+use hapto_ump::{Bank, ChannelMessage, ChannelVoice, SysEx7};
 
 use crate::message::Message;
 use crate::values::{Centred, Pitch, held};
@@ -40,7 +40,7 @@ fn note_message(message: &Message<'_>) -> Option<ChannelMessage> {
         Message::NoteOff(off) => ChannelMessage::NoteOff {
             note: off.key.wire(),
             velocity: sixteen(off.velocity),
-            attribute: Attribute::NONE,
+            attribute: off.attribute,
         },
         Message::NotePitch { note, pitch } => ChannelMessage::RegisteredPerNoteController {
             note: note.key.wire(),

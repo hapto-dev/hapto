@@ -4,7 +4,9 @@
 //! - SysEx joined across packets.
 //! - Each message's line.
 
-use hapto_midi::{Centred, Channel, Decoder, Group, Message, NoteId, Program, controller};
+use hapto_midi::{
+    Centred, Channel, Decoder, Group, Key, Message, NoteId, NoteOn, Program, controller,
+};
 use hapto_ump::SysExForm::{self, Complete, Continue, End, Start};
 use hapto_ump::{Attribute, Event, Origin, SysEx7, scale};
 use hapto_ump::{EventList, Midi1Message, Midi1Voice, Upgrade};
@@ -569,4 +571,20 @@ proptest! {
             prop_assert_eq!(decoder.sounding(), model.len());
         }
     }
+}
+
+#[test]
+fn a_note_off_keeps_its_attribute_in_and_out() {
+    let mut decoder = Decoder::new();
+    decode(&mut decoder, on(69, 0xFFFF));
+    // A note-off for A4 with the pitch attribute at 69.5.
+    let with_pitch = [0x4080_4503, 0x8000_0000 | (69 * 512 + 256)];
+    let Message::NoteOff(off) = decode(&mut decoder, with_pitch)[0] else {
+        panic!("a note-off");
+    };
+    assert_eq!(off.attribute(), Some(Attribute::pitch(69.5)));
+    let sent = hapto_midi::packets_of([(0, off.into())]);
+    assert_eq!(sent[0].words, [0x4080_4503, with_pitch[1], 0, 0]);
+    let plain = NoteOn::new(Key::A4, 1.0).off(0.5);
+    assert_eq!(plain.attribute(), None);
 }

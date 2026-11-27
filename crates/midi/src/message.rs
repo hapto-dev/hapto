@@ -89,7 +89,8 @@ impl NoteOn {
         NoteOn { id, ..self }
     }
 
-    /// Returns the note-off that ends this note, at `velocity`.
+    /// Returns the note-off that ends this note, at `velocity`, with no
+    /// attribute.
     pub fn off(&self, velocity: f32) -> NoteOff {
         NoteOff {
             id: self.id,
@@ -97,6 +98,7 @@ impl NoteOn {
             channel: self.channel,
             key: self.key,
             velocity,
+            attribute: Attribute::NONE,
         }
     }
 
@@ -160,6 +162,18 @@ pub struct NoteOff {
     /// From 0 to 1, or 0.5 if the sender gave none, as a MIDI 1.0 note-on at
     /// velocity 0 upgrades.
     pub velocity: f32,
+    pub(crate) attribute: Attribute,
+}
+
+impl NoteOff {
+    /// Returns the note-off's attribute as it came, which Hapto doesn't read,
+    /// or `None` if there is none.
+    ///
+    /// A note-off that a plugin sends on carries it, so a receiver that reads
+    /// it gets it back.
+    pub fn attribute(&self) -> Option<Attribute> {
+        (self.attribute != Attribute::NONE).then_some(self.attribute)
+    }
 }
 
 /// The key that a per-note message names, and the note, if its host named
@@ -192,6 +206,7 @@ pub struct NoteOff {
 /// assert_eq!((note.key.to_string(), note.id), ("C4".to_owned(), None));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct NoteKey {
     /// Its group.
     pub group: Group,
@@ -199,8 +214,33 @@ pub struct NoteKey {
     pub channel: Channel,
     /// The key.
     pub key: Key,
-    /// The note that it is for, or `None` if there is none.
+    /// The note that its host named, or `None` for every note on the key.
     pub id: Option<NoteId>,
+}
+
+impl NoteKey {
+    /// Returns `key` on the first group and channel, naming no note, for a
+    /// per-note message to every note on the key.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_midi::{Channel, Key, Message, NoteKey};
+    ///
+    /// // Half pressure on every note on E4 on channel 2.
+    /// let mut note = NoteKey::new(Key::new(64));
+    /// note.channel = Channel::number(2);
+    /// let pressure = Message::NotePressure { note, value: 0.5 };
+    /// assert_eq!(pressure.channel(), Some(Channel::number(2)));
+    /// ```
+    pub fn new(key: Key) -> Self {
+        NoteKey {
+            group: Group::FIRST,
+            channel: Channel::FIRST,
+            key,
+            id: None,
+        }
+    }
 }
 
 /// One decoded note or controller change, in MIDI 2.0's meanings.
