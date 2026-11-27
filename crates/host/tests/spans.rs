@@ -121,11 +121,14 @@ fn clocked() -> MidiList {
     list
 }
 
+/// A span's start and length, and each of its packets' frame and first word.
+type Spanned = (usize, usize, Vec<(u32, u32)>);
+
 #[test]
 fn a_clock_inside_a_span_is_in_its_packets_and_cuts_no_span() {
     let list = clocked();
     let mut buffer = AudioBuf::<Mono>::new(8);
-    let got: Vec<(usize, usize, Vec<(u32, u32)>)> = Spans::new(buffer.audio(), list.midi())
+    let got: Vec<Spanned> = Spans::new(buffer.audio(), list.midi())
         .map(|span| {
             let packets = span
                 .midi
