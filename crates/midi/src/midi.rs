@@ -274,8 +274,8 @@ impl Room {
 ///
 /// Like JUCE's `MidiBuffer`, it yields each message with its frame, in order
 /// of arrival, and can be read any number of times. [`packets`](Self::packets)
-/// keeps the original packets unchanged, for a plugin such as an echo or a
-/// recorder.
+/// keeps the packets as they reached the plugin, for a plugin such as an echo
+/// or a recorder, and [`MidiOut::thru`] sends them on.
 ///
 /// [`Block::midi`]: https://docs.rs/hapto-host/latest/hapto_host/struct.Block.html#structfield.midi
 ///
@@ -318,7 +318,25 @@ impl<'a> Midi<'a> {
         }
     }
 
-    /// Returns the original packets, unchanged, each at its frame.
+    /// Returns the packets as they reached the plugin, each at its frame.
+    ///
+    /// They hold what the decoder doesn't read too, such as the clock, the
+    /// transport and an 8-bit SysEx, and every value exactly. A MIDI 1.0
+    /// host's MIDI arrives upgraded to MIDI 2.0 by the specification's
+    /// Default Translation, so a destination that takes MIDI 1.0 gets it back
+    /// downgraded, not as the host sent it. Some messages then change in form
+    /// only:
+    ///
+    /// - A note-on at velocity 0 returns as a note-off at velocity 64.
+    /// - A parameter number's address is sent again with every value.
+    /// - Bank select comes twice before a program change.
+    ///
+    /// And some change in meaning:
+    ///
+    /// - Data increment and decrement lose the number that they step.
+    /// - The null parameter number vanishes.
+    /// - A bank is held, and sent again with every later program change.
+    /// - Controllers 6 and 38 sent with no parameter number selected vanish.
     pub fn packets(&self) -> Packets<'a> {
         Packets {
             packets: self.packets.iter(),
@@ -531,19 +549,19 @@ impl<'a> MidiOut<'a> {
         MidiOut { packets }
     }
 
-    /// Encodes `message` and sends it at `frame`.
+    /// Encodes `message` anew and sends it at `frame`.
     ///
     /// The message can be the plugin's own, a note moved with
     /// [`NoteOn::with_key`](crate::NoteOn::with_key), or a message that
-    /// arrived, passed on as MIDI thru, which is never implicit.
+    /// arrived. One that arrived goes out as its decoded values say, at `f32`
+    /// precision, so for MIDI thru, [`thru`](Self::thru) sends the packets as
+    /// they are.
     ///
     /// A note keeps its attribute and id, so a note that its host named goes
     /// out under the host's id, in the packet's origin, where the host can
     /// match it. A note sent beside it takes an id from
-    /// [`NoteId::own`](crate::NoteId::own). Values go out at `f32` precision,
-    /// so for the exact packets, extend with [`Midi::packets`]. A SysEx goes
-    /// out whole or not at all, and one that doesn't fit counts as one
-    /// dropped message.
+    /// [`NoteId::own`](crate::NoteId::own). A SysEx goes out whole or not at
+    /// all, and one that doesn't fit counts as one dropped message.
     ///
     /// Thread: audio. Allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
@@ -575,6 +593,38 @@ impl<'a> MidiOut<'a> {
     /// builds its own packets.
     pub fn send_packet(&mut self, packet: Event) {
         self.packets.push(packet);
+    }
+
+    /// Sends `midi`'s packets on as they are, each at its frame: MIDI thru.
+    ///
+    /// It passes on what the plugin doesn't read too, and every value
+    /// exactly. A MIDI 1.0 destination gets MIDI 1.0 back changed where
+    /// [`Midi::packets`] lists.
+    ///
+    /// Thread: audio. Allocates nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_midi::{MidiList, MidiOut};
+    /// use hapto_ump::{Event, EventList};
+    ///
+    /// // The timing clock, which no message stands for, and a note.
+    /// let mut packets = EventList::with_capacity(4);
+    /// packets.push(Event::new(0, [0x10F8_0000, 0, 0, 0]));
+    /// packets.push(Event::new(3, [0x4090_3C00, 0xFFFF_0000, 0, 0]));
+    /// let mut list = MidiList::new();
+    /// list.read(&packets, 16);
+    ///
+    /// let mut sent = EventList::with_capacity(4);
+    /// MidiOut::new(&mut sent).thru(list.midi());
+    /// assert_eq!(sent.as_slice(), packets.as_slice());
+    /// ```
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn thru(&mut self, midi: Midi<'_>) {
+        for packet in midi.packets() {
+            self.send_packet(packet);
+        }
     }
 
     /// Returns how many messages found no room in the block, a SysEx as one.
@@ -626,35 +676,11 @@ pub fn packets_of<'m>(messages: impl IntoIterator<Item = (usize, Message<'m>)>) 
         })
         .fold(0_usize, usize::saturating_add);
     let mut packets = EventList::with_capacity(room);
-    MidiOut::new(&mut packets).extend(messages);
-    packets.as_slice().to_vec()
-}
-
-/// Sends each message at its frame, as [`MidiOut::send`] does. MIDI thru is
-/// `midi_out.extend(midi)`.
-///
-/// # Examples
-///
-/// ```
-/// use hapto_midi::{MidiList, MidiOut};
-/// use hapto_ump::{Event, EventList};
-///
-/// let mut packets = EventList::with_capacity(4);
-/// packets.push(Event::new(3, [0x4090_3C00, 0xFFFF_0000, 0, 0]));
-/// let mut list = MidiList::new();
-/// list.read(&packets, 16);
-///
-/// // Everything that arrived, sent on.
-/// let mut sent = EventList::with_capacity(4);
-/// MidiOut::new(&mut sent).extend(list.midi());
-/// assert_eq!(sent.as_slice()[0].offset, 3);
-/// ```
-impl<'m> Extend<(usize, Message<'m>)> for MidiOut<'_> {
-    fn extend<I: IntoIterator<Item = (usize, Message<'m>)>>(&mut self, messages: I) {
-        for (frame, message) in messages {
-            self.send(frame, message);
-        }
+    let mut out = MidiOut::new(&mut packets);
+    for (frame, message) in messages {
+        out.send(frame, message);
     }
+    packets.as_slice().to_vec()
 }
 
 /// Sends each packet unchanged, as [`MidiOut::send_packet`] does.

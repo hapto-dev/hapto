@@ -81,6 +81,7 @@ fn reading_a_block_and_sending_does_not_allocate() {
                     seen += 1;
                 }
                 out.extend(part.packets());
+                out.thru(part);
             }
             MidiOut::new(&mut sent).send(0, NoteOn::new(Key::C4, 1.0));
         }

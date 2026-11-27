@@ -251,7 +251,9 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d23-how-the-processor-sends-midi)
 
 - test `crates/midi/tests/send.rs`: `a_sysex_goes_out_whole_or_not_at_all`
-- `crates/midi/src/midi.rs`: `MidiOut::send`, `named`
+- `crates/midi/src/midi.rs`: `MidiOut::send`, `named`, `MidiOut::thru`, `Midi::packets`
+- test `crates/host/tests/cabi_midi.rs`: `midi_1_thru_comes_back_changed_where_the_upgrade_and_downgrade_say`
+- test `examples/midi-probe/tests/probe.rs`: `a_clock_and_a_key_struck_twice_come_back_out_as_sent`
 - test `crates/midi/tests/block.rs`: `a_note_its_host_named_goes_out_under_the_hosts_id_and_one_made_up_under_none`
 - `crates/host/src/audio.rs`: `Block`
 - `crates/host/src/engine/process.rs`: `pieces`

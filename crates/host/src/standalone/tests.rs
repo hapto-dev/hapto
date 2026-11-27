@@ -780,7 +780,7 @@ impl Plugin for Listener {
     }
 }
 
-/// MIDI thru, which sends on every message that it reads at its frame.
+/// MIDI thru, which sends on every packet as it came.
 struct Forwarding;
 
 impl Processor for Forwarding {
@@ -790,7 +790,7 @@ impl Processor for Forwarding {
         let Block {
             midi, mut midi_out, ..
         } = block;
-        midi_out.extend(midi);
+        midi_out.thru(midi);
         Status::Continue
     }
 }
@@ -856,7 +856,7 @@ impl Processor for Bare {
         let Block {
             midi, mut midi_out, ..
         } = block;
-        midi_out.extend(midi);
+        midi_out.thru(midi);
         Status::Continue
     }
 }

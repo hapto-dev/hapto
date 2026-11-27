@@ -530,9 +530,13 @@ into messages, each at its frame, with the packets they came in beside them
 (D116). The engine decodes every block, read or not, with a decoder that lives
 with the processor, so a note or a SysEx that spans blocks stays right; a block
 in pieces hands each piece its share, at frames from its own start. `midi_out`
-sends a message encoded anew, one that arrived on, as MIDI thru, which is never
-implicit, a note its host named keeping the host's id, or packets as they are,
-all into one list in the order the plugin sends them, whose capacity
+sends a message encoded anew, a note its host named keeping the host's id, or
+packets as they are, and `MidiOut::thru` sends a block's packets on as they
+came, as MIDI thru, which is never implicit. A message that arrived and is sent
+anew goes out as its decoded values say, so thru by messages would lose the
+clock, the transport and what else the decoder doesn't read, and a key struck
+twice would come back with two note-offs. All of it goes into one list in the
+order the plugin sends it, whose capacity
 `ProcessSetup::max_out_events` fixes at activation (past it, dropped and
 counted), a SysEx whole or not at all. One sent past its piece's end goes at the
 piece's last frame, as MIDI in does, so nothing lands in a later piece or past
@@ -3688,12 +3692,20 @@ with no host below it.
 
 **Rust.** MIDI 2.0. Everything above the exporters reads MIDI 2.0's channel
 voice messages, a `ChannelMessage` per status at MIDI 2.0's widths, so a
-processor and learn read one protocol. MIDI 1.0 is upgraded on the way in
-with `Upgrade`, by the Default Translation in appendix D of the UMP and MIDI
-2.0 Protocol specification. Values scale Min-Center-Max, a note-on at velocity
-0 becomes a note-off at the centre velocity, controllers 0 and 32 wait for the
-program change that carries their bank, and an RPN or NRPN becomes one
-registered or assignable controller.
+processor and learn read one protocol, and nothing above the exporters
+interprets MIDI 1.0. MIDI 1.0 is upgraded on the way in with `Upgrade`, by the
+Default Translation in appendix D of the UMP and MIDI 2.0 Protocol
+specification. Values scale Min-Center-Max, a note-on at velocity 0 becomes a
+note-off at the centre velocity, controllers 0 and 32 wait for the program
+change that carries their bank, and an RPN or NRPN becomes one registered or
+assignable controller.
+
+A plugin's MIDI thru passes the upgraded packets on, so a destination that
+takes MIDI 1.0 gets them back downgraded, changed in the places that
+`Midi::packets` lists, such as a note-on at velocity 0 that returns as a
+note-off, or an increment that loses the number it steps. A caller of the C
+interface that takes MIDI 2.0 accepts any packet type. Open: exact thru in a
+MIDI 1.0 host, which sends the host's packets from before the upgrade.
 
 An exporter hands the engine its host's packets for each block as they come,
 and the engine upgrades them as they arrive, with an `Upgrade` of the

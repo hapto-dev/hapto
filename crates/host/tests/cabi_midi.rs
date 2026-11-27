@@ -14,7 +14,7 @@ use hapto_host::{
 use hapto_midi::Dropped;
 use hapto_ump::SysEx7;
 
-/// MIDI thru, each message at its frame.
+/// MIDI thru, which sends on every packet as it came.
 struct Thru;
 
 struct ThruProcessor;
@@ -26,7 +26,7 @@ impl Processor for ThruProcessor {
         let Block {
             midi, mut midi_out, ..
         } = block;
-        midi_out.extend(midi);
+        midi_out.thru(midi);
         Status::Continue
     }
 }
@@ -149,7 +149,7 @@ fn midi_1_in_is_upgraded_and_goes_out_as_midi_2() {
 }
 
 #[test]
-fn a_caller_that_takes_midi_1_alone_gets_it_back_as_it_sent_it() {
+fn a_caller_that_takes_midi_1_alone_gets_a_note_and_a_controller_back_as_sent() {
     let host = running();
     let sent = [
         packet(0, 0x2090_3C7F),
@@ -503,4 +503,57 @@ fn a_block_of_no_frames_on_one_thread_plays_in_the_next_block_on_another() {
     });
     let (messages, _) = heard_in(&host, 16, &[], 0).expect("played");
     assert!(messages[0].1.starts_with("note on C4"), "{messages:?}");
+}
+
+#[test]
+fn midi_1_thru_comes_back_changed_where_the_upgrade_and_downgrade_say() {
+    let host = running();
+    let control =
+        |frame, controller: u32, value: u32| packet(frame, 0x20B0_0000 | controller << 8 | value);
+    let sent = [
+        // A note-on at velocity 0.
+        packet(0, 0x2090_3C00),
+        // The bend range by its high byte alone.
+        control(1, 101, 0),
+        control(1, 100, 0),
+        control(1, 6, 2),
+        // A data increment, then the null parameter number and a data entry
+        // with none selected.
+        control(2, 96, 1),
+        control(3, 101, 127),
+        control(3, 100, 127),
+        control(4, 6, 5),
+        // Bank 1/2 and program 6, then program 8 alone.
+        control(5, 0, 1),
+        control(5, 32, 2),
+        packet(5, 0x20C0_0500),
+        packet(6, 0x20C0_0700),
+    ];
+    let out = play(&host, &sent, 32, true);
+    let heads: Vec<(u32, u32)> = out.iter().map(|p| (p.frame, p.words[0])).collect();
+    assert_eq!(
+        heads,
+        [
+            // A note-off at velocity 64.
+            (0, 0x2080_3C40),
+            // The address sent with its value, and a low byte of 0.
+            (1, 0x20B0_6500),
+            (1, 0x20B0_6400),
+            (1, 0x20B0_0602),
+            (1, 0x20B0_2600),
+            // The increment without the number it steps.
+            (2, 0x20B0_6001),
+            // The null number and the data entry under it are gone. Bank
+            // select comes twice before the program.
+            (5, 0x20B0_0001),
+            (5, 0x20B0_2002),
+            (5, 0x20B0_0001),
+            (5, 0x20B0_2002),
+            (5, 0x20C0_0500),
+            // The bank is held and sent again with the next program.
+            (6, 0x20B0_0001),
+            (6, 0x20B0_2002),
+            (6, 0x20C0_0700),
+        ]
+    );
 }

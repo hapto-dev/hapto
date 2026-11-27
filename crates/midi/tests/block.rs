@@ -172,7 +172,9 @@ fn a_note_its_host_named_goes_out_under_the_hosts_id_and_one_made_up_under_none(
     midi.read(&list, 16);
     let mut sent = EventList::with_capacity(8);
     let mut out = MidiOut::new(&mut sent);
-    out.extend(midi.midi());
+    for (frame, message) in midi.midi() {
+        out.send(frame, message);
+    }
     let origins: Vec<Origin> = sent.as_slice().iter().map(|e| e.origin).collect();
     let host = Origin::Note { id: 7 };
     assert_eq!(origins, [host, host, host, Origin::Midi2]);

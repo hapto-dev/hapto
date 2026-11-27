@@ -9,7 +9,7 @@ use super::{Sender, note_on, play, playing};
 use crate::layout::Stereo;
 use crate::{Block, Event, Processor, Status};
 
-/// A MIDI thru, which sends on every message it reads at its frame.
+/// A MIDI thru, which sends on every packet as it came.
 #[derive(Default)]
 struct Thru;
 
@@ -20,7 +20,7 @@ impl Processor for Thru {
         let Block {
             midi, mut midi_out, ..
         } = block;
-        midi_out.extend(midi);
+        midi_out.thru(midi);
         Status::Continue
     }
 }

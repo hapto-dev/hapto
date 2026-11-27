@@ -58,6 +58,8 @@ extern "C" {
 //
 // The plugin then downgrades what it sends with the specification's
 // Default Translation, to channel and system messages and 7-bit SysEx.
+// A caller that does not set it accepts any packet type, MIDI 2.0's and
+// those that MIDI 1.0 has no bytes for, such as utility and flex data.
 #define HAPTO_MIDI_OUT_1 1u
 
 // A parameter whose value is a number in a range, continuous or

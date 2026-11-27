@@ -157,7 +157,7 @@ impl<R> Active<R> {
 /// The block takes them in time order, and those at one frame in the order
 /// that they came, because VST3 hands each controller over in a queue of its
 /// own and its notes in a list beside them. Once they are in order, MIDI 1.0
-/// is upgraded to MIDI 2.0, so nothing above reads MIDI 1.0.
+/// is upgraded to MIDI 2.0, so nothing above interprets MIDI 1.0.
 #[cfg_attr(
     not(any(feature = "standalone", feature = "cabi", feature = "vst3", test)),
     expect(dead_code, reason = "no exporter is built")

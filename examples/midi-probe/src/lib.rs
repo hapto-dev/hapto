@@ -11,8 +11,9 @@
 //! - A channel's volume (controller 7) sets its notes' level.
 //! - All notes off and all sound off release the channel's notes.
 //!
-//! Every message goes back out at its frame as it came, so a host's MIDI
-//! monitor, or a track that records the probe, shows what reached the plugin.
+//! Every packet goes back out at its frame as it came, through
+//! `MidiOut::thru`, so a host's MIDI monitor, or a track that records the
+//! probe, shows what reached the plugin.
 //!
 //! - With the `vst3` feature, on by default, its `cdylib` is a VST3 module
 //!   through Hapto's exporter.
@@ -267,10 +268,10 @@ impl Processor for Probe {
     type Layout = StereoOut;
 
     fn process(&mut self, block: Block<'_, StereoOut>) -> Status {
-        // Every message goes back out at its frame, as it came.
+        // Every packet goes back out at its frame, as it came.
         let midi = block.midi;
         let (spans, mut midi_out) = block.spans_and_out();
-        midi_out.extend(midi);
+        midi_out.thru(midi);
         for mut span in spans {
             for message in span.midi.messages() {
                 self.apply(&message);

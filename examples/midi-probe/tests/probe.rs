@@ -82,3 +82,33 @@ fn a_released_note_falls_silent_and_the_block_sleeps() {
     assert_eq!(last.0, STATUS_SLEEP, "the probe sleeps once its notes end");
     assert!(last.1 < 1e-3, "and is silent: {}", last.1);
 }
+
+#[test]
+fn a_clock_and_a_key_struck_twice_come_back_out_as_sent() {
+    let host = running();
+    // The timing clock, then two note-ons and a note-off of one key, as a
+    // MIDI 1.0 host sends them. The note-off is a note-off's own status,
+    // since a note-on at velocity 0 comes back as a note-off.
+    let packet = |frame, first| HaptoPacket {
+        frame,
+        words: [first, 0, 0, 0],
+    };
+    let sent = [
+        packet(0, 0x10F8_0000),
+        packet(1, 0x2090_3C7F),
+        packet(2, 0x2090_3C7F),
+        packet(3, 0x2080_3C40),
+    ];
+    let (mut left, mut right) = ([0.0_f32; FRAMES], [0.0_f32; FRAMES]);
+    let mut out = [HaptoPacket::NONE; 16];
+    let midi = MidiBlock {
+        midi_in: &sent,
+        midi_out: &mut out,
+        midi_1_out: true,
+        midi_in_dropped: 0,
+    };
+    let (_, count) = host.process_with_midi(&mut [&mut left[..], &mut right[..]], FRAMES, midi);
+    let heads: Vec<(u32, u32)> = out[..count].iter().map(|p| (p.frame, p.words[0])).collect();
+    let expected: Vec<(u32, u32)> = sent.iter().map(|p| (p.frame, p.words[0])).collect();
+    assert_eq!(heads, expected);
+}
