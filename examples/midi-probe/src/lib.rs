@@ -4,8 +4,9 @@
 //! Each note plays a sine at its pitch, as loud as its velocity.
 //!
 //! - A note's own pitch, bend, pressure and volume move it, so a VST3 host's
-//!   note expressions and MIDI 2.0's per-note controllers are heard.
-//!   Pressure adds the octave above.
+//!   note expressions and MIDI 2.0's per-note controllers are heard. One that
+//!   no host named moves every note on its key, as a keyboard's poly
+//!   aftertouch does. Pressure adds the octave above.
 //! - A channel's pitch bend moves its notes by its bend range, two semitones
 //!   until a host sets another.
 //! - A channel's volume (controller 7) sets its notes' level.
@@ -31,7 +32,7 @@ use std::f32::consts::TAU;
 
 use hapto_host::layout::StereoOut;
 use hapto_host::midi::controller::{self, number};
-use hapto_host::midi::{Channel, Group, Message, NoteId, NoteKey, NoteOn, PerChannel, Pitch};
+use hapto_host::midi::{Channel, Group, Key, Message, NoteId, NoteKey, NoteOn, PerChannel, Pitch};
 use hapto_host::{AddSample, Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
 
 /// How many notes sound at once. A further note takes the quietest voice.
@@ -90,9 +91,8 @@ pub struct Probe {
 /// One sine, and the note it plays.
 #[derive(Debug, Clone, Copy, Default)]
 struct Voice {
-    /// The note, and the group and channel that it came on, or `None` while
-    /// silent.
-    note: Option<(NoteId, Group, Channel)>,
+    /// The note it plays, or `None` while silent.
+    note: Option<Sounding>,
     /// Whether its key is still down.
     held: bool,
     /// Its pitch, in semitones above key 0.
@@ -111,6 +111,15 @@ struct Voice {
     step: f32,
     /// What its sine is multiplied by, as of the span's start.
     gain: f32,
+}
+
+/// A voice's note: its id, and the group, channel and key that it came on.
+#[derive(Debug, Clone, Copy)]
+struct Sounding {
+    id: NoteId,
+    group: Group,
+    channel: Channel,
+    key: Key,
 }
 
 /// What a channel's messages set for its notes.
@@ -151,7 +160,7 @@ impl Probe {
             Message::NoteOn(note) => self.start(note),
             Message::NoteOff(note) => {
                 for voice in &mut self.voices {
-                    if voice.note.is_some_and(|(id, ..)| id == note.id) {
+                    if voice.note.is_some_and(|sounding| sounding.id == note.id) {
                         voice.held = false;
                     }
                 }
@@ -182,10 +191,9 @@ impl Probe {
                 ..
             } => {
                 for voice in &mut self.voices {
-                    if voice
-                        .note
-                        .is_some_and(|(_, on, at)| on == *group && at == *channel)
-                    {
+                    if voice.note.is_some_and(|sounding| {
+                        (sounding.group, sounding.channel) == (*group, *channel)
+                    }) {
                         voice.held = false;
                     }
                 }
@@ -207,7 +215,12 @@ impl Probe {
         });
         if let Some(voice) = quietest {
             *voice = Voice {
-                note: Some((note.id, note.group, note.channel)),
+                note: Some(Sounding {
+                    id: note.id,
+                    group: note.group,
+                    channel: note.channel,
+                    key: note.key,
+                }),
                 held: true,
                 pitch: note.pitch().semitones(),
                 volume: 1.0,
@@ -217,12 +230,23 @@ impl Probe {
         }
     }
 
-    /// Changes the voice, if any, that plays the note that `key` names, which
-    /// the decoder has already found.
-    fn each_on(&mut self, key: NoteKey, change: impl FnOnce(&mut Voice)) {
-        let playing = |voice: &&mut Voice| voice.note.is_some_and(|(id, ..)| Some(id) == key.id);
-        if let Some(voice) = self.voices.iter_mut().find(playing) {
-            change(voice);
+    /// Changes the voices that a note's own message is for: the voice that
+    /// plays the note its host named, or with no name every voice on its key,
+    /// releasing ones included, since MIDI 2.0 shares a key's per-note
+    /// controllers among its notes. The probe reads no per-note management,
+    /// so it detaches no voice.
+    fn each_on(&mut self, key: NoteKey, mut change: impl FnMut(&mut Voice)) {
+        let for_it = |sounding: Sounding| match key.id {
+            Some(id) => sounding.id == id,
+            None => {
+                (sounding.group, sounding.channel, sounding.key)
+                    == (key.group, key.channel, key.key)
+            }
+        };
+        for voice in &mut self.voices {
+            if voice.note.is_some_and(for_it) {
+                change(voice);
+            }
         }
     }
 
@@ -230,7 +254,7 @@ impl Probe {
     /// the span's start.
     fn tune(&mut self) {
         for voice in &mut self.voices {
-            let Some((_, group, channel)) = voice.note else {
+            let Some(Sounding { group, channel, .. }) = voice.note else {
                 continue;
             };
             let channel = self.channels[(group, channel)];

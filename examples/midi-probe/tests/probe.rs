@@ -112,3 +112,19 @@ fn a_clock_and_a_key_struck_twice_come_back_out_as_sent() {
     let expected: Vec<(u32, u32)> = sent.iter().map(|p| (p.frame, p.words[0])).collect();
     assert_eq!(heads, expected);
 }
+
+#[test]
+fn a_keys_pressure_that_no_host_named_reaches_the_note_on_it() {
+    let host = running();
+    let packet = |frame, first| HaptoPacket {
+        frame,
+        words: [first, 0, 0, 0],
+    };
+    // C4 from a MIDI 1.0 keyboard, which names no note, held past its
+    // attack.
+    play(&host, &[packet(0, 0x2090_3C7F)]);
+    let (_, unpressed, _) = play(&host, &[]);
+    // Its poly aftertouch at full, which adds the octave above.
+    let (_, pressed, _) = play(&host, &[packet(0, 0x20A0_3C7F)]);
+    assert!(pressed > unpressed * 1.2, "{unpressed} then {pressed}");
+}
