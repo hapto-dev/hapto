@@ -152,7 +152,7 @@ comments never cite an id: they state the reason in words, and
 | D113 | [Where do the audio types live? (D112)](#d113-the-audio-types-crate) | In `hapto-audio`, a core crate of layer 1 beside `hapto-params` and `hapto-ump`, which `hapto-host` re-exports, so code that only writes audio, such as a voice, needs no host. | decided |
 | D114 | [Which MIDI does Hapto pass inside, and how does MIDI 1.0 reach it? (D10, D23, D70)](#d114-midi-20-inside) | MIDI 2.0: `ChannelVoice` reads and writes MIDI 2.0's channel voice messages alone. The engine upgrades MIDI 1.0 on the way in with `Upgrade`, for every exporter, and an exporter downgrades with `Downgrade` only for a destination that takes MIDI 1.0 alone, both by the specification's Default Translation. Each packet keeps its `Origin`, so learn reads a value upgraded from MIDI 1.0 at the width it was sent at. | to confirm |
 | D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx reaches a block whole. WinMM is its only backend so far. | decided |
-| D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on to its note-off, the host's where it names one, a note's own message names its key and the note its host named or else the newest on it, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | decided |
+| D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -1250,8 +1250,12 @@ VST3's 0 dB reads as 1 and its boost past it is held there; the pan, expression
 and brightness as the controllers of those numbers; and the vibrato as
 controller 77, vibrato depth. A note expression names its note alone, so the
 component keeps the channel and key of each note its host named, from block to
-block, and forgets them at an activation; one for a note it never saw is
-dropped. Controllers come through hidden proxies (D22).
+block and through the note's release, and forgets them at an activation. Its
+table holds as many notes as the decoder's. A note-on under an id it holds
+takes that note's place, and a full table gives up the ended note whose
+note-off is oldest, then the oldest note that sounds. An expression for a note
+it never saw is dropped, uncounted, because a late expression for a voice that
+has ended is normal. Controllers come through hidden proxies (D22).
 
 For a plugin that declares MIDI out, what it sent goes to the host's output
 events in the order it sent it, at or before the block's last frame. A note goes
@@ -3930,19 +3934,32 @@ by `ControllerValue`, as a profile's enums will. The `http` crate's typed
 header names are the model: the typed key is the short name, and the plain
 number is reached beside it.
 
-A note is a `NoteId` from its note-on to its note-off: the host's own where its
-format names notes, which its exporter puts in the packet's `Origin::Note`,
-otherwise one the decoder makes up, with the top bit set so it never meets a
-host's. A note-off ends every note on its key, one message for each, or the note
-its host named alone, under the host's id whether or not the decoder holds it. A
-note-off for a key with no note the decoder knows of still comes, under one no
-note has, so a plugin that ends notes by key hears it. All Notes Off, All Sound
-Off and the mode messages end a channel's notes within its group, as MIDI 2.0's
-channel mode messages read. A note's own message names its `NoteKey`: its key,
-and the note its host named, if that one sounds there, and none if not; with no
-name, the newest note sounding on it, since MIDI 2.0 lets a note's controllers
-come before its note does and gives a key's older note no more of them. Per-note
-management's detach leaves the key's notes without them until its next note-on.
+A note is a `NoteId` from its note-on until its voice ends: the host's own
+where its format names notes, which its exporter puts in the packet's
+`Origin::Note`, otherwise one the decoder makes up, with the top bit set so it
+never meets a host's. A note-off ends every note held on its key, one message
+for each, or the note its host named alone. A host's note-off that names a note
+the key does not hold ends the key's held notes instead, each under its own id,
+because a host that sends a stale id means the note it last played there.
+Cubase 12 and 13 on Windows send the second note-off of a key played twice
+under the pedal with the first note's id. With none held there, the note-off
+comes under the host's id. A note-off for a key with no note the decoder knows
+of still comes, under one no note has, so a plugin that ends notes by key hears
+it. All Notes Off, All Sound Off and the mode messages end a channel's notes
+within its group, as MIDI 2.0's channel mode messages read.
+
+A note's own message names its `NoteKey`: its key, and the note only where its
+host named one. A named message names that note whether or not the decoder
+holds it, because a note rings on in its release and a host may send its
+expression then, as VST3's guide says to expect. The VST3 exporter keeps a named
+note's key and tuning after its note-off for the same reason, and its full table
+gives up the ended note whose note-off is oldest before any note that sounds. A
+message no host named names no note. It is for every voice on the key that
+per-note management has not detached, releasing voices included, because MIDI
+2.0 shares a key's per-note controllers among its notes, and a drum module's
+pressure after a cymbal's note-off chokes the cymbal that still rings. The
+plugin tracks detach, as the voices it plays are its own.
+
 Registered parameter 0 is `BendRange`, in semitones, and a note's pitch comes
 with its note-on, as MIDI 2.0's pitch attribute, or on its own, as registered
 per-note controller 3. Relative registered and assignable controllers are not
@@ -3966,9 +3983,13 @@ the processor, and a block hands it out as `Midi` (D23).
 **Alternatives.** The alternatives were MIDI 1.0 bytes with accessors, as JUCE
 hands them, which D114 rules out; values at their widths, raw, which leaves
 every plugin to scale them and to know which rest at a centre; a note named by
-its key alone, which loses the second note on a key and a host's note ids; and
+its key alone, which loses the second note on a key and a host's note ids;
 a note's own message named by its id alone, which has nowhere to put a
-controller sent before its note.
+controller sent before its note; a message no host named sent to the newest
+note on its key, which MIDI 2.0's shared per-note controllers contradict and
+which misses a note in its release; and one such message for each note the
+decoder holds on the key, which misses a releasing note too, so a plugin must
+apply the message by key anyway.
 
 ## How to read this
 

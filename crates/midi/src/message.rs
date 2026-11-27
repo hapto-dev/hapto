@@ -162,20 +162,20 @@ pub struct NoteOff {
     pub velocity: f32,
 }
 
-/// The key that a per-note message names, and the note sounding on it.
+/// The key that a per-note message names, and the note, if its host named
+/// one.
 ///
-/// Match a voice by its [`id`](Self::id), which the decoder has found, not
-/// by its key, because two notes can sound on one key.
+/// MIDI 2.0 addresses a per-note message by key, and every note on a key
+/// shares the key's per-note controllers, so apply one by its
+/// [`id`](Self::id):
 ///
-/// MIDI 2.0 addresses a per-note message by key, and the message can come
-/// before the key's note, so it can name a key with no note. The note that
-/// it names:
+/// - With an id, it is for that note alone, whether it is held or in its
+///   release. A host that names its notes, as VST3 does, sends one.
+/// - With none, it is for every voice on the key that per-note management
+///   has not detached, releasing voices included. A drum module's pressure
+///   after a cymbal's note-off chokes the cymbal that still rings.
 ///
-/// - With two notes on one key, it is the newer, because under MIDI 2.0's
-///   per-note management the older takes no more per-note messages.
-/// - A host that names its notes, as VST3 does, names the note itself, older
-///   or not.
-/// - A note that no longer sounds, or that is detached, gives none.
+/// The message can come before the key's note, which then starts from it.
 ///
 /// # Examples
 ///
@@ -462,13 +462,14 @@ impl<'a> Message<'a> {
     /// use hapto_midi::{Decoder, Key};
     /// use hapto_ump::Event;
     ///
-    /// // A note-on for C4, then its pressure.
+    /// // A note-on for C4 names its note, and then C4's pressure names the key.
     /// let mut decoder = Decoder::new();
     /// let on = Event::new(0, [0x4090_3C00, 0xFFFF_0000, 0, 0]);
     /// let pressure = Event::new(0, [0x40A0_3C00, 0x8000_0000, 0, 0]);
-    /// let id = decoder.decode(&on).next().and_then(|message| message.note()).and_then(|note| note.id);
-    /// let note = decoder.decode(&pressure).next().and_then(|message| message.note()).expect("a note's");
-    /// assert_eq!((note.key, note.id), (Key::new(60), id));
+    /// let note = decoder.decode(&on).next().and_then(|message| message.note()).expect("a note's");
+    /// assert!(note.id.is_some());
+    /// let key = decoder.decode(&pressure).next().and_then(|message| message.note()).expect("a note's");
+    /// assert_eq!((key.key, key.id), (Key::new(60), None), "for every note on C4");
     /// ```
     pub fn note(&self) -> Option<NoteKey> {
         let event = |group, channel, key, id| NoteKey {

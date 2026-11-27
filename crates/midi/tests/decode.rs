@@ -201,23 +201,56 @@ fn a_note_off_ends_every_note_on_its_key_and_one_with_none_still_comes() {
 }
 
 #[test]
-fn a_notes_own_message_names_its_key_and_the_newest_note_on_it() {
+fn a_notes_own_message_that_no_host_named_is_for_its_key_and_names_no_note() {
     let mut decoder = Decoder::new();
     let pressure = [0x40A0_3C00, u32::MAX];
-    let before = decode(&mut decoder, pressure);
-    assert!(matches!(before[0], Message::NotePressure { note, value: 1.0 } if note.id.is_none()));
+    let names_no_note = |messages: &[Message<'_>]| {
+        matches!(
+            messages,
+            [Message::NotePressure { note, value: 1.0 }] if note.id.is_none() && note.key.wire() == 60
+        )
+    };
+    assert!(
+        names_no_note(&decode(&mut decoder, pressure)),
+        "before a note"
+    );
+    // Two notes on the key take one pressure for the key, not one each, and
+    // the note-off still ends both.
+    let a = note_id(&decode(&mut decoder, on(60, 0xFFFF))[0]);
+    let b = note_id(&decode(&mut decoder, on(60, 0xFFFF))[0]);
+    assert!(
+        names_no_note(&decode(&mut decoder, pressure)),
+        "while two sound"
+    );
+    let ended: Vec<NoteId> = decode(&mut decoder, off(60)).iter().map(note_id).collect();
+    assert_eq!(ended, [a, b]);
+    // Per-note management detaches notes for the plugin to track, and the
+    // message stays the key's.
     decode(&mut decoder, on(60, 0xFFFF));
-    let newer = note_id(&decode(&mut decoder, on(60, 0xFFFF))[0]);
-    let during = decode(&mut decoder, pressure);
-    assert!(matches!(during[0], Message::NotePressure { note, .. } if note.id == Some(newer)));
-    // Once detached, the key's notes take no more per-note messages.
-    decode(&mut decoder, [0x40F0_3C02, 0]);
-    let after = decode(&mut decoder, pressure);
-    assert!(matches!(after[0], Message::NotePressure { note, .. } if note.id.is_none()));
-    // A new note on the key takes them again.
-    let next = note_id(&decode(&mut decoder, on(60, 0xFFFF))[0]);
-    let again = decode(&mut decoder, pressure);
-    assert!(matches!(again[0], Message::NotePressure { note, .. } if note.id == Some(next)));
+    let detach = decode(&mut decoder, [0x40F0_3C02, 0]);
+    assert!(matches!(
+        detach[..],
+        [Message::NoteManagement { note, detach: true, .. }] if note.id.is_none()
+    ));
+    assert!(
+        names_no_note(&decode(&mut decoder, pressure)),
+        "once detached"
+    );
+}
+
+#[test]
+fn a_cymbal_choked_after_its_note_off_takes_its_keys_pressure() {
+    // An electronic drum kit's crash: the note-on and note-off within
+    // milliseconds, then full pressure when the drummer grabs the cymbal,
+    // which still rings.
+    let mut decoder = Decoder::new();
+    decode(&mut decoder, on(49, 0xFFFF));
+    decode(&mut decoder, off(49));
+    let choke = decode(&mut decoder, [0x40A0_3100, u32::MAX]);
+    assert!(matches!(
+        choke[..],
+        [Message::NotePressure { note, value: 1.0 }] if note.id.is_none() && note.key.wire() == 49
+    ));
 }
 
 /// Returns `words` as a packet with the host's note id `id`, as in VST3.
@@ -244,19 +277,39 @@ fn a_note_its_host_named_keeps_that_id_and_its_note_off_ends_it_alone() {
         .map(|m| note_id(&m))
         .collect();
     assert_eq!((ended, decoder.sounding()), (vec![NoteId::hosts(7)], 1));
-    // A note-off that names a note the decoder doesn't hold comes under the
-    // host's id alone, and the other note on the key sounds on until its own
-    // note-off ends it.
+    // A note-off that names a note the decoder doesn't hold on the key ends
+    // the key's held notes, each under its own id, since a host that sent a
+    // stale id meant the note it last played there.
     let ended: Vec<NoteId> = decoder
         .decode(&named(off(60), 7))
         .map(|m| note_id(&m))
         .collect();
-    assert_eq!((ended, decoder.sounding()), (vec![NoteId::hosts(7)], 1));
+    assert_eq!((ended, decoder.sounding()), (vec![NoteId::hosts(9)], 0));
+    // With none held there, it comes under the host's id.
     let ended: Vec<NoteId> = decoder
         .decode(&named(off(60), 9))
         .map(|m| note_id(&m))
         .collect();
     assert_eq!((ended, decoder.sounding()), (vec![NoteId::hosts(9)], 0));
+}
+
+#[test]
+fn a_stale_note_off_under_the_pedal_ends_the_note_that_sounds_on_its_key() {
+    // With the sustain pedal down and a key played twice, some hosts send
+    // the second note-off under the first note's id.
+    let mut decoder = Decoder::new();
+    let ids = |decoder: &mut Decoder, event: Event| -> Vec<NoteId> {
+        decoder.decode(&event).map(|m| note_id(&m)).collect()
+    };
+    ids(&mut decoder, named(on(60, 0xFFFF), 203));
+    assert_eq!(ids(&mut decoder, named(off(60), 203)), [NoteId::hosts(203)]);
+    ids(&mut decoder, named(on(60, 0xFFFF), 220));
+    assert_eq!(
+        ids(&mut decoder, named(off(60), 203)),
+        [NoteId::hosts(220)],
+        "note 220 ends"
+    );
+    assert_eq!(decoder.sounding(), 0);
 }
 
 #[test]
@@ -308,11 +361,25 @@ fn a_notes_own_message_its_host_named_finds_that_note_and_not_the_newest() {
         older,
         Some(Message::NotePressure { note, .. }) if note.id == Some(NoteId::hosts(7))
     ));
-    // A host's id for a note that isn't sounding names no note.
-    let gone = decoder.decode(&named(pressure, 3)).next();
+    // A host's id for a note that no longer sounds still names it, since
+    // the note can ring on in its release.
+    decoder.decode(&named(off(60), 7)).count();
+    let released = decoder.decode(&named(pressure, 7)).next();
     assert!(matches!(
-        gone,
-        Some(Message::NotePressure { note, .. }) if note.id.is_none()
+        released,
+        Some(Message::NotePressure { note, .. }) if note.id == Some(NoteId::hosts(7))
+    ));
+}
+
+#[test]
+fn a_notes_own_message_its_host_named_names_it_after_the_table_gave_its_place_up() {
+    let mut decoder = Decoder::with_room(1, 0);
+    decoder.decode(&named(on(60, 0xFFFF), 3)).count();
+    decoder.decode(&named(on(64, 0xFFFF), 4)).count();
+    let bright = decoder.decode(&named([0x4000_3C4A, u32::MAX], 3)).next();
+    assert!(matches!(
+        bright,
+        Some(Message::NoteControl { note, .. }) if note.id == Some(NoteId::hosts(3))
     ));
 }
 

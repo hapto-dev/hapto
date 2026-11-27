@@ -335,11 +335,11 @@ impl fmt::Display for Pitch {
     }
 }
 
-/// A sounding note's id, from its note-on to its note-off.
+/// A note's id, from its note-on until its voice ends.
 ///
-/// It is the host's own id where the format has one, such as VST3's `noteId`.
-/// Otherwise the decoder makes one up with the top bit set, so it never equals
-/// a host's.
+/// It is the host's own id where the format has one, such as VST3's `noteId`,
+/// and the host's messages name the note by it through its release. Otherwise
+/// the decoder makes one up with the top bit set, so it never equals a host's.
 ///
 /// # Examples
 ///

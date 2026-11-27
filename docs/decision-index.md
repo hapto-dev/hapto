@@ -630,7 +630,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/vst3/component/midi.rs`: `volume_of_expression`, `expression_of_volume`
 - test `crates/host/src/vst3/tests/midi_out.rs`: module
 - `crates/host/src/vst3/component/midi.rs`: `read_events`, `note_on`, `expression`, `Notes`
-- test `crates/host/src/vst3/tests/midi.rs`: `a_note_reaches_the_plugin_as_midi_2_named_by_the_hosts_id`, `a_note_on_s_tuning_is_its_pitch_and_its_expressions_name_it`, `a_volume_expression_reads_on_controller_7_s_curve`, `a_sysex_reaches_the_plugin_whole`, `every_channel_offers_the_note_expressions_a_plugin_reads`, `a_note_expression_from_before_an_activation_names_no_note`
+- test `crates/host/src/vst3/tests/midi.rs`: `a_note_reaches_the_plugin_as_midi_2_named_by_the_hosts_id`, `a_note_on_s_tuning_is_its_pitch_and_its_expressions_name_it`, `a_volume_expression_reads_on_controller_7_s_curve`, `a_sysex_reaches_the_plugin_whole`, `every_channel_offers_the_note_expressions_a_plugin_reads`, `a_note_expression_from_before_an_activation_names_no_note`, `a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id`, `a_chord_held_under_many_later_notes_keeps_its_ids`, `past_the_exporter_s_room_the_oldest_sounding_note_gives_its_place_up`, `an_id_used_again_names_its_new_note`, `an_expression_for_an_id_never_seen_is_dropped_uncounted`
 - `crates/host/src/boundary.rs`: `MainThread`, `AudioSlot`
 - `crates/host/src/engine/automation.rs`: module, `Point`, `Points::queue`, `Points::apply`
 - `crates/host/src/engine/mod.rs`: module, `Engine`, `Engine::new`, `Engine::release`, `Engine::leave`, `Engine::controller_write`, `Engine::set_processing`, `Engine::tick`
@@ -1474,7 +1474,8 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/encode.rs`: `bend_range`
 - test `crates/midi/tests/send.rs`: module, `a_note_moved_to_another_key_moves_its_own_pitch_with_it`, `a_note_of_the_plugins_own_never_meets_a_hosts_or_a_made_up_one`, `a_bend_range_carries_its_cents_and_a_nan_is_none`, `a_registered_controller_on_the_bend_range_is_refused`
 - `crates/ump/src/lib.rs`: `Origin`
-- test `crates/midi/tests/decode.rs`: `a_note_its_host_named_keeps_that_id_and_its_note_off_ends_it_alone`, `a_notes_own_message_its_host_named_finds_that_note_and_not_the_newest`
+- test `crates/midi/tests/decode.rs`: `a_note_its_host_named_keeps_that_id_and_its_note_off_ends_it_alone`, `a_notes_own_message_its_host_named_finds_that_note_and_not_the_newest`, `a_stale_note_off_under_the_pedal_ends_the_note_that_sounds_on_its_key`, `a_notes_own_message_its_host_named_names_it_after_the_table_gave_its_place_up`
+- test `crates/host/src/vst3/tests/midi.rs`: `a_stale_note_off_under_the_pedal_ends_the_note_sounding_on_its_key`, `a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id`
 - `crates/midi/src/lib.rs`: module
 - `crates/midi/src/values.rs`: `Key`, `Group`, `Channel`, `Program`, `Centred`, `Pedal`, `Pitch`, `NoteId`
 - `crates/midi/src/message.rs`: `Message`, `NoteOn`, `NoteOff`, `NoteKey`
@@ -1483,7 +1484,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi/tests/controller.rs`: module
 - `crates/midi/src/midi.rs`: module, `MidiList`, `Midi`, `MidiOut`
 - `crates/midi/src/encode.rs`: module, `encode`
-- test `crates/midi/tests/decode.rs`: module, `a_note_off_ends_the_notes_its_key_has`, `a_notes_own_message_names_its_key_and_the_newest_note_on_it`, `a_sysex_too_long_cut_short_or_begun_elsewhere_is_dropped_and_counted`, `each_message_is_one_line_in_musicians_numbers`, `a_note_past_a_full_table_takes_the_oldest_notes_place`, `all_notes_off_ends_its_channels_notes_in_the_table_and_no_others`
+- test `crates/midi/tests/decode.rs`: module, `a_note_off_ends_the_notes_its_key_has`, `a_notes_own_message_that_no_host_named_is_for_its_key_and_names_no_note`, `a_cymbal_choked_after_its_note_off_takes_its_keys_pressure`, `a_sysex_too_long_cut_short_or_begun_elsewhere_is_dropped_and_counted`, `each_message_is_one_line_in_musicians_numbers`, `a_note_past_a_full_table_takes_the_oldest_notes_place`, `all_notes_off_ends_its_channels_notes_in_the_table_and_no_others`
 - test `crates/midi/tests/alloc_gate.rs`: module
 
 ## Parameters

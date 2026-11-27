@@ -23,16 +23,13 @@ struct Place {
     named: Option<NoteId>,
 }
 
-/// A sounding note, as the decoder keeps it.
+/// A held note, as the decoder keeps it until its note-off.
 #[derive(Debug, Clone, Copy)]
 struct Sounding {
     group: Group,
     channel: Channel,
     key: Key,
     id: NoteId,
-    /// Whether per-note management detached the note, which then takes no
-    /// more per-note messages.
-    detached: bool,
 }
 
 /// Decodes packets into [`Message`]s, as the engine does for each block.
@@ -43,12 +40,16 @@ struct Sounding {
 ///
 /// - Each note-on gets an id, unless the host gave one in the packet's
 ///   [`Origin::Note`], as VST3 does.
-/// - A note-off ends every note on its key, or only the note whose host id it
-///   carries, under that id even if the table doesn't hold it.
-/// - A note's own message with a host id names that note, even when a newer
-///   note sounds on its key.
+/// - A note-off ends every note held on its key, each under its own id.
+/// - A note-off with a host's id ends only that note. If the key holds no
+///   note under that id, it ends the key's held notes instead, because a host
+///   that sends a stale id means the note it last played there. With none
+///   held, it comes under the host's id.
 /// - A note-off for a key with no note still comes, under an id that no note
 ///   has, for a plugin that ends notes by key.
+/// - A note's own message names its key. With a host's id it names that note,
+///   held or not, since a note rings on after its note-off. Without one it
+///   names no note and is for every note on the key, as [`NoteKey`] says.
 /// - All Notes Off, All Sound Off and the mode messages end a channel's notes.
 /// - A note-on past the table's room takes the oldest note's place, counted in
 ///   [`dropped`](Self::dropped).
@@ -336,8 +337,7 @@ impl Decoder {
 
     /// Decodes a note's own message, which names its note by key, or returns
     /// `None` for any other.
-    fn per_note(&mut self, at: Place, message: ChannelMessage) -> Option<Message<'static>> {
-        let Place { group, channel, .. } = at;
+    fn per_note(&self, at: Place, message: ChannelMessage) -> Option<Message<'static>> {
         Some(match message {
             ChannelMessage::PolyPressure { note, value } => Message::NotePressure {
                 note: self.key(at, note),
@@ -373,17 +373,11 @@ impl Decoder {
                 note,
                 detach,
                 reset,
-            } => {
-                let key = self.key(at, note);
-                if detach {
-                    self.detach(group, channel, Key::new(note));
-                }
-                Message::NoteManagement {
-                    note: key,
-                    detach,
-                    reset,
-                }
-            }
+            } => Message::NoteManagement {
+                note: self.key(at, note),
+                detach,
+                reset,
+            },
             _ => return None,
         })
     }
@@ -410,7 +404,6 @@ impl Decoder {
                 channel,
                 key,
                 id,
-                detached: false,
             });
         }
         NoteOn {
@@ -424,8 +417,11 @@ impl Decoder {
     }
 
     /// Ends every note on the key, or only the note that its host named, and
-    /// moves their ids to `ends`. A named note that the table doesn't hold,
-    /// lost or from before a reset, still ends, alone, under the host's id.
+    /// moves their ids to `ends`.
+    ///
+    /// A named note that the key doesn't hold ends the key's held notes
+    /// instead. With none held, the host's id still ends, alone, for a note
+    /// lost from the table or from before a reset.
     fn note_off(&mut self, at: Place, key: Key, velocity: u16) -> Decoded {
         let Place {
             group,
@@ -434,10 +430,11 @@ impl Decoder {
         } = at;
         let on_key =
             |note: &Sounding| (note.group, note.channel, note.key) == (group, channel, key);
+        let held = named.filter(|&id| self.notes.iter().any(|note| on_key(note) && note.id == id));
         self.ends.clear();
         let ends = &mut self.ends;
         self.notes.retain(|note| {
-            let ending = on_key(note) && named.is_none_or(|id| note.id == id);
+            let ending = on_key(note) && held.is_none_or(|id| note.id == id);
             // `ends` has room for every note that the table holds.
             if ending && ends.len() < ends.capacity() {
                 ends.push(note.id);
@@ -459,33 +456,19 @@ impl Decoder {
         })
     }
 
-    /// Returns the key that a per-note message names, with its note.
-    ///
-    /// The note is the one that its host named, if it sounds on the key, or
-    /// else none. Without a host id, it is the newest on the key. A detached
-    /// note takes no per-note messages, so it is never returned.
+    /// Returns the key that a per-note message names, with the note that its
+    /// host named, if any.
     fn key(&self, at: Place, key: u8) -> NoteKey {
         let Place {
             group,
             channel,
             named,
         } = at;
-        let key = Key::new(key);
-        let mut on_key = self
-            .notes
-            .iter()
-            .rev()
-            .filter(|note| (note.group, note.channel, note.key) == (group, channel, key));
-        let note = match named {
-            Some(id) => on_key.find(|note| note.id == id),
-            None => on_key.next(),
-        };
-        let id = note.filter(|note| !note.detached).map(|note| note.id);
         NoteKey {
             group,
             channel,
-            key,
-            id,
+            key: Key::new(key),
+            id: named,
         }
     }
 
@@ -493,14 +476,6 @@ impl Decoder {
     fn forget(&mut self, group: Group, channel: Channel) {
         self.notes
             .retain(|note| (note.group, note.channel) != (group, channel));
-    }
-
-    fn detach(&mut self, group: Group, channel: Channel, key: Key) {
-        for note in &mut self.notes {
-            if (note.group, note.channel, note.key) == (group, channel, key) {
-                note.detached = true;
-            }
-        }
     }
 
     fn make_id(&mut self) -> NoteId {

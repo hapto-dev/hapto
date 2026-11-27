@@ -10,8 +10,9 @@
 //! - Groups, channels, keys and programs have their own types, stored as
 //!   MIDI sends them and shown as musicians count, such as channels 1 to 16,
 //!   middle C as C4 and programs 1 to 128.
-//! - A [`NoteId`] names a note from its note-on to its note-off, and a
-//!   per-note message names its note with a [`NoteKey`].
+//! - A [`NoteId`] names a note from its note-on until its voice ends, and a
+//!   per-note message names its key, and the note its host named, with a
+//!   [`NoteKey`].
 //!
 //! The [`controller`] module names MIDI's controllers.
 //!

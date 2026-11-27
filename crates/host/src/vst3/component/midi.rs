@@ -376,9 +376,25 @@ impl Proxy {
 /// The notes that the host gave ids, with their channel, key and tuning, for
 /// the note expressions that give only an id.
 ///
-/// It holds as many as the decoder keeps and then drops the oldest.
+/// A note stays after its note-off, because a host may send its expressions
+/// while it rings in its release. It holds as many as the decoder keeps:
+///
+/// - A note-on under an id that the table holds takes that note's place.
+/// - In a full table, a new note takes the place of the ended note whose
+///   note-off is oldest, or of the oldest sounding note when none has ended.
 pub(crate) struct Notes {
-    named: Vec<Named>,
+    entries: Vec<Entry>,
+    /// How many note-offs the table has counted, which orders its ended
+    /// notes.
+    offs: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Entry {
+    note: Named,
+    /// The note-off's place in the table's count, or `None` while the note
+    /// sounds.
+    ended: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -394,38 +410,60 @@ impl Notes {
     /// Allocates its room.
     pub(crate) fn new() -> Self {
         Notes {
-            named: Vec::with_capacity(hapto_midi::NOTES),
+            entries: Vec::with_capacity(hapto_midi::NOTES),
+            offs: 0,
         }
     }
 
     /// Removes every note, as at an activation.
     pub(crate) fn clear(&mut self) {
-        self.named.clear();
+        self.entries.clear();
+        self.offs = 0;
     }
 
     pub(super) fn start(&mut self, note: Named) {
-        self.end(note.id);
-        if self.named.len() == self.named.capacity() && !self.named.is_empty() {
-            self.named.remove(0);
+        self.entries.retain(|entry| entry.note.id != note.id);
+        if self.entries.len() >= hapto_midi::NOTES {
+            let ended = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(index, entry)| entry.ended.map(|off| (off, index)))
+                .min();
+            // With no ended note, the first is the oldest sounding.
+            let place = ended.map_or(0, |(_, index)| index);
+            if place < self.entries.len() {
+                self.entries.remove(place);
+            }
         }
-        // The push stays within the capacity, so it never allocates.
-        self.named.push(note);
+        // The table holds at most its room, so the push never allocates.
+        self.entries.push(Entry { note, ended: None });
     }
 
+    /// Marks the note under `id` ended, and keeps it for its release.
     pub(super) fn end(&mut self, id: int32) {
-        self.named.retain(|note| note.id != id);
+        let off = self.offs;
+        self.offs = self.offs.saturating_add(1);
+        for entry in &mut self.entries {
+            if entry.note.id == id && entry.ended.is_none() {
+                entry.ended = Some(off);
+            }
+        }
     }
 
     pub(super) fn find(&self, id: int32) -> Option<Named> {
-        self.named.iter().rev().find(|note| note.id == id).copied()
+        self.entries
+            .iter()
+            .find(|entry| entry.note.id == id)
+            .map(|entry| entry.note)
     }
 }
 
 impl std::fmt::Debug for Notes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Notes")
-            .field("named", &self.named.len())
-            .finish()
+            .field("named", &self.entries.len())
+            .finish_non_exhaustive()
     }
 }
 

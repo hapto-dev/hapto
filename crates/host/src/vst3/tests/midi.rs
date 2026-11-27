@@ -550,3 +550,151 @@ fn a_note_expression_from_before_an_activation_names_no_note() {
     play(&mut host, &[bright], &[]);
     assert_eq!(heard(&host), []);
 }
+
+fn note_off(offset: i32, pitch: i16, id: i32) -> BusEvent<'static> {
+    BusEvent::NoteOff {
+        offset,
+        channel: 0,
+        pitch,
+        velocity: 0.5,
+        id,
+    }
+}
+
+fn brighten(offset: i32, id: i32) -> BusEvent<'static> {
+    BusEvent::Expression {
+        offset,
+        id,
+        kind: 5,
+        value: 1.0,
+    }
+}
+
+/// Returns the key and note that each of the last block's per-note
+/// messages names.
+fn named_notes(host: &TestHost<Listener>) -> Vec<(u8, Option<NoteId>)> {
+    host.component()
+        .heard(|midi| {
+            midi.iter()
+                .filter_map(|(_, message)| match message {
+                    Message::NoteOn(_) | Message::NoteOff(_) => None,
+                    other => other.note().map(|note| (note.key.wire(), note.id)),
+                })
+                .collect()
+        })
+        .expect("active")
+}
+
+#[test]
+fn a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id() {
+    let mut host = running();
+    play(
+        &mut host,
+        &[note_on(0, 69, 1.0, 0.0, 3), note_off(4, 69, 3)],
+        &[],
+    );
+    // In its release, the host tunes it and brightens it.
+    let tune = BusEvent::Expression {
+        offset: 0,
+        id: 3,
+        kind: 2,
+        value: 0.5 + 2.0 / 240.0,
+    };
+    play(&mut host, &[tune, brighten(0, 3)], &[]);
+    assert_eq!(
+        named_notes(&host),
+        [(69, Some(NoteId::hosts(3))), (69, Some(NoteId::hosts(3)))]
+    );
+}
+
+#[test]
+fn a_chord_held_under_many_later_notes_keeps_its_ids() {
+    let mut host = running();
+    play(
+        &mut host,
+        &[
+            note_on(0, 60, 1.0, 0.0, 1),
+            note_on(0, 64, 1.0, 0.0, 2),
+            note_on(0, 67, 1.0, 0.0, 3),
+        ],
+        &[],
+    );
+    // 300 fast notes, each on and off, more than the exporter keeps.
+    let run: Vec<BusEvent<'_>> = (0..300)
+        .flat_map(|index| {
+            let id = 100 + index;
+            [note_on(1, 72, 1.0, 0.0, id), note_off(2, 72, id)]
+        })
+        .collect();
+    play(&mut host, &run, &[]);
+    play(&mut host, &[brighten(0, 1)], &[]);
+    assert_eq!(named_notes(&host), [(60, Some(NoteId::hosts(1)))]);
+}
+
+#[test]
+fn past_the_exporter_s_room_the_oldest_sounding_note_gives_its_place_up() {
+    let mut host = running();
+    let notes: Vec<BusEvent<'_>> = (0..257)
+        .map(|id| note_on(0, (id % 128) as i16, 1.0, 0.0, id))
+        .collect();
+    play(&mut host, &notes, &[]);
+    play(&mut host, &[brighten(0, 0), brighten(0, 1)], &[]);
+    assert_eq!(named_notes(&host), [(1, Some(NoteId::hosts(1)))]);
+}
+
+#[test]
+fn an_id_used_again_names_its_new_note() {
+    let mut host = running();
+    play(
+        &mut host,
+        &[note_on(0, 60, 1.0, 0.0, 3), note_off(1, 60, 3)],
+        &[],
+    );
+    play(
+        &mut host,
+        &[note_on(0, 64, 1.0, 0.0, 3), brighten(1, 3)],
+        &[],
+    );
+    assert_eq!(named_notes(&host), [(64, Some(NoteId::hosts(3)))]);
+}
+
+#[test]
+fn an_expression_for_an_id_never_seen_is_dropped_uncounted() {
+    let mut host = running();
+    play(&mut host, &[brighten(0, 42)], &[]);
+    let (count, dropped) = host
+        .component()
+        .heard(|midi| (midi.len(), midi.dropped()))
+        .expect("active");
+    assert_eq!((count, dropped), (0, 0));
+}
+
+#[test]
+fn a_stale_note_off_under_the_pedal_ends_the_note_sounding_on_its_key() {
+    let mut host = running();
+    let sustain = host.midi_mapping(0, 64).expect("mapped");
+    // With the pedal down and a key played twice, Cubase 12 and 13 on
+    // Windows send the second note-off under the first note's id.
+    play(
+        &mut host,
+        &[
+            note_on(1, 60, 1.0, 0.0, 203),
+            note_off(2, 60, 203),
+            note_on(3, 60, 1.0, 0.0, 220),
+        ],
+        &[(sustain, &[(0, 1.0)])],
+    );
+    play(&mut host, &[note_off(0, 60, 203)], &[]);
+    let ended = host
+        .component()
+        .heard(|midi| {
+            midi.iter()
+                .map(|(_, message)| match message {
+                    Message::NoteOff(off) => off.id,
+                    other => panic!("unexpected: {other}"),
+                })
+                .collect::<Vec<_>>()
+        })
+        .expect("active");
+    assert_eq!(ended, [NoteId::hosts(220)]);
+}
