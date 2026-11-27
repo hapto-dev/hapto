@@ -562,6 +562,7 @@ pub(super) unsafe fn read_events(
             midi.add_dropped(u32::try_from(count.saturating_sub(index)).unwrap_or(u32::MAX));
             break;
         }
+        let after = count.saturating_sub(index).saturating_sub(1);
         let mut event = blank(0, 0);
         let Ok(index) = int32::try_from(index) else {
             break;
@@ -570,9 +571,6 @@ pub(super) unsafe fn read_events(
         if unsafe { events.getEvent(index, &mut event) } != kResultOk || event.busIndex != 0 {
             continue;
         }
-        let after = count
-            .saturating_sub(usize::try_from(index).unwrap_or(0))
-            .saturating_sub(1);
         // SAFETY: by the caller's contract, a SysEx event's bytes are alive
         // until this call returns.
         unsafe { read_event(&event, after, notes.as_deref_mut(), midi) };
