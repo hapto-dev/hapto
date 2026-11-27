@@ -352,10 +352,11 @@ registers its key.
 
 ### Span
 
-Part of a block in which nothing arrives but at its first frame: a processor
+Part of a block in which messages arrive only at its first frame. A processor
 that asks cuts its block at each frame a MIDI message arrives at, and acts on
 each message before it renders on to the next
-([`Spans`](../crates/host/src/spans.rs)). Not a [piece](#piece), which the
+([`Spans`](../crates/host/src/spans.rs)). A packet that no message stands for,
+such as the timing clock, cuts no span. Not a [piece](#piece), which the
 engine cuts a host's long block into.
 
 ### Snapshot

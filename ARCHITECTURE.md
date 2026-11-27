@@ -146,7 +146,10 @@ Read these in order to change what happens to a block.
    `Automation` to fill (step 4), applies it to the parameter set, and flushes
    denormals. Then `run_held` takes the processor out of its `AudioSlot`,
    and the exporter hands over the block's MIDI through a `MidiIn`, which
-   upgrades MIDI 1.0 as it arrives with the activation's own `Upgrade`.
+   upgrades MIDI 1.0 as it arrives with the activation's own `Upgrade`. A
+   block of no frames, such as a VST3 host's flush, plays nothing, and its
+   MIDI is upgraded and kept in the activation for the next block with frames
+   to play at its first frame, ahead of that block's own.
    When the plugin's parts have learn on, learn's audio side, which the
    activation took through the parts' `Driver`, runs once over the block's
    MIDI, so learned writes land before the processor reads. A learned write to
@@ -276,7 +279,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   carries MIDI from one block to the next sends each message at its own frame
   and keeps nothing back for a block's end, so a stream cut anywhere gives the
   same messages at the same frames as one block does
-  ([`streams.rs`](crates/ump/tests/streams.rs) checks it for the upgrade).
+  ([`streams.rs`](crates/ump/tests/streams.rs) checks it for the upgrade). A
+  block of no frames has no frame to play at, so its MIDI plays at the next
+  block's first frame, the same moment.
 - Generated files (the page's protocol types, its test parameter map, `hapto.h`,
   the example EQ's JUCE settings) are committed and compared byte for byte in
   CI ([what runs the generator][generator], [keeping the header true][header]).
