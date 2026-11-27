@@ -319,6 +319,40 @@ fn a_parameter_s_address_comes_before_its_data_entry_at_one_frame_whatever_the_q
 }
 
 #[test]
+fn a_data_entry_high_byte_sent_alone_reaches_the_plugin_before_what_the_host_sent_after_it() {
+    let mut host = running();
+    let proxy = |controller| host.midi_mapping(0, controller).expect("mapped");
+    let (high, low, entry, bend) = (proxy(101), proxy(100), proxy(6), proxy(129));
+    // The bend range set to 12 semitones by its high byte alone, then a note
+    // and a bend that rely on it.
+    let queues: [(u32, &[(i32, f64)]); 4] = [
+        (high, &[(0, 0.0)]),
+        (low, &[(0, 0.0)]),
+        (entry, &[(0, 12.0 / 127.0)]),
+        (bend, &[(2, 1.0)]),
+    ];
+    play(&mut host, &[note_on(1, 60, 1.0, 0.0, -1)], &queues);
+    let kinds = host.component().heard(|midi| {
+        midi.iter()
+            .map(|(frame, message)| match message {
+                Message::BendRange { semitones, .. } => (frame, format!("range {semitones}")),
+                Message::NoteOn(_) => (frame, "note".to_owned()),
+                Message::Bend { .. } => (frame, "bend".to_owned()),
+                other => panic!("unexpected: {other}"),
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        kinds.expect("active"),
+        [
+            (0, "range 12".to_owned()),
+            (1, "note".to_owned()),
+            (2, "bend".to_owned())
+        ]
+    );
+}
+
+#[test]
 fn a_data_entry_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_queues_order() {
     let mut host = running();
     let proxy = |controller| host.midi_mapping(0, controller).expect("mapped");

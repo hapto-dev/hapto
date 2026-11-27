@@ -224,3 +224,27 @@ fn a_block_with_no_midi_or_no_processor_sends_none() {
     host.deactivate();
     assert_eq!(play(&host, &[packet(0, 0x2090_3C7F)], 4, false).len(), 0);
 }
+
+#[test]
+fn a_data_entry_high_byte_sent_alone_reaches_the_plugin_before_what_the_host_sent_after_it() {
+    let host = TestHost::<Echo>::new();
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    // The bend range set to 12 semitones by its high byte alone, then a note
+    // and a bend that rely on it, as a sender sets the range before it plays.
+    let control =
+        |frame, controller: u32, value: u32| packet(frame, 0x20B0_0000 | controller << 8 | value);
+    let sent = [
+        control(0, 101, 0),
+        control(0, 100, 0),
+        control(0, 6, 12),
+        packet(1, 0x2090_3C7F),
+        packet(2, 0x20E0_0040),
+    ];
+    let out = play(&host, &sent, 8, false);
+    let heads: Vec<(u32, u32)> = out.iter().map(|p| (p.frame, p.words[0])).collect();
+    assert_eq!(
+        heads,
+        [(0, 0x4020_0000), (1, 0x4090_3C00), (2, 0x40E0_0000)],
+        "the bend range at its own frame, ahead of the note and the bend"
+    );
+}
