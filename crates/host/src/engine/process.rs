@@ -54,6 +54,16 @@ pub(super) struct Active<R> {
     /// The whole SysEx that the exporter dropped from the block, which
     /// `events` does not count.
     sysex_dropped: u32,
+    /// The MIDI of blocks of no frames since the last block that played,
+    /// upgraded and at frame 0, which the next block with frames plays
+    /// before its own. It counts their lost messages.
+    ///
+    /// It lives here, in the audio slot, so a block of no frames on a thread
+    /// that is not the audio thread hands it over safely, and an activation
+    /// or a deactivation drops it with the processor.
+    waiting: EventList,
+    /// The whole SysEx that the exporter dropped from those blocks.
+    waiting_sysex: u32,
     /// The upgrade of the host's MIDI 1.0, as it arrives.
     ///
     /// It holds an NRPN's high byte from block to block, so it lives with the
@@ -124,6 +134,8 @@ impl<R> Active<R> {
             arrivals: Arrivals::with_room(max_events),
             events: EventList::with_capacity(max_events),
             sysex_dropped: 0,
+            waiting: EventList::with_capacity(max_events),
+            waiting_sysex: 0,
             upgrade: Upgrade::new(),
             // A note-off may end several notes, so there is room for twice as
             // many messages as packets.
@@ -193,15 +205,15 @@ impl MidiIn<'_> {
         self.room() > 0
     }
 
-    /// Returns how many more packets the block has room for.
+    /// Returns how many more packets the block has room for, less what
+    /// waits from blocks of no frames.
     #[cfg_attr(
         not(any(feature = "cabi", feature = "vst3")),
         expect(dead_code, reason = "no exporter reads a host's claims")
     )]
     pub(crate) fn room(&self) -> usize {
         self.arrivals
-            .packets
-            .capacity()
+            .room()
             .saturating_sub(self.arrivals.packets.len())
     }
 
@@ -286,6 +298,8 @@ pub(crate) enum Rank {
 #[derive(Debug)]
 struct Arrivals {
     packets: Vec<(Event, Rank, usize)>,
+    /// The room that MIDI waiting from blocks of no frames takes.
+    reserved: usize,
     /// The messages past the room, or lost before it.
     dropped: u32,
     /// The whole SysEx that the exporter dropped.
@@ -296,14 +310,20 @@ impl Arrivals {
     fn with_room(room: usize) -> Self {
         Arrivals {
             packets: Vec::with_capacity(room),
+            reserved: 0,
             dropped: 0,
             sysex: 0,
         }
     }
 
+    /// Returns the block's room, less what waits.
+    fn room(&self) -> usize {
+        self.packets.capacity().saturating_sub(self.reserved)
+    }
+
     /// Adds `event` at `rank` if there is room, without allocating.
     fn push(&mut self, event: Event, rank: Rank) {
-        if self.packets.len() < self.packets.capacity() {
+        if self.packets.len() < self.room() {
             let order = self.packets.len();
             self.packets.push((event, rank, order));
         } else {
@@ -311,37 +331,70 @@ impl Arrivals {
         }
     }
 
-    fn clear(&mut self) {
+    /// Takes what `midi` pushes, in the room left by `reserved` packets, and
+    /// puts it in time order.
+    fn take(&mut self, reserved: usize, midi: impl FnOnce(&mut MidiIn<'_>)) {
         self.packets.clear();
+        self.reserved = reserved;
         self.dropped = 0;
         self.sysex = 0;
+        midi(&mut MidiIn { arrivals: self });
+        // No two keys are equal, so an unstable sort, which sorts in place
+        // without allocating, keeps the order that they came in.
+        self.packets
+            .sort_unstable_by_key(|&(event, rank, order)| (event.offset, rank, order));
     }
 }
 
-/// Fills `audio`'s MIDI in for a block with what `midi` pushes, in time
-/// order.
+/// Fills `audio`'s MIDI in for a block with what waits from blocks of no
+/// frames, then with what `midi` pushes, in time order.
+///
+/// What waits moves to the block before the exporter's code runs, so a panic
+/// there never plays it again.
 fn fill<R>(audio: &mut Active<R>, midi: impl FnOnce(&mut MidiIn<'_>)) {
     let Active {
         arrivals,
         events,
         sysex_dropped,
+        waiting,
+        waiting_sysex,
         upgrade,
         ..
     } = audio;
-    arrivals.clear();
-    midi(&mut MidiIn {
-        arrivals: &mut *arrivals,
-    });
-    // No two keys are equal, so an unstable sort, which sorts in place
-    // without allocating, keeps the order that they came in.
-    arrivals
-        .packets
-        .sort_unstable_by_key(|&(event, rank, order)| (event.offset, rank, order));
     events.clear();
+    for &event in waiting.as_slice() {
+        events.push(event);
+    }
+    events.add_dropped(waiting.dropped());
+    *sysex_dropped = std::mem::take(waiting_sysex);
+    waiting.clear();
+    arrivals.take(events.as_slice().len(), midi);
     events.add_dropped(arrivals.dropped);
-    *sysex_dropped = arrivals.sysex;
+    *sysex_dropped = sysex_dropped.saturating_add(arrivals.sysex);
     for (event, ..) in &arrivals.packets {
         upgrade.event(event, events);
+    }
+}
+
+/// Keeps what `midi` pushes in a block of no frames for the next block with
+/// frames, after what earlier ones kept.
+///
+/// Each packet is put in order, then upgraded at once at frame 0, so the
+/// next block's parameter-number controllers never overtake a kept data
+/// entry. A panic in `midi` keeps nothing of it.
+fn keep<R>(audio: &mut Active<R>, midi: impl FnOnce(&mut MidiIn<'_>)) {
+    let Active {
+        arrivals,
+        waiting,
+        waiting_sysex,
+        upgrade,
+        ..
+    } = audio;
+    arrivals.take(waiting.as_slice().len(), midi);
+    waiting.add_dropped(arrivals.dropped);
+    *waiting_sysex = waiting_sysex.saturating_add(arrivals.sysex);
+    for &(event, ..) in &arrivals.packets {
+        upgrade.event(&Event { offset: 0, ..event }, waiting);
     }
 }
 
@@ -448,8 +501,21 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// - `sent` gets the MIDI that the processor sent, at the block's frames,
     ///   for the exporter to pass to its host.
     ///
-    /// `midi` and `sent` are not called for a block of no frames, or if no
-    /// processor runs.
+    /// `sent` is not called for a block of no frames, or if no processor
+    /// runs, and `midi` is not called if no processor runs. A block of no
+    /// frames, such as a VST3 host's flush, plays nothing:
+    ///
+    /// - What `midi` hands over is put in order, upgraded and kept.
+    /// - The next block with frames plays it at frame 0, before its own
+    ///   MIDI, and reports its drops. It shares that block's room.
+    /// - A reset asked meanwhile runs before it, and an activation or a
+    ///   deactivation drops it, uncounted.
+    /// - It may come on any thread that may call this, and no two calls
+    ///   overlap.
+    ///
+    /// Open: a note-on kept from a block of no frames, followed by a host's
+    /// stop, plays after the stop's reset. A host that relied on the reset to
+    /// end it leaves it sounding.
     ///
     /// - A panic in the processor is caught while it is still held (see
     ///   [`run_held`]). The block is silent, and so is every block until the
@@ -515,6 +581,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // plugin's `processBlock` and its `ScopedNoDenormals`.
         let _flush = FlushDenormals::new();
         if frames == 0 {
+            // `keep` runs the exporter's code, so a panic in it is counted
+            // and faults no processor.
+            run_held(&self.audio, |audio| {
+                self.faults.caught(|| keep(audio, midi));
+            });
             return Outcome::Empty;
         }
         let held = run_held(&self.audio, |audio| {

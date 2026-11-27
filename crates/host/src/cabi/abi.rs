@@ -561,6 +561,19 @@ c_structs! {
         pub output_count: u32,
         /// The frames in this block. A block longer than the activation
         /// promised plays in pieces.
+        ///
+        /// A block of 0 frames plays nothing and writes no MIDI out, and its
+        /// `midi_in` is kept, in order:
+        ///
+        /// - Kept packets play at frame 0 of the next block that has frames,
+        ///   before that block's own, as do those of several such blocks in a
+        ///   row.
+        /// - They take room from that block's `HAPTO_MAX_EVENTS`, and their
+        ///   drops, `midi_in_dropped` included, count in that block.
+        /// - `reset` leaves them alone and runs before them. `activate`,
+        ///   `deactivate` and `destroy` drop them, uncounted.
+        /// - With no processor, before `activate` or after a block panicked,
+        ///   a block of 0 frames drops its MIDI, uncounted.
         pub frames: u32,
         /// How many packets `midi_in` holds.
         pub midi_in_count: u32,
@@ -824,7 +837,10 @@ c_structs! {
         #[args(instance)]
         pub reset: unsafe extern "C" fn(*mut HaptoInstance),
         /// Processes one block; answers a `HAPTO_STATUS_` value. Audio
-        /// thread: never allocates, locks or waits.
+        /// thread: never allocates, locks or waits. A block of 0 frames may
+        /// come on another thread, as a host's flush that JUCE passes on
+        /// does. No two calls overlap, and one that meets another plays
+        /// nothing and loses its MIDI.
         #[args(instance, block)]
         pub process: unsafe extern "C" fn(*mut HaptoInstance, *const HaptoProcess) -> u32,
     }

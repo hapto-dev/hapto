@@ -7,7 +7,7 @@ use hapto_ump::{
     ChannelMessage, ChannelVoice, EventList, Midi1Message, Midi1Voice, Origin, Upgrade,
 };
 
-use super::{Active, Rank, fill, pieces};
+use super::{Active, Rank, fill, keep, pieces};
 use crate::layout::{AnyLayout, Width};
 use crate::{Block, Event, Processor, Status};
 
@@ -450,4 +450,111 @@ fn packets_past_the_room_are_dropped_and_counted_before_they_are_put_in_order() 
         .collect();
     assert_eq!(frames, [2, 3, 4, 5, 6, 7], "the first six handed over");
     assert_eq!(audio.events.dropped(), 2);
+}
+
+/// Returns each packet that the block took in, as its frame and first word.
+fn heads(audio: &Active<Echo>) -> Vec<(u32, u32)> {
+    audio
+        .events
+        .as_slice()
+        .iter()
+        .map(|event| (event.offset, event.words[0]))
+        .collect()
+}
+
+#[test]
+fn a_block_of_no_frames_keeps_its_midi_for_the_next_block_at_frame_0_ahead_of_its_own() {
+    let mut audio = audio();
+    // A note-off in one block of no frames and a note-on in the next, then
+    // the key struck again at the first frame of the block that plays.
+    keep(&mut audio, |into| {
+        into.push(Event::new(5, [0x2080_3C40, 0, 0, 0]))
+    });
+    keep(&mut audio, |into| {
+        into.push(Event::new(2, [0x2090_3E7F, 0, 0, 0]))
+    });
+    fill(&mut audio, |into| {
+        into.push(Event::new(0, [0x2090_3C7F, 0, 0, 0]))
+    });
+    assert_eq!(
+        heads(&audio),
+        [(0, 0x4080_3C00), (0, 0x4090_3E00), (0, 0x4090_3C00)],
+        "the off before the key's new note"
+    );
+    fill(&mut audio, |_| {});
+    assert!(heads(&audio).is_empty(), "played once");
+}
+
+#[test]
+fn a_parameter_number_kept_from_a_block_of_no_frames_keeps_its_data_entry() {
+    let mut audio = audio();
+    let ranked = |controller| match controller {
+        101 | 100 => Rank::Address,
+        _ => Rank::HighByte,
+    };
+    // The bend range of 2 kept, then fine tuning in the next block at frame
+    // 0, whose address must not overtake the kept data entry.
+    keep(&mut audio, |into| {
+        for (controller, value) in [(101, 0), (100, 0), (6, 2)] {
+            into.push_ranked(sent(4, controller, value), ranked(controller));
+        }
+    });
+    fill(&mut audio, |into| {
+        for (controller, value) in [(101, 0), (100, 1), (6, 64)] {
+            into.push_ranked(sent(0, controller, value), ranked(controller));
+        }
+    });
+    let entries: Vec<(u8, u16)> = audio
+        .events
+        .as_slice()
+        .iter()
+        .filter_map(|event| match event.channel_voice()?.message {
+            ChannelMessage::RegisteredController { index, value, .. } => {
+                Some((index, hapto_ump::scale::down_32_to_14(value) >> 7))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(entries, [(0, 2), (1, 64)]);
+}
+
+#[test]
+fn kept_midi_shares_the_next_block_s_room_and_its_drops_travel_with_it() {
+    // Room for six.
+    let mut audio = audio();
+    // A note-on whose key says which block handed it over.
+    let keyed = |frame, key: u32| Event::new(frame, [0x2090_007F | key << 8, 0, 0, 0]);
+    keep(&mut audio, |into| {
+        for frame in 0..4 {
+            into.push(keyed(frame, 1));
+        }
+        into.add_dropped(2);
+        assert!(!into.admit_sysex(10_000, 1_667, 0), "too long");
+    });
+    fill(&mut audio, |into| {
+        assert_eq!(into.room(), 2, "what waits takes room");
+        for frame in 0..3 {
+            into.push(keyed(frame, 2));
+        }
+    });
+    let tags: Vec<(u32, u32)> = heads(&audio)
+        .into_iter()
+        .map(|(frame, head)| (frame, head >> 8 & 0x7F))
+        .collect();
+    assert_eq!(tags, [(0, 1), (0, 1), (0, 1), (0, 1), (0, 2), (1, 2)]);
+    assert_eq!((audio.events.dropped(), audio.sysex_dropped), (3, 1));
+}
+
+#[test]
+fn a_panic_while_a_block_of_no_frames_hands_its_midi_over_keeps_none_of_it() {
+    let mut audio = audio();
+    let handed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        keep(&mut audio, |into| {
+            into.push(note(0, 1));
+            panic!("the exporter's code");
+        });
+    }));
+    assert!(handed.is_err());
+    fill(&mut audio, |_| {});
+    assert!(heads(&audio).is_empty());
 }

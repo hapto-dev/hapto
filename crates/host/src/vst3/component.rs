@@ -9,6 +9,20 @@
 //! call made before it answers `kNotInitialized`. The thread that calls
 //! `initialize` becomes the main thread, and the threading rule on
 //! [`Engine`] does the rest.
+//!
+//! A `process` call with `numSamples` 0 is the SDK's flush of parameters,
+//! which a host makes while it does not process, with buses or without. Its
+//! parameter changes land, as any block's do. Its MIDI, the events and the
+//! controllers that come through proxies alike, is put in order and upgraded
+//! at once. It then waits, and plays at frame 0 of the next call with
+//! samples, before that call's own MIDI. The processor does not run and
+//! nothing goes out. While inactive, a flush's parameters land and its MIDI
+//! is dropped. The SDK names no thread for a flush, so one may come on the UI
+//! thread while processing is off, and the engine takes the audio side
+//! without waiting, as for any block.
+//!
+//! Open: a note-on in a flush that a stop follows plays after the stop's
+//! reset, so a host that relied on the reset to end it leaves it sounding.
 
 use std::ffi::{c_char, c_void};
 use std::ptr::NonNull;

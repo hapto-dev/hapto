@@ -536,7 +536,17 @@ all into one list in the order the plugin sends them, whose capacity
 `ProcessSetup::max_out_events` fixes at activation (past it, dropped and
 counted), a SysEx whole or not at all. One sent past its piece's end goes at the
 piece's last frame, as MIDI in does, so nothing lands in a later piece or past
-the block. `Block::spans` cuts a block at each frame a message arrives at, and
+the block. A block of no frames, such as a VST3 host's flush, plays nothing, but
+its MIDI is kept: put in order and upgraded at once, so the next block's
+parameter-number controllers never overtake a kept data entry, then played at
+frame 0 of the next block with frames, before that block's own MIDI, in its
+room and with its drops. A reset asked meanwhile runs before it, and an
+activation or a deactivation drops it. It lives with the processor, in the
+audio slot, so a flush on the UI thread hands it over safely. A pedal's release
+or a note-off in a flush then still ends its sound, where JUCE's VST3 wrapper,
+nih-plug and Steinberg's own sample synths lose it. Open: a note-on kept from a
+flush that a stop follows plays after the stop's reset.
+`Block::spans` cuts a block at each frame a message arrives at, and
 `Spans::at_most` caps a span's length, so a plugin acts on each message and
 renders on to the next. A plugin that never asks keeps its block whole, so a
 convolver or an FFT is never cut short; one that sends while it spans makes its
@@ -1259,7 +1269,10 @@ table holds as many notes as the decoder's. A note-on under an id it holds
 takes that note's place, and a full table gives up the ended note whose
 note-off is oldest, then the oldest note that sounds. An expression for a note
 it never saw is dropped, uncounted, because a late expression for a voice that
-has ended is normal. Controllers come through hidden proxies (D22).
+has ended is normal. Controllers come through hidden proxies (D22). A
+`process` call of 0 samples is the SDK's flush, with buses or without. Its
+parameter changes land, and its MIDI waits for the next call with samples, as
+the engine keeps it (D23).
 
 For a plugin that declares MIDI out, what it sent goes to the host's output
 events in the order it sent it, at or before the block's last frame. A note goes
@@ -1451,9 +1464,14 @@ it, and the JUCE adapter's C++ only copies. Its room in is four times
 its side lost before `midi_in`, which the plugin adds to its block's lost
 messages, since a note-off may be among them. The JUCE adapter copies each
 message whole or not at all, and counts there the messages its room could not
-take. Out, the plugin writes each message whole or not at
-all, a SysEx only when it fits to its end, so a caller never gets a parameter
-number's address without its value, or a bank select without its program.
+take. Out, the plugin writes each message whole or not at all, a SysEx only
+when it fits to its end, so a caller never gets a parameter number's address
+without its value, or a bank select without its program.
+
+A block of 0 frames plays nothing, and its MIDI waits for the next block with
+frames, as the engine keeps it (D23). JUCE's VST3 wrapper calls `processBlock`
+for a block of 0 samples only when the host passes buses, so a host's flush
+with none never reaches the adapter, and JUCE drops its MIDI.
 
 **Alternatives.** The alternatives were one exported function per call, or a
 table filled in by the adapter. For the main thread, they were:

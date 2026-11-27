@@ -705,6 +705,20 @@ impl<P: Plugin> TestHost<P> {
         self.blocks.process_events(channels, frames, events, queues)
     }
 
+    /// Flushes `events` and `queues` with no audio, as a host does while it
+    /// does not process: a `process` call of no samples and no buses.
+    ///
+    /// # Errors
+    ///
+    /// The [`Refused`] code that `process` returns.
+    pub fn flush(
+        &mut self,
+        events: &[BusEvent<'_>],
+        queues: &[(u32, &[(i32, f64)])],
+    ) -> Result<(), Refused> {
+        self.blocks.flush(events, queues)
+    }
+
     /// Processes `frames` frames in place with only `queue`, which reports
     /// `claimed` points whatever it holds, as a broken host's does, and
     /// returns how many points the plugin requested.
@@ -1022,6 +1036,19 @@ impl Blocks {
         sent
     }
 
+    fn flush(
+        &mut self,
+        events: &[BusEvent<'_>],
+        queues: &[(u32, &[(i32, f64)])],
+    ) -> Result<(), Refused> {
+        self.changes.fill(queues.iter().copied());
+        self.events.fill(events);
+        let sent = self.send_with(0, None);
+        // The caller lends a SysEx message's bytes only for this call.
+        self.events.clear();
+        sent
+    }
+
     /// Points both lists at `channels`, the inputs only as many as the
     /// input bus has, and answers how many that is.
     fn in_place(&mut self, channels: &mut [&mut [f32]], frames: usize) -> usize {
@@ -1060,6 +1087,14 @@ impl Blocks {
     }
 
     fn send(&mut self, frames: usize, input_channels: usize) -> Result<(), Refused> {
+        self.send_with(frames, Some(input_channels))
+    }
+
+    /// Sends one `process` call of `frames` frames, with the buses that hold
+    /// `input_channels` inputs, or with none for `None`, as a flush has.
+    fn send_with(&mut self, frames: usize, input_channels: Option<usize>) -> Result<(), Refused> {
+        let buses = input_channels.is_some();
+        let input_channels = input_channels.unwrap_or(0);
         // SAFETY: the component is alive while this side holds its
         // interfaces, and the call passes no pointer.
         let input_buses = unsafe {
@@ -1102,10 +1137,18 @@ impl Blocks {
             processMode: ProcessModes_::kRealtime as int32,
             symbolicSampleSize: SymbolicSampleSizes_::kSample32 as int32,
             numSamples: int32::try_from(frames).unwrap_or(int32::MAX),
-            numInputs: input_buses,
-            numOutputs: 1,
-            inputs: &mut input,
-            outputs: &mut output,
+            numInputs: if buses { input_buses } else { 0 },
+            numOutputs: i32::from(buses),
+            inputs: if buses {
+                &raw mut input
+            } else {
+                std::ptr::null_mut()
+            },
+            outputs: if buses {
+                &raw mut output
+            } else {
+                std::ptr::null_mut()
+            },
             inputParameterChanges: changes,
             outputParameterChanges: std::ptr::null_mut(),
             inputEvents: events,
@@ -1113,9 +1156,10 @@ impl Blocks {
             processContext: std::ptr::null_mut(),
         };
         // SAFETY: the component is alive while this side holds its
-        // interfaces. `data` and its two buses live through the call. Each
-        // bus's channel list holds `numChannels` pointers into buffers that
-        // the callers above borrow for at least `frames` floats. The changes,
+        // interfaces. `data` and its two buses, or none for a flush, live
+        // through the call. Each bus's channel list holds `numChannels`
+        // pointers into buffers that the callers above borrow for at least
+        // `frames` floats. The changes,
         // their queues and the events are this side's objects, alive
         // throughout, and the caller lends each SysEx message's bytes for the
         // call.

@@ -186,6 +186,19 @@ typedef struct HaptoProcess {
     uint32_t output_count;
     // The frames in this block. A block longer than the activation
     // promised plays in pieces.
+    //
+    // A block of 0 frames plays nothing and writes no MIDI out, and its
+    // `midi_in` is kept, in order:
+    //
+    // - Kept packets play at frame 0 of the next block that has frames,
+    //   before that block's own, as do those of several such blocks in a
+    //   row.
+    // - They take room from that block's `HAPTO_MAX_EVENTS`, and their
+    //   drops, `midi_in_dropped` included, count in that block.
+    // - `reset` leaves them alone and runs before them. `activate`,
+    //   `deactivate` and `destroy` drop them, uncounted.
+    // - With no processor, before `activate` or after a block panicked,
+    //   a block of 0 frames drops its MIDI, uncounted.
     uint32_t frames;
     // How many packets `midi_in` holds.
     uint32_t midi_in_count;
@@ -356,7 +369,10 @@ typedef struct HaptoPlugin {
     // next one. Any thread.
     void (*reset)(HaptoInstance* instance);
     // Processes one block; answers a `HAPTO_STATUS_` value. Audio
-    // thread: never allocates, locks or waits.
+    // thread: never allocates, locks or waits. A block of 0 frames may
+    // come on another thread, as a host's flush that JUCE passes on
+    // does. No two calls overlap, and one that meets another plays
+    // nothing and loses its MIDI.
     uint32_t (*process)(HaptoInstance* instance, const HaptoProcess* block);
 } HaptoPlugin;
 

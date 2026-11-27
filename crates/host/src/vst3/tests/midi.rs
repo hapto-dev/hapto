@@ -799,3 +799,36 @@ fn a_sysex_of_a_mebibyte_is_refused_before_a_packet_is_built() {
     let (lengths, _, dropped) = sysex_and_notes(&host);
     assert_eq!((lengths, dropped.sysex, dropped.messages), (vec![], 1, 0));
 }
+
+#[test]
+fn a_pedal_released_in_a_flush_reaches_the_next_block_at_its_first_frame() {
+    let mut host = running();
+    let sustain = host.midi_mapping(0, 64).expect("mapped");
+    play(&mut host, &[], &[(sustain, &[(0, 1.0)])]);
+    // The host flushes the pedal's release with no audio, as while stopped.
+    assert_eq!(host.flush(&[], &[(sustain, &[(3, 0.0)])]), Ok(()));
+    play(&mut host, &[], &[]);
+    assert_eq!(
+        heard(&host),
+        [(
+            0,
+            "controller 64 (Sustain Pedal) 0.000, channel 1, group 1".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room() {
+    let mut host = running();
+    let volume = host.midi_mapping(0, 7).expect("mapped");
+    let kept: Vec<(i32, f64)> = vec![(0, 0.5); 2_000];
+    assert_eq!(host.flush(&[], &[(volume, &kept)]), Ok(()));
+    let later: Vec<(i32, f64)> = vec![(1, 0.25); 100];
+    play(&mut host, &[note_off(5, 60, -1)], &[(volume, &later)]);
+    let (_, notes, dropped) = sysex_and_notes(&host);
+    assert_eq!(
+        (notes, dropped.messages),
+        (1, 53),
+        "the room's 2,048 shared"
+    );
+}

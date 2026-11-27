@@ -21,7 +21,12 @@
 //     wrappers call on the audio thread; Hapto flushes denormals itself. A
 //     host's bypass of a plugin that declares no bypass parameter reaches
 //     processBlockBypassed, which delays the input by the reported latency,
-//     so the host's compensation still lines it up.
+//     so the host's compensation still lines it up. A block of 0 samples
+//     hands its MIDI over too, and the plugin keeps it for the next block,
+//     as hapto.h says. JUCE's VST3 wrapper calls processBlock for a block of
+//     0 samples only when the host passes buses, so a host's flush with no
+//     buses never reaches the adapter: JUCE drops its MIDI, and for a plugin
+//     that produces MIDI writes it back to the host as the plugin's output.
 //  4. The tick calls idle; edits the plugin made reach the host from inside
 //     it, through JUCE's parameter notifications.
 //  5. The destructor stops the tick, then destroys the instance. That ends

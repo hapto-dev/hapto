@@ -255,6 +255,10 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi/tests/block.rs`: `a_note_its_host_named_goes_out_under_the_hosts_id_and_one_made_up_under_none`
 - `crates/host/src/audio.rs`: `Block`
 - `crates/host/src/engine/process.rs`: `pieces`
+- `crates/host/src/engine/process.rs`: `keep`, `fill`, `Arrivals::take`, `Engine::process`
+- test `crates/host/src/engine/process/tests.rs`: `a_block_of_no_frames_keeps_its_midi_for_the_next_block_at_frame_0_ahead_of_its_own`, `a_parameter_number_kept_from_a_block_of_no_frames_keeps_its_data_entry`, `kept_midi_shares_the_next_block_s_room_and_its_drops_travel_with_it`, `a_panic_while_a_block_of_no_frames_hands_its_midi_over_keeps_none_of_it`
+- test `crates/host/tests/cabi_midi.rs`: `a_note_off_in_a_block_of_no_frames_ends_its_note_at_the_next_block_s_first_frame`, `a_reset_asked_meanwhile_runs_before_the_kept_midi`, `an_activation_drops_the_midi_a_block_of_no_frames_kept`, `a_block_of_no_frames_before_an_activation_keeps_nothing`, `a_block_of_no_frames_on_one_thread_plays_in_the_next_block_on_another`
+- test `crates/host/src/vst3/tests/midi.rs`: `a_pedal_released_in_a_flush_reaches_the_next_block_at_its_first_frame`, `with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room`
 - `crates/host/src/spans.rs`: module, `Spans`, `Spans::at_most`, `Span`, `Block::spans`
 - `crates/audio/src/audio.rs`: `Audio::split_at`
 - `crates/midi/src/midi.rs`: `MidiList::read`, `MidiList::between`, `Midi`, `Midi::between`, `MidiOut`

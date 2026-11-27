@@ -4,7 +4,7 @@
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
 use hapto_host::layout::{Stereo, Width};
@@ -262,6 +262,8 @@ thread_local! {
     /// What a recorder on this thread heard in each block. The C test host
     /// calls the plugin on the thread that calls it.
     static HEARD: RefCell<Vec<Heard>> = const { RefCell::new(Vec::new()) };
+    /// How many resets a recorder on this thread ran.
+    static RESETS: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Records what each block decoded.
@@ -281,6 +283,10 @@ impl Processor for Recording {
             .collect();
         HEARD.with_borrow_mut(|heard| heard.push((messages, block.midi.dropped())));
         Status::Continue
+    }
+
+    fn reset(&mut self) {
+        RESETS.set(RESETS.get() + 1);
     }
 }
 
@@ -415,4 +421,86 @@ fn the_messages_a_caller_lost_reach_the_plugin_as_lost_messages() {
     let (messages, dropped) = HEARD.with_borrow_mut(Vec::pop).expect("a block played");
     assert_eq!(messages.len(), 1);
     assert_eq!((dropped.messages, dropped.sysex), (3, 0));
+}
+
+/// Plays one block of `frames` frames through a recorder, with `midi_in`
+/// and `lost` messages its host lost, and returns what it heard, or `None`
+/// if nothing played.
+fn heard_in(
+    host: &TestHost<Recorder>,
+    frames: usize,
+    midi_in: &[HaptoPacket],
+    lost: u32,
+) -> Option<Heard> {
+    HEARD.with_borrow_mut(Vec::clear);
+    let (mut left, mut right) = ([0.0_f32; 16], [0.0_f32; 16]);
+    let midi = MidiBlock {
+        midi_in,
+        midi_in_dropped: lost,
+        ..MidiBlock::default()
+    };
+    host.process_with_midi(&mut [&mut left[..], &mut right[..]], frames, midi);
+    HEARD.with_borrow_mut(Vec::pop)
+}
+
+#[test]
+fn a_note_off_in_a_block_of_no_frames_ends_its_note_at_the_next_block_s_first_frame() {
+    let host = recording();
+    heard_in(&host, 16, &[packet(3, 0x2090_3C7F)], 0);
+    let empty = heard_in(&host, 0, &[packet(5, 0x2080_3C40)], 2);
+    assert_eq!(empty, None, "nothing plays");
+    let (messages, dropped) = heard_in(&host, 16, &[], 0).expect("played");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].0, 0);
+    assert!(messages[0].1.starts_with("note off C4"), "{messages:?}");
+    assert_eq!(dropped.messages, 2, "the empty block's lost messages too");
+    let (messages, _) = heard_in(&host, 16, &[], 0).expect("played");
+    assert!(messages.is_empty(), "played once");
+}
+
+#[test]
+fn a_reset_asked_meanwhile_runs_before_the_kept_midi() {
+    let host = recording();
+    RESETS.set(0);
+    heard_in(&host, 0, &[packet(0, 0x2090_3C7F)], 0);
+    host.reset();
+    let (messages, _) = heard_in(&host, 16, &[], 0).expect("played");
+    assert_eq!(RESETS.get(), 1);
+    assert!(messages[0].1.starts_with("note on C4"), "{messages:?}");
+}
+
+#[test]
+fn an_activation_drops_the_midi_a_block_of_no_frames_kept() {
+    let host = recording();
+    heard_in(&host, 0, &[packet(0, 0x2080_3C40)], 3);
+    host.deactivate();
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    let (messages, dropped) = heard_in(&host, 16, &[], 0).expect("played");
+    assert_eq!((messages.len(), dropped), (0, Dropped::default()));
+}
+
+#[test]
+fn a_block_of_no_frames_before_an_activation_keeps_nothing() {
+    let host = TestHost::<Recorder>::new();
+    heard_in(&host, 0, &[packet(0, 0x2090_3C7F)], 1);
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    let (messages, dropped) = heard_in(&host, 16, &[], 0).expect("played");
+    assert_eq!((messages.len(), dropped), (0, Dropped::default()));
+}
+
+#[test]
+fn a_block_of_no_frames_on_one_thread_plays_in_the_next_block_on_another() {
+    let host = recording();
+    let side = host.audio_side();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let midi = MidiBlock {
+                midi_in: &[packet(0, 0x2090_3C7F)],
+                ..MidiBlock::default()
+            };
+            side.process_with_midi(&mut [], 0, midi);
+        });
+    });
+    let (messages, _) = heard_in(&host, 16, &[], 0).expect("played");
+    assert!(messages[0].1.starts_with("note on C4"), "{messages:?}");
 }
