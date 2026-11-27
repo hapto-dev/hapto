@@ -7,6 +7,7 @@ use hapto_ump::scale::{self, down_32_to_14};
 use hapto_ump::{Attribute, ChannelMessage, ChannelVoice, Event, MessageType, Origin, SysExJoin};
 
 use crate::message::{Message, NoteKey, NoteOff, NoteOn};
+use crate::midi::Dropped;
 use crate::values::{Centred, Channel, Group, Key, NoteId, Pitch, Program};
 
 /// How many notes a decoder made with [`Decoder::new`] keeps track of at
@@ -85,7 +86,7 @@ pub struct Decoder {
     ends: Vec<NoteId>,
     /// The SysEx under way, or the one that the last packet completed.
     sysex: SysExJoin,
-    dropped: u64,
+    dropped: Dropped,
 }
 
 impl fmt::Debug for Decoder {
@@ -180,7 +181,7 @@ impl Decoder {
             made: 0,
             ends: Vec::with_capacity(notes.max(1)),
             sysex: SysExJoin::with_room(sysex_bytes),
-            dropped: 0,
+            dropped: Dropped::default(),
         }
     }
 
@@ -211,8 +212,8 @@ impl Decoder {
     }
 
     /// Returns how many notes lost their place in the full table, and how many
-    /// SysEx were dropped, since it was made.
-    pub fn dropped(&self) -> u64 {
+    /// SysEx were dropped, since it was made. It counts no lost messages.
+    pub fn dropped(&self) -> Dropped {
         self.dropped
     }
 
@@ -237,7 +238,7 @@ impl Decoder {
         // SysEx's group cuts the SysEx short.
         let joined = self.sysex.push(event);
         let (whole, dropped) = (joined.whole.map(|whole| whole.group), joined.dropped);
-        self.dropped = self.dropped.saturating_add(u64::from(dropped));
+        self.dropped.sysex = self.dropped.sysex.saturating_add(u64::from(dropped));
         if let Some(group) = whole {
             return Decoded::SysEx(Group::from_wire(group));
         }
@@ -396,7 +397,7 @@ impl Decoder {
         if self.notes.len() >= self.room {
             // The table is full, so the oldest note goes, and the newest,
             // which a note-off most likely names, stays.
-            self.dropped = self.dropped.saturating_add(1);
+            self.dropped.notes = self.dropped.notes.saturating_add(1);
             if !self.notes.is_empty() {
                 self.notes.remove(0);
             }

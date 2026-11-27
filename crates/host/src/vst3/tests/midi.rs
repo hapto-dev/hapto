@@ -487,7 +487,7 @@ fn a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_r
             let note = midi
                 .iter()
                 .any(|(_, message)| matches!(message, Message::NoteOn(_)));
-            (midi.len(), midi.dropped(), note)
+            (midi.len(), midi.dropped().messages, note)
         })
         .expect("active");
     // The block holds 2048 packets, with room left for the note, and the
@@ -512,7 +512,7 @@ fn a_host_whose_reads_fail_is_read_no_further_than_the_block_has_room() {
     assert_eq!(reads, 2048, "a failed read uses up the room too");
     let (count, dropped) = host
         .component()
-        .heard(|midi| (midi.len(), midi.dropped()))
+        .heard(|midi| (midi.len(), midi.dropped().messages))
         .expect("active");
     assert_eq!(
         (count, dropped),
@@ -664,7 +664,7 @@ fn an_expression_for_an_id_never_seen_is_dropped_uncounted() {
     play(&mut host, &[brighten(0, 42)], &[]);
     let (count, dropped) = host
         .component()
-        .heard(|midi| (midi.len(), midi.dropped()))
+        .heard(|midi| (midi.len(), midi.dropped().messages))
         .expect("active");
     assert_eq!((count, dropped), (0, 0));
 }

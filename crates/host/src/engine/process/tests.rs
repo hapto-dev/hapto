@@ -35,7 +35,7 @@ impl Processor for Echo {
         self.pieces.push(Piece {
             frames: block.audio.frames(),
             events,
-            dropped: block.midi.dropped(),
+            dropped: block.midi.dropped().messages,
         });
         block.midi_out.extend(block.midi.packets());
         Status::Continue

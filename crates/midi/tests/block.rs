@@ -2,8 +2,8 @@
 //! and the MIDI that a block sends, encoded back into packets.
 
 use hapto_midi::{
-    Centred, Channel, Decoder, Group, Key, Message, Midi, MidiList, MidiOut, NoteKey, NoteOn,
-    Pitch, Program,
+    Centred, Channel, Decoder, Dropped, Group, Key, Message, Midi, MidiList, MidiOut, NoteKey,
+    NoteOn, Pitch, Program,
 };
 use hapto_ump::{Event, EventList, Origin};
 use proptest::prelude::*;
@@ -53,13 +53,26 @@ fn the_blocks_drops_come_with_the_part_that_starts_it() {
     let mut list = MidiList::with_room(1, 0, Decoder::new());
     // The block's own two drops, which the part from frame 0 reports.
     list.read(&packets, 8);
-    assert_eq!(list.midi().dropped(), 2);
-    assert_eq!(list.midi().between(4, 8).dropped(), 0);
+    assert_eq!(list.midi().dropped().messages, 2);
+    assert_eq!(list.midi().between(4, 8).dropped(), Dropped::default());
     // The key now has two notes, one from the block before. With room for
     // one message and one packet, the list has no room for the note-off's
     // packet or its two note-offs.
     list.read(&block(&[(0, on(60)), (1, [0x4080_3C00, 0])]), 8);
-    assert_eq!((list.midi().len(), list.midi().dropped()), (1, 3));
+    assert_eq!((list.midi().len(), list.midi().dropped().messages), (1, 3));
+}
+
+#[test]
+fn a_blocks_losses_are_counted_apart_by_what_they_can_leave_sounding() {
+    // Room for one note in the decoder's table and four bytes of SysEx.
+    let mut list = MidiList::with_room(8, 64, Decoder::with_room(1, 4));
+    let six_bytes = [0x3006_0102, 0x0304_0506];
+    let mut packets = block(&[(0, on(60)), (1, on(62)), (2, six_bytes)]);
+    // Three packets lost before the list, whose content no one knows.
+    packets.add_dropped(3);
+    list.read(&packets, 8);
+    let dropped = list.midi().dropped();
+    assert_eq!((dropped.messages, dropped.sysex, dropped.notes), (3, 1, 1));
 }
 
 #[test]
@@ -84,7 +97,7 @@ fn every_sysex_of_a_block_reads_whole_and_one_past_the_room_is_dropped() {
         })
         .collect();
     assert_eq!(data, [vec![1, 2], vec![3, 4]]);
-    assert_eq!(list.midi().dropped(), 1, "the third had no room");
+    assert_eq!(list.midi().dropped().sysex, 1, "the third had no room");
 }
 
 #[test]
@@ -107,7 +120,7 @@ fn a_note_spans_blocks_and_a_reset_forgets_it() {
 fn a_block_with_no_midi_reads_as_none() {
     let midi = Midi::default();
     assert!(midi.is_empty() && midi.iter().next().is_none() && midi.packets().next().is_none());
-    assert_eq!(midi.dropped(), 0);
+    assert_eq!(midi.dropped(), Dropped::default());
 }
 
 #[test]
@@ -515,5 +528,5 @@ fn a_new_sysex_on_its_group_cuts_the_one_under_way_short() {
         data: &second,
     };
     assert_eq!(decoded, [expected]);
-    assert_eq!(list.midi().dropped(), 1, "the first, cut short");
+    assert_eq!(list.midi().dropped().sysex, 1, "the first, cut short");
 }

@@ -3981,7 +3981,18 @@ buffer, cut short, or begun on another group while one is under way is dropped
 and counted.
 
 The engine decodes every block's MIDI once into a `MidiList` that lives with
-the processor, and a block hands it out as `Midi` (D23).
+the processor, and a block hands it out as `Midi` (D23). `Midi::dropped`
+counts the block's losses apart by kind, in a `Dropped` of three counts, each
+in messages:
+
+- Messages lost before they were decoded, whose content no one knows, so a
+  note-off may be among them and leave its note sounding.
+- Whole SysEx messages dropped.
+- Notes that lost their place in the decoder's table, which still sound.
+
+Only the first can leave a note sounding, so a plugin or a voice helper can act
+on it without the false alarms a single count gives. A long SysEx or a dense
+run of notes would otherwise look like a lost note-off.
 
 **Alternatives.** The alternatives were MIDI 1.0 bytes with accessors, as JUCE
 hands them, which D114 rules out; values at their widths, raw, which leaves

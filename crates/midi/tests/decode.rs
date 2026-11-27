@@ -320,7 +320,7 @@ fn a_note_past_a_full_table_takes_the_oldest_notes_place() {
     let ids: Vec<NoteId> = [60, 62, 64]
         .map(|key| note_id(&decode(&mut decoder, on(key, 0xFFFF))[0]))
         .to_vec();
-    assert_eq!((decoder.sounding(), decoder.dropped()), (2, 1));
+    assert_eq!((decoder.sounding(), decoder.dropped().notes), (2, 1));
     // The table holds the newest notes, and their note-offs name them.
     let ended = note_id(&decode(&mut decoder, off(64))[0]);
     assert_eq!(ended, ids[2]);
@@ -449,7 +449,7 @@ fn a_sysex_comes_whole_once_its_last_packet_does() {
     assert_eq!(decode(&mut decoder, sysex(0, Continue, &[7, 8])), []);
     let whole = decode(&mut decoder, sysex(0, End, &[9]));
     assert_eq!(data(&whole), [(1..=9).collect::<Vec<u8>>()]);
-    assert_eq!(decoder.dropped(), 0);
+    assert_eq!(decoder.dropped().sysex, 0);
 }
 
 #[test]
@@ -461,17 +461,20 @@ fn a_sysex_too_long_cut_short_or_begun_elsewhere_is_dropped_and_counted() {
         [],
         "past the buffer"
     );
-    assert_eq!(decoder.dropped(), 1);
+    assert_eq!(decoder.dropped().sysex, 1);
     // A note on the SysEx's group cuts it short.
     decode(&mut decoder, sysex(0, Start, &[1]));
     decode(&mut decoder, on(60, 0xFFFF));
     assert_eq!(decode(&mut decoder, sysex(0, End, &[2])), []);
-    assert_eq!(decoder.dropped(), 2);
+    assert_eq!(decoder.dropped().sysex, 2);
     // A SysEx begun on another group while one is under way is dropped.
     decode(&mut decoder, sysex(0, Start, &[1]));
     assert_eq!(decode(&mut decoder, sysex(1, Complete, &[9])), []);
     let whole = decode(&mut decoder, sysex(0, End, &[2]));
-    assert_eq!((data(&whole), decoder.dropped()), (vec![vec![1, 2]], 3));
+    assert_eq!(
+        (data(&whole), decoder.dropped().sysex),
+        (vec![vec![1, 2]], 3)
+    );
 }
 
 #[test]

@@ -72,7 +72,42 @@ struct Room {
     /// The block's packets, at frames within it and in time order.
     packets: Vec<Event>,
     /// The block's losses, as [`Midi::dropped`] counts them.
-    dropped: u64,
+    dropped: Dropped,
+}
+
+/// What a block lost of its MIDI, from [`Midi::dropped`], counted apart by
+/// kind, because only a lost message can leave a note sounding.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_midi::Midi;
+///
+/// /// Returns whether the block lost a message that may have ended a note.
+/// fn may_leave_a_note_on(midi: &Midi<'_>) -> bool {
+///     midi.dropped().messages > 0
+/// }
+///
+/// assert!(!may_leave_a_note_on(&Midi::default()));
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Dropped {
+    /// Messages of any kind lost before the plugin could read them, one for
+    /// each message.
+    ///
+    /// They are packets past a list's room, messages past the decoded room,
+    /// and messages that the host's side lost before they reached Hapto. No
+    /// one can read what they were, so a note-off may be among them and leave
+    /// its note sounding.
+    pub messages: u64,
+    /// Whole SysEx messages dropped, one for each: too long for the room,
+    /// cut short, past the block's room, or begun on another group while one
+    /// was under way.
+    pub sysex: u64,
+    /// Notes that lost their place in the decoder's full table, one for each.
+    /// Each still sounds, and its note-off still comes by its key.
+    pub notes: u64,
 }
 
 impl fmt::Debug for MidiList {
@@ -111,7 +146,7 @@ impl MidiList {
                 entries: Vec::with_capacity(messages),
                 sysex: Vec::with_capacity(sysex_bytes),
                 packets: Vec::with_capacity(messages),
-                dropped: 0,
+                dropped: Dropped::default(),
             },
         }
     }
@@ -129,8 +164,8 @@ impl MidiList {
     pub fn read(&mut self, block: &EventList, frames: usize) {
         let room = &mut self.room;
         room.clear();
-        room.dropped = u64::from(block.dropped());
-        let decoder_drops = self.decoder.dropped();
+        room.dropped.messages = u64::from(block.dropped());
+        let before = self.decoder.dropped();
         let last = Event::last_offset(frames);
         let mut floor = 0;
         for event in block.as_slice() {
@@ -147,8 +182,10 @@ impl MidiList {
             let decoded = self.decoder.read(event);
             room.keep(frame, &self.decoder, decoded);
         }
-        let decoded_drops = self.decoder.dropped().saturating_sub(decoder_drops);
-        room.dropped = room.dropped.saturating_add(decoded_drops);
+        let after = self.decoder.dropped();
+        room.dropped.sysex =
+            (room.dropped.sysex).saturating_add(after.sysex.saturating_sub(before.sysex));
+        room.dropped.notes = after.notes.saturating_sub(before.notes);
     }
 
     /// Returns the whole block's MIDI.
@@ -175,17 +212,23 @@ impl Room {
         self.entries.clear();
         self.sysex.clear();
         self.packets.clear();
-        self.dropped = 0;
+        self.dropped = Dropped::default();
     }
 
     fn lose(&mut self) {
-        self.dropped = self.dropped.saturating_add(1);
+        self.dropped.messages = self.dropped.messages.saturating_add(1);
+    }
+
+    fn lose_sysex(&mut self) {
+        self.dropped.sysex = self.dropped.sysex.saturating_add(1);
     }
 
     /// Keeps a message at `frame`, or counts a drop if the room is full.
     fn push(&mut self, frame: u32, kept: Kept) {
         if self.entries.len() < self.entries.capacity() {
             self.entries.push(Entry { frame, kept });
+        } else if let Kept::SysEx { .. } = kept {
+            self.lose_sysex();
         } else {
             self.lose();
         }
@@ -207,7 +250,7 @@ impl Room {
                 let data = decoder.sysex_bytes();
                 let start = self.sysex.len();
                 if data.len() > self.sysex.capacity().saturating_sub(start) {
-                    self.lose();
+                    self.lose_sysex();
                     return;
                 }
                 self.sysex.extend_from_slice(data);
@@ -253,7 +296,7 @@ pub struct Midi<'a> {
     packets: &'a [Event],
     /// The block's frame that this part starts at.
     start: u32,
-    dropped: u64,
+    dropped: Dropped,
 }
 
 impl<'a> Midi<'a> {
@@ -312,7 +355,11 @@ impl<'a> Midi<'a> {
             sysex: self.sysex,
             packets: self.packets.get(first_packet..end_packet).unwrap_or(&[]),
             start: from,
-            dropped: if from == self.start { self.dropped } else { 0 },
+            dropped: if from == self.start {
+                self.dropped
+            } else {
+                Dropped::default()
+            },
         }
     }
 
@@ -331,14 +378,8 @@ impl<'a> Midi<'a> {
         self.entries.is_empty()
     }
 
-    /// Returns how many messages the block lost.
-    ///
-    /// - Packets that didn't fit in the list's room.
-    /// - Messages and whole SysEx that didn't fit in the decoded room.
-    /// - SysEx that the [`Decoder`] dropped.
-    /// - Notes that lost their place in the decoder's full table, so their
-    ///   note-offs no longer name them.
-    pub fn dropped(&self) -> u64 {
+    /// Returns what the block lost, by kind, as [`Dropped`] says.
+    pub fn dropped(&self) -> Dropped {
         self.dropped
     }
 }
