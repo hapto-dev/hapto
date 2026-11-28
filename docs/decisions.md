@@ -317,7 +317,11 @@ exactly on 0, 0.5 and 1, and a controller reads the same, within 1.3e-5, whether
 it arrives as MIDI 1.0 or in a host's MIDI 2.0 translation.
 
 MIDI 2.0 values are linear, `v / max`, within 1e-5 of centre-anchoring at 16
-bits and 1.2e-10 at 32. Native MIDI 2.0 assignable controllers are learnable.
+bits and 1.2e-10 at 32. A VST3 host hands a note's velocity as a float, which
+reads linearly too: a keyboard's 64, handed as 64/127, reads 0.50394 through
+VST3 and 0.5 through the C interface or the app. Read as MIDI 1.0's instead, it
+would go back out of a thru plugin as 63.5/127, which a host that truncates
+reads as 63. Native MIDI 2.0 assignable controllers are learnable.
 MIDI 1.0 reaches learn upgraded to MIDI 2.0, an NRPN as an assignable
 controller, and learn narrows each value back to the 7 or 14 bits it was sent
 at (D114). Pitch bend is not learnable; if it becomes learnable, it is
