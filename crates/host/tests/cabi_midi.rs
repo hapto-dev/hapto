@@ -595,6 +595,60 @@ fn a_message_inside_two_sysex_going_out_takes_its_room_once() {
 }
 
 #[test]
+fn a_message_inside_one_sysex_going_out_after_another_ended_keeps_its_room() {
+    let host = running();
+    // The first group's SysEx, the second's whole after its first packet,
+    // then the timing clock, still inside the first.
+    let mut midi_in = sysex_packets(0, 0, 18);
+    let mut inner = sysex_packets(1, 0, 18);
+    inner.push(packet(0, 0x10F8_0000));
+    midi_in.splice(1..1, inner);
+    for midi_1_out in [false, true] {
+        assert_eq!(
+            forms(&play(&host, &midi_in, 7, midi_1_out)),
+            [
+                (0, Some(1)),
+                (1, Some(1)),
+                (1, Some(2)),
+                (1, Some(3)),
+                (0, None),
+                (0, Some(2)),
+                (0, Some(3))
+            ],
+            "all seven, MIDI 1.0 out {midi_1_out}"
+        );
+    }
+}
+
+#[test]
+fn a_stray_packet_after_a_sysex_going_out_ended_takes_none_of_its_room() {
+    let host = running();
+    // The second group's SysEx, the first's of two packets after its first
+    // packet, then a continue packet of the first group, whose SysEx has
+    // ended.
+    let mut midi_in = sysex_packets(1, 0, 18);
+    let mut inner = sysex_packets(0, 0, 12);
+    inner.push(HaptoPacket {
+        frame: 0,
+        words: [0x3026_0102, 0x0304_0506, 0, 0],
+    });
+    midi_in.splice(1..1, inner);
+    for midi_1_out in [false, true] {
+        assert_eq!(
+            forms(&play(&host, &midi_in, 5, midi_1_out)),
+            [
+                (1, Some(1)),
+                (0, Some(1)),
+                (0, Some(3)),
+                (1, Some(2)),
+                (1, Some(3))
+            ],
+            "both SysEx and not the stray, MIDI 1.0 out {midi_1_out}"
+        );
+    }
+}
+
+#[test]
 fn the_messages_a_caller_lost_reach_the_plugin_as_lost_messages() {
     let host = recording();
     HEARD.with_borrow_mut(Vec::clear);
