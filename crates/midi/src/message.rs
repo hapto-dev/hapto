@@ -255,6 +255,13 @@ impl NoteKey {
 /// 1 is an `f32`, and one that rests at a centre is [`Centred`]. A per-note
 /// message names its [`NoteKey`].
 ///
+/// An `f32` keeps every step of a 16-bit value, but 24 bits of a 32-bit one:
+/// above 0.5, a value lands within 128 of its 2^32 steps. No message stands
+/// for MIDI 2.0's relative controllers, for a system, utility or stream
+/// message, or for an 8-bit SysEx or a mixed data set. A plugin that reads
+/// those, or needs a value's every bit, reads the block's packets, which
+/// [`Midi::packets`](crate::Midi::packets) gives.
+///
 /// # Examples
 ///
 /// ```

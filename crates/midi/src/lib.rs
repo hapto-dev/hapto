@@ -4,7 +4,8 @@
 //! 1.0 is upgraded to MIDI 2.0 on the way in. [`Decoder`] reads it into
 //! messages with MIDI 2.0's meanings:
 //!
-//! - A value from 0 to 1 is an `f32`.
+//! - A value from 0 to 1 is an `f32`. [`Message`] says how much of a value
+//!   it keeps, and what the decoder makes no message of.
 //! - A value that rests at a centre, such as a bend, is [`Centred`], from -1
 //!   to 1 with 0 at rest.
 //! - Groups, channels, keys and programs have their own types, stored as
