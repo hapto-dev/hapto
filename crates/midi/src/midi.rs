@@ -539,7 +539,7 @@ impl ExactSizeIterator for Packets<'_> {}
 /// let mut sent = EventList::with_capacity(4);
 /// let mut out = MidiOut::new(&mut sent);
 /// // G4, a quarter of the way into a 64-frame block.
-/// out.send(16, NoteOn::new(Key::new(67), 1.0));
+/// out.send(16, NoteOn::new(Key::new(67).expect("a key"), 1.0));
 /// assert_eq!(sent.as_slice()[0].offset, 16);
 /// assert_eq!(sent.as_slice()[0].words[0], 0x4090_4300);
 /// ```

@@ -45,17 +45,18 @@ fn a_note_moved_to_another_key_moves_its_own_pitch_with_it() {
     // attribute, where a key is 512.
     let a4 = note_on([0x4090_4503, 0xFFFF_0000 | 69 << 9 | 0x100]);
     assert_eq!(a4.pitch().semitones(), 69.5);
-    let e5 = a4.with_key(Key::new(76));
+    let e5_key = Key::new(76).expect("a key");
+    let e5 = a4.with_key(e5_key);
     assert_eq!(
         (e5.key, e5.pitch().semitones(), e5.id),
-        (Key::new(76), 76.5, a4.id)
+        (e5_key, 76.5, a4.id)
     );
     // It goes out with its pitch moved too.
     let (lines, _) = sent(4, |out| out.send(0, e5));
     let sounded = lines.first().cloned().unwrap_or_default();
     assert!(sounded.contains("E5"), "{sounded}");
     // A note with no pitch of its own sounds at its key.
-    let plain = NoteOn::new(Key::C4, 1.0).with_key(Key::new(48));
+    let plain = NoteOn::new(Key::C4, 1.0).with_key(Key::new(48).expect("a key"));
     assert_eq!(plain.pitch().semitones(), 48.0);
 }
 
@@ -106,7 +107,9 @@ fn a_note_of_the_plugins_own_never_meets_a_hosts_or_a_made_up_one() {
     assert_eq!(NoteId::own(3).to_string(), "plugin's note 3");
     // A chord's fifth, beside the host's note, under an id of its own.
     let root = NoteOn::new(Key::C4, 1.0).with_id(NoteId::hosts(7));
-    let fifth = root.with_key(Key::new(67)).with_id(NoteId::own(1));
+    let fifth = root
+        .with_key(Key::new(67).expect("a key"))
+        .with_id(NoteId::own(1));
     assert_ne!(root.id, fifth.id);
 }
 

@@ -65,8 +65,9 @@ impl NoteOn {
     /// ```
     /// use hapto_midi::{Key, NoteOn};
     ///
-    /// let note = NoteOn::new(Key::new(60), 1.0).with_key(Key::new(67));
-    /// assert_eq!(note.key, Key::new(67));
+    /// let g4 = Key::new(67).expect("a key");
+    /// let note = NoteOn::new(Key::C4, 1.0).with_key(g4);
+    /// assert_eq!(note.key, g4);
     /// assert_eq!(note.pitch().semitones(), 67.0);
     /// ```
     #[must_use]
@@ -122,7 +123,7 @@ impl NoteOn {
     /// use hapto_midi::{Key, NoteOn, Pitch};
     ///
     /// // A4 a quarter tone sharp.
-    /// let note = NoteOn::new(Key::new(69), 1.0).with_pitch(Pitch::new(69.5));
+    /// let note = NoteOn::new(Key::A4, 1.0).with_pitch(Pitch::new(69.5));
     /// assert_eq!(note.pitch().semitones(), 69.5);
     /// ```
     #[must_use]
@@ -233,7 +234,7 @@ impl NoteKey {
     /// use hapto_midi::{Channel, Key, Message, NoteKey};
     ///
     /// // Half pressure on every note on E4 on channel 2.
-    /// let mut note = NoteKey::new(Key::new(64));
+    /// let mut note = NoteKey::new(Key::new(64).expect("a key"));
     /// note.channel = Channel::number(2);
     /// let pressure = Message::NotePressure { note, value: 0.5 };
     /// assert_eq!(pressure.channel(), Some(Channel::number(2)));
@@ -520,7 +521,7 @@ impl<'a> Message<'a> {
     /// let note = decoder.decode(&on).next().and_then(|message| message.note()).expect("a note's");
     /// assert!(note.id.is_some());
     /// let key = decoder.decode(&pressure).next().and_then(|message| message.note()).expect("a note's");
-    /// assert_eq!((key.key, key.id), (Key::new(60), None), "for every note on C4");
+    /// assert_eq!((key.key, key.id), (Key::C4, None), "for every note on C4");
     /// ```
     pub fn note(&self) -> Option<NoteKey> {
         let event = |group, channel, key, id| NoteKey {

@@ -1490,12 +1490,13 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d116-midi-in-musicians-terms)
 
 - test `crates/midi/tests/block.rs`: `a_message_sent_reads_back_as_itself`, `a_sysex_split_across_two_blocks_comes_whole_in_the_second`, `a_new_sysex_on_its_group_cuts_the_one_under_way_short`
-- `crates/midi/src/values.rs`: `NoteId::own`
-- `crates/midi/src/message.rs`: `NoteOn::with_key`, `NoteOn::with_id`, `NoteOff::attribute`, `NoteKey::new`
+- `crates/midi/src/values.rs`: `NoteId::own`, `Key::new`, `Key::from_wire`
+- test `crates/midi/src/values.rs`: `a_key_past_127_is_none_and_a_packet_s_key_is_masked`
+- `crates/midi/src/message.rs`: `NoteOn::with_key`, `NoteOn::with_id`, `NoteOn::with_pitch`, `NoteOff::attribute`, `NoteKey::new`
 - test `crates/midi/tests/decode.rs`: `a_note_off_keeps_its_attribute_in_and_out`
 - `crates/midi/src/controller.rs`: `Controller::registered`
-- `crates/midi/src/encode.rs`: `bend_range`
-- test `crates/midi/tests/send.rs`: module, `a_note_moved_to_another_key_moves_its_own_pitch_with_it`, `a_note_of_the_plugins_own_never_meets_a_hosts_or_a_made_up_one`, `a_bend_range_carries_its_cents_and_a_nan_is_none`, `a_registered_controller_on_the_bend_range_is_refused`
+- `crates/midi/src/encode.rs`: `bend_range`, `NO_VELOCITY`, `velocity`, `pitch_7_25`
+- test `crates/midi/tests/send.rs`: module, `a_note_moved_to_another_key_moves_its_own_pitch_with_it`, `a_nan_pitch_is_the_key_s_own_and_a_nan_velocity_the_one_of_no_velocity`, `a_note_of_the_plugins_own_never_meets_a_hosts_or_a_made_up_one`, `a_bend_range_carries_its_cents_and_a_nan_is_none`, `a_registered_controller_on_the_bend_range_is_refused`
 - `crates/ump/src/lib.rs`: `Origin`
 - test `crates/midi/tests/decode.rs`: `a_note_its_host_named_keeps_that_id_and_its_note_off_ends_it_alone`, `a_notes_own_message_its_host_named_finds_that_note_and_not_the_newest`, `a_stale_note_off_under_the_pedal_ends_the_note_that_sounds_on_its_key`, `a_notes_own_message_its_host_named_names_it_after_the_table_gave_its_place_up`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_stale_note_off_under_the_pedal_ends_the_note_sounding_on_its_key`, `a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id`

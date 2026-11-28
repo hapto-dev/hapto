@@ -4062,7 +4062,10 @@ a centre, a bend or a brightness, is `Centred`, from -1 to 1 with MIDI 2.0's
 centre at exactly 0. `Key`, `Group`, `Channel` and `Program` are types of their
 own, stored as MIDI sends them and shown as musicians count them: middle C as
 C4, channels and groups from 1 to 16, programs from 1 to 128 as General MIDI
-numbers them. Every message's `Display` is one line in those numbers.
+numbers them. A key a plugin builds past 127 is none, so a note moved past G9
+is not sent five octaves down; a pitch of NaN goes out as the key's own, and a
+velocity of NaN as MIDI 1.0's 64, a sender's that has none. Every message's
+`Display` is one line in those numbers.
 
 A controller is a `Controller<T>`, typed by the value it carries, so its key
 says how to read it: a control change, or a registered or assignable
