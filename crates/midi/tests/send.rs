@@ -7,9 +7,7 @@
 //! - Refusing a controller that could never be read.
 
 use hapto_midi::controller::Controller;
-use hapto_midi::{
-    Channel, Decoder, Group, Key, Message, MidiOut, NoteId, NoteKey, NoteOn, Pitch,
-};
+use hapto_midi::{Channel, Decoder, Group, Key, Message, MidiOut, NoteId, NoteKey, NoteOn, Pitch};
 use hapto_ump::{Event, EventList};
 
 /// Returns the lines of what `send` sent, decoded again, and its drops.
@@ -70,7 +68,13 @@ fn a_nan_pitch_is_the_key_s_own_and_a_nan_velocity_the_one_of_no_velocity() {
     let mut out = MidiOut::new(&mut packets);
     out.send(0, note);
     let pitch = Pitch::new(f32::NAN);
-    out.send(1, Message::NotePitch { note: NoteKey::new(Key::A4), pitch });
+    out.send(
+        1,
+        Message::NotePitch {
+            note: NoteKey::new(Key::A4),
+            pitch,
+        },
+    );
     // A velocity of NaN goes out as a MIDI 1.0 sender's 64 does.
     out.send(2, NoteOn::new(Key::A4, f32::NAN));
     out.send(3, NoteOn::new(Key::A4, 1.0).off(f32::NAN));
