@@ -241,6 +241,95 @@ fn a_block_with_no_midi_or_no_processor_sends_none() {
     assert_eq!(play(&host, &[packet(0, 0x2090_3C7F)], 4, false).len(), 0);
 }
 
+/// Sends on what it gets, then panics, while `PANIC_AFTER_SENDING` is set.
+struct SendsThenPanics;
+
+thread_local! {
+    static PANIC_AFTER_SENDING: Cell<bool> = const { Cell::new(true) };
+}
+
+impl Processor for SendsThenPanics {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        block.midi_out.extend(block.midi.packets());
+        assert!(!PANIC_AFTER_SENDING.get(), "a processor's bug");
+        Status::Continue
+    }
+}
+
+impl Plugin for SendsThenPanics {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Sends then panics",
+        id: "dev.hapto.sends-then-panics",
+        vst3_class_id: [9; 16],
+        au_codes: AuCodes {
+            subtype: *b"stps",
+            manufacturer: *b"Hapt",
+        },
+        ..Thru::INFO
+    };
+    type Params = ();
+    type Processor = SendsThenPanics;
+
+    fn new(_: (), _parts: Parts) -> Self {
+        SendsThenPanics
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> SendsThenPanics {
+        SendsThenPanics
+    }
+}
+
+#[test]
+fn a_processor_that_sends_and_then_panics_hands_nothing_out() {
+    let host = TestHost::<SendsThenPanics>::new();
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    host.expect_faults(1);
+    let note = [packet(0, 0x2090_3C7F)];
+    assert!(
+        play(&host, &note, 4, false).is_empty(),
+        "and the count is 0"
+    );
+    // A fresh processor that sends and does not panic, to show the block
+    // above had something to hand out.
+    PANIC_AFTER_SENDING.set(false);
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    assert_eq!(play(&host, &note, 4, false).len(), 1);
+}
+
+#[test]
+fn a_high_byte_at_a_block_s_end_is_refined_by_its_low_byte_in_the_next() {
+    let control =
+        |frame, controller: u32, value: u32| packet(frame, 0x20B0_0000 | controller << 8 | value);
+    // The bend range at 12 semitones by its high byte alone at the block's
+    // last frame, then 50 cents more by its low byte in the next block.
+    let first = [control(15, 101, 0), control(15, 100, 0), control(15, 6, 12)];
+    let second = [control(0, 38, 50)];
+    for activated_between in [false, true] {
+        let host = recording();
+        let (messages, _) = heard(&host, &first);
+        let lines: Vec<&str> = messages.iter().map(|(_, line)| line.as_str()).collect();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("pitch bend range 12.00 semitones"),
+            "{lines:?}"
+        );
+        if activated_between {
+            host.deactivate();
+            assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+        }
+        let (messages, dropped) = heard(&host, &second);
+        let lines: Vec<&str> = messages.iter().map(|(_, line)| line.as_str()).collect();
+        assert_eq!(lines.len(), 1, "activated between {activated_between}");
+        assert!(
+            lines[0].starts_with("pitch bend range 12.50 semitones"),
+            "activated between {activated_between}: {lines:?}"
+        );
+        assert_eq!(dropped, Dropped::default());
+    }
+}
+
 #[test]
 fn a_data_entry_high_byte_sent_alone_reaches_the_plugin_before_what_the_host_sent_after_it() {
     let host = TestHost::<Echo>::new();
@@ -428,6 +517,24 @@ fn a_message_of_several_packets_goes_out_whole_or_not_at_all() {
         "not 101 and 100 alone"
     );
     assert_eq!(heads(&play(&host, &range, 5, true)).len(), 5);
+    // Program 6 of bank 1/2, which goes out to MIDI 1.0 as three packets,
+    // then a note-off.
+    let program = [
+        HaptoPacket {
+            frame: 0,
+            words: [0x40C0_0001, 0x0500_0102, 0, 0],
+        },
+        packet(1, 0x2080_3C40),
+    ];
+    assert_eq!(
+        heads(&play(&host, &program, 2, true)),
+        [0x2080_3C40],
+        "not the bank alone"
+    );
+    assert_eq!(
+        heads(&play(&host, &program, 4, true)),
+        [0x20B0_0001, 0x20B0_2002, 0x20C0_0500, 0x2080_3C40]
+    );
     // A SysEx of two packets into room for one goes out not at all.
     let mut sysex = sysex_packets(0, 0, 8);
     sysex.push(packet(1, 0x2080_3C40));

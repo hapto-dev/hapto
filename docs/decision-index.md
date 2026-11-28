@@ -661,7 +661,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/engine/process.rs`: `loom_a_panicking_block_racing_an_activation_marks_only_its_own_processor`
 - test `crates/host/src/engine/tests.rs`: `an_activation_while_active_rebuilds_and_recovers_a_panicked_processor`
 - test `crates/host/src/vst3/tests.rs`: `a_panicking_entry_point_answers_an_error`, `an_inactive_or_panicking_processor_plays_silence`
-- test `crates/host/src/standalone/tests.rs`: `a_panic_in_what_is_handed_the_plugins_midi_is_counted_and_the_plugin_plays_on`
+- test `crates/host/src/standalone/tests.rs`: `a_panic_in_what_is_handed_the_plugins_midi_is_counted_and_the_plugin_plays_on`, `a_panic_in_what_hands_the_plugin_its_midi_silences_the_block_alone`
+- test `crates/host/tests/cabi_midi.rs`: `a_processor_that_sends_and_then_panics_hands_nothing_out`
 
 ### D61. Who flushes denormals
 
@@ -691,7 +692,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/mod.rs`: `LOAN_WAIT`, `Engine`, `Engine::new_unbound`, `Engine::main`, `Engine::idle`, `Engine::host_write`, `Engine::release`, `Engine::leak_refused`
 - test `crates/host/src/boundary/loom_models.rs`: `loom_unbound_state_is_lent_to_one_thread_at_a_time`
 - test `crates/host/src/boundary/tests.rs`: `unbound_state_is_lent_to_any_thread_for_good`, `unbound_state_lent_out_is_refused_elsewhere_and_lent_again_on_its_thread`, `unbound_state_drops_on_whichever_thread_drops_it`, `a_waiting_loan_takes_unbound_state_once_its_holder_lets_go`, `a_waiting_loan_is_refused_once_its_patience_runs_out`, `bound_state_on_another_thread_is_refused_without_a_wait`
-- test `crates/host/src/cabi/tests.rs`: `a_block_is_read_once_so_writing_its_count_changes_nothing_read`, `the_exported_table_lends_a_send_plugin_to_any_thread_and_keeps_any_other_where_it_was_made`, `a_moving_plugin_takes_main_thread_calls_from_any_thread_however_many_ticks_ran`, `a_tick_while_an_activation_runs_elsewhere_skips_without_a_fault`, `an_activation_while_a_tick_runs_elsewhere_waits_and_takes_it`, `a_main_thread_call_held_off_past_the_wait_is_refused_and_counted`, `a_destroy_while_another_thread_ticks_leaks_the_instance_without_waiting`, `a_moving_plugin_called_from_inside_its_own_tick_shares_that_tick_s_loan`, `an_instance_bound_to_no_thread_starts_no_timer`, `a_destroy_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`, `a_destroy_inside_a_tick_ends_the_ticks_calls_to_the_host`, `text_is_cut_at_a_character`
+- test `crates/host/src/cabi/tests.rs`: `a_block_is_read_once_so_writing_its_count_changes_nothing_read`, `null_midi_lists_with_counts_above_0_are_read_and_written_as_empty`, `the_exported_table_lends_a_send_plugin_to_any_thread_and_keeps_any_other_where_it_was_made`, `a_moving_plugin_takes_main_thread_calls_from_any_thread_however_many_ticks_ran`, `a_tick_while_an_activation_runs_elsewhere_skips_without_a_fault`, `an_activation_while_a_tick_runs_elsewhere_waits_and_takes_it`, `a_main_thread_call_held_off_past_the_wait_is_refused_and_counted`, `a_destroy_while_another_thread_ticks_leaks_the_instance_without_waiting`, `a_moving_plugin_called_from_inside_its_own_tick_shares_that_tick_s_loan`, `an_instance_bound_to_no_thread_starts_no_timer`, `a_destroy_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`, `a_destroy_inside_a_tick_ends_the_ticks_calls_to_the_host`, `text_is_cut_at_a_character`
 - test `crates/host/src/engine/tests.rs`: `a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first`
 
 ### D63. Keeping the C header true
@@ -1444,7 +1445,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/learn/src/parse.rs`: `upgraded_midi_1_parses_as_a_model_of_midi_1_0_reads_it`
 - test `crates/learn/tests/dispatch.rs`: `a_coarse_binding_reads_the_high_byte_of_every_data_entry_as_seven_bit`, `every_fourteen_bit_nrpn_value_reads_centre_anchored_fine_or_coarse`, `controllers_0_and_32_from_midi_1_drive_their_bindings`, `data_entry_with_no_number_selected_drives_its_binding`, `midi_1_handed_to_learn_unupgraded_is_a_contract_panic`
 - test `crates/learn/tests/capture.rs`: `a_low_byte_of_0_a_block_after_its_high_byte_learns_14_bit`, `controllers_0_and_32_from_midi_1_learn`, `data_entry_with_no_number_selected_learns`
-- test `crates/host/tests/cabi_midi.rs`: `what_the_host_s_midi_1_selected_outlives_an_activation`
+- test `crates/host/tests/cabi_midi.rs`: `what_the_host_s_midi_1_selected_outlives_an_activation`, `a_high_byte_at_a_block_s_end_is_refined_by_its_low_byte_in_the_next`
 
 ### D115. The computer's MIDI devices
 

@@ -518,6 +518,33 @@ fn a_block_is_read_once_so_writing_its_count_changes_nothing_read() {
 }
 
 #[test]
+fn null_midi_lists_with_counts_above_0_are_read_and_written_as_empty() {
+    let host = running(8);
+    let mut left = [0.0f32; 8];
+    let outputs = [left.as_mut_ptr()];
+    // Not 0, so a count left unwritten shows.
+    let mut sent = u32::MAX;
+    let block = HaptoProcess {
+        inputs: std::ptr::null(),
+        outputs: outputs.as_ptr(),
+        input_count: 0,
+        output_count: 1,
+        frames: 8,
+        midi_in_count: 4,
+        midi_in: std::ptr::null(),
+        midi_out: std::ptr::null_mut(),
+        midi_out_count: &raw mut sent,
+        midi_out_capacity: 4,
+        flags: 0,
+        midi_in_dropped: 0,
+    };
+    // SAFETY: the host's live instance, and a block whose one channel holds
+    // its 8 frames and whose count is writable, until the call returns.
+    let status = unsafe { (host.table().process)(host.instance(), &raw const block) };
+    assert_eq!((status, sent), (STATUS_CONTINUE, 0));
+}
+
+#[test]
 fn a_reset_reaches_the_processor_before_the_next_block() {
     let host = running(8);
     let mut left = [0.0f32; 8];
