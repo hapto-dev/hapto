@@ -533,6 +533,74 @@ fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_o
 }
 
 #[test]
+fn the_grid_follows_the_plugin_s_own_parameters_under_ids_of_its_own() {
+    let host = playing::<Parametered>();
+    let first = *hapto_params::RESERVED_HOST_IDS.start();
+    // Gain, mode and bypass, then the grid.
+    assert_eq!(host.parameter_count(), 3 + 16 * 130);
+    let bypass = host.parameter(2).expect("listed");
+    assert_eq!(bypass.title, "Bypass");
+    assert!(!bypass.is_hidden);
+    let volume = host.parameter(3 + 7).expect("listed");
+    assert_eq!(
+        (volume.id, volume.title.as_str()),
+        (first + 7, "Controller 7, channel 1")
+    );
+    assert!(volume.is_hidden);
+    let bend = host.parameter(3 + 16 * 130 - 1).expect("listed");
+    assert_eq!(
+        (bend.id, bend.title.as_str()),
+        (first + 16 * 130 - 1, "Pitch Bend, channel 16")
+    );
+    assert_eq!(host.parameter(3 + 16 * 130), None);
+    assert_eq!(host.midi_mapping(0, 7), Some(first + 7));
+}
+
+#[test]
+fn pan_vibrato_and_expression_reach_the_plugin_on_their_controllers() {
+    let mut host = running();
+    let expression = |kind, value| BusEvent::Expression {
+        offset: 4,
+        id: 3,
+        kind,
+        value,
+    };
+    play(
+        &mut host,
+        &[
+            note_on(0, 69, 1.0, 0.0, 3),
+            expression(1, 0.25),
+            expression(3, 0.5),
+            expression(4, 0.75),
+        ],
+        &[],
+    );
+    let read = host
+        .component()
+        .heard(|midi| {
+            midi.iter()
+                .filter_map(|(frame, message)| match message {
+                    Message::NoteControl {
+                        note,
+                        controller,
+                        value,
+                    } => Some((frame, note.id, controller, value)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .expect("active");
+    // Pan on controller 10, vibrato depth on 77 and expression on 11, each
+    // as the host's value.
+    let expected = [(10, 0.25), (77, 0.5), (11, 0.75)];
+    assert_eq!(read.len(), expected.len(), "{read:?}");
+    for (&(frame, id, controller, value), (number, sent)) in read.iter().zip(expected) {
+        assert_eq!((frame, id, controller), (4, Some(NoteId::hosts(3)), number));
+        assert!((value - sent).abs() < 1e-6, "{controller}: {value}");
+    }
+}
+
+#[test]
 fn every_channel_offers_the_note_expressions_a_plugin_reads() {
     let host = running();
     let titles: Vec<(u32, String)> = host.note_expressions(0);

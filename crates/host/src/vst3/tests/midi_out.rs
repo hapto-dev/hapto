@@ -226,6 +226,34 @@ fn controllers_go_back_out_as_the_midi_1_values_they_came_in_as() {
 }
 
 #[test]
+fn pan_vibrato_and_expression_go_back_out_as_they_came() {
+    let mut host = playing::<Sender<Thru, true>>();
+    let expression = |kind, value| BusEvent::Expression {
+        offset: 4,
+        id: 3,
+        kind,
+        value,
+    };
+    let expected = [(1, 0.25), (3, 0.5), (4, 0.75)];
+    let mut events = vec![note_on(0, 69, 1.0, 0.0, 3)];
+    events.extend(expected.map(|(kind, value)| expression(kind, value)));
+    play(&mut host, &events, &[]);
+    let sent = host.sent();
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    for (sent, (kind, value)) in sent[1..].iter().zip(expected) {
+        assert!(
+            matches!(
+                *sent,
+                BusEvent::Expression { offset: 4, id: 3, kind: back, value: out }
+                    if back == kind && near(out, value)
+            ),
+            "{sent:?}"
+        );
+    }
+    assert_eq!(host.component().lost_out(), 0);
+}
+
+#[test]
 fn a_note_s_expressions_go_back_out_for_a_note_its_host_named() {
     let mut host = playing::<Sender<Thru, true>>();
     let expression = |kind, value| BusEvent::Expression {
