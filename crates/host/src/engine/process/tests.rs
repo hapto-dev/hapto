@@ -7,7 +7,7 @@ use hapto_ump::{
     Attribute, ChannelMessage, ChannelVoice, EventList, Midi1Message, Midi1Voice, Origin, Upgrade,
 };
 
-use super::{Active, Rank, ends_a_sound, fill, keep, pieces};
+use super::{Active, Rank, Role, ends_a_sound, fill, keep, pieces};
 use crate::layout::{AnyLayout, Width};
 use crate::{Block, Event, Processor, Status};
 
@@ -49,6 +49,12 @@ fn note(offset: u32, tag: u32) -> Event {
 
 fn tagged(event: &Event) -> (u32, u32) {
     (event.offset, event.words[0] & 0x7F)
+}
+
+/// The rank of a queue's first point at its frame, for a controller of
+/// `role`.
+fn queued(role: Role) -> Rank {
+    Rank::Queued { place: 0, role }
 }
 
 /// Room for 6 events in and 5 out, in pieces of up to 64 frames.
@@ -343,8 +349,8 @@ fn a_packet_pushed_first_goes_before_the_rest_at_its_frame_and_never_to_an_earli
     fill(&mut audio, |into| {
         into.push(sent(2, 6, 64));
         into.push(sent(1, 7, 100));
-        into.push_ranked(sent(2, 101, 0), Rank::Address);
-        into.push_ranked(sent(2, 100, 0), Rank::Address);
+        into.push_ranked(sent(2, 101, 0), queued(Role::Address));
+        into.push_ranked(sent(2, 100, 0), queued(Role::Address));
     });
     let events: Vec<_> = audio
         .events
@@ -381,16 +387,16 @@ fn a_high_byte_goes_before_a_low_byte_at_its_frame_whatever_order_they_come_in()
     };
     // A first move of NRPN 2/44.
     fill(&mut audio, |into| {
-        into.push_ranked(sent(0, 99, 2), Rank::Address);
-        into.push_ranked(sent(0, 98, 44), Rank::Address);
-        into.push_ranked(sent(0, 6, 64), Rank::HighByte);
+        into.push_ranked(sent(0, 99, 2), queued(Role::Address));
+        into.push_ranked(sent(0, 98, 44), queued(Role::Address));
+        into.push_ranked(sent(0, 6, 64), queued(Role::HighByte));
         into.push(sent(0, 38, 10));
     });
     // The next move lists its low byte's queue first, and the low byte still
     // refines its own high byte, not the one before.
     fill(&mut audio, |into| {
         into.push(sent(5, 38, 3));
-        into.push_ranked(sent(5, 6, 65), Rank::HighByte);
+        into.push_ranked(sent(5, 6, 65), queued(Role::HighByte));
     });
     let events: Vec<_> = audio
         .events
@@ -489,8 +495,8 @@ fn a_block_of_no_frames_keeps_its_midi_for_the_next_block_at_frame_0_ahead_of_it
 fn a_parameter_number_kept_from_a_block_of_no_frames_keeps_its_data_entry() {
     let mut audio = audio();
     let ranked = |controller| match controller {
-        101 | 100 => Rank::Address,
-        _ => Rank::HighByte,
+        101 | 100 => queued(Role::Address),
+        _ => queued(Role::HighByte),
     };
     // The bend range of 2 kept, then fine tuning in the next block at frame
     // 0, whose address must not overtake the kept data entry.

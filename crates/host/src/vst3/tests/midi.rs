@@ -384,6 +384,38 @@ fn a_data_entry_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_
     assert_eq!(range(&host).expect("active"), [(4, 12.5)]);
 }
 
+/// Returns each bend range the last block decoded, with its frame.
+fn ranges(host: &TestHost<Listener>) -> Vec<(usize, f32)> {
+    host.component()
+        .heard(|midi| {
+            midi.iter()
+                .filter_map(|(frame, message)| match message {
+                    Message::BendRange { semitones, .. } => Some((frame, semitones)),
+                    _ => None,
+                })
+                .collect()
+        })
+        .expect("active")
+}
+
+#[test]
+fn a_bend_range_set_and_then_closed_with_the_null_number_at_one_frame_arrives() {
+    let mut host = running();
+    let proxy = |controller| host.midi_mapping(0, controller).expect("mapped");
+    let (high, low, entry, fine) = (proxy(101), proxy(100), proxy(6), proxy(38));
+    // A General MIDI setup at one frame: RPN 0/0, its value 12/0, then the
+    // null number, which a host keeps as a second point in each address's
+    // queue.
+    let queues: [(u32, &[(i32, f64)]); 4] = [
+        (high, &[(3, 0.0), (3, 1.0)]),
+        (low, &[(3, 0.0), (3, 1.0)]),
+        (entry, &[(3, 12.0 / 127.0)]),
+        (fine, &[(3, 0.0)]),
+    ];
+    play(&mut host, &[], &queues);
+    assert_eq!(ranges(&host), [(3, 12.0)]);
+}
+
 #[test]
 fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_own() {
     let host = running();

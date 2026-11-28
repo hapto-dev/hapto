@@ -47,7 +47,7 @@ use hapto_ump::{Attribute, ChannelMessage, ChannelVoice, Midi1Message, Midi1Voic
 use super::super::events::{DATA, EXPRESSION, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank};
 use super::Component;
 use crate::Plugin;
-use crate::engine::{MidiIn, Rank};
+use crate::engine::{MidiIn, Rank, Role};
 use crate::vst3::text::{copy_utf16, read_utf16};
 use hapto_ump::controller::{DATA_ENTRY, NRPN_LSB, RPN_MSB};
 
@@ -327,13 +327,13 @@ impl Proxy {
         }
     }
 
-    /// Returns its message's place among those at its frame, as [`Rank`]
-    /// says, with an address first and a data entry high byte next.
-    fn rank(self) -> Rank {
+    /// Returns what its controller is to a parameter number's data entry, as
+    /// [`Role`] says.
+    fn role(self) -> Role {
         match self.controller {
-            NRPN_LSB..=RPN_MSB => Rank::Address,
-            DATA_ENTRY => Rank::HighByte,
-            _ => Rank::Rest,
+            NRPN_LSB..=RPN_MSB => Role::Address,
+            DATA_ENTRY => Role::HighByte,
+            _ => Role::Rest,
         }
     }
 
@@ -470,7 +470,8 @@ impl std::fmt::Debug for Notes {
 }
 
 /// Pushes each proxy's points as its MIDI 1.0 controller, a packet per point
-/// at its offset, from at most `most` queues, ranked as [`Proxy::rank`] says.
+/// at its offset, from at most `most` queues, ranked by its place in its
+/// queue at its frame and its controller's [`Proxy::role`], as [`Rank`] says.
 ///
 /// Every read, even a failed one, uses up a packet of the block's room less
 /// `keep` packets left for the event list, so a host whose reads fail is
@@ -502,6 +503,8 @@ pub(super) unsafe fn read_controllers(
         };
         // SAFETY: as above.
         let points = unsafe { queue.getPointCount() }.max(0);
+        // The frame of the queue's last point read, and its place there.
+        let mut last: Option<(u32, u32)> = None;
         for point in 0..points {
             let Some(left) = reads.checked_sub(1) else {
                 midi.add_dropped(u32::try_from(points.saturating_sub(point)).unwrap_or(u32::MAX));
@@ -514,13 +517,22 @@ pub(super) unsafe fn read_controllers(
             if unsafe { queue.getPoint(point, &mut offset, &mut value) } != kResultOk {
                 continue;
             }
+            let frame = u32::try_from(offset).unwrap_or(0);
+            let place = match last {
+                Some((at, place)) if at == frame => place.saturating_add(1),
+                _ => 0,
+            };
+            last = Some((frame, place));
             let voice = Midi1Voice {
                 group: 0,
                 channel: proxy.channel,
                 message: proxy.message(value),
             };
-            let event = voice.event(u32::try_from(offset).unwrap_or(0));
-            midi.push_ranked(event, proxy.rank());
+            let rank = Rank::Queued {
+                place,
+                role: proxy.role(),
+            };
+            midi.push_ranked(voice.event(frame), rank);
         }
     }
 }

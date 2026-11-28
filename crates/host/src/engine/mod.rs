@@ -53,11 +53,11 @@ pub(crate) use editor::{EditorSlot, Opened};
 pub(crate) use process::MidiIn;
 #[cfg(any(feature = "vst3", feature = "cabi", feature = "standalone"))]
 pub(crate) use process::Outcome;
-#[cfg(feature = "vst3")]
-pub(crate) use process::Rank;
 #[cfg(any(feature = "vst3", feature = "cabi"))]
 pub(crate) use process::SYSEX_BYTES;
 use process::{Active, PendingReset, install};
+#[cfg(feature = "vst3")]
+pub(crate) use process::{Rank, Role};
 #[cfg(feature = "vst3")]
 use timer::{Handle, Timer};
 

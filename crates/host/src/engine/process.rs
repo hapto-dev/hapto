@@ -195,7 +195,7 @@ impl MidiIn<'_> {
         expect(dead_code, reason = "no exporter is built")
     )]
     pub(crate) fn push(&mut self, event: Event) {
-        self.arrivals.push(event, Rank::Rest);
+        self.arrivals.push(event, Rank::Listed);
     }
 
     /// Adds a packet that goes at its frame by `rank`, then by the order that
@@ -203,8 +203,8 @@ impl MidiIn<'_> {
     ///
     /// It is for a host that hands controllers over in queues of their own,
     /// as VST3 does, so that a data entry finds its address, and a low byte
-    /// its high byte, whatever order the queues come in. Past the block's
-    /// room, the packet is dropped and counted.
+    /// its high byte, whatever order the queues come in, as [`Rank`] says.
+    /// Past the block's room, the packet is dropped and counted.
     #[cfg_attr(
         not(any(feature = "vst3", test)),
         expect(dead_code, reason = "VST3 alone hands controllers over apart")
@@ -300,20 +300,48 @@ impl Extend<Event> for MidiIn<'_> {
 /// A packet's place among those at its frame, which sorts before the order
 /// that it came in.
 ///
-/// The variants are in the order that a data entry needs a MIDI 1.0
-/// parameter number's controllers.
+/// A host that hands controllers over in queues, as VST3 does, orders the
+/// points within each queue and none between its queues. So these rules
+/// order the points at one frame:
+///
+/// - A queue's first point there goes before any queue's second, so a
+///   parameter number set and then closed with the null number at one frame
+///   keeps that order.
+/// - Among points of one place, an address goes before its data entry, and
+///   a high byte before its low byte, as [`Role`] orders them.
+/// - A packet that no queue holds, such as a note, goes after every queue's
+///   points, as in JUCE's wrapper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Rank {
+    /// A point of a queue.
+    #[cfg_attr(
+        not(any(feature = "vst3", test)),
+        expect(dead_code, reason = "VST3 alone hands controllers over apart")
+    )]
+    Queued {
+        /// How many points of its queue come before it at its frame.
+        place: u32,
+        /// What its controller is to a data entry.
+        role: Role,
+    },
+    /// A packet that no queue holds.
+    Listed,
+}
+
+/// What a MIDI 1.0 controller is to a parameter number's data entry, in the
+/// order that the data entry needs them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(
     not(any(feature = "vst3", test)),
     expect(dead_code, reason = "VST3 alone hands controllers over apart")
 )]
-pub(crate) enum Rank {
+pub(crate) enum Role {
     /// A registered or assignable parameter's address (controllers 98 to
     /// 101), which its data entry needs.
     Address,
     /// A data entry high byte (controller 6), which its low byte refines.
     HighByte,
-    /// Every other packet.
+    /// Every other controller.
     Rest,
 }
 

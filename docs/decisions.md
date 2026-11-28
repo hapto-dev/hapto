@@ -496,10 +496,16 @@ does any MIDI 1.0 (D114): learn then narrows it exactly. The proxies and the
 host's notes come in lists of their own, so the engine puts a block's MIDI in
 time order, those at one frame in the order the exporter handed them over: the
 controllers first, as JUCE's wrapper hands them. Each controller comes in a
-queue of its own, so at one frame a parameter's address, controllers 98 to 101,
-goes first and its data entry high byte, controller 6, next, so a data entry
-finds its address and a low byte its high byte whatever order the host lists the
-queues in; other controllers at one frame come in the queues' order. Open:
+queue of its own, which orders its points but not the queues among themselves.
+So at one frame a queue's first point goes before any queue's second, and among
+points of one place a parameter's address, controllers 98 to 101, goes first
+and its data entry high byte, controller 6, next. A data entry finds its
+address and a low byte its high byte whatever order the host lists the queues
+in, and a parameter number set and then closed with the null number at one
+frame keeps that order. Other controllers at one frame come in the queues'
+order. Open: a host that keeps one point a frame in each queue, the last, sends
+the null number alone there, so the data entry beside it finds no number, and
+no order can mend that. Open:
 `IMidiMapping2`'s lists, `IMidiLearn2` and the pool, which wait on the `vst3`
 crate's bindings for MIDI 2.0 (D59).
 
