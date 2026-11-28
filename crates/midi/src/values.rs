@@ -393,7 +393,8 @@ impl NoteId {
     /// use hapto_midi::{Key, NoteId, NoteOn};
     ///
     /// // A fifth above the host's note, under the plugin's own id.
-    /// let root = NoteOn::new(Key::C4, 1.0).with_id(NoteId::hosts(7));
+    /// let middle_c = Key::C4;
+    /// let root = NoteOn::new(middle_c, 1.0).with_id(NoteId::hosts(7));
     /// let g4 = Key::new(67).expect("a key");
     /// let fifth = root.with_key(g4).with_id(NoteId::own(1));
     /// assert!(!fifth.id.is_hosts());
