@@ -224,10 +224,18 @@ typedef struct HaptoProcess {
     // null for none.
     //
     // The plugin writes them in the order that it sent them, each at a
-    // frame of the block, and each message whole or not at all. A SysEx
-    // is written only when it fits to its end. Under `HAPTO_MIDI_OUT_1`
-    // a message may become as many as four packets, so a block may write
-    // up to four times `HAPTO_MAX_EVENTS`.
+    // frame of the block. Under `HAPTO_MIDI_OUT_1` a message may become
+    // as many as four packets, so a block may write up to four times
+    // `HAPTO_MAX_EVENTS`. What is whole, and what gives way:
+    //
+    // - A message that downgrades to several packets and a 7-bit SysEx
+    //   are written whole or not at all.
+    // - A 7-bit SysEx is written only when the room has space for it and
+    //   for every message that arrives between its packets. So a caller
+    //   whose room is short gets those messages without the SysEx.
+    // - To a caller without `HAPTO_MIDI_OUT_1`, an 8-bit SysEx or a
+    //   mixed data set goes out packet by packet, so the room can cut
+    //   one. With the flag, neither goes out at all.
     HaptoPacket* midi_out;
     // Where the plugin writes how many packets it wrote to `midi_out`
     // each block, or null if `midi_out` is.
@@ -235,9 +243,9 @@ typedef struct HaptoProcess {
     // It counts the packets written, so a message dropped for room is
     // not in it, and the caller reads that many from the first slot.
     uint32_t* midi_out_count;
-    // How many packets `midi_out` has room for. A message that doesn't
-    // fit whole is dropped, uncounted, and a later, shorter one may
-    // still be written.
+    // How many packets `midi_out` has room for. A message or a 7-bit
+    // SysEx that does not fit as `midi_out` says is dropped, uncounted,
+    // and a later, shorter one may still be written.
     uint32_t midi_out_capacity;
     // `HAPTO_MIDI_OUT_1` for a caller that takes only MIDI 1.0 out, else
     // 0.

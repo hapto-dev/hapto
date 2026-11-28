@@ -11,7 +11,7 @@ use hapto_host::layout::{Stereo, Width};
 use hapto_host::{
     AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
-use hapto_midi::Dropped;
+use hapto_midi::{Dropped, Group, Message};
 use hapto_ump::SysEx7;
 
 /// MIDI thru, which sends on every packet as it came.
@@ -327,11 +327,12 @@ fn recording() -> TestHost<Recorder> {
     host
 }
 
-/// Returns `length` bytes of SysEx at `frame` as 7-bit SysEx packets.
-fn sysex_packets(frame: u32, length: usize) -> Vec<HaptoPacket> {
+/// Returns `length` bytes of SysEx on `group` at `frame` as 7-bit SysEx
+/// packets.
+fn sysex_packets(group: u8, frame: u32, length: usize) -> Vec<HaptoPacket> {
     let data: Vec<u8> = (0..length).map(|index| (index % 128) as u8).collect();
     let mut packets = Vec::new();
-    SysEx7::packets(0, &data, |words| {
+    SysEx7::packets(group, &data, |words| {
         packets.push(HaptoPacket { frame, words });
     });
     packets
@@ -350,7 +351,7 @@ fn a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives() {
     let host = recording();
     heard(&host, &[packet(0, 0x2090_3C7F)]);
     // More packets than a block's room, which the caller may pass.
-    let mut midi_in = sysex_packets(0, 13_000);
+    let mut midi_in = sysex_packets(0, 0, 13_000);
     midi_in.push(packet(1, 0x2080_3C40));
     let (messages, dropped) = heard(&host, &midi_in);
     assert_eq!(messages.len(), 1);
@@ -362,16 +363,16 @@ fn a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives() {
 fn the_longest_sysex_arrives_and_one_byte_more_does_not() {
     let host = recording();
     let longest = hapto_midi::SYSEX_BYTES;
-    let (messages, _) = heard(&host, &sysex_packets(0, longest));
+    let (messages, _) = heard(&host, &sysex_packets(0, 0, longest));
     assert_eq!(lengths(&messages), [format!("SysEx of {longest} bytes")]);
-    let (messages, dropped) = heard(&host, &sysex_packets(0, longest + 1));
+    let (messages, dropped) = heard(&host, &sysex_packets(0, 0, longest + 1));
     assert_eq!((lengths(&messages).len(), dropped.sysex), (0, 1));
 }
 
 #[test]
 fn a_sysex_that_leaves_no_room_for_the_messages_after_it_is_dropped_and_they_arrive() {
     let host = recording();
-    let mut midi_in = sysex_packets(0, 4_104);
+    let mut midi_in = sysex_packets(0, 0, 4_104);
     midi_in.extend((0..1_500_u32).map(|index| packet(1, 0x2090_007F | (index % 128) << 8)));
     let (messages, dropped) = heard(&host, &midi_in);
     assert_eq!((lengths(&messages).len(), messages.len()), (0, 1_500));
@@ -401,10 +402,180 @@ fn a_message_of_several_packets_goes_out_whole_or_not_at_all() {
     );
     assert_eq!(heads(&play(&host, &range, 5, true)).len(), 5);
     // A SysEx of two packets into room for one goes out not at all.
-    let mut sysex = sysex_packets(0, 8);
+    let mut sysex = sysex_packets(0, 0, 8);
     sysex.push(packet(1, 0x2080_3C40));
     assert_eq!(heads(&play(&host, &sysex, 1, true)), [0x2080_3C40]);
     assert_eq!(heads(&play(&host, &sysex, 1, false)), [0x4080_3C00]);
+}
+
+/// Returns each packet's group and, for a 7-bit SysEx packet, its form, from
+/// 0 for a whole SysEx to 3 for its end, or `None` for any other message.
+fn forms(out: &[HaptoPacket]) -> Vec<(u32, Option<u32>)> {
+    out.iter()
+        .map(|packet| {
+            let word = packet.words[0];
+            (
+                word >> 24 & 0xF,
+                (word >> 28 == 3).then_some(word >> 20 & 0xF),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_message_inside_a_sysex_goes_out_and_the_sysex_only_with_room_for_both() {
+    let host = running();
+    // The timing clock, then the second group's note-off as MIDI 2.0 sends
+    // it, each after the first of a SysEx's three packets.
+    for inside in [[0x10F8_0000, 0], [0x4180_3C00, 0x8000_0000]] {
+        let group = inside[0] >> 24 & 0xF;
+        let mut midi_in = sysex_packets(0, 0, 18);
+        let message = HaptoPacket {
+            frame: 0,
+            words: [inside[0], inside[1], 0, 0],
+        };
+        midi_in.insert(1, message);
+        for midi_1_out in [false, true] {
+            assert_eq!(
+                forms(&play(&host, &midi_in, 3, midi_1_out)),
+                [(group, None)],
+                "the message alone, MIDI 1.0 out {midi_1_out}"
+            );
+            assert_eq!(
+                forms(&play(&host, &midi_in, 4, midi_1_out)),
+                [(0, Some(1)), (group, None), (0, Some(2)), (0, Some(3))],
+                "all four in the order they came, MIDI 1.0 out {midi_1_out}"
+            );
+        }
+    }
+}
+
+/// Sends one SysEx of 12,000 bytes each block, 2,000 packets.
+struct Dump;
+
+struct DumpProcessor {
+    data: Vec<u8>,
+}
+
+impl Processor for DumpProcessor {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        let dump = Message::SysEx {
+            group: Group::FIRST,
+            data: &self.data,
+        };
+        block.midi_out.send(0, dump);
+        Status::Continue
+    }
+}
+
+impl Plugin for Dump {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Dump",
+        id: "dev.hapto.dump",
+        vst3_class_id: [8; 16],
+        au_codes: AuCodes {
+            subtype: *b"dump",
+            manufacturer: *b"Hapt",
+        },
+        ..Thru::INFO
+    };
+    type Params = ();
+    type Processor = DumpProcessor;
+
+    fn new(_: (), _parts: Parts) -> Self {
+        Dump
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> DumpProcessor {
+        DumpProcessor {
+            data: vec![1; 12_000],
+        }
+    }
+}
+
+#[test]
+fn a_plugin_s_sysex_longer_than_the_limit_in_goes_out_whole_or_not_at_all() {
+    let host = TestHost::<Dump>::new();
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    for midi_1_out in [false, true] {
+        let out = play(&host, &[], 4_096, midi_1_out);
+        assert_eq!(out.len(), 2_000);
+        assert_eq!(forms(&out[1_999..]), [(0, Some(3))], "to its end");
+        assert_eq!(play(&host, &[], 1_500, midi_1_out).len(), 0);
+    }
+}
+
+#[test]
+fn a_stray_sysex_packet_takes_none_of_the_room_a_sysex_going_out_still_needs() {
+    let host = running();
+    let mut midi_in = sysex_packets(0, 0, 18);
+    // Two continue packets on the second group, whose start never came.
+    let stray = HaptoPacket {
+        frame: 0,
+        words: [0x3126_0102, 0x0304_0506, 0, 0],
+    };
+    midi_in.splice(1..1, [stray, stray]);
+    for midi_1_out in [false, true] {
+        assert_eq!(
+            forms(&play(&host, &midi_in, 3, midi_1_out)),
+            [(0, Some(1)), (0, Some(2)), (0, Some(3))],
+            "MIDI 1.0 out {midi_1_out}"
+        );
+    }
+}
+
+#[test]
+fn a_sysex_begun_inside_one_going_out_leaves_it_its_room() {
+    let host = running();
+    let mut midi_in = sysex_packets(0, 0, 18);
+    midi_in.splice(1..1, sysex_packets(1, 0, 18));
+    for midi_1_out in [false, true] {
+        assert_eq!(
+            forms(&play(&host, &midi_in, 5, midi_1_out)),
+            [(0, Some(1)), (0, Some(2)), (0, Some(3))],
+            "the first alone, MIDI 1.0 out {midi_1_out}"
+        );
+        assert_eq!(
+            forms(&play(&host, &midi_in, 6, midi_1_out)),
+            [
+                (0, Some(1)),
+                (1, Some(1)),
+                (1, Some(2)),
+                (1, Some(3)),
+                (0, Some(2)),
+                (0, Some(3))
+            ],
+            "both in the order they came, MIDI 1.0 out {midi_1_out}"
+        );
+    }
+}
+
+#[test]
+fn a_message_inside_two_sysex_going_out_takes_its_room_once() {
+    let host = running();
+    // The first group's SysEx, the second's begun after its first packet,
+    // and the timing clock inside both.
+    let mut midi_in = sysex_packets(0, 0, 18);
+    let mut second = sysex_packets(1, 0, 18);
+    second.insert(1, packet(0, 0x10F8_0000));
+    midi_in.splice(1..1, second);
+    for midi_1_out in [false, true] {
+        assert_eq!(
+            forms(&play(&host, &midi_in, 7, midi_1_out)),
+            [
+                (0, Some(1)),
+                (1, Some(1)),
+                (0, None),
+                (1, Some(2)),
+                (1, Some(3)),
+                (0, Some(2)),
+                (0, Some(3))
+            ],
+            "all seven, MIDI 1.0 out {midi_1_out}"
+        );
+    }
 }
 
 #[test]

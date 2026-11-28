@@ -1478,9 +1478,12 @@ it, and the JUCE adapter's C++ only copies. Its room in is four times
 its side lost before `midi_in`, which the plugin adds to its block's lost
 messages, since a note-off may be among them. The JUCE adapter copies each
 message whole or not at all, and counts there the messages its room could not
-take. Out, the plugin writes each message whole or not at all, a SysEx only
-when it fits to its end, so a caller never gets a parameter number's address
-without its value, or a bank select without its program.
+take. Out, the plugin writes each message whole or not at all, so a caller
+never gets a parameter number's address without its value, or a bank select
+without its program. A 7-bit SysEx goes out only when the room has space for
+it and for every message that arrives between its packets. So a SysEx gives
+way to the messages inside it, and a note-off that arrives inside one is never
+the one dropped.
 
 A block of 0 frames plays nothing, and its MIDI waits for the next block with
 frames, as the engine keeps it (D23). JUCE's VST3 wrapper calls `processBlock`
