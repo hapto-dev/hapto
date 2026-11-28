@@ -1,4 +1,5 @@
 //! Tests typed controller reads:
+//! - Each typed controller's address and default.
 //! - MIDI 1.0's, from a keyboard's own values.
 //! - Each from its own message only.
 //! - A registered, an assignable and a note's own.
@@ -226,4 +227,37 @@ fn every_controller_midi_1_0_defines_has_a_name_and_no_other_does() {
         }
     }
     assert_eq!(controller::name(128), None, "past MIDI 1.0's 7 bits");
+}
+
+#[test]
+fn each_typed_controller_is_at_its_address_with_its_default() {
+    use controller::*;
+    let control = Address::Control;
+    let tuning = |index| Address::Registered { bank: 0, index };
+    let volume = (hapto_ump::scale::up_7_to_32(100) as f64 / u32::MAX as f64) as f32;
+    let levels = [MOD_WHEEL, BREATH, FOOT, VOLUME, EXPRESSION];
+    assert_eq!(
+        levels.map(|level| (level.address(), level.default())),
+        [
+            (control(1), 0.0),
+            (control(2), 0.0),
+            (control(4), 0.0),
+            (control(7), volume),
+            (control(11), 1.0)
+        ]
+    );
+    let centred = [BALANCE, PAN, BRIGHTNESS, FINE_TUNING, COARSE_TUNING];
+    assert_eq!(
+        centred.map(|value| (value.address(), value.default())),
+        [control(8), control(10), control(74), tuning(1), tuning(2)]
+            .map(|at| (at, Centred::CENTRE))
+    );
+    assert_eq!(
+        [SUSTAIN, SOSTENUTO, SOFT].map(|pedal| (pedal.address(), pedal.default())),
+        [control(64), control(66), control(67)].map(|at| (at, Pedal::UP))
+    );
+    assert_eq!(
+        [PORTAMENTO, LEGATO, HOLD_2].map(|switch| (switch.address(), switch.default())),
+        [control(65), control(68), control(69)].map(|at| (at, false))
+    );
 }

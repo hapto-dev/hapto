@@ -539,22 +539,11 @@ impl<'a> Message<'a> {
 
     /// Returns the controller that a control change, registered or assignable
     /// controller sets, and its value from 0 to 1, or `None` for any other
-    /// message, including a per-note controller.
+    /// message, including a per-note controller. [`Controller::read`] reads
+    /// it.
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hapto_midi::controller::{self, number};
-    /// use hapto_midi::Decoder;
-    /// use hapto_ump::Event;
-    ///
-    /// let event = Event::new(0, [0x40B0_0700, u32::MAX, 0, 0]);
-    /// let mut decoder = Decoder::new();
-    /// let message = decoder.decode(&event).next().expect("a controller");
-    /// let address = controller::Address::Control(number::VOLUME);
-    /// assert_eq!(message.controller(), Some((address, 1.0)));
-    /// ```
-    pub fn controller(&self) -> Option<(Address, f32)> {
+    /// [`Controller::read`]: crate::controller::Controller::read
+    pub(crate) fn controller(&self) -> Option<(Address, f32)> {
         match *self {
             Message::Control {
                 controller, value, ..
