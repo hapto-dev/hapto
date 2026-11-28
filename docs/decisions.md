@@ -4160,13 +4160,17 @@ run of notes would otherwise look like a lost note-off.
 **Alternatives.** The alternatives were MIDI 1.0 bytes with accessors, as JUCE
 hands them, which D114 rules out; values at their widths, raw, which leaves
 every plugin to scale them and to know which rest at a centre; a note named by
-its key alone, which loses the second note on a key and a host's note ids;
-a note's own message named by its id alone, which has nowhere to put a
-controller sent before its note; a message no host named sent to the newest
-note on its key, which MIDI 2.0's shared per-note controllers contradict and
-which misses a note in its release; and one such message for each note the
-decoder holds on the key, which misses a releasing note too, so a plugin must
-apply the message by key anyway.
+its key alone, which loses the second note on a key and a host's note ids; a
+note's own message named by its id alone, which has nowhere to put a controller
+sent before its note; a message no host named sent to the newest note on its
+key, which MIDI 2.0's shared per-note controllers contradict and which misses a
+note in its release; one such message for each note the decoder holds on the
+key, which misses a releasing note too, so a plugin must apply the message by
+key anyway; and the packets alone, with no decoder, as VST3 and CLAP hand their
+events, which leaves every plugin to read MIDI 2.0's bits and to track its
+notes. The cost of the choice is the `f32`: a 32-bit value read and sent again
+keeps 24 of its bits, so a plugin that needs it exact sends the packet it came
+in.
 
 ## How to read this
 
