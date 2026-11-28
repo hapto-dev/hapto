@@ -135,10 +135,12 @@ fn a_small_list_and_decoder_run_past_every_room_without_allocating() {
         block(&[end(0, 2)]),
         // The note-offs of the first six notes.
         block(&(0..6).map(|key| off(key, 60 + key)).collect::<Vec<_>>()),
+        // Two notes, and All Notes Off, which ends both.
+        block(&[on(0, 80), on(1, 81), (2, [0x40B0_7B00, 0])]),
     ];
     // Each block's messages and packets, then its drops: messages, SysEx
     // and notes.
-    let mut seen = [[0; 5]; 8];
+    let mut seen = [[0; 5]; 9];
     assert_no_allocations("a small list and decoder run past every room", || {
         for _ in 0..4 {
             for (block, seen) in blocks.iter().zip(&mut seen) {
@@ -166,6 +168,7 @@ fn a_small_list_and_decoder_run_past_every_room_without_allocating() {
             [0, 1, 0, 0, 0],
             [1, 1, 0, 0, 0],
             [6, 6, 0, 0, 0],
+            [3, 3, 0, 0, 0],
         ]
     );
 }

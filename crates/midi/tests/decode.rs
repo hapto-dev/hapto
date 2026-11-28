@@ -1,6 +1,7 @@
 //! Tests decoding packets into messages:
 //! - Every channel message's values.
 //! - Notes and their ids, and a note's own messages.
+//! - What ends a channel's notes, within its group.
 //! - SysEx joined across packets.
 //! - Each message's line.
 
@@ -350,6 +351,63 @@ fn all_notes_off_ends_its_channels_notes_in_the_table_and_no_others() {
         }
     ));
     assert_eq!(decoder.sounding(), 1, "the second channel's note sounds on");
+}
+
+#[test]
+fn each_mode_message_and_all_sound_off_end_their_channel_s_notes_in_its_group() {
+    // C4 on the first channel and group, and on the second of each.
+    let notes = [
+        [0x4090_3C00, 0xFFFF_0000],
+        [0x4091_3C00, 0xFFFF_0000],
+        [0x4190_3C00, 0xFFFF_0000],
+    ];
+    for controller in 120..=127_u32 {
+        let mut decoder = Decoder::new();
+        for note in notes {
+            decode(&mut decoder, note);
+        }
+        decode(&mut decoder, [0x40B0_0000 | controller << 8, 0]);
+        // Reset All Controllers and Local Control end no note.
+        let left = if matches!(controller, 121 | 122) {
+            3
+        } else {
+            2
+        };
+        assert_eq!(decoder.sounding(), left, "controller {controller}");
+    }
+    // A note-off on the second group leaves the first group's C4 sounding.
+    let mut decoder = Decoder::new();
+    decode(&mut decoder, notes[0]);
+    decode(&mut decoder, notes[2]);
+    decode(&mut decoder, [0x4180_3C00, 0x8000_0000]);
+    assert_eq!(decoder.sounding(), 1);
+}
+
+#[test]
+fn a_note_s_reset_alone_is_for_its_key() {
+    let mut decoder = Decoder::new();
+    decode(&mut decoder, on(60, 0xFFFF));
+    let reset = decode(&mut decoder, [0x40F0_3C01, 0]);
+    assert!(matches!(
+        reset[..],
+        [Message::NoteManagement { note, detach: false, reset: true }]
+            if note.id.is_none() && note.key == Key::C4
+    ));
+    assert_eq!(decoder.sounding(), 1, "a reset ends no note");
+}
+
+#[test]
+fn a_value_between_the_ends_and_the_centre_reads_as_its_share() {
+    let mut decoder = Decoder::new();
+    let read = |messages: Vec<Message<'_>>| match messages[..] {
+        [Message::Control { value, .. } | Message::Pressure { value, .. }] => value,
+        [Message::Bend { value, .. }] => value.get(),
+        _ => panic!("{messages:?}"),
+    };
+    assert_eq!(read(decode(&mut decoder, [0x40B0_0700, 0x4000_0000])), 0.25);
+    assert_eq!(read(decode(&mut decoder, [0x40D0_0000, 0xC000_0000])), 0.75);
+    assert_eq!(read(decode(&mut decoder, [0x40E0_0000, 0x4000_0000])), -0.5);
+    assert_eq!(read(decode(&mut decoder, [0x40E0_0000, 0xC000_0000])), 0.5);
 }
 
 #[test]

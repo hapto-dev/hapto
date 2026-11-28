@@ -1509,7 +1509,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/midi.rs`: module, `MidiList`, `Midi`, `MidiOut`, `Dropped`, `Midi::dropped`
 - test `crates/midi/tests/block.rs`: `a_blocks_losses_are_counted_apart_by_what_they_can_leave_sounding`, `a_sysex_past_the_decoded_message_room_counts_as_a_sysex`
 - `crates/midi/src/encode.rs`: module, `encode`
-- test `crates/midi/tests/decode.rs`: module, `a_note_off_ends_the_notes_its_key_has`, `a_notes_own_message_that_no_host_named_is_for_its_key_and_names_no_note`, `a_cymbal_choked_after_its_note_off_takes_its_keys_pressure`, `a_sysex_too_long_cut_short_or_begun_elsewhere_is_dropped_and_counted`, `each_message_is_one_line_in_musicians_numbers`, `a_note_past_a_full_table_takes_the_oldest_notes_place`, `all_notes_off_ends_its_channels_notes_in_the_table_and_no_others`
+- test `crates/midi/tests/decode.rs`: module, `each_mode_message_and_all_sound_off_end_their_channel_s_notes_in_its_group`, `a_note_s_reset_alone_is_for_its_key`, `a_value_between_the_ends_and_the_centre_reads_as_its_share`, `a_note_off_ends_the_notes_its_key_has`, `a_notes_own_message_that_no_host_named_is_for_its_key_and_names_no_note`, `a_cymbal_choked_after_its_note_off_takes_its_keys_pressure`, `a_sysex_too_long_cut_short_or_begun_elsewhere_is_dropped_and_counted`, `each_message_is_one_line_in_musicians_numbers`, `a_note_past_a_full_table_takes_the_oldest_notes_place`, `all_notes_off_ends_its_channels_notes_in_the_table_and_no_others`
 - test `crates/midi/tests/alloc_gate.rs`: module
 
 ## Parameters
