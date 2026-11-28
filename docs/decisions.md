@@ -573,7 +573,9 @@ block whole, so a convolver or an FFT is never cut short; one that sends while
 it spans makes its
 spans with `Spans::new` from the block's audio and MIDI and keeps the block's
 `midi_out`. A sidechain or transport joins `Block` later without changing the
-trait. `PluginInfo::midi_output` declares the output to the host. Parameter
+trait. `PluginInfo::midi_output` declares the output to the host. Without it
+the list has no room, so a processor that sends loses everything, and a debug
+build's block panics for it, which a test host reports as a fault. Parameter
 changes still reach the host through the exporter, never this list. The C
 interface and the VST3 exporter carry the list to their host and MIDI in from
 it, and the standalone app brings MIDI in from the computer's inputs (D59, D62,

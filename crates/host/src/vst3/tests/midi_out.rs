@@ -434,6 +434,8 @@ fn what_the_host_was_sent_keeps_its_sysex_after_a_block_on_an_audio_side() {
 #[test]
 fn a_plugin_that_declares_no_midi_out_writes_none_whatever_it_sends() {
     let mut host = playing::<Sender<Raw, false>>();
+    // A debug build's block panics to tell the author, a fault.
+    host.expect_faults(u64::from(cfg!(debug_assertions)));
     play(&mut host, &[], &[]);
     assert_eq!(host.sent(), []);
     assert_eq!(host.component().lost_out(), 0);

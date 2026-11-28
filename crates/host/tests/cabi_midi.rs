@@ -745,6 +745,59 @@ fn a_note_off_past_a_full_room_in_a_block_of_no_frames_still_arrives() {
     assert_eq!(dropped.messages, (2_100 - WHEEL_KEPT) as u64);
 }
 
+/// Sends a note each block, though it declares no MIDI out.
+#[cfg(debug_assertions)]
+struct Unheard;
+
+#[cfg(debug_assertions)]
+struct UnheardProcessor;
+
+#[cfg(debug_assertions)]
+impl Processor for UnheardProcessor {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        let note = hapto_host::Event::new(0, [0x2090_3C7F, 0, 0, 0]);
+        block.midi_out.send_packet(note);
+        Status::Continue
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Plugin for Unheard {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Unheard",
+        id: "dev.hapto.unheard",
+        vst3_class_id: [10; 16],
+        au_codes: AuCodes {
+            subtype: *b"unhd",
+            manufacturer: *b"Hapt",
+        },
+        midi_output: false,
+        ..Thru::INFO
+    };
+    type Params = ();
+    type Processor = UnheardProcessor;
+
+    fn new(_: (), _parts: Parts) -> Self {
+        Unheard
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> UnheardProcessor {
+        UnheardProcessor
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_plugin_that_sends_midi_without_declaring_it_is_told_by_a_fault() {
+    let host = TestHost::<Unheard>::new();
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    host.expect_faults(1);
+    assert!(play(&host, &[], 8, false).is_empty(), "nothing goes out");
+    assert_eq!(host.faults(), 1);
+}
+
 #[test]
 fn the_messages_a_caller_lost_reach_the_plugin_as_lost_messages() {
     let host = recording();

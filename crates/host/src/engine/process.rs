@@ -828,6 +828,12 @@ unsafe fn pieces<R: Processor>(
         }
         offset = offset.saturating_add(length);
     }
+    // A processor whose plugin declares no MIDI out has no room for any, so
+    // everything it sends is lost, which only this tells its author.
+    debug_assert!(
+        out_events.capacity() > 0 || out_events.dropped() == 0,
+        "the processor sent MIDI with no room for it: set `midi_output` in its PluginInfo"
+    );
     status
 }
 
