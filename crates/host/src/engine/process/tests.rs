@@ -650,3 +650,24 @@ fn what_ends_a_sound_is_a_note_off_a_pedal_s_release_or_a_channel_mode_message()
         assert!(!ends_a_sound(&event), "{event:?}");
     }
 }
+
+#[test]
+fn a_queue_s_first_point_at_a_frame_goes_before_any_queue_s_second() {
+    let mut audio = audio();
+    let queued = |place, role| Rank::Queued { place, role };
+    // At frame 0 a note, then the volume's second point, a low byte's first
+    // and the mod wheel's high byte, each in its own queue.
+    fill(&mut audio, |into| {
+        into.push(note(0, 1));
+        into.push_ranked(sent(0, 7, 2), queued(1, Role::Rest));
+        into.push_ranked(sent(0, 33, 3), queued(0, Role::Rest));
+        into.push_ranked(sent(0, 1, 4), queued(0, Role::HighByte));
+    });
+    let controllers: Vec<u32> = heads(&audio)
+        .into_iter()
+        .map(|(_, head)| head >> 8 & 0xFF)
+        .collect();
+    // The first points, the high byte first, then the volume's second, then
+    // the note, which no queue holds (its key, 60).
+    assert_eq!(controllers, [1, 33, 7, 60]);
+}
