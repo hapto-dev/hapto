@@ -63,6 +63,10 @@ const CHANNELS: u32 = 16;
 /// Each channel's controllers as VST3 numbers them, MIDI 1.0's 128 then
 /// channel pressure and the pitch bend.
 const CONTROLLERS: u32 = ControllerNumbers_::kCountCtrlNumber as uint32;
+// A proxy's id counts channels in this width, and a host saves a mapping by
+// that id, so an SDK that counted more controllers would renumber channels 2
+// to 16. The width is pinned instead.
+const _: () = assert!(CONTROLLERS == 130);
 /// VST3's number for channel pressure.
 pub(super) const PRESSURE: u8 = ControllerNumbers_::kAfterTouch as u8;
 /// VST3's number for the pitch bend.
