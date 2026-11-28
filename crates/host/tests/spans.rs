@@ -153,18 +153,27 @@ fn a_clock_inside_a_span_is_in_its_packets_and_cuts_no_span() {
 }
 
 #[test]
-fn a_clock_inside_a_span_passes_through_thru() {
+fn thru_sent_once_before_the_spans_keeps_each_packet_at_its_frame() {
     let list = clocked();
     let mut buffer = AudioBuf::<Mono>::new(8);
     let mut sent = EventList::with_capacity(8);
     let mut out = hapto_host::MidiOut::new(&mut sent);
-    for span in Spans::new(buffer.audio(), list.midi()) {
-        out.thru(span.midi);
-    }
-    let clocks = sent
+    out.thru(list.midi());
+    let spans = Spans::new(buffer.audio(), list.midi()).count();
+    assert_eq!(spans, 2);
+    let packets: Vec<(u32, u32)> = sent
         .as_slice()
         .iter()
-        .filter(|packet| packet.words[0] == 0x10F8_0000)
-        .count();
-    assert_eq!(clocks, 2);
+        .map(|packet| (packet.offset, packet.words[0]))
+        .collect();
+    assert_eq!(
+        packets,
+        [
+            (0, 0x40E0_0000),
+            (2, 0x10F8_0000),
+            (4, 0x10F8_0000),
+            (6, 0x40E0_0000)
+        ],
+        "each packet at its frame in the block"
+    );
 }

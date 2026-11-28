@@ -601,6 +601,11 @@ impl<'a> MidiOut<'a> {
     /// exactly. A MIDI 1.0 destination gets MIDI 1.0 back changed where
     /// [`Midi::packets`] lists.
     ///
+    /// It sends each packet at its frame in `midi`. For a part of a block,
+    /// such as a span's MIDI, those frames count from the part's start. So a
+    /// plugin that cuts its block into spans sends the block's MIDI once,
+    /// before the spans.
+    ///
     /// Thread: audio. Allocates nothing.
     ///
     /// # Examples

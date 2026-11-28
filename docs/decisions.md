@@ -557,7 +557,11 @@ transport message once Hapto decodes one cut a span. A packet that no message
 stands for, such as the timing clock, cuts none, since it changes nothing that
 sounds and would cut up to 120 times a second, and it is in the packets of the
 span whose frames hold it. Writing this down now keeps a message decoded later
-from adding cuts to a plugin that shipped. A plugin that never asks keeps its
+from adding cuts to a plugin that shipped. A span's packets are at frames from
+the span's start, as its messages are, so MIDI thru sends the block's MIDI
+once, before its spans. Open: no call sends a span's packets on at the block's
+frames, which would make thru from inside a span right by itself. A plugin
+that never asks keeps its
 block whole, so a convolver or an FFT is never cut short; one that sends while
 it spans makes its
 spans with `Spans::new` from the block's audio and MIDI and keeps the block's

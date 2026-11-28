@@ -45,8 +45,10 @@ pub struct Span<'a, L: Layout> {
     /// The span's frames, in every channel.
     pub audio: Audio<'a, L>,
     /// The span's MIDI. Its messages are all at its first frame, in the order
-    /// they came, so [`Midi::messages`] reads them, and its packets are those
-    /// at each of its frames.
+    /// they came, so [`Midi::messages`] reads them. Its packets are those at
+    /// each of its frames, numbered from the span's start as its messages
+    /// are, so MIDI thru sends the block's MIDI instead, as [`MidiOut::thru`]
+    /// says.
     pub midi: Midi<'a>,
 }
 
@@ -67,6 +69,9 @@ pub struct Span<'a, L: Layout> {
 ///
 /// Open: marking a parameter sample-accurate, so spans also split at its
 /// automation, is to come.
+///
+/// Open: no call sends a span's packets on at the block's frames, which would
+/// make MIDI thru from inside a span right by itself.
 ///
 /// # Examples
 ///
