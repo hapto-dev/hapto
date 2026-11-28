@@ -1,12 +1,15 @@
 //! Tests what a plugin sends:
 //! - A note moved to another key, with its pitch.
+//! - A pitch or a velocity of NaN.
 //! - A note of the plugin's own beside the host's.
 //! - A SysEx, whole or not at all.
 //! - The bend range at its edges.
 //! - Refusing a controller that could never be read.
 
 use hapto_midi::controller::Controller;
-use hapto_midi::{Channel, Decoder, Group, Key, Message, MidiOut, NoteId, NoteOn};
+use hapto_midi::{
+    Channel, Decoder, Group, Key, Message, MidiOut, NoteId, NoteKey, NoteOn, Pitch,
+};
 use hapto_ump::{Event, EventList};
 
 /// Returns the lines of what `send` sent, decoded again, and its drops.
@@ -56,6 +59,37 @@ fn a_note_moved_to_another_key_moves_its_own_pitch_with_it() {
     // A note with no pitch of its own sounds at its key.
     let plain = NoteOn::new(Key::C4, 1.0).with_key(Key::new(48));
     assert_eq!(plain.pitch().semitones(), 48.0);
+}
+
+#[test]
+fn a_nan_pitch_is_the_key_s_own_and_a_nan_velocity_the_one_of_no_velocity() {
+    // A4 at a pitch of NaN sounds at A4, in its note-on and in its pitch.
+    let note = NoteOn::new(Key::A4, 1.0).with_pitch(Pitch::new(f32::NAN));
+    assert_eq!(note.pitch(), Pitch::from(Key::A4));
+    let mut packets = EventList::with_capacity(4);
+    let mut out = MidiOut::new(&mut packets);
+    out.send(0, note);
+    let pitch = Pitch::new(f32::NAN);
+    out.send(1, Message::NotePitch { note: NoteKey::new(Key::A4), pitch });
+    // A velocity of NaN goes out as a MIDI 1.0 sender's 64 does.
+    out.send(2, NoteOn::new(Key::A4, f32::NAN));
+    out.send(3, NoteOn::new(Key::A4, 1.0).off(f32::NAN));
+    let words: Vec<[u32; 2]> = packets
+        .as_slice()
+        .iter()
+        .map(|event| [event.words[0], event.words[1]])
+        .collect();
+    assert_eq!(
+        words,
+        [
+            // No pitch attribute, so the note sounds at its key.
+            [0x4090_4500, 0xFFFF_0000],
+            // Absolute pitch, in 7.25 fixed point, at the key.
+            [0x4000_4503, 69 << 25],
+            [0x4090_4500, 0x8000_0000],
+            [0x4080_4500, 0x8000_0000],
+        ]
+    );
 }
 
 #[test]

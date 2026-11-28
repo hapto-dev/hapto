@@ -4,7 +4,11 @@ use hapto_ump::scale::{self, up_14_to_32};
 use hapto_ump::{Bank, ChannelMessage, ChannelVoice, SysEx7};
 
 use crate::message::Message;
-use crate::values::{Centred, Pitch, held};
+use crate::values::{Centred, Key, Pitch, held};
+
+/// The velocity of a sender that has none, MIDI 1.0's 64 upgraded, which a
+/// velocity of NaN goes out as.
+const NO_VELOCITY: u16 = 0x8000;
 
 /// Calls `send` with each of `message`'s MIDI 2.0 packets.
 ///
@@ -34,18 +38,18 @@ fn note_message(message: &Message<'_>) -> Option<ChannelMessage> {
     Some(match *message {
         Message::NoteOn(on) => ChannelMessage::NoteOn {
             note: on.key.wire(),
-            velocity: sixteen(on.velocity),
+            velocity: velocity(on.velocity),
             attribute: on.attribute,
         },
         Message::NoteOff(off) => ChannelMessage::NoteOff {
             note: off.key.wire(),
-            velocity: sixteen(off.velocity),
+            velocity: velocity(off.velocity),
             attribute: off.attribute,
         },
         Message::NotePitch { note, pitch } => ChannelMessage::RegisteredPerNoteController {
             note: note.key.wire(),
             index: ChannelMessage::PER_NOTE_PITCH,
-            value: pitch_7_25(pitch),
+            value: pitch_7_25(pitch, note.key),
         },
         Message::NoteBend { note, value } => ChannelMessage::PerNotePitchBend {
             note: note.key.wire(),
@@ -138,6 +142,16 @@ fn sixteen(value: f32) -> u16 {
     scale::unit_to_16(f64::from(value))
 }
 
+/// Returns a velocity from 0 to 1 as 16 bits, clamped, or [`NO_VELOCITY`]
+/// for NaN.
+fn velocity(value: f32) -> u16 {
+    if value.is_nan() {
+        NO_VELOCITY
+    } else {
+        sixteen(value)
+    }
+}
+
 /// Returns a centred value as MIDI 2.0's 32 bits, with its centre at
 /// `0x8000_0000`.
 fn centred(value: Centred) -> u32 {
@@ -151,9 +165,16 @@ fn centred(value: Centred) -> u32 {
     bits.round() as u32
 }
 
-/// Returns a pitch as MIDI 2.0's 7.25 fixed-point value.
-fn pitch_7_25(pitch: Pitch) -> u32 {
-    scale::pitch_7_25(f64::from(pitch.semitones()))
+/// Returns a pitch as MIDI 2.0's 7.25 fixed-point value, or `key`'s own
+/// for NaN.
+fn pitch_7_25(pitch: Pitch, key: Key) -> u32 {
+    let semitones = pitch.semitones();
+    let semitones = if semitones.is_nan() {
+        f32::from(key.wire())
+    } else {
+        semitones
+    };
+    scale::pitch_7_25(f64::from(semitones))
 }
 
 /// Returns a bend range as registered parameter 0's value, in semitones and

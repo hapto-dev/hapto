@@ -32,7 +32,8 @@ pub struct NoteOn {
     /// The key.
     pub key: Key,
     /// From 0 to 1. A MIDI 2.0 note-on at velocity 0 is still a note-on, but
-    /// the upgrade turns a MIDI 1.0 one into a note-off.
+    /// the upgrade turns a MIDI 1.0 one into a note-off. One of NaN goes out
+    /// as a MIDI 1.0 sender's 64 does, for a keyboard that sends no velocity.
     pub velocity: f32,
     pub(crate) attribute: Attribute,
 }
@@ -112,7 +113,8 @@ impl NoteOn {
     }
 
     /// Returns the same note at `pitch`, through MIDI 2.0's pitch attribute,
-    /// whatever its key.
+    /// whatever its key. A pitch of NaN is the key's own, so the note goes
+    /// without one.
     ///
     /// # Examples
     ///
@@ -125,10 +127,13 @@ impl NoteOn {
     /// ```
     #[must_use]
     pub fn with_pitch(self, pitch: Pitch) -> Self {
-        NoteOn {
-            attribute: Attribute::pitch(f64::from(pitch.semitones())),
-            ..self
-        }
+        let semitones = f64::from(pitch.semitones());
+        let attribute = if semitones.is_nan() {
+            Attribute::NONE
+        } else {
+            Attribute::pitch(semitones)
+        };
+        NoteOn { attribute, ..self }
     }
 
     /// Returns the note's attribute as it came, for one that Hapto doesn't
