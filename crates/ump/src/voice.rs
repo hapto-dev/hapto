@@ -214,7 +214,7 @@ impl Attribute {
 
     /// The attribute type of a note's pitch, in 7.9 fixed point, with 7 bits
     /// of key and 9 of fraction.
-    pub const PITCH_7_9: u8 = 3;
+    pub(crate) const PITCH_7_9: u8 = 3;
 
     /// Returns a pitch attribute of `semitones`, with key 0 at 0, clamped to 0
     /// to just under 128.
@@ -225,7 +225,8 @@ impl Attribute {
     /// use hapto_ump::Attribute;
     ///
     /// let pitch = Attribute::pitch(69.5);
-    /// assert_eq!(pitch, Attribute { kind: Attribute::PITCH_7_9, data: 69 << 9 | 0x100 });
+    /// // Attribute type 3 is a pitch in 7.9 fixed point.
+    /// assert_eq!(pitch, Attribute { kind: 3, data: 69 << 9 | 0x100 });
     /// assert_eq!(pitch.semitones(), Some(69.5));
     /// assert_eq!(Attribute::NONE.semitones(), None);
     /// ```
