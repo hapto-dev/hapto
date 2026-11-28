@@ -9,7 +9,7 @@ use hapto_ump::scale::up_7_to_32;
 use super::super::{BusEvent, TestHost};
 use super::{Sender, note_on, play, playing};
 use crate::layout::Stereo;
-use crate::{Block, Processor, Status};
+use crate::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
 
 /// A plugin that takes MIDI and does nothing with it, so a test reads what
 /// the block decoded.
@@ -1050,4 +1050,89 @@ fn with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room()
         (1, 208 + 100),
         "the room's 2,048 shared"
     );
+}
+
+/// A plugin that takes MIDI and has the probe's parameters, for a flush that
+/// carries both.
+struct Parametered;
+
+impl Plugin for Parametered {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.parametered",
+        vst3_class_id: [9; 16],
+        ..Listener::INFO
+    };
+    type Params = super::Table;
+    type Processor = Listening;
+
+    fn new(_: super::Table, _parts: Parts) -> Self {
+        Parametered
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Listening {
+        Listening
+    }
+}
+
+/// Returns each message the last block decoded, as text with its frame,
+/// and its count of lost messages.
+fn heard_with_drops<P: Plugin>(host: &TestHost<P>) -> (Vec<(usize, String)>, u64) {
+    host.component()
+        .heard(|midi| {
+            let messages = midi
+                .iter()
+                .map(|(frame, message)| (frame, message.to_string()))
+                .collect();
+            (messages, midi.dropped().messages)
+        })
+        .expect("active")
+}
+
+#[test]
+fn a_flush_lands_its_parameter_at_once_and_its_pedal_at_the_next_block() {
+    let mut host = playing::<Parametered>();
+    let sustain = host.midi_mapping(0, 64).expect("mapped");
+    play(&mut host, &[], &[(sustain, &[(0, 1.0)])]);
+    // The pedal's release and a parameter change in one flush.
+    let queues: [(u32, &[(i32, f64)]); 2] = [(sustain, &[(3, 0.0)]), (super::GAIN, &[(0, 0.75)])];
+    assert_eq!(host.flush(&[], &queues), Ok(()));
+    assert_eq!(host.normalized(super::GAIN), 0.75, "at the flush");
+    play(&mut host, &[], &[]);
+    let (messages, dropped) = heard_with_drops(&host);
+    assert_eq!(
+        messages,
+        [(
+            0,
+            "controller 64 (Sustain Pedal) 0.000, channel 1, group 1".to_owned()
+        )]
+    );
+    assert_eq!(dropped, 0);
+}
+
+#[test]
+fn a_flush_with_more_than_the_room_holds_counts_the_rest_in_the_next_block() {
+    let mut host = running();
+    let volume = host.midi_mapping(0, 7).expect("mapped");
+    let points: Vec<(i32, f64)> = (0..3_000).map(|point| (point % 16, 0.5)).collect();
+    assert_eq!(host.flush(&[], &[(volume, &points)]), Ok(()));
+    play(&mut host, &[], &[]);
+    // The room's 1,792 for what ends no sound, the queue's last point among
+    // them, and the points before it that did not fit.
+    let (messages, dropped) = heard_with_drops(&host);
+    assert_eq!((messages.len(), dropped), (1_792, 3_000 - 1_792));
+}
+
+#[test]
+fn a_flush_before_an_activation_lands_its_parameter_and_keeps_no_midi() {
+    let mut host = TestHost::<Parametered>::new();
+    assert_eq!(host.setup(48_000.0, 64), Ok(()));
+    let sustain = host.midi_mapping(0, 64).expect("mapped");
+    let queues: [(u32, &[(i32, f64)]); 2] = [(sustain, &[(0, 0.0)]), (super::GAIN, &[(0, 0.75)])];
+    assert_eq!(host.flush(&[note_off(0, 60, -1)], &queues), Ok(()));
+    assert_eq!(host.normalized(super::GAIN), 0.75, "landed while inactive");
+    assert_eq!(host.faults(), 0);
+    assert_eq!(host.activate(), Ok(()));
+    assert_eq!(host.start(), Ok(()));
+    play(&mut host, &[], &[]);
+    assert_eq!(heard_with_drops(&host), (vec![], 0), "nothing waits");
 }

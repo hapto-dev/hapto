@@ -851,6 +851,17 @@ fn what_the_host_s_midi_1_selected_outlives_an_activation() {
 }
 
 #[test]
+fn an_activation_that_replaces_a_live_processor_drops_the_kept_midi() {
+    let host = recording();
+    heard_in(&host, 0, &[packet(0, 0x2080_3C40)], 3);
+    // Activated again while active, as a host that changes the block size
+    // may.
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    let (messages, dropped) = heard_in(&host, 16, &[], 0).expect("played");
+    assert_eq!((messages.len(), dropped), (0, Dropped::default()));
+}
+
+#[test]
 fn a_block_of_no_frames_before_an_activation_keeps_nothing() {
     let host = TestHost::<Recorder>::new();
     heard_in(&host, 0, &[packet(0, 0x2090_3C7F)], 1);
