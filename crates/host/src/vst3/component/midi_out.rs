@@ -12,9 +12,10 @@
 //! - A SysEx message goes out whole, from room allocated when the component
 //!   is built.
 //!
-//! A note's assignable controllers, pitch bend and management, a note's own
-//! message for a note without a host id, the timing clock and a reset have no
-//! VST3 event, so they are dropped and counted. So is a packet on a group
+//! A note's pitch bend and management, a note's own message for a note
+//! without a host id, the timing clock and a reset have no VST3 event, and a
+//! note's assignable controllers none in the bindings the component builds
+//! on, so they are dropped and counted. So is a packet on a group
 //! other than the first, a SysEx once, because VST3's one event bus has no
 //! groups, and merged, a second group's middle C would sound as a second C4.
 
