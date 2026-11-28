@@ -710,7 +710,7 @@ fn downgraded(messages: &[ChannelMessage]) -> (Vec<Midi1Message>, u32) {
         })
         .collect();
     let mut out = EventList::with_capacity(64);
-    let lost = Downgrade::new().block(&input, &mut out);
+    let lost = Downgrade::block(&input, &mut out);
     let sent = out
         .as_slice()
         .iter()
@@ -796,7 +796,7 @@ fn a_program_change_from_midi_1_keeps_its_bank_when_its_controllers_are_dropped(
         .copied()
         .collect();
     let mut out = EventList::with_capacity(4);
-    Downgrade::new().block(&program, &mut out);
+    Downgrade::block(&program, &mut out);
     let back: Vec<Midi1Message> = out
         .as_slice()
         .iter()
@@ -859,7 +859,6 @@ fn what_midi_1_cannot_carry_is_dropped_and_counted() {
 
 #[test]
 fn a_packet_midi_1_has_no_bytes_for_is_dropped_and_counted() {
-    let down = Downgrade::new();
     let mut out = EventList::with_capacity(8);
     let packets = [
         // A utility message, a no-op.
@@ -875,7 +874,7 @@ fn a_packet_midi_1_has_no_bytes_for_is_dropped_and_counted() {
         // A MIDI 2.0 packet with a reserved status, 0x7.
         Event::new(0, [0x4070_3C00, 0xFFFF_0000, 0, 0]),
     ];
-    assert_eq!(down.block(&packets, &mut out), 6);
+    assert_eq!(Downgrade::block(&packets, &mut out), 6);
     assert!(out.as_slice().is_empty());
     // What MIDI 1.0 carries passes through unchanged.
     let carried = [
@@ -883,7 +882,7 @@ fn a_packet_midi_1_has_no_bytes_for_is_dropped_and_counted() {
         Event::new(2, [0x2090_3C7F, 0, 0, 0]),
         Event::new(3, [0x3002_7E7F, 0, 0, 0]),
     ];
-    assert_eq!(down.block(&carried, &mut out), 0);
+    assert_eq!(Downgrade::block(&carried, &mut out), 0);
     assert_eq!(out.as_slice(), carried);
 }
 
@@ -954,14 +953,13 @@ fn with_bank_select_again(sent: &[Midi1Message]) -> Vec<Midi1Message> {
 fn midi_1_comes_back_from_midi_2_as_it_was_sent() {
     // MIDI 1.0 comes back unchanged from MIDI 2.0 (appendix D.1.2).
     let mut up = Upgrade::new();
-    let down = Downgrade::new();
     let mut lost = 0;
     for sent in every_midi_1_message() {
         let input: Vec<Event> = sent.iter().map(|&message| one(message).event(0)).collect();
         let mut upgraded = EventList::with_capacity(8);
         up.block(&input, &mut upgraded);
         let mut back = EventList::with_capacity(8);
-        lost += down.block(upgraded.as_slice(), &mut back);
+        lost += Downgrade::block(upgraded.as_slice(), &mut back);
         let back: Vec<Midi1Message> = back
             .as_slice()
             .iter()
@@ -983,7 +981,7 @@ fn a_note_on_at_velocity_0_comes_back_as_its_equivalent() {
     let mut upgraded = EventList::with_capacity(2);
     Upgrade::new().block(&sent, &mut upgraded);
     let mut back = EventList::with_capacity(2);
-    Downgrade::new().block(upgraded.as_slice(), &mut back);
+    Downgrade::block(upgraded.as_slice(), &mut back);
     let message = back.as_slice()[0].midi1_voice().map(|voice| voice.message);
     assert_eq!(
         message,

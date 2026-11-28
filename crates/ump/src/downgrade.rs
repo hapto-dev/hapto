@@ -51,23 +51,20 @@ use crate::{
 ///     message: ChannelMessage::NoteOn { note: 60, velocity: 0x0100, attribute: Attribute::NONE },
 /// };
 /// let mut out = EventList::with_capacity(4);
-/// let lost = Downgrade::new().block(&[quiet.event(0)], &mut out);
+/// let lost = Downgrade::block(&[quiet.event(0)], &mut out);
 ///
 /// // It stays a note-on, at velocity 1 rather than the 0 that ends a note.
 /// let sent = out.as_slice()[0].midi1_voice().map(|voice| voice.message);
 /// assert_eq!(sent, Some(Midi1Message::NoteOn { note: 60, velocity: 1 }));
 /// assert_eq!(lost, 0);
 /// ```
-#[derive(Debug, Clone, Copy, Default)]
-#[non_exhaustive]
-pub struct Downgrade {}
+///
+/// It keeps no state between packets, so it has no value: its calls are
+/// [`Downgrade::block`] and [`Downgrade::translate`].
+#[derive(Debug)]
+pub enum Downgrade {}
 
 impl Downgrade {
-    /// Returns a downgrade by the Default Translation.
-    pub const fn new() -> Self {
-        Downgrade {}
-    }
-
     /// Downgrades a block's packets, in order, into `out`, and returns how
     /// many MIDI 1.0 can't carry.
     ///
@@ -75,9 +72,9 @@ impl Downgrade {
     ///
     /// Thread: audio. Allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn block(&self, input: &[Event], out: &mut EventList) -> u32 {
+    pub fn block(input: &[Event], out: &mut EventList) -> u32 {
         input.iter().fold(0, |lost, event| {
-            lost.saturating_add(self.translate(event, |packet| out.push(packet)))
+            lost.saturating_add(Downgrade::translate(event, |packet| out.push(packet)))
         })
     }
 
@@ -95,15 +92,15 @@ impl Downgrade {
     /// // MIDI 2.0's controller 7 at full scale becomes MIDI 1.0's at 127.
     /// let mut sent = Vec::new();
     /// let controller = Event::new(5, [0x40B0_0700, u32::MAX, 0, 0]);
-    /// let lost = Downgrade::new().translate(&controller, |packet| sent.push(packet));
+    /// let lost = Downgrade::translate(&controller, |packet| sent.push(packet));
     /// assert_eq!((sent, lost), (vec![Event::new(5, [0x20B0_077F, 0, 0, 0])], 0));
     ///
     /// // A utility message has no MIDI 1.0 bytes.
-    /// let lost = Downgrade::new().translate(&Event::new(0, [0; 4]), |_| unreachable!());
+    /// let lost = Downgrade::translate(&Event::new(0, [0; 4]), |_| unreachable!());
     /// assert_eq!(lost, 1);
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn translate(&self, event: &Event, mut send: impl FnMut(Event)) -> u32 {
+    pub fn translate(event: &Event, mut send: impl FnMut(Event)) -> u32 {
         let Some(ChannelVoice {
             group,
             channel,

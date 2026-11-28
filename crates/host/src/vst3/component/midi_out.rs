@@ -117,7 +117,6 @@ pub(super) unsafe fn write_events(events: ComRef<'_, IEventList>, sent: &[Event]
         // SysEx message's bytes stay in `out.block` until the next block.
         unsafe { events.addEvent(&mut event) == kResultOk }
     };
-    let downgrade = Downgrade::new();
     let mut lost = 0_u64;
     for packet in sent {
         // VST3's one event bus has no groups, so a packet on another group
@@ -144,7 +143,7 @@ pub(super) unsafe fn write_events(events: ComRef<'_, IEventList>, sent: &[Event]
                 Some(Native::Lost) => 1,
                 None => {
                     let mut refused = 0_u32;
-                    let cannot = downgrade.translate(packet, |midi1| {
+                    let cannot = Downgrade::translate(packet, |midi1| {
                         let sent = match midi_1(&midi1) {
                             Some(event) => add(event),
                             None => false,

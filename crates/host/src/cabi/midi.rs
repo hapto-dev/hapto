@@ -118,11 +118,10 @@ pub(super) fn read_in(packets: &[HaptoPacket], lost: u32, into: &mut MidiIn<'_>)
 pub(super) unsafe fn send_out(block: &HaptoProcess, sent: &[Event]) -> u32 {
     // SAFETY: the caller's contract above.
     let room = unsafe { lent_mut(block.midi_out, block.midi_out_capacity) };
-    let downgrade = (block.flags & MIDI_OUT_1 != 0).then(Downgrade::new);
     let mut out = Out {
         room,
         written: 0,
-        downgrade,
+        midi_1: block.flags & MIDI_OUT_1 != 0,
         held: 0,
         held_until: 0,
         owed: [0; 16],
@@ -142,8 +141,9 @@ pub(super) unsafe fn send_out(block: &HaptoProcess, sent: &[Event]) -> u32 {
 struct Out<'a> {
     room: &'a mut [HaptoPacket],
     written: usize,
-    /// The downgrade for a caller that takes only MIDI 1.0.
-    downgrade: Option<Downgrade>,
+    /// Whether the caller takes only MIDI 1.0, so each message is
+    /// downgraded first.
+    midi_1: bool,
     /// The room held for the SysEx going out, which is their packets still
     /// to come and those of the messages inside them.
     held: usize,
@@ -268,11 +268,11 @@ impl Out<'_> {
     /// SysEx packet, and how many of them there are.
     fn translated(&self, event: Event) -> ([Event; MOST_DOWNGRADED], usize) {
         let mut packets = [event; MOST_DOWNGRADED];
-        let Some(downgrade) = self.downgrade else {
+        if !self.midi_1 {
             return (packets, 1);
-        };
+        }
         let mut count = 0_usize;
-        downgrade.translate(&event, |downgraded| {
+        Downgrade::translate(&event, |downgraded| {
             if let Some(slot) = packets.get_mut(count) {
                 *slot = downgraded;
                 count = count.saturating_add(1);
