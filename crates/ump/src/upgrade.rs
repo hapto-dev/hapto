@@ -160,7 +160,8 @@ struct Numbers {
     /// A low byte that arrived before its number's high byte, which MIDI 1.0
     /// allows, kept for that high byte unless an address byte comes first.
     /// It always belongs to the selected number, because only an address
-    /// byte or Reset All Controllers changes the number, and each drops it.
+    /// byte, Reset All Controllers or [`Upgrade::reset`] changes the number,
+    /// and each drops it.
     early_low: Option<u8>,
 }
 
@@ -236,9 +237,9 @@ impl Numbers {
             }
             DATA_ENTRY => {
                 // A data entry consumes `early_low`, which belongs to the
-                // selected number, because every address byte and Reset All
-                // Controllers drop it, so a data entry that selects nothing
-                // never finds one.
+                // selected number, because every address byte, Reset All
+                // Controllers and `Upgrade::reset` drop it, so a data entry
+                // that selects nothing never finds one.
                 let low = self.early_low.take();
                 let Some(number) = self.number() else {
                     self.high = None;
