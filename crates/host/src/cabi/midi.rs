@@ -99,8 +99,8 @@ pub(super) fn read_in(packets: &[HaptoPacket], lost: u32, into: &mut MidiIn<'_>)
 ///   data set goes out packet by packet.
 /// - A 7-bit SysEx is written only when the room has space for all its
 ///   packets and for every message that arrives between them. If not, it is
-///   dropped whole and those messages still go out, so a note-off that
-///   arrives inside a SysEx is never the one dropped.
+///   dropped whole, so a SysEx never takes the room of a message that
+///   arrives between its packets.
 /// - A message that does not fit is dropped, and a later, shorter one may
 ///   still be written.
 ///

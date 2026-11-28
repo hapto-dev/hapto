@@ -1481,9 +1481,8 @@ message whole or not at all, and counts there the messages its room could not
 take. Out, the plugin writes each message whole or not at all, so a caller
 never gets a parameter number's address without its value, or a bank select
 without its program. A 7-bit SysEx goes out only when the room has space for
-it and for every message that arrives between its packets. So a SysEx gives
-way to the messages inside it, and a note-off that arrives inside one is never
-the one dropped.
+it and for every message that arrives between its packets. So a SysEx never
+takes the room of a message that arrives between its packets.
 
 A block of 0 frames plays nothing, and its MIDI waits for the next block with
 frames, as the engine keeps it (D23). JUCE's VST3 wrapper calls `processBlock`

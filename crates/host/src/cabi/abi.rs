@@ -607,8 +607,9 @@ c_structs! {
         /// - A message that downgrades to several packets and a 7-bit SysEx
         ///   are written whole or not at all.
         /// - A 7-bit SysEx is written only when the room has space for it and
-        ///   for every message that arrives between its packets. So a caller
-        ///   whose room is short gets those messages without the SysEx.
+        ///   for every message that arrives between its packets. So a SysEx
+        ///   never takes the room of a message that arrives between its
+        ///   packets.
         /// - To a caller without `HAPTO_MIDI_OUT_1`, an 8-bit SysEx or a
         ///   mixed data set goes out packet by packet, so the room can cut
         ///   one. With the flag, neither goes out at all.
