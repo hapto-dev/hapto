@@ -1325,8 +1325,9 @@ active sensing. A note-on's velocity goes out at 1/127 at least, so a host that
 turns it into MIDI 1.0 never reads a note-off, as the Default Translation lifts
 one. A SysEx goes out whole, joined from its packets in room the component makes
 when it is built, and kept until the next block, as the host reads its bytes
-until `process` returns. What VST3 has no event for is dropped and counted
-inside the component: a note's pitch bend and its management, a note's own
+until `process` returns. What VST3 has no event for is dropped, and counted
+inside the component for its tests, since no plugin or host reads the count: a
+note's pitch bend and its management, a note's own
 message for a note no host named, the timing clock and a reset, and a note's
 assignable controllers, whose note expression types wait on the `vst3` crate's
 bindings. So is a packet on a group other than the first, a SysEx counted once,

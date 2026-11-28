@@ -15,9 +15,10 @@
 //! A note's pitch bend and management, a note's own message for a note
 //! without a host id, the timing clock and a reset have no VST3 event, and a
 //! note's assignable controllers none in the bindings the component builds
-//! on, so they are dropped and counted. So is a packet on a group
-//! other than the first, a SysEx once, because VST3's one event bus has no
-//! groups, and merged, a second group's middle C would sound as a second C4.
+//! on, so they are dropped, and counted for the exporter's tests. So is a
+//! packet on a group other than the first, a SysEx once, because VST3's one
+//! event bus has no groups, and merged, a second group's middle C would sound
+//! as a second C4.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
@@ -66,7 +67,7 @@ pub(crate) struct Out {
     /// `process` returns, so they are cleared at the next block.
     block: Vec<u8>,
     /// How many messages VST3 had no event for, or the host refused, since
-    /// `Out` was made.
+    /// `Out` was made. Only the exporter's tests read it.
     lost: u64,
 }
 

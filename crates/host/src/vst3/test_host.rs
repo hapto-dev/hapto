@@ -12,12 +12,15 @@ use ::vst3::Steinberg::Vst::{
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandler2,
     IComponentHandler2Trait, IComponentHandlerTrait, IComponentTrait, IEditController,
     IEditControllerTrait, IEventList, IEventListTrait, IMidiMapping, IMidiMappingTrait,
-    INoteExpressionController, INoteExpressionControllerTrait, IParamValueQueue,
-    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, LegacyMIDICCOutEvent,
-    MediaTypes_, NoteExpressionTypeInfo, NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent,
+    IParamValueQueue, IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait,
+    LegacyMIDICCOutEvent, MediaTypes_, NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent,
     ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_, PolyPressureEvent,
     ProcessData, ProcessModes_, ProcessSetup as VstSetup, SpeakerArr, SpeakerArrangement,
     String128, SymbolicSampleSizes_,
+};
+#[cfg(test)]
+use ::vst3::Steinberg::Vst::{
+    INoteExpressionController, INoteExpressionControllerTrait, NoteExpressionTypeInfo,
 };
 use ::vst3::Steinberg::{
     FIDString, IBStream, IBStreamTrait, IPluginBaseTrait, TBool, int8, int32, int64,
@@ -732,7 +735,8 @@ impl<P: Plugin> TestHost<P> {
     /// # Panics
     ///
     /// If a buffer is shorter than `frames`.
-    pub fn process_claiming(
+    #[cfg(test)]
+    pub(crate) fn process_claiming(
         &mut self,
         channels: &mut [&mut [f32]],
         frames: usize,
@@ -763,7 +767,8 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// The host copied each SysEx message's bytes as the plugin added it, as
     /// a host does, so a block on an audio side since changes none of them.
-    pub fn sent(&mut self) -> Vec<BusEvent<'_>> {
+    #[cfg(test)]
+    pub(crate) fn sent(&mut self) -> Vec<BusEvent<'_>> {
         let Blocks {
             sent, sent_sysex, ..
         } = &mut self.blocks;
@@ -777,7 +782,8 @@ impl<P: Plugin> TestHost<P> {
 
     /// Returns the note expressions that the plugin offers on `channel`, as
     /// VST3 type and title.
-    pub fn note_expressions(&self, channel: i16) -> Vec<(u32, String)> {
+    #[cfg(test)]
+    pub(crate) fn note_expressions(&self, channel: i16) -> Vec<(u32, String)> {
         let Some(expressions) = self.controller.cast::<INoteExpressionController>() else {
             return Vec::new();
         };
@@ -800,7 +806,8 @@ impl<P: Plugin> TestHost<P> {
 
     /// Returns the plugin's text for note expression `kind`'s `value` on
     /// `channel`, or `None` if it rejects the call.
-    pub fn expression_text(&self, channel: i16, kind: u32, value: f64) -> Option<String> {
+    #[cfg(test)]
+    pub(crate) fn expression_text(&self, channel: i16, kind: u32, value: f64) -> Option<String> {
         let expressions = self.controller.cast::<INoteExpressionController>()?;
         let mut text: String128 = [0; 128];
         // SAFETY: the component is alive while this host holds its
@@ -814,7 +821,8 @@ impl<P: Plugin> TestHost<P> {
 
     /// Returns the value that the plugin reads from `text` for note
     /// expression `kind` on `channel`, or `None` if it rejects the call.
-    pub fn expression_value(&self, channel: i16, kind: u32, text: &str) -> Option<f64> {
+    #[cfg(test)]
+    pub(crate) fn expression_value(&self, channel: i16, kind: u32, text: &str) -> Option<f64> {
         let expressions = self.controller.cast::<INoteExpressionController>()?;
         let mut wide_text: String128 = [0; 128];
         copy_utf16(text, &mut wide_text);
@@ -944,6 +952,7 @@ struct Blocks {
     sent: ComWrapper<Events>,
     /// The bytes of the SysEx that the plugin sent, copied out of `sent` for
     /// [`TestHost::sent`] to lend.
+    #[cfg(test)]
     sent_sysex: Vec<u8>,
     inputs: Vec<*mut f32>,
     outputs: Vec<*mut f32>,
@@ -959,6 +968,7 @@ impl Blocks {
             changes: ComWrapper::new(Changes::with_queues(64)),
             events: ComWrapper::new(Events::new()),
             sent: ComWrapper::new(Events::new()),
+            #[cfg(test)]
             sent_sysex: Vec::new(),
             inputs: Vec::with_capacity(16),
             outputs: Vec::with_capacity(16),
@@ -1007,6 +1017,7 @@ impl Blocks {
         self.send(frames, inputs)
     }
 
+    #[cfg(test)]
     fn process_claiming(
         &mut self,
         channels: &mut [&mut [f32]],
@@ -1611,6 +1622,7 @@ impl<'a> BusEvent<'a> {
     /// Converts a VST3 event that the plugin added, if it is one of these,
     /// with a SysEx message's bytes taken from the front of `sysex`, where
     /// the host copied them.
+    #[cfg(test)]
     fn from_vst(event: &Event, sysex: &mut &'a [u8]) -> Option<BusEvent<'a>> {
         let offset = event.sampleOffset;
         Some(match event.r#type {
