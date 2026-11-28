@@ -347,6 +347,49 @@ fn midi_through_the_c_interface_with_learn_mapped_and_armed_does_not_allocate() 
     assert_eq!(host.faults(), 0);
 }
 
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn a_block_of_no_frames_and_the_block_after_it_through_the_c_interface_do_not_allocate() {
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+
+    let host = TestHost::<Learned>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let packet = |frame, first, second| HaptoPacket {
+        frame,
+        words: [first, second, 0, 0],
+    };
+    // A note and a SysEx of two packets that a block of no frames keeps,
+    // then a MIDI 2.0 note-off in the block after it.
+    let kept = [
+        packet(0, 0x2090_3C7F, 0),
+        packet(4, 0x3016_7E7F, 0x0601_0203),
+        packet(4, 0x3032_0405, 0),
+    ];
+    let own = [packet(5, 0x4080_3C00, 0x8000_0000)];
+    let mut out = [HaptoPacket::NONE; 64];
+    let (mut left, mut right) = (vec![0.25f32; 256], vec![-0.25f32; 256]);
+    let mut sent = 0;
+    assert_no_allocations("blocks of no frames, each with the block after it", || {
+        for midi_1_out in [false, true] {
+            for _ in 0..4 {
+                for (midi_in, frames) in [(&kept[..], 0), (&own[..], 256)] {
+                    let midi = MidiBlock {
+                        midi_in,
+                        midi_out: &mut out,
+                        midi_1_out,
+                        midi_in_dropped: 0,
+                    };
+                    let block = &mut [&mut left[..frames], &mut right[..frames]];
+                    sent += host.process_with_midi(block, frames, midi).1;
+                }
+            }
+        }
+    });
+    // The note, the SysEx's two packets and the note-off, each time.
+    assert_eq!(sent, 8 * 4, "it sent what it kept and what it read");
+    assert_eq!(host.faults(), 0);
+}
+
 #[cfg(all(feature = "vst3", feature = "test-host"))]
 #[test]
 fn a_block_of_notes_controllers_and_sysex_through_the_vst3_exporter_does_not_allocate() {
