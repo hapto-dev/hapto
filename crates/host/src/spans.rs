@@ -53,8 +53,8 @@ pub struct Span<'a, L: Layout> {
     /// The span's MIDI. Its messages are all at its first frame, in the order
     /// they came, so [`Midi::messages`] reads them. Its packets are those at
     /// each of its frames, numbered from the span's start as its messages
-    /// are, so MIDI thru sends the block's MIDI instead, as [`MidiOut::thru`]
-    /// says.
+    /// are, so MIDI thru sends the block's MIDI instead, as
+    /// [`MidiOut::thru`](crate::MidiOut::thru) says.
     pub midi: Midi<'a>,
 }
 

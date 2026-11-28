@@ -558,8 +558,9 @@ nih-plug and Steinberg's own sample synths lose it. Open: a note-on kept from a
 flush that a stop follows plays after the stop's reset.
 `Block::spans` cuts a block at each frame a message arrives at, so a plugin acts
 on each message and renders on to the next. Open: a cap on a span's length waits
-for an effect that needs its modulation to move at least that often. A note's or a channel's message, a SysEx, and a
-transport message once Hapto decodes one cut a span. A packet that no message
+for an effect that needs its modulation to move at least that often. A note's or
+a channel's message, a SysEx, and a transport message once Hapto decodes one cut
+a span. A packet that no message
 stands for, such as the timing clock, cuts none, since it changes nothing that
 sounds and would cut up to 120 times a second, and it is in the packets of the
 span whose frames hold it. Writing this down now keeps a message decoded later
