@@ -1479,9 +1479,15 @@ downgrades what it sends and writes MIDI 1.0's packets alone: channel and system
 messages, and 7-bit SysEx. The JUCE adapter does both, since a `MidiBuffer`
 holds MIDI 1.0: it reads the host's messages into packets on the first group,
 and writes the plugin's back, joining a SysEx again, all in room it makes in
-`prepareToPlay`. That room includes a `MidiBuffer` for the plugin's MIDI out,
-which the first block after swaps into the host's buffer: JUCE's wrappers keep
-one for an instance, so it keeps the room, and writing into it never allocates.
+`prepareToPlay`. That room includes two `MidiBuffer`s for the plugin's MIDI
+out, each known by its storage, and a host's buffer that holds neither takes one
+in a swap, so writing into it never allocates. JUCE's AU v2 wrapper hands each
+block one of two buffers of its own in turn, and both hold a room after two
+blocks, while its other wrappers keep one. Through JUCE's VST3 wrapper the
+host's controllers come in the order the wrapper read VST3's queues, one queue
+after another, and the C interface keeps the order it is given, so the adapter
+puts a frame's controllers in the order the VST3 exporter gives VST3's queues
+(D22).
 A SysEx out is at most 65,529 bytes, since a `MidiBuffer` walks its messages by
 a 16-bit size that counts its 6-byte header too; a longer one is dropped. What a
 downgrade drops is what MIDI 1.0 has no message for, as the specification's
@@ -1611,7 +1617,10 @@ A host's bypass through it reaches the adapter's `processBlockBypassed`, which
 delays the input by the latency the last `prepareToPlay` reported, from a delay
 line cleared as each bypass starts, where JUCE's own passes it through undelayed
 and a host that compensates for the latency plays it early; a latency that grows
-later is delayed by at most the reported one until the next `prepareToPlay`.
+later is delayed by at most the reported one until the next `prepareToPlay`. As
+a bypass starts it asks the plugin's reset, which the first block after the
+bypass runs, because the plugin's `process` does not run while bypassed and so
+misses the note-offs the host sends meanwhile.
 
 JUCE hands the host's 0..1 values over as `float`, so a host write reaches Hapto
 rounded to `f32` where Hapto's own exporters pass the host's `double`, and its

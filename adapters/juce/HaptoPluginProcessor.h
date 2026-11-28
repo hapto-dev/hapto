@@ -18,10 +18,14 @@
 //     bus layout, and reports the latency the activation set.
 //  3. processBlock hands each block over in place. The host's automation
 //     reaches the plugin before it, through Parameter::setValue, which JUCE's
-//     wrappers call on the audio thread; Hapto flushes denormals itself. A
-//     host's bypass of a plugin that declares no bypass parameter reaches
+//     wrappers call on the audio thread; Hapto flushes denormals itself.
+//     Through JUCE's VST3 wrapper, the host's controllers at one frame are put
+//     in the order Hapto's own VST3 exporter gives VST3's queues. A host's
+//     bypass of a plugin that declares no bypass parameter reaches
 //     processBlockBypassed, which delays the input by the reported latency,
-//     so the host's compensation still lines it up. A block of 0 samples
+//     so the host's compensation still lines it up, and asks the plugin's
+//     reset as it starts, since the plugin misses the note-offs the host
+//     sends meanwhile. A block of 0 samples
 //     hands its MIDI over too, and the plugin keeps it for the next block,
 //     as hapto.h says. JUCE's VST3 wrapper calls processBlock for a block of
 //     0 samples only when the host passes buses, so a host's flush with no
@@ -34,6 +38,7 @@
 //     listening by then, so the ends keep JUCE's own count balanced rather
 //     than reach the host.
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <vector>
@@ -110,6 +115,12 @@ private:
     // SysEx once its last packet comes.
     void addMessage (juce::MidiBuffer& midi, const HaptoPacket& packet);
     void addSysEx (juce::MidiBuffer& midi, const HaptoPacket& packet);
+    // Audio thread: puts the first `count` packets in, which came through
+    // JUCE's VST3 wrapper, in the order the Rust exporter gives VST3's
+    // controllers at one frame.
+    void rankControllers (std::uint32_t count) noexcept;
+    // Whether `buffer` holds one of the rooms for MIDI out, by its storage.
+    bool isOutRoom (const juce::MidiBuffer& buffer) const noexcept;
 
     // Message thread: tells the host of the plugin's latency, and the
     // bypassed path of the delay it then keeps.
@@ -142,10 +153,22 @@ private:
     // The groups whose SysEx was dropped part way, a bit each: the rest of it
     // passes unread, to its end.
     std::uint16_t sysexSkipping_ = 0;
-    // Room for a block's MIDI out in a MidiBuffer, made in prepareToPlay and
-    // swapped into the host's buffer at the next block, which then holds it.
-    juce::MidiBuffer midiOutRoom_;
-    bool swapOutRoom_ = false;
+    // A packet in through JUCE's VST3 wrapper with its place among those at
+    // its frame, for rankControllers to sort by. Sized in prepareToPlay.
+    struct Ranked
+    {
+        std::uint64_t key;
+        HaptoPacket packet;
+    };
+    std::vector<Ranked> ranked_;
+    // Two rooms for a block's MIDI out in a MidiBuffer, made in
+    // prepareToPlay, and each one's storage, which swapWith moves with it. A
+    // host's buffer that holds neither swaps in one still held here, so
+    // writing the plugin's MIDI into it allocates nothing. JUCE's AU v2
+    // wrapper hands processBlock each of two buffers of its own in turn,
+    // which then both hold a room after two blocks.
+    std::array<juce::MidiBuffer, 2> outRooms_;
+    std::array<const juce::uint8*, 2> outRoomStorage_ {};
 
     // Whether the last block was bypassed, so a bypass that starts clears
     // the delay line instead of replaying the end of the last one. Audio
