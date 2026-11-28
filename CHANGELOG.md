@@ -32,9 +32,8 @@ window anywhere but Windows.
   `hapto-audio`, which `hapto-host` re-exports, with `AudioBuf`, audio of its
   own for tests. Every layout's frame takes a mono voice's sample into each
   of its channels with `AddSample::add`. `Width` names the layouts' widths,
-  `STEREO_OUT`, `MONO_TO_STEREO` and `NO_AUDIO` beside `MONO` and `STEREO`,
-  and the C interface's test host's `activate` takes its frames as a `usize`,
-  as a block counts them.
+  `STEREO_OUT` beside `MONO` and `STEREO`, and the C interface's test host's
+  `activate` takes its frames as a `usize`, as a block counts them.
 - **Breaking.** `ProcessSetup` is made with `ProcessSetup::new`, with room for
   no MIDI until a test sets `max_events` or `max_out_events`, so the buses
   beyond the main one can join it later without breaking a caller.
@@ -50,30 +49,45 @@ window anywhere but Windows.
   note's pressure, the note expressions of a note its host named, and a whole
   SysEx. A controller, channel pressure, the bend and a program change go out
   as MIDI 1.0 controllers, downgraded, and so do the system messages VST3
-  numbers, from start and stop to song position. `MidiOut::send` keeps a
-  host's note id in the packet's origin, and `midi_out.extend(midi)` is MIDI
-  thru. The VST3 test host gains `sent`, `BusEvent::Controller` and
-  `parameters`, which lists those a host shows, without the 2,080 hidden
-  proxies for a plugin that takes MIDI.
+  numbers, from start and stop to song position. What is on a group past the
+  first is dropped, since VST3's one event bus has no groups. `MidiOut::send`
+  keeps a host's note id in the packet's origin, and `MidiOut::thru` is MIDI
+  thru: it sends the block's packets on as they came. The VST3 test host gains
+  `BusEvent::Controller` and `parameters`, which lists those a host shows,
+  without the 2,080 hidden proxies for a plugin that takes MIDI.
 - The VST3 exporter brings a host's MIDI in, for a plugin that takes MIDI:
   notes, a note's pressure and VST3's note expressions as MIDI 2.0, each note
   named by the host's `noteId`, and SysEx. A MIDI 1.0 controller, channel
-  pressure and the pitch bend come through hidden proxy parameters, 16
-  channels by 130, which `IMidiMapping` names; a host lists them after the
-  plugin's own, and each shows its MIDI 1.0 value as text. `Origin::Note`
-  carries a format's note id beside its packet, and the decoder names the note
-  by it: its note-off ends that note alone. An exporter may hand the engine a
-  block's MIDI in any order; the block takes it in time order. The VST3 test
-  host gains `process_events`, `process_claiming`, `BusEvent`, `midi_mapping`,
-  `note_expressions` and `ParamInfo::is_hidden`.
+  pressure and the pitch bend come through hidden proxy parameters, 16 channels
+  by 130, which `IMidiMapping` names; a host lists them after the plugin's own,
+  and each shows its MIDI 1.0 value as text. `Origin::Note` carries a format's
+  note id beside its packet, and the decoder names the note by it: its note-off
+  ends that note alone. A note-on at velocity 0 ends the note on its key, as
+  MIDI 1.0 reads one, and so does a note-off whose id names no note that sounds
+  there, as a host sends one under the pedal. A legacy MIDI controller event
+  comes in as the MIDI 1.0 it carries, a program change among them. An exporter
+  may hand the engine a block's MIDI in any order; the block takes it in time
+  order, and VST3's controllers at one frame by each point's place in its queue,
+  a high byte before its low byte. Past a full block, each queue's last point
+  still arrives, and a pedal's release in the room kept for what ends a sound.
+  The VST3 test host gains `process_events`, `BusEvent`, `midi_mapping` and
+  `ParamInfo::is_hidden`, and what a plugin sends as SysEx it copies as the host
+  reads it.
 - **Breaking.** The C interface carries a block's MIDI as Universal MIDI
   Packets both ways, so `HAPTO_ABI_VERSION` is 3. `HaptoProcess` gains the
   packets in and the room for packets out, each a `HaptoPacket` of a frame and
   four words, with `HAPTO_MIDI_OUT_1` for a caller that takes MIDI 1.0 out
   alone, which then gets MIDI 1.0's packets alone, and `HaptoProcess::NONE`
-  fills what a Rust caller leaves out. The JUCE adapter passes the host's
-  `MidiBuffer` in and the plugin's MIDI back, in room it makes before the
-  first block.
+  fills what a Rust caller leaves out. `midi_in_dropped` counts what the
+  caller's host lost before the packets, which the plugin hears as lost
+  messages. A message and a 7-bit SysEx go each way whole or not at all: a
+  SysEx gives way to the messages inside it, and one that a message on its
+  group cuts short is not written. The plugin reads the `HaptoProcess` once,
+  as `process` starts, and no MIDI list may share a byte with another, with a
+  channel or with the block. The JUCE adapter passes the host's `MidiBuffer`
+  in and the plugin's MIDI back, in room it makes before the first block,
+  ranks a VST3 host's controllers at one frame as the VST3 exporter does, and
+  asks the plugin's reset when a host's bypass starts.
 - **Breaking.** A processor reads its block's MIDI decoded: `block.midi` is
   a `Midi`, each `Message` at its frame with the packets it came in, and
   `block.midi_out` a `MidiOut`, which sends messages or packets, in place of
@@ -81,35 +95,41 @@ window anywhere but Windows.
   `Midi::default()` is a block with no MIDI. The engine decodes every block
   once, and a block in pieces hands each piece its share. `hapto_host::midi`
   re-exports `hapto-midi`. `block.spans()` cuts a block into `Span`s at each
-  frame a message arrives at, each with its audio and the messages at its
-  first frame, and `Spans::at_most` caps their length;
-  `block.spans_and_out()` hands the block's MIDI out back beside them, for a
-  plugin that sends too. `Audio::split_at` splits audio at a
-  frame.
+  frame a message arrives at, each with its audio, the messages at its first
+  frame and the packets at its frames; a plugin that sends too takes the
+  block apart and calls `Spans::new`. `Audio::split_at` splits audio at a
+  frame. A block of no frames, as a VST3 host's flush, keeps its MIDI for the
+  next block's first frame. The last eighth of a block's room is kept for
+  what ends a sound: a note-off, a MIDI 1.0 note-on at velocity 0, a pedal's
+  release and controllers 120 to 127. What a host's MIDI 1.0 selected, such as
+  an RPN or a bank, outlives an activation. A debug build faults a plugin that
+  sends MIDI without declaring `midi_output`.
 - **Breaking.** MIDI is MIDI 2.0 inside. `ChannelVoice` reads and writes MIDI
   2.0's channel voice messages alone, a `ChannelMessage` for each status MIDI
-  2.0 has, and `Voice` with its MIDI 1.0 variants is gone. MIDI 1.0 becomes
-  MIDI 2.0 through `Upgrade`, by the specification's Default Translation, and
+  2.0 has, and `Voice` with its MIDI 1.0 variants is gone. MIDI 1.0 becomes MIDI
+  2.0 through `Upgrade`, by the specification's Default Translation, and
   `Midi1Voice` reads and writes the MIDI 1.0 messages it translates;
-  `Downgrade` translates back for a destination that takes MIDI 1.0 alone,
-  passing only what MIDI 1.0 carries and returning how many packets it
-  dropped. Each `Event` keeps its `Origin`, and `scale` moves values between
-  the widths. An RPN or NRPN's data entry high byte goes out at its own frame,
-  and its low byte joins it there or refines it later, so where a host cuts
-  its blocks changes nothing. Controllers 0 and 32 pass on as controllers as
-  well as riding the next program change, so a fader on them learns, and MIDI
-  1.0 sent back through `Downgrade` repeats its bank select before the
-  program. Learn reads MIDI 2.0 alone: a MIDI 1.0 controller learns and plays
-  as before once upgraded, but for four rules of NRPN data entry. A low byte
-  refines its number's high byte when the address is sent again between them,
-  where learn dropped the entry; an address byte sent alone keeps the other
-  one held, as a MIDI 1.0 receiver does, where learn forgot the low byte at a
-  lone 99; a binding that is not coarse skips a high byte sent alone and moves
-  when its low byte comes, so a pair a block cuts never dips; and a coarse
-  binding reads the high byte of a data entry that carries its low byte too,
-  where learn wrote nothing. A packet's message type is a `MessageType`, whose
-  constants name the UMP table's types and whose `words` replaces
-  `packet_words`.
+  `Downgrade::block` and `Downgrade::translate`, which keep no state, translate
+  back for a destination that takes MIDI 1.0 alone, passing only what MIDI 1.0
+  carries and returning how many packets they dropped. Each `Event` keeps its
+  `Origin`, and `scale` moves values between the widths. An RPN or NRPN's data
+  entry high byte goes out at its own frame, and its low byte joins it there or
+  refines it later, so where a host cuts its blocks changes nothing. Controllers
+  0 and 32 pass on as controllers as well as riding the next program change, so
+  a fader on them learns, and MIDI 1.0 sent back through `Downgrade` repeats its
+  bank select before the program. Data entry (6 and 38) sent with no number
+  selected passes on as controllers too, so a fader box's seventh fader plays,
+  and `Downgrade` sends the null number before one. Learn reads MIDI 2.0 alone:
+  a MIDI 1.0 controller learns and plays as before once upgraded, but for four
+  rules of NRPN data entry. A low byte refines its number's high byte when the
+  address is sent again between them, where learn dropped the entry; an address
+  byte sent alone keeps the other one held, as a MIDI 1.0 receiver does, where
+  learn forgot the low byte at a lone 99; a binding that is not coarse skips a
+  high byte sent alone and moves when its low byte comes, so a pair a block cuts
+  never dips; and a coarse binding reads the high byte of a data entry that
+  carries its low byte too, where learn wrote nothing. A packet's message type
+  is a `MessageType`, whose constants name the UMP table's types and whose
+  `words` replaces `packet_words`.
 
 ### Added
 
@@ -182,12 +202,16 @@ window anywhere but Windows.
   at run time is a target of its own, `TargetId::RunTime`, named by an opaque
   `RunTimeId`.
 - `hapto-midi`: MIDI in musicians' terms. `Decoder` reads a block's MIDI 2.0
-  packets into `Message`s: notes with a `NoteId` from note-on to note-off,
-  their own messages naming their `NoteKey`, controllers, bend and its range,
-  pressure, programs with their bank, and SysEx joined whole. Values from 0
-  to 1 are `f32`, values with a centre `Centred`, and `Key`, `Group`,
-  `Channel` and `Program` show as musicians count them. Decoding allocates
-  nothing; what overflows its tables is counted. A `Controller<T>` is read
+  packets into `Message`s: notes with a `NoteId` from note-on until the voice
+  ends, their own messages naming their `NoteKey`, which names the key alone
+  where no host named the note, controllers, bend and its range, pressure,
+  programs with their bank, and SysEx joined whole, up to 8,192 bytes. Values
+  from 0 to 1 are `f32`, values with a centre `Centred`, and `Key`, `Group`,
+  `Channel` and `Program` show as musicians count them. `Key::new` is none
+  past 127, `Key::from_wire` masks a packet's byte, and a pitch of NaN goes
+  out as the key's own and a velocity of NaN as MIDI 1.0's 64. Decoding
+  allocates nothing; `Midi::dropped` counts what a block lost apart: messages,
+  whole SysEx, and notes a full table gave up. A `Controller<T>` is read
   typed and sent: `controller::PAN` as `Centred`, `controller::SUSTAIN` as a
   `Pedal`, which keeps half pedal, and a plugin's own with a value type of
   its own by `ControllerValue`; `controller::number` keeps the plain
@@ -196,7 +220,9 @@ window anywhere but Windows.
   256. `packets_of` turns messages into the packets they go out as, for a
   test or a tool to hand a host. `NoteOn::with_key` moves a note, its own
   pitch with it, and `NoteOn::with_id` with `NoteId::own` names a note a
-  plugin sends beside the host's.
+  plugin sends beside the host's. `NoteOn::off` is the one way to make a
+  `NoteOff`, which keeps a note-off's attribute, and `NoteKey::new` makes a
+  key's.
 - `hapto-midi-devices`: the computer's MIDI devices as UMP, for an app that runs
   a plugin with no host. A device is named by an id that survives the system's
   renumbering, the list's changes are told at the main thread's tick, and each
@@ -375,8 +401,10 @@ window anywhere but Windows.
   installs it, per user or for every user, on Windows. `cargo hapto validate`
   runs pluginval on that bundle as CI does: CI's validator lane runs it.
   `cargo hapto juce` writes the crate's settings for the JUCE adapter through
-  its `juce_settings` test, which `init` writes with a `cabi` feature, and
-  prints the CMake that builds it through JUCE. Each
+  a `juce_settings` test, which it adds the first time, and prints the CMake
+  that builds it through JUCE, with the adapter beside the `hapto-host` that
+  the crate builds against. `init` writes the crate with a `cabi` feature and
+  no JUCE file. Each
   command's `--help` says its flags.
 - `hapto-host`: the standalone exporter, behind the `standalone` feature: a
   plugin driven by an app of its own with no host, through the same engine.
