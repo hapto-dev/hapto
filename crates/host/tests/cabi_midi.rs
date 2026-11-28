@@ -124,6 +124,7 @@ fn play<P: Plugin>(
         midi_in_dropped: 0,
     };
     let (_, sent) = host.process_with_midi(&mut [&mut left[..], &mut right[..]], 16, midi);
+    assert!(sent <= room, "{sent} packets written into room for {room}");
     out.truncate(sent);
     out
 }
@@ -190,9 +191,19 @@ fn a_caller_that_takes_midi_1_alone_gets_no_packet_midi_1_has_no_place_for() {
 fn past_the_room_out_a_packet_is_dropped_and_the_count_says_what_fit() {
     let host = running();
     let sent = [packet(0, 0x2090_3C7F), packet(1, 0x2090_3E7F)];
-    assert_eq!(play(&host, &sent, 1, true).len(), 1);
-    // No room at all: nothing is written, and the count says so.
-    assert_eq!(play(&host, &sent, 0, true).len(), 0);
+    // The count itself, not the room cut to it, so a wrong count fails.
+    for (room, fits) in [(1, 1), (0, 0), (3, 2)] {
+        let (mut left, mut right) = ([0.0_f32; 16], [0.0_f32; 16]);
+        let mut out = vec![HaptoPacket::NONE; room];
+        let midi = MidiBlock {
+            midi_in: &sent,
+            midi_out: &mut out,
+            midi_1_out: true,
+            midi_in_dropped: 0,
+        };
+        let (_, count) = host.process_with_midi(&mut [&mut left[..], &mut right[..]], 16, midi);
+        assert_eq!(count, fits, "room for {room}");
+    }
 }
 
 #[test]
