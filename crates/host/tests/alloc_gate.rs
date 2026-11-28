@@ -16,7 +16,9 @@ use hapto_host::{
     AuCodes, Block, Category, Driver, Event, EventList, Parts, Plugin, PluginInfo, ProcessSetup,
     Processor, Status,
 };
-use hapto_learn::{Config, Control, Mapping, Source, Takes};
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+use hapto_learn::Takes;
+use hapto_learn::{Config, Control, Mapping, Source};
 use hapto_params::{Declarer, Float, FloatDecl, Params};
 use hapto_testkit::alloc::assert_no_allocations;
 use hapto_undo::Bound;
@@ -87,8 +89,10 @@ impl Processor for Silent {
 }
 
 /// Sends on every message that it reads, at its frame.
+#[cfg(all(feature = "test-host", any(feature = "vst3", feature = "cabi")))]
 struct Echo;
 
+#[cfg(all(feature = "test-host", any(feature = "vst3", feature = "cabi")))]
 impl Processor for Echo {
     type Layout = AnyLayout;
 
@@ -104,8 +108,10 @@ impl Processor for Echo {
 }
 
 /// A plugin that takes MIDI and sends what it reads back out.
+#[cfg(all(feature = "vst3", feature = "test-host"))]
 struct Echoing;
 
+#[cfg(all(feature = "vst3", feature = "test-host"))]
 impl Plugin for Echoing {
     const INFO: PluginInfo = PluginInfo {
         id: "dev.hapto.echoing",
