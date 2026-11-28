@@ -1421,7 +1421,9 @@ move its line here; when a decision gains code, add one.
 - `crates/ump/src/midi1.rs`: module, `Midi1Voice`, `Midi1Message`
 - `crates/ump/src/upgrade.rs`: module, `Upgrade`, `Numbers::control`, `Channel::translate`, `Channel::control_change`, `Sender::refine`, `Entry::message`
 - `crates/ump/src/downgrade.rs`: module, `Downgrade`, `Downgrade::translate`
-- `crates/host/src/engine/process.rs`: `MidiIn`, `fill`
+- `crates/host/src/engine/process.rs`: `MidiIn`, `fill`, `install`, `Active::into_parts`
+- `crates/host/src/engine/mod.rs`: `Engine::activate`, `Engine::deactivate`
+- `crates/host/src/plugin.rs`: `Plugin::activate`
 - `crates/host/src/standalone.rs`: `StandaloneAudio::process`
 - `crates/ump/src/scale.rs`: module
 - `crates/ump/src/bytes.rs`: module, `ByteStream`, `Bytes`
@@ -1434,6 +1436,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/learn/src/parse.rs`: `upgraded_midi_1_parses_as_a_model_of_midi_1_0_reads_it`
 - test `crates/learn/tests/dispatch.rs`: `a_coarse_binding_reads_the_high_byte_of_every_data_entry_as_seven_bit`, `every_fourteen_bit_nrpn_value_reads_centre_anchored_fine_or_coarse`, `controllers_0_and_32_from_midi_1_drive_their_bindings`, `midi_1_handed_to_learn_unupgraded_is_a_contract_panic`
 - test `crates/learn/tests/capture.rs`: `a_low_byte_of_0_a_block_after_its_high_byte_learns_14_bit`, `controllers_0_and_32_from_midi_1_learn`
+- test `crates/host/tests/cabi_midi.rs`: `what_the_host_s_midi_1_selected_outlives_an_activation`
 
 ### D115. The computer's MIDI devices
 

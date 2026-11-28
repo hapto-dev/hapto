@@ -240,6 +240,13 @@ pub trait Plugin: 'static {
     /// any [tick](hapto_session::SessionUi::tick): it takes its section at
     /// the next one.
     ///
+    /// The new processor holds none of the MIDI state of the one before it.
+    /// The notes, pedals, controller values and bend ranges that the host
+    /// sent before the activation start again, so a note that sounded then
+    /// does not sound in it. What the host's MIDI 1.0 selected for the
+    /// messages after it carries over: a parameter number for its data entry,
+    /// and a bank for its program change.
+    ///
     /// Thread: main.
     fn activate(&mut self, setup: &ProcessSetup) -> Self::Processor;
 

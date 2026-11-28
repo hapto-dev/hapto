@@ -750,6 +750,39 @@ fn an_activation_drops_the_midi_a_block_of_no_frames_kept() {
 }
 
 #[test]
+fn what_the_host_s_midi_1_selected_outlives_an_activation() {
+    let control =
+        |frame, controller: u32, value: u32| packet(frame, 0x20B0_0000 | controller << 8 | value);
+    // The bend range's address and a bank, then, after the activation, the
+    // range's value and a program, as a sender that set them up once sends.
+    let before = [
+        control(0, 101, 0),
+        control(0, 100, 0),
+        control(1, 0, 1),
+        control(1, 32, 2),
+    ];
+    let after = [control(0, 6, 12), packet(1, 0x20C0_0500)];
+    for deactivated in [true, false] {
+        let host = recording();
+        heard(&host, &before);
+        if deactivated {
+            host.deactivate();
+        }
+        assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+        let (messages, dropped) = heard(&host, &after);
+        let lines: Vec<&str> = messages.iter().map(|(_, line)| line.as_str()).collect();
+        assert_eq!(lines.len(), 2, "deactivated first {deactivated}: {lines:?}");
+        assert!(
+            lines[0].starts_with("pitch bend range 12.00 semitones"),
+            "{lines:?}"
+        );
+        // Bank 1/2, as one number.
+        assert!(lines[1].starts_with("program 6, bank 130,"), "{lines:?}");
+        assert_eq!(dropped, Dropped::default());
+    }
+}
+
+#[test]
 fn a_block_of_no_frames_before_an_activation_keeps_nothing() {
     let host = TestHost::<Recorder>::new();
     heard_in(&host, 0, &[packet(0, 0x2090_3C7F)], 1);

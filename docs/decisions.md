@@ -3723,9 +3723,14 @@ interface that takes MIDI 2.0 accepts any packet type. Open: exact thru in a
 MIDI 1.0 host, which sends the host's packets from before the upgrade.
 
 An exporter hands the engine its host's packets for each block as they come,
-and the engine upgrades them as they arrive, with an `Upgrade` of the
-activation's own, so every exporter shares the one edge, and a low byte in a
-later block refines the high byte that an earlier block sent.
+and the engine upgrades them as they arrive, with one `Upgrade` that each
+activation's processor takes from the one before. So every exporter shares the
+one edge, a low byte in a later block refines the high byte that an earlier
+block sent, and a data entry or a program change after an activation still
+finds the parameter number or the bank that the host's MIDI 1.0 selected
+before it. What the upgrade holds is the sender's state, while the processor's
+own MIDI state, its notes, pedals and controller values, starts again at each
+activation.
 
 Controllers 0 and 32 also pass on as controllers when they come. That departs
 from appendix D.3.4, which carries them in the program change alone, and from

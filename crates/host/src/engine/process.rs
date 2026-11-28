@@ -67,8 +67,10 @@ pub(super) struct Active<R> {
     waiting_sysex: u32,
     /// The upgrade of the host's MIDI 1.0, as it arrives.
     ///
-    /// It holds an NRPN's high byte from block to block, so it lives with the
-    /// processor.
+    /// It holds what the host's MIDI 1.0 selected, such as a parameter
+    /// number, a bank or a high byte, from block to block. That is the
+    /// sender's state and not the processor's, so each activation's processor
+    /// takes it from the one before ([`install`]).
     upgrade: Upgrade,
     /// The block's MIDI in, decoded once for all the pieces.
     ///
@@ -120,6 +122,12 @@ impl<R> Active<R> {
     #[cfg(all(test, feature = "vst3"))]
     pub(super) fn midi(&self) -> hapto_midi::Midi<'_> {
         self.midi.midi()
+    }
+
+    /// Returns its processor, and its upgrade for the next activation's
+    /// processor to take.
+    pub(super) fn into_parts(self) -> (R, Upgrade) {
+        (self.processor, self.upgrade)
     }
 
     fn around(
@@ -468,13 +476,26 @@ impl PendingReset {
 /// The request is cleared while the slot is held. A block reaches the new
 /// processor only by holding the slot after that, so a reset asked once a
 /// block has run on it is kept for the next one.
+///
+/// `audio` takes the upgrade of the processor that it replaces, or `kept`,
+/// the one a deactivation took back, so a data entry or a program change
+/// after the activation still finds the number or the bank that the host's
+/// MIDI 1.0 selected before it. The upgrade moves while the slot is held, so
+/// no block runs on the new processor without it.
 pub(super) fn install<R>(
     slot: &AudioSlot<Option<Active<R>>>,
     reset: &PendingReset,
-    audio: Active<R>,
+    mut audio: Active<R>,
+    kept: Option<Upgrade>,
 ) -> Option<Active<R>> {
+    if let Some(upgrade) = kept {
+        audio.upgrade = upgrade;
+    }
     let mut held = slot.hold();
     reset.0.store(false, Ordering::Release);
+    if let Some(previous) = held.as_mut() {
+        std::mem::swap(&mut audio.upgrade, &mut previous.upgrade);
+    }
     held.replace(audio)
 }
 
@@ -775,7 +796,7 @@ mod loom_models {
                 asked.ask();
                 held
             });
-            let old = install(&slot, &reset, audio(2).expect("built"));
+            let old = install(&slot, &reset, audio(2).expect("built"), None);
             let held = block.join().expect("the audio thread");
 
             assert_eq!(old.map(|old| old.processor.0), Some(1));
