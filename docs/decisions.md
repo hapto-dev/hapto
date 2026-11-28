@@ -541,7 +541,7 @@ order the plugin sends it, whose capacity
 counted), a SysEx whole or not at all. One sent past its piece's end goes at the
 piece's last frame, as MIDI in does, so nothing lands in a later piece or past
 the block. A block of no frames, such as a VST3 host's flush, plays nothing, but
-its MIDI is kept: put in order and upgraded at once, so the next block's
+its MIDI is kept, put in order and upgraded at once, so the next block's
 parameter-number controllers never overtake a kept data entry, then played at
 frame 0 of the next block with frames, before that block's own MIDI, in its
 room and with its drops. A reset asked meanwhile runs before it, and an
@@ -4039,12 +4039,13 @@ note-off sent on carries it back. `NoteKey` is non-exhaustive and made with
 A SysEx comes whole once its last packet does, from a buffer the decoder made.
 A 7-bit SysEx comes whole up to `SYSEX_BYTES`, 8,192 bytes, which admits a
 synth's bank dump such as a DX7's 4,104, and a longer one is dropped whole and
-counted. Every exporter reads the engine's copy of that limit and drops a
-longer SysEx before it builds a packet (D59, D62). MIDI-CI has each receiver
-announce its longest SysEx, so a sender of MIDI 2.0 cuts its messages to fit.
-An 8-bit SysEx and a mixed data set are not decoded, so a plugin reads their
-packets. Open: a room that a plugin declares, which the exporters then carry
-across blocks and MIDI-CI announces.
+counted. The VST3 exporter and the C interface read the engine's copy of that
+limit and drop a longer SysEx before they build a packet (D59, D62), and the
+standalone exporter's packets meet the limit in the decoder's join. MIDI-CI has
+each receiver announce its longest SysEx, so a sender of MIDI 2.0 cuts its
+messages to fit. An 8-bit SysEx and a mixed data set are not decoded, so a
+plugin reads their packets. Open: a room that a plugin declares, which the
+exporters then carry across blocks and MIDI-CI announces.
 
 The decoder's tables are made with it, so decoding allocates nothing and never
 panics: a note past its table takes the oldest's place, which is counted, so

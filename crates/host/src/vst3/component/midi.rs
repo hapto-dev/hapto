@@ -380,6 +380,10 @@ impl Proxy {
 /// - A note-on under an id that the table holds takes that note's place.
 /// - In a full table, a new note takes the place of the ended note whose
 ///   note-off is oldest, or of the oldest sounding note when none has ended.
+///
+/// The table that the out path keeps for the plugin's notes follows the same
+/// rules, so a note that the plugin sent keeps its tuning for an expression
+/// that it sends after the note-off.
 pub(crate) struct Notes {
     entries: Vec<Entry>,
     /// How many note-offs the table has counted, which orders its ended

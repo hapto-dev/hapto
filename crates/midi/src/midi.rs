@@ -330,6 +330,8 @@ impl<'a> Midi<'a> {
     /// - A note-on at velocity 0 returns as a note-off at velocity 64.
     /// - A parameter number's address is sent again with every value.
     /// - Bank select comes twice before a program change.
+    /// - A data entry high byte (6) sent alone returns with a low byte (38)
+    ///   of 0.
     ///
     /// And some change in meaning:
     ///
@@ -591,6 +593,11 @@ impl<'a> MidiOut<'a> {
 
     /// Sends `packet` unchanged at its own frame, for a plugin that keeps or
     /// builds its own packets.
+    ///
+    /// Past the list's room the packet is dropped and counted as one. So a
+    /// SysEx that goes out packet by packet, as [`thru`](Self::thru) and
+    /// `extend` send one, may keep its first packets in the list and lose the
+    /// rest, each of them counted.
     pub fn send_packet(&mut self, packet: Event) {
         self.packets.push(packet);
     }
@@ -605,6 +612,9 @@ impl<'a> MidiOut<'a> {
     /// such as a span's MIDI, those frames count from the part's start. So a
     /// plugin that cuts its block into spans sends the block's MIDI once,
     /// before the spans.
+    ///
+    /// It sends packet by packet, so past the room a SysEx may be cut, as
+    /// [`send_packet`](Self::send_packet) says.
     ///
     /// Thread: audio. Allocates nothing.
     ///
@@ -632,7 +642,10 @@ impl<'a> MidiOut<'a> {
         }
     }
 
-    /// Returns how many messages found no room in the block, a SysEx as one.
+    /// Returns how many messages found no room in the block.
+    ///
+    /// A SysEx sent with [`send`](Self::send) counts as one, and each packet
+    /// sent alone counts as one, as [`send_packet`](Self::send_packet) says.
     pub fn dropped(&self) -> u32 {
         self.packets.dropped()
     }

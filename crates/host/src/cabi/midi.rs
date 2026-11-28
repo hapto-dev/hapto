@@ -31,11 +31,12 @@ const MOST_DOWNGRADED: usize = 4;
 /// Hands the caller's `packets` to the block, after counting the `lost`
 /// messages that its host lost before them.
 ///
-/// A SysEx goes in whole or not at all, by the rule that
-/// [`MidiIn::admit_sysex`] applies for every exporter. A scan finds its
-/// length before its first packet goes in, so `packets` may hold more than
-/// the block's room: a long SysEx is dropped whole while the messages after
-/// it still fit. A SysEx is judged by its packets in this block.
+/// A SysEx goes in whole or not at all, by the rule of
+/// [`MidiIn::admit_sysex`], which the VST3 exporter applies too. A scan finds
+/// its length before its first packet goes in, so `packets` may hold more
+/// than the block's room, and a long SysEx is dropped whole while the
+/// messages after it still fit. A SysEx is judged by its packets in this
+/// block.
 #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
 pub(super) fn read_in(packets: &[HaptoPacket], lost: u32, into: &mut MidiIn<'_>) {
     into.add_dropped(lost);

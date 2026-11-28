@@ -44,7 +44,7 @@ constexpr int messageLength (std::uint32_t status) noexcept
 // One whole MIDI 1.0 message, as a MidiBuffer holds it, as Universal MIDI
 // Packets on the first group, written to `packets` from `count` whole or not
 // at all: a channel message as message type 2, a system message as 1, a SysEx
-// as 7-bit SysEx packets of six bytes each. It only copies: the plugin judges
+// as 7-bit SysEx packets of six bytes each. It only copies. The plugin judges
 // whether a SysEx is too long. Returns false for a message that has no room,
 // which the caller counts as lost. As the Rust side's ByteStream does, it
 // drops a message of an undefined status, a stray end of SysEx, and one

@@ -34,11 +34,12 @@ use crate::faults::Fault;
 use crate::layout::Width;
 use crate::{Audio, Block, Event, EventList, Plugin, ProcessSetup, Processor, Status};
 
-/// The longest SysEx, in data bytes, that the engine's decoder joins and that
-/// each exporter hands it whole.
+/// The longest SysEx, in data bytes, that the engine's decoder joins, and that
+/// the VST3 exporter and the C interface hand it whole.
 ///
-/// Every exporter reads it here, not from `hapto-midi`, so a room that a
-/// plugin declares later changes one place.
+/// They read it here, not from `hapto-midi`, so a room that a plugin declares
+/// later changes one place. The standalone exporter hands over packets, and
+/// the decoder's join applies the limit to them.
 pub(crate) const SYSEX_BYTES: usize = hapto_midi::SYSEX_BYTES;
 
 /// What the audio thread works with while the plugin is active.

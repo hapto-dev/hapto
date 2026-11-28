@@ -704,6 +704,8 @@ fn midi_1_thru_comes_back_changed_where_the_upgrade_and_downgrade_say() {
         control(1, 101, 0),
         control(1, 100, 0),
         control(1, 6, 2),
+        // A second value, with no address before it.
+        control(2, 6, 3),
         // A data increment, then the null parameter number and a data entry
         // with none selected.
         control(2, 96, 1),
@@ -728,6 +730,11 @@ fn midi_1_thru_comes_back_changed_where_the_upgrade_and_downgrade_say() {
             (1, 0x20B0_6400),
             (1, 0x20B0_0602),
             (1, 0x20B0_2600),
+            // The address again with the second value.
+            (2, 0x20B0_6500),
+            (2, 0x20B0_6400),
+            (2, 0x20B0_0603),
+            (2, 0x20B0_2600),
             // The increment without the number it steps.
             (2, 0x20B0_6001),
             // The null number and the data entry under it are gone. Bank

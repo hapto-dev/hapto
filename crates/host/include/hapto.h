@@ -213,12 +213,13 @@ typedef struct HaptoProcess {
     //
     // It may hold more packets than `HAPTO_MAX_EVENTS`. The plugin takes
     // each 7-bit SysEx whole or not at all, judged by its packets in this
-    // block. It drops one longer than its limit, or one whose packets
-    // would leave no room for a packet of each message after it, and
-    // counts it once. Other packets past the room are dropped and
-    // counted. So pass a SysEx whole in one block, and pass a block's
-    // messages even past the room, so a note-off behind a long SysEx
-    // arrives.
+    // block. It drops one longer than its limit of 8,192 data bytes, or
+    // one whose packets would leave no room for a packet of each message
+    // after it, and counts it once. Other packets past the room are
+    // dropped and counted. So pass a SysEx whole in one block, and pass a
+    // block's messages even past the room, so a note-off behind a long
+    // SysEx arrives. A SysEx that the caller splits across blocks is not
+    // protected. It may arrive cut, or count twice.
     const HaptoPacket* midi_in;
     // Room for the block's MIDI out, as `midi_out_capacity` packets, or
     // null for none.
