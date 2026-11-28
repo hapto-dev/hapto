@@ -8,6 +8,7 @@ use super::super::BusEvent;
 use super::{Sender, note_on, play, playing};
 use crate::layout::Stereo;
 use crate::{Block, Event, Processor, Status};
+use hapto_midi::{Group, Message};
 
 /// A MIDI thru, which sends on every packet as it came.
 #[derive(Default)]
@@ -101,6 +102,27 @@ impl Processor for SecondGroup {
                 .midi_out
                 .send_packet(Event::new(frame, [words[0], words[1], 0, 0]));
         }
+        Status::Continue
+    }
+}
+
+/// A processor that sends a SysEx of one byte each block, its count of
+/// blocks.
+#[derive(Default)]
+struct Counting {
+    blocks: u8,
+}
+
+impl Processor for Counting {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        self.blocks = self.blocks.wrapping_add(1);
+        let count = Message::SysEx {
+            group: Group::FIRST,
+            data: &[self.blocks],
+        };
+        block.midi_out.send(0, count);
         Status::Continue
     }
 }
@@ -385,6 +407,27 @@ fn what_a_plugin_sends_on_a_group_past_the_first_is_dropped_and_counted() {
         host.component().lost_out(),
         4,
         "two notes, the SysEx once and the start"
+    );
+}
+
+#[test]
+fn what_the_host_was_sent_keeps_its_sysex_after_a_block_on_an_audio_side() {
+    let mut host = playing::<Sender<Counting, true>>();
+    play(&mut host, &[], &[]);
+    // A block on an audio side, whose SysEx the plugin writes where it
+    // wrote the host's.
+    let (mut left, mut right) = ([0.0_f32; 16], [0.0_f32; 16]);
+    let mut side = host.audio_side();
+    let block = &mut [&mut left[..], &mut right[..]];
+    assert_eq!(side.process_in_place(block, 16, &[]), Ok(()));
+    drop(side);
+    assert_eq!(
+        host.sent(),
+        [BusEvent::SysEx {
+            offset: 0,
+            bytes: &[0xF0, 1, 0xF7]
+        }],
+        "the host's own block"
     );
 }
 

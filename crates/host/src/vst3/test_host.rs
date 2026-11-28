@@ -761,16 +761,17 @@ impl<P: Plugin> TestHost<P> {
     /// Returns what the plugin sent in the last block, as the host's output
     /// event list received it.
     ///
-    /// The plugin keeps a SysEx message's bytes until its next block, so the
-    /// result borrows the host until then.
+    /// The host copied each SysEx message's bytes as the plugin added it, as
+    /// a host does, so a block on an audio side since changes none of them.
     pub fn sent(&mut self) -> Vec<BusEvent<'_>> {
-        let list = self.blocks.sent.list.borrow();
+        let Blocks {
+            sent, sent_sysex, ..
+        } = &mut self.blocks;
+        sent_sysex.clone_from(&sent.sysex.borrow());
+        let list = sent.list.borrow().clone();
+        let mut sysex: &[u8] = sent_sysex;
         list.iter()
-            // SAFETY: a data event's bytes are in the component's room for
-            // the block's SysEx, which it clears only at its next block.
-            // `&mut self` keeps any block from running, here or on an audio
-            // side, while the events borrow the host.
-            .filter_map(|event| unsafe { BusEvent::from_vst(event) })
+            .filter_map(|event| BusEvent::from_vst(event, &mut sysex))
             .collect()
     }
 
@@ -941,6 +942,9 @@ struct Blocks {
     events: ComWrapper<Events>,
     /// What the plugin sent in the last block.
     sent: ComWrapper<Events>,
+    /// The bytes of the SysEx that the plugin sent, copied out of `sent` for
+    /// [`TestHost::sent`] to lend.
+    sent_sysex: Vec<u8>,
     inputs: Vec<*mut f32>,
     outputs: Vec<*mut f32>,
     /// The output bus's silence flags after the last block.
@@ -955,6 +959,7 @@ impl Blocks {
             changes: ComWrapper::new(Changes::with_queues(64)),
             events: ComWrapper::new(Events::new()),
             sent: ComWrapper::new(Events::new()),
+            sent_sysex: Vec::new(),
             inputs: Vec::with_capacity(16),
             outputs: Vec::with_capacity(16),
             silence: 0,
@@ -1603,13 +1608,10 @@ pub enum BusEvent<'a> {
 }
 
 impl<'a> BusEvent<'a> {
-    /// Converts a VST3 event, if it is one of these, with a SysEx message's
-    /// bytes borrowed for `'a`.
-    ///
-    /// # Safety
-    ///
-    /// A data event's bytes are valid for reading for `'a`.
-    unsafe fn from_vst(event: &Event) -> Option<BusEvent<'a>> {
+    /// Converts a VST3 event that the plugin added, if it is one of these,
+    /// with a SysEx message's bytes taken from the front of `sysex`, where
+    /// the host copied them.
+    fn from_vst(event: &Event, sysex: &mut &'a [u8]) -> Option<BusEvent<'a>> {
         let offset = event.sampleOffset;
         Some(match event.r#type {
             NOTE_ON => {
@@ -1658,12 +1660,9 @@ impl<'a> BusEvent<'a> {
             }
             DATA => {
                 // SAFETY: the type says which of the union's fields is set.
-                let data = unsafe { event.__field0.data };
-                if data.bytes.is_null() {
-                    return None;
-                }
-                // SAFETY: this function's contract.
-                let bytes = unsafe { std::slice::from_raw_parts(data.bytes, data.size as usize) };
+                let size = unsafe { event.__field0.data }.size as usize;
+                let (bytes, rest) = sysex.split_at_checked(size)?;
+                *sysex = rest;
                 BusEvent::SysEx { offset, bytes }
             }
             LEGACY_CC_OUT => {
@@ -1788,17 +1787,25 @@ const EVENTS: usize = 64;
 /// A block's events on the event bus.
 struct Events {
     list: RefCell<Vec<Event>>,
+    /// The bytes of each SysEx message the plugin added, in order. The data
+    /// events in `list` point at none of them, since the plugin writes its
+    /// next block's SysEx into the same room, so a host copies them.
+    sysex: RefCell<Vec<u8>>,
 }
 
 impl Events {
     fn new() -> Self {
         Events {
             list: RefCell::new(Vec::with_capacity(EVENTS)),
+            // As much as the plugin's out path holds a block, so a copy
+            // allocates nothing.
+            sysex: RefCell::new(Vec::with_capacity(hapto_midi::BLOCK_SYSEX_BYTES)),
         }
     }
 
     fn clear(&self) {
         self.list.borrow_mut().clear();
+        self.sysex.borrow_mut().clear();
     }
 
     fn fill(&self, events: &[BusEvent<'_>]) {
@@ -1834,10 +1841,23 @@ impl IEventListTrait for Events {
 
     unsafe fn addEvent(&self, event: *mut Event) -> tresult {
         // SAFETY: the plugin passes one event to copy, or null.
-        let Some(event) = (unsafe { event.as_ref() }) else {
+        let Some(&event) = (unsafe { event.as_ref() }) else {
             return kInvalidArgument;
         };
-        self.list.borrow_mut().push(*event);
+        let mut event = event;
+        if event.r#type == DATA {
+            // SAFETY: the type says which of the union's fields is set.
+            let data = unsafe { &mut event.__field0.data };
+            if data.bytes.is_null() {
+                return kInvalidArgument;
+            }
+            // SAFETY: the plugin's bytes are valid for reading `size` bytes
+            // until this call returns, as the SDK promises an added event's.
+            let bytes = unsafe { std::slice::from_raw_parts(data.bytes, data.size as usize) };
+            self.sysex.borrow_mut().extend_from_slice(bytes);
+            data.bytes = std::ptr::null();
+        }
+        self.list.borrow_mut().push(event);
         kResultOk
     }
 }
