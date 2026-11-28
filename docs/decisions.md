@@ -1270,7 +1270,11 @@ setup promised plays in pieces.
 
 **MIDI.** For a plugin that takes MIDI, the host's events become MIDI 2.0
 packets (C5): a note-on, its tuning as its pitch attribute, a note-off, a note's
-pressure, and a whole SysEx as 7-bit SysEx packets. A SysEx longer than the
+pressure, and a whole SysEx as 7-bit SysEx packets. A note-on at velocity 0
+becomes a note-off at the centre velocity, as the upgrade makes of MIDI 1.0's,
+because a host may turn MIDI 1.0's release into VST3 that way, and MIDI 2.0's
+reading, a note at velocity 0, would sound a note that nobody played. JUCE-built
+plugins read it so too. A SysEx longer than the
 engine's limit, or one whose packets would leave no room for a packet of each
 event after it, is dropped whole and counted once, before a packet is built, so
 it never starves a note-off behind it and costs what a short one does. Each note

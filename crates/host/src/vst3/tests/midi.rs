@@ -87,6 +87,31 @@ fn a_note_reaches_the_plugin_as_midi_2_named_by_the_hosts_id() {
 }
 
 #[test]
+fn a_note_on_at_velocity_0_ends_the_note_sounding_on_its_key() {
+    let mut host = running();
+    play(&mut host, &[note_on(0, 60, 1.0, 0.0, 5)], &[]);
+    // A host that turned MIDI 1.0's release into a note-on at velocity 0,
+    // under an id of its own.
+    play(&mut host, &[note_on(3, 60, 0.0, 0.0, 6)], &[]);
+    let notes = host
+        .component()
+        .heard(|midi| {
+            midi.iter()
+                .map(|(frame, message)| match message {
+                    Message::NoteOff(off) => (frame, off.id, off.velocity),
+                    other => panic!("not a note-off: {other}"),
+                })
+                .collect::<Vec<_>>()
+        })
+        .expect("active");
+    let [(frame, id, velocity)] = notes[..] else {
+        panic!("one note-off: {notes:?}");
+    };
+    assert_eq!((frame, id), (3, NoteId::hosts(5)), "the note it ends");
+    assert!((velocity - 0.5).abs() < 1e-4, "{velocity}");
+}
+
+#[test]
 fn a_note_on_s_tuning_is_its_pitch_and_its_expressions_name_it() {
     let mut host = running();
     // A4 a quarter tone sharp, then tuned two semitones up and brightened.

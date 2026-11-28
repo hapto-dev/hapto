@@ -9,6 +9,10 @@
 //! so a host can send a note only the six expressions that the component
 //! lists.
 //!
+//! A note-on at velocity 0 ends the note on its key, as MIDI 1.0 reads one,
+//! because a host may turn MIDI 1.0's release into VST3 that way. MIDI 2.0
+//! reads it as a note, which would sound one that nobody played.
+//!
 //! VST3 sends a controller only as a parameter change, so the component lists
 //! a hidden proxy for each channel and controller (16 by 130), in the id range
 //! that no key's hash takes, and maps them through `IMidiMapping`. The host
@@ -97,6 +101,10 @@ pub(super) const SYSTEM: [(u8, u8); 8] = [
     (0xFC, ControllerNumbers_::kSystemMidiClockStop as u8),
     (0xFE, ControllerNumbers_::kSystemActiveSensing as u8),
 ];
+
+/// The velocity that the upgrade gives MIDI 1.0's note-on at velocity 0 as a
+/// note-off: the centre.
+const RELEASE_VELOCITY: u16 = 0x8000;
 
 /// The most events read from one block's list, far more than a block has
 /// room for, so a host that claims millions is read only this far.
@@ -711,17 +719,9 @@ unsafe fn read_event(
         NOTE_OFF => {
             // SAFETY: as above.
             let off = unsafe { event.__field0.noteOff };
-            let Some((channel, key)) = place(off.channel, off.pitch) else {
-                return;
-            };
-            let message = ChannelMessage::NoteOff {
-                note: key,
-                velocity: sixteen(off.velocity),
-                attribute: Attribute::NONE,
-            };
-            send(midi, offset, channel, off.noteId, message);
-            if let Some(notes) = notes.filter(|_| off.noteId >= 0) {
-                notes.end(off.noteId);
+            if let Some((channel, key)) = place(off.channel, off.pitch) {
+                let velocity = sixteen(off.velocity);
+                note_off(offset, (channel, key), velocity, off.noteId, notes, midi);
             }
         }
         POLY_PRESSURE => {
@@ -837,6 +837,21 @@ fn note_on(on: &NoteOnEvent, offset: u32, notes: Option<&mut Notes>, midi: &mut 
     let Some((channel, key)) = place(on.channel, on.pitch) else {
         return;
     };
+    let velocity = sixteen(on.velocity);
+    // A host may turn MIDI 1.0's release into a note-on at velocity 0, which
+    // MIDI 2.0 reads as a note that nobody played, so it ends the note on its
+    // key as MIDI 1.0 reads it, with the velocity that the upgrade gives one.
+    if velocity == 0 {
+        note_off(
+            offset,
+            (channel, key),
+            RELEASE_VELOCITY,
+            on.noteId,
+            notes,
+            midi,
+        );
+        return;
+    }
     let cents = if on.tuning.is_finite() {
         on.tuning
     } else {
@@ -849,7 +864,7 @@ fn note_on(on: &NoteOnEvent, offset: u32, notes: Option<&mut Notes>, midi: &mut 
     };
     let message = ChannelMessage::NoteOn {
         note: key,
-        velocity: sixteen(on.velocity),
+        velocity,
         attribute,
     };
     send(midi, offset, channel, on.noteId, message);
@@ -860,6 +875,27 @@ fn note_on(on: &NoteOnEvent, offset: u32, notes: Option<&mut Notes>, midi: &mut 
             key,
             cents,
         });
+    }
+}
+
+/// Pushes a note-off for `place`, its channel and key, under the host's note
+/// `id`, and marks the note ended in the table.
+fn note_off(
+    offset: u32,
+    (channel, key): (u8, u8),
+    velocity: u16,
+    id: int32,
+    notes: Option<&mut Notes>,
+    midi: &mut MidiIn<'_>,
+) {
+    let message = ChannelMessage::NoteOff {
+        note: key,
+        velocity,
+        attribute: Attribute::NONE,
+    };
+    send(midi, offset, channel, id, message);
+    if let Some(notes) = notes.filter(|_| id >= 0) {
+        notes.end(id);
     }
 }
 
