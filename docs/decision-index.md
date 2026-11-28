@@ -258,7 +258,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/audio.rs`: `Block`
 - `crates/host/src/engine/process.rs`: `pieces`
 - `crates/host/src/engine/process.rs`: `keep`, `fill`, `Arrivals::take`, `Engine::process`
-- test `crates/host/src/engine/process/tests.rs`: `a_block_of_no_frames_keeps_its_midi_for_the_next_block_at_frame_0_ahead_of_its_own`, `a_parameter_number_kept_from_a_block_of_no_frames_keeps_its_data_entry`, `kept_midi_shares_the_next_block_s_room_and_its_drops_travel_with_it`, `a_panic_while_a_block_of_no_frames_hands_its_midi_over_keeps_none_of_it`
+- test `crates/host/src/engine/process/tests.rs`: `a_block_of_no_frames_keeps_its_midi_for_the_next_block_at_frame_0_ahead_of_its_own`, `a_parameter_number_kept_from_a_block_of_no_frames_keeps_its_data_entry`, `kept_midi_shares_the_next_block_s_room_and_its_drops_travel_with_it`, `a_panic_while_a_block_of_no_frames_hands_its_midi_over_keeps_none_of_it`, `a_panic_while_a_block_takes_its_midi_never_plays_the_kept_midi_again`
 - test `crates/host/tests/cabi_midi.rs`: `a_note_off_in_a_block_of_no_frames_ends_its_note_at_the_next_block_s_first_frame`, `a_reset_asked_meanwhile_runs_before_the_kept_midi`, `an_activation_drops_the_midi_a_block_of_no_frames_kept`, `a_block_of_no_frames_before_an_activation_keeps_nothing`, `a_block_of_no_frames_on_one_thread_plays_in_the_next_block_on_another`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_pedal_released_in_a_flush_reaches_the_next_block_at_its_first_frame`, `with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room`
 - `crates/host/src/spans.rs`: module, `Spans`, `Spans::at_most`, `Span`, `Block::spans`
@@ -680,7 +680,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/cabi/midi.rs`: module, `read_in`, `send_out`, `Out`, `Out::admit`, `Out::inside`, `extent`
 - `crates/host/src/engine/process.rs`: `SYSEX_BYTES`, `MidiIn::admit_sysex`
 - `adapters/juce/HaptoPluginProcessor.cpp`: `addPackets`, `PluginProcessor::addMessage`, `PluginProcessor::prepareToPlay`, `PluginProcessor::processBlock`, `midiOutBytes`, `sysexRoom`, `midiRoom`
-- test `crates/host/tests/cabi_midi.rs`: module, `midi_2_in_and_a_sysex_go_through_and_back_out`, `a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives`, `the_longest_sysex_arrives_and_one_byte_more_does_not`, `a_sysex_that_leaves_no_room_for_the_messages_after_it_is_dropped_and_they_arrive`, `a_message_of_several_packets_goes_out_whole_or_not_at_all`, `a_message_inside_a_sysex_goes_out_and_the_sysex_only_with_room_for_both`, `a_plugin_s_sysex_longer_than_the_limit_in_goes_out_whole_or_not_at_all`, `a_stray_sysex_packet_takes_none_of_the_room_a_sysex_going_out_still_needs`, `a_sysex_begun_inside_one_going_out_leaves_it_its_room`, `a_message_inside_two_sysex_going_out_takes_its_room_once`, `the_messages_a_caller_lost_reach_the_plugin_as_lost_messages`
+- test `crates/host/tests/cabi_midi.rs`: module, `midi_2_in_and_a_sysex_go_through_and_back_out`, `a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives`, `the_longest_sysex_arrives_and_one_byte_more_does_not`, `a_sysex_that_leaves_no_room_for_the_messages_after_it_is_dropped_and_they_arrive`, `a_sysex_begun_inside_one_going_in_leaves_it_its_room`, `a_message_of_several_packets_goes_out_whole_or_not_at_all`, `a_message_inside_a_sysex_goes_out_and_the_sysex_only_with_room_for_both`, `a_plugin_s_sysex_longer_than_the_limit_in_goes_out_whole_or_not_at_all`, `a_stray_sysex_packet_takes_none_of_the_room_a_sysex_going_out_still_needs`, `a_sysex_begun_inside_one_going_out_leaves_it_its_room`, `a_message_inside_two_sysex_going_out_takes_its_room_once`, `the_messages_a_caller_lost_reach_the_plugin_as_lost_messages`
 - test `crates/host/tests/alloc_gate.rs`: `midi_through_the_c_interface_with_learn_mapped_and_armed_does_not_allocate`
 - `crates/host/include/hapto.h`: module
 - `crates/host/src/boundary.rs`: `MainThread::bound`, `MainThread::unbound`, `MainThread::lend`, `MainThread::lend_or_wait`, `MainThread::is_owner`, `MainThread::owned`, `here`, `Wait`, `Lent`, `Refused`
@@ -1493,7 +1493,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/controller.rs`: module, `Controller`, `Address`, `ControllerValue`, `Controller::read`, `Controller::read_note`, `Controller::message`, `sent`, `number`, `name`
 - test `crates/midi/tests/controller.rs`: module
 - `crates/midi/src/midi.rs`: module, `MidiList`, `Midi`, `MidiOut`, `Dropped`, `Midi::dropped`
-- test `crates/midi/tests/block.rs`: `a_blocks_losses_are_counted_apart_by_what_they_can_leave_sounding`
+- test `crates/midi/tests/block.rs`: `a_blocks_losses_are_counted_apart_by_what_they_can_leave_sounding`, `a_sysex_past_the_decoded_message_room_counts_as_a_sysex`
 - `crates/midi/src/encode.rs`: module, `encode`
 - test `crates/midi/tests/decode.rs`: module, `a_note_off_ends_the_notes_its_key_has`, `a_notes_own_message_that_no_host_named_is_for_its_key_and_names_no_note`, `a_cymbal_choked_after_its_note_off_takes_its_keys_pressure`, `a_sysex_too_long_cut_short_or_begun_elsewhere_is_dropped_and_counted`, `each_message_is_one_line_in_musicians_numbers`, `a_note_past_a_full_table_takes_the_oldest_notes_place`, `all_notes_off_ends_its_channels_notes_in_the_table_and_no_others`
 - test `crates/midi/tests/alloc_gate.rs`: module

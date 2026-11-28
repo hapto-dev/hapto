@@ -380,6 +380,22 @@ fn a_sysex_that_leaves_no_room_for_the_messages_after_it_is_dropped_and_they_arr
 }
 
 #[test]
+fn a_sysex_begun_inside_one_going_in_leaves_it_its_room() {
+    let host = recording();
+    // The longest SysEx in 1,366 packets, and one of 700 packets on the
+    // second group begun after its first, which both together overfill
+    // the block's room.
+    let mut midi_in = sysex_packets(0, 0, hapto_midi::SYSEX_BYTES);
+    assert_eq!(midi_in.len(), 1_366);
+    let second = sysex_packets(1, 0, 4_200);
+    assert_eq!(second.len(), 700);
+    midi_in.splice(1..1, second);
+    let (messages, dropped) = heard(&host, &midi_in);
+    assert_eq!(lengths(&messages), ["SysEx of 8192 bytes"]);
+    assert_eq!((dropped.sysex, dropped.messages), (1, 0));
+}
+
+#[test]
 fn a_message_of_several_packets_goes_out_whole_or_not_at_all() {
     let host = TestHost::<Echo>::new();
     assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));

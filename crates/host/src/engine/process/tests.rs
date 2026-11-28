@@ -558,3 +558,18 @@ fn a_panic_while_a_block_of_no_frames_hands_its_midi_over_keeps_none_of_it() {
     fill(&mut audio, |_| {});
     assert!(heads(&audio).is_empty());
 }
+
+#[test]
+fn a_panic_while_a_block_takes_its_midi_never_plays_the_kept_midi_again() {
+    let mut audio = audio();
+    keep(&mut audio, |into| into.push(note(0, 1)));
+    let handed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fill(&mut audio, |_| panic!("the exporter's code"));
+    }));
+    assert!(handed.is_err());
+    fill(&mut audio, |_| {});
+    assert!(
+        heads(&audio).is_empty(),
+        "the note was the panicked block's"
+    );
+}

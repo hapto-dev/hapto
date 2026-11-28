@@ -532,3 +532,15 @@ fn a_new_sysex_on_its_group_cuts_the_one_under_way_short() {
     assert_eq!(decoded, [expected]);
     assert_eq!(list.midi().dropped().sysex, 1, "the first, cut short");
 }
+
+#[test]
+fn a_sysex_past_the_decoded_message_room_counts_as_a_sysex() {
+    let mut list = MidiList::with_room(2, 64, Decoder::new());
+    list.read(&block(&[(0, on(60)), (1, on(60))]), 8);
+    // The key's note-off decodes to a note-off for each of its two notes,
+    // which fill the room, and a whole SysEx of two bytes comes after.
+    list.read(&block(&[(0, [0x4080_3C00, 0]), (1, [0x3002_0102, 0])]), 8);
+    let dropped = list.midi().dropped();
+    assert_eq!(list.midi().len(), 2);
+    assert_eq!((dropped.sysex, dropped.messages), (1, 0));
+}
