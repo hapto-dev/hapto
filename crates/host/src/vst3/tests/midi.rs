@@ -684,6 +684,15 @@ fn a_proxy_shows_its_midi_value_as_text_and_reads_one_back() {
 }
 
 #[test]
+fn a_proxy_s_value_is_the_same_plain_and_normalized() {
+    let host = running();
+    let volume = host.midi_mapping(0, 7).expect("mapped");
+    assert_eq!(host.plain(volume, 0.5), 0.5);
+    assert_eq!(host.normalize(volume, 0.5), 0.5, "both ways");
+    assert_eq!(host.normalize(volume, 2.0), 1.0, "held to its range");
+}
+
+#[test]
 fn a_note_expression_from_before_an_activation_names_no_note() {
     let mut host = running();
     play(&mut host, &[note_on(0, 60, 1.0, 0.0, 5)], &[]);

@@ -169,9 +169,12 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
         })
     }
 
+    /// For a proxy, returns `plain` held to 0..1, since a proxy's plain value
+    /// is its normalized one, as `normalizedParamToPlain` answers.
     unsafe fn plainParamToNormalized(&self, id: ParamID, plain: ParamValue) -> ParamValue {
         self.guard(0.0, || match self.param(id) {
             Some((_, decl)) => decl.kind.normalize(decl.restore_value(plain as f32)),
+            None if Proxy::of::<P>(id).is_some() => plain.clamp(0.0, 1.0),
             None => 0.0,
         })
     }
