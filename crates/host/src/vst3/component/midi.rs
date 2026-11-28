@@ -30,7 +30,7 @@
 use ::vst3::ComRef;
 use ::vst3::Steinberg::Vst::{
     ControllerNumbers_, Event, IEventList, IEventListTrait, IMidiMappingTrait,
-    INoteExpressionControllerTrait, IParamValueQueueTrait, IParameterChanges,
+    INoteExpressionControllerTrait, IParamValueQueue, IParamValueQueueTrait, IParameterChanges,
     IParameterChangesTrait, NoteExpressionTypeIDs_, NoteExpressionTypeInfo,
     NoteExpressionTypeInfo_::NoteExpressionTypeFlags_, NoteExpressionValue,
     NoteExpressionValueEvent, NoteOnEvent, ParamID, ParameterInfo, ParameterInfo_::ParameterFlags_,
@@ -327,6 +327,13 @@ impl Proxy {
         }
     }
 
+    /// Returns whether its controller can end a sound, as a pedal (64, 66
+    /// and 67) and the channel mode messages (120 to 127) can.
+    fn may_end_a_sound(self) -> bool {
+        use controller::number::{SOFT, SOSTENUTO, SUSTAIN};
+        matches!(self.controller, SUSTAIN | SOSTENUTO | SOFT | 120..=127)
+    }
+
     /// Returns what its controller is to a parameter number's data entry, as
     /// [`Role`] says.
     fn role(self) -> Role {
@@ -477,8 +484,14 @@ impl std::fmt::Debug for Notes {
 ///
 /// Every read, even a failed one, uses up a packet of the block's room less
 /// `keep` packets left for the event list, so a host whose reads fail is
-/// read no further. Once the room is used up, the points left are counted as
-/// dropped.
+/// read no further. When the room runs short:
+///
+/// - Each queue keeps a read for its last point, so a controller's last
+///   value arrives, and the points before it are read while the rest lasts.
+/// - A pedal's or a channel mode message's last point is read past that
+///   room, into the part kept for what ends a sound, which takes it only if
+///   it ends one.
+/// - The points left unread are counted as dropped.
 ///
 /// # Safety
 ///
@@ -493,50 +506,98 @@ pub(super) unsafe fn read_controllers(
     let mut reads = midi.room().saturating_sub(keep);
     // SAFETY: the caller's contract, for each call below.
     let claimed = usize::try_from(unsafe { changes.getParameterCount() }).unwrap_or(0);
-    for index in 0..claimed.min(most) {
-        let index = int32::try_from(index).unwrap_or(int32::MAX);
+    let queues = 0..claimed.min(most);
+    // The queues still to read, each of which keeps a read for its last
+    // point.
+    let mut owed = queues
+        .clone()
         // SAFETY: as above.
-        let Some(queue) = (unsafe { ComRef::from_raw(changes.getParameterData(index)) }) else {
+        .filter(|&index| unsafe { queue_at(changes, index) }.is_some())
+        .count();
+    for index in queues {
+        // SAFETY: as above.
+        let Some((queue, proxy, points)) = (unsafe { queue_at(changes, index) }) else {
             continue;
         };
-        // SAFETY: as above.
-        let Some(proxy) = Proxy::named(unsafe { queue.getParameterId() }) else {
-            continue;
-        };
-        // SAFETY: as above.
-        let points = unsafe { queue.getPointCount() }.max(0);
-        // The frame of the queue's last point read, and its place there.
-        let mut last: Option<(u32, u32)> = None;
-        for point in 0..points {
-            let Some(left) = reads.checked_sub(1) else {
-                midi.add_dropped(u32::try_from(points.saturating_sub(point)).unwrap_or(u32::MAX));
-                break;
-            };
-            reads = left;
-            let (mut offset, mut value) = (0, 0.0);
-            // SAFETY: as above, and `offset` and `value` have room for one
-            // point.
-            if unsafe { queue.getPoint(point, &mut offset, &mut value) } != kResultOk {
-                continue;
-            }
-            let frame = u32::try_from(offset).unwrap_or(0);
-            let place = match last {
-                Some((at, place)) if at == frame => place.saturating_add(1),
-                _ => 0,
-            };
-            last = Some((frame, place));
-            let voice = Midi1Voice {
-                group: 0,
-                channel: proxy.channel,
-                message: proxy.message(value),
-            };
-            let rank = Rank::Queued {
-                place,
-                role: proxy.role(),
-            };
-            midi.push_ranked(voice.event(frame), rank);
+        owed = owed.saturating_sub(1);
+        let last = points.saturating_sub(1);
+        let room = reads.saturating_sub(owed.saturating_add(1));
+        let earlier = last.min(int32::try_from(room).unwrap_or(int32::MAX));
+        reads = reads.saturating_sub(usize::try_from(earlier).unwrap_or(0));
+        midi.add_dropped(u32::try_from(last.saturating_sub(earlier)).unwrap_or(u32::MAX));
+        let mut place = None;
+        for point in 0..earlier {
+            // SAFETY: as above.
+            unsafe { push_point(queue, point, proxy, &mut place, midi) };
         }
+        if let Some(left) = reads.checked_sub(1) {
+            reads = left;
+        } else if !(proxy.may_end_a_sound() && midi.has_room()) {
+            midi.add_dropped(1);
+            continue;
+        }
+        // SAFETY: as above.
+        unsafe { push_point(queue, last, proxy, &mut place, midi) };
     }
+}
+
+/// Returns the queue at `index` in `changes`, with its proxy and how many
+/// points it claims, if it is a proxy's and claims one at least.
+///
+/// # Safety
+///
+/// As [`read_controllers`].
+unsafe fn queue_at<'a>(
+    changes: ComRef<'a, IParameterChanges>,
+    index: usize,
+) -> Option<(ComRef<'a, IParamValueQueue>, Proxy, int32)> {
+    let index = int32::try_from(index).ok()?;
+    // SAFETY: the caller's contract, for each call below.
+    let queue = unsafe { ComRef::from_raw(changes.getParameterData(index)) }?;
+    // SAFETY: as above.
+    let proxy = Proxy::named(unsafe { queue.getParameterId() })?;
+    // SAFETY: as above.
+    let points = unsafe { queue.getPointCount() };
+    (points > 0).then_some((queue, proxy, points))
+}
+
+/// Pushes `queue`'s `point` as `proxy`'s controller, ranked by its place
+/// among the points before it at its frame, which `place` tracks as the
+/// frame of the last point pushed and its place there. A point the host
+/// cannot give is passed over.
+///
+/// # Safety
+///
+/// `queue` is alive until this call returns.
+unsafe fn push_point(
+    queue: ComRef<'_, IParamValueQueue>,
+    point: int32,
+    proxy: Proxy,
+    place: &mut Option<(u32, u32)>,
+    midi: &mut MidiIn<'_>,
+) {
+    let (mut offset, mut value) = (0, 0.0);
+    // SAFETY: the caller's contract, and `offset` and `value` have room for
+    // one point.
+    if unsafe { queue.getPoint(point, &mut offset, &mut value) } != kResultOk {
+        return;
+    }
+    let frame = u32::try_from(offset).unwrap_or(0);
+    let at = match *place {
+        Some((last, at)) if last == frame => at.saturating_add(1),
+        _ => 0,
+    };
+    *place = Some((frame, at));
+    let voice = Midi1Voice {
+        group: 0,
+        channel: proxy.channel,
+        message: proxy.message(value),
+    };
+    let rank = Rank::Queued {
+        place: at,
+        role: proxy.role(),
+    };
+    midi.push_ranked(voice.event(frame), rank);
 }
 
 /// Rounds `value`, clamped to 0 to 1, to the nearest of `most` steps.

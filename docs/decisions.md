@@ -1837,7 +1837,11 @@ MIDI keeps 2,048 events each way per block, as before. VST3's controllers
 come through their proxies' queues, read while the room lasts, a read that
 fails using it up too, so a host that claims more points than it can give is
 read no further than the room. They leave room for every event the event list
-claims, up to its 65,536, so dense controllers drop no note-off.
+claims, up to its 65,536, so dense controllers drop no note-off. Each queue
+keeps a read for its last point, so when the room runs short a controller's
+last value still arrives, the points before it read while the rest lasts, and
+a pedal's or a channel mode message's last point is read past that room into
+the part kept for what ends a sound.
 
 The last eighth of a block's room in, 256 of its 2,048 packets, is kept for
 what ends a sound, whichever exporter fills it: a note-off of either protocol,

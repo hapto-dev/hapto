@@ -550,6 +550,61 @@ fn a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_r
 }
 
 #[test]
+fn past_the_room_each_controller_s_last_point_arrives_and_a_pedal_is_released() {
+    let mut host = running();
+    let (wheel, sustain) = (
+        host.midi_mapping(0, 1).expect("mapped"),
+        host.midi_mapping(0, 64).expect("mapped"),
+    );
+    // 2,100 points of the mod wheel, more than a block's room, the last at
+    // 100, then the sustain pedal's release in a later queue.
+    let mut points: Vec<(i32, f64)> = (0..2_099).map(|point| (point * 14 / 2_099, 0.5)).collect();
+    points.push((14, 100.0 / 127.0));
+    play(&mut host, &[], &[(wheel, &points), (sustain, &[(15, 0.0)])]);
+    let heard = heard(&host);
+    assert_eq!(heard.len(), 1_792, "the room for what ends no sound");
+    assert_eq!(
+        &heard[1_790..],
+        [
+            (
+                14,
+                "controller 1 (Modulation Wheel) 0.786, channel 1, group 1".to_owned()
+            ),
+            (
+                15,
+                "controller 64 (Sustain Pedal) 0.000, channel 1, group 1".to_owned()
+            )
+        ]
+    );
+}
+
+#[test]
+fn a_pedal_s_release_arrives_when_the_host_s_notes_claim_the_whole_room() {
+    let mut host = running();
+    let sustain = host.midi_mapping(0, 64).expect("mapped");
+    // More notes than the room holds, which leave the controllers no room of
+    // their own, and the pedal's release.
+    let notes: Vec<BusEvent<'_>> = (0..1_800)
+        .map(|index| note_on(index % 16, (index % 128) as i16, 1.0, 0.0, -1))
+        .collect();
+    play(&mut host, &notes, &[(sustain, &[(15, 0.0)])]);
+    let (heard, dropped) = host
+        .component()
+        .heard(|midi| {
+            let released = midi
+                .iter()
+                .any(|(_, message)| message.to_string().starts_with("controller 64"));
+            (released, midi.dropped().messages)
+        })
+        .expect("active");
+    assert!(
+        heard,
+        "the release takes the part kept for what ends a sound"
+    );
+    assert_eq!(dropped, 1_800 - 1_791, "the notes past the room");
+}
+
+#[test]
 fn a_host_whose_reads_fail_is_read_no_further_than_the_block_has_room() {
     let mut host = running();
     let volume = host.midi_mapping(0, 7).expect("mapped");
