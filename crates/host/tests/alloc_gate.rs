@@ -35,24 +35,18 @@ fn walking_a_blocks_spans_does_not_allocate() {
     let mut buffer = AudioBuf::<Stereo>::new(256);
     let seen = assert_no_allocations("a block's spans walked", || {
         let mut seen = (0, 0);
-        for most in [usize::MAX, 64, 1] {
+        for _ in 0..3 {
             list.read(&packets, 256);
-            for span in hapto_host::Spans::new(buffer.audio(), list.midi()).at_most(most) {
+            for span in hapto_host::Spans::new(buffer.audio(), list.midi()) {
                 seen.0 += 1;
                 seen.1 += span.midi.messages().len();
             }
         }
         seen
     });
-    // Messages at frames 0, 3, 40 and 255 start the spans:
-    //
-    // - Four with no limit.
-    // - Seven of at most 64 frames, with the one from 40 cut at 104, 168 and
-    //   232.
-    // - 256 of one frame.
-    //
-    // Each pass sees every message once.
-    assert_eq!(seen, (4 + 7 + 256, 3 * 5));
+    // Messages at frames 0, 3, 40 and 255 start four spans, and each pass
+    // sees every message once.
+    assert_eq!(seen, (3 * 4, 3 * 5));
 }
 
 #[test]

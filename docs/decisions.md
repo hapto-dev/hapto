@@ -556,9 +556,9 @@ audio slot, so a flush on the UI thread hands it over safely. A pedal's release
 or a note-off in a flush then still ends its sound, where JUCE's VST3 wrapper,
 nih-plug and Steinberg's own sample synths lose it. Open: a note-on kept from a
 flush that a stop follows plays after the stop's reset.
-`Block::spans` cuts a block at each frame a message arrives at, and
-`Spans::at_most` caps a span's length, so a plugin acts on each message and
-renders on to the next. A note's or a channel's message, a SysEx, and a
+`Block::spans` cuts a block at each frame a message arrives at, so a plugin acts
+on each message and renders on to the next. Open: a cap on a span's length waits
+for an effect that needs its modulation to move at least that often. A note's or a channel's message, a SysEx, and a
 transport message once Hapto decodes one cut a span. A packet that no message
 stands for, such as the timing clock, cuts none, since it changes nothing that
 sounds and would cut up to 120 times a second, and it is in the packets of the

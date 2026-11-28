@@ -15,7 +15,7 @@
 )]
 
 use crate::layout::Layout;
-use crate::{Audio, Block, Midi, MidiOut};
+use crate::{Audio, Block, Midi};
 
 /// Part of a block in which messages arrive only at its first frame.
 ///
@@ -26,10 +26,16 @@ use crate::{Audio, Block, Midi, MidiOut};
 ///
 /// ```
 /// use hapto_host::layout::Mono;
-/// use hapto_host::{AudioBuf, Midi, Spans};
+/// use hapto_host::midi::MidiList;
+/// use hapto_host::{AudioBuf, Event, EventList, Spans};
 ///
+/// // A note-on at frame 4 of a block of 6.
+/// let mut packets = EventList::with_capacity(1);
+/// packets.push(Event::new(4, [0x4090_3C00, 0xFFFF_0000, 0, 0]));
+/// let mut list = MidiList::new();
+/// list.read(&packets, 6);
 /// let mut buffer = AudioBuf::<Mono>::new(6);
-/// for mut span in Spans::new(buffer.audio(), Midi::default()).at_most(4) {
+/// for mut span in Spans::new(buffer.audio(), list.midi()) {
 ///     // The span's start, in the block's frames, and its own audio.
 ///     let level = span.start as f32;
 ///     span.audio.add_to_all(std::iter::repeat(level));
@@ -68,7 +74,8 @@ pub struct Span<'a, L: Layout> {
 /// convolver or an FFT is never cut short.
 ///
 /// Open: marking a parameter sample-accurate, so spans also split at its
-/// automation, is to come.
+/// automation, is to come, and so is a cap on a span's length for an effect
+/// whose modulation must move at least that often.
 ///
 /// Open: no call sends a span's packets on at the block's frames, which would
 /// make MIDI thru from inside a span right by itself.
@@ -123,13 +130,13 @@ pub struct Spans<'a, L: Layout> {
     midi: Midi<'a>,
     /// The block's frame that `rest` starts at.
     at: usize,
-    /// The most frames a span holds.
-    most: usize,
 }
 
 impl<'a, L: Layout> Spans<'a, L> {
     /// Returns the spans of `audio` with `midi`, a block's or part of one.
-    /// [`Block::spans_and_out`] also hands back the block's `midi_out`.
+    ///
+    /// A plugin that sends MIDI as it plays its spans takes the block's
+    /// fields apart, as the example does, and keeps its `midi_out`.
     ///
     /// # Examples
     ///
@@ -163,29 +170,7 @@ impl<'a, L: Layout> Spans<'a, L> {
             rest: (audio.frames() > 0).then_some(audio),
             midi,
             at: 0,
-            most: usize::MAX,
         }
-    }
-
-    /// Also splits wherever a span would run past `frames` (at least 1), for
-    /// an effect whose modulation must move at least that often.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hapto_host::{AudioBuf, Midi, Spans};
-    /// use hapto_host::layout::Mono;
-    ///
-    /// let mut buffer = AudioBuf::<Mono>::new(10);
-    /// let lengths: Vec<usize> = Spans::new(buffer.audio(), Midi::default())
-    ///     .at_most(4)
-    ///     .map(|span| span.audio.frames())
-    ///     .collect();
-    /// assert_eq!(lengths, [4, 4, 2]);
-    /// ```
-    pub fn at_most(mut self, frames: usize) -> Self {
-        self.most = frames.max(1);
-        self
     }
 }
 
@@ -202,9 +187,9 @@ impl<'a, L: Layout> Iterator for Spans<'a, L> {
             .between(self.at.saturating_add(1), usize::MAX)
             .first_frame()
             .map_or(left, |frame| frame.saturating_add(1));
-        // Every bound is at least 1 (`at_most` keeps `most` above 0 and
-        // `rest` is never empty), so each span moves `at` forward.
-        let length = next.min(self.most).min(left);
+        // Both bounds are at least 1, as `next` counts this span's first
+        // frame and `rest` is never empty, so each span moves `at` forward.
+        let length = next.min(left);
         let (audio, later) = rest.split_at(length);
         let start = self.at;
         // Its messages are all at its first frame, since the next one ends
@@ -221,43 +206,9 @@ impl<'a, L: Layout> Block<'a, L> {
     /// [`Spans`] describes.
     ///
     /// The block's [`midi_out`](Self::midi_out) is dropped, so a plugin that
-    /// sends MIDI calls [`spans_and_out`](Self::spans_and_out) instead.
+    /// sends MIDI as it plays its spans calls [`Spans::new`] with the block's
+    /// audio and MIDI, as that call's example does.
     pub fn spans(self) -> Spans<'a, L> {
         Spans::new(self.audio, self.midi)
-    }
-
-    /// Splits the block as [`spans`](Self::spans) does and also returns its
-    /// [`midi_out`](Self::midi_out), for a plugin that sends MIDI as it plays
-    /// each span.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hapto_host::layout::Mono;
-    /// use hapto_host::{Block, Event, Processor, Status};
-    ///
-    /// /// Sends a MIDI clock tick at the start of each span.
-    /// struct Ticks;
-    ///
-    /// impl Processor for Ticks {
-    ///     type Layout = Mono;
-    ///
-    ///     fn process(&mut self, block: Block<'_, Mono>) -> Status {
-    ///         let (spans, mut midi_out) = block.spans_and_out();
-    ///         for span in spans {
-    ///             midi_out.send_packet(Event::new(span.start as u32, [0x10F8_0000, 0, 0, 0]));
-    ///         }
-    ///         Status::Continue
-    ///     }
-    /// }
-    /// # use hapto_host::{Audio, EventList, Midi, MidiOut};
-    /// # let (mut samples, mut out) = ([0.0_f32; 8], EventList::with_capacity(4));
-    /// # let mut channels = [&mut samples[..]];
-    /// # let block = Block::new(Audio::new(&mut channels, 8), Midi::default(), MidiOut::new(&mut out));
-    /// # Ticks.process(block);
-    /// # assert_eq!(out.as_slice().len(), 1, "a block with no MIDI is one span");
-    /// ```
-    pub fn spans_and_out(self) -> (Spans<'a, L>, MidiOut<'a>) {
-        (Spans::new(self.audio, self.midi), self.midi_out)
     }
 }

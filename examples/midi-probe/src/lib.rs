@@ -33,7 +33,9 @@ use std::f32::consts::TAU;
 use hapto_host::layout::StereoOut;
 use hapto_host::midi::controller::{self, number};
 use hapto_host::midi::{Channel, Group, Key, Message, NoteId, NoteKey, NoteOn, PerChannel, Pitch};
-use hapto_host::{AddSample, Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+use hapto_host::{
+    AddSample, Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Spans, Status,
+};
 
 /// How many notes sound at once. A further note takes the quietest voice.
 const VOICES: usize = 16;
@@ -292,11 +294,15 @@ impl Processor for Probe {
     type Layout = StereoOut;
 
     fn process(&mut self, block: Block<'_, StereoOut>) -> Status {
+        let Block {
+            audio,
+            midi,
+            mut midi_out,
+            ..
+        } = block;
         // Every packet goes back out at its frame, as it came.
-        let midi = block.midi;
-        let (spans, mut midi_out) = block.spans_and_out();
         midi_out.thru(midi);
-        for mut span in spans {
+        for mut span in Spans::new(audio, midi) {
             for message in span.midi.messages() {
                 self.apply(&message);
             }

@@ -1,6 +1,5 @@
-//! A block cut into spans that start at each message's frame, are no longer
-//! than a limit, and cover the block once with every message where it
-//! belongs.
+//! A block cut into spans that start at each message's frame and cover the
+//! block once with every message where it belongs.
 
 use hapto_host::layout::Mono;
 use hapto_host::midi::{Message, MidiList};
@@ -22,10 +21,9 @@ fn list(frames: &[u32], block: usize) -> MidiList {
 
 /// Returns each span's start and length, and the places of the messages
 /// that it got.
-fn spans(midi: Midi<'_>, block: usize, most: usize) -> Vec<(usize, usize, Vec<u32>)> {
+fn spans(midi: Midi<'_>, block: usize) -> Vec<(usize, usize, Vec<u32>)> {
     let mut buffer = AudioBuf::<Mono>::new(block);
     Spans::new(buffer.audio(), midi)
-        .at_most(most)
         .map(|span| {
             let places = span
                 .midi
@@ -46,7 +44,7 @@ fn spans(midi: Midi<'_>, block: usize, most: usize) -> Vec<(usize, usize, Vec<u3
 #[test]
 fn a_block_splits_at_each_frame_a_message_arrives_at() {
     let list = list(&[0, 3, 3, 7], 10);
-    let got = spans(list.midi(), 10, usize::MAX);
+    let got = spans(list.midi(), 10);
     assert_eq!(
         got,
         [(0, 3, vec![0]), (3, 4, vec![1, 2]), (7, 3, vec![3])],
@@ -56,8 +54,8 @@ fn a_block_splits_at_each_frame_a_message_arrives_at() {
 
 #[test]
 fn a_block_with_no_midi_is_one_span_and_a_block_of_no_frames_none() {
-    assert_eq!(spans(Midi::default(), 16, usize::MAX), [(0, 16, vec![])]);
-    assert_eq!(spans(Midi::default(), 0, usize::MAX), []);
+    assert_eq!(spans(Midi::default(), 16), [(0, 16, vec![])]);
+    assert_eq!(spans(Midi::default(), 0), []);
 }
 
 proptest! {
@@ -69,25 +67,24 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// However the messages fall and however short the spans must be:
+    /// However the messages fall:
     ///
-    /// - They cover the block once, in order.
-    /// - None is empty or longer than the most.
+    /// - The spans cover the block once, in order.
+    /// - None is empty.
     /// - One starts at every message's frame.
     /// - Every message comes once, with the span that starts at its frame.
     #[test]
     fn spans_cover_the_block_once_with_every_message_where_it_arrived(
         block in 1_usize..64,
-        most in 1_usize..80,
         mut frames in prop::collection::vec(0_u32..70, 0..12),
     ) {
         frames.sort_unstable();
         let list = list(&frames, block);
-        let got = spans(list.midi(), block, most);
+        let got = spans(list.midi(), block);
         let mut at = 0;
         for (start, length, _) in &got {
             prop_assert_eq!(*start, at);
-            prop_assert!(*length >= 1 && *length <= most);
+            prop_assert!(*length >= 1);
             at += length;
         }
         prop_assert_eq!(at, block);
