@@ -14,7 +14,9 @@
 //!
 //! A note's assignable controllers, pitch bend and management, a note's own
 //! message for a note without a host id, the timing clock and a reset have no
-//! VST3 event, so they are dropped and counted.
+//! VST3 event, so they are dropped and counted. So is a packet on a group
+//! other than the first, a SysEx once, because VST3's one event bus has no
+//! groups, and merged, a second group's middle C would sound as a second C4.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
@@ -117,6 +119,14 @@ pub(super) unsafe fn write_events(events: ComRef<'_, IEventList>, sent: &[Event]
     let downgrade = Downgrade::new();
     let mut lost = 0_u64;
     for packet in sent {
+        // VST3's one event bus has no groups, so a packet on another group
+        // than the first is dropped rather than merged, and a SysEx is
+        // counted once, at its start.
+        if off_the_first_group(packet) {
+            let starts = packet.sysex7().is_none_or(|part| part.form.begins());
+            lost = lost.saturating_add(u64::from(starts));
+            continue;
+        }
         // Every packet goes through the join, so a packet on a SysEx
         // message's group ends it.
         let joined = out.joining.push(packet);
@@ -150,6 +160,16 @@ pub(super) unsafe fn write_events(events: ComRef<'_, IEventList>, sent: &[Event]
         lost = lost.saturating_add(u64::from(dropped));
     }
     out.lost = out.lost.saturating_add(lost);
+}
+
+/// Returns whether `packet` is on a group other than the first. Utility and
+/// stream packets have no group.
+fn off_the_first_group(packet: &Event) -> bool {
+    let groupless = matches!(
+        packet.message_type(),
+        MessageType::UTILITY | MessageType::STREAM
+    );
+    !groupless && packet.group() != 0
 }
 
 /// Returns the host's id for the packet's note, or -1 for none, as in VST3.

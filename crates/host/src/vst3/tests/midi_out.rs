@@ -79,6 +79,32 @@ impl Processor for TwoGroups {
     }
 }
 
+/// A processor that sends on the second group a MIDI 1.0 and a MIDI 2.0
+/// note-on, a SysEx of two packets and the transport's start, then middle C
+/// on the first group.
+#[derive(Default)]
+struct SecondGroup;
+
+impl Processor for SecondGroup {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        for (frame, words) in [
+            (0, [0x2190_3C64, 0]),
+            (1, [0x4190_3E00, 0xFFFF_0000]),
+            (2, [0x3116_0102, 0x0304_0506]),
+            (2, [0x3136_0708, 0x090A_0B0C]),
+            (3, [0x11FA_0000, 0]),
+            (4, [0x2090_3C64, 0]),
+        ] {
+            block
+                .midi_out
+                .send_packet(Event::new(frame, [words[0], words[1], 0, 0]));
+        }
+        Status::Continue
+    }
+}
+
 fn near(value: f64, expected: f64) -> bool {
     (value - expected).abs() < 1e-4
 }
@@ -335,6 +361,30 @@ fn midi_1_a_plugin_builds_goes_out_as_note_events_and_controllers_and_the_rest_i
         host.component().lost_out(),
         2,
         "a note's pitch bend and a clock"
+    );
+}
+
+#[test]
+fn what_a_plugin_sends_on_a_group_past_the_first_is_dropped_and_counted() {
+    let mut host = playing::<Sender<SecondGroup, true>>();
+    play(&mut host, &[], &[]);
+    let sent = host.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(
+        matches!(
+            sent[0],
+            BusEvent::NoteOn {
+                offset: 4,
+                pitch: 60,
+                ..
+            }
+        ),
+        "{sent:?}"
+    );
+    assert_eq!(
+        host.component().lost_out(),
+        4,
+        "two notes, the SysEx once and the start"
     );
 }
 

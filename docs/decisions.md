@@ -1319,7 +1319,9 @@ when it is built, and kept until the next block, as the host reads its bytes
 until `process` returns. What VST3 has no event for is dropped and counted
 inside the component: a note's assignable controllers, its pitch bend and its
 management, a note's own message for a note no host named, the timing clock and
-a reset.
+a reset. So is a packet on a group other than the first, a SysEx counted once,
+since VST3's one event bus has no groups: merged, a second group's middle C
+would go out as a second C4 on the first.
 
 Edits reach the host right after each tick (C2), and so does a latency that
 moved, an activation's included, as `kLatencyChanged`. D53's timer is a
