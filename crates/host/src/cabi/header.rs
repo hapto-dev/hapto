@@ -137,7 +137,9 @@ const PREAMBLE: &str = "\
 //   in place. `midi_in` is null or valid for reading its count of
 //   packets, `midi_out` null or valid for writing its capacity, and
 //   `midi_out_count` null or valid for writing one count, until `process`
-//   returns.
+//   returns. Nothing else reads or writes them meanwhile, and none shares
+//   a byte with another, with a channel or with the `HaptoProcess`: MIDI
+//   is never processed in place.
 // - A `HaptoHost`'s callbacks and context stay valid until `destroy`
 //   returns; `save`'s writer and its context, until `save` returns.
 //

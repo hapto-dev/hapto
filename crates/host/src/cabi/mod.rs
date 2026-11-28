@@ -616,10 +616,14 @@ unsafe extern "C" fn process<P: Plugin>(
     else {
         return STATUS_CONTINUE;
     };
+    // Read once, as the call starts, so no write through its pointers can
+    // change what the call reads of it.
+    let block = *block;
     // SAFETY: by the header's contract for `HaptoProcess`, each list (the
     // channels' and `midi_in`) is null or holds its count of items for this
-    // call, as `lent` requires. The inputs are only read, so casting their
-    // pointers to `*mut` writes nothing.
+    // call, as `lent` requires: no MIDI pointer shares a byte with another
+    // or with a channel, so nothing the call writes changes them. The inputs
+    // are only read, so casting their pointers to `*mut` writes nothing.
     let (inputs, outputs, midi_in) = unsafe {
         (
             lent(block.inputs.cast::<*mut f32>(), block.input_count),
@@ -642,7 +646,7 @@ unsafe extern "C" fn process<P: Plugin>(
             |into| midi::read_in(midi_in, block.midi_in_dropped, into),
             // Inside this `unsafe` block, the header's contract for
             // `midi_out` gives what `send_out` requires.
-            |sent| written = midi::send_out(block, sent),
+            |sent| written = midi::send_out(&block, sent),
         )
     };
     // SAFETY: the header's contract: `midi_out_count` is null or valid for
@@ -655,7 +659,7 @@ unsafe extern "C" fn process<P: Plugin>(
         Outcome::Silent => {
             // SAFETY: as above: `silence` writes only the output channels
             // the header lets this call write.
-            unsafe { silence(block) };
+            unsafe { silence(&block) };
             STATUS_CONTINUE
         }
         Outcome::Played(status) => status_code(status),
