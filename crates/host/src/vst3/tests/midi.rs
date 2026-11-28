@@ -417,6 +417,27 @@ fn a_bend_range_set_and_then_closed_with_the_null_number_at_one_frame_arrives() 
 }
 
 #[test]
+fn a_controller_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_queues_order() {
+    let mut host = running();
+    let proxy = |controller| host.midi_mapping(0, controller).expect("mapped");
+    let (wheel, fine) = (proxy(1), proxy(33));
+    // The mod wheel's two bytes at frame 2, with the low byte's queue listed
+    // first.
+    let queues: [(u32, &[(i32, f64)]); 2] =
+        [(fine, &[(2, 5.0 / 127.0)]), (wheel, &[(2, 64.0 / 127.0)])];
+    play(&mut host, &[], &queues);
+    let controllers = host.component().heard(|midi| {
+        midi.iter()
+            .map(|(frame, message)| match message {
+                Message::Control { controller, .. } => (frame, controller),
+                other => panic!("unexpected: {other}"),
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(controllers.expect("active"), [(2, 1), (2, 33)]);
+}
+
+#[test]
 fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_own() {
     let host = running();
     let first = *hapto_params::RESERVED_HOST_IDS.start();

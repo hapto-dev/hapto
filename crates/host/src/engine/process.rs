@@ -346,7 +346,8 @@ pub(crate) enum Role {
     /// A registered or assignable parameter's address (controllers 98 to
     /// 101), which its data entry needs.
     Address,
-    /// A data entry high byte (controller 6), which its low byte refines.
+    /// A 14-bit controller's high byte (controllers 0 to 31), which its low
+    /// byte (32 to 63) refines, the data entry high byte (6) among them.
     HighByte,
     /// Every other controller.
     Rest,

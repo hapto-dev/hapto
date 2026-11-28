@@ -49,7 +49,7 @@ use super::Component;
 use crate::Plugin;
 use crate::engine::{MidiIn, Rank, Role};
 use crate::vst3::text::{copy_utf16, read_utf16};
-use hapto_ump::controller::{DATA_ENTRY, NRPN_LSB, RPN_MSB};
+use hapto_ump::controller::{NRPN_LSB, RPN_MSB};
 
 /// The channels the grid covers.
 const CHANNELS: u32 = 16;
@@ -332,7 +332,9 @@ impl Proxy {
     fn role(self) -> Role {
         match self.controller {
             NRPN_LSB..=RPN_MSB => Role::Address,
-            DATA_ENTRY => Role::HighByte,
+            // The high bytes of MIDI 1.0's 14-bit controllers, data entry's
+            // (6) among them.
+            0..=31 => Role::HighByte,
             _ => Role::Rest,
         }
     }
