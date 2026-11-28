@@ -116,8 +116,8 @@ fn every_input_arrives_on_group_1_upgraded_to_midi_2() {
 #[test]
 fn each_input_keeps_its_own_parameter_numbers() {
     let (mut producers, mut reader) = rig(8);
-    // One device selects NRPN 300, and another sends a data entry, which
-    // does nothing on its own input.
+    // One device selects NRPN 300, and another sends a data entry, which has
+    // no address on its own input, so it is a controller of its own there.
     producers[0].push(at(1), cc(99, 2));
     producers[0].push(at(1), cc(98, 44));
     producers[1].push(at(2), cc(6, 64));
@@ -127,12 +127,20 @@ fn each_input_keeps_its_own_parameter_numbers() {
         .iter()
         .filter_map(|event| event.channel_voice().map(|voice| voice.message))
         .collect();
+    let alone = ChannelMessage::ControlChange {
+        controller: 6,
+        value: scale::up_7_to_32(64),
+    };
     let entry = ChannelMessage::AssignableController {
         bank: 2,
         index: 44,
         value: scale::up_14_to_32(10 << 7),
     };
-    assert_eq!(messages, [entry], "the second input's entry has no address");
+    assert_eq!(
+        messages,
+        [alone, entry],
+        "the second input's has no address"
+    );
 }
 
 #[test]
@@ -141,10 +149,19 @@ fn a_new_device_on_an_input_starts_its_translation_over() {
     producers[0].push(at(1), cc(99, 2));
     producers[0].push(at(1), cc(98, 44));
     read(&mut reader, at(10), 10);
-    // Another device takes the input and sends only a data entry.
+    // Another device takes the input and sends only a data entry, which no
+    // address selects now, so it is a controller of its own.
     producers[0].renew();
     producers[0].push(at(12), cc(6, 10));
-    assert_eq!(read(&mut reader, at(20), 10), []);
+    let messages: Vec<_> = read(&mut reader, at(20), 10)
+        .iter()
+        .filter_map(|event| event.channel_voice().map(|voice| voice.message))
+        .collect();
+    let alone = ChannelMessage::ControlChange {
+        controller: 6,
+        value: scale::up_7_to_32(10),
+    };
+    assert_eq!(messages, [alone], "not the old device's NRPN");
 }
 
 /// Returns a 7-bit SysEx packet of `form` with `count` bytes of `tag`,

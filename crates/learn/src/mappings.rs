@@ -158,9 +158,10 @@ impl Default for Config {
 #[doc = include_str!("../doc/setup.rs")]
 /// let (mut learn, _audio) = Learn::new(&set, Config::default());
 ///
-/// // The upgrade consumes data entry (6), and 200 is not a controller.
-/// let data_entry = Mapping::new(Source::any(Control::Cc(6)));
-/// let blocked = learn.map(gain, data_entry);
+/// // The upgrade consumes an address byte (99), and 200 is not a
+/// // controller.
+/// let address = Mapping::new(Source::any(Control::Cc(99)));
+/// let blocked = learn.map(gain, address);
 /// assert!(matches!(blocked, Err(LearnError::Blocked(_))));
 /// let out_of_range = Mapping::new(Source::any(Control::Cc(200)));
 /// let bad = learn.map(gain, out_of_range);
@@ -878,7 +879,7 @@ impl Learn {
             .reserved_nrpns
             .iter()
             .any(|r| r.overlaps(&source));
-        if source.control.selects_a_number() || reserved {
+        if source.control.never_binds() || reserved {
             return Err(LearnError::Blocked(source));
         }
         let full = self.mappings.len() >= self.config.max_mappings;

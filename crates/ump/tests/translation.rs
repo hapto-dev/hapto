@@ -493,19 +493,62 @@ fn a_low_byte_never_takes_another_numbers_high_byte() {
     );
 }
 
+/// A MIDI 2.0 control change from MIDI 1.0's `value`.
+fn controller(controller: u8, value: u8) -> ChannelMessage {
+    ChannelMessage::ControlChange {
+        controller,
+        value: scale::up_7_to_32(value),
+    }
+}
+
 #[test]
-fn the_null_number_and_a_lone_data_entry_send_nothing() {
+fn data_entry_with_no_number_selected_passes_on_as_controllers() {
+    // After the null number, which sends nothing, and with no number ever
+    // selected, as a fader box sends 6 and 38.
     let sent = [
         (0, cc(99, 127)),
         (0, cc(98, 127)),
         (1, cc(6, 10)),
         (2, cc(38, 1)),
     ];
-    assert_eq!(upgrade(&mut Upgrade::new(), &sent), []);
     assert_eq!(
-        upgrade(&mut Upgrade::new(), &[(0, cc(6, 10)), (0, cc(38, 1))]),
-        []
+        upgrade(&mut Upgrade::new(), &sent),
+        [(1, controller(6, 10)), (2, controller(38, 1))]
     );
+    let alone = [cc(6, 10), cc(38, 1)].map(|cc| cc.event(0));
+    let mut out = EventList::with_capacity(4);
+    Upgrade::new().block(&alone, &mut out);
+    let passed: Vec<(Origin, Option<ChannelMessage>)> = out
+        .as_slice()
+        .iter()
+        .map(|event| {
+            (
+                event.origin,
+                event.channel_voice().map(|voice| voice.message),
+            )
+        })
+        .collect();
+    assert_eq!(
+        passed,
+        [
+            (Origin::Midi1, Some(controller(6, 10))),
+            (Origin::Midi1, Some(controller(38, 1)))
+        ],
+        "two controllers, each as MIDI 1.0 sent it"
+    );
+}
+
+#[test]
+fn a_controller_6_or_38_goes_out_after_the_null_number() {
+    // A receiver of the downgrade then reads it with no number selected,
+    // as its sender meant, whatever number an earlier value selected.
+    for number in [6, 38] {
+        let midi1 = |controller, value| Midi1Message::ControlChange { controller, value };
+        assert_eq!(
+            downgrade(&[controller(number, 5)]),
+            [midi1(101, 127), midi1(100, 127), midi1(number, 5)]
+        );
+    }
 }
 
 #[test]
@@ -528,6 +571,8 @@ fn reset_all_controllers_forgets_the_address() {
                     value: 0
                 }
             ),
+            // No number is selected, so the data entry passes on.
+            (3, controller(6, 20)),
         ]
     );
 }
@@ -646,14 +691,19 @@ fn groups_and_channels_keep_their_own_state() {
     let sent = [
         (0, on(0, 0, cc(99, 2))),
         (0, on(0, 0, cc(98, 5))),
-        // The same data entry on another channel has no address.
+        // The same data entry on another channel has no address, so it is a
+        // controller of its own there.
         (1, on(0, 1, cc(6, 10))),
         (2, on(3, 0, cc(6, 10))),
         (3, on(0, 0, cc(6, 10))),
     ];
     assert_eq!(
         upgrade(&mut Upgrade::new(), &sent),
-        [(3, assignable(2, 5, 10 << 7))]
+        [
+            (1, controller(6, 10)),
+            (2, controller(6, 10)),
+            (3, assignable(2, 5, 10 << 7))
+        ]
     );
 }
 

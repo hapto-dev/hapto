@@ -40,6 +40,8 @@ pub const RPN_MSB: u8 = 101;
 /// Reset All Controllers, which also sets the parameter number to null
 /// (RP-015).
 pub(crate) const RESET_ALL_CONTROLLERS: u8 = 121;
+/// Both bytes of the null parameter number, which selects nothing.
+pub(crate) const NULL: u8 = 127;
 
 /// Returns whether `controller` is one of MIDI 1.0's parameter-number
 /// controllers.

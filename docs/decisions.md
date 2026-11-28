@@ -1777,9 +1777,11 @@ bytes come in either order, as MIDI 1.0 allows and JUCE's `MidiRPNGenerator`
 sends them (98 first), and a sender that sends only the byte that changed, a
 lone 99 or 98, selects the number a receiver of it selects.
 
-127 with 127 is the null number and selects nothing, so stray data entry drives
-no mapping. An RPN address (101, 100) selects RPN and leaves the NRPN bytes
-held, so a later 98 alone selects that NRPN again.
+127 with 127 is the null number and selects nothing, so data entry after it
+drives no number's mapping. It passes on as controllers 6 and 38 instead, as
+data entry does whenever no number is selected (D114), and a binding on those
+controllers reads it. An RPN address (101, 100) selects RPN and leaves the NRPN
+bytes held, so a later 98 alone selects that NRPN again.
 
 Reset All Controllers (121) forgets both address bytes and the selection, where
 its recommended response (RP-015) sets the number to null, and still passes on
@@ -3798,6 +3800,15 @@ select, so MIDI 1.0 sent through both repeats its bank select before the
 program: a receiver ends on the same bank, and a processor that drops
 controllers 0 and 32 still sends the bank.
 
+Data entry (6 and 38) sent with no number selected passes on too, as
+controllers, where the Default Translation drops it: a fader box whose controls
+start at 0 sends its seventh fader on 6, which a plugin learns as any other.
+The downgrade sends the null number (101 and 100 at 127) before a controller 6
+or 38, so MIDI 1.0 sent through both keeps its meaning: a receiver reads it
+with no number selected, as its sender meant, whatever number an earlier value
+went out under. Open: a bank is held for ever, and sent again with every later
+program change, so one can pull a synth off a bank the player chose since.
+
 The upgrade sends a data entry high byte (6) at once, at its own frame, with
 its low byte at 0, so no later message overtakes it and a MIDI 1.0 receiver of
 the downgrade steps the value it set. A low byte (38) at the same frame joins
@@ -3805,7 +3816,8 @@ it into one message, as the upgrade rewrites the packet it just sent, and one
 at a later frame refines it as a second. Nothing waits for a later message, so
 where a host cuts its blocks changes nothing: any stream, cut anywhere,
 upgrades to the same packets at the same frames. The null number (127, 127)
-translates to nothing, increment and decrement pass on as controllers, which
+translates to nothing, though the downgrade sends it before a controller 6 or
+38, increment and decrement pass on as controllers, which
 name no number, so a MIDI 1.0 destination of the downgrade steps the number it
 last saw, and the address and the departures from the Default Translation read
 as D70 states. A bank byte sent alone selects a bank with its partner at 0,
@@ -3814,12 +3826,13 @@ since a program change carries the bank select values current.
 An exporter downgrades with `Downgrade` only for a destination that takes MIDI
 1.0 alone, by the same appendix. Values cut their low bits, a note-on that
 would cut to velocity 0 goes out at 1, a registered or assignable controller
-becomes its four controllers, and a program change with a bank goes out after
-bank select. What MIDI 1.0 cannot carry is dropped and counted: relative and
-per-note controllers, per-note pitch bend and management, a note's attribute,
-whose note still goes out, and any packet MIDI 1.0 has no bytes for: a utility,
-flex data or stream message, 8-bit SysEx, or a status left undefined. What
-passes is exactly what `Bytes::of` writes.
+becomes its four controllers, a program change with a bank goes out after bank
+select, and a controller 6 or 38 goes out after the null number. What MIDI 1.0
+cannot carry is dropped and counted: relative and per-note controllers,
+per-note pitch bend and management, a note's attribute, whose note still goes
+out, and any packet MIDI 1.0 has no bytes for: a utility, flex data or stream
+message, 8-bit SysEx, or a status left undefined. What passes is exactly what
+`Bytes::of` writes.
 
 A device or port that carries MIDI 1.0's byte stream meets UMP at the same
 edge. `ByteStream` reads its bytes into MIDI 1.0 packets as MIDI 1.0 says:
@@ -5276,9 +5289,11 @@ address, were plain learnable controllers and never reset the NRPN address
 native MIDI 2.0 controllers; D21 the group and channel). An NRPN source is
 either MIDI 1.0's four-controller NRPN or a MIDI 2.0 assignable controller,
 numbered bank × 128 + index, so both bind the same way. MIDI 2.0's control
-changes 6, 38 and 98 to 101 mean nothing and are dropped, as JUCE's translator
-never emits them; 96 and 97, which it passes through, are dropped too, since a
-MIDI 2.0 stream selects no number for them to step. A reserved NRPN is blocked
+changes 98 to 101 mean nothing and are dropped, as JUCE's translator never
+emits them; 96 and 97, which it passes through, are dropped too, since a MIDI
+2.0 stream selects no number for them to step. Control changes 6 and 38 come
+from MIDI 1.0 only while no number is selected on their channel, as a fader box
+sends them, and bind as any controller (D114). A reserved NRPN is blocked
 by refusing any mapping whose group and channel could hear it, so an any-channel
 mapping of a number reserved on one channel is refused (D35). MIDI 1.0
 arrives upgraded (D114): the upgrade keeps each group and channel's address and

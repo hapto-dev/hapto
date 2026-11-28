@@ -120,7 +120,7 @@ fn a_restore_replaces_every_mapping_and_drops_a_bad_entry_on_its_own() {
         {"target": "cutoff", "kind": "pitch", "group": -1, "channel": -1, "number": 1},
         {"target": "cutoff", "kind": "cc", "group": 16, "channel": -1, "number": 1},
         {"target": "cutoff", "kind": "cc", "group": -1, "channel": -1, "number": 300},
-        {"target": "cutoff", "kind": "cc", "group": -1, "channel": -1, "number": 6},
+        {"target": "cutoff", "kind": "cc", "group": -1, "channel": -1, "number": 96},
         {"target": "cutoff", "kind": "nrpn", "group": -1, "channel": -1, "number": 1000},
         {"target": "cutoff", "kind": "cc", "number": 2, "curve": {"skew": 0.0}},
         "not an entry",

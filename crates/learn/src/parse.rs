@@ -20,7 +20,6 @@
     )
 )]
 
-use hapto_ump::controller::is_parameter_number;
 use hapto_ump::scale::{down_16_to_7, down_32_to_7, down_32_to_14};
 use hapto_ump::{ChannelMessage, ChannelVoice, Event, Origin};
 
@@ -88,10 +87,13 @@ pub(crate) fn parse(event: &Event) -> Option<Message> {
     let midi1 = matches!(event.origin, Origin::Midi1 | Origin::Midi1HighByte);
     let (control, value) = match message {
         // MIDI 2.0 sends parameter numbers and their relative changes as
-        // separate messages, so the MIDI 1.0 controllers that select, enter
-        // and step them mean nothing here. That includes the increment and
-        // decrement that `Upgrade` passes on as controllers.
-        ChannelMessage::ControlChange { controller, value } if !is_parameter_number(controller) => {
+        // separate messages, so the MIDI 1.0 controllers that select and step
+        // them mean nothing here, the increment and decrement that `Upgrade`
+        // passes on as controllers included. Data entry comes as a
+        // controller only with no number selected, and binds.
+        ChannelMessage::ControlChange { controller, value }
+            if !Control::Cc(controller).never_binds() =>
+        {
             let value = if midi1 {
                 Value::Seven(down_32_to_7(value))
             } else {
@@ -168,6 +170,8 @@ mod tests {
     /// 3. Reset All Controllers also clears both latched bytes, so data entry
     ///    after it needs a whole address. RP-015's null leaves both bytes at
     ///    127, so a lone NRPN low byte (98) after it would select a number.
+    /// 4. Data entry sent with no number selected is a controller of its own,
+    ///    as a fader box sends it, where MIDI 1.0 drops it.
     fn model(history: &[(u8, u8)]) -> Option<(Control, Value)> {
         let (&(controller, value), earlier) = history.split_last()?;
         if !matches!(controller, 6 | 38 | 96 | 97 | 98 | 99 | 100 | 101) {
@@ -178,8 +182,12 @@ mod tests {
             return None;
         }
         let earlier = since_reset(earlier);
+        let Some(selected) = number(earlier) else {
+            // Deviation 4.
+            return Some((Control::Cc(controller), Value::Seven(value)));
+        };
         // Learn reads only NRPNs.
-        let Some(Number::Nrpn(nrpn)) = number(earlier) else {
+        let Number::Nrpn(nrpn) = selected else {
             return None;
         };
         let newest_high = earlier.iter().rposition(|&(c, _)| c == 6);

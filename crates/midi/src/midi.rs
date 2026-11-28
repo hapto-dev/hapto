@@ -332,13 +332,16 @@ impl<'a> Midi<'a> {
     /// - Bank select comes twice before a program change.
     /// - A data entry high byte (6) sent alone returns with a low byte (38)
     ///   of 0.
+    /// - Controllers 6 and 38 sent with no parameter number selected return
+    ///   after the null parameter number, so a receiver still reads them with
+    ///   none selected.
     ///
     /// And some change in meaning:
     ///
     /// - Data increment and decrement lose the number that they step.
-    /// - The null parameter number vanishes.
+    /// - The null parameter number vanishes, but before such a controller 6
+    ///   or 38.
     /// - A bank is held, and sent again with every later program change.
-    /// - Controllers 6 and 38 sent with no parameter number selected vanish.
     pub fn packets(&self) -> Packets<'a> {
         Packets {
             packets: self.packets.iter(),

@@ -921,8 +921,12 @@ fn midi_1_thru_comes_back_changed_where_the_upgrade_and_downgrade_say() {
             (2, 0x20B0_2600),
             // The increment without the number it steps.
             (2, 0x20B0_6001),
-            // The null number and the data entry under it are gone. Bank
-            // select comes twice before the program.
+            // The null number is gone, but it comes back before the data
+            // entry sent under it, so a receiver reads that with no number.
+            (4, 0x20B0_657F),
+            (4, 0x20B0_647F),
+            (4, 0x20B0_0605),
+            // Bank select comes twice before the program.
             (5, 0x20B0_0001),
             (5, 0x20B0_2002),
             (5, 0x20B0_0001),

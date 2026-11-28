@@ -90,6 +90,16 @@ fn controllers_0_and_32_from_midi_1_learn() {
 }
 
 #[test]
+fn data_entry_with_no_number_selected_learns() {
+    let mut rig = rig();
+    let target = rig.ids[0];
+    rig.learn.arm(target, Takes::CONTROLLER).expect("known");
+    rig.block(&[cc(6, 100)]);
+    let fader = exact(Control::Cc(6), 0, 0);
+    assert_eq!(rig.learn.poll(), learned(target, fader, false));
+}
+
+#[test]
 fn several_captures_before_a_poll_commit_only_the_newest_legal_one() {
     // A refused message later in a tick does not hide an earlier legal one,
     // across blocks too.

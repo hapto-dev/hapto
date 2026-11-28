@@ -2,7 +2,8 @@
 //! appendix D.2 of the UMP and MIDI 2.0 Protocol specification.
 
 use crate::controller::{
-    BANK_SELECT, BANK_SELECT_LSB, DATA_ENTRY, DATA_ENTRY_LSB, NRPN_LSB, NRPN_MSB, RPN_LSB, RPN_MSB,
+    BANK_SELECT, BANK_SELECT_LSB, DATA_ENTRY, DATA_ENTRY_LSB, NRPN_LSB, NRPN_MSB, NULL, RPN_LSB,
+    RPN_MSB,
 };
 use crate::head::split_14;
 use crate::scale::{down_16_to_7, down_32_to_7, down_32_to_14};
@@ -15,7 +16,7 @@ use crate::{
 /// 1.0, when someone asks for it or the other end forces it.
 ///
 /// It follows the specification's Default Translation. Values drop their low
-/// bits, and three messages change form.
+/// bits, and four messages change form.
 ///
 /// - A note-on that would drop to velocity 0, which MIDI 1.0 treats as a
 ///   note-off, goes out at velocity 1.
@@ -24,6 +25,11 @@ use crate::{
 ///   byte. A MIDI 1.0 receiver treats a low byte of 0 as no low byte.
 /// - A program change with a bank becomes bank select (0 and 32), then the
 ///   program, whatever it came from.
+/// - A controller 6 or 38, a data entry byte that
+///   [`Upgrade`](crate::Upgrade) passed on with no number selected, goes out
+///   after the null number (101 and 100 at 127). A receiver then reads it
+///   with no number selected, as its sender meant, whatever number an
+///   earlier controller went out under.
 ///
 /// [`Upgrade`](crate::Upgrade) also passes MIDI 1.0's bank select on as
 /// controllers, so MIDI 1.0 sent through both repeats its bank select before
@@ -152,6 +158,10 @@ impl Downgrade {
                 0
             }
             ChannelMessage::ControlChange { controller, value } => {
+                if matches!(controller, DATA_ENTRY | DATA_ENTRY_LSB) {
+                    send(cc(RPN_MSB, NULL));
+                    send(cc(RPN_LSB, NULL));
+                }
                 send(cc(controller, down_32_to_7(value)));
                 0
             }

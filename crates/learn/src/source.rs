@@ -14,8 +14,6 @@
     )
 )]
 
-use hapto_ump::controller::is_parameter_number;
-
 use crate::field::Field;
 
 /// The kind of message a binding listens to, and its number.
@@ -38,11 +36,16 @@ use crate::field::Field;
 pub enum Control {
     /// A control change, 0 to 127, from MIDI 1.0 or MIDI 2.0.
     ///
-    /// Controllers 6, 38, 96, 97, 98, 99, 100 and 101 are never bound, as
-    /// [`is_parameter_number`](hapto_ump::controller::is_parameter_number)
-    /// names them. The upgrade to MIDI 2.0 assembles an RPN or NRPN from 6,
-    /// 38 and 98 to 101, and 96 and 97 step a number's value rather than set
-    /// a position, so a binding on them would jump its target.
+    /// Controllers 96 to 101 are never bound. The upgrade to MIDI 2.0 takes
+    /// the address bytes, 98 to 101, to select an RPN or NRPN, and increment
+    /// and decrement, 96 and 97, step a number's value rather than set a
+    /// position, so a binding on them would jump its target.
+    ///
+    /// Data entry, 6 and 38, is part of an RPN or NRPN while a number is
+    /// selected on its channel. With none selected the upgrade passes it on
+    /// as controllers, as a fader box may send them, so it binds as any
+    /// other. That departs from MIDI 2.0's Default Translation, which drops
+    /// it.
     ///
     /// Controllers 0 and 32 select the bank the next program change carries.
     /// MIDI 2.0 tells a receiver to ignore them, since its program change
@@ -106,8 +109,8 @@ impl Control {
 
     /// Returns whether this is a controller that is never bound, as
     /// [`Control::Cc`] says.
-    pub(crate) fn selects_a_number(self) -> bool {
-        matches!(self, Control::Cc(number) if is_parameter_number(number))
+    pub(crate) fn never_binds(self) -> bool {
+        matches!(self, Control::Cc(96..=101))
     }
 }
 
