@@ -235,6 +235,9 @@ typedef struct HaptoProcess {
     //   for every message that arrives between its packets. So a SysEx
     //   never takes the room of a message that arrives between its
     //   packets.
+    // - A 7-bit SysEx that a message on its group cuts short is not
+    //   written, since a receiver drops a SysEx with no end. Its packets
+    //   after the cut go out one by one, as the room allows.
     // - To a caller without `HAPTO_MIDI_OUT_1`, an 8-bit SysEx or a
     //   mixed data set goes out packet by packet, so the room can cut
     //   one. With the flag, neither goes out at all.

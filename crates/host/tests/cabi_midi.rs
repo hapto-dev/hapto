@@ -649,6 +649,35 @@ fn a_stray_packet_after_a_sysex_going_out_ended_takes_none_of_its_room() {
 }
 
 #[test]
+fn a_sysex_that_a_message_on_its_group_cuts_short_does_not_go_out() {
+    let host = running();
+    // A SysEx of four packets on the first group, and that group's note-off
+    // as MIDI 2.0 sends it after its second packet, which ends it there.
+    let mut midi_in = sysex_packets(0, 0, 24);
+    let note_off = HaptoPacket {
+        frame: 0,
+        words: [0x4080_3C00, 0x8000_0000, 0, 0],
+    };
+    midi_in.insert(2, note_off);
+    for midi_1_out in [false, true] {
+        // The two packets after the cut belong to no SysEx going out, so
+        // they go out as the room allows.
+        assert_eq!(
+            forms(&play(&host, &midi_in, 2, midi_1_out)),
+            [(0, None), (0, Some(2))],
+            "the note-off and not the start, MIDI 1.0 out {midi_1_out}"
+        );
+        for room in [3, 5] {
+            assert_eq!(
+                forms(&play(&host, &midi_in, room, midi_1_out)),
+                [(0, None), (0, Some(2)), (0, Some(3))],
+                "room for {room}, MIDI 1.0 out {midi_1_out}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_messages_a_caller_lost_reach_the_plugin_as_lost_messages() {
     let host = recording();
     HEARD.with_borrow_mut(Vec::clear);
