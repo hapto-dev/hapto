@@ -312,10 +312,17 @@ impl Extend<Event> for MidiIn<'_> {
 /// - A packet that no queue holds, such as a note, goes after every queue's
 ///   points, as in JUCE's wrapper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(
+    not(any(feature = "standalone", feature = "cabi", feature = "vst3", test)),
+    expect(dead_code, reason = "no exporter is built")
+)]
 pub(crate) enum Rank {
     /// A point of a queue.
     #[cfg_attr(
-        not(any(feature = "vst3", test)),
+        all(
+            any(feature = "standalone", feature = "cabi"),
+            not(any(feature = "vst3", test))
+        ),
         expect(dead_code, reason = "VST3 alone hands controllers over apart")
     )]
     Queued {
