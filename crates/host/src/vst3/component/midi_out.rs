@@ -219,9 +219,7 @@ fn native(packet: &Event, notes: &mut Notes) -> Option<Native> {
         }
         ChannelMessage::NoteOff { note, velocity, .. } => {
             let cents = notes.find(id).map_or(0.0, |named| named.cents);
-            if id >= 0 {
-                notes.end(id);
-            }
+            notes.end(id, channel, note);
             let velocity = scale::unit_of_16(velocity) as f32;
             Native::Event(note_off(offset, channel, note, velocity, cents, id))
         }

@@ -1291,7 +1291,11 @@ component keeps the channel and key of each note its host named, from block to
 block and through the note's release, and forgets them at an activation. Its
 table holds as many notes as the decoder's. A note-on under an id it holds
 takes that note's place, and a full table gives up the ended note whose
-note-off is oldest, then the oldest note that sounds. An expression for a note
+note-off is oldest, then the oldest note that sounds. A note-off whose id names
+no note that sounds on its key, a stale id as Cubase 12 and 13 send under the
+sustain pedal or none, ends in the table every note that sounds there, as the
+decoder ends them, so such a note gives its place up as an ended note does.
+An expression for a note
 it never saw is dropped, uncounted, because a late expression for a voice that
 has ended is normal. Controllers come through hidden proxies (D22). A legacy
 controller event on the input list comes in as the MIDI 1.0 it carries, read as

@@ -883,6 +883,38 @@ fn a_stale_note_off_under_the_pedal_ends_the_note_sounding_on_its_key() {
     assert_eq!(ended, [NoteId::hosts(220)]);
 }
 
+#[test]
+fn a_stale_note_off_ends_the_key_s_sounding_note_in_the_exporter_s_table_too() {
+    let mut host = running();
+    // Cubase's stale note-off, beside a note on another key that ends.
+    play(
+        &mut host,
+        &[
+            note_on(0, 60, 1.0, 0.0, 203),
+            note_off(1, 60, 203),
+            note_on(2, 60, 1.0, 0.0, 220),
+            note_on(3, 62, 1.0, 0.0, 300),
+            note_off(4, 62, 300),
+            note_off(5, 60, 203),
+        ],
+        &[],
+    );
+    // Sounding notes that fill the table, and one that ends after the stale
+    // note-off.
+    let mut fill: Vec<BusEvent<'_>> = (0..252)
+        .map(|index| note_on(0, 70, 1.0, 0.0, 1_000 + index))
+        .collect();
+    fill.extend([note_on(1, 64, 1.0, 0.0, 2_000), note_off(2, 64, 2_000)]);
+    play(&mut host, &fill, &[]);
+    // Three more notes take the places of the three ended notes whose
+    // note-offs are oldest: 203, 300, then 220, which ended at the stale
+    // note-off.
+    let more = [72, 73, 74].map(|key| note_on(0, key, 1.0, 0.0, 3_000 + i32::from(key)));
+    play(&mut host, &more, &[]);
+    play(&mut host, &[brighten(0, 220), brighten(0, 2_000)], &[]);
+    assert_eq!(named_notes(&host), [(64, Some(NoteId::hosts(2_000)))]);
+}
+
 /// Returns a SysEx of `length` data bytes, framed by F0 and F7.
 fn sysex_of(length: usize) -> Vec<u8> {
     let data = (0..length).map(|index| (index % 128) as u8);

@@ -427,6 +427,8 @@ impl Proxy {
 /// while it rings in its release. It holds as many as the decoder keeps:
 ///
 /// - A note-on under an id that the table holds takes that note's place.
+/// - A note-off whose id names no note that sounds on its key, a stale id or
+///   none, ends every note that sounds there, as the decoder ends them.
 /// - In a full table, a new note takes the place of the ended note whose
 ///   note-off is oldest, or of the oldest sounding note when none has ended.
 ///
@@ -491,12 +493,21 @@ impl Notes {
         self.entries.push(Entry { note, ended: None });
     }
 
-    /// Marks the note under `id` ended, and keeps it for its release.
-    pub(super) fn end(&mut self, id: int32) {
+    /// Marks the note under `id` that sounds on `channel` and `key` ended,
+    /// or every note that sounds there when `id` names none of them, as
+    /// [`Notes`] says, and keeps them for their release.
+    pub(super) fn end(&mut self, id: int32, channel: u8, key: u8) {
         let off = self.offs;
         self.offs = self.offs.saturating_add(1);
+        let sounds_on_key = |entry: &Entry| {
+            entry.ended.is_none() && (entry.note.channel, entry.note.key) == (channel, key)
+        };
+        let named = self
+            .entries
+            .iter()
+            .any(|entry| sounds_on_key(entry) && entry.note.id == id);
         for entry in &mut self.entries {
-            if entry.note.id == id && entry.ended.is_none() {
+            if sounds_on_key(entry) && (!named || entry.note.id == id) {
                 entry.ended = Some(off);
             }
         }
@@ -894,8 +905,8 @@ fn note_off(
         attribute: Attribute::NONE,
     };
     send(midi, offset, channel, id, message);
-    if let Some(notes) = notes.filter(|_| id >= 0) {
-        notes.end(id);
+    if let Some(notes) = notes {
+        notes.end(id, channel, key);
     }
 }
 
