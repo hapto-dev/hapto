@@ -1314,28 +1314,29 @@ the engine keeps it (D23).
 For a plugin that declares MIDI out, what it sent goes to the host's output
 events in the order it sent it, at or before the block's last frame. A note goes
 out as VST3's note events, under the host's `noteId` where the host named it and
-under none, -1, where the plugin made it up: a made-up id could meet one of the
-host's. A note's pressure goes out as a poly pressure event, and a note's
-registered controllers that the six note expressions stand for go out as note
-expressions, for a note its host named: its absolute pitch as the tuning, from
-its note-on's pitch, which the component keeps for each such note. VST3 carries
-everything else only as MIDI 1.0 controllers, so it is downgraded by the
-specification's Default Translation (D114): a controller, channel pressure, the
-bend, its low 7 bits first, and a program change, each a legacy controller
-event, as are the system messages VST3 numbers: quarter frame, song position,
-its low 7 bits first, song select, tune request, start, continue, stop and
-active sensing. A note-on's velocity goes out at 1/127 at least, so a host that
-turns it into MIDI 1.0 never reads a note-off, as the Default Translation lifts
-one. A SysEx goes out whole, joined from its packets in room the component makes
-when it is built, and kept until the next block, as the host reads its bytes
-until `process` returns. What VST3 has no event for is dropped, and counted
-inside the component for its tests, since no plugin or host reads the count: a
-note's pitch bend and its management, a note's own
-message for a note no host named, the timing clock and a reset, and a note's
-assignable controllers, whose note expression types wait on the `vst3` crate's
-bindings. So is a packet on a group other than the first, a SysEx counted once,
-since VST3's one event bus has no groups: merged, a second group's middle C
-would go out as a second C4 on the first.
+under none, -1, where the plugin made it up. Open: VST3 sets ids -10000 to -1000
+aside for a plugin's own notes, so a note the plugin made up could go out under
+one, with its note expressions, once hosts are seen to keep them. A note's
+pressure goes out as a poly pressure event, and a note's registered controllers
+that the six note expressions stand for go out as note expressions, for a note
+its host named: its absolute pitch as the tuning, from its note-on's pitch,
+which the component keeps for each such note. VST3 carries everything else only
+as MIDI 1.0 controllers, so it is downgraded by the specification's Default
+Translation (D114): a controller, channel pressure, the bend, its low 7 bits
+first, and a program change, each a legacy controller event, as are the system
+messages VST3 numbers: quarter frame, song position, its low 7 bits first, song
+select, tune request, start, continue, stop and active sensing. A note-on's
+velocity goes out at 1/127 at least, so a host that turns it into MIDI 1.0 never
+reads a note-off, as the Default Translation lifts one. A SysEx goes out whole,
+joined from its packets in room the component makes when it is built, and kept
+until the next block, as the host reads its bytes until `process` returns. What
+VST3 has no event for is dropped, and counted inside the component for its
+tests, since no plugin or host reads the count: a note's pitch bend and its
+management, a note's own message for a note no host named, the timing clock and
+a reset, and a note's assignable controllers, whose note expression types wait
+on the `vst3` crate's bindings. So is a packet on a group other than the first,
+a SysEx counted once, since VST3's one event bus has no groups: merged, a second
+group's middle C would go out as a second C4 on the first.
 
 Edits reach the host right after each tick (C2), and so does a latency that
 moved, an activation's included, as `kLatencyChanged`. D53's timer is a

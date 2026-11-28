@@ -19,6 +19,10 @@
 //! packet on a group other than the first, a SysEx once, because VST3's one
 //! event bus has no groups, and merged, a second group's middle C would sound
 //! as a second C4.
+//!
+//! Open: VST3 sets ids -10000 to -1000 aside for a plugin's own notes, so a
+//! note the plugin made up could go out under one, with its expressions, once
+//! hosts are seen to keep them.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
