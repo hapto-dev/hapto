@@ -438,6 +438,47 @@ fn a_controller_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_
 }
 
 #[test]
+fn a_legacy_controller_event_reaches_the_plugin_as_the_midi_1_it_carries() {
+    let mut host = running();
+    let legacy = |offset, controller, value, value2| BusEvent::Controller {
+        offset,
+        channel: 0,
+        controller,
+        value,
+        value2,
+    };
+    // A program change, the volume and the pitch bend at its top, as a host
+    // built on JUCE sends them, then the transport's start and a note.
+    let events = [
+        legacy(0, 130, 5, 0),
+        legacy(1, 7, 100, 0),
+        legacy(2, 129, 0x7F, 0x7F),
+        legacy(3, 137, 0, 0),
+        note_on(4, 60, 1.0, 0.0, -1),
+    ];
+    play(&mut host, &events, &[]);
+    let heard = heard(&host);
+    let lines: Vec<(usize, &str)> = heard
+        .iter()
+        .map(|(frame, line)| (*frame, line.split(',').next().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (0, "program 6"),
+            (1, "controller 7 (Channel Volume) 0.786"),
+            (2, "pitch bend +1.000"),
+            (4, "note on C4")
+        ]
+    );
+    let start = host.component().heard(|midi| {
+        midi.packets()
+            .any(|packet| packet.offset == 3 && packet.words[0] == 0x10FA_0000)
+    });
+    assert_eq!(start, Some(true), "the start, a packet of no message");
+}
+
+#[test]
 fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_own() {
     let host = running();
     let first = *hapto_params::RESERVED_HOST_IDS.start();

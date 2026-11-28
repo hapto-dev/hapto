@@ -1289,7 +1289,12 @@ table holds as many notes as the decoder's. A note-on under an id it holds
 takes that note's place, and a full table gives up the ended note whose
 note-off is oldest, then the oldest note that sounds. An expression for a note
 it never saw is dropped, uncounted, because a late expression for a voice that
-has ended is normal. Controllers come through hidden proxies (D22). A
+has ended is normal. Controllers come through hidden proxies (D22). A legacy
+controller event on the input list comes in as the MIDI 1.0 it carries, read as
+the component writes one out, since VST3 has no event of its own for a program
+change and a host built on JUCE sends one so. Open: a host that sends a program
+change through a program parameter of the plugin's, which the component does not
+list, reaches no plugin. A
 `process` call of 0 samples is the SDK's flush, with buses or without. Its
 parameter changes land, and its MIDI waits for the next call with samples, as
 the engine keeps it (D23).

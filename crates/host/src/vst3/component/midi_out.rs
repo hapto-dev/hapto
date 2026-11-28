@@ -44,7 +44,7 @@ use hapto_ump::{
 use super::super::events::{
     DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
-use super::midi::{Expression, Named, Notes};
+use super::midi::{Expression, Named, Notes, SYSTEM, system_data};
 use crate::engine::SYSEX_BYTES;
 
 /// VST3's numbers for the MIDI 1.0 messages it carries as controllers.
@@ -327,20 +327,9 @@ fn midi_1(packet: &Event) -> Option<VstEvent> {
 /// which VST3 has no number for.
 fn system_event(offset: u32, word: u32) -> Option<VstEvent> {
     let [_, status, first, second] = word.to_be_bytes();
-    let (first, second) = (first & 0x7F, second & 0x7F);
-    let (number, value, value2) = match status {
-        0xF1 => (ControllerNumbers_::kCtrlQuarterFrame, first, 0),
-        // The song position's low 7 bits go first, as the pitch bend's do.
-        0xF2 => (ControllerNumbers_::kSystemSongPointer, first, second),
-        0xF3 => (ControllerNumbers_::kSystemSongSelect, first, 0),
-        0xF6 => (ControllerNumbers_::kSystemTuneRequest, 0, 0),
-        0xFA => (ControllerNumbers_::kSystemMidiClockStart, 0, 0),
-        0xFB => (ControllerNumbers_::kSystemMidiClockContinue, 0, 0),
-        0xFC => (ControllerNumbers_::kSystemMidiClockStop, 0, 0),
-        0xFE => (ControllerNumbers_::kSystemActiveSensing, 0, 0),
-        _ => return None,
-    };
-    Some(legacy_cc(offset, 0, number as uint8, value, value2))
+    let &(_, number) = SYSTEM.iter().find(|(of, _)| *of == status)?;
+    let [value, value2] = system_data(status, [first, second]);
+    Some(legacy_cc(offset, 0, number, value, value2))
 }
 
 /// Converts a MIDI 1.0 message to its VST3 event, or returns `None` if VST3

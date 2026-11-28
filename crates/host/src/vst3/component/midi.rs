@@ -12,6 +12,11 @@
 //! divides a proxy's MIDI 1.0 value by 127, or 16383 for the pitch bend. The
 //! component rounds it back, and the engine upgrades it like any MIDI 1.0, so
 //! learn narrows it back exactly.
+//!
+//! A legacy controller event on the input list comes in as the MIDI 1.0 it
+//! carries, which is how a host built on JUCE sends a program change. Open: a
+//! host that sends a program change through a program parameter
+//! (`kIsProgramChange`) reaches no plugin, since the component lists none.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
@@ -31,7 +36,7 @@ use ::vst3::ComRef;
 use ::vst3::Steinberg::Vst::{
     ControllerNumbers_, Event, IEventList, IEventListTrait, IMidiMappingTrait,
     INoteExpressionControllerTrait, IParamValueQueue, IParamValueQueueTrait, IParameterChanges,
-    IParameterChangesTrait, NoteExpressionTypeIDs_, NoteExpressionTypeInfo,
+    IParameterChangesTrait, LegacyMIDICCOutEvent, NoteExpressionTypeIDs_, NoteExpressionTypeInfo,
     NoteExpressionTypeInfo_::NoteExpressionTypeFlags_, NoteExpressionValue,
     NoteExpressionValueEvent, NoteOnEvent, ParamID, ParameterInfo, ParameterInfo_::ParameterFlags_,
     String128, TChar, kRootUnitId,
@@ -44,7 +49,9 @@ use hapto_midi::controller;
 use hapto_params::RESERVED_HOST_IDS;
 use hapto_ump::{Attribute, ChannelMessage, ChannelVoice, Midi1Message, Midi1Voice, Origin, scale};
 
-use super::super::events::{DATA, EXPRESSION, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank};
+use super::super::events::{
+    DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
+};
 use super::Component;
 use crate::Plugin;
 use crate::engine::{MidiIn, Rank, Role};
@@ -65,6 +72,24 @@ pub(super) const GRID: u32 = CHANNELS * CONTROLLERS;
 /// The first proxy's id, which starts the reserved range.
 const FIRST_PROXY: u32 = *RESERVED_HOST_IDS.start();
 const _: () = assert!(FIRST_PROXY + (GRID - 1) <= *RESERVED_HOST_IDS.end());
+
+/// VST3's number for a program change as a legacy controller event.
+const PROGRAM: u8 = ControllerNumbers_::kCtrlProgramChange as u8;
+/// VST3's number for poly pressure as a legacy controller event.
+const POLY_PRESSURE_LEGACY: u8 = ControllerNumbers_::kCtrlPolyPressure as u8;
+
+/// The system messages that VST3 carries as legacy controller events: each
+/// one's status, and VST3's number for it.
+pub(super) const SYSTEM: [(u8, u8); 8] = [
+    (0xF1, ControllerNumbers_::kCtrlQuarterFrame as u8),
+    (0xF2, ControllerNumbers_::kSystemSongPointer as u8),
+    (0xF3, ControllerNumbers_::kSystemSongSelect as u8),
+    (0xF6, ControllerNumbers_::kSystemTuneRequest as u8),
+    (0xFA, ControllerNumbers_::kSystemMidiClockStart as u8),
+    (0xFB, ControllerNumbers_::kSystemMidiClockContinue as u8),
+    (0xFC, ControllerNumbers_::kSystemMidiClockStop as u8),
+    (0xFE, ControllerNumbers_::kSystemActiveSensing as u8),
+];
 
 /// The most events read from one block's list, far more than a block has
 /// room for, so a host that claims millions is read only this far.
@@ -721,7 +746,66 @@ unsafe fn read_event(
             let bytes = unsafe { std::slice::from_raw_parts(data.bytes, data.size as usize) };
             sysex(bytes, offset, after, midi);
         }
+        LEGACY_CC_OUT => {
+            // SAFETY: as above.
+            let legacy = unsafe { event.__field0.midiCCOut };
+            push_legacy(&legacy, offset, midi);
+        }
         _ => {}
+    }
+}
+
+/// Pushes a legacy controller event as the MIDI 1.0 message that it
+/// carries, read as the out path writes one: a controller, channel pressure,
+/// the pitch bend, a program change, poly pressure or a system message.
+///
+/// VST3 has no event of its own for a program change, so a host built on
+/// JUCE sends one this way.
+fn push_legacy(event: &LegacyMIDICCOutEvent, offset: u32, midi: &mut MidiIn<'_>) {
+    let [value, value2] = [event.value, event.value2].map(|byte| byte.cast_unsigned() & 0x7F);
+    if let Some(&(status, _)) = SYSTEM
+        .iter()
+        .find(|(_, number)| *number == event.controlNumber)
+    {
+        let [first, second] = system_data(status, [value, value2]);
+        let word =
+            0x1000_0000 | u32::from(status) << 16 | u32::from(first) << 8 | u32::from(second);
+        midi.push(hapto_ump::Event::new(offset, [word, 0, 0, 0]));
+        return;
+    }
+    let Some(channel) = u8::try_from(event.channel).ok().filter(|c| *c < 16) else {
+        return;
+    };
+    let message = match event.controlNumber {
+        controller @ 0..=127 => Midi1Message::ControlChange { controller, value },
+        PRESSURE => Midi1Message::ChannelPressure { value },
+        // VST3 takes the bend's low 7 bits first.
+        BEND => Midi1Message::PitchBend {
+            value: u16::from(value) | u16::from(value2) << 7,
+        },
+        PROGRAM => Midi1Message::ProgramChange { program: value },
+        POLY_PRESSURE_LEGACY => Midi1Message::PolyPressure {
+            note: value,
+            value: value2,
+        },
+        _ => return,
+    };
+    let voice = Midi1Voice {
+        group: 0,
+        channel,
+        message,
+    };
+    midi.push(voice.event(offset));
+}
+
+/// Returns the data bytes that a system message of `status` carries out of
+/// `bytes`, masked to 7 bits, and 0 for any it does not: song position has
+/// two, low bits first, a quarter frame and song select one, the rest none.
+pub(super) fn system_data(status: u8, [first, second]: [u8; 2]) -> [u8; 2] {
+    match status {
+        0xF2 => [first & 0x7F, second & 0x7F],
+        0xF1 | 0xF3 => [first & 0x7F, 0],
+        _ => [0, 0],
     }
 }
 

@@ -1584,8 +1584,9 @@ pub enum BusEvent<'a> {
         bytes: &'a [u8],
     },
     /// A MIDI 1.0 controller, channel pressure, pitch bend or program
-    /// change, as VST3 carries the plugin's output. A host sends these
-    /// through the proxies instead.
+    /// change, as VST3 carries the plugin's output, and as a host built on
+    /// JUCE sends a program change. A host sends the rest through the
+    /// proxies.
     Controller {
         /// The frame of the block.
         offset: i32,
