@@ -165,8 +165,8 @@ pub struct NoteOff {
     pub channel: Channel,
     /// Its key.
     pub key: Key,
-    /// From 0 to 1, or 0.5 if the sender gave none, as a MIDI 1.0 note-on at
-    /// velocity 0 upgrades.
+    /// From 0 to 1, or just over 0.5 if the sender gave none, as a MIDI 1.0
+    /// note-on at velocity 0 upgrades: `0x8000` of 16 bits, 0.5000076.
     pub velocity: f32,
     pub(crate) attribute: Attribute,
 }
