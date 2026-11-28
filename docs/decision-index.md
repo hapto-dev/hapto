@@ -826,7 +826,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/state.rs`: `a_block_past_the_limit_is_refused_unread`
 - test `crates/host/src/engine/process/tests.rs`: `what_ends_a_sound_is_a_note_off_a_pedal_s_release_or_a_channel_mode_message`
 - test `crates/host/tests/cabi_midi.rs`: `what_ends_a_sound_arrives_after_dense_midi_fills_the_block`, `a_midi_2_note_on_at_velocity_0_takes_no_room_kept_for_what_ends_a_sound`, `a_note_off_past_a_full_room_in_a_block_of_no_frames_still_arrives`
-- test `crates/host/tests/alloc_gate.rs`: `a_block_that_fills_the_room_past_the_part_kept_for_a_note_off_does_not_allocate`
+- test `crates/host/tests/alloc_gate.rs`: `a_block_that_fills_the_room_past_the_part_kept_for_a_note_off_does_not_allocate`, `full_midi_rooms_through_the_c_interface_do_not_allocate`, `full_note_tables_and_sysex_rooms_through_the_vst3_exporter_do_not_allocate`
 - test `examples/eq/tests/overflow.rs`: `a_block_with_more_points_than_the_room_allocates_nothing_and_lands_each_last_point`
 
 ### D73. What an activation makes of an open setup
