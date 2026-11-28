@@ -41,6 +41,7 @@ cargo hapto dev -p hapto-example-gain   # by hand, Windows: the gain standalone 
 cargo hapto dev -p hapto-example-gain --host   # by hand, Windows: the same through the dev host, in VST3 and, after its switch, the C interface
 cargo test -p cargo-hapto -- --ignored   # full run, Windows: `cargo hapto init` writes a gain and an instrument with this checkout's crates, and each builds and passes its tests
 cargo hapto validate -p hapto-example-eq   # full run (the validator lane), Windows, with pluginval 1.0.4 on the PATH or in PLUGINVAL
+cargo hapto validate -p hapto-example-midi-probe   # full run (the validator lane): the same, for a plugin that takes and sends MIDI
 ```
 
 ## CI lanes
@@ -85,8 +86,8 @@ real-time sanitizer, which needs Linux.
 | `cross check` (aarch64 Linux, aarch64 Android) | The core, the bridge and the C interface type-check for those targets. Nothing is linked or run. |
 | `cargo deny` | Every dependency of the workspace has a licence `deny.toml` lists, no advisory applies (two, in the benchmark harness, are named there), no source is outside crates.io. It does not read `fuzz/`, which is outside the workspace and whose libFuzzer is under NCSA. |
 | `coverage` | Line coverage of the code Linux builds is at least 92 % (see [Coverage](#coverage)). |
-| `plugin validators (windows)`: pluginval | pluginval 1.0.4, pinned by hash, passes the example EQ's VST3 bundle at strictness level 5 without a GUI, run in the validator's own process, through `cargo hapto validate`, which lays the bundle out as an author's is. It does not show what a real host does with it. |
-| `plugin validators (windows)`: The Steinberg validator | The Steinberg validator, built from the VST3 SDK at a pinned commit, passes the same bundle. It runs whether or not pluginval passed. |
+| `plugin validators (windows)`: pluginval | pluginval 1.0.4, pinned by hash, passes the example EQ's VST3 bundle and the MIDI probe's at strictness level 5 without a GUI, run in the validator's own process, through `cargo hapto validate`, which lays each bundle out as an author's is. The probe takes and sends MIDI, so its controller proxies, note expressions and event buses are checked too. It does not show what a real host does with them. |
+| `plugin validators (windows)`: The Steinberg validator | The Steinberg validator, built from the VST3 SDK at a pinned commit, passes the same bundles. Each run goes on whether or not one before it passed. |
 | `cargo hapto init (windows)` | A crate `cargo hapto init` writes, with this checkout's crates, builds and passes its own tests, its page map matching its declarations, so a change to the crates cannot break the template unseen. |
 | `benchmarks` | On a pull request, no benchmark's instruction count grew more than 2 % against the base (see [Benchmarks](#benchmarks)). |
 | `core builds alone`: No window, WebView or host dependency | No core crate or `hapto-bridge` links a window, WebView, UI toolkit or plugin-format crate, and no crate depends on one of its own layer or above (see [Repository checks](#repository-checks)). |
