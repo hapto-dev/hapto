@@ -554,7 +554,11 @@ impl<'a> MidiOut<'a> {
         MidiOut { packets }
     }
 
-    /// Encodes `message` anew and sends it at `frame`.
+    /// Encodes `message` anew and sends it at `frame`, which counts from the
+    /// block's start: from inside a span, the span's own frame plus its
+    /// [`start`].
+    ///
+    /// [`start`]: https://docs.rs/hapto-host/latest/hapto_host/struct.Span.html#structfield.start
     ///
     /// The message can be the plugin's own, a note moved with
     /// [`NoteOn::with_key`](crate::NoteOn::with_key), or a message that
