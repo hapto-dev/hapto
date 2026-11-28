@@ -216,10 +216,13 @@ typedef struct HaptoProcess {
     // block. It drops one longer than its limit of 8,192 data bytes, or
     // one whose packets would leave no room for a packet of each message
     // after it, and counts it once. Other packets past the room are
-    // dropped and counted. So pass a SysEx whole in one block, and pass a
-    // block's messages even past the room, so a note-off behind a long
-    // SysEx arrives. A SysEx that the caller splits across blocks is not
-    // protected. It may arrive cut, or count twice.
+    // dropped and counted. The last eighth of the room, 256 packets,
+    // takes only what ends a sound: a note-off, a MIDI 1.0 note-on at
+    // velocity 0, a pedal's release and controllers 120 to 127. So pass a
+    // SysEx whole in one block, and pass a block's messages even past the
+    // room, so a note-off behind a long SysEx or dense MIDI arrives. A
+    // SysEx that the caller splits across blocks is not protected. It may
+    // arrive cut, or count twice.
     const HaptoPacket* midi_in;
     // Room for the block's MIDI out, as `midi_out_capacity` packets, or
     // null for none.

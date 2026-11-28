@@ -4,10 +4,10 @@ use std::sync::Arc;
 use hapto_learn::{Config, Control, Learn, Learned, Mapping, Source, Takes};
 use hapto_params::{Kind, ParamDecl, ParamId, ParamSet};
 use hapto_ump::{
-    ChannelMessage, ChannelVoice, EventList, Midi1Message, Midi1Voice, Origin, Upgrade,
+    Attribute, ChannelMessage, ChannelVoice, EventList, Midi1Message, Midi1Voice, Origin, Upgrade,
 };
 
-use super::{Active, Rank, fill, keep, pieces};
+use super::{Active, Rank, ends_a_sound, fill, keep, pieces};
 use crate::layout::{AnyLayout, Width};
 use crate::{Block, Event, Processor, Status};
 
@@ -572,4 +572,75 @@ fn a_panic_while_a_block_takes_its_midi_never_plays_the_kept_midi_again() {
         heads(&audio).is_empty(),
         "the note was the panicked block's"
     );
+}
+
+#[test]
+fn what_ends_a_sound_is_a_note_off_a_pedal_s_release_or_a_channel_mode_message() {
+    let midi_1 = |message| {
+        Midi1Voice {
+            group: 0,
+            channel: 3,
+            message,
+        }
+        .event(0)
+    };
+    let midi_2 = |message| {
+        ChannelVoice {
+            group: 2,
+            channel: 0,
+            message,
+        }
+        .event(0)
+    };
+    let cc_1 = |controller, value| midi_1(Midi1Message::ControlChange { controller, value });
+    let cc_2 = |controller, value| midi_2(ChannelMessage::ControlChange { controller, value });
+    let ends = [
+        midi_1(Midi1Message::NoteOff {
+            note: 60,
+            velocity: 64,
+        }),
+        midi_1(Midi1Message::NoteOn {
+            note: 60,
+            velocity: 0,
+        }),
+        midi_2(ChannelMessage::NoteOff {
+            note: 60,
+            velocity: 0,
+            attribute: Attribute::NONE,
+        }),
+        cc_1(64, 63),
+        cc_1(66, 0),
+        cc_1(67, 10),
+        cc_2(64, 0x7FFF_FFFF),
+        cc_1(120, 0),
+        cc_1(123, 0),
+        cc_2(127, 0),
+    ];
+    let others = [
+        midi_1(Midi1Message::NoteOn {
+            note: 60,
+            velocity: 1,
+        }),
+        // MIDI 2.0 reads a note-on at velocity 0 as a note.
+        midi_2(ChannelMessage::NoteOn {
+            note: 60,
+            velocity: 0,
+            attribute: Attribute::NONE,
+        }),
+        // A pedal pressed, and controllers that end nothing.
+        cc_1(64, 64),
+        cc_2(64, 0x8000_0000),
+        cc_1(65, 0),
+        cc_1(1, 0),
+        cc_2(119, 0),
+        midi_1(Midi1Message::PitchBend { value: 0x2000 }),
+        // The timing clock.
+        Event::new(0, [0x10F8_0000, 0, 0, 0]),
+    ];
+    for event in ends {
+        assert!(ends_a_sound(&event), "{event:?}");
+    }
+    for event in others {
+        assert!(!ends_a_sound(&event), "{event:?}");
+    }
 }

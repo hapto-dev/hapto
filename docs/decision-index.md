@@ -814,11 +814,15 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/vst3/component.rs`: `read_changes`
 - `crates/host/src/vst3/stream.rs`: `read_all`
 - `crates/host/src/vst3/component/midi.rs`: `read_controllers`, `event_count`
+- `crates/host/src/engine/process.rs`: `MidiIn`, `MidiIn::room`, `MidiIn::has_room`, `ENDING_SHARE`, `Arrivals::open`, `Arrivals::push`, `ends_a_sound`
 - test `crates/host/src/cabi/tests.rs`: `an_activation_past_the_block_size_limit_builds_for_the_limit`
 - test `crates/host/src/engine/automation.rs`: `a_queue_whose_reads_fail_is_read_no_further_than_the_block_has_room`, `a_first_queue_whose_last_read_fails_still_wins_over_a_repeat`, `while_another_block_holds_the_room_a_repeat_stands_and_takes_a_place`, `a_queue_given_no_room_lands_its_last_point_and_counts_only_the_rest_dropped`
 - test `crates/host/src/vst3/tests.rs`: `a_host_claiming_more_queues_than_parameters_is_walked_no_further`, `queues_for_ids_the_plugin_does_not_know_never_starve_its_own`, `a_block_moving_every_proxy_of_learn_s_grid_still_reaches_the_plugin_s_own_queue`, `a_parameter_in_two_queues_takes_one_parameter_s_place_and_its_first_queue_wins`, `the_first_queue_for_a_parameter_wins_wherever_the_repeat_comes`, `a_host_claiming_millions_of_queues_it_does_not_know_is_walked_a_bounded_way`, `a_queue_claiming_millions_of_points_it_cannot_give_is_read_as_far_as_there_is_room`, `a_queue_claiming_millions_of_points_is_read_as_far_as_there_is_room`, `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`
-- test `crates/host/src/vst3/tests/midi.rs`: `a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_room`, `a_host_whose_reads_fail_is_read_no_further_than_the_block_has_room`
+- test `crates/host/src/vst3/tests/midi.rs`: `a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_room`, `a_host_whose_reads_fail_is_read_no_further_than_the_block_has_room`, `with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room`
 - test `crates/host/tests/state.rs`: `a_block_past_the_limit_is_refused_unread`
+- test `crates/host/src/engine/process/tests.rs`: `what_ends_a_sound_is_a_note_off_a_pedal_s_release_or_a_channel_mode_message`
+- test `crates/host/tests/cabi_midi.rs`: `what_ends_a_sound_arrives_after_dense_midi_fills_the_block`, `a_midi_2_note_on_at_velocity_0_takes_no_room_kept_for_what_ends_a_sound`, `a_note_off_past_a_full_room_in_a_block_of_no_frames_still_arrives`
+- test `crates/host/tests/alloc_gate.rs`: `a_block_that_fills_the_room_past_the_part_kept_for_a_note_off_does_not_allocate`
 - test `examples/eq/tests/overflow.rs`: `a_block_with_more_points_than_the_room_allocates_nothing_and_lands_each_last_point`
 
 ### D73. What an activation makes of an open setup

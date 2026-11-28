@@ -677,6 +677,74 @@ fn a_sysex_that_a_message_on_its_group_cuts_short_does_not_go_out() {
     }
 }
 
+/// 2,100 points of the mod wheel (1) over frames 0 to 14, more than a
+/// block's room, then `last` at frame 15.
+fn wheel_then(last: HaptoPacket) -> Vec<HaptoPacket> {
+    let mut midi_in: Vec<HaptoPacket> = (0..2_100_u32)
+        .map(|index| packet(index * 15 / 2_100, 0x20B0_0100 | (index % 128)))
+        .collect();
+    midi_in.push(last);
+    midi_in
+}
+
+/// The wheel's points that a full block keeps: its room, less the share
+/// kept for what ends a sound.
+const WHEEL_KEPT: usize = 2_048 - 256;
+
+#[test]
+fn what_ends_a_sound_arrives_after_dense_midi_fills_the_block() {
+    let host = recording();
+    let releases = [
+        // A note-off, then a MIDI 1.0 note-on at velocity 0, as a keyboard
+        // sends most releases.
+        (packet(15, 0x2080_3C40), "note off C4"),
+        (packet(15, 0x2090_3C00), "note off C4"),
+        // The sustain pedal (64) released.
+        (
+            packet(15, 0x20B0_4000),
+            "controller 64 (Sustain Pedal) 0.000",
+        ),
+    ];
+    for (last, line) in releases {
+        heard(&host, &[packet(0, 0x2090_3C7F)]);
+        let (messages, dropped) = heard(&host, &wheel_then(last));
+        assert_eq!(messages.len(), WHEEL_KEPT + 1, "{line}");
+        let (frame, heard) = messages.last().expect("one at least");
+        assert_eq!(*frame, 15, "{line}");
+        assert!(heard.starts_with(line), "{heard}");
+        assert_eq!(dropped.messages, (2_100 - WHEEL_KEPT) as u64, "{line}");
+    }
+}
+
+#[test]
+fn a_midi_2_note_on_at_velocity_0_takes_no_room_kept_for_what_ends_a_sound() {
+    let host = recording();
+    let quiet = HaptoPacket {
+        frame: 15,
+        words: [0x4090_3C00, 0, 0, 0],
+    };
+    let (messages, dropped) = heard(&host, &wheel_then(quiet));
+    assert_eq!(messages.len(), WHEEL_KEPT, "a note in MIDI 2.0");
+    assert_eq!(dropped.messages, (2_100 - WHEEL_KEPT + 1) as u64);
+}
+
+#[test]
+fn a_note_off_past_a_full_room_in_a_block_of_no_frames_still_arrives() {
+    let host = recording();
+    heard(&host, &[packet(0, 0x2090_3C7F)]);
+    assert_eq!(
+        heard_in(&host, 0, &wheel_then(packet(15, 0x2080_3C40)), 0),
+        None
+    );
+    let (messages, dropped) = heard_in(&host, 16, &[], 0).expect("played");
+    assert_eq!(messages.len(), WHEEL_KEPT + 1);
+    assert!(
+        messages[WHEEL_KEPT].1.starts_with("note off C4"),
+        "{messages:?}"
+    );
+    assert_eq!(dropped.messages, (2_100 - WHEEL_KEPT) as u64);
+}
+
 #[test]
 fn the_messages_a_caller_lost_reach_the_plugin_as_lost_messages() {
     let host = recording();

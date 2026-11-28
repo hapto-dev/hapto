@@ -1833,6 +1833,21 @@ fails using it up too, so a host that claims more points than it can give is
 read no further than the room. They leave room for every event the event list
 claims, up to its 65,536, so dense controllers drop no note-off.
 
+The last eighth of a block's room in, 256 of its 2,048 packets, is kept for
+what ends a sound, whichever exporter fills it: a note-off of either protocol,
+a MIDI 1.0 note-on at velocity 0, a pedal's release (64, 66 or 67 below the
+middle of its range) and the channel mode messages (120 to 127). A MIDI 2.0
+note-on at velocity 0 is a note, so it is not one of them. Dense MIDI then
+costs a note-on or a step of a sweep, never a sound left on, as the recovery
+of RTP-MIDI, MIDI over a network, does for a receiver that lost packets. The
+part kept is room for a note-off of every note the decoder holds, or for All
+Notes Off and each pedal's release on all 16 channels. A SysEx, and VST3's
+count of the controllers it may still read, take the rest of the room alone,
+and the MIDI kept from blocks of no frames fills the room from its front, so
+nothing but what ends a sound takes the part kept. JUCE, nih-plug and iPlug2
+grow their lists instead, so a plugin built on them never drops MIDI for lack
+of room. Hapto's rooms are fixed, so it keeps this part for what ends a sound.
+
 **Alternatives.** The alternatives were other sizes, 256 MiB for the state say,
 room per queue rather than shared, or a setup past the frame limit refused
 rather than built for the limit.

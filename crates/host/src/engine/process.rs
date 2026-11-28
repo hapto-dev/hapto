@@ -23,10 +23,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
 use hapto_learn::LearnAudio;
+use hapto_midi::controller::number;
 use hapto_midi::{Decoder, MidiList, MidiOut};
 use hapto_params::audio_thread;
-use hapto_ump::SysEx7;
-use hapto_ump::Upgrade;
+use hapto_ump::{ChannelMessage, Midi1Message, SysEx7, Upgrade};
 
 use super::{Engine, HostLink, Points, Setup};
 use crate::boundary::{AudioSlot, Channels, FlushDenormals};
@@ -167,6 +167,17 @@ impl<R> Active<R> {
 /// that they came, because VST3 hands each controller over in a queue of its
 /// own and its notes in a list beside them. Once they are in order, MIDI 1.0
 /// is upgraded to MIDI 2.0, so nothing above interprets MIDI 1.0.
+///
+/// The last eighth of the block's room is kept for what ends a sound, as
+/// [`ends_a_sound`] says. A packet that does not end one is dropped and
+/// counted once the rest of the room is full, so dense MIDI can cost a
+/// note-on or a step of a sweep, but never the note-off or the pedal's
+/// release that a sound waits for. That share is 256 packets of
+/// [`MAX_EVENTS`](crate::MAX_EVENTS), room for a note-off of every note that
+/// the decoder holds, or for All Notes Off and each pedal's release on all 16
+/// channels. It does not cover more than that past a full room, such as a
+/// note-off for every key of every channel at once, nor MIDI lost before the
+/// engine or on the way out.
 #[cfg_attr(
     not(any(feature = "standalone", feature = "cabi", feature = "vst3", test)),
     expect(dead_code, reason = "no exporter is built")
@@ -202,27 +213,33 @@ impl MidiIn<'_> {
         self.arrivals.push(event, rank);
     }
 
-    /// Returns whether the block has room for another packet.
+    /// Returns whether the block has room for another packet, if it ends a
+    /// sound.
     ///
     /// An exporter stops reading there if its host claims more packets than
-    /// fit.
+    /// fit. It reads on past [`room`](Self::room), so a note-off after dense
+    /// MIDI still arrives.
     #[cfg_attr(
         not(feature = "vst3"),
         expect(dead_code, reason = "VST3 alone reads a host's claims")
     )]
     pub(crate) fn has_room(&self) -> bool {
-        self.room() > 0
+        self.arrivals.room() > self.arrivals.packets.len()
     }
 
-    /// Returns how many more packets the block has room for, less what
-    /// waits from blocks of no frames.
+    /// Returns how many more packets the block has room for that do not end
+    /// a sound: its room less what waits from blocks of no frames, and less
+    /// the part kept for what ends a sound.
+    ///
+    /// A SysEx and an exporter's count of the packets it may still read take
+    /// this room alone, so nothing but what ends a sound takes the part kept.
     #[cfg_attr(
         not(any(feature = "cabi", feature = "vst3", test)),
         expect(dead_code, reason = "no exporter reads a host's claims")
     )]
     pub(crate) fn room(&self) -> usize {
         self.arrivals
-            .room()
+            .open()
             .saturating_sub(self.arrivals.packets.len())
     }
 
@@ -300,6 +317,10 @@ pub(crate) enum Rank {
     Rest,
 }
 
+/// How much of a block's room is kept for what ends a sound, as a share of
+/// it: an eighth, as [`MidiIn`] says.
+const ENDING_SHARE: usize = 8;
+
 /// The block's MIDI in as the exporter hands it over.
 ///
 /// Each packet keeps its rank and the order that it came in, so the packets
@@ -309,6 +330,9 @@ struct Arrivals {
     packets: Vec<(Event, Rank, usize)>,
     /// The room that MIDI waiting from blocks of no frames takes.
     reserved: usize,
+    /// The last part of the room, which only a packet that ends a sound
+    /// takes.
+    ending: usize,
     /// The messages past the room, or lost before it.
     dropped: u32,
     /// The whole SysEx that the exporter dropped.
@@ -320,6 +344,7 @@ impl Arrivals {
         Arrivals {
             packets: Vec::with_capacity(room),
             reserved: 0,
+            ending: room / ENDING_SHARE,
             dropped: 0,
             sysex: 0,
         }
@@ -330,9 +355,24 @@ impl Arrivals {
         self.packets.capacity().saturating_sub(self.reserved)
     }
 
-    /// Adds `event` at `rank` if there is room, without allocating.
+    /// Returns the block's room for a packet that does not end a sound, which
+    /// stops short of the kept part. What waits came first, so it fills the
+    /// room from the front.
+    fn open(&self) -> usize {
+        self.packets
+            .capacity()
+            .saturating_sub(self.ending)
+            .saturating_sub(self.reserved)
+    }
+
+    /// Adds `event` at `rank` if there is room for it, without allocating.
     fn push(&mut self, event: Event, rank: Rank) {
-        if self.packets.len() < self.room() {
+        let room = if ends_a_sound(&event) {
+            self.room()
+        } else {
+            self.open()
+        };
+        if self.packets.len() < room {
             let order = self.packets.len();
             self.packets.push((event, rank, order));
         } else {
@@ -352,6 +392,43 @@ impl Arrivals {
         // without allocating, keeps the order that they came in.
         self.packets
             .sort_unstable_by_key(|&(event, rank, order)| (event.offset, rank, order));
+    }
+}
+
+/// Returns whether `event` ends a sound, in either protocol, because it is
+/// one of these:
+///
+/// - a note-off, or a MIDI 1.0 note-on at velocity 0, the commonest release a
+///   keyboard sends
+/// - a pedal's release: sustain (64), sostenuto (66) or soft (67) below the
+///   middle of its range
+/// - a channel mode message (controllers 120 to 127), such as All Notes Off
+///
+/// A MIDI 2.0 note-on at velocity 0 starts a note, as MIDI 2.0 reads it.
+fn ends_a_sound(event: &Event) -> bool {
+    if let Some(voice) = event.midi1_voice() {
+        return match voice.message {
+            Midi1Message::NoteOff { .. } | Midi1Message::NoteOn { velocity: 0, .. } => true,
+            Midi1Message::ControlChange { controller, value } => releases(controller, value < 64),
+            _ => false,
+        };
+    }
+    match event.channel_voice().map(|voice| voice.message) {
+        Some(ChannelMessage::NoteOff { .. }) => true,
+        Some(ChannelMessage::ControlChange { controller, value }) => {
+            releases(controller, value < 0x8000_0000)
+        }
+        _ => false,
+    }
+}
+
+/// Returns whether a control change of `controller` ends a sound, with
+/// `low` its value's place below the middle of its range.
+fn releases(controller: u8, low: bool) -> bool {
+    match controller {
+        number::SUSTAIN | number::SOSTENUTO | number::SOFT => low,
+        120..=127 => true,
+        _ => false,
     }
 }
 

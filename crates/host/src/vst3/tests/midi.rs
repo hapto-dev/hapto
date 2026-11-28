@@ -490,9 +490,10 @@ fn a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_r
             (midi.len(), midi.dropped().messages, note)
         })
         .expect("active");
-    // The block holds 2048 packets, with room left for the note, and the
+    // The block holds 1,792 packets that end no sound, its room less the
+    // part kept for what does, with room left for the note, and the
     // controllers' other points are counted as dropped.
-    assert_eq!((count, dropped, note), (2048, 3000 - 2047, true));
+    assert_eq!((count, dropped, note), (1792, 3000 - 1791, true));
 }
 
 #[test]
@@ -509,14 +510,14 @@ fn a_host_whose_reads_fail_is_read_no_further_than_the_block_has_room() {
             i32::MAX,
         )
         .expect("played");
-    assert_eq!(reads, 2048, "a failed read uses up the room too");
+    assert_eq!(reads, 1792, "a failed read uses up the room too");
     let (count, dropped) = host
         .component()
         .heard(|midi| (midi.len(), midi.dropped().messages))
         .expect("active");
     assert_eq!(
         (count, dropped),
-        (1, u64::from(i32::MAX.unsigned_abs()) - 2048)
+        (1, u64::from(i32::MAX.unsigned_abs()) - 1792)
     );
 }
 
@@ -825,10 +826,13 @@ fn with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room()
     assert_eq!(host.flush(&[], &[(volume, &kept)]), Ok(()));
     let later: Vec<(i32, f64)> = vec![(1, 0.25); 100];
     play(&mut host, &[note_off(5, 60, -1)], &[(volume, &later)]);
+    // The kept points fill the 1,792 packets that end no sound, so 208 of
+    // them and the later 100 are dropped, and the note-off takes the part
+    // kept for what ends a sound.
     let (_, notes, dropped) = sysex_and_notes(&host);
     assert_eq!(
         (notes, dropped.messages),
-        (1, 53),
+        (1, 208 + 100),
         "the room's 2,048 shared"
     );
 }

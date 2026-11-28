@@ -390,6 +390,48 @@ fn a_block_of_no_frames_and_the_block_after_it_through_the_c_interface_do_not_al
     assert_eq!(host.faults(), 0);
 }
 
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn a_block_that_fills_the_room_past_the_part_kept_for_a_note_off_does_not_allocate() {
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+
+    let host = TestHost::<Learned>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    // 2,100 points of the mod wheel, more than a block's room, then a
+    // note-off, which takes the part of the room kept for what ends a sound.
+    let mut midi_in: Vec<HaptoPacket> = (0..2_100_u32)
+        .map(|index| HaptoPacket {
+            frame: index / 10,
+            words: [0x20B0_0100 | (index % 128), 0, 0, 0],
+        })
+        .collect();
+    midi_in.push(HaptoPacket {
+        frame: 255,
+        words: [0x2080_3C40, 0, 0, 0],
+    });
+    let mut out = vec![HaptoPacket::NONE; 2_048];
+    let (mut left, mut right) = (vec![0.25f32; 256], vec![-0.25f32; 256]);
+    let mut sent = 0;
+    assert_no_allocations("blocks that fill the room past the part kept", || {
+        for midi_1_out in [false, true] {
+            for _ in 0..4 {
+                let midi = MidiBlock {
+                    midi_in: &midi_in,
+                    midi_out: &mut out,
+                    midi_1_out,
+                    midi_in_dropped: 0,
+                };
+                let block = &mut [&mut left[..], &mut right[..]];
+                sent += host.process_with_midi(block, 256, midi).1;
+            }
+        }
+    });
+    // The 1,792 of the wheel's points that end no sound fit, then the
+    // note-off, each time.
+    assert_eq!(sent, 8 * (1_792 + 1));
+    assert_eq!(host.faults(), 0);
+}
+
 #[cfg(all(feature = "vst3", feature = "test-host"))]
 #[test]
 fn a_block_of_notes_controllers_and_sysex_through_the_vst3_exporter_does_not_allocate() {
