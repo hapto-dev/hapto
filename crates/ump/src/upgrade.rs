@@ -82,11 +82,16 @@ use crate::{
 ///     channel: 0,
 ///     message: Midi1Message::ControlChange { controller, value },
 /// };
-/// // NRPN 2, 5 at 100, sent at frame 1, then its low byte moved alone.
-/// let sent = [cc(99, 2), cc(98, 5), cc(6, 100), cc(38, 0)].map(|cc| cc.event(1));
+/// // NRPN 2, 5 at 100, sent at frame 1, then its low byte moved alone at 5.
+/// let sent = [
+///     cc(99, 2).event(1),
+///     cc(98, 5).event(1),
+///     cc(6, 100).event(1),
+///     cc(38, 0).event(1),
+///     cc(38, 1).event(5),
+/// ];
 /// let mut upgraded = EventList::with_capacity(4);
 /// upgrade.block(&sent, &mut upgraded);
-/// upgrade.block(&[cc(38, 1).event(5)], &mut upgraded);
 ///
 /// // One MIDI 2.0 message for the pair sent at one frame, and one for the
 /// // low byte that refines it later.
