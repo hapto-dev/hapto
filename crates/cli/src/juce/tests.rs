@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{cmake, exported_type, settings_test, write_settings_test};
+use super::{adapter_of, cmake, exported_type, settings_test, write_settings_test};
 use crate::workspace::Plugin;
 
 /// A folder of this name for one run of the tests, empty.
@@ -12,6 +12,35 @@ fn temp(name: &str) -> PathBuf {
         .join(format!("{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     dir
+}
+
+#[test]
+fn the_adapter_is_the_one_beside_the_hapto_host_the_crate_builds_against() {
+    // Another checkout than the one this command was built from.
+    let other = temp("other-checkout");
+    fs::create_dir_all(other.join("crates/host")).expect("made");
+    fs::create_dir_all(other.join("adapters/juce")).expect("made");
+    let adapter = other.join("adapters/juce/HaptoJuce.cmake");
+    fs::write(&adapter, "").expect("written");
+    let resolving = |manifest: &Path| {
+        serde_json::json!({
+            "packages": [
+                {"name": "serde", "manifest_path": "elsewhere/Cargo.toml"},
+                {"name": "hapto-host", "manifest_path": manifest},
+            ]
+        })
+    };
+    let found = adapter_of(&resolving(&other.join("crates/host/Cargo.toml")));
+    assert_eq!(found.expect("beside it"), adapter);
+    // A hapto-host with no adapter beside it, as a published crate's, and
+    // a crate that builds against none.
+    fs::remove_file(&adapter).expect("removed");
+    let found = adapter_of(&resolving(&other.join("crates/host/Cargo.toml")));
+    let error = found.expect_err("none beside it").to_string();
+    assert!(error.contains("no JUCE adapter"), "{error}");
+    let none = adapter_of(&serde_json::json!({"packages": []}));
+    assert!(none.is_err());
+    let _ = fs::remove_dir_all(other);
 }
 
 #[test]

@@ -16,8 +16,7 @@ use std::process::Command;
 
 use anyhow::{Context as _, Result, bail};
 
-use crate::init;
-use crate::tool::{generating_test, run};
+use crate::tool::{cargo, generating_test, output, run};
 use crate::workspace::{Plugin, Workspace};
 
 /// The options of `cargo hapto juce`.
@@ -39,9 +38,10 @@ const SETTINGS_TEST: &str = include_str!("../template/tests/juce_settings.rs.tmp
 /// # Errors
 ///
 /// Returns an error if the crate has no `juce_settings` test and exports no
-/// plugin through the C interface to write one for, or if the test fails
+/// plugin through the C interface to write one for, if the test fails
 /// because a parameter key's JUCE id collides or, in CI, the settings do not
-/// match the plugin's `INFO`.
+/// match the plugin's `INFO`, or if no adapter is beside the `hapto-host`
+/// that the crate builds against.
 pub(crate) fn run_juce(options: &Options) -> Result<()> {
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
     if !plugin.has_juce_settings_test {
@@ -53,9 +53,62 @@ pub(crate) fn run_juce(options: &Options) -> Result<()> {
         &mut settings_test(&plugin.package, &workspace.root, ci.as_deref()),
         "the JUCE adapter's settings",
     )?;
-    let adapter = format!("{}/adapters/juce/HaptoJuce.cmake", init::checkout(None)?);
+    let adapter = adapter(&workspace.root)?;
     println!("{}", cmake(&plugin, &workspace.root, &adapter));
     Ok(())
+}
+
+/// Returns the JUCE adapter beside the `hapto-host` that the workspace at
+/// `root` builds against, as Cargo resolves it, so that the adapter's
+/// `hapto.h` is the plugin's.
+///
+/// # Errors
+///
+/// Returns what Cargo said when it read no metadata, or why there is no
+/// adapter, as [`adapter_of`] says.
+fn adapter(root: &Path) -> Result<String> {
+    let stdout = output(
+        cargo()
+            .args(["metadata", "--format-version", "1"])
+            .current_dir(root),
+        "cargo metadata",
+    )?;
+    let metadata = serde_json::from_str(&stdout).context("cargo metadata")?;
+    let adapter = adapter_of(&metadata)?;
+    Ok(adapter.to_string_lossy().replace('\\', "/"))
+}
+
+/// Returns where the JUCE adapter is beside the `hapto-host` that
+/// `metadata`, the output of `cargo metadata --format-version 1`, resolves:
+/// in the checkout that holds its crate.
+///
+/// # Errors
+///
+/// Returns an error if the workspace builds against no `hapto-host`, or if
+/// no adapter is in the checkout that holds it.
+fn adapter_of(metadata: &serde_json::Value) -> Result<PathBuf> {
+    let host = metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|package| package["name"] == "hapto-host")
+        .context("the crate builds against no hapto-host")?;
+    let manifest = host["manifest_path"]
+        .as_str()
+        .context("cargo metadata gave hapto-host no manifest_path")?;
+    // The manifest is `crates/host/Cargo.toml` in its checkout.
+    let checkout = Path::new(manifest)
+        .ancestors()
+        .nth(3)
+        .context("hapto-host's manifest is in no checkout")?;
+    let adapter = checkout.join("adapters/juce/HaptoJuce.cmake");
+    if !adapter.is_file() {
+        bail!(
+            "{} has no JUCE adapter beside the hapto-host that the crate builds against",
+            checkout.display()
+        );
+    }
+    Ok(adapter)
 }
 
 /// Writes `plugin`'s `juce_settings` test, for the plugin type that its

@@ -712,11 +712,11 @@ move its line here; when a decision gains code, add one.
 - `.github/workflows/juce-adapter.yml`: module
 - `adapters/juce/HaptoJuce.cmake`: `hapto_add_juce_plugin`, `_hapto_apple_build`
 - `crates/host/src/cabi/juce.rs`: `juce_settings`
-- `crates/cli/src/juce.rs`: module, `run_juce`, `write_settings_test`, `exported_type`, `cmake`
+- `crates/cli/src/juce.rs`: module, `run_juce`, `write_settings_test`, `exported_type`, `cmake`, `adapter`, `adapter_of`
 - `crates/cli/template/tests/juce_settings.rs.tmpl`: module
 - `crates/cli/src/init.rs`: `FILES`, `INSTRUMENT_FILES`
 - test `crates/cli/src/init/tests.rs`: `a_new_crate_carries_no_juce_files`
-- test `crates/cli/src/juce/tests.rs`: `the_plugin_a_library_exports_through_the_c_interface_is_found_by_its_export`, `a_crate_without_the_settings_test_gets_one_for_the_plugin_it_exports`
+- test `crates/cli/src/juce/tests.rs`: `the_plugin_a_library_exports_through_the_c_interface_is_found_by_its_export`, `a_crate_without_the_settings_test_gets_one_for_the_plugin_it_exports`, `the_adapter_is_the_one_beside_the_hapto_host_the_crate_builds_against`
 
 ### D65. What a host sees through JUCE
 
