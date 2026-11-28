@@ -60,6 +60,13 @@ impl NoteOn {
     /// note sent beside the original takes an id of the plugin's own, with
     /// [`with_id`](Self::with_id).
     ///
+    /// The rest of the note moves too, or it is left behind: its note-off,
+    /// which [`off`](Self::off) makes from the moved note-on, its own
+    /// messages, whose [`NoteKey`] names its key, and a
+    /// [`NotePitch`](Message::NotePitch), which is absolute, by the same
+    /// interval. A note-off left on the old key never ends the moved note
+    /// where MIDI 1.0 carries it, since MIDI 1.0 ends a note by its key.
+    ///
     /// # Examples
     ///
     /// ```

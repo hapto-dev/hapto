@@ -4116,13 +4116,15 @@ with its note-on, as MIDI 2.0's pitch attribute, or on its own, as registered
 per-note controller 3. Relative registered and assignable controllers are not
 decoded: a plugin that steps by them reads its packets. A plugin moves a note to
 another key with `NoteOn::with_key`, its own pitch moving with it, and keeps its
-id, so its host knows it as the note it came from. A note it sends beside one it
-read, a chord's say, takes an id of its own, `NoteId::own`, which never meets a
-host's or one the decoder makes up. `Controller::registered` refuses 0/0, the
-bend range, which would never read. A note-off keeps its attribute, which Hapto
-doesn't read, in a private field with an accessor, as a note-on does, so a
-note-off sent on carries it back. `NoteKey` is non-exhaustive and made with
-`NoteKey::new`, so both types can gain a field without breaking a plugin.
+id, so its host knows it as the note it came from; its note-off and its own
+messages move with it, or MIDI 1.0, which ends a note by its key, leaves it
+sounding. A note it sends beside one it read, a chord's say, takes an id of its
+own, `NoteId::own`, which never meets a host's or one the decoder makes up.
+`Controller::registered` refuses 0/0, the bend range, which would never read. A
+note-off keeps its attribute, which Hapto doesn't read, in a private field with
+an accessor, as a note-on does, so a note-off sent on carries it back. `NoteKey`
+is non-exhaustive and made with `NoteKey::new`, so both types can gain a field
+without breaking a plugin.
 
 A SysEx comes whole once its last packet does, from a buffer the decoder made.
 A 7-bit SysEx comes whole up to `SYSEX_BYTES`, 8,192 bytes, which admits a
