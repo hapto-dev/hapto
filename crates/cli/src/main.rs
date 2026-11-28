@@ -77,8 +77,9 @@ enum Command {
     /// PATH.
     Validate(validate::Options),
     /// Write the crate's JUCE adapter settings, `hapto-juce.cmake`, through
-    /// its `juce_settings` test, and print the CMake that builds the crate
-    /// through the adapter as AU, AAX or a JUCE VST3.
+    /// its `juce_settings` test, which it adds first to a crate that has
+    /// none, and print the CMake that builds the crate through the adapter
+    /// as AU, AAX or a JUCE VST3.
     ///
     /// In CI it checks the settings instead, and fails if they are out of
     /// date with the plugin's `INFO`.

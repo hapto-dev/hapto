@@ -100,7 +100,7 @@ comments never cite an id: they state the reason in words, and
 | D61 | [Who flushes denormals to zero? (the comparison's fairness row)](#d61-who-flushes-denormals) | Every exporter, around every `process` call: FTZ and DAZ on x86, FZ on AArch64, restoring the host's setting after, so no plugin has to. | decided |
 | D62 | [What shape is the C interface the JUCE adapter is driven by? (H5, D51, D60)](#d62-the-c-interface-for-the-juce-adapter) | One exported symbol, `hapto_plugin`, answering a table of function pointers, as CLAP's entry point does: the plugin's layouts and every call into an instance, each with the thread it may run on. A block's MIDI passes as UMP both ways: MIDI 1.0 or 2.0 in, and out downgraded for a caller that takes MIDI 1.0 alone. | decided |
 | D63 | [How is the C header kept true to the Rust side? (D27)](#d63-keeping-the-c-header-true) | Hapto's own generator writes `crates/host/include/hapto.h` from the Rust declarations, and the header asserts every struct's size and every field's offset as Rust laid them out. | decided |
-| D64 | [How does the JUCE adapter build a plugin? (H5, D18)](#d64-how-the-juce-adapter-builds-a-plugin) | It links the plugin crate as a static library built with only its `cabi` feature. A plugin's `hapto-juce.cmake` is its own `juce_settings` test's to write, which `cargo hapto juce` runs, and `hapto_add_juce_plugin` runs cargo and adds the adapter's one processor class. | decided |
+| D64 | [How does the JUCE adapter build a plugin? (H5, D18)](#d64-how-the-juce-adapter-builds-a-plugin) | It links the plugin crate as a static library built with only its `cabi` feature. A plugin's `hapto-juce.cmake` is its own `juce_settings` test's to write, which `cargo hapto juce` writes the first time and runs, and `hapto_add_juce_plugin` runs cargo and adds the adapter's one processor class. | decided |
 | D65 | [What does a host see of a plugin through JUCE? (D31, D53, D58, C4)](#d65-what-a-host-sees-through-juce) | What JUCE 9 makes of it, as of the JUCE EQ; checked with VST3 on Windows. Parameter ids are JUCE's hash of the key, not D31's, and the one program has the plugin's name. | decided |
 | D66 | [What does a load do with bytes after the block, and is the host told that a load failed? (H2)](#d66-bytes-after-the-block-and-a-failed-load) | Trailing NUL bytes are trimmed and the block loads, and JSON whitespace around the object loads too; any other byte after the object makes the block unrecognised. A load that fails is answered as failed, except through JUCE, whose `setStateInformation` answers nothing, so the adapter cannot tell its host. | decided |
 | D67 | [How are the rules checked that keep locking types off the audio thread? (P6, D39)](#d67-checking-the-audio-thread-locking-rule) | By a debug-build mark, `hapto_params::audio_thread`: a per-thread depth an exporter raises around everything its `process` call runs, and every call that locks asserts the mark is absent. | decided |
@@ -1577,9 +1577,14 @@ the VST3 categories, MIDI. Writing it refuses keys whose JUCE ids collide, with
 each other or with JUCE's own bypass and program parameters. A plugin's settings
 are its own `juce_settings` test's to write, as its page's parameter map is its
 `page_params` test's (D109), since a tool that linked two plugins would carry
-two sets of entry points into one binary: `cargo hapto juce` runs the test,
-which `cargo hapto init` writes, and prints the CMake that builds the plugin
-through the adapter. `cargo xtask gen` writes the example EQ's.
+two sets of entry points into one binary: `cargo hapto juce` runs the test and
+prints the CMake that builds the plugin through the adapter. A new crate from
+`cargo hapto init` carries neither the test nor the settings, so one that never
+builds through JUCE has nothing to keep up to date, and a version or a
+description it changes fails none of its tests. `cargo hapto juce` writes the
+test the first time it runs, for the plugin that the library exports through
+the C interface, and the test writes the settings. `cargo xtask gen` writes the
+example EQ's.
 
 `hapto_add_juce_plugin` in `adapters/juce/HaptoJuce.cmake` reads them, runs
 cargo on the plugin's manifest (Hapto's workspace by default, or a product's
