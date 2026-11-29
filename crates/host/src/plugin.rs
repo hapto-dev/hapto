@@ -62,7 +62,11 @@ use crate::parts::Parts;
 ///   drives as bypass, and the processor implements it. A plugin that
 ///   declares none leaves bypass to the host. None of Hapto's exporters adds a
 ///   hidden parameter, though JUCE's VST3 wrapper does when the JUCE adapter
-///   hosts the plugin.
+///   hosts the plugin. A plugin that takes MIDI and declares no bypass may
+///   miss the note-offs its host sends while it is bypassed, because its
+///   `process` does not run then, so a note held as the bypass starts can
+///   sound on when it ends. The JUCE adapter asks the plugin's reset as a
+///   host's bypass starts.
 /// - **Editor.** When the plugin hands out an [`Editor`] from
 ///   [`editor`](Self::editor), the VST3 exporter opens it in the window the
 ///   host makes, drives its size and scale, ticks it after each
