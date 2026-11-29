@@ -48,7 +48,7 @@ fn the_plugin_a_library_exports_through_the_c_interface_is_found_by_its_export()
     let source = "#[cfg(feature = \"cabi\")]
 hapto_host::export_cabi!( ToneShaper );
 ";
-    assert_eq!(exported_type(source), Some("ToneShaper"));
+    assert_eq!(exported_type(source).as_deref(), Some("ToneShaper"));
     assert_eq!(
         exported_type("hapto_host::export_vst3!(Gain);"),
         None,
@@ -56,6 +56,51 @@ hapto_host::export_cabi!( ToneShaper );
     );
     assert_eq!(exported_type("export_cabi!(plugin::Gain)"), None, "a path");
     assert_eq!(exported_type("export_cabi!()"), None, "nothing named");
+}
+
+#[test]
+fn an_export_in_a_comment_is_passed_over_for_the_real_one() {
+    let source = "//! A plugin exports itself with `export_cabi!(YourPlugin);`.
+
+// As before: export_cabi!(Old);
+/// Exports it: export_cabi!(Other);
+hapto_host::export_cabi!(Gain);
+";
+    assert_eq!(exported_type(source).as_deref(), Some("Gain"));
+}
+
+#[test]
+fn an_export_in_a_form_the_command_does_not_read_says_the_form_it_reads() {
+    let dir = temp("juce-settings-forms");
+    fs::create_dir_all(dir.join("src")).expect("a folder");
+    let lib = dir.join("src").join("lib.rs");
+    let plugin = Plugin {
+        package: "gain".to_owned(),
+        name: "Gain".to_owned(),
+        lib: "gain".to_owned(),
+        dir: dir.clone(),
+        lib_source: lib.clone(),
+        standalone: None,
+        has_param_map_test: false,
+        has_juce_settings_test: false,
+    };
+    let forms = [
+        "hapto_host::export_cabi!(crate::Gain);",
+        "hapto_host::export_cabi! { Gain }",
+        "hapto_host::export_cabi!(Gain,);",
+    ];
+    for form in forms {
+        assert_eq!(exported_type(form), None, "{form}");
+        fs::write(&lib, form).expect("written");
+        let refused = write_settings_test(&plugin).expect_err(form).to_string();
+        assert!(
+            refused.contains("`hapto_host::export_cabi!(YourPlugin);`")
+                && refused.contains("by its name alone"),
+            "{form}: {refused}"
+        );
+        assert!(!refused.contains("exports no plugin"), "{refused}");
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

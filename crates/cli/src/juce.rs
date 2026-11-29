@@ -116,23 +116,23 @@ fn adapter_of(metadata: &serde_json::Value) -> Result<PathBuf> {
 ///
 /// # Errors
 ///
-/// Returns an error if the library exports no plugin through
-/// `hapto_host::export_cabi!`, which the JUCE adapter calls, or if the test
-/// cannot be written.
+/// Returns an error if the library's source has no
+/// `hapto_host::export_cabi!(Type);` that names its type alone, which the JUCE
+/// adapter calls, or if the test cannot be written.
 fn write_settings_test(plugin: &Plugin) -> Result<PathBuf> {
     let source = fs::read_to_string(&plugin.lib_source)
         .with_context(|| plugin.lib_source.display().to_string())?;
     let Some(type_name) = exported_type(&source) else {
         bail!(
-            "{} exports no plugin through the C interface, which the JUCE adapter calls: add \
-             `hapto_host::export_cabi!(YourPlugin);` behind a `cabi` feature, as `cargo hapto \
-             init` writes it",
+            "found no `hapto_host::export_cabi!(YourPlugin);` in {}, with the type by its name \
+             alone, which the JUCE adapter calls. Write the export in that form, behind a `cabi` \
+             feature, as `cargo hapto init` writes it",
             plugin.lib_source.display()
         );
     };
     let test = SETTINGS_TEST
         .replace("{{lib}}", &plugin.lib)
-        .replace("{{type}}", type_name);
+        .replace("{{type}}", &type_name);
     let folder = plugin.dir.join("tests");
     fs::create_dir_all(&folder).with_context(|| folder.display().to_string())?;
     let path = folder.join("juce_settings.rs");
@@ -141,16 +141,22 @@ fn write_settings_test(plugin: &Plugin) -> Result<PathBuf> {
 }
 
 /// Returns the plugin type that `source`, a library's source, exports through
-/// the C interface: what its `export_cabi!` names.
-fn exported_type(source: &str) -> Option<&str> {
-    let named = source
+/// the C interface, which is what its first `export_cabi!` outside a line
+/// comment names.
+fn exported_type(source: &str) -> Option<String> {
+    let code: Vec<&str> = source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect();
+    let code = code.join("\n");
+    let named = code
         .split("export_cabi!(")
         .nth(1)?
         .split(')')
         .next()?
         .trim();
     let is_type = !named.is_empty() && named.chars().all(|c| c.is_alphanumeric() || c == '_');
-    is_type.then_some(named)
+    is_type.then(|| named.to_owned())
 }
 
 /// Returns the `juce_settings` test of `package`, run from `root` by
