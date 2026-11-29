@@ -449,6 +449,11 @@ void PluginProcessor::rankControllers (std::uint32_t count) noexcept
             role = 0;
         else if (kind == 0xB0u && controller <= 31)
             role = 1;
+        // The key packs, from the top, the frame in 32 bits, one bit for a
+        // packet that no queue holds, the place in 13, the role in 2 and the
+        // packet's index in 16. The index fits its bits only while the room
+        // has at most 65,536 packets.
+        static_assert (midiRoom <= 0x10000, "a packet's index outgrows its 16 bits of the key");
         const std::uint64_t key = static_cast<std::uint64_t> (packet.frame) << 32
                                   | static_cast<std::uint64_t> (queued ? 0u : 1u) << 31
                                   | static_cast<std::uint64_t> (juce::jmin (place, 0x1FFFu)) << 18
