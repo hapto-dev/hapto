@@ -28,7 +28,10 @@
 //   `process` returns, for writing too among the outputs. Nothing else
 //   reads or writes them meanwhile. Any two channels, in either list, are
 //   one buffer or share no float: an output may be an input's buffer, as
-//   in place.
+//   in place. `midi_in` is null or valid for reading its count of
+//   packets, `midi_out` null or valid for writing its capacity, and
+//   `midi_out_count` null or valid for writing one count, until `process`
+//   returns.
 // - A `HaptoHost`'s callbacks and context stay valid until `destroy`
 //   returns; `save`'s writer and its context, until `save` returns.
 //
@@ -48,7 +51,16 @@ extern "C" {
 // The interface's version: the adapter refuses a plugin built against
 // another. The header and the plugin are built from one commit, so it
 // moves only when the interface does.
-#define HAPTO_ABI_VERSION 2u
+#define HAPTO_ABI_VERSION 3u
+
+// A `HaptoProcess` flag for a caller that takes only MIDI 1.0 out, as
+// JUCE's `MidiBuffer` does.
+//
+// The plugin then downgrades what it sends with the specification's
+// Default Translation, to channel and system messages and 7-bit SysEx.
+// A caller that does not set it accepts any packet type, MIDI 2.0's and
+// those that MIDI 1.0 has no bytes for, such as utility and flex data.
+#define HAPTO_MIDI_OUT_1 1u
 
 // A parameter whose value is a number in a range, continuous or
 // stepped; a stepped range stays continuous to the host.
@@ -92,6 +104,15 @@ extern "C" {
 // this many, and one of 0 for 1,024 frames; a longer block plays in
 // pieces.
 #define HAPTO_MAX_FRAMES 65536u
+
+// The most MIDI packets that the plugin takes in one block, and sends.
+//
+// `midi_in` may hold more, so a SysEx too long for the room left is
+// dropped whole while the messages after it still fit, as
+// `HaptoProcess` says. Under `HAPTO_MIDI_OUT_1` a block may write up to
+// four times as many packets out, since one message can downgrade to
+// four.
+#define HAPTO_MAX_EVENTS 2048u
 
 // `tail` answers this when the output falls silent with the input.
 #define HAPTO_TAIL_NONE 0u
@@ -143,8 +164,18 @@ typedef struct HaptoLayout {
     uint32_t outputs;
 } HaptoLayout;
 
-// One block of audio. A host processing in place passes the same
-// buffers in both lists.
+// A Universal MIDI Packet at a frame of a block.
+typedef struct HaptoPacket {
+    // The packet's frame in the block, from 0.
+    uint32_t frame;
+    // The packet's words, the first of which holds its message type. A
+    // packet shorter than four words leaves the rest 0.
+    uint32_t words[4];
+} HaptoPacket;
+
+// One block of audio and MIDI.
+//
+// A host that processes in place passes the same buffers in both lists.
 typedef struct HaptoProcess {
     // `input_count` channels, each `frames` long; any may be null.
     const float* const* inputs;
@@ -157,7 +188,76 @@ typedef struct HaptoProcess {
     uint32_t output_count;
     // The frames in this block. A block longer than the activation
     // promised plays in pieces.
+    //
+    // A block of 0 frames plays nothing and writes no MIDI out, and its
+    // `midi_in` is kept, in order:
+    //
+    // - Kept packets play at frame 0 of the next block that has frames,
+    //   before that block's own, as do those of several such blocks in a
+    //   row.
+    // - They take room from that block's `HAPTO_MAX_EVENTS`, and their
+    //   drops, `midi_in_dropped` included, count in that block.
+    // - `reset` leaves them alone and runs before them. `activate`,
+    //   `deactivate` and `destroy` drop them, uncounted.
+    // - With no processor, before `activate` or after a block panicked,
+    //   a block of 0 frames drops its MIDI, uncounted.
     uint32_t frames;
+    // How many packets `midi_in` holds.
+    uint32_t midi_in_count;
+    // The block's MIDI in, as `midi_in_count` packets of MIDI 1.0 or
+    // MIDI 2.0, or null for none.
+    //
+    // The plugin upgrades MIDI 1.0. The packets may come in any order,
+    // but those at one frame are read in the order given. A packet at or
+    // past the block's end plays at the last frame.
+    //
+    // It may hold more packets than `HAPTO_MAX_EVENTS`. The plugin takes
+    // each 7-bit SysEx whole or not at all, judged by its packets in this
+    // block. It drops one longer than its limit of 8,192 data bytes, or
+    // one whose packets would leave no room for a packet of each message
+    // after it, and counts it once. Other packets past the room are
+    // dropped and counted. So pass a SysEx whole in one block, and pass a
+    // block's messages even past the room, so a note-off behind a long
+    // SysEx arrives. A SysEx that the caller splits across blocks is not
+    // protected. It may arrive cut, or count twice.
+    const HaptoPacket* midi_in;
+    // Room for the block's MIDI out, as `midi_out_capacity` packets, or
+    // null for none.
+    //
+    // The plugin writes them in the order that it sent them, each at a
+    // frame of the block. Under `HAPTO_MIDI_OUT_1` a message may become
+    // as many as four packets, so a block may write up to four times
+    // `HAPTO_MAX_EVENTS`. What is whole, and what gives way:
+    //
+    // - A message that downgrades to several packets and a 7-bit SysEx
+    //   are written whole or not at all.
+    // - A 7-bit SysEx is written only when the room has space for it and
+    //   for every message that arrives between its packets. So a caller
+    //   whose room is short gets those messages without the SysEx.
+    // - To a caller without `HAPTO_MIDI_OUT_1`, an 8-bit SysEx or a
+    //   mixed data set goes out packet by packet, so the room can cut
+    //   one. With the flag, neither goes out at all.
+    HaptoPacket* midi_out;
+    // Where the plugin writes how many packets it wrote to `midi_out`
+    // each block, or null if `midi_out` is.
+    //
+    // It counts the packets written, so a message dropped for room is
+    // not in it, and the caller reads that many from the first slot.
+    uint32_t* midi_out_count;
+    // How many packets `midi_out` has room for. A message or a 7-bit
+    // SysEx that does not fit as `midi_out` says is dropped, uncounted,
+    // and a later, shorter one may still be written.
+    uint32_t midi_out_capacity;
+    // `HAPTO_MIDI_OUT_1` for a caller that takes only MIDI 1.0 out, else
+    // 0.
+    uint32_t flags;
+    // How many messages, of any kind, the caller's side lost before
+    // `midi_in`, such as those past its own room.
+    //
+    // The plugin adds them to its block's lost messages. No one can read
+    // what they were, so a note-off may be among them. A caller that lost
+    // none passes 0.
+    uint32_t midi_in_dropped;
 } HaptoProcess;
 
 // What the plugin calls back, only inside `idle` or `destroy`, on the
@@ -280,7 +380,10 @@ typedef struct HaptoPlugin {
     // next one. Any thread.
     void (*reset)(HaptoInstance* instance);
     // Processes one block; answers a `HAPTO_STATUS_` value. Audio
-    // thread: never allocates, locks or waits.
+    // thread: never allocates, locks or waits. A block of 0 frames may
+    // come on another thread, as a host's flush that JUCE passes on
+    // does. No two calls overlap, and one that meets another plays
+    // nothing and loses its MIDI.
     uint32_t (*process)(HaptoInstance* instance, const HaptoProcess* block);
 } HaptoPlugin;
 
@@ -314,12 +417,22 @@ HAPTO_LAYOUT(offsetof(HaptoParamInfo, default_normalized) == 80);
 HAPTO_LAYOUT(sizeof(HaptoLayout) == 8);
 HAPTO_LAYOUT(offsetof(HaptoLayout, inputs) == 0);
 HAPTO_LAYOUT(offsetof(HaptoLayout, outputs) == 4);
-HAPTO_LAYOUT(sizeof(HaptoProcess) == 32);
+HAPTO_LAYOUT(sizeof(HaptoPacket) == 20);
+HAPTO_LAYOUT(offsetof(HaptoPacket, frame) == 0);
+HAPTO_LAYOUT(offsetof(HaptoPacket, words) == 4);
+HAPTO_LAYOUT(sizeof(HaptoProcess) == 72);
 HAPTO_LAYOUT(offsetof(HaptoProcess, inputs) == 0);
 HAPTO_LAYOUT(offsetof(HaptoProcess, outputs) == 8);
 HAPTO_LAYOUT(offsetof(HaptoProcess, input_count) == 16);
 HAPTO_LAYOUT(offsetof(HaptoProcess, output_count) == 20);
 HAPTO_LAYOUT(offsetof(HaptoProcess, frames) == 24);
+HAPTO_LAYOUT(offsetof(HaptoProcess, midi_in_count) == 28);
+HAPTO_LAYOUT(offsetof(HaptoProcess, midi_in) == 32);
+HAPTO_LAYOUT(offsetof(HaptoProcess, midi_out) == 40);
+HAPTO_LAYOUT(offsetof(HaptoProcess, midi_out_count) == 48);
+HAPTO_LAYOUT(offsetof(HaptoProcess, midi_out_capacity) == 56);
+HAPTO_LAYOUT(offsetof(HaptoProcess, flags) == 60);
+HAPTO_LAYOUT(offsetof(HaptoProcess, midi_in_dropped) == 64);
 HAPTO_LAYOUT(sizeof(HaptoHost) == 40);
 HAPTO_LAYOUT(offsetof(HaptoHost, context) == 0);
 HAPTO_LAYOUT(offsetof(HaptoHost, begin_edit) == 8);

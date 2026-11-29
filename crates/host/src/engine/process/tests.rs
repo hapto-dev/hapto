@@ -3,9 +3,11 @@ use std::sync::Arc;
 
 use hapto_learn::{Config, Control, Learn, Learned, Mapping, Source, Takes};
 use hapto_params::{Kind, ParamDecl, ParamId, ParamSet};
-use hapto_ump::{EventList, Midi1Message, Midi1Voice, Upgrade};
+use hapto_ump::{
+    ChannelMessage, ChannelVoice, EventList, Midi1Message, Midi1Voice, Origin, Upgrade,
+};
 
-use super::{Active, pieces};
+use super::{Active, Rank, fill, keep, pieces};
 use crate::layout::{AnyLayout, Width};
 use crate::{Block, Event, Processor, Status};
 
@@ -15,7 +17,7 @@ use crate::{Block, Event, Processor, Status};
 struct Piece {
     frames: usize,
     events: Vec<(u32, u32)>,
-    dropped: u32,
+    dropped: u64,
 }
 
 /// Records each piece, and sends every event it gets back at the same
@@ -28,16 +30,14 @@ struct Echo {
 impl Processor for Echo {
     type Layout = AnyLayout;
 
-    fn process(&mut self, block: Block<'_, AnyLayout>) -> Status {
-        let events = block.events.as_slice().iter().map(tagged).collect();
+    fn process(&mut self, mut block: Block<'_, AnyLayout>) -> Status {
+        let events = block.midi.packets().map(|event| tagged(&event)).collect();
         self.pieces.push(Piece {
             frames: block.audio.frames(),
             events,
-            dropped: block.events.dropped(),
+            dropped: block.midi.dropped().messages,
         });
-        for &event in block.events.as_slice() {
-            block.out_events.push(event);
-        }
+        block.midi_out.extend(block.midi.packets());
         Status::Continue
     }
 }
@@ -143,7 +143,7 @@ impl Processor for Reads {
     type Layout = AnyLayout;
 
     fn process(&mut self, block: Block<'_, AnyLayout>) -> Status {
-        let events = block.events.as_slice().len();
+        let events = block.midi.packets().len();
         self.pieces.push((self.set.value(self.gain), events));
         Status::Continue
     }
@@ -236,5 +236,340 @@ fn a_controller_a_block_brings_while_a_target_is_armed_is_learned_at_the_next_po
     assert_eq!(
         learn.mapping(gain).map(|mapping| mapping.source.control),
         Some(Control::Cc(74))
+    );
+}
+
+/// A MIDI 1.0 control change at `offset`, as a host sends it.
+fn sent(offset: u32, controller: u8, value: u8) -> Event {
+    let message = Midi1Message::ControlChange { controller, value };
+    Midi1Voice {
+        group: 0,
+        channel: 0,
+        message,
+    }
+    .event(offset)
+}
+
+#[test]
+fn midi_1_an_exporter_hands_over_reaches_the_block_as_midi_2_and_midi_2_as_sent() {
+    let mut audio = audio();
+    let midi2 = Event::new(9, [0x40B0_0700, 1, 0, 0]);
+    fill(&mut audio, |into| {
+        into.push(sent(3, 7, 127));
+        into.push(midi2);
+    });
+    let events = audio.events.as_slice();
+    assert_eq!(events.len(), 2);
+    assert_eq!((events[0].offset, events[0].origin), (3, Origin::Midi1));
+    let message = events[0].channel_voice().map(|voice| voice.message);
+    let full = ChannelMessage::ControlChange {
+        controller: 7,
+        value: u32::MAX,
+    };
+    assert_eq!(message, Some(full));
+    assert_eq!(events[1], midi2);
+}
+
+#[test]
+fn a_high_byte_sent_alone_reaches_its_block_at_its_own_frame_and_the_next_starts_clean() {
+    let mut audio = audio();
+    fill(&mut audio, |into| {
+        into.push(sent(0, 99, 2));
+        into.push(sent(0, 98, 44));
+        into.push(sent(4, 6, 64));
+    });
+    let events: Vec<_> = audio
+        .events
+        .as_slice()
+        .iter()
+        .map(|event| {
+            (
+                event.offset,
+                event.channel_voice().map(|voice| voice.message),
+            )
+        })
+        .collect();
+    let entry = ChannelMessage::AssignableController {
+        bank: 2,
+        index: 44,
+        value: hapto_ump::scale::up_14_to_32(64 << 7),
+    };
+    assert_eq!(events, [(4, Some(entry))]);
+    fill(&mut audio, |_| {});
+    assert!(audio.events.as_slice().is_empty(), "nothing held over");
+}
+
+#[test]
+fn packets_handed_over_out_of_order_reach_the_block_in_time_order_and_at_one_frame_as_they_came() {
+    let mut audio = audio();
+    let off = Event::new(9, [0x4080_3C00, 0, 0, 0]);
+    let on = Event::new(9, [0x4090_3C00, 0xFFFF_0000, 0, 0]);
+    // VST3 hands each controller over in its own queue, so here an RPN's data
+    // entry comes before its address. At frame 9, a note-off and then a
+    // note-on must stay in that order.
+    fill(&mut audio, |into| {
+        into.push(sent(5, 6, 64));
+        into.push(off);
+        into.push(sent(2, 101, 0));
+        into.push(on);
+        into.push(sent(2, 100, 0));
+        into.push(sent(5, 38, 0));
+    });
+    let events: Vec<_> = audio
+        .events
+        .as_slice()
+        .iter()
+        .map(|event| (event.offset, event.words))
+        .collect();
+    let range = ChannelVoice {
+        group: 0,
+        channel: 0,
+        message: ChannelMessage::RegisteredController {
+            bank: 0,
+            index: 0,
+            value: hapto_ump::scale::up_14_to_32(64 << 7),
+        },
+    };
+    assert_eq!(
+        events,
+        [(5, range.words()), (9, off.words), (9, on.words)],
+        "the address first, so the entry has one"
+    );
+}
+
+#[test]
+fn a_packet_pushed_first_goes_before_the_rest_at_its_frame_and_never_to_an_earlier_one() {
+    let mut audio = audio();
+    fill(&mut audio, |into| {
+        into.push(sent(2, 6, 64));
+        into.push(sent(1, 7, 100));
+        into.push_ranked(sent(2, 101, 0), Rank::Address);
+        into.push_ranked(sent(2, 100, 0), Rank::Address);
+    });
+    let events: Vec<_> = audio
+        .events
+        .as_slice()
+        .iter()
+        .map(|event| {
+            (
+                event.offset,
+                event.channel_voice().map(|voice| voice.message),
+            )
+        })
+        .collect();
+    let volume = ChannelMessage::ControlChange {
+        controller: 7,
+        value: hapto_ump::scale::up_7_to_32(100),
+    };
+    let range = ChannelMessage::RegisteredController {
+        bank: 0,
+        index: 0,
+        value: hapto_ump::scale::up_14_to_32(64 << 7),
+    };
+    // The data entry at frame 2 finds the address pushed after it, and goes
+    // out at its own frame. The volume at frame 1 still comes first.
+    assert_eq!(events, [(1, Some(volume)), (2, Some(range))]);
+}
+
+#[test]
+fn a_high_byte_goes_before_a_low_byte_at_its_frame_whatever_order_they_come_in() {
+    let mut audio = audio();
+    let entry = |value| ChannelMessage::AssignableController {
+        bank: 2,
+        index: 44,
+        value: hapto_ump::scale::up_14_to_32(value),
+    };
+    // A first move of NRPN 2/44.
+    fill(&mut audio, |into| {
+        into.push_ranked(sent(0, 99, 2), Rank::Address);
+        into.push_ranked(sent(0, 98, 44), Rank::Address);
+        into.push_ranked(sent(0, 6, 64), Rank::HighByte);
+        into.push(sent(0, 38, 10));
+    });
+    // The next move lists its low byte's queue first, and the low byte still
+    // refines its own high byte, not the one before.
+    fill(&mut audio, |into| {
+        into.push(sent(5, 38, 3));
+        into.push_ranked(sent(5, 6, 65), Rank::HighByte);
+    });
+    let events: Vec<_> = audio
+        .events
+        .as_slice()
+        .iter()
+        .map(|event| {
+            (
+                event.offset,
+                event.channel_voice().map(|voice| voice.message),
+            )
+        })
+        .collect();
+    assert_eq!(events, [(5, Some(entry(65 << 7 | 3)))]);
+}
+
+/// Sends a note far past the end of every piece it plays.
+struct Late;
+
+impl Processor for Late {
+    type Layout = AnyLayout;
+
+    fn process(&mut self, mut block: Block<'_, AnyLayout>) -> Status {
+        block.midi_out.extend([note(100, 1)]);
+        Status::Continue
+    }
+}
+
+#[test]
+fn what_a_piece_sends_past_its_end_goes_at_its_last_frame() {
+    let max_frames = NonZeroUsize::new(4).expect("not 0");
+    let mut audio = Active::around(Late, Width::new(0, 0), max_frames, 0, 4);
+    // SAFETY: a layout of no channels, so no buffer is read or written.
+    let status = unsafe { pieces(&mut audio, 10, &[], &[]) };
+    assert_eq!(status, Status::Continue);
+    let sent: Vec<_> = audio.out_events.as_slice().iter().map(tagged).collect();
+    assert_eq!(
+        sent,
+        [(3, 1), (7, 1), (9, 1)],
+        "each in its own piece, in time order, none past the block"
+    );
+}
+
+#[test]
+fn packets_past_the_room_are_dropped_and_counted_before_they_are_put_in_order() {
+    // Room for six.
+    let mut audio = audio();
+    fill(&mut audio, |into| {
+        for frame in (0..8).rev() {
+            into.push(Event::new(frame, [0x4090_3C00, 0xFFFF_0000, 0, 0]));
+        }
+    });
+    let frames: Vec<u32> = audio
+        .events
+        .as_slice()
+        .iter()
+        .map(|event| event.offset)
+        .collect();
+    assert_eq!(frames, [2, 3, 4, 5, 6, 7], "the first six handed over");
+    assert_eq!(audio.events.dropped(), 2);
+}
+
+/// Returns each packet that the block took in, as its frame and first word.
+fn heads(audio: &Active<Echo>) -> Vec<(u32, u32)> {
+    audio
+        .events
+        .as_slice()
+        .iter()
+        .map(|event| (event.offset, event.words[0]))
+        .collect()
+}
+
+#[test]
+fn a_block_of_no_frames_keeps_its_midi_for_the_next_block_at_frame_0_ahead_of_its_own() {
+    let mut audio = audio();
+    // A note-off in one block of no frames and a note-on in the next, then
+    // the key struck again at the first frame of the block that plays.
+    keep(&mut audio, |into| {
+        into.push(Event::new(5, [0x2080_3C40, 0, 0, 0]))
+    });
+    keep(&mut audio, |into| {
+        into.push(Event::new(2, [0x2090_3E7F, 0, 0, 0]))
+    });
+    fill(&mut audio, |into| {
+        into.push(Event::new(0, [0x2090_3C7F, 0, 0, 0]))
+    });
+    assert_eq!(
+        heads(&audio),
+        [(0, 0x4080_3C00), (0, 0x4090_3E00), (0, 0x4090_3C00)],
+        "the off before the key's new note"
+    );
+    fill(&mut audio, |_| {});
+    assert!(heads(&audio).is_empty(), "played once");
+}
+
+#[test]
+fn a_parameter_number_kept_from_a_block_of_no_frames_keeps_its_data_entry() {
+    let mut audio = audio();
+    let ranked = |controller| match controller {
+        101 | 100 => Rank::Address,
+        _ => Rank::HighByte,
+    };
+    // The bend range of 2 kept, then fine tuning in the next block at frame
+    // 0, whose address must not overtake the kept data entry.
+    keep(&mut audio, |into| {
+        for (controller, value) in [(101, 0), (100, 0), (6, 2)] {
+            into.push_ranked(sent(4, controller, value), ranked(controller));
+        }
+    });
+    fill(&mut audio, |into| {
+        for (controller, value) in [(101, 0), (100, 1), (6, 64)] {
+            into.push_ranked(sent(0, controller, value), ranked(controller));
+        }
+    });
+    let entries: Vec<(u8, u16)> = audio
+        .events
+        .as_slice()
+        .iter()
+        .filter_map(|event| match event.channel_voice()?.message {
+            ChannelMessage::RegisteredController { index, value, .. } => {
+                Some((index, hapto_ump::scale::down_32_to_14(value) >> 7))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(entries, [(0, 2), (1, 64)]);
+}
+
+#[test]
+fn kept_midi_shares_the_next_block_s_room_and_its_drops_travel_with_it() {
+    // Room for six.
+    let mut audio = audio();
+    // A note-on whose key says which block handed it over.
+    let keyed = |frame, key: u32| Event::new(frame, [0x2090_007F | key << 8, 0, 0, 0]);
+    keep(&mut audio, |into| {
+        for frame in 0..4 {
+            into.push(keyed(frame, 1));
+        }
+        into.add_dropped(2);
+        assert!(!into.admit_sysex(10_000, 1_667, 0), "too long");
+    });
+    fill(&mut audio, |into| {
+        assert_eq!(into.room(), 2, "what waits takes room");
+        for frame in 0..3 {
+            into.push(keyed(frame, 2));
+        }
+    });
+    let tags: Vec<(u32, u32)> = heads(&audio)
+        .into_iter()
+        .map(|(frame, head)| (frame, head >> 8 & 0x7F))
+        .collect();
+    assert_eq!(tags, [(0, 1), (0, 1), (0, 1), (0, 1), (0, 2), (1, 2)]);
+    assert_eq!((audio.events.dropped(), audio.sysex_dropped), (3, 1));
+}
+
+#[test]
+fn a_panic_while_a_block_of_no_frames_hands_its_midi_over_keeps_none_of_it() {
+    let mut audio = audio();
+    let handed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        keep(&mut audio, |into| {
+            into.push(note(0, 1));
+            panic!("the exporter's code");
+        });
+    }));
+    assert!(handed.is_err());
+    fill(&mut audio, |_| {});
+    assert!(heads(&audio).is_empty());
+}
+
+#[test]
+fn a_panic_while_a_block_takes_its_midi_never_plays_the_kept_midi_again() {
+    let mut audio = audio();
+    keep(&mut audio, |into| into.push(note(0, 1)));
+    let handed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fill(&mut audio, |_| panic!("the exporter's code"));
+    }));
+    assert!(handed.is_err());
+    fill(&mut audio, |_| {});
+    assert!(
+        heads(&audio).is_empty(),
+        "the note was the panicked block's"
     );
 }
