@@ -570,7 +570,9 @@ impl<'a> MidiOut<'a> {
     /// out under the host's id, in the packet's origin, where the host can
     /// match it. A note sent beside it takes an id from
     /// [`NoteId::own`](crate::NoteId::own). A SysEx goes out whole or not at
-    /// all, and one that doesn't fit counts as one dropped message.
+    /// all, and one that doesn't fit counts as one dropped message. A
+    /// parameter number goes out as its own message, as
+    /// [`Message::Control`] says, and not as four control changes.
     ///
     /// Thread: audio. Allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]

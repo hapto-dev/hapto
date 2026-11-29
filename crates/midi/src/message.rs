@@ -372,6 +372,14 @@ pub enum Message<'a> {
         value: f32,
     },
     /// A control change.
+    ///
+    /// A plugin sends a parameter number as [`Registered`](Self::Registered),
+    /// [`Assignable`](Self::Assignable) or [`BendRange`](Self::BendRange),
+    /// which go out to a MIDI 1.0 destination as their four controllers. A
+    /// control change on data entry, 6 or 38, goes out to MIDI 1.0 after the
+    /// null number, so it never sets a number that controllers 98 to 101
+    /// selected. A parameter number spelled as four control changes therefore
+    /// sets nothing, and MIDI 2.0 has no such spelling either.
     Control {
         /// Its group.
         group: Group,

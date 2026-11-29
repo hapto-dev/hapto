@@ -5,10 +5,11 @@
 //! - A SysEx, whole or not at all.
 //! - The bend range at its edges.
 //! - Refusing a controller that could never be read.
+//! - A parameter number, as its own message and as four controllers.
 
 use hapto_midi::controller::Controller;
 use hapto_midi::{Channel, Decoder, Group, Key, Message, MidiOut, NoteId, NoteKey, NoteOn, Pitch};
-use hapto_ump::{Event, EventList};
+use hapto_ump::{Downgrade, Event, EventList, Midi1Message};
 
 /// Returns the lines of what `send` sent, decoded again, and its drops.
 fn sent(room: usize, send: impl FnOnce(&mut MidiOut<'_>)) -> (Vec<String>, u32) {
@@ -153,4 +154,69 @@ fn a_bend_range_carries_its_cents_and_a_nan_is_none() {
 #[should_panic(expected = "the pitch bend's range")]
 fn a_registered_controller_on_the_bend_range_is_refused() {
     let _never_reads = Controller::<f32>::registered(0, 0, 0.0);
+}
+
+/// Returns the MIDI 1.0 controllers, as (controller, value), that `messages`
+/// go out as once a plugin sends them and the downgrade takes them.
+fn to_midi_1(messages: &[Message<'_>]) -> Vec<(u8, u8)> {
+    let mut packets = EventList::with_capacity(16);
+    let mut out = MidiOut::new(&mut packets);
+    for message in messages {
+        out.send(0, *message);
+    }
+    let mut midi_1 = EventList::with_capacity(16);
+    let lost = Downgrade::block(packets.as_slice(), &mut midi_1);
+    assert_eq!(lost, 0);
+    midi_1
+        .as_slice()
+        .iter()
+        .filter_map(|event| match event.midi1_voice()?.message {
+            Midi1Message::ControlChange { controller, value } => Some((controller, value)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_parameter_number_goes_out_as_its_own_message_and_not_as_four_controllers() {
+    let (group, channel) = (Group::FIRST, Channel::FIRST);
+    // As its own message, it goes out as MIDI 1.0's four controllers.
+    let assignable = Message::Assignable {
+        group,
+        channel,
+        bank: 1,
+        index: 2,
+        value: 1.0,
+    };
+    assert_eq!(
+        to_midi_1(&[assignable]),
+        [(99, 1), (98, 2), (6, 127), (38, 127)]
+    );
+    // Spelled as four control changes, each data entry goes out after the
+    // null number, so the value sets no number.
+    let control = |controller, value| Message::Control {
+        group,
+        channel,
+        controller,
+        value,
+    };
+    let four = [
+        control(101, 0.0),
+        control(100, 0.0),
+        control(6, 12.0 / 127.0),
+        control(38, 0.0),
+    ];
+    assert_eq!(
+        to_midi_1(&four),
+        [
+            (101, 0),
+            (100, 0),
+            (101, 127),
+            (100, 127),
+            (6, 12),
+            (101, 127),
+            (100, 127),
+            (38, 0),
+        ]
+    );
 }

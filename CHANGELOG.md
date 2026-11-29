@@ -119,7 +119,10 @@ window anywhere but Windows.
   a fader on them learns, and MIDI 1.0 sent back through `Downgrade` repeats its
   bank select before the program. Data entry (6 and 38) sent with no number
   selected passes on as controllers too, so a fader box's seventh fader plays,
-  and `Downgrade` sends the null number before one. Learn reads MIDI 2.0 alone:
+  and `Downgrade` sends the null number before one. A plugin therefore sends a
+  parameter number as `Message::Registered`, `Message::Assignable` or
+  `Message::BendRange`, since one spelled as four `Message::Control` sets
+  nothing on a MIDI 1.0 output. Learn reads MIDI 2.0 alone:
   a MIDI 1.0 controller learns and plays as before once upgraded, but for four
   rules of NRPN data entry. A low byte refines its number's high byte when the
   address is sent again between them, where learn dropped the entry; an address
