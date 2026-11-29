@@ -71,8 +71,7 @@ window anywhere but Windows.
   a high byte before its low byte. Past a full block, each queue's last point
   still arrives, and a pedal's release in the room kept for what ends a sound.
   The VST3 test host gains `process_events`, `BusEvent`, `midi_mapping` and
-  `ParamInfo::is_hidden`, and what a plugin sends as SysEx it copies as the host
-  reads it.
+  `ParamInfo::is_hidden`.
 - **Breaking.** The C interface carries a block's MIDI as Universal MIDI
   Packets both ways, so `HAPTO_ABI_VERSION` is 3. `HaptoProcess` gains the
   packets in and the room for packets out, each a `HaptoPacket` of a frame and
