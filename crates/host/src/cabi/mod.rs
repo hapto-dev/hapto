@@ -621,7 +621,7 @@ unsafe extern "C" fn process<P: Plugin>(
     let block = *block;
     // SAFETY: by the header's contract for `HaptoProcess`, each list (the
     // channels' and `midi_in`) is null or holds its count of items for this
-    // call, as `lent` requires: no MIDI pointer shares a byte with another
+    // call, as `lent` requires. No MIDI pointer shares a byte with another
     // or with a channel, so nothing the call writes changes them. The inputs
     // are only read, so casting their pointers to `*mut` writes nothing.
     let (inputs, outputs, midi_in) = unsafe {

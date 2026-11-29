@@ -46,6 +46,9 @@ use crate::{
 /// - any packet that MIDI 1.0 has no bytes for, such as a utility or stream
 ///   message, 8-bit SysEx, or a status that MIDI 1.0 leaves undefined
 ///
+/// It keeps no state between packets, so it has no value. Its calls are
+/// [`Downgrade::block`] and [`Downgrade::translate`].
+///
 /// # Examples
 ///
 /// ```
@@ -64,9 +67,6 @@ use crate::{
 /// assert_eq!(sent, Some(Midi1Message::NoteOn { note: 60, velocity: 1 }));
 /// assert_eq!(lost, 0);
 /// ```
-///
-/// It keeps no state between packets, so it has no value: its calls are
-/// [`Downgrade::block`] and [`Downgrade::translate`].
 #[derive(Debug)]
 pub enum Downgrade {}
 

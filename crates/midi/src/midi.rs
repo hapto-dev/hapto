@@ -555,8 +555,8 @@ impl<'a> MidiOut<'a> {
     }
 
     /// Encodes `message` anew and sends it at `frame`, which counts from the
-    /// block's start: from inside a span, the span's own frame plus its
-    /// [`start`].
+    /// block's start. From inside a span, that is the span's own frame plus
+    /// its [`start`].
     ///
     /// [`start`]: https://docs.rs/hapto-host/latest/hapto_host/struct.Span.html#structfield.start
     ///

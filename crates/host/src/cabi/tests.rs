@@ -489,7 +489,7 @@ fn an_inactive_or_panicking_processor_plays_silence() {
 
 #[test]
 fn a_block_is_read_once_so_writing_its_count_changes_nothing_read() {
-    // This caller breaks the header's rule on purpose: its count points at
+    // This caller breaks the header's rule on purpose. Its count points at
     // its own block's `frames`, so the count rewrites the frames that the
     // call then silences. The plugin's side stays sound all the same.
     let host = TestHost::<Probe>::new();
