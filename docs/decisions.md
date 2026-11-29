@@ -1521,8 +1521,8 @@ never gets a parameter number's address without its value, or a bank select
 without its program. A 7-bit SysEx goes out only when the room has space for
 it and for every message that arrives between its packets. So a SysEx never
 takes the room of a message that arrives between its packets. One that a
-message on its group cuts short does not go out at all, since a receiver drops
-a SysEx with no end, so it takes no room from the message that cut it. Its
+message or another SysEx on its group cuts short does not go out at all, since
+a receiver drops a SysEx with no end, so it takes no room from what cut it. Its
 packets after the cut belong to no SysEx going out and go out one by one.
 
 A block of 0 frames plays nothing, and its MIDI waits for the next block with

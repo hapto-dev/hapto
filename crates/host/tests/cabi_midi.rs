@@ -795,6 +795,38 @@ fn a_sysex_that_a_message_on_its_group_cuts_short_does_not_go_out() {
     }
 }
 
+#[test]
+fn a_sysex_that_another_sysex_on_its_group_cuts_short_does_not_go_out() {
+    let host = running();
+    // The first two packets of a SysEx of four on the first group, then a
+    // whole SysEx of two packets on that group, which ends the first.
+    let mut midi_in = sysex_packets(0, 0, 24);
+    midi_in.truncate(2);
+    midi_in.extend(sysex_packets(0, 0, 12));
+    let whole = [(0, Some(1)), (0, Some(3))];
+    for midi_1_out in [false, true] {
+        for room in [2, 3, 4] {
+            assert_eq!(
+                forms(&play(&host, &midi_in, room, midi_1_out)),
+                whole,
+                "room for {room}, MIDI 1.0 out {midi_1_out}"
+            );
+        }
+        // With the second group's note-off behind them, the whole SysEx and
+        // the note-off both go out.
+        let mut with_note_off = midi_in.clone();
+        with_note_off.push(HaptoPacket {
+            frame: 0,
+            words: [0x4180_3C00, 0x8000_0000, 0, 0],
+        });
+        assert_eq!(
+            forms(&play(&host, &with_note_off, 3, midi_1_out)),
+            [(0, Some(1)), (0, Some(3)), (1, None)],
+            "the note-off, MIDI 1.0 out {midi_1_out}"
+        );
+    }
+}
+
 /// 2,100 points of the mod wheel (1) over frames 0 to 14, more than a
 /// block's room, then `last` at frame 15.
 fn wheel_then(last: HaptoPacket) -> Vec<HaptoPacket> {

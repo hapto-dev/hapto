@@ -81,13 +81,13 @@ window anywhere but Windows.
   fills what a Rust caller leaves out. `midi_in_dropped` counts what the
   caller's host lost before the packets, which the plugin hears as lost
   messages. A message and a 7-bit SysEx go each way whole or not at all: a
-  SysEx gives way to the messages inside it, and one that a message on its
-  group cuts short is not written. The plugin reads the `HaptoProcess` once,
-  as `process` starts, and no MIDI list may share a byte with another, with a
-  channel or with the block. The JUCE adapter passes the host's `MidiBuffer`
-  in and the plugin's MIDI back, in room it makes before the first block,
-  ranks a VST3 host's controllers at one frame as the VST3 exporter does, and
-  asks the plugin's reset when a host's bypass starts.
+  SysEx gives way to the messages inside it, and one that a message or another
+  SysEx on its group cuts short is not written. The plugin reads the
+  `HaptoProcess` once, as `process` starts, and no MIDI list may share a byte
+  with another, with a channel or with the block. The JUCE adapter passes the
+  host's `MidiBuffer` in and the plugin's MIDI back, in room it makes before
+  the first block, ranks a VST3 host's controllers at one frame as the VST3
+  exporter does, and asks the plugin's reset when a host's bypass starts.
 - **Breaking.** A processor reads its block's MIDI decoded: `block.midi` is
   a `Midi`, each `Message` at its frame with the packets it came in, and
   `block.midi_out` a `MidiOut`, which sends messages or packets, in place of
