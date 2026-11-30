@@ -647,15 +647,16 @@ fn a_page_in_a_mapped_window_draws_its_pixels() {
 fn a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard() {
     let (hosts, view, mapped, _window) = open_mapped();
     let turn = || tick_for(&hosts, Duration::from_millis(20));
+    // What the test waits for comes at once when it works, but WebKit's first
+    // start on a new machine, as on a CI runner, can take seconds.
+    let wait = Duration::from_secs(10);
     mapped.point_at(200, 150);
     assert!(
-        mapped.key_reaches_the_window(Duration::from_secs(2), turn),
+        mapped.key_reaches_the_window(wait, turn),
         "before any click, a key over the page reaches the host"
     );
     mapped.click();
-    let focused = until(&hosts, Duration::from_secs(2), || {
-        has_seen("clicked: focus true")
-    });
+    let focused = until(&hosts, wait, || has_seen("clicked: focus true"));
     assert!(focused, "a click gives the page the focus: {:?}", seen());
     assert!(
         !mapped.key_reaches_the_window(Duration::from_millis(500), turn),
@@ -663,16 +664,14 @@ fn a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard() {
     );
     mapped.point_at(350, 150);
     mapped.click();
-    let released = until(&hosts, Duration::from_secs(2), || {
-        has_seen("handed back: focus false")
-    });
+    let released = until(&hosts, wait, || has_seen("handed back: focus false"));
     assert!(
         released,
         "the hand-back takes the focus off the page: {:?}",
         seen()
     );
     assert!(
-        mapped.key_reaches_the_window(Duration::from_secs(2), turn),
+        mapped.key_reaches_the_window(wait, turn),
         "after the hand-back, a key over the page reaches the host"
     );
     view.close();
