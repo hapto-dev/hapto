@@ -31,9 +31,11 @@ const KEYS: usize = 256;
 ///   pedal don't pile up.
 /// - **Per-note controllers** belong to the key in MIDI 2.0, so a note
 ///   starts from the values its key was left at, until per-note management
-///   resets the key. A controller may come before its note. A note that its
-///   host names, as in VST3, starts from the defaults and keeps its own.
-///   Only the 256 keys written last are kept.
+///   resets the key. A controller may come before its note. One that names no
+///   note, as a MIDI 1.0 keyboard's poly aftertouch does, is for every note on
+///   its key that per-note management hasn't detached, releasing ones
+///   included. A note that its host names, as in VST3, starts from the
+///   defaults and keeps its own. Only the 256 keys written last are kept.
 /// - **Pedals.** A voice is released when nothing holds its note. The
 ///   sustain pedal is continuous, and [`Expression::damper`] follows half
 ///   pedal. The sostenuto pedal holds the notes whose keys are down as it
@@ -131,6 +133,9 @@ struct Sounding {
     hold: Hold,
     /// Whether the sostenuto pedal caught the note as the pedal went down.
     sostenuto: bool,
+    /// Whether per-note management detached the note from its key, so that a
+    /// message that names no note leaves it as it is.
+    detached: bool,
     started: u64,
     own: NoteControls,
 }
@@ -150,6 +155,20 @@ enum Hold {
 impl Sounding {
     fn is_on(&self, group: Group, channel: Channel) -> bool {
         self.on.group == group && self.on.channel == channel
+    }
+
+    /// Returns whether a note's own message for `key` is for this note. With
+    /// an id, it's for the note that the id names. Without one, it's for
+    /// every note on the key that its host doesn't name and per-note
+    /// management hasn't detached.
+    fn takes(&self, key: &NoteKey) -> bool {
+        if !self.is_on(key.group, key.channel) {
+            return false;
+        }
+        match key.id {
+            Some(id) => self.on.id == id,
+            None => self.on.key == key.key && !self.on.id.is_hosts() && !self.detached,
+        }
     }
 
     /// Returns the note's rank when a voice must be taken, lowest first.
@@ -200,6 +219,11 @@ fn sustain(channels: &Channels, mpe: Option<&Mpe>, on: &NoteOn) -> Pedal {
         Some(zone) if zone.depth() > own.depth() => zone,
         _ => own,
     }
+}
+
+/// Returns the notes that `slots`' voices play.
+fn notes_mut<V>(slots: &mut [Slot<V>]) -> impl Iterator<Item = &mut Sounding> {
+    slots.iter_mut().filter_map(|slot| slot.note.as_mut())
 }
 
 /// Returns whether a message on `channel` of `group` reaches `note`, from
@@ -449,8 +473,13 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
                 detach,
                 reset,
             } => {
+                // A detach comes first, so a reset in the same message leaves
+                // the detached notes as they are.
+                if detach {
+                    self.detach(note);
+                }
                 if reset {
-                    self.reset_key(note, detach);
+                    self.reset_key(note);
                 }
             }
             Message::Bend {
@@ -536,6 +565,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
             on,
             hold: Hold::Key,
             sostenuto: false,
+            detached: false,
             started: self.clock,
             own,
         });
@@ -559,36 +589,35 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
         }
     }
 
-    /// Changes the controllers of the note that `key` names, and of its key
-    /// as MIDI 2.0 keeps them.
+    /// Changes the controllers of the notes that a message for `key` is for,
+    /// as [`Sounding::takes`] says, and of the key as MIDI 2.0 keeps them.
     ///
     /// For a note that its host names, only the note's change.
     fn each_note(&mut self, key: NoteKey, change: impl Fn(&mut NoteControls)) {
-        let named = key.id.is_some_and(NoteId::is_hosts);
-        if let Some(id) = key.id {
-            let sounding = self
-                .slots
-                .iter_mut()
-                .filter_map(|slot| slot.note.as_mut())
-                .find(|note| note.on.id == id && note.is_on(key.group, key.channel));
-            if let Some(note) = sounding {
-                change(&mut note.own);
-            }
+        for note in notes_mut(&mut self.slots).filter(|note| note.takes(&key)) {
+            change(&mut note.own);
         }
+        let named = key.id.is_some_and(NoteId::is_hosts);
         if !named && let Some(own) = self.keys.write(Place::from(key)) {
             change(own);
         }
     }
 
-    /// Resets the key's per-note controllers to their defaults for its next
-    /// note, and for the sounding note unless `detach` is set.
-    fn reset_key(&mut self, key: NoteKey, detach: bool) {
-        self.keys.clear(Place::from(key));
-        if detach {
-            return;
+    /// Detaches the notes that a message for `key` is for from their key, so
+    /// that they keep their per-note controllers as they are.
+    fn detach(&mut self, key: NoteKey) {
+        for note in notes_mut(&mut self.slots).filter(|note| note.takes(&key)) {
+            note.detached = true;
         }
-        for note in self.slots.iter_mut().filter_map(|slot| slot.note.as_mut()) {
-            if Some(note.on.id) == key.id && note.is_on(key.group, key.channel) {
+    }
+
+    /// Resets the key's per-note controllers to their defaults for its next
+    /// note, and for the notes that a message for `key` is for, but not for
+    /// a detached one.
+    fn reset_key(&mut self, key: NoteKey) {
+        self.keys.clear(Place::from(key));
+        for note in notes_mut(&mut self.slots) {
+            if note.takes(&key) && !note.detached {
                 note.own = NoteControls::NEW;
             }
         }
@@ -666,7 +695,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     /// pedal went down.
     fn catch(&mut self, group: Group, channel: Channel) {
         let mpe = self.mpe.as_ref();
-        for note in self.slots.iter_mut().filter_map(|slot| slot.note.as_mut()) {
+        for note in notes_mut(&mut self.slots) {
             if note.hold == Hold::Key && reaches(mpe, group, channel, note) {
                 note.sostenuto = true;
             }
@@ -676,7 +705,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     /// Lets go of the notes, because the sostenuto pedal came up.
     fn let_go(&mut self, group: Group, channel: Channel) {
         let mpe = self.mpe.as_ref();
-        for note in self.slots.iter_mut().filter_map(|slot| slot.note.as_mut()) {
+        for note in notes_mut(&mut self.slots) {
             if reaches(mpe, group, channel, note) {
                 note.sostenuto = false;
             }
@@ -727,7 +756,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
         for own in self.keys.on_channel(group, channel) {
             own.pressure = None;
         }
-        for note in self.slots.iter_mut().filter_map(|slot| slot.note.as_mut()) {
+        for note in notes_mut(&mut self.slots) {
             if note.is_on(group, channel) {
                 note.own.pressure = None;
             }

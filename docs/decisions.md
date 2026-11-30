@@ -4479,10 +4479,14 @@ and the mode messages end the notes whose keys are held, within their group.
 A per-note controller belongs to its key, as MIDI 2.0's appendix on per-note
 messages reads it: a note starts from what its key's last note was left at, one
 may come before its note does, and per-note management's reset returns the key
-to the defaults, the sounding note too unless it was detached. A table of the
-256 keys last written keeps them, made with the `Poly`. A note its host names,
-as VST3's are, starts from the defaults and keeps its own alone, since such a
-host means each note's expression for that note.
+to the defaults, the sounding note too unless it was detached. A per-note
+message that names no note, as a MIDI 1.0 keyboard's poly aftertouch does, is
+for every note on its key that per-note management hasn't detached, releasing
+ones included, as `NoteKey` says (D116). So `Poly` keeps whether each note was
+detached, since the decoder doesn't. A table of the 256 keys last written
+keeps them, made with the `Poly`. A note its host names, as VST3's are, starts
+from the defaults and keeps its own alone, since such a host means each note's
+expression for that note.
 
 `Expression` is what a note plays at, worked out for each span. Its pitch
 starts from its key in the `Poly`'s `Tuning`, equal temperament unless the

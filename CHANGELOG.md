@@ -253,8 +253,10 @@ macOS.
   tuning added, its pressure, timbre, pan and damper, which follows half
   pedal, and any controller with `get`, the note's own before its channel's.
   Per-note controllers belong to the key, as MIDI 2.0 keeps them, but for a
-  note its host names. It renders into a `VoiceAudio`, the span's audio in
-  the processor's layout, whose frames place a mono voice by its pan.
+  note its host names, and one that names no note reaches every note on its
+  key that per-note management hasn't detached. It renders into a
+  `VoiceAudio`, the span's audio in the processor's layout, whose frames place
+  a mono voice by its pan.
   `Voice`, `Poly` and `VoiceAudio` are for `StereoOut` unless they name
   another layout, so a stereo voice is `impl Voice for Sine`.
   `Poly::with_mpe` turns MPE on: a lower zone of 15 member channels, moved by

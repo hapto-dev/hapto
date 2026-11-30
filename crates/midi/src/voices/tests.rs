@@ -319,6 +319,88 @@ fn a_reset_without_a_detach_resets_the_sounding_note_too() {
     assert_eq!(playing(&mut voices, 1).pressure, 0.0);
 }
 
+/// A per-note message that names no note, as a MIDI 1.0 keyboard's poly
+/// aftertouch and a MIDI 2.0 source without note ids send, is for every note
+/// on its key, a releasing one included, but not for a note on another key or
+/// one that its host names.
+#[test]
+fn a_per_note_message_that_names_no_note_reaches_every_note_on_its_key() {
+    let mut voices = poly(4);
+    let named = NoteOn::new(Key::C4, 1.0).with_id(NoteId::hosts(7));
+    send(
+        &mut voices,
+        &[
+            on(60, 1),
+            off(60, 1),
+            on(60, 2),
+            on(62, 3),
+            Message::NoteOn(named),
+        ],
+    );
+    let note = key(60, None);
+    send(&mut voices, &[Message::NotePressure { note, value: 0.5 }]);
+    assert_eq!(playing(&mut voices, 1).pressure, 0.5, "the releasing note");
+    assert_eq!(playing(&mut voices, 2).pressure, 0.5);
+    assert_eq!(playing(&mut voices, 3).pressure, 0.0, "another key's note");
+    let host_s = voices
+        .voices_mut()
+        .find(|voice| voice.note.is_some_and(|note| note.id == NoteId::hosts(7)))
+        .expect("the note its host names");
+    assert_eq!(host_s.pressure, 0.0, "the note its host names");
+}
+
+/// Per-note management's detach leaves a note as it is when its key's
+/// per-note controllers change, and the key's next note starts from them.
+#[test]
+fn a_detached_note_keeps_its_values_when_its_key_s_change() {
+    let mut voices = poly(4);
+    let note = key(60, None);
+    send(
+        &mut voices,
+        &[on(60, 1), Message::NotePressure { note, value: 0.25 }],
+    );
+    send(
+        &mut voices,
+        &[
+            Message::NoteManagement {
+                note,
+                detach: true,
+                reset: false,
+            },
+            Message::NotePressure { note, value: 0.5 },
+        ],
+    );
+    assert_eq!(playing(&mut voices, 1).pressure, 0.25);
+    send(&mut voices, &[on(60, 2)]);
+    assert_eq!(playing(&mut voices, 2).pressure, 0.5);
+}
+
+/// A reset that names no note resets its key and every note on it, but not a
+/// note that a detach in the same message leaves as it is.
+#[test]
+fn a_reset_that_names_no_note_resets_the_notes_on_its_key() {
+    let mut voices = poly(4);
+    let note = key(60, None);
+    let reset = |detach| Message::NoteManagement {
+        note,
+        detach,
+        reset: true,
+    };
+    send(
+        &mut voices,
+        &[on(60, 1), Message::NotePressure { note, value: 0.5 }],
+    );
+    send(&mut voices, &[reset(false)]);
+    assert_eq!(playing(&mut voices, 1).pressure, 0.0);
+    send(
+        &mut voices,
+        &[Message::NotePressure { note, value: 0.5 }, reset(true)],
+    );
+    assert_eq!(playing(&mut voices, 1).pressure, 0.5, "detached first");
+    send(&mut voices, &[on(60, 2)]);
+    assert_eq!(playing(&mut voices, 2).pressure, 0.0, "the key was reset");
+}
+
 #[test]
 fn a_per_note_controller_that_comes_before_its_note_arrives_with_it() {
     let mut voices = poly(2);
