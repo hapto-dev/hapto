@@ -332,13 +332,16 @@ impl<'a> Midi<'a> {
     /// - Bank select comes twice before a program change.
     /// - A data entry high byte (6) sent alone returns with a low byte (38)
     ///   of 0.
+    /// - Controllers 6 and 38 sent with no parameter number selected return
+    ///   after the null parameter number, so a receiver still reads them with
+    ///   none selected.
     ///
     /// And some change in meaning:
     ///
     /// - Data increment and decrement lose the number that they step.
-    /// - The null parameter number vanishes.
+    /// - The null parameter number vanishes, but before such a controller 6
+    ///   or 38.
     /// - A bank is held, and sent again with every later program change.
-    /// - Controllers 6 and 38 sent with no parameter number selected vanish.
     pub fn packets(&self) -> Packets<'a> {
         Packets {
             packets: self.packets.iter(),
@@ -536,7 +539,7 @@ impl ExactSizeIterator for Packets<'_> {}
 /// let mut sent = EventList::with_capacity(4);
 /// let mut out = MidiOut::new(&mut sent);
 /// // G4, a quarter of the way into a 64-frame block.
-/// out.send(16, NoteOn::new(Key::new(67), 1.0));
+/// out.send(16, NoteOn::new(Key::new(67).expect("a key"), 1.0));
 /// assert_eq!(sent.as_slice()[0].offset, 16);
 /// assert_eq!(sent.as_slice()[0].words[0], 0x4090_4300);
 /// ```
@@ -551,7 +554,11 @@ impl<'a> MidiOut<'a> {
         MidiOut { packets }
     }
 
-    /// Encodes `message` anew and sends it at `frame`.
+    /// Encodes `message` anew and sends it at `frame`, which counts from the
+    /// block's start. From inside a span, that is the span's own frame plus
+    /// its [`start`].
+    ///
+    /// [`start`]: https://docs.rs/hapto-host/latest/hapto_host/struct.Span.html#structfield.start
     ///
     /// The message can be the plugin's own, a note moved with
     /// [`NoteOn::with_key`](crate::NoteOn::with_key), or a message that
@@ -563,7 +570,9 @@ impl<'a> MidiOut<'a> {
     /// out under the host's id, in the packet's origin, where the host can
     /// match it. A note sent beside it takes an id from
     /// [`NoteId::own`](crate::NoteId::own). A SysEx goes out whole or not at
-    /// all, and one that doesn't fit counts as one dropped message.
+    /// all, and one that doesn't fit counts as one dropped message. A
+    /// parameter number goes out as its own message, as
+    /// [`Message::Control`] says, and not as four control changes.
     ///
     /// Thread: audio. Allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]

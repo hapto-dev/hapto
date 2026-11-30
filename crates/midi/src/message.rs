@@ -32,7 +32,8 @@ pub struct NoteOn {
     /// The key.
     pub key: Key,
     /// From 0 to 1. A MIDI 2.0 note-on at velocity 0 is still a note-on, but
-    /// the upgrade turns a MIDI 1.0 one into a note-off.
+    /// the upgrade turns a MIDI 1.0 one into a note-off. One of NaN goes out
+    /// as a MIDI 1.0 sender's 64 does, for a keyboard that sends no velocity.
     pub velocity: f32,
     pub(crate) attribute: Attribute,
 }
@@ -59,13 +60,21 @@ impl NoteOn {
     /// note sent beside the original takes an id of the plugin's own, with
     /// [`with_id`](Self::with_id).
     ///
+    /// The rest of the note moves too, or it is left behind: its note-off,
+    /// which [`off`](Self::off) makes from the moved note-on, its own
+    /// messages, whose [`NoteKey`] names its key, and a
+    /// [`NotePitch`](Message::NotePitch), which is absolute, by the same
+    /// interval. A note-off left on the old key never ends the moved note
+    /// where MIDI 1.0 carries it, since MIDI 1.0 ends a note by its key.
+    ///
     /// # Examples
     ///
     /// ```
     /// use hapto_midi::{Key, NoteOn};
     ///
-    /// let note = NoteOn::new(Key::new(60), 1.0).with_key(Key::new(67));
-    /// assert_eq!(note.key, Key::new(67));
+    /// let (middle_c, g4) = (Key::C4, Key::new(67).expect("a key"));
+    /// let note = NoteOn::new(middle_c, 1.0).with_key(g4);
+    /// assert_eq!(note.key, g4);
     /// assert_eq!(note.pitch().semitones(), 67.0);
     /// ```
     #[must_use]
@@ -112,7 +121,8 @@ impl NoteOn {
     }
 
     /// Returns the same note at `pitch`, through MIDI 2.0's pitch attribute,
-    /// whatever its key.
+    /// whatever its key. A pitch of NaN is the key's own, so the note goes
+    /// without one.
     ///
     /// # Examples
     ///
@@ -120,15 +130,18 @@ impl NoteOn {
     /// use hapto_midi::{Key, NoteOn, Pitch};
     ///
     /// // A4 a quarter tone sharp.
-    /// let note = NoteOn::new(Key::new(69), 1.0).with_pitch(Pitch::new(69.5));
+    /// let note = NoteOn::new(Key::A4, 1.0).with_pitch(Pitch::new(69.5));
     /// assert_eq!(note.pitch().semitones(), 69.5);
     /// ```
     #[must_use]
     pub fn with_pitch(self, pitch: Pitch) -> Self {
-        NoteOn {
-            attribute: Attribute::pitch(f64::from(pitch.semitones())),
-            ..self
-        }
+        let semitones = f64::from(pitch.semitones());
+        let attribute = if semitones.is_nan() {
+            Attribute::NONE
+        } else {
+            Attribute::pitch(semitones)
+        };
+        NoteOn { attribute, ..self }
     }
 
     /// Returns the note's attribute as it came, for one that Hapto doesn't
@@ -159,8 +172,8 @@ pub struct NoteOff {
     pub channel: Channel,
     /// Its key.
     pub key: Key,
-    /// From 0 to 1, or 0.5 if the sender gave none, as a MIDI 1.0 note-on at
-    /// velocity 0 upgrades.
+    /// From 0 to 1, or just over 0.5 if the sender gave none, as a MIDI 1.0
+    /// note-on at velocity 0 upgrades: `0x8000` of 16 bits, 0.5000076.
     pub velocity: f32,
     pub(crate) attribute: Attribute,
 }
@@ -228,7 +241,7 @@ impl NoteKey {
     /// use hapto_midi::{Channel, Key, Message, NoteKey};
     ///
     /// // Half pressure on every note on E4 on channel 2.
-    /// let mut note = NoteKey::new(Key::new(64));
+    /// let mut note = NoteKey::new(Key::new(64).expect("a key"));
     /// note.channel = Channel::number(2);
     /// let pressure = Message::NotePressure { note, value: 0.5 };
     /// assert_eq!(pressure.channel(), Some(Channel::number(2)));
@@ -248,6 +261,13 @@ impl NoteKey {
 /// Its `Display` writes one line in musicians' numbering. A value from 0 to
 /// 1 is an `f32`, and one that rests at a centre is [`Centred`]. A per-note
 /// message names its [`NoteKey`].
+///
+/// An `f32` keeps every step of a 16-bit value, but 24 bits of a 32-bit one:
+/// above 0.5, a value lands within 128 of its 2^32 steps. No message stands
+/// for MIDI 2.0's relative controllers, for a system, utility or stream
+/// message, or for an 8-bit SysEx or a mixed data set. A plugin that reads
+/// those, or needs a value's every bit, reads the block's packets, which
+/// [`Midi::packets`](crate::Midi::packets) gives.
 ///
 /// # Examples
 ///
@@ -352,6 +372,14 @@ pub enum Message<'a> {
         value: f32,
     },
     /// A control change.
+    ///
+    /// A plugin sends a parameter number as [`Registered`](Self::Registered),
+    /// [`Assignable`](Self::Assignable) or [`BendRange`](Self::BendRange),
+    /// which go out to a MIDI 1.0 destination as their four controllers. A
+    /// control change on data entry, 6 or 38, goes out to MIDI 1.0 after the
+    /// null number, so it never sets a number that controllers 98 to 101
+    /// selected. A parameter number spelled as four control changes therefore
+    /// sets nothing, and MIDI 2.0 has no such spelling either.
     Control {
         /// Its group.
         group: Group,
@@ -505,7 +533,7 @@ impl<'a> Message<'a> {
     /// # Examples
     ///
     /// ```
-    /// use hapto_midi::{Decoder, Key};
+    /// use hapto_midi::Decoder;
     /// use hapto_ump::Event;
     ///
     /// // A note-on for C4 names its note, and then C4's pressure names the key.
@@ -515,7 +543,7 @@ impl<'a> Message<'a> {
     /// let note = decoder.decode(&on).next().and_then(|message| message.note()).expect("a note's");
     /// assert!(note.id.is_some());
     /// let key = decoder.decode(&pressure).next().and_then(|message| message.note()).expect("a note's");
-    /// assert_eq!((key.key, key.id), (Key::new(60), None), "for every note on C4");
+    /// assert_eq!((key.key.wire(), key.id), (60, None), "for every note on C4");
     /// ```
     pub fn note(&self) -> Option<NoteKey> {
         let event = |group, channel, key, id| NoteKey {
@@ -539,22 +567,11 @@ impl<'a> Message<'a> {
 
     /// Returns the controller that a control change, registered or assignable
     /// controller sets, and its value from 0 to 1, or `None` for any other
-    /// message, including a per-note controller.
+    /// message, including a per-note controller. [`Controller::read`] reads
+    /// it.
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hapto_midi::controller::{self, number};
-    /// use hapto_midi::Decoder;
-    /// use hapto_ump::Event;
-    ///
-    /// let event = Event::new(0, [0x40B0_0700, u32::MAX, 0, 0]);
-    /// let mut decoder = Decoder::new();
-    /// let message = decoder.decode(&event).next().expect("a controller");
-    /// let address = controller::Address::Control(number::VOLUME);
-    /// assert_eq!(message.controller(), Some((address, 1.0)));
-    /// ```
-    pub fn controller(&self) -> Option<(Address, f32)> {
+    /// [`Controller::read`]: crate::controller::Controller::read
+    pub(crate) fn controller(&self) -> Option<(Address, f32)> {
         match *self {
             Message::Control {
                 controller, value, ..

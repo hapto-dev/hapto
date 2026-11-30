@@ -9,7 +9,9 @@
 //!
 //! The app is the host. An edit the plugin or its page makes lands in the
 //! parameter store, and there is no one else to tell; the saved block is the
-//! app's to keep between runs. No automation and no MIDI reach the plugin.
+//! app's to keep between runs. No automation reaches the plugin. Its MIDI
+//! comes in each [`StandaloneBlock`], and what it sends goes to the app
+//! through [`StandaloneAudio::process`]'s `sent`.
 //!
 //! `hapto-standalone` is such an app, for any plugin.
 

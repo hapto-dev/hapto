@@ -232,7 +232,6 @@ fn upgrading_and_downgrading_a_block_does_not_allocate() {
         .collect();
     // `Upgrade::new` allocates the channels' state, but using it does not.
     let mut upgrade = Upgrade::new();
-    let downgrade = Downgrade::new();
     let mut lost = 0;
     let mut upgraded = EventList::with_capacity(CAPACITY);
     let mut back = EventList::with_capacity(CAPACITY);
@@ -243,11 +242,11 @@ fn upgrading_and_downgrading_a_block_does_not_allocate() {
             upgraded.clear();
             back.clear();
             upgrade.block(&sent, &mut upgraded);
-            lost += downgrade.block(upgraded.as_slice(), &mut back);
+            lost += Downgrade::block(upgraded.as_slice(), &mut back);
             let up = upgraded.as_slice().len();
             let down = back.as_slice().len();
             back.clear();
-            lost += downgrade.block(&midi2, &mut back);
+            lost += Downgrade::block(&midi2, &mut back);
             seen = (up, down, back.as_slice().len());
         }
         seen

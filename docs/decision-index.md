@@ -236,11 +236,11 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d22-controllers-reaching-learn-in-vst3)
 
-- `crates/host/src/vst3/component/midi.rs`: module, `Proxy`, `Proxy::fill`, `read_controllers`, `Proxy::message`, `Proxy::text`, `Proxy::parse`
-- `crates/host/src/vst3/component/controller.rs`: `Component::getParameterCount`, `Component::getParameterInfo`
-- `crates/host/src/engine/process.rs`: `MidiIn`, `MidiIn::push_ranked`, `Rank`, `Arrivals`, `fill`
-- test `crates/host/src/vst3/tests/midi.rs`: `a_controller_comes_through_its_proxy_as_midi_1_upgraded_and_before_a_note_at_its_frame`, `every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_own`, `a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_room`, `a_parameter_s_address_comes_before_its_data_entry_at_one_frame_whatever_the_queues_order`, `a_data_entry_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_queues_order`, `a_proxy_shows_its_midi_value_as_text_and_reads_one_back`
-- test `crates/host/src/engine/process/tests.rs`: `packets_handed_over_out_of_order_reach_the_block_in_time_order_and_at_one_frame_as_they_came`, `a_packet_pushed_first_goes_before_the_rest_at_its_frame_and_never_to_an_earlier_one`, `a_high_byte_goes_before_a_low_byte_at_its_frame_whatever_order_they_come_in`
+- `crates/host/src/vst3/component/midi.rs`: module, `Proxy`, `Proxy::fill`, `Proxy::role`, `read_controllers`, `Proxy::message`, `Proxy::text`, `Proxy::parse`
+- `crates/host/src/vst3/component/controller.rs`: `Component::getParameterCount`, `Component::getParameterInfo`, `Component::plainParamToNormalized`
+- `crates/host/src/engine/process.rs`: `MidiIn`, `MidiIn::push_ranked`, `Rank`, `Role`, `Arrivals`, `fill`
+- test `crates/host/src/vst3/tests/midi.rs`: `a_controller_comes_through_its_proxy_as_midi_1_upgraded_and_before_a_note_at_its_frame`, `every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_own`, `the_grid_follows_the_plugin_s_own_parameters_under_ids_of_its_own`, `a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_room`, `a_parameter_s_address_comes_before_its_data_entry_at_one_frame_whatever_the_queues_order`, `a_data_entry_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_queues_order`, `a_bend_range_set_and_then_closed_with_the_null_number_at_one_frame_arrives`, `a_controller_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_queues_order`, `a_proxy_shows_its_midi_value_as_text_and_reads_one_back`, `a_proxy_s_value_is_the_same_plain_and_normalized`
+- test `crates/host/src/engine/process/tests.rs`: `packets_handed_over_out_of_order_reach_the_block_in_time_order_and_at_one_frame_as_they_came`, `a_packet_pushed_first_goes_before_the_rest_at_its_frame_and_never_to_an_earlier_one`, `a_high_byte_goes_before_a_low_byte_at_its_frame_whatever_order_they_come_in`, `a_queue_s_first_point_at_a_frame_goes_before_any_queue_s_second`
 - `crates/params/src/host_id.rs`: `RESERVED_HOST_IDS`
 - `crates/params/src/lib.rs`: module
 - `crates/params/src/set.rs`: `DeclError::ReservedHostId`
@@ -259,10 +259,10 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/process.rs`: `pieces`
 - `crates/host/src/engine/process.rs`: `keep`, `fill`, `Arrivals::take`, `Engine::process`
 - test `crates/host/src/engine/process/tests.rs`: `a_block_of_no_frames_keeps_its_midi_for_the_next_block_at_frame_0_ahead_of_its_own`, `a_parameter_number_kept_from_a_block_of_no_frames_keeps_its_data_entry`, `kept_midi_shares_the_next_block_s_room_and_its_drops_travel_with_it`, `a_panic_while_a_block_of_no_frames_hands_its_midi_over_keeps_none_of_it`, `a_panic_while_a_block_takes_its_midi_never_plays_the_kept_midi_again`
-- test `crates/host/tests/cabi_midi.rs`: `a_note_off_in_a_block_of_no_frames_ends_its_note_at_the_next_block_s_first_frame`, `a_reset_asked_meanwhile_runs_before_the_kept_midi`, `an_activation_drops_the_midi_a_block_of_no_frames_kept`, `a_block_of_no_frames_before_an_activation_keeps_nothing`, `a_block_of_no_frames_on_one_thread_plays_in_the_next_block_on_another`
+- test `crates/host/tests/cabi_midi.rs`: `a_note_off_in_a_block_of_no_frames_ends_its_note_at_the_next_block_s_first_frame`, `a_reset_asked_meanwhile_runs_before_the_kept_midi`, `an_activation_drops_the_midi_a_block_of_no_frames_kept`, `a_block_of_no_frames_before_an_activation_keeps_nothing`, `a_block_of_no_frames_on_one_thread_plays_in_the_next_block_on_another`, `an_activation_that_replaces_a_live_processor_drops_the_kept_midi`, `a_plugin_that_sends_midi_without_declaring_it_is_told_by_a_fault`
 - test `crates/host/tests/alloc_gate.rs`: `a_block_of_no_frames_and_the_block_after_it_through_the_c_interface_do_not_allocate`
-- test `crates/host/src/vst3/tests/midi.rs`: `a_pedal_released_in_a_flush_reaches_the_next_block_at_its_first_frame`, `with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room`
-- `crates/host/src/spans.rs`: module, `Spans`, `Spans::at_most`, `Span`, `Block::spans`
+- test `crates/host/src/vst3/tests/midi.rs`: `a_pedal_released_in_a_flush_reaches_the_next_block_at_its_first_frame`, `with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room`, `a_flush_lands_its_parameter_at_once_and_its_pedal_at_the_next_block`, `a_flush_with_more_than_the_room_holds_counts_the_rest_in_the_next_block`, `a_flush_before_an_activation_lands_its_parameter_and_keeps_no_midi`
+- `crates/host/src/spans.rs`: module, `Spans`, `Span`, `Block::spans`
 - `crates/audio/src/audio.rs`: `Audio::split_at`
 - `crates/midi/src/midi.rs`: `MidiList::read`, `MidiList::between`, `Midi`, `Midi::between`, `MidiOut`
 - test `crates/host/tests/spans.rs`: module, `spans_cover_the_block_once_with_every_message_where_it_arrived`, `a_clock_inside_a_span_is_in_its_packets_and_cuts_no_span`, `thru_sent_once_before_the_spans_keeps_each_packet_at_its_frame`
@@ -633,12 +633,12 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d59-the-shape-of-the-vst3-exporter)
 
-- `crates/host/src/vst3/component/midi_out.rs`: module, `Out`, `write_events`, `native`, `expression`, `midi_1`, `system_event`, `midi_1_event`, `sysex`
+- `crates/host/src/vst3/component/midi_out.rs`: module, `Out`, `write_events`, `off_the_first_group`, `native`, `expression`, `midi_1`, `system_event`, `midi_1_event`, `sysex`
 - `crates/host/src/vst3/component/midi.rs`: `volume_of_expression`, `expression_of_volume`
-- test `crates/host/src/vst3/tests/midi_out.rs`: module
-- `crates/host/src/vst3/component/midi.rs`: `read_events`, `note_on`, `expression`, `Notes`, `sysex`
+- test `crates/host/src/vst3/tests/midi_out.rs`: module, `pan_vibrato_and_expression_go_back_out_as_they_came`, `what_a_plugin_sends_on_a_group_past_the_first_is_dropped_and_counted`, `what_the_host_was_sent_keeps_its_sysex_after_a_block_on_an_audio_side`
+- `crates/host/src/vst3/component/midi.rs`: module, `read_events`, `note_on`, `note_off`, `RELEASE_VELOCITY`, `expression`, `Notes`, `Notes::end`, `sysex`, `push_legacy`, `system_data`, `SYSTEM`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives`, `a_synth_s_bank_dump_arrives_and_the_longest_sysex_does_too`, `a_sysex_that_leaves_no_room_for_the_events_after_it_is_dropped_and_they_arrive`, `a_sysex_of_a_mebibyte_is_refused_before_a_packet_is_built`
-- test `crates/host/src/vst3/tests/midi.rs`: `a_note_reaches_the_plugin_as_midi_2_named_by_the_hosts_id`, `a_note_on_s_tuning_is_its_pitch_and_its_expressions_name_it`, `a_volume_expression_reads_on_controller_7_s_curve`, `a_sysex_reaches_the_plugin_whole`, `every_channel_offers_the_note_expressions_a_plugin_reads`, `a_note_expression_from_before_an_activation_names_no_note`, `a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id`, `a_chord_held_under_many_later_notes_keeps_its_ids`, `past_the_exporter_s_room_the_oldest_sounding_note_gives_its_place_up`, `an_id_used_again_names_its_new_note`, `an_expression_for_an_id_never_seen_is_dropped_uncounted`
+- test `crates/host/src/vst3/tests/midi.rs`: `a_note_reaches_the_plugin_as_midi_2_named_by_the_hosts_id`, `a_note_on_s_tuning_is_its_pitch_and_its_expressions_name_it`, `pan_vibrato_and_expression_reach_the_plugin_on_their_controllers`, `a_volume_expression_reads_on_controller_7_s_curve`, `a_sysex_reaches_the_plugin_whole`, `every_channel_offers_the_note_expressions_a_plugin_reads`, `a_note_expression_from_before_an_activation_names_no_note`, `a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id`, `a_chord_held_under_many_later_notes_keeps_its_ids`, `past_the_exporter_s_room_the_oldest_sounding_note_gives_its_place_up`, `an_id_used_again_names_its_new_note`, `an_expression_for_an_id_never_seen_is_dropped_uncounted`, `a_legacy_controller_event_reaches_the_plugin_as_the_midi_1_it_carries`, `a_note_on_at_velocity_0_ends_the_note_sounding_on_its_key`, `a_stale_note_off_ends_the_key_s_sounding_note_in_the_exporter_s_table_too`
 - `crates/host/src/boundary.rs`: `MainThread`, `AudioSlot`
 - `crates/host/src/engine/automation.rs`: module, `Point`, `Points::queue`, `Points::apply`
 - `crates/host/src/engine/mod.rs`: module, `Engine`, `Engine::new`, `Engine::release`, `Engine::leave`, `Engine::controller_write`, `Engine::set_processing`, `Engine::tick`
@@ -661,7 +661,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/engine/process.rs`: `loom_a_panicking_block_racing_an_activation_marks_only_its_own_processor`
 - test `crates/host/src/engine/tests.rs`: `an_activation_while_active_rebuilds_and_recovers_a_panicked_processor`
 - test `crates/host/src/vst3/tests.rs`: `a_panicking_entry_point_answers_an_error`, `an_inactive_or_panicking_processor_plays_silence`
-- test `crates/host/src/standalone/tests.rs`: `a_panic_in_what_is_handed_the_plugins_midi_is_counted_and_the_plugin_plays_on`
+- test `crates/host/src/standalone/tests.rs`: `a_panic_in_what_is_handed_the_plugins_midi_is_counted_and_the_plugin_plays_on`, `a_panic_in_what_hands_the_plugin_its_midi_silences_the_block_alone`
+- test `crates/host/tests/cabi_midi.rs`: `a_processor_that_sends_and_then_panics_hands_nothing_out`
 
 ### D61. Who flushes denormals
 
@@ -678,10 +679,10 @@ move its line here; when a decision gains code, add one.
 
 - `crates/host/src/cabi/abi.rs`: `HaptoPacket`, `HaptoProcess`, `MIDI_OUT_1`
 - `crates/host/src/cabi/mod.rs`: `process`
-- `crates/host/src/cabi/midi.rs`: module, `read_in`, `send_out`, `Out`, `Out::admit`, `Out::inside`, `extent`
+- `crates/host/src/cabi/midi.rs`: module, `read_in`, `send_out`, `Out`, `Out::admit`, `Out::inside`, `Extent`, `extent`
 - `crates/host/src/engine/process.rs`: `SYSEX_BYTES`, `MidiIn::admit_sysex`
-- `adapters/juce/HaptoPluginProcessor.cpp`: `addPackets`, `PluginProcessor::addMessage`, `PluginProcessor::prepareToPlay`, `PluginProcessor::processBlock`, `midiOutBytes`, `sysexRoom`, `midiRoom`
-- test `crates/host/tests/cabi_midi.rs`: module, `midi_2_in_and_a_sysex_go_through_and_back_out`, `a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives`, `the_longest_sysex_arrives_and_one_byte_more_does_not`, `a_sysex_that_leaves_no_room_for_the_messages_after_it_is_dropped_and_they_arrive`, `a_sysex_begun_inside_one_going_in_leaves_it_its_room`, `a_message_of_several_packets_goes_out_whole_or_not_at_all`, `a_message_inside_a_sysex_goes_out_and_the_sysex_only_with_room_for_both`, `a_plugin_s_sysex_longer_than_the_limit_in_goes_out_whole_or_not_at_all`, `a_stray_sysex_packet_takes_none_of_the_room_a_sysex_going_out_still_needs`, `a_sysex_begun_inside_one_going_out_leaves_it_its_room`, `a_message_inside_two_sysex_going_out_takes_its_room_once`, `the_messages_a_caller_lost_reach_the_plugin_as_lost_messages`
+- `adapters/juce/HaptoPluginProcessor.cpp`: `addPackets`, `PluginProcessor::addMessage`, `PluginProcessor::prepareToPlay`, `PluginProcessor::processBlock`, `PluginProcessor::isOutRoom`, `PluginProcessor::rankControllers`, `midiOutBytes`, `sysexRoom`, `midiRoom`
+- test `crates/host/tests/cabi_midi.rs`: module, `midi_2_in_and_a_sysex_go_through_and_back_out`, `a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives`, `the_longest_sysex_arrives_and_one_byte_more_does_not`, `a_sysex_that_leaves_no_room_for_the_messages_after_it_is_dropped_and_they_arrive`, `a_sysex_begun_inside_one_going_in_leaves_it_its_room`, `a_message_of_several_packets_goes_out_whole_or_not_at_all`, `a_message_inside_a_sysex_goes_out_and_the_sysex_only_with_room_for_both`, `a_plugin_s_sysex_longer_than_the_limit_in_goes_out_whole_or_not_at_all`, `a_stray_sysex_packet_takes_none_of_the_room_a_sysex_going_out_still_needs`, `a_sysex_begun_inside_one_going_out_leaves_it_its_room`, `a_message_inside_two_sysex_going_out_takes_its_room_once`, `a_message_inside_one_sysex_going_out_after_another_ended_keeps_its_room`, `a_stray_packet_after_a_sysex_going_out_ended_takes_none_of_its_room`, `a_sysex_that_a_message_on_its_group_cuts_short_does_not_go_out`, `a_sysex_that_another_sysex_on_its_group_cuts_short_does_not_go_out`, `the_messages_a_caller_lost_reach_the_plugin_as_lost_messages`
 - test `crates/host/tests/alloc_gate.rs`: `midi_through_the_c_interface_with_learn_mapped_and_armed_does_not_allocate`
 - `crates/host/include/hapto.h`: module
 - `crates/host/src/boundary.rs`: `MainThread::bound`, `MainThread::unbound`, `MainThread::lend`, `MainThread::lend_or_wait`, `MainThread::is_owner`, `MainThread::owned`, `here`, `Wait`, `Lent`, `Refused`
@@ -691,7 +692,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/mod.rs`: `LOAN_WAIT`, `Engine`, `Engine::new_unbound`, `Engine::main`, `Engine::idle`, `Engine::host_write`, `Engine::release`, `Engine::leak_refused`
 - test `crates/host/src/boundary/loom_models.rs`: `loom_unbound_state_is_lent_to_one_thread_at_a_time`
 - test `crates/host/src/boundary/tests.rs`: `unbound_state_is_lent_to_any_thread_for_good`, `unbound_state_lent_out_is_refused_elsewhere_and_lent_again_on_its_thread`, `unbound_state_drops_on_whichever_thread_drops_it`, `a_waiting_loan_takes_unbound_state_once_its_holder_lets_go`, `a_waiting_loan_is_refused_once_its_patience_runs_out`, `bound_state_on_another_thread_is_refused_without_a_wait`
-- test `crates/host/src/cabi/tests.rs`: `the_exported_table_lends_a_send_plugin_to_any_thread_and_keeps_any_other_where_it_was_made`, `a_moving_plugin_takes_main_thread_calls_from_any_thread_however_many_ticks_ran`, `a_tick_while_an_activation_runs_elsewhere_skips_without_a_fault`, `an_activation_while_a_tick_runs_elsewhere_waits_and_takes_it`, `a_main_thread_call_held_off_past_the_wait_is_refused_and_counted`, `a_destroy_while_another_thread_ticks_leaks_the_instance_without_waiting`, `a_moving_plugin_called_from_inside_its_own_tick_shares_that_tick_s_loan`, `an_instance_bound_to_no_thread_starts_no_timer`, `a_destroy_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`, `a_destroy_inside_a_tick_ends_the_ticks_calls_to_the_host`, `text_is_cut_at_a_character`
+- test `crates/host/src/cabi/tests.rs`: `a_block_is_read_once_so_writing_its_count_changes_nothing_read`, `null_midi_lists_with_counts_above_0_are_read_and_written_as_empty`, `the_exported_table_lends_a_send_plugin_to_any_thread_and_keeps_any_other_where_it_was_made`, `a_moving_plugin_takes_main_thread_calls_from_any_thread_however_many_ticks_ran`, `a_tick_while_an_activation_runs_elsewhere_skips_without_a_fault`, `an_activation_while_a_tick_runs_elsewhere_waits_and_takes_it`, `a_main_thread_call_held_off_past_the_wait_is_refused_and_counted`, `a_destroy_while_another_thread_ticks_leaks_the_instance_without_waiting`, `a_moving_plugin_called_from_inside_its_own_tick_shares_that_tick_s_loan`, `an_instance_bound_to_no_thread_starts_no_timer`, `a_destroy_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`, `a_destroy_inside_a_tick_ends_the_ticks_calls_to_the_host`, `text_is_cut_at_a_character`
 - test `crates/host/src/engine/tests.rs`: `a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first`
 
 ### D63. Keeping the C header true
@@ -711,8 +712,11 @@ move its line here; when a decision gains code, add one.
 - `.github/workflows/juce-adapter.yml`: module
 - `adapters/juce/HaptoJuce.cmake`: `hapto_add_juce_plugin`, `_hapto_apple_build`
 - `crates/host/src/cabi/juce.rs`: `juce_settings`
-- `crates/cli/src/juce.rs`: module, `run_juce`, `cmake`
+- `crates/cli/src/juce.rs`: module, `run_juce`, `write_settings_test`, `exported_type`, `cmake`, `adapter`, `adapter_of`
 - `crates/cli/template/tests/juce_settings.rs.tmpl`: module
+- `crates/cli/src/init.rs`: `FILES`, `INSTRUMENT_FILES`
+- test `crates/cli/src/init/tests.rs`: `a_new_crate_carries_no_juce_files`
+- test `crates/cli/src/juce/tests.rs`: `the_plugin_a_library_exports_through_the_c_interface_is_found_by_its_export`, `a_crate_without_the_settings_test_gets_one_for_the_plugin_it_exports`, `the_adapter_is_the_one_beside_the_hapto_host_the_crate_builds_against`, `an_export_in_a_comment_is_passed_over_for_the_real_one`, `an_export_in_a_form_the_command_does_not_read_says_the_form_it_reads`
 
 ### D65. What a host sees through JUCE
 
@@ -785,12 +789,12 @@ move its line here; when a decision gains code, add one.
 - `crates/learn/src/capture.rs`: module, `Stager::pair_low_byte`, `Stager::newest`, `Stager::offer`, `Resolution::Waiting`, `Arm::capture`, `is_low_byte`
 - `crates/learn/src/lib.rs`: module
 - `crates/learn/src/mappings.rs`: `Learn::poll`
-- `crates/learn/src/source.rs`: `Control::Cc`, `Control::selects_a_number`
+- `crates/learn/src/source.rs`: `Control::Cc`, `Control::never_binds`
 - `crates/learn/src/parse.rs`: module, `parse`
-- `crates/ump/src/upgrade.rs`: module, `Numbers::address_byte`, `Numbers::control`, `Numbers::high`, `Number`, `Kind`, `Channel::control_change`, `NULL`
-- `crates/ump/src/controller.rs`: module, `RESET_ALL_CONTROLLERS`, `is_parameter_number`
+- `crates/ump/src/upgrade.rs`: module, `Numbers::address_byte`, `Numbers::control`, `Numbers::high`, `Number`, `Kind`, `Channel::control_change`
+- `crates/ump/src/controller.rs`: module, `RESET_ALL_CONTROLLERS`, `NULL`, `is_parameter_number`
 - test `crates/learn/src/parse.rs`: `upgraded_midi_1_parses_as_a_model_of_midi_1_0_reads_it`, `model`
-- test `crates/ump/tests/translation.rs`: `an_address_reads_in_either_byte_order`, `a_lone_address_high_byte_keeps_the_low_byte_held`, `the_null_number_and_a_lone_data_entry_send_nothing`, `reset_all_controllers_forgets_the_address`, `a_low_byte_sent_first_waits_for_its_high_byte`, `a_low_byte_sent_first_is_forgotten_at_the_next_address_byte`, `an_address_sent_again_keeps_its_high_byte_for_the_low_byte`, `a_low_byte_never_takes_another_numbers_high_byte`
+- test `crates/ump/tests/translation.rs`: `an_address_reads_in_either_byte_order`, `a_lone_address_high_byte_keeps_the_low_byte_held`, `data_entry_with_no_number_selected_passes_on_as_controllers`, `reset_all_controllers_forgets_the_address`, `a_low_byte_sent_first_waits_for_its_high_byte`, `a_low_byte_sent_first_is_forgotten_at_the_next_address_byte`, `an_address_sent_again_keeps_its_high_byte_for_the_low_byte`, `a_low_byte_never_takes_another_numbers_high_byte`
 - test `crates/learn/tests/capture.rs`: `a_14_bit_controller_pair_learns_its_high_byte`, `a_controller_32_to_63_learns_itself_a_tick_later_unless_its_high_byte_came_just_before`, `an_arm_between_a_pairs_halves_waits_through_polls_and_learns_the_high_byte_that_follows`, `a_capture_held_back_between_a_high_byte_and_its_low_byte_stops_the_pairing`, `data_increment_and_decrement_are_never_learned`
 - test `crates/learn/tests/dispatch.rs`: `the_null_parameter_number_selects_nothing`, `a_data_entry_low_byte_sent_first_waits_for_its_high_byte`, `a_waiting_low_byte_waits_for_its_own_numbers_high_byte`, `an_address_sent_again_keeps_its_high_byte_and_forgets_a_low_byte_sent_first`, `an_address_byte_alone_keeps_the_other_byte_held`, `reset_all_controllers_forgets_the_address`, `an_nrpn_address_selects_its_number_whichever_byte_comes_first`, `juces_rpn_generator_reaches_its_nrpn_with_or_without_the_low_byte`, `an_address_byte_held_across_a_data_entry_completes_a_later_address`, `data_increment_and_decrement_use_the_address_and_drive_nothing`, `the_parameter_number_controllers_never_bind`
 
@@ -813,12 +817,16 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/state.rs`: `MAX_STATE_BYTES`, `SavedState::load`
 - `crates/host/src/vst3/component.rs`: `read_changes`
 - `crates/host/src/vst3/stream.rs`: `read_all`
-- `crates/host/src/vst3/component/midi.rs`: `read_controllers`, `event_count`
+- `crates/host/src/vst3/component/midi.rs`: `read_controllers`, `queue_at`, `push_point`, `Proxy::may_end_a_sound`, `event_count`
+- `crates/host/src/engine/process.rs`: `MidiIn`, `MidiIn::room`, `MidiIn::has_room`, `ENDING_SHARE`, `Arrivals::open`, `Arrivals::push`, `ends_a_sound`
 - test `crates/host/src/cabi/tests.rs`: `an_activation_past_the_block_size_limit_builds_for_the_limit`
 - test `crates/host/src/engine/automation.rs`: `a_queue_whose_reads_fail_is_read_no_further_than_the_block_has_room`, `a_first_queue_whose_last_read_fails_still_wins_over_a_repeat`, `while_another_block_holds_the_room_a_repeat_stands_and_takes_a_place`, `a_queue_given_no_room_lands_its_last_point_and_counts_only_the_rest_dropped`
 - test `crates/host/src/vst3/tests.rs`: `a_host_claiming_more_queues_than_parameters_is_walked_no_further`, `queues_for_ids_the_plugin_does_not_know_never_starve_its_own`, `a_block_moving_every_proxy_of_learn_s_grid_still_reaches_the_plugin_s_own_queue`, `a_parameter_in_two_queues_takes_one_parameter_s_place_and_its_first_queue_wins`, `the_first_queue_for_a_parameter_wins_wherever_the_repeat_comes`, `a_host_claiming_millions_of_queues_it_does_not_know_is_walked_a_bounded_way`, `a_queue_claiming_millions_of_points_it_cannot_give_is_read_as_far_as_there_is_room`, `a_queue_claiming_millions_of_points_is_read_as_far_as_there_is_room`, `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`
-- test `crates/host/src/vst3/tests/midi.rs`: `a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_room`, `a_host_whose_reads_fail_is_read_no_further_than_the_block_has_room`
+- test `crates/host/src/vst3/tests/midi.rs`: `a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_room`, `a_host_whose_reads_fail_is_read_no_further_than_the_block_has_room`, `with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room`, `past_the_room_each_controller_s_last_point_arrives_and_a_pedal_is_released`, `a_pedal_s_release_arrives_when_the_host_s_notes_claim_the_whole_room`
 - test `crates/host/tests/state.rs`: `a_block_past_the_limit_is_refused_unread`
+- test `crates/host/src/engine/process/tests.rs`: `what_ends_a_sound_is_a_note_off_a_pedal_s_release_or_a_channel_mode_message`
+- test `crates/host/tests/cabi_midi.rs`: `what_ends_a_sound_arrives_after_dense_midi_fills_the_block`, `a_midi_2_note_on_at_velocity_0_takes_no_room_kept_for_what_ends_a_sound`, `a_note_off_past_a_full_room_in_a_block_of_no_frames_still_arrives`
+- test `crates/host/tests/alloc_gate.rs`: `a_block_that_fills_the_room_past_the_part_kept_for_a_note_off_does_not_allocate`, `full_midi_rooms_through_the_c_interface_do_not_allocate`, `full_note_tables_and_sysex_rooms_through_the_vst3_exporter_do_not_allocate`
 - test `examples/eq/tests/overflow.rs`: `a_block_with_more_points_than_the_room_allocates_nothing_and_lands_each_last_point`
 
 ### D73. What an activation makes of an open setup
@@ -1421,19 +1429,24 @@ move its line here; when a decision gains code, add one.
 - `crates/ump/src/midi1.rs`: module, `Midi1Voice`, `Midi1Message`
 - `crates/ump/src/upgrade.rs`: module, `Upgrade`, `Numbers::control`, `Channel::translate`, `Channel::control_change`, `Sender::refine`, `Entry::message`
 - `crates/ump/src/downgrade.rs`: module, `Downgrade`, `Downgrade::translate`
-- `crates/host/src/engine/process.rs`: `MidiIn`, `fill`
+- `crates/ump/src/upgrade.rs`: `Sender::control`
+- `crates/host/src/engine/process.rs`: `MidiIn`, `fill`, `install`, `Active::into_parts`
+- `crates/host/src/engine/mod.rs`: `Engine::activate`, `Engine::deactivate`
+- `crates/host/src/plugin.rs`: `Plugin::activate`
 - `crates/host/src/standalone.rs`: `StandaloneAudio::process`
 - `crates/ump/src/scale.rs`: module
 - `crates/ump/src/bytes.rs`: module, `ByteStream`, `Bytes`
 - `crates/learn/src/parse.rs`: module, `parse`, `Value::nrpn`, `Value::normalized`
 - `crates/learn/src/source.rs`: `Control::Cc`
 - `crates/learn/src/audio.rs`: `LearnAudio::process`
-- test `crates/ump/tests/translation.rs`: module, `midi_1_comes_back_from_midi_2_as_it_was_sent`, `a_high_byte_alone_goes_out_at_its_own_frame`, `a_high_byte_alone_goes_out_before_the_channel_s_later_messages`, `an_mpe_zone_s_configuration_goes_out_before_its_member_s_note`, `a_pair_a_block_cuts_goes_out_as_one_block_sends_it`, `a_low_byte_joins_its_high_byte_only_as_the_packet_just_sent`, `a_high_byte_sent_alone_is_marked_apart_from_a_low_byte_of_0`, `bank_select_passes_on_and_rides_the_next_program_change`, `a_program_change_from_midi_1_keeps_its_bank_when_its_controllers_are_dropped`, `a_bank_byte_sent_alone_selects_a_bank_with_its_partner_at_0`, `increment_and_decrement_are_controllers_of_their_own`, `what_midi_1_cannot_carry_is_dropped_and_counted`, `a_packet_midi_1_has_no_bytes_for_is_dropped_and_counted`
+- test `crates/ump/tests/translation.rs`: module, `midi_1_comes_back_from_midi_2_as_it_was_sent`, `a_high_byte_alone_goes_out_at_its_own_frame`, `a_high_byte_alone_goes_out_before_the_channel_s_later_messages`, `an_mpe_zone_s_configuration_goes_out_before_its_member_s_note`, `a_pair_a_block_cuts_goes_out_as_one_block_sends_it`, `a_low_byte_joins_its_high_byte_only_as_the_packet_just_sent`, `a_high_byte_sent_alone_is_marked_apart_from_a_low_byte_of_0`, `bank_select_passes_on_and_rides_the_next_program_change`, `a_program_change_from_midi_1_keeps_its_bank_when_its_controllers_are_dropped`, `a_bank_byte_sent_alone_selects_a_bank_with_its_partner_at_0`, `increment_and_decrement_are_controllers_of_their_own`, `what_midi_1_cannot_carry_is_dropped_and_counted`, `a_packet_midi_1_has_no_bytes_for_is_dropped_and_counted`, `a_controller_6_or_38_goes_out_after_the_null_number`
+- test `crates/midi/tests/send.rs`: `a_parameter_number_goes_out_as_its_own_message_and_not_as_four_controllers`
 - test `crates/ump/tests/streams.rs`: module, `what_the_downgrade_sends_upgrades_to_the_same_messages`, `a_receiver_of_the_downgrade_ends_each_block_where_the_sender_put_it`, `any_stream_cut_into_blocks_anywhere_upgrades_as_one_block_does`
 - test `crates/ump/tests/bytes.rs`: module, `a_stream_reads_as_its_messages_however_it_is_cut`, `real_time_bytes_anywhere_leave_the_rest_alone`, `a_sysex_of_every_length_goes_out_six_bytes_at_a_time_and_writes_back`
 - test `crates/learn/src/parse.rs`: `upgraded_midi_1_parses_as_a_model_of_midi_1_0_reads_it`
-- test `crates/learn/tests/dispatch.rs`: `a_coarse_binding_reads_the_high_byte_of_every_data_entry_as_seven_bit`, `every_fourteen_bit_nrpn_value_reads_centre_anchored_fine_or_coarse`, `controllers_0_and_32_from_midi_1_drive_their_bindings`, `midi_1_handed_to_learn_unupgraded_is_a_contract_panic`
-- test `crates/learn/tests/capture.rs`: `a_low_byte_of_0_a_block_after_its_high_byte_learns_14_bit`, `controllers_0_and_32_from_midi_1_learn`
+- test `crates/learn/tests/dispatch.rs`: `a_coarse_binding_reads_the_high_byte_of_every_data_entry_as_seven_bit`, `every_fourteen_bit_nrpn_value_reads_centre_anchored_fine_or_coarse`, `controllers_0_and_32_from_midi_1_drive_their_bindings`, `data_entry_with_no_number_selected_drives_its_binding`, `midi_1_handed_to_learn_unupgraded_is_a_contract_panic`
+- test `crates/learn/tests/capture.rs`: `a_low_byte_of_0_a_block_after_its_high_byte_learns_14_bit`, `controllers_0_and_32_from_midi_1_learn`, `data_entry_with_no_number_selected_learns`
+- test `crates/host/tests/cabi_midi.rs`: `what_the_host_s_midi_1_selected_outlives_an_activation`, `a_high_byte_at_a_block_s_end_is_refined_by_its_low_byte_in_the_next`
 
 ### D115. The computer's MIDI devices
 
@@ -1478,12 +1491,13 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d116-midi-in-musicians-terms)
 
 - test `crates/midi/tests/block.rs`: `a_message_sent_reads_back_as_itself`, `a_sysex_split_across_two_blocks_comes_whole_in_the_second`, `a_new_sysex_on_its_group_cuts_the_one_under_way_short`
-- `crates/midi/src/values.rs`: `NoteId::own`
-- `crates/midi/src/message.rs`: `NoteOn::with_key`, `NoteOn::with_id`, `NoteOff::attribute`, `NoteKey::new`
+- `crates/midi/src/values.rs`: `NoteId::own`, `Key::new`, `Key::from_wire`
+- test `crates/midi/src/values.rs`: `a_key_past_127_is_none_and_a_packet_s_key_is_masked`
+- `crates/midi/src/message.rs`: `NoteOn::with_key`, `NoteOn::with_id`, `NoteOn::with_pitch`, `NoteOff::attribute`, `NoteKey::new`
 - test `crates/midi/tests/decode.rs`: `a_note_off_keeps_its_attribute_in_and_out`
 - `crates/midi/src/controller.rs`: `Controller::registered`
-- `crates/midi/src/encode.rs`: `bend_range`
-- test `crates/midi/tests/send.rs`: module, `a_note_moved_to_another_key_moves_its_own_pitch_with_it`, `a_note_of_the_plugins_own_never_meets_a_hosts_or_a_made_up_one`, `a_bend_range_carries_its_cents_and_a_nan_is_none`, `a_registered_controller_on_the_bend_range_is_refused`
+- `crates/midi/src/encode.rs`: `bend_range`, `NO_VELOCITY`, `velocity`, `pitch_7_25`
+- test `crates/midi/tests/send.rs`: module, `a_note_moved_to_another_key_moves_its_own_pitch_with_it`, `a_nan_pitch_is_the_key_s_own_and_a_nan_velocity_the_one_of_no_velocity`, `a_note_of_the_plugins_own_never_meets_a_hosts_or_a_made_up_one`, `a_bend_range_carries_its_cents_and_a_nan_is_none`, `a_registered_controller_on_the_bend_range_is_refused`
 - `crates/ump/src/lib.rs`: `Origin`
 - test `crates/midi/tests/decode.rs`: `a_note_its_host_named_keeps_that_id_and_its_note_off_ends_it_alone`, `a_notes_own_message_its_host_named_finds_that_note_and_not_the_newest`, `a_stale_note_off_under_the_pedal_ends_the_note_that_sounds_on_its_key`, `a_notes_own_message_its_host_named_names_it_after_the_table_gave_its_place_up`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_stale_note_off_under_the_pedal_ends_the_note_sounding_on_its_key`, `a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id`
@@ -1496,7 +1510,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/midi.rs`: module, `MidiList`, `Midi`, `MidiOut`, `Dropped`, `Midi::dropped`
 - test `crates/midi/tests/block.rs`: `a_blocks_losses_are_counted_apart_by_what_they_can_leave_sounding`, `a_sysex_past_the_decoded_message_room_counts_as_a_sysex`
 - `crates/midi/src/encode.rs`: module, `encode`
-- test `crates/midi/tests/decode.rs`: module, `a_note_off_ends_the_notes_its_key_has`, `a_notes_own_message_that_no_host_named_is_for_its_key_and_names_no_note`, `a_cymbal_choked_after_its_note_off_takes_its_keys_pressure`, `a_sysex_too_long_cut_short_or_begun_elsewhere_is_dropped_and_counted`, `each_message_is_one_line_in_musicians_numbers`, `a_note_past_a_full_table_takes_the_oldest_notes_place`, `all_notes_off_ends_its_channels_notes_in_the_table_and_no_others`
+- test `crates/midi/tests/decode.rs`: module, `each_mode_message_and_all_sound_off_end_their_channel_s_notes_in_its_group`, `a_note_s_reset_alone_is_for_its_key`, `a_value_between_the_ends_and_the_centre_reads_as_its_share`, `a_note_off_ends_the_notes_its_key_has`, `a_notes_own_message_that_no_host_named_is_for_its_key_and_names_no_note`, `a_cymbal_choked_after_its_note_off_takes_its_keys_pressure`, `a_sysex_too_long_cut_short_or_begun_elsewhere_is_dropped_and_counted`, `each_message_is_one_line_in_musicians_numbers`, `a_note_past_a_full_table_takes_the_oldest_notes_place`, `all_notes_off_ends_its_channels_notes_in_the_table_and_no_others`
 - test `crates/midi/tests/alloc_gate.rs`: module
 
 ## Parameters

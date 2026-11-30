@@ -67,14 +67,14 @@ pub(super) fn read_in(packets: &[HaptoPacket], lost: u32, into: &mut MidiIn<'_>)
         if part.form.begins() {
             skipping &= !group;
             let rest = packets.get(index.saturating_add(1)..).unwrap_or_default();
-            let (count, bytes) = extent(part, rest, into.room(), SYSEX_BYTES);
-            if !into.admit_sysex(bytes, count, after.saturating_add(owed)) {
+            let length = extent(part, rest, into.room(), SYSEX_BYTES);
+            if !into.admit_sysex(length.bytes, length.packets, after.saturating_add(owed)) {
                 if !part.form.ends() {
                     skipping |= group;
                 }
                 continue;
             }
-            owed = owed.saturating_add(count.saturating_sub(1));
+            owed = owed.saturating_add(length.packets.saturating_sub(1));
         } else if skipping & group != 0 {
             if part.form.ends() {
                 skipping &= !group;
@@ -99,8 +99,12 @@ pub(super) fn read_in(packets: &[HaptoPacket], lost: u32, into: &mut MidiIn<'_>)
 ///   data set goes out packet by packet.
 /// - A 7-bit SysEx is written only when the room has space for all its
 ///   packets and for every message that arrives between them. If not, it is
-///   dropped whole and those messages still go out, so a note-off that
-///   arrives inside a SysEx is never the one dropped.
+///   dropped whole, so a SysEx never takes the room of a message that
+///   arrives between its packets.
+/// - A 7-bit SysEx that a message or another SysEx on its group cuts short
+///   is not written, because a receiver drops a SysEx that has no end. Its
+///   packets after the cut belong to no SysEx going out, so each goes out as
+///   the room allows.
 /// - A message that does not fit is dropped, and a later, shorter one may
 ///   still be written.
 ///
@@ -115,11 +119,10 @@ pub(super) fn read_in(packets: &[HaptoPacket], lost: u32, into: &mut MidiIn<'_>)
 pub(super) unsafe fn send_out(block: &HaptoProcess, sent: &[Event]) -> u32 {
     // SAFETY: the caller's contract above.
     let room = unsafe { lent_mut(block.midi_out, block.midi_out_capacity) };
-    let downgrade = (block.flags & MIDI_OUT_1 != 0).then(Downgrade::new);
     let mut out = Out {
         room,
         written: 0,
-        downgrade,
+        midi_1: block.flags & MIDI_OUT_1 != 0,
         held: 0,
         held_until: 0,
         owed: [0; 16],
@@ -139,8 +142,9 @@ pub(super) unsafe fn send_out(block: &HaptoProcess, sent: &[Event]) -> u32 {
 struct Out<'a> {
     room: &'a mut [HaptoPacket],
     written: usize,
-    /// The downgrade for a caller that takes only MIDI 1.0.
-    downgrade: Option<Downgrade>,
+    /// Whether the caller takes only MIDI 1.0, so each message is
+    /// downgraded first.
+    midi_1: bool,
     /// The room held for the SysEx going out, which is their packets still
     /// to come and those of the messages inside them.
     held: usize,
@@ -210,7 +214,16 @@ impl Out<'_> {
         let free = self.free();
         // A plugin may send a SysEx as long as its out list's room, so only
         // the count of packets bounds it here.
-        let (count, _) = extent(first, rest, free, usize::MAX);
+        let Extent {
+            packets: count,
+            cut,
+            ..
+        } = extent(first, rest, free, usize::MAX);
+        // A receiver drops a SysEx that has no end, so one that a message cut
+        // short would only take that message's room.
+        if cut {
+            return false;
+        }
         let held = self.held_until.saturating_sub(after);
         let (inside, length) = self.inside(first, rest, count, held);
         let needs = count.saturating_add(inside);
@@ -256,11 +269,11 @@ impl Out<'_> {
     /// SysEx packet, and how many of them there are.
     fn translated(&self, event: Event) -> ([Event; MOST_DOWNGRADED], usize) {
         let mut packets = [event; MOST_DOWNGRADED];
-        let Some(downgrade) = self.downgrade else {
+        if !self.midi_1 {
             return (packets, 1);
-        };
+        }
         let mut count = 0_usize;
-        downgrade.translate(&event, |downgraded| {
+        Downgrade::translate(&event, |downgraded| {
             if let Some(slot) = packets.get_mut(count) {
                 *slot = downgraded;
                 count = count.saturating_add(1);
@@ -291,43 +304,62 @@ impl Out<'_> {
     }
 }
 
-/// Returns how many packets and data bytes the SysEx that `first` starts
-/// has, with `rest` the packets after it.
+/// How long a 7-bit SysEx is, as [`extent`] counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Extent {
+    /// Its packets, as far as the count went.
+    packets: usize,
+    /// The data bytes in those packets.
+    bytes: usize,
+    /// Whether a message or another SysEx on its group cut it short before
+    /// its end.
+    cut: bool,
+}
+
+/// Returns how long the SysEx that `first` starts is, with `rest` the
+/// packets after it.
 ///
-/// They are its packets on its group up to its end, past anything that may
-/// arrive inside it. The count stops at a message on its group that cuts it
-/// short, or once the SysEx is longer than `most_bytes` or `most_packets`,
-/// since it no longer fits by then.
+/// It counts the SysEx's packets on its group up to its end, past anything
+/// that may arrive inside it. The count stops at a message or another SysEx
+/// on its group that cuts it short, or once the SysEx is longer than
+/// `most_bytes` or `most_packets`, since it no longer fits by then.
 fn extent<T: Copy + Into<Event>>(
     first: SysEx7,
     rest: &[T],
     most_packets: usize,
     most_bytes: usize,
-) -> (usize, usize) {
-    let mut count = 1_usize;
-    let mut bytes = first.data().len();
+) -> Extent {
+    let mut length = Extent {
+        packets: 1,
+        bytes: first.data().len(),
+        cut: false,
+    };
     if first.form.ends() {
-        return (count, bytes);
+        return length;
     }
     for &packet in rest {
         let event: Event = packet.into();
         match event.sysex7() {
             Some(part) if part.group == first.group => {
                 if part.form.begins() {
+                    length.cut = true;
                     break;
                 }
-                count = count.saturating_add(1);
-                bytes = bytes.saturating_add(part.data().len());
-                if part.form.ends() || bytes > most_bytes || count > most_packets {
+                length.packets = length.packets.saturating_add(1);
+                length.bytes = length.bytes.saturating_add(part.data().len());
+                if part.form.ends() || length.bytes > most_bytes || length.packets > most_packets {
                     break;
                 }
             }
             Some(_) => {}
-            None if cuts(event) && event.group() == first.group => break,
+            None if cuts(event) && event.group() == first.group => {
+                length.cut = true;
+                break;
+            }
             None => {}
         }
     }
-    (count, bytes)
+    length
 }
 
 /// Returns whether `event` starts a message, as every packet does but a
@@ -356,11 +388,20 @@ fn bit(group: u8) -> u16 {
 mod tests {
     use hapto_ump::{SysEx7, SysExForm};
 
-    use super::{bit, extent};
+    use super::{Extent, bit, extent};
     use crate::Event;
 
     fn part(group: u8, form: SysExForm, bytes: &[u8]) -> Event {
         SysEx7::new(group, form, bytes).event(0)
+    }
+
+    /// An extent that no message cut short.
+    fn whole(packets: usize, bytes: usize) -> Extent {
+        Extent {
+            packets,
+            bytes,
+            cut: false,
+        }
     }
 
     #[test]
@@ -369,7 +410,7 @@ mod tests {
         let clock = Event::new(0, [0x10F8_0000, 0, 0, 0]);
         let other = part(1, SysExForm::Complete, &[2; 3]);
         let rest = [clock, other, part(0, SysExForm::End, &[3; 4])];
-        assert_eq!(extent(first, &rest, 100, 64), (2, 10));
+        assert_eq!(extent(first, &rest, 100, 64), whole(2, 10));
         // A note on its group cuts it short.
         let note = Event::new(0, [0x2090_3C7F, 0, 0, 0]);
         let cut = [
@@ -377,13 +418,28 @@ mod tests {
             note,
             part(0, SysExForm::End, &[3; 6]),
         ];
-        assert_eq!(extent(first, &cut, 100, 64), (2, 12));
+        let short = Extent {
+            cut: true,
+            ..whole(2, 12)
+        };
+        assert_eq!(extent(first, &cut, 100, 64), short);
+        // A note on another group does not.
+        let elsewhere = Event::new(0, [0x2190_3C7F, 0, 0, 0]);
+        let past = [elsewhere, part(0, SysExForm::End, &[3; 6])];
+        assert_eq!(extent(first, &past, 100, 64), whole(2, 12));
+        // Another SysEx on its group cuts it short too.
+        let again = [
+            part(0, SysExForm::Continue, &[3; 6]),
+            part(0, SysExForm::Start, &[4; 6]),
+            part(0, SysExForm::End, &[4; 6]),
+        ];
+        assert_eq!(extent(first, &again, 100, 64), short);
         // The count stops once it passes the room, or the limit of bytes.
         let long = [part(0, SysExForm::Continue, &[3; 6]); 8];
-        assert_eq!(extent(first, &long, 3, 64).0, 4);
-        assert_eq!(extent(first, &long, 100, 20), (4, 24));
+        assert_eq!(extent(first, &long, 3, 64).packets, 4);
+        assert_eq!(extent(first, &long, 100, 20), whole(4, 24));
         // With no limit of bytes, it counts to the end of what it is given.
-        assert_eq!(extent(first, &long, 100, usize::MAX), (9, 54));
+        assert_eq!(extent(first, &long, 100, usize::MAX), whole(9, 54));
     }
 
     #[test]

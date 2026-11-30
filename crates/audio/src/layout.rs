@@ -43,10 +43,6 @@ impl Width {
     pub const STEREO: Width = Width::new(2, 2);
     /// No channels in, two out, for an instrument.
     pub const STEREO_OUT: Width = Width::new(0, 2);
-    /// One channel in, two out.
-    pub const MONO_TO_STEREO: Width = Width::new(1, 2);
-    /// No channels either way, for a MIDI effect.
-    pub const NO_AUDIO: Width = Width::new(0, 0);
 
     /// Creates a width of `inputs` channels in and `outputs` out.
     pub const fn new(inputs: usize, outputs: usize) -> Self {

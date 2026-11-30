@@ -4,10 +4,10 @@ use std::sync::Arc;
 use hapto_learn::{Config, Control, Learn, Learned, Mapping, Source, Takes};
 use hapto_params::{Kind, ParamDecl, ParamId, ParamSet};
 use hapto_ump::{
-    ChannelMessage, ChannelVoice, EventList, Midi1Message, Midi1Voice, Origin, Upgrade,
+    Attribute, ChannelMessage, ChannelVoice, EventList, Midi1Message, Midi1Voice, Origin, Upgrade,
 };
 
-use super::{Active, Rank, fill, keep, pieces};
+use super::{Active, Rank, Role, ends_a_sound, fill, keep, pieces};
 use crate::layout::{AnyLayout, Width};
 use crate::{Block, Event, Processor, Status};
 
@@ -49,6 +49,12 @@ fn note(offset: u32, tag: u32) -> Event {
 
 fn tagged(event: &Event) -> (u32, u32) {
     (event.offset, event.words[0] & 0x7F)
+}
+
+/// The rank of a queue's first point at its frame, for a controller of
+/// `role`.
+fn queued(role: Role) -> Rank {
+    Rank::Queued { place: 0, role }
 }
 
 /// Room for 6 events in and 5 out, in pieces of up to 64 frames.
@@ -343,8 +349,8 @@ fn a_packet_pushed_first_goes_before_the_rest_at_its_frame_and_never_to_an_earli
     fill(&mut audio, |into| {
         into.push(sent(2, 6, 64));
         into.push(sent(1, 7, 100));
-        into.push_ranked(sent(2, 101, 0), Rank::Address);
-        into.push_ranked(sent(2, 100, 0), Rank::Address);
+        into.push_ranked(sent(2, 101, 0), queued(Role::Address));
+        into.push_ranked(sent(2, 100, 0), queued(Role::Address));
     });
     let events: Vec<_> = audio
         .events
@@ -381,16 +387,16 @@ fn a_high_byte_goes_before_a_low_byte_at_its_frame_whatever_order_they_come_in()
     };
     // A first move of NRPN 2/44.
     fill(&mut audio, |into| {
-        into.push_ranked(sent(0, 99, 2), Rank::Address);
-        into.push_ranked(sent(0, 98, 44), Rank::Address);
-        into.push_ranked(sent(0, 6, 64), Rank::HighByte);
+        into.push_ranked(sent(0, 99, 2), queued(Role::Address));
+        into.push_ranked(sent(0, 98, 44), queued(Role::Address));
+        into.push_ranked(sent(0, 6, 64), queued(Role::HighByte));
         into.push(sent(0, 38, 10));
     });
     // The next move lists its low byte's queue first, and the low byte still
     // refines its own high byte, not the one before.
     fill(&mut audio, |into| {
         into.push(sent(5, 38, 3));
-        into.push_ranked(sent(5, 6, 65), Rank::HighByte);
+        into.push_ranked(sent(5, 6, 65), queued(Role::HighByte));
     });
     let events: Vec<_> = audio
         .events
@@ -489,8 +495,8 @@ fn a_block_of_no_frames_keeps_its_midi_for_the_next_block_at_frame_0_ahead_of_it
 fn a_parameter_number_kept_from_a_block_of_no_frames_keeps_its_data_entry() {
     let mut audio = audio();
     let ranked = |controller| match controller {
-        101 | 100 => Rank::Address,
-        _ => Rank::HighByte,
+        101 | 100 => queued(Role::Address),
+        _ => queued(Role::HighByte),
     };
     // The bend range of 2 kept, then fine tuning in the next block at frame
     // 0, whose address must not overtake the kept data entry.
@@ -572,4 +578,96 @@ fn a_panic_while_a_block_takes_its_midi_never_plays_the_kept_midi_again() {
         heads(&audio).is_empty(),
         "the note was the panicked block's"
     );
+}
+
+#[test]
+fn what_ends_a_sound_is_a_note_off_a_pedal_s_release_or_a_channel_mode_message() {
+    let midi_1 = |message| {
+        Midi1Voice {
+            group: 0,
+            channel: 3,
+            message,
+        }
+        .event(0)
+    };
+    let midi_2 = |message| {
+        ChannelVoice {
+            group: 2,
+            channel: 0,
+            message,
+        }
+        .event(0)
+    };
+    let cc_1 = |controller, value| midi_1(Midi1Message::ControlChange { controller, value });
+    let cc_2 = |controller, value| midi_2(ChannelMessage::ControlChange { controller, value });
+    let ends = [
+        midi_1(Midi1Message::NoteOff {
+            note: 60,
+            velocity: 64,
+        }),
+        midi_1(Midi1Message::NoteOn {
+            note: 60,
+            velocity: 0,
+        }),
+        midi_2(ChannelMessage::NoteOff {
+            note: 60,
+            velocity: 0,
+            attribute: Attribute::NONE,
+        }),
+        cc_1(64, 63),
+        cc_1(66, 0),
+        cc_1(67, 10),
+        cc_2(64, 0x7FFF_FFFF),
+        cc_1(120, 0),
+        cc_1(123, 0),
+        cc_2(127, 0),
+    ];
+    let others = [
+        midi_1(Midi1Message::NoteOn {
+            note: 60,
+            velocity: 1,
+        }),
+        // MIDI 2.0 reads a note-on at velocity 0 as a note.
+        midi_2(ChannelMessage::NoteOn {
+            note: 60,
+            velocity: 0,
+            attribute: Attribute::NONE,
+        }),
+        // A pedal pressed, and controllers that end nothing.
+        cc_1(64, 64),
+        cc_2(64, 0x8000_0000),
+        cc_1(65, 0),
+        cc_1(1, 0),
+        cc_2(119, 0),
+        midi_1(Midi1Message::PitchBend { value: 0x2000 }),
+        // The timing clock.
+        Event::new(0, [0x10F8_0000, 0, 0, 0]),
+    ];
+    for event in ends {
+        assert!(ends_a_sound(&event), "{event:?}");
+    }
+    for event in others {
+        assert!(!ends_a_sound(&event), "{event:?}");
+    }
+}
+
+#[test]
+fn a_queue_s_first_point_at_a_frame_goes_before_any_queue_s_second() {
+    let mut audio = audio();
+    let queued = |place, role| Rank::Queued { place, role };
+    // At frame 0 a note, then the volume's second point, a low byte's first
+    // and the mod wheel's high byte, each in its own queue.
+    fill(&mut audio, |into| {
+        into.push(note(0, 1));
+        into.push_ranked(sent(0, 7, 2), queued(1, Role::Rest));
+        into.push_ranked(sent(0, 33, 3), queued(0, Role::Rest));
+        into.push_ranked(sent(0, 1, 4), queued(0, Role::HighByte));
+    });
+    let controllers: Vec<u32> = heads(&audio)
+        .into_iter()
+        .map(|(_, head)| head >> 8 & 0xFF)
+        .collect();
+    // The first points, the high byte first, then the volume's second, then
+    // the note, which no queue holds (its key, 60).
+    assert_eq!(controllers, [1, 33, 7, 60]);
 }

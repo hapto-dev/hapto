@@ -1,6 +1,8 @@
 #include "HaptoPluginProcessor.h"
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -298,14 +300,18 @@ void PluginProcessor::prepareToPlay (double sampleRate, int maximumExpectedSampl
     bypassPosition_ = 0;
     midiIn_.assign (midiRoom, HaptoPacket {});
     midiOut_.assign (midiRoom, HaptoPacket {});
+    ranked_.assign (midiRoom, Ranked {});
     sysexOut_.clear();
     sysexOut_.reserve (sysexRoom);
     sysexGroup_ = -1;
     sysexOverflow_ = false;
     sysexSkipping_ = 0;
-    midiOutRoom_.clear();
-    midiOutRoom_.ensureSize (midiOutBytes);
-    swapOutRoom_ = true;
+    for (std::size_t room = 0; room < outRooms_.size(); ++room)
+    {
+        outRooms_[room].clear();
+        outRooms_[room].ensureSize (midiOutBytes);
+        outRoomStorage_[room] = outRooms_[room].data.begin();
+    }
 }
 
 void PluginProcessor::releaseResources()
@@ -348,12 +354,18 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         if (! addPackets (midiIn_, received, message.data, message.numBytes,
                           static_cast<std::uint32_t> (juce::jmax (0, message.samplePosition))))
             ++lost;
+    if (wrapperType == wrapperType_VST3)
+        rankControllers (received);
     midi.clear();
-    // The first block after prepareToPlay hands the host's buffer the room
-    // made there, so writing the plugin's MIDI into it allocates nothing.
-    // JUCE's wrappers keep one buffer for an instance, which keeps the room.
-    if (std::exchange (swapOutRoom_, false))
-        midi.swapWith (midiOutRoom_);
+    // A host's buffer that holds no room for MIDI out takes one held here,
+    // so writing the plugin's MIDI into it allocates nothing.
+    if (! isOutRoom (midi))
+        for (auto& room : outRooms_)
+            if (isOutRoom (room))
+            {
+                midi.swapWith (room);
+                break;
+            }
     bypassing_ = false;
     if (instance_ == nullptr)
     {
@@ -384,6 +396,75 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     plugin_.process (instance_, &block);
     for (std::uint32_t index = 0; index < sent && index < midiOut_.size(); ++index)
         addMessage (midi, midiOut_[index]);
+}
+
+bool PluginProcessor::isOutRoom (const juce::MidiBuffer& buffer) const noexcept
+{
+    const auto* storage = buffer.data.begin();
+    return storage != nullptr
+           && std::find (outRoomStorage_.begin(), outRoomStorage_.end(), storage) != outRoomStorage_.end();
+}
+
+// JUCE's VST3 wrapper reads the host's controllers from VST3's queues, one
+// queue after another, and adds them before the host's events, so at one
+// frame they come in the queues' order, which VST3 leaves to the host. This
+// gives them the order that the Rust exporter gives VST3's queues:
+//
+//  - a queue's first point at a frame goes before any queue's second, so a
+//    parameter number set and then closed with the null number keeps that
+//    order
+//  - among points of one place, a parameter number's address (98 to 101)
+//    goes first, then a high byte (0 to 31), then the rest
+//  - every other message at the frame goes after the controllers
+//
+// A queue's points at one frame are next to each other, since the wrapper
+// adds each queue's points in turn. The packets' own order breaks ties, and
+// std::sort works in place, so this allocates nothing.
+void PluginProcessor::rankControllers (std::uint32_t count) noexcept
+{
+    const auto packets = juce::jmin (static_cast<std::size_t> (count), ranked_.size());
+    // The frame and queue of the packet before. A queue is a channel's
+    // controller, its channel pressure or its bend, and 0 is none, since a
+    // queue's status is 0xB0 or more.
+    std::uint32_t lastFrame = 0;
+    std::uint32_t lastQueue = 0;
+    std::uint32_t place = 0;
+    for (std::size_t index = 0; index < packets; ++index)
+    {
+        const auto& packet = midiIn_[index];
+        const auto head = packet.words[0];
+        const auto status = (head >> 16) & 0xFFu;
+        const auto controller = (head >> 8) & 0x7Fu;
+        const auto kind = status & 0xF0u;
+        const bool queued = (head >> 28) == 0x2u && (kind == 0xB0u || kind == 0xD0u || kind == 0xE0u);
+        const auto queue = queued ? (status << 8 | (kind == 0xB0u ? controller : 0u)) : 0u;
+        if (queue != 0 && packet.frame == lastFrame && queue == lastQueue)
+            ++place;
+        else
+            place = 0;
+        lastFrame = packet.frame;
+        lastQueue = queue;
+        std::uint64_t role = 2;
+        if (kind == 0xB0u && controller >= 98 && controller <= 101)
+            role = 0;
+        else if (kind == 0xB0u && controller <= 31)
+            role = 1;
+        // The key packs, from the top, the frame in 32 bits, one bit for a
+        // packet that no queue holds, the place in 13, the role in 2 and the
+        // packet's index in 16. The index fits its bits only while the room
+        // has at most 65,536 packets.
+        static_assert (midiRoom <= 0x10000, "a packet's index outgrows its 16 bits of the key");
+        const std::uint64_t key = static_cast<std::uint64_t> (packet.frame) << 32
+                                  | static_cast<std::uint64_t> (queued ? 0u : 1u) << 31
+                                  | static_cast<std::uint64_t> (juce::jmin (place, 0x1FFFu)) << 18
+                                  | role << 16
+                                  | static_cast<std::uint64_t> (index);
+        ranked_[index] = Ranked { key, packet };
+    }
+    std::sort (ranked_.begin(), ranked_.begin() + static_cast<std::ptrdiff_t> (packets),
+               [] (const Ranked& a, const Ranked& b) { return a.key < b.key; });
+    for (std::size_t index = 0; index < packets; ++index)
+        midiIn_[index] = ranked_[index].packet;
 }
 
 void PluginProcessor::addMessage (juce::MidiBuffer& midi, const HaptoPacket& packet)
@@ -486,6 +567,13 @@ void PluginProcessor::addSysEx (juce::MidiBuffer& midi, const HaptoPacket& packe
 
 void PluginProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
+    // A bypass that starts asks the plugin's reset, which its first block
+    // after the bypass runs, so a voice whose note-off the bypass kept from
+    // it does not sound on.
+    const bool starts = ! std::exchange (bypassing_, true);
+    if (starts && instance_ != nullptr)
+        plugin_.reset (instance_);
+
     // As JUCE's own does, outputs with no input start silent.
     const auto inputs = juce::jmin (getMainBusNumInputChannels(), buffer.getNumChannels());
     for (auto channel = inputs; channel < buffer.getNumChannels(); ++channel)
@@ -499,11 +587,10 @@ void PluginProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, ju
         return;
     // A bypass that starts begins from silence, not from what the last one
     // left in the line; clearing the line allocates nothing.
-    if (! bypassing_)
+    if (starts)
     {
         bypassDelay_.clear();
         bypassPosition_ = 0;
-        bypassing_ = true;
     }
     if (bypassPosition_ >= latency)
         bypassPosition_ = 0;

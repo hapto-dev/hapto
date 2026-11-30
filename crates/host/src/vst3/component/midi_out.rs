@@ -12,9 +12,17 @@
 //! - A SysEx message goes out whole, from room allocated when the component
 //!   is built.
 //!
-//! A note's assignable controllers, pitch bend and management, a note's own
-//! message for a note without a host id, the timing clock and a reset have no
-//! VST3 event, so they are dropped and counted.
+//! A note's pitch bend and management, a note's own message for a note
+//! without a host id, the timing clock and a reset have no VST3 event, and a
+//! note's assignable controllers none in the bindings the component builds
+//! on, so they are dropped, and counted for the exporter's tests. So is a
+//! packet on a group other than the first, a SysEx once, because VST3's one
+//! event bus has no groups, and merged, a second group's middle C would sound
+//! as a second C4.
+//!
+//! Open: VST3 sets ids -10000 to -1000 aside for a plugin's own notes, so a
+//! note the plugin made up could go out under one, with its expressions, once
+//! hosts are seen to keep them.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
@@ -44,7 +52,7 @@ use hapto_ump::{
 use super::super::events::{
     DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
-use super::midi::{Expression, Named, Notes};
+use super::midi::{Expression, Named, Notes, SYSTEM, system_data};
 use crate::engine::SYSEX_BYTES;
 
 /// VST3's numbers for the MIDI 1.0 messages it carries as controllers.
@@ -63,7 +71,7 @@ pub(crate) struct Out {
     /// `process` returns, so they are cleared at the next block.
     block: Vec<u8>,
     /// How many messages VST3 had no event for, or the host refused, since
-    /// `Out` was made.
+    /// `Out` was made. Only the exporter's tests read it.
     lost: u64,
 }
 
@@ -114,9 +122,16 @@ pub(super) unsafe fn write_events(events: ComRef<'_, IEventList>, sent: &[Event]
         // SysEx message's bytes stay in `out.block` until the next block.
         unsafe { events.addEvent(&mut event) == kResultOk }
     };
-    let downgrade = Downgrade::new();
     let mut lost = 0_u64;
     for packet in sent {
+        // VST3's one event bus has no groups, so a packet on another group
+        // than the first is dropped rather than merged, and a SysEx is
+        // counted once, at its start.
+        if off_the_first_group(packet) {
+            let starts = packet.sysex7().is_none_or(|part| part.form.begins());
+            lost = lost.saturating_add(u64::from(starts));
+            continue;
+        }
         // Every packet goes through the join, so a packet on a SysEx
         // message's group ends it.
         let joined = out.joining.push(packet);
@@ -133,7 +148,7 @@ pub(super) unsafe fn write_events(events: ComRef<'_, IEventList>, sent: &[Event]
                 Some(Native::Lost) => 1,
                 None => {
                     let mut refused = 0_u32;
-                    let cannot = downgrade.translate(packet, |midi1| {
+                    let cannot = Downgrade::translate(packet, |midi1| {
                         let sent = match midi_1(&midi1) {
                             Some(event) => add(event),
                             None => false,
@@ -150,6 +165,16 @@ pub(super) unsafe fn write_events(events: ComRef<'_, IEventList>, sent: &[Event]
         lost = lost.saturating_add(u64::from(dropped));
     }
     out.lost = out.lost.saturating_add(lost);
+}
+
+/// Returns whether `packet` is on a group other than the first. Utility and
+/// stream packets have no group.
+fn off_the_first_group(packet: &Event) -> bool {
+    let groupless = matches!(
+        packet.message_type(),
+        MessageType::UTILITY | MessageType::STREAM
+    );
+    !groupless && packet.group() != 0
 }
 
 /// Returns the host's id for the packet's note, or -1 for none, as in VST3.
@@ -198,9 +223,7 @@ fn native(packet: &Event, notes: &mut Notes) -> Option<Native> {
         }
         ChannelMessage::NoteOff { note, velocity, .. } => {
             let cents = notes.find(id).map_or(0.0, |named| named.cents);
-            if id >= 0 {
-                notes.end(id);
-            }
+            notes.end(id, channel, note);
             let velocity = scale::unit_of_16(velocity) as f32;
             Native::Event(note_off(offset, channel, note, velocity, cents, id))
         }
@@ -327,20 +350,9 @@ fn midi_1(packet: &Event) -> Option<VstEvent> {
 /// which VST3 has no number for.
 fn system_event(offset: u32, word: u32) -> Option<VstEvent> {
     let [_, status, first, second] = word.to_be_bytes();
-    let (first, second) = (first & 0x7F, second & 0x7F);
-    let (number, value, value2) = match status {
-        0xF1 => (ControllerNumbers_::kCtrlQuarterFrame, first, 0),
-        // The song position's low 7 bits go first, as the pitch bend's do.
-        0xF2 => (ControllerNumbers_::kSystemSongPointer, first, second),
-        0xF3 => (ControllerNumbers_::kSystemSongSelect, first, 0),
-        0xF6 => (ControllerNumbers_::kSystemTuneRequest, 0, 0),
-        0xFA => (ControllerNumbers_::kSystemMidiClockStart, 0, 0),
-        0xFB => (ControllerNumbers_::kSystemMidiClockContinue, 0, 0),
-        0xFC => (ControllerNumbers_::kSystemMidiClockStop, 0, 0),
-        0xFE => (ControllerNumbers_::kSystemActiveSensing, 0, 0),
-        _ => return None,
-    };
-    Some(legacy_cc(offset, 0, number as uint8, value, value2))
+    let &(_, number) = SYSTEM.iter().find(|(of, _)| *of == status)?;
+    let [value, value2] = system_data(status, [first, second]);
+    Some(legacy_cc(offset, 0, number, value, value2))
 }
 
 /// Converts a MIDI 1.0 message to its VST3 event, or returns `None` if VST3

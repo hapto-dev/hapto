@@ -62,7 +62,11 @@ use crate::parts::Parts;
 ///   drives as bypass, and the processor implements it. A plugin that
 ///   declares none leaves bypass to the host. None of Hapto's exporters adds a
 ///   hidden parameter, though JUCE's VST3 wrapper does when the JUCE adapter
-///   hosts the plugin.
+///   hosts the plugin. A plugin that takes MIDI and declares no bypass may
+///   miss the note-offs its host sends while it is bypassed, because its
+///   `process` does not run then, so a note held as the bypass starts can
+///   sound on when it ends. The JUCE adapter asks the plugin's reset as a
+///   host's bypass starts.
 /// - **Editor.** When the plugin hands out an [`Editor`] from
 ///   [`editor`](Self::editor), the VST3 exporter opens it in the window the
 ///   host makes, drives its size and scale, ticks it after each
@@ -239,6 +243,13 @@ pub trait Plugin: 'static {
     /// from it. A participant that was busy then is the exception, as at
     /// any [tick](hapto_session::SessionUi::tick): it takes its section at
     /// the next one.
+    ///
+    /// The new processor holds none of the MIDI state of the one before it.
+    /// The notes, pedals, controller values and bend ranges that the host
+    /// sent before the activation start again, so a note that sounded then
+    /// does not sound in it. What the host's MIDI 1.0 selected for the
+    /// messages after it carries over: a parameter number for its data entry,
+    /// and a bank for its program change.
     ///
     /// Thread: main.
     fn activate(&mut self, setup: &ProcessSetup) -> Self::Processor;

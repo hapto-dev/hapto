@@ -29,10 +29,6 @@ pub(crate) const FILES: &[(&str, &str)] = &[
     ("README.md", include_str!("../template/README.md.tmpl")),
     (".gitignore", include_str!("../template/gitignore.tmpl")),
     ("build.rs", include_str!("../template/build.rs.tmpl")),
-    (
-        "hapto-juce.cmake",
-        include_str!("../template/hapto-juce.cmake.tmpl"),
-    ),
     ("src/lib.rs", include_str!("../template/src/lib.rs.tmpl")),
     ("src/page.rs", include_str!("../template/src/page.rs.tmpl")),
     (
@@ -46,10 +42,6 @@ pub(crate) const FILES: &[(&str, &str)] = &[
     (
         "tests/plugin.rs",
         include_str!("../template/tests/plugin.rs.tmpl"),
-    ),
-    (
-        "tests/juce_settings.rs",
-        include_str!("../template/tests/juce_settings.rs.tmpl"),
     ),
     (
         "page/package.json",
@@ -94,10 +86,6 @@ pub(crate) const INSTRUMENT_FILES: &[(&str, &str)] = &[
     ),
     (".gitignore", include_str!("../template/gitignore.tmpl")),
     (
-        "hapto-juce.cmake",
-        include_str!("../template/instrument/hapto-juce.cmake.tmpl"),
-    ),
-    (
         "src/lib.rs",
         include_str!("../template/instrument/src/lib.rs.tmpl"),
     ),
@@ -108,10 +96,6 @@ pub(crate) const INSTRUMENT_FILES: &[(&str, &str)] = &[
     (
         "tests/plugin.rs",
         include_str!("../template/instrument/tests/plugin.rs.tmpl"),
-    ),
-    (
-        "tests/juce_settings.rs",
-        include_str!("../template/tests/juce_settings.rs.tmpl"),
     ),
 ];
 

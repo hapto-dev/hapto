@@ -244,7 +244,10 @@ pub struct PluginInfo {
     /// [`Block::midi_out`](crate::Block::midi_out).
     ///
     /// The C interface and the VST3 exporter send it to their host, and the
-    /// standalone app to the outputs that its binary chooses.
+    /// standalone app to the outputs that its binary chooses. Without it a
+    /// processor has no room for MIDI out and loses all that it sends, and
+    /// in a debug build its block then panics, so a test host reports the
+    /// mistake as a fault.
     pub midi_output: bool,
 }
 

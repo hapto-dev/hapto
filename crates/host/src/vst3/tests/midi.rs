@@ -9,7 +9,7 @@ use hapto_ump::scale::up_7_to_32;
 use super::super::{BusEvent, TestHost};
 use super::{Sender, note_on, play, playing};
 use crate::layout::Stereo;
-use crate::{Block, Processor, Status};
+use crate::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
 
 /// A plugin that takes MIDI and does nothing with it, so a test reads what
 /// the block decoded.
@@ -84,6 +84,31 @@ fn a_note_reaches_the_plugin_as_midi_2_named_by_the_hosts_id() {
     let velocities: Vec<f32> = notes.iter().map(|n| n.3).collect();
     assert_eq!(velocities[0], 1.0);
     assert!(velocities[1..].iter().all(|v| (v - 0.5).abs() < 1e-4));
+}
+
+#[test]
+fn a_note_on_at_velocity_0_ends_the_note_sounding_on_its_key() {
+    let mut host = running();
+    play(&mut host, &[note_on(0, 60, 1.0, 0.0, 5)], &[]);
+    // A host that turned MIDI 1.0's release into a note-on at velocity 0,
+    // under an id of its own.
+    play(&mut host, &[note_on(3, 60, 0.0, 0.0, 6)], &[]);
+    let notes = host
+        .component()
+        .heard(|midi| {
+            midi.iter()
+                .map(|(frame, message)| match message {
+                    Message::NoteOff(off) => (frame, off.id, off.velocity),
+                    other => panic!("not a note-off: {other}"),
+                })
+                .collect::<Vec<_>>()
+        })
+        .expect("active");
+    let [(frame, id, velocity)] = notes[..] else {
+        panic!("one note-off: {notes:?}");
+    };
+    assert_eq!((frame, id), (3, NoteId::hosts(5)), "the note it ends");
+    assert!((velocity - 0.5).abs() < 1e-4, "{velocity}");
 }
 
 #[test]
@@ -384,6 +409,100 @@ fn a_data_entry_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_
     assert_eq!(range(&host).expect("active"), [(4, 12.5)]);
 }
 
+/// Returns each bend range the last block decoded, with its frame.
+fn ranges(host: &TestHost<Listener>) -> Vec<(usize, f32)> {
+    host.component()
+        .heard(|midi| {
+            midi.iter()
+                .filter_map(|(frame, message)| match message {
+                    Message::BendRange { semitones, .. } => Some((frame, semitones)),
+                    _ => None,
+                })
+                .collect()
+        })
+        .expect("active")
+}
+
+#[test]
+fn a_bend_range_set_and_then_closed_with_the_null_number_at_one_frame_arrives() {
+    let mut host = running();
+    let proxy = |controller| host.midi_mapping(0, controller).expect("mapped");
+    let (high, low, entry, fine) = (proxy(101), proxy(100), proxy(6), proxy(38));
+    // A General MIDI setup at one frame: RPN 0/0, its value 12/0, then the
+    // null number, which a host keeps as a second point in each address's
+    // queue.
+    let queues: [(u32, &[(i32, f64)]); 4] = [
+        (high, &[(3, 0.0), (3, 1.0)]),
+        (low, &[(3, 0.0), (3, 1.0)]),
+        (entry, &[(3, 12.0 / 127.0)]),
+        (fine, &[(3, 0.0)]),
+    ];
+    play(&mut host, &[], &queues);
+    assert_eq!(ranges(&host), [(3, 12.0)]);
+}
+
+#[test]
+fn a_controller_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_queues_order() {
+    let mut host = running();
+    let proxy = |controller| host.midi_mapping(0, controller).expect("mapped");
+    let (wheel, fine) = (proxy(1), proxy(33));
+    // The mod wheel's two bytes at frame 2, with the low byte's queue listed
+    // first.
+    let queues: [(u32, &[(i32, f64)]); 2] =
+        [(fine, &[(2, 5.0 / 127.0)]), (wheel, &[(2, 64.0 / 127.0)])];
+    play(&mut host, &[], &queues);
+    let controllers = host.component().heard(|midi| {
+        midi.iter()
+            .map(|(frame, message)| match message {
+                Message::Control { controller, .. } => (frame, controller),
+                other => panic!("unexpected: {other}"),
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(controllers.expect("active"), [(2, 1), (2, 33)]);
+}
+
+#[test]
+fn a_legacy_controller_event_reaches_the_plugin_as_the_midi_1_it_carries() {
+    let mut host = running();
+    let legacy = |offset, controller, value, value2| BusEvent::Controller {
+        offset,
+        channel: 0,
+        controller,
+        value,
+        value2,
+    };
+    // A program change, the volume and the pitch bend at its top, as a host
+    // built on JUCE sends them, then the transport's start and a note.
+    let events = [
+        legacy(0, 130, 5, 0),
+        legacy(1, 7, 100, 0),
+        legacy(2, 129, 0x7F, 0x7F),
+        legacy(3, 137, 0, 0),
+        note_on(4, 60, 1.0, 0.0, -1),
+    ];
+    play(&mut host, &events, &[]);
+    let heard = heard(&host);
+    let lines: Vec<(usize, &str)> = heard
+        .iter()
+        .map(|(frame, line)| (*frame, line.split(',').next().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (0, "program 6"),
+            (1, "controller 7 (Channel Volume) 0.786"),
+            (2, "pitch bend +1.000"),
+            (4, "note on C4")
+        ]
+    );
+    let start = host.component().heard(|midi| {
+        midi.packets()
+            .any(|packet| packet.offset == 3 && packet.words[0] == 0x10FA_0000)
+    });
+    assert_eq!(start, Some(true), "the start, a packet of no message");
+}
+
 #[test]
 fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_own() {
     let host = running();
@@ -411,6 +530,74 @@ fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_o
     // A proxy takes a write and keeps nothing.
     assert_eq!(host.set_normalized(first + 7, 1.0), Ok(()));
     assert_eq!(host.normalized(first + 7), 0.0);
+}
+
+#[test]
+fn the_grid_follows_the_plugin_s_own_parameters_under_ids_of_its_own() {
+    let host = playing::<Parametered>();
+    let first = *hapto_params::RESERVED_HOST_IDS.start();
+    // Gain, mode and bypass, then the grid.
+    assert_eq!(host.parameter_count(), 3 + 16 * 130);
+    let bypass = host.parameter(2).expect("listed");
+    assert_eq!(bypass.title, "Bypass");
+    assert!(!bypass.is_hidden);
+    let volume = host.parameter(3 + 7).expect("listed");
+    assert_eq!(
+        (volume.id, volume.title.as_str()),
+        (first + 7, "Controller 7, channel 1")
+    );
+    assert!(volume.is_hidden);
+    let bend = host.parameter(3 + 16 * 130 - 1).expect("listed");
+    assert_eq!(
+        (bend.id, bend.title.as_str()),
+        (first + 16 * 130 - 1, "Pitch Bend, channel 16")
+    );
+    assert_eq!(host.parameter(3 + 16 * 130), None);
+    assert_eq!(host.midi_mapping(0, 7), Some(first + 7));
+}
+
+#[test]
+fn pan_vibrato_and_expression_reach_the_plugin_on_their_controllers() {
+    let mut host = running();
+    let expression = |kind, value| BusEvent::Expression {
+        offset: 4,
+        id: 3,
+        kind,
+        value,
+    };
+    play(
+        &mut host,
+        &[
+            note_on(0, 69, 1.0, 0.0, 3),
+            expression(1, 0.25),
+            expression(3, 0.5),
+            expression(4, 0.75),
+        ],
+        &[],
+    );
+    let read = host
+        .component()
+        .heard(|midi| {
+            midi.iter()
+                .filter_map(|(frame, message)| match message {
+                    Message::NoteControl {
+                        note,
+                        controller,
+                        value,
+                    } => Some((frame, note.id, controller, value)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .expect("active");
+    // Pan on controller 10, vibrato depth on 77 and expression on 11, each
+    // as the host's value.
+    let expected = [(10, 0.25), (77, 0.5), (11, 0.75)];
+    assert_eq!(read.len(), expected.len(), "{read:?}");
+    for (&(frame, id, controller, value), (number, sent)) in read.iter().zip(expected) {
+        assert_eq!((frame, id, controller), (4, Some(NoteId::hosts(3)), number));
+        assert!((value - sent).abs() < 1e-6, "{controller}: {value}");
+    }
 }
 
 #[test]
@@ -490,9 +677,65 @@ fn a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_r
             (midi.len(), midi.dropped().messages, note)
         })
         .expect("active");
-    // The block holds 2048 packets, with room left for the note, and the
+    // The block holds 1,792 packets that end no sound, its room less the
+    // part kept for what does, with room left for the note, and the
     // controllers' other points are counted as dropped.
-    assert_eq!((count, dropped, note), (2048, 3000 - 2047, true));
+    assert_eq!((count, dropped, note), (1792, 3000 - 1791, true));
+}
+
+#[test]
+fn past_the_room_each_controller_s_last_point_arrives_and_a_pedal_is_released() {
+    let mut host = running();
+    let (wheel, sustain) = (
+        host.midi_mapping(0, 1).expect("mapped"),
+        host.midi_mapping(0, 64).expect("mapped"),
+    );
+    // 2,100 points of the mod wheel, more than a block's room, the last at
+    // 100, then the sustain pedal's release in a later queue.
+    let mut points: Vec<(i32, f64)> = (0..2_099).map(|point| (point * 14 / 2_099, 0.5)).collect();
+    points.push((14, 100.0 / 127.0));
+    play(&mut host, &[], &[(wheel, &points), (sustain, &[(15, 0.0)])]);
+    let heard = heard(&host);
+    assert_eq!(heard.len(), 1_792, "the room for what ends no sound");
+    assert_eq!(
+        &heard[1_790..],
+        [
+            (
+                14,
+                "controller 1 (Modulation Wheel) 0.786, channel 1, group 1".to_owned()
+            ),
+            (
+                15,
+                "controller 64 (Sustain Pedal) 0.000, channel 1, group 1".to_owned()
+            )
+        ]
+    );
+}
+
+#[test]
+fn a_pedal_s_release_arrives_when_the_host_s_notes_claim_the_whole_room() {
+    let mut host = running();
+    let sustain = host.midi_mapping(0, 64).expect("mapped");
+    // More notes than the room holds, which leave the controllers no room of
+    // their own, and the pedal's release.
+    let notes: Vec<BusEvent<'_>> = (0..1_800)
+        .map(|index| note_on(index % 16, (index % 128) as i16, 1.0, 0.0, -1))
+        .collect();
+    play(&mut host, &notes, &[(sustain, &[(15, 0.0)])]);
+    let (heard, dropped) = host
+        .component()
+        .heard(|midi| {
+            let released = midi
+                .iter()
+                .any(|(_, message)| message.to_string().starts_with("controller 64"));
+            (released, midi.dropped().messages)
+        })
+        .expect("active");
+    assert!(
+        heard,
+        "the release takes the part kept for what ends a sound"
+    );
+    assert_eq!(dropped, 1_800 - 1_791, "the notes past the room");
 }
 
 #[test]
@@ -509,14 +752,14 @@ fn a_host_whose_reads_fail_is_read_no_further_than_the_block_has_room() {
             i32::MAX,
         )
         .expect("played");
-    assert_eq!(reads, 2048, "a failed read uses up the room too");
+    assert_eq!(reads, 1792, "a failed read uses up the room too");
     let (count, dropped) = host
         .component()
         .heard(|midi| (midi.len(), midi.dropped().messages))
         .expect("active");
     assert_eq!(
         (count, dropped),
-        (1, u64::from(i32::MAX.unsigned_abs()) - 2048)
+        (1, u64::from(i32::MAX.unsigned_abs()) - 1792)
     );
 }
 
@@ -531,6 +774,15 @@ fn a_proxy_shows_its_midi_value_as_text_and_reads_one_back() {
     assert_eq!(host.parse(volume, " 300 "), Some(1.0), "held to its range");
     assert_eq!(host.parse(bend, "0"), Some(0.0));
     assert_eq!(host.parse(volume, "loud"), None);
+}
+
+#[test]
+fn a_proxy_s_value_is_the_same_plain_and_normalized() {
+    let host = running();
+    let volume = host.midi_mapping(0, 7).expect("mapped");
+    assert_eq!(host.plain(volume, 0.5), 0.5);
+    assert_eq!(host.normalize(volume, 0.5), 0.5, "both ways");
+    assert_eq!(host.normalize(volume, 2.0), 1.0, "held to its range");
 }
 
 #[test]
@@ -699,6 +951,38 @@ fn a_stale_note_off_under_the_pedal_ends_the_note_sounding_on_its_key() {
     assert_eq!(ended, [NoteId::hosts(220)]);
 }
 
+#[test]
+fn a_stale_note_off_ends_the_key_s_sounding_note_in_the_exporter_s_table_too() {
+    let mut host = running();
+    // Cubase's stale note-off, beside a note on another key that ends.
+    play(
+        &mut host,
+        &[
+            note_on(0, 60, 1.0, 0.0, 203),
+            note_off(1, 60, 203),
+            note_on(2, 60, 1.0, 0.0, 220),
+            note_on(3, 62, 1.0, 0.0, 300),
+            note_off(4, 62, 300),
+            note_off(5, 60, 203),
+        ],
+        &[],
+    );
+    // Sounding notes that fill the table, and one that ends after the stale
+    // note-off.
+    let mut fill: Vec<BusEvent<'_>> = (0..252)
+        .map(|index| note_on(0, 70, 1.0, 0.0, 1_000 + index))
+        .collect();
+    fill.extend([note_on(1, 64, 1.0, 0.0, 2_000), note_off(2, 64, 2_000)]);
+    play(&mut host, &fill, &[]);
+    // Three more notes take the places of the three ended notes whose
+    // note-offs are oldest: 203, 300, then 220, which ended at the stale
+    // note-off.
+    let more = [72, 73, 74].map(|key| note_on(0, key, 1.0, 0.0, 3_000 + i32::from(key)));
+    play(&mut host, &more, &[]);
+    play(&mut host, &[brighten(0, 220), brighten(0, 2_000)], &[]);
+    assert_eq!(named_notes(&host), [(64, Some(NoteId::hosts(2_000)))]);
+}
+
 /// Returns a SysEx of `length` data bytes, framed by F0 and F7.
 fn sysex_of(length: usize) -> Vec<u8> {
     let data = (0..length).map(|index| (index % 128) as u8);
@@ -825,10 +1109,98 @@ fn with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room()
     assert_eq!(host.flush(&[], &[(volume, &kept)]), Ok(()));
     let later: Vec<(i32, f64)> = vec![(1, 0.25); 100];
     play(&mut host, &[note_off(5, 60, -1)], &[(volume, &later)]);
+    // The kept points fill the 1,792 packets that end no sound, so 208 of
+    // them and the later 100 are dropped, and the note-off takes the part
+    // kept for what ends a sound.
     let (_, notes, dropped) = sysex_and_notes(&host);
     assert_eq!(
         (notes, dropped.messages),
-        (1, 53),
+        (1, 208 + 100),
         "the room's 2,048 shared"
     );
+}
+
+/// A plugin that takes MIDI and has the probe's parameters, for a flush that
+/// carries both.
+struct Parametered;
+
+impl Plugin for Parametered {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.parametered",
+        vst3_class_id: [9; 16],
+        ..Listener::INFO
+    };
+    type Params = super::Table;
+    type Processor = Listening;
+
+    fn new(_: super::Table, _parts: Parts) -> Self {
+        Parametered
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Listening {
+        Listening
+    }
+}
+
+/// Returns each message the last block decoded, as text with its frame,
+/// and its count of lost messages.
+fn heard_with_drops<P: Plugin>(host: &TestHost<P>) -> (Vec<(usize, String)>, u64) {
+    host.component()
+        .heard(|midi| {
+            let messages = midi
+                .iter()
+                .map(|(frame, message)| (frame, message.to_string()))
+                .collect();
+            (messages, midi.dropped().messages)
+        })
+        .expect("active")
+}
+
+#[test]
+fn a_flush_lands_its_parameter_at_once_and_its_pedal_at_the_next_block() {
+    let mut host = playing::<Parametered>();
+    let sustain = host.midi_mapping(0, 64).expect("mapped");
+    play(&mut host, &[], &[(sustain, &[(0, 1.0)])]);
+    // The pedal's release and a parameter change in one flush.
+    let queues: [(u32, &[(i32, f64)]); 2] = [(sustain, &[(3, 0.0)]), (super::GAIN, &[(0, 0.75)])];
+    assert_eq!(host.flush(&[], &queues), Ok(()));
+    assert_eq!(host.normalized(super::GAIN), 0.75, "at the flush");
+    play(&mut host, &[], &[]);
+    let (messages, dropped) = heard_with_drops(&host);
+    assert_eq!(
+        messages,
+        [(
+            0,
+            "controller 64 (Sustain Pedal) 0.000, channel 1, group 1".to_owned()
+        )]
+    );
+    assert_eq!(dropped, 0);
+}
+
+#[test]
+fn a_flush_with_more_than_the_room_holds_counts_the_rest_in_the_next_block() {
+    let mut host = running();
+    let volume = host.midi_mapping(0, 7).expect("mapped");
+    let points: Vec<(i32, f64)> = (0..3_000).map(|point| (point % 16, 0.5)).collect();
+    assert_eq!(host.flush(&[], &[(volume, &points)]), Ok(()));
+    play(&mut host, &[], &[]);
+    // The room's 1,792 for what ends no sound, the queue's last point among
+    // them, and the points before it that did not fit.
+    let (messages, dropped) = heard_with_drops(&host);
+    assert_eq!((messages.len(), dropped), (1_792, 3_000 - 1_792));
+}
+
+#[test]
+fn a_flush_before_an_activation_lands_its_parameter_and_keeps_no_midi() {
+    let mut host = TestHost::<Parametered>::new();
+    assert_eq!(host.setup(48_000.0, 64), Ok(()));
+    let sustain = host.midi_mapping(0, 64).expect("mapped");
+    let queues: [(u32, &[(i32, f64)]); 2] = [(sustain, &[(0, 0.0)]), (super::GAIN, &[(0, 0.75)])];
+    assert_eq!(host.flush(&[note_off(0, 60, -1)], &queues), Ok(()));
+    assert_eq!(host.normalized(super::GAIN), 0.75, "landed while inactive");
+    assert_eq!(host.faults(), 0);
+    assert_eq!(host.activate(), Ok(()));
+    assert_eq!(host.start(), Ok(()));
+    play(&mut host, &[], &[]);
+    assert_eq!(heard_with_drops(&host), (vec![], 0), "nothing waits");
 }

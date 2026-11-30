@@ -100,7 +100,7 @@ comments never cite an id: they state the reason in words, and
 | D61 | [Who flushes denormals to zero? (the comparison's fairness row)](#d61-who-flushes-denormals) | Every exporter, around every `process` call: FTZ and DAZ on x86, FZ on AArch64, restoring the host's setting after, so no plugin has to. | decided |
 | D62 | [What shape is the C interface the JUCE adapter is driven by? (H5, D51, D60)](#d62-the-c-interface-for-the-juce-adapter) | One exported symbol, `hapto_plugin`, answering a table of function pointers, as CLAP's entry point does: the plugin's layouts and every call into an instance, each with the thread it may run on. A block's MIDI passes as UMP both ways: MIDI 1.0 or 2.0 in, and out downgraded for a caller that takes MIDI 1.0 alone. | decided |
 | D63 | [How is the C header kept true to the Rust side? (D27)](#d63-keeping-the-c-header-true) | Hapto's own generator writes `crates/host/include/hapto.h` from the Rust declarations, and the header asserts every struct's size and every field's offset as Rust laid them out. | decided |
-| D64 | [How does the JUCE adapter build a plugin? (H5, D18)](#d64-how-the-juce-adapter-builds-a-plugin) | It links the plugin crate as a static library built with only its `cabi` feature. A plugin's `hapto-juce.cmake` is its own `juce_settings` test's to write, which `cargo hapto juce` runs, and `hapto_add_juce_plugin` runs cargo and adds the adapter's one processor class. | decided |
+| D64 | [How does the JUCE adapter build a plugin? (H5, D18)](#d64-how-the-juce-adapter-builds-a-plugin) | It links the plugin crate as a static library built with only its `cabi` feature. A plugin's `hapto-juce.cmake` is its own `juce_settings` test's to write, which `cargo hapto juce` writes the first time and runs, and `hapto_add_juce_plugin` runs cargo and adds the adapter's one processor class. | decided |
 | D65 | [What does a host see of a plugin through JUCE? (D31, D53, D58, C4)](#d65-what-a-host-sees-through-juce) | What JUCE 9 makes of it, as of the JUCE EQ; checked with VST3 on Windows. Parameter ids are JUCE's hash of the key, not D31's, and the one program has the plugin's name. | decided |
 | D66 | [What does a load do with bytes after the block, and is the host told that a load failed? (H2)](#d66-bytes-after-the-block-and-a-failed-load) | Trailing NUL bytes are trimmed and the block loads, and JSON whitespace around the object loads too; any other byte after the object makes the block unrecognised. A load that fails is answered as failed, except through JUCE, whose `setStateInformation` answers nothing, so the adapter cannot tell its host. | decided |
 | D67 | [How are the rules checked that keep locking types off the audio thread? (P6, D39)](#d67-checking-the-audio-thread-locking-rule) | By a debug-build mark, `hapto_params::audio_thread`: a per-thread depth an exporter raises around everything its `process` call runs, and every call that locks asserts the mark is absent. | decided |
@@ -317,7 +317,11 @@ exactly on 0, 0.5 and 1, and a controller reads the same, within 1.3e-5, whether
 it arrives as MIDI 1.0 or in a host's MIDI 2.0 translation.
 
 MIDI 2.0 values are linear, `v / max`, within 1e-5 of centre-anchoring at 16
-bits and 1.2e-10 at 32. Native MIDI 2.0 assignable controllers are learnable.
+bits and 1.2e-10 at 32. A VST3 host hands a note's velocity as a float, which
+reads linearly too: a keyboard's 64, handed as 64/127, reads 0.50394 through
+VST3 and 0.5 through the C interface or the app. Read as MIDI 1.0's instead, it
+would go back out of a thru plugin as 63.5/127, which a host that truncates
+reads as 63. Native MIDI 2.0 assignable controllers are learnable.
 MIDI 1.0 reaches learn upgraded to MIDI 2.0, an NRPN as an assignable
 controller, and learn narrows each value back to the 7 or 14 bits it was sent
 at (D114). Pitch bend is not learnable; if it becomes learnable, it is
@@ -496,10 +500,16 @@ does any MIDI 1.0 (D114): learn then narrows it exactly. The proxies and the
 host's notes come in lists of their own, so the engine puts a block's MIDI in
 time order, those at one frame in the order the exporter handed them over: the
 controllers first, as JUCE's wrapper hands them. Each controller comes in a
-queue of its own, so at one frame a parameter's address, controllers 98 to 101,
-goes first and its data entry high byte, controller 6, next, so a data entry
-finds its address and a low byte its high byte whatever order the host lists the
-queues in; other controllers at one frame come in the queues' order. Open:
+queue of its own, which orders its points but not the queues among themselves.
+So at one frame a queue's first point goes before any queue's second, and among
+points of one place a parameter's address, controllers 98 to 101, goes first
+and a 14-bit controller's high byte, controllers 0 to 31 with data entry's 6
+among them, next. A data entry finds its address and a low byte (32 to 63) its
+high byte whatever order the host lists the queues in, and a parameter number
+set and then closed with the null number at one frame keeps that order. Other
+controllers at one frame come in the queues' order. Open: a host that keeps one
+point a frame in each queue, the last, sends the null number alone there, so
+the data entry beside it finds no number, and no order can mend that. Open:
 `IMidiMapping2`'s lists, `IMidiLearn2` and the pool, which wait on the `vst3`
 crate's bindings for MIDI 2.0 (D59).
 
@@ -550,10 +560,11 @@ audio slot, so a flush on the UI thread hands it over safely. A pedal's release
 or a note-off in a flush then still ends its sound, where JUCE's VST3 wrapper,
 nih-plug and Steinberg's own sample synths lose it. Open: a note-on kept from a
 flush that a stop follows plays after the stop's reset.
-`Block::spans` cuts a block at each frame a message arrives at, and
-`Spans::at_most` caps a span's length, so a plugin acts on each message and
-renders on to the next. A note's or a channel's message, a SysEx, and a
-transport message once Hapto decodes one cut a span. A packet that no message
+`Block::spans` cuts a block at each frame a message arrives at, so a plugin acts
+on each message and renders on to the next. Open: a cap on a span's length waits
+for an effect that needs its modulation to move at least that often. A note's or
+a channel's message, a SysEx, and a transport message once Hapto decodes one cut
+a span. A packet that no message
 stands for, such as the timing clock, cuts none, since it changes nothing that
 sounds and would cut up to 120 times a second, and it is in the packets of the
 span whose frames hold it. Writing this down now keeps a message decoded later
@@ -566,7 +577,9 @@ block whole, so a convolver or an FFT is never cut short; one that sends while
 it spans makes its
 spans with `Spans::new` from the block's audio and MIDI and keeps the block's
 `midi_out`. A sidechain or transport joins `Block` later without changing the
-trait. `PluginInfo::midi_output` declares the output to the host. Parameter
+trait. `PluginInfo::midi_output` declares the output to the host. Without it
+the list has no room, so a processor that sends loses everything, and a debug
+build's block panics for it, which a test host reports as a fault. Parameter
 changes still reach the host through the exporter, never this list. The C
 interface and the VST3 exporter carry the list to their host and MIDI in from
 it, and the standalone app brings MIDI in from the computer's inputs (D59, D62,
@@ -661,12 +674,13 @@ which the upgrade sends at once with its low byte at 0, so a pair that a block
 cuts never dips to `msb << 7` between its halves; a sender that sends high
 bytes alone never moves it. A low byte sent before its number's high byte
 waits until the next address byte, and that high byte then dispatches with it
-(D70). Once a number has had a pair, the upgrade keeps its high byte, so a
-sender that sends each move's low byte before its high byte moves the binding
-one high byte behind: each low byte refines the high byte before it, and the
-high byte that follows comes alone. A binding whose capture saw no low byte
-scales the high byte as 7-bit instead, so such a sender reaches 1.0. The
-binding records which, and the `midiLearn` section saves it from schema 1.
+(D70). Once a number has had a pair, the upgrade keeps its high byte until a
+data entry other than the number's own comes on that channel, so a sender that
+sends each move's low byte before its high byte moves the binding one high byte
+behind: each low byte refines the high byte before it, and the high byte that
+follows comes alone. A binding whose capture saw no low byte scales the high
+byte as 7-bit instead, so such a sender reaches 1.0. The binding records which,
+and the `midiLearn` section saves it from schema 1.
 
 [History](decision-history.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
 
@@ -1264,7 +1278,11 @@ setup promised plays in pieces.
 
 **MIDI.** For a plugin that takes MIDI, the host's events become MIDI 2.0
 packets (C5): a note-on, its tuning as its pitch attribute, a note-off, a note's
-pressure, and a whole SysEx as 7-bit SysEx packets. A SysEx longer than the
+pressure, and a whole SysEx as 7-bit SysEx packets. A note-on at velocity 0
+becomes a note-off at the centre velocity, as the upgrade makes of MIDI 1.0's,
+because a host may turn MIDI 1.0's release into VST3 that way, and MIDI 2.0's
+reading, a note at velocity 0, would sound a note that nobody played. JUCE-built
+plugins read it so too. A SysEx longer than the
 engine's limit, or one whose packets would leave no room for a packet of each
 event after it, is dropped whole and counted once, before a packet is built, so
 it never starves a note-off behind it and costs what a short one does. Each note
@@ -1281,9 +1299,18 @@ component keeps the channel and key of each note its host named, from block to
 block and through the note's release, and forgets them at an activation. Its
 table holds as many notes as the decoder's. A note-on under an id it holds
 takes that note's place, and a full table gives up the ended note whose
-note-off is oldest, then the oldest note that sounds. An expression for a note
+note-off is oldest, then the oldest note that sounds. A note-off whose id names
+no note that sounds on its key, a stale id as Cubase 12 and 13 send under the
+sustain pedal or none, ends in the table every note that sounds there, as the
+decoder ends them, so such a note gives its place up as an ended note does.
+An expression for a note
 it never saw is dropped, uncounted, because a late expression for a voice that
-has ended is normal. Controllers come through hidden proxies (D22). A
+has ended is normal. Controllers come through hidden proxies (D22). A legacy
+controller event on the input list comes in as the MIDI 1.0 it carries, read as
+the component writes one out, since VST3 has no event of its own for a program
+change and a host built on JUCE sends one so. Open: a host that sends a program
+change through a program parameter of the plugin's, which the component does not
+list, reaches no plugin. A
 `process` call of 0 samples is the SDK's flush, with buses or without. Its
 parameter changes land, and its MIDI waits for the next call with samples, as
 the engine keeps it (D23).
@@ -1291,24 +1318,29 @@ the engine keeps it (D23).
 For a plugin that declares MIDI out, what it sent goes to the host's output
 events in the order it sent it, at or before the block's last frame. A note goes
 out as VST3's note events, under the host's `noteId` where the host named it and
-under none, -1, where the plugin made it up: a made-up id could meet one of the
-host's. A note's pressure goes out as a poly pressure event, and a note's
-registered controllers that the six note expressions stand for go out as note
-expressions, for a note its host named: its absolute pitch as the tuning, from
-its note-on's pitch, which the component keeps for each such note. VST3 carries
-everything else only as MIDI 1.0 controllers, so it is downgraded by the
-specification's Default Translation (D114): a controller, channel pressure, the
-bend, its low 7 bits first, and a program change, each a legacy controller
-event, as are the system messages VST3 numbers: quarter frame, song position,
-its low 7 bits first, song select, tune request, start, continue, stop and
-active sensing. A note-on's velocity goes out at 1/127 at least, so a host that
-turns it into MIDI 1.0 never reads a note-off, as the Default Translation lifts
-one. A SysEx goes out whole, joined from its packets in room the component makes
-when it is built, and kept until the next block, as the host reads its bytes
-until `process` returns. What VST3 has no event for is dropped and counted
-inside the component: a note's assignable controllers, its pitch bend and its
+under none, -1, where the plugin made it up. Open: VST3 sets ids -10000 to -1000
+aside for a plugin's own notes, so a note the plugin made up could go out under
+one, with its note expressions, once hosts are seen to keep them. A note's
+pressure goes out as a poly pressure event, and a note's registered controllers
+that the six note expressions stand for go out as note expressions, for a note
+its host named: its absolute pitch as the tuning, from its note-on's pitch,
+which the component keeps for each such note. VST3 carries everything else only
+as MIDI 1.0 controllers, so it is downgraded by the specification's Default
+Translation (D114): a controller, channel pressure, the bend, its low 7 bits
+first, and a program change, each a legacy controller event, as are the system
+messages VST3 numbers: quarter frame, song position, its low 7 bits first, song
+select, tune request, start, continue, stop and active sensing. A note-on's
+velocity goes out at 1/127 at least, so a host that turns it into MIDI 1.0 never
+reads a note-off, as the Default Translation lifts one. A SysEx goes out whole,
+joined from its packets in room the component makes when it is built, and kept
+until the next block, as the host reads its bytes until `process` returns. What
+VST3 has no event for is dropped, and counted inside the component for its
+tests, since no plugin or host reads the count: a note's pitch bend and its
 management, a note's own message for a note no host named, the timing clock and
-a reset.
+a reset, and a note's assignable controllers, whose note expression types wait
+on the `vst3` crate's bindings. So is a packet on a group other than the first,
+a SysEx counted once, since VST3's one event bus has no groups: merged, a second
+group's middle C would go out as a second C4 on the first.
 
 Edits reach the host right after each tick (C2), and so does a latency that
 moved, an activation's included, as `kLatencyChanged`. D53's timer is a
@@ -1457,9 +1489,15 @@ downgrades what it sends and writes MIDI 1.0's packets alone: channel and system
 messages, and 7-bit SysEx. The JUCE adapter does both, since a `MidiBuffer`
 holds MIDI 1.0: it reads the host's messages into packets on the first group,
 and writes the plugin's back, joining a SysEx again, all in room it makes in
-`prepareToPlay`. That room includes a `MidiBuffer` for the plugin's MIDI out,
-which the first block after swaps into the host's buffer: JUCE's wrappers keep
-one for an instance, so it keeps the room, and writing into it never allocates.
+`prepareToPlay`. That room includes two `MidiBuffer`s for the plugin's MIDI
+out, each known by its storage, and a host's buffer that holds neither takes one
+in a swap, so writing into it never allocates. JUCE's AU v2 wrapper hands each
+block one of two buffers of its own in turn, and both hold a room after two
+blocks, while its other wrappers keep one. Through JUCE's VST3 wrapper the
+host's controllers come in the order the wrapper read VST3's queues, one queue
+after another, and the C interface keeps the order it is given, so the adapter
+puts a frame's controllers in the order the VST3 exporter gives VST3's queues
+(D22).
 A SysEx out is at most 65,529 bytes, since a `MidiBuffer` walks its messages by
 a 16-bit size that counts its 6-byte header too; a longer one is dropped. What a
 downgrade drops is what MIDI 1.0 has no message for, as the specification's
@@ -1481,9 +1519,11 @@ message whole or not at all, and counts there the messages its room could not
 take. Out, the plugin writes each message whole or not at all, so a caller
 never gets a parameter number's address without its value, or a bank select
 without its program. A 7-bit SysEx goes out only when the room has space for
-it and for every message that arrives between its packets. So a SysEx gives
-way to the messages inside it, and a note-off that arrives inside one is never
-the one dropped.
+it and for every message that arrives between its packets. So a SysEx never
+takes the room of a message that arrives between its packets. One that a
+message or another SysEx on its group cuts short does not go out at all, since
+a receiver drops a SysEx with no end, so it takes no room from what cut it. Its
+packets after the cut belong to no SysEx going out and go out one by one.
 
 A block of 0 frames plays nothing, and its MIDI waits for the next block with
 frames, as the engine keeps it (D23). JUCE's VST3 wrapper calls `processBlock`
@@ -1547,9 +1587,14 @@ the VST3 categories, MIDI. Writing it refuses keys whose JUCE ids collide, with
 each other or with JUCE's own bypass and program parameters. A plugin's settings
 are its own `juce_settings` test's to write, as its page's parameter map is its
 `page_params` test's (D109), since a tool that linked two plugins would carry
-two sets of entry points into one binary: `cargo hapto juce` runs the test,
-which `cargo hapto init` writes, and prints the CMake that builds the plugin
-through the adapter. `cargo xtask gen` writes the example EQ's.
+two sets of entry points into one binary: `cargo hapto juce` runs the test and
+prints the CMake that builds the plugin through the adapter. A new crate from
+`cargo hapto init` carries neither the test nor the settings, so one that never
+builds through JUCE has nothing to keep up to date, and a version or a
+description it changes fails none of its tests. `cargo hapto juce` writes the
+test the first time it runs, for the plugin that the library exports through
+the C interface, and the test writes the settings. `cargo xtask gen` writes the
+example EQ's.
 
 `hapto_add_juce_plugin` in `adapters/juce/HaptoJuce.cmake` reads them, runs
 cargo on the plugin's manifest (Hapto's workspace by default, or a product's
@@ -1587,7 +1632,10 @@ A host's bypass through it reaches the adapter's `processBlockBypassed`, which
 delays the input by the latency the last `prepareToPlay` reported, from a delay
 line cleared as each bypass starts, where JUCE's own passes it through undelayed
 and a host that compensates for the latency plays it early; a latency that grows
-later is delayed by at most the reported one until the next `prepareToPlay`.
+later is delayed by at most the reported one until the next `prepareToPlay`. As
+a bypass starts it asks the plugin's reset, which the first block after the
+bypass runs, because the plugin's `process` does not run while bypassed and so
+misses the note-offs the host sends meanwhile.
 
 JUCE hands the host's 0..1 values over as `float`, so a host write reaches Hapto
 rounded to `f32` where Hapto's own exporters pass the host's `double`, and its
@@ -1737,9 +1785,11 @@ bytes come in either order, as MIDI 1.0 allows and JUCE's `MidiRPNGenerator`
 sends them (98 first), and a sender that sends only the byte that changed, a
 lone 99 or 98, selects the number a receiver of it selects.
 
-127 with 127 is the null number and selects nothing, so stray data entry drives
-no mapping. An RPN address (101, 100) selects RPN and leaves the NRPN bytes
-held, so a later 98 alone selects that NRPN again.
+127 with 127 is the null number and selects nothing, so data entry after it
+drives no number's mapping. It passes on as controllers 6 and 38 instead, as
+data entry does whenever no number is selected (D114), and a binding on those
+controllers reads it. An RPN address (101, 100) selects RPN and leaves the NRPN
+bytes held, so a later 98 alone selects that NRPN again.
 
 Reset All Controllers (121) forgets both address bytes and the selection, where
 its recommended response (RP-015) sets the number to null, and still passes on
@@ -1829,7 +1879,26 @@ MIDI keeps 2,048 events each way per block, as before. VST3's controllers
 come through their proxies' queues, read while the room lasts, a read that
 fails using it up too, so a host that claims more points than it can give is
 read no further than the room. They leave room for every event the event list
-claims, up to its 65,536, so dense controllers drop no note-off.
+claims, up to its 65,536, so dense controllers drop no note-off. Each queue
+keeps a read for its last point, so when the room runs short a controller's
+last value still arrives, the points before it read while the rest lasts, and
+a pedal's or a channel mode message's last point is read past that room into
+the part kept for what ends a sound.
+
+The last eighth of a block's room in, 256 of its 2,048 packets, is kept for
+what ends a sound, whichever exporter fills it: a note-off of either protocol,
+a MIDI 1.0 note-on at velocity 0, a pedal's release (64, 66 or 67 below the
+middle of its range) and the channel mode messages (120 to 127). A MIDI 2.0
+note-on at velocity 0 is a note, so it is not one of them. Dense MIDI then
+costs a note-on or a step of a sweep, never a sound left on, as the recovery
+of RTP-MIDI, MIDI over a network, does for a receiver that lost packets. The
+part kept is room for a note-off of every note the decoder holds, or for All
+Notes Off and each pedal's release on all 16 channels. A SysEx, and VST3's
+count of the controllers it may still read, take the rest of the room alone,
+and the MIDI kept from blocks of no frames fills the room from its front, so
+nothing but what ends a sound takes the part kept. JUCE, nih-plug and iPlug2
+grow their lists instead, so a plugin built on them never drops MIDI for lack
+of room. Hapto's rooms are fixed, so it keeps this part for what ends a sound.
 
 **Alternatives.** The alternatives were other sizes, 256 MiB for the state say,
 room per queue rather than shared, or a setup past the frame limit refused
@@ -3721,9 +3790,14 @@ interface that takes MIDI 2.0 accepts any packet type. Open: exact thru in a
 MIDI 1.0 host, which sends the host's packets from before the upgrade.
 
 An exporter hands the engine its host's packets for each block as they come,
-and the engine upgrades them as they arrive, with an `Upgrade` of the
-activation's own, so every exporter shares the one edge, and a low byte in a
-later block refines the high byte that an earlier block sent.
+and the engine upgrades them as they arrive, with one `Upgrade` that each
+activation's processor takes from the one before. So every exporter shares the
+one edge, a low byte in a later block refines the high byte that an earlier
+block sent, and a data entry or a program change after an activation still
+finds the parameter number or the bank that the host's MIDI 1.0 selected
+before it. What the upgrade holds is the sender's state, while the processor's
+own MIDI state, its notes, pedals and controller values, starts again at each
+activation.
 
 Controllers 0 and 32 also pass on as controllers when they come. That departs
 from appendix D.3.4, which carries them in the program change alone, and from
@@ -3734,6 +3808,15 @@ select, so MIDI 1.0 sent through both repeats its bank select before the
 program: a receiver ends on the same bank, and a processor that drops
 controllers 0 and 32 still sends the bank.
 
+Data entry (6 and 38) sent with no number selected passes on too, as
+controllers, where the Default Translation drops it: a fader box whose controls
+start at 0 sends its seventh fader on 6, which a plugin learns as any other.
+The downgrade sends the null number (101 and 100 at 127) before a controller 6
+or 38, so MIDI 1.0 sent through both keeps its meaning: a receiver reads it
+with no number selected, as its sender meant, whatever number an earlier value
+went out under. Open: a bank is held for ever, and sent again with every later
+program change, so one can pull a synth off a bank the player chose since.
+
 The upgrade sends a data entry high byte (6) at once, at its own frame, with
 its low byte at 0, so no later message overtakes it and a MIDI 1.0 receiver of
 the downgrade steps the value it set. A low byte (38) at the same frame joins
@@ -3741,7 +3824,8 @@ it into one message, as the upgrade rewrites the packet it just sent, and one
 at a later frame refines it as a second. Nothing waits for a later message, so
 where a host cuts its blocks changes nothing: any stream, cut anywhere,
 upgrades to the same packets at the same frames. The null number (127, 127)
-translates to nothing, increment and decrement pass on as controllers, which
+translates to nothing, though the downgrade sends it before a controller 6 or
+38, increment and decrement pass on as controllers, which
 name no number, so a MIDI 1.0 destination of the downgrade steps the number it
 last saw, and the address and the departures from the Default Translation read
 as D70 states. A bank byte sent alone selects a bank with its partner at 0,
@@ -3750,12 +3834,13 @@ since a program change carries the bank select values current.
 An exporter downgrades with `Downgrade` only for a destination that takes MIDI
 1.0 alone, by the same appendix. Values cut their low bits, a note-on that
 would cut to velocity 0 goes out at 1, a registered or assignable controller
-becomes its four controllers, and a program change with a bank goes out after
-bank select. What MIDI 1.0 cannot carry is dropped and counted: relative and
-per-note controllers, per-note pitch bend and management, a note's attribute,
-whose note still goes out, and any packet MIDI 1.0 has no bytes for: a utility,
-flex data or stream message, 8-bit SysEx, or a status left undefined. What
-passes is exactly what `Bytes::of` writes.
+becomes its four controllers, a program change with a bank goes out after bank
+select, and a controller 6 or 38 goes out after the null number. What MIDI 1.0
+cannot carry is dropped and counted: relative and per-note controllers,
+per-note pitch bend and management, a note's attribute, whose note still goes
+out, and any packet MIDI 1.0 has no bytes for: a utility, flex data or stream
+message, 8-bit SysEx, or a status left undefined. What passes is exactly what
+`Bytes::of` writes.
 
 A device or port that carries MIDI 1.0's byte stream meets UMP at the same
 edge. `ByteStream` reads its bytes into MIDI 1.0 packets as MIDI 1.0 says:
@@ -3977,7 +4062,10 @@ a centre, a bend or a brightness, is `Centred`, from -1 to 1 with MIDI 2.0's
 centre at exactly 0. `Key`, `Group`, `Channel` and `Program` are types of their
 own, stored as MIDI sends them and shown as musicians count them: middle C as
 C4, channels and groups from 1 to 16, programs from 1 to 128 as General MIDI
-numbers them. Every message's `Display` is one line in those numbers.
+numbers them. A key a plugin builds past 127 is none, so a note moved past G9
+is not sent five octaves down; a pitch of NaN goes out as the key's own, and a
+velocity of NaN as MIDI 1.0's 64, a sender's that has none. Every message's
+`Display` is one line in those numbers.
 
 A controller is a `Controller<T>`, typed by the value it carries, so its key
 says how to read it: a control change, or a registered or assignable
@@ -4028,13 +4116,15 @@ with its note-on, as MIDI 2.0's pitch attribute, or on its own, as registered
 per-note controller 3. Relative registered and assignable controllers are not
 decoded: a plugin that steps by them reads its packets. A plugin moves a note to
 another key with `NoteOn::with_key`, its own pitch moving with it, and keeps its
-id, so its host knows it as the note it came from. A note it sends beside one it
-read, a chord's say, takes an id of its own, `NoteId::own`, which never meets a
-host's or one the decoder makes up. `Controller::registered` refuses 0/0, the
-bend range, which would never read. A note-off keeps its attribute, which Hapto
-doesn't read, in a private field with an accessor, as a note-on does, so a
-note-off sent on carries it back. `NoteKey` is non-exhaustive and made with
-`NoteKey::new`, so both types can gain a field without breaking a plugin.
+id, so its host knows it as the note it came from; its note-off and its own
+messages move with it, or MIDI 1.0, which ends a note by its key, leaves it
+sounding. A note it sends beside one it read, a chord's say, takes an id of its
+own, `NoteId::own`, which never meets a host's or one the decoder makes up.
+`Controller::registered` refuses 0/0, the bend range, which would never read. A
+note-off keeps its attribute, which Hapto doesn't read, in a private field with
+an accessor, as a note-on does, so a note-off sent on carries it back. `NoteKey`
+is non-exhaustive and made with `NoteKey::new`, so both types can gain a field
+without breaking a plugin.
 
 A SysEx comes whole once its last packet does, from a buffer the decoder made.
 A 7-bit SysEx comes whole up to `SYSEX_BYTES`, 8,192 bytes, which admits a
@@ -4070,13 +4160,17 @@ run of notes would otherwise look like a lost note-off.
 **Alternatives.** The alternatives were MIDI 1.0 bytes with accessors, as JUCE
 hands them, which D114 rules out; values at their widths, raw, which leaves
 every plugin to scale them and to know which rest at a centre; a note named by
-its key alone, which loses the second note on a key and a host's note ids;
-a note's own message named by its id alone, which has nowhere to put a
-controller sent before its note; a message no host named sent to the newest
-note on its key, which MIDI 2.0's shared per-note controllers contradict and
-which misses a note in its release; and one such message for each note the
-decoder holds on the key, which misses a releasing note too, so a plugin must
-apply the message by key anyway.
+its key alone, which loses the second note on a key and a host's note ids; a
+note's own message named by its id alone, which has nowhere to put a controller
+sent before its note; a message no host named sent to the newest note on its
+key, which MIDI 2.0's shared per-note controllers contradict and which misses a
+note in its release; one such message for each note the decoder holds on the
+key, which misses a releasing note too, so a plugin must apply the message by
+key anyway; and the packets alone, with no decoder, as VST3 and CLAP hand their
+events, which leaves every plugin to read MIDI 2.0's bits and to track its
+notes. The cost of the choice is the `f32`: a 32-bit value read and sent again
+keeps 24 of its bits, so a plugin that needs it exact sends the packet it came
+in.
 
 ## How to read this
 
@@ -5212,9 +5306,11 @@ address, were plain learnable controllers and never reset the NRPN address
 native MIDI 2.0 controllers; D21 the group and channel). An NRPN source is
 either MIDI 1.0's four-controller NRPN or a MIDI 2.0 assignable controller,
 numbered bank × 128 + index, so both bind the same way. MIDI 2.0's control
-changes 6, 38 and 98 to 101 mean nothing and are dropped, as JUCE's translator
-never emits them; 96 and 97, which it passes through, are dropped too, since a
-MIDI 2.0 stream selects no number for them to step. A reserved NRPN is blocked
+changes 98 to 101 mean nothing and are dropped, as JUCE's translator never
+emits them; 96 and 97, which it passes through, are dropped too, since a MIDI
+2.0 stream selects no number for them to step. Control changes 6 and 38 come
+from MIDI 1.0 only while no number is selected on their channel, as a fader box
+sends them, and bind as any controller (D114). A reserved NRPN is blocked
 by refusing any mapping whose group and channel could hear it, so an any-channel
 mapping of a number reserved on one channel is refused (D35). MIDI 1.0
 arrives upgraded (D114): the upgrade keeps each group and channel's address and

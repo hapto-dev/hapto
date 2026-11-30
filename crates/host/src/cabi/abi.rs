@@ -591,10 +591,13 @@ c_structs! {
         /// block. It drops one longer than its limit of 8,192 data bytes, or
         /// one whose packets would leave no room for a packet of each message
         /// after it, and counts it once. Other packets past the room are
-        /// dropped and counted. So pass a SysEx whole in one block, and pass a
-        /// block's messages even past the room, so a note-off behind a long
-        /// SysEx arrives. A SysEx that the caller splits across blocks is not
-        /// protected. It may arrive cut, or count twice.
+        /// dropped and counted. The last eighth of the room, 256 packets,
+        /// takes only what ends a sound: a note-off, a MIDI 1.0 note-on at
+        /// velocity 0, a pedal's release and controllers 120 to 127. So pass a
+        /// SysEx whole in one block, and pass a block's messages even past the
+        /// room, so a note-off behind a long SysEx or dense MIDI arrives. A
+        /// SysEx that the caller splits across blocks is not protected. It may
+        /// arrive cut, or count twice.
         pub midi_in: *const HaptoPacket,
         /// Room for the block's MIDI out, as `midi_out_capacity` packets, or
         /// null for none.
@@ -607,8 +610,13 @@ c_structs! {
         /// - A message that downgrades to several packets and a 7-bit SysEx
         ///   are written whole or not at all.
         /// - A 7-bit SysEx is written only when the room has space for it and
-        ///   for every message that arrives between its packets. So a caller
-        ///   whose room is short gets those messages without the SysEx.
+        ///   for every message that arrives between its packets. So a SysEx
+        ///   never takes the room of a message that arrives between its
+        ///   packets.
+        /// - A 7-bit SysEx that a message or another SysEx on its group cuts
+        ///   short is not written, since a receiver drops a SysEx with no
+        ///   end. Its packets after the cut go out one by one, as the room
+        ///   allows.
         /// - To a caller without `HAPTO_MIDI_OUT_1`, an 8-bit SysEx or a
         ///   mixed data set goes out packet by packet, so the room can cut
         ///   one. With the flag, neither goes out at all.

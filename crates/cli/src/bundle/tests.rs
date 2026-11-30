@@ -110,6 +110,7 @@ fn the_module_is_the_one_cargo_wrote_for_the_cdylib() {
         name: "Gain".into(),
         lib: "gain".into(),
         dir: PathBuf::from("/w/gain"),
+        lib_source: PathBuf::from("/w/gain/src/lib.rs"),
         standalone: None,
         has_param_map_test: false,
         has_juce_settings_test: false,

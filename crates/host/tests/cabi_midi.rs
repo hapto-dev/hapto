@@ -124,6 +124,7 @@ fn play<P: Plugin>(
         midi_in_dropped: 0,
     };
     let (_, sent) = host.process_with_midi(&mut [&mut left[..], &mut right[..]], 16, midi);
+    assert!(sent <= room, "{sent} packets written into room for {room}");
     out.truncate(sent);
     out
 }
@@ -190,9 +191,19 @@ fn a_caller_that_takes_midi_1_alone_gets_no_packet_midi_1_has_no_place_for() {
 fn past_the_room_out_a_packet_is_dropped_and_the_count_says_what_fit() {
     let host = running();
     let sent = [packet(0, 0x2090_3C7F), packet(1, 0x2090_3E7F)];
-    assert_eq!(play(&host, &sent, 1, true).len(), 1);
-    // No room at all: nothing is written, and the count says so.
-    assert_eq!(play(&host, &sent, 0, true).len(), 0);
+    // The count itself, not the room cut to it, so a wrong count fails.
+    for (room, fits) in [(1, 1), (0, 0), (3, 2)] {
+        let (mut left, mut right) = ([0.0_f32; 16], [0.0_f32; 16]);
+        let mut out = vec![HaptoPacket::NONE; room];
+        let midi = MidiBlock {
+            midi_in: &sent,
+            midi_out: &mut out,
+            midi_1_out: true,
+            midi_in_dropped: 0,
+        };
+        let (_, count) = host.process_with_midi(&mut [&mut left[..], &mut right[..]], 16, midi);
+        assert_eq!(count, fits, "room for {room}");
+    }
 }
 
 #[test]
@@ -228,6 +239,95 @@ fn a_block_with_no_midi_or_no_processor_sends_none() {
     assert_eq!(play(&host, &[], 4, false).len(), 0);
     host.deactivate();
     assert_eq!(play(&host, &[packet(0, 0x2090_3C7F)], 4, false).len(), 0);
+}
+
+/// Sends on what it gets, then panics, while `PANIC_AFTER_SENDING` is set.
+struct SendsThenPanics;
+
+thread_local! {
+    static PANIC_AFTER_SENDING: Cell<bool> = const { Cell::new(true) };
+}
+
+impl Processor for SendsThenPanics {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        block.midi_out.extend(block.midi.packets());
+        assert!(!PANIC_AFTER_SENDING.get(), "a processor's bug");
+        Status::Continue
+    }
+}
+
+impl Plugin for SendsThenPanics {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Sends then panics",
+        id: "dev.hapto.sends-then-panics",
+        vst3_class_id: [9; 16],
+        au_codes: AuCodes {
+            subtype: *b"stps",
+            manufacturer: *b"Hapt",
+        },
+        ..Thru::INFO
+    };
+    type Params = ();
+    type Processor = SendsThenPanics;
+
+    fn new(_: (), _parts: Parts) -> Self {
+        SendsThenPanics
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> SendsThenPanics {
+        SendsThenPanics
+    }
+}
+
+#[test]
+fn a_processor_that_sends_and_then_panics_hands_nothing_out() {
+    let host = TestHost::<SendsThenPanics>::new();
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    host.expect_faults(1);
+    let note = [packet(0, 0x2090_3C7F)];
+    assert!(
+        play(&host, &note, 4, false).is_empty(),
+        "and the count is 0"
+    );
+    // A fresh processor that sends and does not panic, to show the block
+    // above had something to hand out.
+    PANIC_AFTER_SENDING.set(false);
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    assert_eq!(play(&host, &note, 4, false).len(), 1);
+}
+
+#[test]
+fn a_high_byte_at_a_block_s_end_is_refined_by_its_low_byte_in_the_next() {
+    let control =
+        |frame, controller: u32, value: u32| packet(frame, 0x20B0_0000 | controller << 8 | value);
+    // The bend range at 12 semitones by its high byte alone at the block's
+    // last frame, then 50 cents more by its low byte in the next block.
+    let first = [control(15, 101, 0), control(15, 100, 0), control(15, 6, 12)];
+    let second = [control(0, 38, 50)];
+    for activated_between in [false, true] {
+        let host = recording();
+        let (messages, _) = heard(&host, &first);
+        let lines: Vec<&str> = messages.iter().map(|(_, line)| line.as_str()).collect();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("pitch bend range 12.00 semitones"),
+            "{lines:?}"
+        );
+        if activated_between {
+            host.deactivate();
+            assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+        }
+        let (messages, dropped) = heard(&host, &second);
+        let lines: Vec<&str> = messages.iter().map(|(_, line)| line.as_str()).collect();
+        assert_eq!(lines.len(), 1, "activated between {activated_between}");
+        assert!(
+            lines[0].starts_with("pitch bend range 12.50 semitones"),
+            "activated between {activated_between}: {lines:?}"
+        );
+        assert_eq!(dropped, Dropped::default());
+    }
 }
 
 #[test]
@@ -417,6 +517,24 @@ fn a_message_of_several_packets_goes_out_whole_or_not_at_all() {
         "not 101 and 100 alone"
     );
     assert_eq!(heads(&play(&host, &range, 5, true)).len(), 5);
+    // Program 6 of bank 1/2, which goes out to MIDI 1.0 as three packets,
+    // then a note-off.
+    let program = [
+        HaptoPacket {
+            frame: 0,
+            words: [0x40C0_0001, 0x0500_0102, 0, 0],
+        },
+        packet(1, 0x2080_3C40),
+    ];
+    assert_eq!(
+        heads(&play(&host, &program, 2, true)),
+        [0x2080_3C40],
+        "not the bank alone"
+    );
+    assert_eq!(
+        heads(&play(&host, &program, 4, true)),
+        [0x20B0_0001, 0x20B0_2002, 0x20C0_0500, 0x2080_3C40]
+    );
     // A SysEx of two packets into room for one goes out not at all.
     let mut sysex = sysex_packets(0, 0, 8);
     sysex.push(packet(1, 0x2080_3C40));
@@ -595,6 +713,242 @@ fn a_message_inside_two_sysex_going_out_takes_its_room_once() {
 }
 
 #[test]
+fn a_message_inside_one_sysex_going_out_after_another_ended_keeps_its_room() {
+    let host = running();
+    // The first group's SysEx, the second's whole after its first packet,
+    // then the timing clock, still inside the first.
+    let mut midi_in = sysex_packets(0, 0, 18);
+    let mut inner = sysex_packets(1, 0, 18);
+    inner.push(packet(0, 0x10F8_0000));
+    midi_in.splice(1..1, inner);
+    for midi_1_out in [false, true] {
+        assert_eq!(
+            forms(&play(&host, &midi_in, 7, midi_1_out)),
+            [
+                (0, Some(1)),
+                (1, Some(1)),
+                (1, Some(2)),
+                (1, Some(3)),
+                (0, None),
+                (0, Some(2)),
+                (0, Some(3))
+            ],
+            "all seven, MIDI 1.0 out {midi_1_out}"
+        );
+    }
+}
+
+#[test]
+fn a_stray_packet_after_a_sysex_going_out_ended_takes_none_of_its_room() {
+    let host = running();
+    // The second group's SysEx, the first's of two packets after its first
+    // packet, then a continue packet of the first group, whose SysEx has
+    // ended.
+    let mut midi_in = sysex_packets(1, 0, 18);
+    let mut inner = sysex_packets(0, 0, 12);
+    inner.push(HaptoPacket {
+        frame: 0,
+        words: [0x3026_0102, 0x0304_0506, 0, 0],
+    });
+    midi_in.splice(1..1, inner);
+    for midi_1_out in [false, true] {
+        assert_eq!(
+            forms(&play(&host, &midi_in, 5, midi_1_out)),
+            [
+                (1, Some(1)),
+                (0, Some(1)),
+                (0, Some(3)),
+                (1, Some(2)),
+                (1, Some(3))
+            ],
+            "both SysEx and not the stray, MIDI 1.0 out {midi_1_out}"
+        );
+    }
+}
+
+#[test]
+fn a_sysex_that_a_message_on_its_group_cuts_short_does_not_go_out() {
+    let host = running();
+    // A SysEx of four packets on the first group, and that group's note-off
+    // as MIDI 2.0 sends it after its second packet, which ends it there.
+    let mut midi_in = sysex_packets(0, 0, 24);
+    let note_off = HaptoPacket {
+        frame: 0,
+        words: [0x4080_3C00, 0x8000_0000, 0, 0],
+    };
+    midi_in.insert(2, note_off);
+    for midi_1_out in [false, true] {
+        // The two packets after the cut belong to no SysEx going out, so
+        // they go out as the room allows.
+        assert_eq!(
+            forms(&play(&host, &midi_in, 2, midi_1_out)),
+            [(0, None), (0, Some(2))],
+            "the note-off and not the start, MIDI 1.0 out {midi_1_out}"
+        );
+        for room in [3, 5] {
+            assert_eq!(
+                forms(&play(&host, &midi_in, room, midi_1_out)),
+                [(0, None), (0, Some(2)), (0, Some(3))],
+                "room for {room}, MIDI 1.0 out {midi_1_out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sysex_that_another_sysex_on_its_group_cuts_short_does_not_go_out() {
+    let host = running();
+    // The first two packets of a SysEx of four on the first group, then a
+    // whole SysEx of two packets on that group, which ends the first.
+    let mut midi_in = sysex_packets(0, 0, 24);
+    midi_in.truncate(2);
+    midi_in.extend(sysex_packets(0, 0, 12));
+    let whole = [(0, Some(1)), (0, Some(3))];
+    for midi_1_out in [false, true] {
+        for room in [2, 3, 4] {
+            assert_eq!(
+                forms(&play(&host, &midi_in, room, midi_1_out)),
+                whole,
+                "room for {room}, MIDI 1.0 out {midi_1_out}"
+            );
+        }
+        // With the second group's note-off behind them, the whole SysEx and
+        // the note-off both go out.
+        let mut with_note_off = midi_in.clone();
+        with_note_off.push(HaptoPacket {
+            frame: 0,
+            words: [0x4180_3C00, 0x8000_0000, 0, 0],
+        });
+        assert_eq!(
+            forms(&play(&host, &with_note_off, 3, midi_1_out)),
+            [(0, Some(1)), (0, Some(3)), (1, None)],
+            "the note-off, MIDI 1.0 out {midi_1_out}"
+        );
+    }
+}
+
+/// 2,100 points of the mod wheel (1) over frames 0 to 14, more than a
+/// block's room, then `last` at frame 15.
+fn wheel_then(last: HaptoPacket) -> Vec<HaptoPacket> {
+    let mut midi_in: Vec<HaptoPacket> = (0..2_100_u32)
+        .map(|index| packet(index * 15 / 2_100, 0x20B0_0100 | (index % 128)))
+        .collect();
+    midi_in.push(last);
+    midi_in
+}
+
+/// The wheel's points that a full block keeps: its room, less the share
+/// kept for what ends a sound.
+const WHEEL_KEPT: usize = 2_048 - 256;
+
+#[test]
+fn what_ends_a_sound_arrives_after_dense_midi_fills_the_block() {
+    let host = recording();
+    let releases = [
+        // A note-off, then a MIDI 1.0 note-on at velocity 0, as a keyboard
+        // sends most releases.
+        (packet(15, 0x2080_3C40), "note off C4"),
+        (packet(15, 0x2090_3C00), "note off C4"),
+        // The sustain pedal (64) released.
+        (
+            packet(15, 0x20B0_4000),
+            "controller 64 (Sustain Pedal) 0.000",
+        ),
+    ];
+    for (last, line) in releases {
+        heard(&host, &[packet(0, 0x2090_3C7F)]);
+        let (messages, dropped) = heard(&host, &wheel_then(last));
+        assert_eq!(messages.len(), WHEEL_KEPT + 1, "{line}");
+        let (frame, heard) = messages.last().expect("one at least");
+        assert_eq!(*frame, 15, "{line}");
+        assert!(heard.starts_with(line), "{heard}");
+        assert_eq!(dropped.messages, (2_100 - WHEEL_KEPT) as u64, "{line}");
+    }
+}
+
+#[test]
+fn a_midi_2_note_on_at_velocity_0_takes_no_room_kept_for_what_ends_a_sound() {
+    let host = recording();
+    let quiet = HaptoPacket {
+        frame: 15,
+        words: [0x4090_3C00, 0, 0, 0],
+    };
+    let (messages, dropped) = heard(&host, &wheel_then(quiet));
+    assert_eq!(messages.len(), WHEEL_KEPT, "a note in MIDI 2.0");
+    assert_eq!(dropped.messages, (2_100 - WHEEL_KEPT + 1) as u64);
+}
+
+#[test]
+fn a_note_off_past_a_full_room_in_a_block_of_no_frames_still_arrives() {
+    let host = recording();
+    heard(&host, &[packet(0, 0x2090_3C7F)]);
+    assert_eq!(
+        heard_in(&host, 0, &wheel_then(packet(15, 0x2080_3C40)), 0),
+        None
+    );
+    let (messages, dropped) = heard_in(&host, 16, &[], 0).expect("played");
+    assert_eq!(messages.len(), WHEEL_KEPT + 1);
+    assert!(
+        messages[WHEEL_KEPT].1.starts_with("note off C4"),
+        "{messages:?}"
+    );
+    assert_eq!(dropped.messages, (2_100 - WHEEL_KEPT) as u64);
+}
+
+/// Sends a note each block, though it declares no MIDI out.
+#[cfg(debug_assertions)]
+struct Unheard;
+
+#[cfg(debug_assertions)]
+struct UnheardProcessor;
+
+#[cfg(debug_assertions)]
+impl Processor for UnheardProcessor {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        let note = hapto_host::Event::new(0, [0x2090_3C7F, 0, 0, 0]);
+        block.midi_out.send_packet(note);
+        Status::Continue
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Plugin for Unheard {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Unheard",
+        id: "dev.hapto.unheard",
+        vst3_class_id: [10; 16],
+        au_codes: AuCodes {
+            subtype: *b"unhd",
+            manufacturer: *b"Hapt",
+        },
+        midi_output: false,
+        ..Thru::INFO
+    };
+    type Params = ();
+    type Processor = UnheardProcessor;
+
+    fn new(_: (), _parts: Parts) -> Self {
+        Unheard
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> UnheardProcessor {
+        UnheardProcessor
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_plugin_that_sends_midi_without_declaring_it_is_told_by_a_fault() {
+    let host = TestHost::<Unheard>::new();
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    host.expect_faults(1);
+    assert!(play(&host, &[], 8, false).is_empty(), "nothing goes out");
+    assert_eq!(host.faults(), 1);
+}
+
+#[test]
 fn the_messages_a_caller_lost_reach_the_plugin_as_lost_messages() {
     let host = recording();
     HEARD.with_borrow_mut(Vec::clear);
@@ -661,6 +1015,50 @@ fn an_activation_drops_the_midi_a_block_of_no_frames_kept() {
     let host = recording();
     heard_in(&host, 0, &[packet(0, 0x2080_3C40)], 3);
     host.deactivate();
+    assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+    let (messages, dropped) = heard_in(&host, 16, &[], 0).expect("played");
+    assert_eq!((messages.len(), dropped), (0, Dropped::default()));
+}
+
+#[test]
+fn what_the_host_s_midi_1_selected_outlives_an_activation() {
+    let control =
+        |frame, controller: u32, value: u32| packet(frame, 0x20B0_0000 | controller << 8 | value);
+    // The bend range's address and a bank, then, after the activation, the
+    // range's value and a program, as a sender that set them up once sends.
+    let before = [
+        control(0, 101, 0),
+        control(0, 100, 0),
+        control(1, 0, 1),
+        control(1, 32, 2),
+    ];
+    let after = [control(0, 6, 12), packet(1, 0x20C0_0500)];
+    for deactivated in [true, false] {
+        let host = recording();
+        heard(&host, &before);
+        if deactivated {
+            host.deactivate();
+        }
+        assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+        let (messages, dropped) = heard(&host, &after);
+        let lines: Vec<&str> = messages.iter().map(|(_, line)| line.as_str()).collect();
+        assert_eq!(lines.len(), 2, "deactivated first {deactivated}: {lines:?}");
+        assert!(
+            lines[0].starts_with("pitch bend range 12.00 semitones"),
+            "{lines:?}"
+        );
+        // Bank 1/2, as one number.
+        assert!(lines[1].starts_with("program 6, bank 130,"), "{lines:?}");
+        assert_eq!(dropped, Dropped::default());
+    }
+}
+
+#[test]
+fn an_activation_that_replaces_a_live_processor_drops_the_kept_midi() {
+    let host = recording();
+    heard_in(&host, 0, &[packet(0, 0x2080_3C40)], 3);
+    // Activated again while active, as a host that changes the block size
+    // may.
     assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
     let (messages, dropped) = heard_in(&host, 16, &[], 0).expect("played");
     assert_eq!((messages.len(), dropped), (0, Dropped::default()));
@@ -737,8 +1135,12 @@ fn midi_1_thru_comes_back_changed_where_the_upgrade_and_downgrade_say() {
             (2, 0x20B0_2600),
             // The increment without the number it steps.
             (2, 0x20B0_6001),
-            // The null number and the data entry under it are gone. Bank
-            // select comes twice before the program.
+            // The null number is gone, but it comes back before the data
+            // entry sent under it, so a receiver reads that with no number.
+            (4, 0x20B0_657F),
+            (4, 0x20B0_647F),
+            (4, 0x20B0_0605),
+            // Bank select comes twice before the program.
             (5, 0x20B0_0001),
             (5, 0x20B0_2002),
             (5, 0x20B0_0001),

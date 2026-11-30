@@ -108,7 +108,7 @@ impl {{type}}Processor {
     }
 
     /// Plays `message`, at the start of the span it arrives in. A note ends
-    /// by its id, which names it from its note-on to its note-off.
+    /// by its id, which names it from its note-on until its voice ends.
     fn play(&mut self, message: &Message<'_>) {
         match message {
             Message::NoteOn(note) => {

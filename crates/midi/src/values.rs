@@ -11,8 +11,9 @@ use std::fmt;
 /// use hapto_midi::Key;
 ///
 /// assert_eq!(Key::C4.wire(), 60);
-/// assert_eq!(Key::new(61).to_string(), "C#4");
-/// assert_eq!(Key::new(0).to_string(), "C-1");
+/// assert_eq!(Key::new(61).map(|key| key.to_string()).as_deref(), Some("C#4"));
+/// // G9 is the highest key, so an octave above it is none.
+/// assert_eq!(Key::new(127 + 12), None);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key(u8);
@@ -23,9 +24,19 @@ impl Key {
     /// A4, at 440 Hz in equal temperament.
     pub const A4: Key = Key(69);
 
-    /// Returns the key that MIDI numbers `number`, masked to 7 bits.
-    pub const fn new(number: u8) -> Self {
-        Key(number & 0x7F)
+    /// Returns the key that MIDI numbers `number`, or `None` past 127, as a
+    /// note moved past G9 is.
+    pub const fn new(number: u8) -> Option<Self> {
+        if number < 128 {
+            Some(Key(number))
+        } else {
+            None
+        }
+    }
+
+    /// Returns the key that a packet carries as `wire`, masked to 7 bits.
+    pub const fn from_wire(wire: u8) -> Self {
+        Key(wire & 0x7F)
     }
 
     /// Returns the number that MIDI sends, 0 to 127.
@@ -382,8 +393,10 @@ impl NoteId {
     /// use hapto_midi::{Key, NoteId, NoteOn};
     ///
     /// // A fifth above the host's note, under the plugin's own id.
-    /// let root = NoteOn::new(Key::new(60), 1.0).with_id(NoteId::hosts(7));
-    /// let fifth = root.with_key(Key::new(67)).with_id(NoteId::own(1));
+    /// let middle_c = Key::C4;
+    /// let root = NoteOn::new(middle_c, 1.0).with_id(NoteId::hosts(7));
+    /// let g4 = Key::new(67).expect("a key");
+    /// let fifth = root.with_key(g4).with_id(NoteId::own(1));
     /// assert!(!fifth.id.is_hosts());
     /// assert_ne!(fifth.id, root.id);
     /// ```
@@ -437,9 +450,17 @@ mod tests {
     #[test]
     fn every_key_shows_its_name_and_octave() {
         let names: Vec<String> = [0, 11, 12, 59, 60, 69, 127]
-            .map(|n| Key::new(n).to_string())
+            .map(|n| Key::from_wire(n).to_string())
             .into();
         assert_eq!(names, ["C-1", "B-1", "C0", "B3", "C4", "A4", "G9"]);
+    }
+
+    #[test]
+    fn a_key_past_127_is_none_and_a_packet_s_key_is_masked() {
+        assert_eq!(Key::new(127), Some(Key(127)));
+        assert_eq!(Key::new(128), None);
+        assert_eq!(Key::new(u8::MAX), None);
+        assert_eq!(Key::from_wire(128 + 60), Key::C4);
     }
 
     #[test]

@@ -285,13 +285,13 @@ impl Decoder {
                 note,
                 velocity,
                 attribute,
-            } => Message::NoteOn(self.note_on(at, Key::new(note), velocity, attribute)),
+            } => Message::NoteOn(self.note_on(at, Key::from_wire(note), velocity, attribute)),
             ChannelMessage::NoteOff {
                 note,
                 velocity,
                 attribute,
             } => {
-                return self.note_off(at, Key::new(note), velocity, attribute);
+                return self.note_off(at, Key::from_wire(note), velocity, attribute);
             }
             ChannelMessage::ControlChange { controller, value } => {
                 // All Sound Off, All Notes Off and the mode messages end the
@@ -483,7 +483,7 @@ impl Decoder {
         NoteKey {
             group,
             channel,
-            key: Key::new(key),
+            key: Key::from_wire(key),
             id: named,
         }
     }

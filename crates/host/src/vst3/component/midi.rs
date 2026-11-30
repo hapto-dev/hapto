@@ -4,7 +4,14 @@
 //! Notes become MIDI 2.0, each packet with the host's `noteId` in its
 //! [`Origin::Note`], so the decoder identifies notes by that id too. A note
 //! expression gives only the id, so the component keeps each such note's
-//! channel and key.
+//! channel and key. Open: VST3's note expression types for a note's MIDI 2.0
+//! controllers wait on the `vst3` crate's bindings, as `IMidiMapping2` does,
+//! so a host can send a note only the six expressions that the component
+//! lists.
+//!
+//! A note-on at velocity 0 ends the note on its key, as MIDI 1.0 reads one,
+//! because a host may turn MIDI 1.0's release into VST3 that way. MIDI 2.0
+//! reads it as a note, which would sound one that nobody played.
 //!
 //! VST3 sends a controller only as a parameter change, so the component lists
 //! a hidden proxy for each channel and controller (16 by 130), in the id range
@@ -12,6 +19,11 @@
 //! divides a proxy's MIDI 1.0 value by 127, or 16383 for the pitch bend. The
 //! component rounds it back, and the engine upgrades it like any MIDI 1.0, so
 //! learn narrows it back exactly.
+//!
+//! A legacy controller event on the input list comes in as the MIDI 1.0 it
+//! carries, which is how a host built on JUCE sends a program change. Open: a
+//! host that sends a program change through a program parameter
+//! (`kIsProgramChange`) reaches no plugin, since the component lists none.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
@@ -30,8 +42,8 @@
 use ::vst3::ComRef;
 use ::vst3::Steinberg::Vst::{
     ControllerNumbers_, Event, IEventList, IEventListTrait, IMidiMappingTrait,
-    INoteExpressionControllerTrait, IParamValueQueueTrait, IParameterChanges,
-    IParameterChangesTrait, NoteExpressionTypeIDs_, NoteExpressionTypeInfo,
+    INoteExpressionControllerTrait, IParamValueQueue, IParamValueQueueTrait, IParameterChanges,
+    IParameterChangesTrait, LegacyMIDICCOutEvent, NoteExpressionTypeIDs_, NoteExpressionTypeInfo,
     NoteExpressionTypeInfo_::NoteExpressionTypeFlags_, NoteExpressionValue,
     NoteExpressionValueEvent, NoteOnEvent, ParamID, ParameterInfo, ParameterInfo_::ParameterFlags_,
     String128, TChar, kRootUnitId,
@@ -44,18 +56,24 @@ use hapto_midi::controller;
 use hapto_params::RESERVED_HOST_IDS;
 use hapto_ump::{Attribute, ChannelMessage, ChannelVoice, Midi1Message, Midi1Voice, Origin, scale};
 
-use super::super::events::{DATA, EXPRESSION, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank};
+use super::super::events::{
+    DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
+};
 use super::Component;
 use crate::Plugin;
-use crate::engine::{MidiIn, Rank};
+use crate::engine::{MidiIn, Rank, Role};
 use crate::vst3::text::{copy_utf16, read_utf16};
-use hapto_ump::controller::{DATA_ENTRY, NRPN_LSB, RPN_MSB};
+use hapto_ump::controller::{NRPN_LSB, RPN_MSB};
 
 /// The channels the grid covers.
 const CHANNELS: u32 = 16;
 /// Each channel's controllers as VST3 numbers them, MIDI 1.0's 128 then
 /// channel pressure and the pitch bend.
 const CONTROLLERS: u32 = ControllerNumbers_::kCountCtrlNumber as uint32;
+// A proxy's id counts channels in this width, and a host saves a mapping by
+// that id, so an SDK that counted more controllers would renumber channels 2
+// to 16. The width is pinned instead.
+const _: () = assert!(CONTROLLERS == 130);
 /// VST3's number for channel pressure.
 pub(super) const PRESSURE: u8 = ControllerNumbers_::kAfterTouch as u8;
 /// VST3's number for the pitch bend.
@@ -65,6 +83,28 @@ pub(super) const GRID: u32 = CHANNELS * CONTROLLERS;
 /// The first proxy's id, which starts the reserved range.
 const FIRST_PROXY: u32 = *RESERVED_HOST_IDS.start();
 const _: () = assert!(FIRST_PROXY + (GRID - 1) <= *RESERVED_HOST_IDS.end());
+
+/// VST3's number for a program change as a legacy controller event.
+const PROGRAM: u8 = ControllerNumbers_::kCtrlProgramChange as u8;
+/// VST3's number for poly pressure as a legacy controller event.
+const POLY_PRESSURE_LEGACY: u8 = ControllerNumbers_::kCtrlPolyPressure as u8;
+
+/// The system messages that VST3 carries as legacy controller events: each
+/// one's status, and VST3's number for it.
+pub(super) const SYSTEM: [(u8, u8); 8] = [
+    (0xF1, ControllerNumbers_::kCtrlQuarterFrame as u8),
+    (0xF2, ControllerNumbers_::kSystemSongPointer as u8),
+    (0xF3, ControllerNumbers_::kSystemSongSelect as u8),
+    (0xF6, ControllerNumbers_::kSystemTuneRequest as u8),
+    (0xFA, ControllerNumbers_::kSystemMidiClockStart as u8),
+    (0xFB, ControllerNumbers_::kSystemMidiClockContinue as u8),
+    (0xFC, ControllerNumbers_::kSystemMidiClockStop as u8),
+    (0xFE, ControllerNumbers_::kSystemActiveSensing as u8),
+];
+
+/// The velocity that the upgrade gives MIDI 1.0's note-on at velocity 0 as a
+/// note-off: the centre.
+const RELEASE_VELOCITY: u16 = 0x8000;
 
 /// The most events read from one block's list, far more than a block has
 /// room for, so a host that claims millions is read only this far.
@@ -327,13 +367,22 @@ impl Proxy {
         }
     }
 
-    /// Returns its message's place among those at its frame, as [`Rank`]
-    /// says, with an address first and a data entry high byte next.
-    fn rank(self) -> Rank {
+    /// Returns whether its controller can end a sound, as a pedal (64, 66
+    /// and 67) and the channel mode messages (120 to 127) can.
+    fn may_end_a_sound(self) -> bool {
+        use controller::number::{SOFT, SOSTENUTO, SUSTAIN};
+        matches!(self.controller, SUSTAIN | SOSTENUTO | SOFT | 120..=127)
+    }
+
+    /// Returns what its controller is to a parameter number's data entry, as
+    /// [`Role`] says.
+    fn role(self) -> Role {
         match self.controller {
-            NRPN_LSB..=RPN_MSB => Rank::Address,
-            DATA_ENTRY => Rank::HighByte,
-            _ => Rank::Rest,
+            NRPN_LSB..=RPN_MSB => Role::Address,
+            // The high bytes of MIDI 1.0's 14-bit controllers, data entry's
+            // (6) among them.
+            0..=31 => Role::HighByte,
+            _ => Role::Rest,
         }
     }
 
@@ -378,6 +427,8 @@ impl Proxy {
 /// while it rings in its release. It holds as many as the decoder keeps:
 ///
 /// - A note-on under an id that the table holds takes that note's place.
+/// - A note-off whose id names no note that sounds on its key, a stale id or
+///   none, ends every note that sounds there, as the decoder ends them.
 /// - In a full table, a new note takes the place of the ended note whose
 ///   note-off is oldest, or of the oldest sounding note when none has ended.
 ///
@@ -442,12 +493,21 @@ impl Notes {
         self.entries.push(Entry { note, ended: None });
     }
 
-    /// Marks the note under `id` ended, and keeps it for its release.
-    pub(super) fn end(&mut self, id: int32) {
+    /// Marks the note under `id` that sounds on `channel` and `key` ended,
+    /// or every note that sounds there when `id` names none of them, as
+    /// [`Notes`] says, and keeps them for their release.
+    pub(super) fn end(&mut self, id: int32, channel: u8, key: u8) {
         let off = self.offs;
         self.offs = self.offs.saturating_add(1);
+        let sounds_on_key = |entry: &Entry| {
+            entry.ended.is_none() && (entry.note.channel, entry.note.key) == (channel, key)
+        };
+        let named = self
+            .entries
+            .iter()
+            .any(|entry| sounds_on_key(entry) && entry.note.id == id);
         for entry in &mut self.entries {
-            if entry.note.id == id && entry.ended.is_none() {
+            if sounds_on_key(entry) && (!named || entry.note.id == id) {
                 entry.ended = Some(off);
             }
         }
@@ -470,12 +530,19 @@ impl std::fmt::Debug for Notes {
 }
 
 /// Pushes each proxy's points as its MIDI 1.0 controller, a packet per point
-/// at its offset, from at most `most` queues, ranked as [`Proxy::rank`] says.
+/// at its offset, from at most `most` queues, ranked by its place in its
+/// queue at its frame and its controller's [`Proxy::role`], as [`Rank`] says.
 ///
 /// Every read, even a failed one, uses up a packet of the block's room less
 /// `keep` packets left for the event list, so a host whose reads fail is
-/// read no further. Once the room is used up, the points left are counted as
-/// dropped.
+/// read no further. When the room runs short:
+///
+/// - Each queue keeps a read for its last point, so a controller's last
+///   value arrives, and the points before it are read while the rest lasts.
+/// - A pedal's or a channel mode message's last point is read past that
+///   room, into the part kept for what ends a sound, which takes it only if
+///   it ends one.
+/// - The points left unread are counted as dropped.
 ///
 /// # Safety
 ///
@@ -490,39 +557,98 @@ pub(super) unsafe fn read_controllers(
     let mut reads = midi.room().saturating_sub(keep);
     // SAFETY: the caller's contract, for each call below.
     let claimed = usize::try_from(unsafe { changes.getParameterCount() }).unwrap_or(0);
-    for index in 0..claimed.min(most) {
-        let index = int32::try_from(index).unwrap_or(int32::MAX);
+    let queues = 0..claimed.min(most);
+    // The queues still to read, each of which keeps a read for its last
+    // point.
+    let mut owed = queues
+        .clone()
         // SAFETY: as above.
-        let Some(queue) = (unsafe { ComRef::from_raw(changes.getParameterData(index)) }) else {
+        .filter(|&index| unsafe { queue_at(changes, index) }.is_some())
+        .count();
+    for index in queues {
+        // SAFETY: as above.
+        let Some((queue, proxy, points)) = (unsafe { queue_at(changes, index) }) else {
             continue;
         };
-        // SAFETY: as above.
-        let Some(proxy) = Proxy::named(unsafe { queue.getParameterId() }) else {
-            continue;
-        };
-        // SAFETY: as above.
-        let points = unsafe { queue.getPointCount() }.max(0);
-        for point in 0..points {
-            let Some(left) = reads.checked_sub(1) else {
-                midi.add_dropped(u32::try_from(points.saturating_sub(point)).unwrap_or(u32::MAX));
-                break;
-            };
-            reads = left;
-            let (mut offset, mut value) = (0, 0.0);
-            // SAFETY: as above, and `offset` and `value` have room for one
-            // point.
-            if unsafe { queue.getPoint(point, &mut offset, &mut value) } != kResultOk {
-                continue;
-            }
-            let voice = Midi1Voice {
-                group: 0,
-                channel: proxy.channel,
-                message: proxy.message(value),
-            };
-            let event = voice.event(u32::try_from(offset).unwrap_or(0));
-            midi.push_ranked(event, proxy.rank());
+        owed = owed.saturating_sub(1);
+        let last = points.saturating_sub(1);
+        let room = reads.saturating_sub(owed.saturating_add(1));
+        let earlier = last.min(int32::try_from(room).unwrap_or(int32::MAX));
+        reads = reads.saturating_sub(usize::try_from(earlier).unwrap_or(0));
+        midi.add_dropped(u32::try_from(last.saturating_sub(earlier)).unwrap_or(u32::MAX));
+        let mut place = None;
+        for point in 0..earlier {
+            // SAFETY: as above.
+            unsafe { push_point(queue, point, proxy, &mut place, midi) };
         }
+        if let Some(left) = reads.checked_sub(1) {
+            reads = left;
+        } else if !(proxy.may_end_a_sound() && midi.has_room()) {
+            midi.add_dropped(1);
+            continue;
+        }
+        // SAFETY: as above.
+        unsafe { push_point(queue, last, proxy, &mut place, midi) };
     }
+}
+
+/// Returns the queue at `index` in `changes`, with its proxy and how many
+/// points it claims, if it is a proxy's and claims one at least.
+///
+/// # Safety
+///
+/// As [`read_controllers`].
+unsafe fn queue_at<'a>(
+    changes: ComRef<'a, IParameterChanges>,
+    index: usize,
+) -> Option<(ComRef<'a, IParamValueQueue>, Proxy, int32)> {
+    let index = int32::try_from(index).ok()?;
+    // SAFETY: the caller's contract, for each call below.
+    let queue = unsafe { ComRef::from_raw(changes.getParameterData(index)) }?;
+    // SAFETY: as above.
+    let proxy = Proxy::named(unsafe { queue.getParameterId() })?;
+    // SAFETY: as above.
+    let points = unsafe { queue.getPointCount() };
+    (points > 0).then_some((queue, proxy, points))
+}
+
+/// Pushes `queue`'s `point` as `proxy`'s controller, ranked by its place
+/// among the points before it at its frame, which `place` tracks as the
+/// frame of the last point pushed and its place there. A point the host
+/// cannot give is passed over.
+///
+/// # Safety
+///
+/// `queue` is alive until this call returns.
+unsafe fn push_point(
+    queue: ComRef<'_, IParamValueQueue>,
+    point: int32,
+    proxy: Proxy,
+    place: &mut Option<(u32, u32)>,
+    midi: &mut MidiIn<'_>,
+) {
+    let (mut offset, mut value) = (0, 0.0);
+    // SAFETY: the caller's contract, and `offset` and `value` have room for
+    // one point.
+    if unsafe { queue.getPoint(point, &mut offset, &mut value) } != kResultOk {
+        return;
+    }
+    let frame = u32::try_from(offset).unwrap_or(0);
+    let at = match *place {
+        Some((last, at)) if last == frame => at.saturating_add(1),
+        _ => 0,
+    };
+    *place = Some((frame, at));
+    let voice = Midi1Voice {
+        group: 0,
+        channel: proxy.channel,
+        message: proxy.message(value),
+    };
+    let rank = Rank::Queued {
+        place: at,
+        role: proxy.role(),
+    };
+    midi.push_ranked(voice.event(frame), rank);
 }
 
 /// Rounds `value`, clamped to 0 to 1, to the nearest of `most` steps.
@@ -604,17 +730,9 @@ unsafe fn read_event(
         NOTE_OFF => {
             // SAFETY: as above.
             let off = unsafe { event.__field0.noteOff };
-            let Some((channel, key)) = place(off.channel, off.pitch) else {
-                return;
-            };
-            let message = ChannelMessage::NoteOff {
-                note: key,
-                velocity: sixteen(off.velocity),
-                attribute: Attribute::NONE,
-            };
-            send(midi, offset, channel, off.noteId, message);
-            if let Some(notes) = notes.filter(|_| off.noteId >= 0) {
-                notes.end(off.noteId);
+            if let Some((channel, key)) = place(off.channel, off.pitch) {
+                let velocity = sixteen(off.velocity);
+                note_off(offset, (channel, key), velocity, off.noteId, notes, midi);
             }
         }
         POLY_PRESSURE => {
@@ -646,7 +764,66 @@ unsafe fn read_event(
             let bytes = unsafe { std::slice::from_raw_parts(data.bytes, data.size as usize) };
             sysex(bytes, offset, after, midi);
         }
+        LEGACY_CC_OUT => {
+            // SAFETY: as above.
+            let legacy = unsafe { event.__field0.midiCCOut };
+            push_legacy(&legacy, offset, midi);
+        }
         _ => {}
+    }
+}
+
+/// Pushes a legacy controller event as the MIDI 1.0 message that it
+/// carries, read as the out path writes one: a controller, channel pressure,
+/// the pitch bend, a program change, poly pressure or a system message.
+///
+/// VST3 has no event of its own for a program change, so a host built on
+/// JUCE sends one this way.
+fn push_legacy(event: &LegacyMIDICCOutEvent, offset: u32, midi: &mut MidiIn<'_>) {
+    let [value, value2] = [event.value, event.value2].map(|byte| byte.cast_unsigned() & 0x7F);
+    if let Some(&(status, _)) = SYSTEM
+        .iter()
+        .find(|(_, number)| *number == event.controlNumber)
+    {
+        let [first, second] = system_data(status, [value, value2]);
+        let word =
+            0x1000_0000 | u32::from(status) << 16 | u32::from(first) << 8 | u32::from(second);
+        midi.push(hapto_ump::Event::new(offset, [word, 0, 0, 0]));
+        return;
+    }
+    let Some(channel) = u8::try_from(event.channel).ok().filter(|c| *c < 16) else {
+        return;
+    };
+    let message = match event.controlNumber {
+        controller @ 0..=127 => Midi1Message::ControlChange { controller, value },
+        PRESSURE => Midi1Message::ChannelPressure { value },
+        // VST3 takes the bend's low 7 bits first.
+        BEND => Midi1Message::PitchBend {
+            value: u16::from(value) | u16::from(value2) << 7,
+        },
+        PROGRAM => Midi1Message::ProgramChange { program: value },
+        POLY_PRESSURE_LEGACY => Midi1Message::PolyPressure {
+            note: value,
+            value: value2,
+        },
+        _ => return,
+    };
+    let voice = Midi1Voice {
+        group: 0,
+        channel,
+        message,
+    };
+    midi.push(voice.event(offset));
+}
+
+/// Returns the data bytes that a system message of `status` carries out of
+/// `bytes`, masked to 7 bits, and 0 for any it does not: song position has
+/// two, low bits first, a quarter frame and song select one, the rest none.
+pub(super) fn system_data(status: u8, [first, second]: [u8; 2]) -> [u8; 2] {
+    match status {
+        0xF2 => [first & 0x7F, second & 0x7F],
+        0xF1 | 0xF3 => [first & 0x7F, 0],
+        _ => [0, 0],
     }
 }
 
@@ -671,6 +848,21 @@ fn note_on(on: &NoteOnEvent, offset: u32, notes: Option<&mut Notes>, midi: &mut 
     let Some((channel, key)) = place(on.channel, on.pitch) else {
         return;
     };
+    let velocity = sixteen(on.velocity);
+    // A host may turn MIDI 1.0's release into a note-on at velocity 0, which
+    // MIDI 2.0 reads as a note that nobody played, so it ends the note on its
+    // key as MIDI 1.0 reads it, with the velocity that the upgrade gives one.
+    if velocity == 0 {
+        note_off(
+            offset,
+            (channel, key),
+            RELEASE_VELOCITY,
+            on.noteId,
+            notes,
+            midi,
+        );
+        return;
+    }
     let cents = if on.tuning.is_finite() {
         on.tuning
     } else {
@@ -683,7 +875,7 @@ fn note_on(on: &NoteOnEvent, offset: u32, notes: Option<&mut Notes>, midi: &mut 
     };
     let message = ChannelMessage::NoteOn {
         note: key,
-        velocity: sixteen(on.velocity),
+        velocity,
         attribute,
     };
     send(midi, offset, channel, on.noteId, message);
@@ -694,6 +886,27 @@ fn note_on(on: &NoteOnEvent, offset: u32, notes: Option<&mut Notes>, midi: &mut 
             key,
             cents,
         });
+    }
+}
+
+/// Pushes a note-off for `place`, its channel and key, under the host's note
+/// `id`, and marks the note ended in the table.
+fn note_off(
+    offset: u32,
+    (channel, key): (u8, u8),
+    velocity: u16,
+    id: int32,
+    notes: Option<&mut Notes>,
+    midi: &mut MidiIn<'_>,
+) {
+    let message = ChannelMessage::NoteOff {
+        note: key,
+        velocity,
+        attribute: Attribute::NONE,
+    };
+    send(midi, offset, channel, id, message);
+    if let Some(notes) = notes {
+        notes.end(id, channel, key);
     }
 }
 

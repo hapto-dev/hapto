@@ -154,6 +154,15 @@ fn imported(text: &str) -> Vec<String> {
 }
 
 #[test]
+fn a_new_crate_carries_no_juce_files() {
+    // `cargo hapto juce` writes them the first time it runs, so a crate that
+    // never builds through JUCE has no settings to keep up to date.
+    for (path, _) in FILES.iter().chain(INSTRUMENT_FILES) {
+        assert!(!path.contains("juce"), "{path}");
+    }
+}
+
+#[test]
 fn every_type_a_template_file_imports_is_taken() {
     let mut read = 0;
     let files = FILES.iter().chain(INSTRUMENT_FILES);

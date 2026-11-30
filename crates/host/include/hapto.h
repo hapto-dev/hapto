@@ -31,7 +31,9 @@
 //   in place. `midi_in` is null or valid for reading its count of
 //   packets, `midi_out` null or valid for writing its capacity, and
 //   `midi_out_count` null or valid for writing one count, until `process`
-//   returns.
+//   returns. Nothing else reads or writes them meanwhile, and none shares
+//   a byte with another, with a channel or with the `HaptoProcess`, so
+//   MIDI is never processed in place.
 // - A `HaptoHost`'s callbacks and context stay valid until `destroy`
 //   returns; `save`'s writer and its context, until `save` returns.
 //
@@ -216,10 +218,13 @@ typedef struct HaptoProcess {
     // block. It drops one longer than its limit of 8,192 data bytes, or
     // one whose packets would leave no room for a packet of each message
     // after it, and counts it once. Other packets past the room are
-    // dropped and counted. So pass a SysEx whole in one block, and pass a
-    // block's messages even past the room, so a note-off behind a long
-    // SysEx arrives. A SysEx that the caller splits across blocks is not
-    // protected. It may arrive cut, or count twice.
+    // dropped and counted. The last eighth of the room, 256 packets,
+    // takes only what ends a sound: a note-off, a MIDI 1.0 note-on at
+    // velocity 0, a pedal's release and controllers 120 to 127. So pass a
+    // SysEx whole in one block, and pass a block's messages even past the
+    // room, so a note-off behind a long SysEx or dense MIDI arrives. A
+    // SysEx that the caller splits across blocks is not protected. It may
+    // arrive cut, or count twice.
     const HaptoPacket* midi_in;
     // Room for the block's MIDI out, as `midi_out_capacity` packets, or
     // null for none.
@@ -232,8 +237,13 @@ typedef struct HaptoProcess {
     // - A message that downgrades to several packets and a 7-bit SysEx
     //   are written whole or not at all.
     // - A 7-bit SysEx is written only when the room has space for it and
-    //   for every message that arrives between its packets. So a caller
-    //   whose room is short gets those messages without the SysEx.
+    //   for every message that arrives between its packets. So a SysEx
+    //   never takes the room of a message that arrives between its
+    //   packets.
+    // - A 7-bit SysEx that a message or another SysEx on its group cuts
+    //   short is not written, since a receiver drops a SysEx with no
+    //   end. Its packets after the cut go out one by one, as the room
+    //   allows.
     // - To a caller without `HAPTO_MIDI_OUT_1`, an 8-bit SysEx or a
     //   mixed data set goes out packet by packet, so the room can cut
     //   one. With the flag, neither goes out at all.

@@ -3,7 +3,7 @@
 
 use crate::controller::{
     BANK_SELECT, BANK_SELECT_LSB, DATA_DECREMENT, DATA_ENTRY, DATA_ENTRY_LSB, DATA_INCREMENT,
-    NRPN_LSB, NRPN_MSB, RESET_ALL_CONTROLLERS, RPN_LSB, RPN_MSB, is_parameter_number,
+    NRPN_LSB, NRPN_MSB, NULL, RESET_ALL_CONTROLLERS, RPN_LSB, RPN_MSB, is_parameter_number,
 };
 use crate::head::join_14;
 use crate::scale::{up_7_to_16, up_7_to_32, up_14_to_32};
@@ -11,9 +11,6 @@ use crate::{
     Attribute, Bank, ChannelMessage, ChannelVoice, Event, EventList, Midi1Message, Midi1Voice,
     Origin,
 };
-
-/// Both bytes of the null parameter number, which selects nothing.
-const NULL: u8 = 127;
 
 /// Upgrades incoming MIDI 1.0 to MIDI 2.0, as an exporter does.
 ///
@@ -49,7 +46,7 @@ const NULL: u8 = 127;
 /// A data entry belongs to the number that it was sent under. A low byte
 /// refines its own number's latest high byte, even if the address is sent
 /// again in between, because the specification holds the latest high byte.
-/// The upgrade differs from the specification in three places. The first two
+/// The upgrade differs from the specification in four places. The first two
 /// keep one parameter's high byte from reaching another:
 ///
 /// - A low byte never combines with another number's high byte.
@@ -61,6 +58,15 @@ const NULL: u8 = 127;
 ///   or a button on them, which a plugin can learn. Sent back through
 ///   [`Downgrade`](crate::Downgrade), MIDI 1.0 then repeats its bank select
 ///   before each program change, which leaves a receiver on the same bank.
+/// - Data entry (6 and 38) sent with no number selected passes on as
+///   controllers. The specification drops it, but a fader box whose controls
+///   start at 0 sends its seventh fader on 6, which a plugin can learn.
+///   [`Downgrade`](crate::Downgrade) sends the null number before one, so a
+///   MIDI 1.0 receiver of both still reads it with no number selected.
+///
+/// Open: a bank is held for ever, and sent again with every later program
+/// change, so a program change can pull a synth off a bank that the player
+/// chose on its panel since.
 ///
 /// State for every group and channel is allocated once, so
 /// [`block`](Self::block) allocates nothing.
@@ -76,11 +82,16 @@ const NULL: u8 = 127;
 ///     channel: 0,
 ///     message: Midi1Message::ControlChange { controller, value },
 /// };
-/// // NRPN 2, 5 at 100, sent at frame 1, then its low byte moved alone.
-/// let sent = [cc(99, 2), cc(98, 5), cc(6, 100), cc(38, 0)].map(|cc| cc.event(1));
+/// // NRPN 2, 5 at 100, sent at frame 1, then its low byte moved alone at 5.
+/// let sent = [
+///     cc(99, 2).event(1),
+///     cc(98, 5).event(1),
+///     cc(6, 100).event(1),
+///     cc(38, 0).event(1),
+///     cc(38, 1).event(5),
+/// ];
 /// let mut upgraded = EventList::with_capacity(4);
 /// upgrade.block(&sent, &mut upgraded);
-/// upgrade.block(&[cc(38, 1).event(5)], &mut upgraded);
 ///
 /// // One MIDI 2.0 message for the pair sent at one frame, and one for the
 /// // low byte that refines it later.
@@ -149,7 +160,8 @@ struct Numbers {
     /// A low byte that arrived before its number's high byte, which MIDI 1.0
     /// allows, kept for that high byte unless an address byte comes first.
     /// It always belongs to the selected number, because only an address
-    /// byte or Reset All Controllers changes the number, and each drops it.
+    /// byte, Reset All Controllers or [`Upgrade::reset`] changes the number,
+    /// and each drops it.
     early_low: Option<u8>,
 }
 
@@ -225,12 +237,13 @@ impl Numbers {
             }
             DATA_ENTRY => {
                 // A data entry consumes `early_low`, which belongs to the
-                // selected number, because every address byte and Reset All
-                // Controllers drop it, so a data entry that selects nothing
-                // never finds one.
+                // selected number, because every address byte, Reset All
+                // Controllers and `Upgrade::reset` drop it, so a data entry
+                // that selects nothing never finds one.
                 let low = self.early_low.take();
                 let Some(number) = self.number() else {
                     self.high = None;
+                    send.control(controller, value);
                     return;
                 };
                 self.high = Some(Held { number, value });
@@ -242,6 +255,7 @@ impl Numbers {
             }
             DATA_ENTRY_LSB => {
                 let Some(number) = self.number() else {
+                    send.control(controller, value);
                     return;
                 };
                 match self.high {
@@ -372,7 +386,7 @@ impl Upgrade {
     /// # Examples
     ///
     /// ```
-    /// use hapto_ump::{EventList, Midi1Message, Midi1Voice, Upgrade};
+    /// use hapto_ump::{ChannelMessage, EventList, Midi1Message, Midi1Voice, Upgrade};
     ///
     /// let cc = |controller, value| {
     ///     let message = Midi1Message::ControlChange { controller, value };
@@ -384,7 +398,9 @@ impl Upgrade {
     /// upgrade.block(&[cc(99, 2), cc(98, 5)], &mut out);
     /// upgrade.reset();
     /// upgrade.block(&[cc(6, 64)], &mut out);
-    /// assert!(out.as_slice().is_empty(), "no address: nothing to send");
+    /// // No address, so it is a controller of its own, not the NRPN's value.
+    /// let sent = out.as_slice()[0].channel_voice().map(|voice| voice.message);
+    /// assert!(matches!(sent, Some(ChannelMessage::ControlChange { controller: 6, .. })));
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn reset(&mut self) {
@@ -472,6 +488,14 @@ impl Sender<'_> {
     /// Sends a message translated whole from MIDI 1.0.
     fn send(&mut self, message: ChannelMessage) {
         self.out.push(self.event(message, Origin::Midi1));
+    }
+
+    /// Sends a MIDI 1.0 control change as it is, as a MIDI 2.0 one.
+    fn control(&mut self, controller: u8, value: u8) {
+        self.send(ChannelMessage::ControlChange {
+            controller,
+            value: up_7_to_32(value),
+        });
     }
 
     /// Sends a data entry as it is.

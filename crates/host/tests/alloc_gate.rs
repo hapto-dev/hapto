@@ -5,6 +5,7 @@
 //! - A block's spans with their messages.
 //! - A block through an exporter with learn's audio side in it.
 //! - A block of the host's MIDI through the VST3 exporter, in and back out.
+//! - MIDI past every room and note table, through the C interface and VST3.
 //! - The standalone exporter's audio side around the engine.
 //! - A plugin's idle tick when nothing changed, which every instance runs
 //!   about 60 times a second.
@@ -16,7 +17,9 @@ use hapto_host::{
     AuCodes, Block, Category, Driver, Event, EventList, Parts, Plugin, PluginInfo, ProcessSetup,
     Processor, Status,
 };
-use hapto_learn::{Config, Control, Mapping, Source, Takes};
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+use hapto_learn::Takes;
+use hapto_learn::{Config, Control, Mapping, Source};
 use hapto_params::{Declarer, Float, FloatDecl, Params};
 use hapto_testkit::alloc::assert_no_allocations;
 use hapto_undo::Bound;
@@ -35,24 +38,18 @@ fn walking_a_blocks_spans_does_not_allocate() {
     let mut buffer = AudioBuf::<Stereo>::new(256);
     let seen = assert_no_allocations("a block's spans walked", || {
         let mut seen = (0, 0);
-        for most in [usize::MAX, 64, 1] {
+        for _ in 0..3 {
             list.read(&packets, 256);
-            for span in hapto_host::Spans::new(buffer.audio(), list.midi()).at_most(most) {
+            for span in hapto_host::Spans::new(buffer.audio(), list.midi()) {
                 seen.0 += 1;
                 seen.1 += span.midi.messages().len();
             }
         }
         seen
     });
-    // Messages at frames 0, 3, 40 and 255 start the spans:
-    //
-    // - Four with no limit.
-    // - Seven of at most 64 frames, with the one from 40 cut at 104, 168 and
-    //   232.
-    // - 256 of one frame.
-    //
-    // Each pass sees every message once.
-    assert_eq!(seen, (4 + 7 + 256, 3 * 5));
+    // Messages at frames 0, 3, 40 and 255 start four spans, and each pass
+    // sees every message once.
+    assert_eq!(seen, (3 * 4, 3 * 5));
 }
 
 #[test]
@@ -93,8 +90,10 @@ impl Processor for Silent {
 }
 
 /// Sends on every message that it reads, at its frame.
+#[cfg(all(feature = "test-host", any(feature = "vst3", feature = "cabi")))]
 struct Echo;
 
+#[cfg(all(feature = "test-host", any(feature = "vst3", feature = "cabi")))]
 impl Processor for Echo {
     type Layout = AnyLayout;
 
@@ -110,8 +109,10 @@ impl Processor for Echo {
 }
 
 /// A plugin that takes MIDI and sends what it reads back out.
+#[cfg(all(feature = "vst3", feature = "test-host"))]
 struct Echoing;
 
+#[cfg(all(feature = "vst3", feature = "test-host"))]
 impl Plugin for Echoing {
     const INFO: PluginInfo = PluginInfo {
         id: "dev.hapto.echoing",
@@ -390,6 +391,159 @@ fn a_block_of_no_frames_and_the_block_after_it_through_the_c_interface_do_not_al
     assert_eq!(host.faults(), 0);
 }
 
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn a_block_that_fills_the_room_past_the_part_kept_for_a_note_off_does_not_allocate() {
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+
+    let host = TestHost::<Learned>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    // 2,100 points of the mod wheel, more than a block's room, then a
+    // note-off, which takes the part of the room kept for what ends a sound.
+    let mut midi_in: Vec<HaptoPacket> = (0..2_100_u32)
+        .map(|index| HaptoPacket {
+            frame: index / 10,
+            words: [0x20B0_0100 | (index % 128), 0, 0, 0],
+        })
+        .collect();
+    midi_in.push(HaptoPacket {
+        frame: 255,
+        words: [0x2080_3C40, 0, 0, 0],
+    });
+    let mut out = vec![HaptoPacket::NONE; 2_048];
+    let (mut left, mut right) = (vec![0.25f32; 256], vec![-0.25f32; 256]);
+    let mut sent = 0;
+    assert_no_allocations("blocks that fill the room past the part kept", || {
+        for midi_1_out in [false, true] {
+            for _ in 0..4 {
+                let midi = MidiBlock {
+                    midi_in: &midi_in,
+                    midi_out: &mut out,
+                    midi_1_out,
+                    midi_in_dropped: 0,
+                };
+                let block = &mut [&mut left[..], &mut right[..]];
+                sent += host.process_with_midi(block, 256, midi).1;
+            }
+        }
+    });
+    // The 1,792 of the wheel's points that end no sound fit, then the
+    // note-off, each time.
+    assert_eq!(sent, 8 * (1_792 + 1));
+    assert_eq!(host.faults(), 0);
+}
+
+/// A dump of 3,000 bytes, which a flood sends each block.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+static DUMP: [u8; 3_000] = [0x11; 3_000];
+
+/// Sends on every message that it reads, then [`DUMP`] as a SysEx.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct Flood;
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Processor for Flood {
+    type Layout = AnyLayout;
+
+    fn process(&mut self, block: Block<'_, AnyLayout>) -> Status {
+        let Block {
+            midi, mut midi_out, ..
+        } = block;
+        for (frame, message) in midi {
+            midi_out.send(frame, message);
+        }
+        let group = hapto_host::midi::Group::FIRST;
+        midi_out.send(0, hapto_host::midi::Message::SysEx { group, data: &DUMP });
+        Status::Continue
+    }
+}
+
+/// A plugin whose processor is a [`Flood`].
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct Flooding;
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Plugin for Flooding {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.flooding",
+        midi_output: true,
+        ..Listening::INFO
+    };
+    type Params = Gain;
+    type Processor = Flood;
+
+    fn new(_: Gain, _: Parts) -> Self {
+        Flooding
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Flood {
+        Flood
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn full_midi_rooms_through_the_c_interface_do_not_allocate() {
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+
+    let host = TestHost::<Flooding>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let packet = |frame, first, second| HaptoPacket {
+        frame,
+        words: [first, second, 0, 0],
+    };
+    // 300 notes on one key, past the 256 that the decoder holds, and the
+    // note-off that ends them; an NRPN whose high byte comes at the block's
+    // last frame; a SysEx begun there; then the mod wheel past the room's
+    // open part and sustain releases past the whole room, to 4,096 packets.
+    let mut first: Vec<HaptoPacket> = (0..300)
+        .map(|_| packet(0, 0x4090_3C00, 0xFFFF_0000))
+        .collect();
+    first.extend([
+        packet(1, 0x4080_3C00, 0x8000_0000),
+        packet(2, 0x20B0_6302, 0),
+        packet(2, 0x20B0_622C, 0),
+        packet(255, 0x20B0_0640, 0),
+        packet(255, 0x3016_7E7F, 0x0601_0203),
+    ]);
+    let wheel = (0..1_900).map(|index| HaptoPacket {
+        frame: 3 + index % 250,
+        words: [0x20B0_0100 | (index % 128), 0, 0, 0],
+    });
+    first.extend(wheel);
+    let releases = (0..4_096 - first.len() as u32).map(|index| HaptoPacket {
+        frame: 3 + index % 250,
+        words: [0x20B0_4000, 0, 0, 0],
+    });
+    first.extend(releases);
+    // The SysEx's end and the NRPN's low byte, in the next block.
+    let second = [packet(0, 0x3032_0405, 0), packet(0, 0x20B0_2601, 0)];
+    // Room for 16 packets out, far less than the flood sends.
+    let mut out = [HaptoPacket::NONE; 16];
+    let (mut left, mut right) = (vec![0.25f32; 600], vec![-0.25f32; 600]);
+    let mut sent = 0;
+    assert_no_allocations("full MIDI rooms through the C interface", || {
+        for midi_1_out in [false, true] {
+            for frames in [256, 600] {
+                for midi_in in [&first[..], &second[..]] {
+                    let midi = MidiBlock {
+                        midi_in,
+                        midi_out: &mut out,
+                        midi_1_out,
+                        midi_in_dropped: 0,
+                    };
+                    let block = &mut [&mut left[..frames], &mut right[..frames]];
+                    let (_, written) = host.process_with_midi(block, frames, midi);
+                    assert!(written <= 16, "{written} packets into room for 16");
+                    sent += written;
+                }
+            }
+        }
+    });
+    assert!(sent > 0, "it sent what fit");
+    assert_eq!(host.faults(), 0);
+}
+
 #[cfg(all(feature = "vst3", feature = "test-host"))]
 #[test]
 fn a_block_of_notes_controllers_and_sysex_through_the_vst3_exporter_does_not_allocate() {
@@ -400,6 +554,73 @@ fn a_block_of_notes_controllers_and_sysex_through_the_vst3_exporter_does_not_all
 #[test]
 fn a_plugin_sending_its_midi_back_through_the_vst3_exporter_does_not_allocate() {
     vst3_midi_blocks::<Echoing>("blocks with MIDI in and back out through the VST3 exporter");
+}
+
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+#[test]
+fn full_note_tables_and_sysex_rooms_through_the_vst3_exporter_do_not_allocate() {
+    use hapto_host::vst3::{BusEvent, TestHost};
+
+    let mut host = TestHost::<Echoing>::new();
+    host.setup(48_000.0, 256).expect("set up");
+    host.activate().expect("active");
+    host.start().expect("started");
+    // 300 notes, each named by its host and moved by an expression, past the
+    // 256 that the exporter and the decoder hold, and five dumps of 4,000
+    // bytes, past the block's room; then the notes' note-offs.
+    let dump = [0x22; 4_000];
+    let mut notes = Vec::new();
+    let mut offs = Vec::new();
+    for id in 1..=300 {
+        let pitch = (id % 128) as i16;
+        let channel = (id / 128) as i16;
+        notes.push(BusEvent::NoteOn {
+            offset: 0,
+            channel,
+            pitch,
+            velocity: 1.0,
+            tuning: 0.0,
+            id,
+        });
+        notes.push(BusEvent::Expression {
+            offset: 1,
+            id,
+            kind: 2,
+            value: 0.6,
+        });
+        offs.push(BusEvent::NoteOff {
+            offset: 0,
+            channel,
+            pitch,
+            velocity: 0.5,
+            id,
+        });
+    }
+    let dumps = (2..7).map(|offset| BusEvent::SysEx {
+        offset,
+        bytes: &dump,
+    });
+    notes.extend(dumps.clone());
+    // One block first, as long as the notes' and with the same dumps, which
+    // grows the test host's own lists to their size. Its note-offs name no
+    // note, so it leaves the exporter's tables as they were, and a guard
+    // that let them grow would show below.
+    let mut first: Vec<BusEvent<'_>> = offs.iter().chain(&offs).copied().collect();
+    first.extend(dumps);
+    let (mut left, mut right) = (vec![0.25f32; 256], vec![-0.25f32; 256]);
+    let block = &mut [&mut left[..], &mut right[..]];
+    host.process_events(block, 256, &first, &[])
+        .expect("played");
+    assert_no_allocations("full note tables and SysEx rooms through VST3", || {
+        for _ in 0..4 {
+            for events in [&notes, &offs] {
+                let block = &mut [&mut left[..], &mut right[..]];
+                host.process_events(block, 256, events, &[])
+                    .expect("played");
+            }
+        }
+    });
+    assert_eq!(host.faults(), 0);
 }
 
 /// Runs blocks with a note, its expression and pressure, a SysEx and

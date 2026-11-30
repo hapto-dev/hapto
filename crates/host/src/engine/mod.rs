@@ -39,6 +39,7 @@ use std::time::Duration;
 #[cfg(any(feature = "vst3", feature = "cabi"))]
 use hapto_params::ParamId;
 use hapto_params::{AudioParams, HostEvent, HostEventDrain, ParamSet};
+use hapto_ump::Upgrade;
 
 use automation::Automation;
 #[cfg(feature = "vst3")]
@@ -52,11 +53,11 @@ pub(crate) use editor::{EditorSlot, Opened};
 pub(crate) use process::MidiIn;
 #[cfg(any(feature = "vst3", feature = "cabi", feature = "standalone"))]
 pub(crate) use process::Outcome;
-#[cfg(feature = "vst3")]
-pub(crate) use process::Rank;
 #[cfg(any(feature = "vst3", feature = "cabi"))]
 pub(crate) use process::SYSEX_BYTES;
 use process::{Active, PendingReset, install};
+#[cfg(feature = "vst3")]
+pub(crate) use process::{Rank, Role};
 #[cfg(feature = "vst3")]
 use timer::{Handle, Timer};
 
@@ -262,6 +263,9 @@ pub(crate) struct Main<P: Plugin, H> {
     #[cfg(feature = "vst3")]
     setup: Cell<Option<Setup>>,
     active: Cell<bool>,
+    /// The upgrade of the host's MIDI 1.0 that a deactivation took back with
+    /// the processor, for the next activation's processor to take.
+    upgrade: Cell<Option<Upgrade>>,
     /// The latency the host last read or was told.
     reported: Cell<u32>,
     /// Inside a tick: a release from one of the host's callbacks then
@@ -438,8 +442,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             };
             // SAFETY: of the main-thread state, the plugin and the host link
             // are `Send` (the bounds above), so the plugin holds no `Parts`,
-            // which are not. So are the event drain and the `Cell`s and
-            // `RefCell`s around them. Everything that is not, the parts'
+            // which are not. So are the event drain, the upgrade kept between
+            // activations and the `Cell`s and `RefCell`s around them.
+            // Everything that is not, the parts'
             // driver, the timer slot and the editors, is in `on_thread`,
             // which is `None` here and stays so: `start_timer` starts no
             // timer without it, and `editor` hands out none.
@@ -478,6 +483,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             #[cfg(feature = "vst3")]
             setup: Cell::new(None),
             active: Cell::new(false),
+            upgrade: Cell::new(None),
             ticking: Cell::new(false),
             on_thread: Some(OnThread {
                 driver,
@@ -719,7 +725,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             .on_thread
             .as_ref()
             .and_then(|on_thread| on_thread.driver.learn_audio());
-        let previous = install(&self.audio, &self.reset, audio);
+        let previous = install(&self.audio, &self.reset, audio, main.upgrade.take());
         self.answers.set_layout(layout);
         main.active.set(true);
         if let Some(previous) = previous {
@@ -750,7 +756,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let audio = self.audio.hold().take();
         main.active.set(false);
         if let Some(audio) = audio {
-            plugin.deactivate(audio.processor);
+            let (processor, upgrade) = audio.into_parts();
+            main.upgrade.set(Some(upgrade));
+            plugin.deactivate(processor);
         }
         self.answers.read(&*plugin);
         true

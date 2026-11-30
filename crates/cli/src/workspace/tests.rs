@@ -63,6 +63,7 @@ fn a_plugin_crate_is_read_from_the_metadata() {
             name: "Hapto Example Gain".into(),
             lib: "hapto_example_gain".into(),
             dir: PathBuf::from("/w/examples/gain"),
+            lib_source: PathBuf::from("/w/examples/gain/src/lib.rs"),
             standalone: None,
             has_param_map_test: false,
             has_juce_settings_test: false,

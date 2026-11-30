@@ -43,6 +43,8 @@ pub(crate) struct Target {
     pub(crate) kinds: Vec<String>,
     /// The features a build of it needs.
     pub(crate) required_features: Vec<String>,
+    /// Its root source file, as `cargo metadata` gives it.
+    pub(crate) src_path: Option<PathBuf>,
 }
 
 impl Target {
@@ -63,6 +65,8 @@ pub(crate) struct Plugin {
     pub(crate) lib: String,
     /// The crate's folder.
     pub(crate) dir: PathBuf,
+    /// The library's root source file, which exports the plugin.
+    pub(crate) lib_source: PathBuf,
     /// The binary that runs the plugin standalone, when the crate has one:
     /// a `bin` target that needs the crate's `standalone` feature.
     pub(crate) standalone: Option<String>,
@@ -242,6 +246,10 @@ impl Package {
             name,
             lib: lib.name.replace('-', "_"),
             dir: self.dir.clone(),
+            lib_source: lib
+                .src_path
+                .clone()
+                .unwrap_or_else(|| self.dir.join("src").join("lib.rs")),
             standalone,
             has_param_map_test,
             has_juce_settings_test,
@@ -295,6 +303,7 @@ fn package(value: &serde_json::Value) -> Result<Package> {
                 name: t["name"].as_str()?.to_owned(),
                 kinds: strings(&t["kind"]),
                 required_features: strings(&t["required-features"]),
+                src_path: t["src_path"].as_str().map(PathBuf::from),
             })
         })
         .collect();

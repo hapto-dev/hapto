@@ -342,7 +342,6 @@ impl OutputsWriter {
         }
         let at_frames = Timing::from_index(self.timing.load(Ordering::Relaxed)) == Timing::AtFrames;
         let nanos_per_frame = if rate > 0.0 { 1e9 / rate } else { 0.0 };
-        let downgrade = Downgrade::new();
         let (mut lost, mut pushed) = (0_u64, false);
         let rings = &mut self.rings;
         for event in sent {
@@ -354,7 +353,7 @@ impl OutputsWriter {
             } else {
                 Instant::from_nanos(0)
             };
-            let dropped = downgrade.translate(event, |packet| {
+            let dropped = Downgrade::translate(event, |packet| {
                 for (ring, _) in rings.iter_mut().filter(|(ring, _)| ring.is_read()) {
                     ring.push(due, packet.words);
                     pushed = true;

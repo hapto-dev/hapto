@@ -253,9 +253,11 @@ impl<T: ControllerValue> Controller<T> {
     /// Returns its value if `message` is a channel's message that sets it, on
     /// any group and channel.
     ///
-    /// [`read_channel`](Self::read_channel) also returns the group and
-    /// channel, and [`read_note`](Self::read_note) reads a per-note
-    /// controller.
+    /// So it fits a plugin with one sound for every channel. One that keeps a
+    /// value for each channel, as a multi-timbral or an MPE plugin does,
+    /// reads [`read_channel`](Self::read_channel) instead, or one channel's
+    /// pedal would hold every channel's notes. [`read_note`](Self::read_note)
+    /// reads a per-note controller.
     pub fn read(&self, message: &Message<'_>) -> Option<T> {
         let (address, value) = message.controller()?;
         (address == self.address).then(|| T::from_unit(value))

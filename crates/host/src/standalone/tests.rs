@@ -12,6 +12,7 @@ use raw_window_handle::{
 };
 
 use super::{LoadRefused, MAX_CHANNELS, OpenError, Refused, Standalone, StandaloneBlock};
+use crate::engine::Outcome;
 use crate::faults::{thread_faults, written};
 use crate::layout::{AnyLayout, NoAudio, Stereo, Width};
 use crate::{
@@ -937,6 +938,42 @@ fn a_panic_in_what_is_handed_the_plugins_midi_is_counted_and_the_plugin_plays_on
         "the processor was not faulted"
     );
     assert_eq!(sent, 1);
+}
+
+#[test]
+fn a_panic_in_what_hands_the_plugin_its_midi_silences_the_block_alone() {
+    let app = Standalone::<Thru>::new();
+    assert_eq!(app.activate(48_000.0, 8, Width::STEREO), Ok(()));
+    let mut audio = app.audio();
+    let (mut left, mut right) = ([0.0_f32; 8], [0.0_f32; 8]);
+    let outputs = [left.as_mut_ptr(), right.as_mut_ptr()];
+    // An exporter's own code that panics as it hands the host's MIDI over,
+    // which `StandaloneAudio::process` cannot be made to do.
+    // SAFETY: two output channels of 8 frames, which nothing else touches
+    // during the call, and no inputs.
+    let outcome = unsafe {
+        audio.engine.process(
+            8,
+            &[],
+            &outputs,
+            |_| {},
+            |_| panic!("the exporter's code"),
+            |_| unreachable!("a block that did not play sends nothing"),
+        )
+    };
+    assert_eq!(outcome, Outcome::Silent);
+    assert_eq!(app.faults(), 1, "counted, as the exporter's");
+    let note = Event::new(2, [0x4090_3C00, 0xFFFF_0000, 0, 0]);
+    let mut sent = 0;
+    let played = audio.process(
+        StandaloneBlock::new(&[], &mut [&mut left[..], &mut right[..]]).with_midi(8, &[note]),
+        |packets| sent += packets.len(),
+    );
+    assert_eq!(
+        (played, sent),
+        (Some(Status::Continue), 1),
+        "the processor was not faulted"
+    );
 }
 
 #[test]

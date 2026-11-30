@@ -127,7 +127,7 @@ fn a_block_with_no_midi_reads_as_none() {
 fn what_a_block_sends_goes_out_in_order_and_past_the_room_is_counted() {
     let mut sent = EventList::with_capacity(4);
     let mut out = MidiOut::new(&mut sent);
-    out.send(1, NoteOn::new(Key::new(67), 0.5));
+    out.send(1, NoteOn::new(Key::new(67).expect("a key"), 0.5));
     out.send_packet(Event::new(2, [0x10F8_0000, 0, 0, 0]));
     // Eight bytes of SysEx: two packets.
     out.send(
@@ -199,7 +199,7 @@ fn note_key() -> impl Strategy<Value = NoteKey> {
 
 /// Returns `key` on `group` and `channel`, naming no note.
 fn key_at(group: Group, channel: Channel, key: u8) -> NoteKey {
-    let mut note = NoteKey::new(Key::new(key));
+    let mut note = NoteKey::new(Key::from_wire(key));
     note.group = group;
     note.channel = channel;
     note
@@ -216,13 +216,16 @@ fn any_message() -> impl Strategy<Value = Message<'static>> {
 fn note_message() -> impl Strategy<Value = Message<'static>> {
     prop_oneof![
         (place(), 0_u8..128, any::<u16>()).prop_map(|((group, channel), key, velocity)| {
-            let mut on = NoteOn::new(Key::new(key), f32::from(velocity) / f32::from(u16::MAX));
+            let mut on = NoteOn::new(
+                Key::from_wire(key),
+                f32::from(velocity) / f32::from(u16::MAX),
+            );
             on.group = group;
             on.channel = channel;
             Message::NoteOn(on)
         }),
         (place(), 0_u8..128, any::<u16>()).prop_map(|((group, channel), key, velocity)| {
-            let mut on = NoteOn::new(Key::new(key), 1.0);
+            let mut on = NoteOn::new(Key::from_wire(key), 1.0);
             on.group = group;
             on.channel = channel;
             Message::NoteOff(on.off(f32::from(velocity) / f32::from(u16::MAX)))

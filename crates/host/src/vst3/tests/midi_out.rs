@@ -8,6 +8,7 @@ use super::super::BusEvent;
 use super::{Sender, note_on, play, playing};
 use crate::layout::Stereo;
 use crate::{Block, Event, Processor, Status};
+use hapto_midi::{Group, Message};
 
 /// A MIDI thru, which sends on every packet as it came.
 #[derive(Default)]
@@ -75,6 +76,53 @@ impl Processor for TwoGroups {
             let packet = SysEx7::new(group, form, &data);
             block.midi_out.send_packet(packet.event(frame));
         }
+        Status::Continue
+    }
+}
+
+/// A processor that sends on the second group a MIDI 1.0 and a MIDI 2.0
+/// note-on, a SysEx of two packets and the transport's start, then middle C
+/// on the first group.
+#[derive(Default)]
+struct SecondGroup;
+
+impl Processor for SecondGroup {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        for (frame, words) in [
+            (0, [0x2190_3C64, 0]),
+            (1, [0x4190_3E00, 0xFFFF_0000]),
+            (2, [0x3116_0102, 0x0304_0506]),
+            (2, [0x3136_0708, 0x090A_0B0C]),
+            (3, [0x11FA_0000, 0]),
+            (4, [0x2090_3C64, 0]),
+        ] {
+            block
+                .midi_out
+                .send_packet(Event::new(frame, [words[0], words[1], 0, 0]));
+        }
+        Status::Continue
+    }
+}
+
+/// A processor that sends a SysEx of one byte each block, its count of
+/// blocks.
+#[derive(Default)]
+struct Counting {
+    blocks: u8,
+}
+
+impl Processor for Counting {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        self.blocks = self.blocks.wrapping_add(1);
+        let count = Message::SysEx {
+            group: Group::FIRST,
+            data: &[self.blocks],
+        };
+        block.midi_out.send(0, count);
         Status::Continue
     }
 }
@@ -175,6 +223,34 @@ fn controllers_go_back_out_as_the_midi_1_values_they_came_in_as() {
             (4, 38, 0, 0),
         ]
     );
+}
+
+#[test]
+fn pan_vibrato_and_expression_go_back_out_as_they_came() {
+    let mut host = playing::<Sender<Thru, true>>();
+    let expression = |kind, value| BusEvent::Expression {
+        offset: 4,
+        id: 3,
+        kind,
+        value,
+    };
+    let expected = [(1, 0.25), (3, 0.5), (4, 0.75)];
+    let mut events = vec![note_on(0, 69, 1.0, 0.0, 3)];
+    events.extend(expected.map(|(kind, value)| expression(kind, value)));
+    play(&mut host, &events, &[]);
+    let sent = host.sent();
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    for (sent, (kind, value)) in sent[1..].iter().zip(expected) {
+        assert!(
+            matches!(
+                *sent,
+                BusEvent::Expression { offset: 4, id: 3, kind: back, value: out }
+                    if back == kind && near(out, value)
+            ),
+            "{sent:?}"
+        );
+    }
+    assert_eq!(host.component().lost_out(), 0);
 }
 
 #[test]
@@ -339,8 +415,55 @@ fn midi_1_a_plugin_builds_goes_out_as_note_events_and_controllers_and_the_rest_i
 }
 
 #[test]
+fn what_a_plugin_sends_on_a_group_past_the_first_is_dropped_and_counted() {
+    let mut host = playing::<Sender<SecondGroup, true>>();
+    play(&mut host, &[], &[]);
+    let sent = host.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(
+        matches!(
+            sent[0],
+            BusEvent::NoteOn {
+                offset: 4,
+                pitch: 60,
+                ..
+            }
+        ),
+        "{sent:?}"
+    );
+    assert_eq!(
+        host.component().lost_out(),
+        4,
+        "two notes, the SysEx once and the start"
+    );
+}
+
+#[test]
+fn what_the_host_was_sent_keeps_its_sysex_after_a_block_on_an_audio_side() {
+    let mut host = playing::<Sender<Counting, true>>();
+    play(&mut host, &[], &[]);
+    // A block on an audio side, whose SysEx the plugin writes where it
+    // wrote the host's.
+    let (mut left, mut right) = ([0.0_f32; 16], [0.0_f32; 16]);
+    let mut side = host.audio_side();
+    let block = &mut [&mut left[..], &mut right[..]];
+    assert_eq!(side.process_in_place(block, 16, &[]), Ok(()));
+    drop(side);
+    assert_eq!(
+        host.sent(),
+        [BusEvent::SysEx {
+            offset: 0,
+            bytes: &[0xF0, 1, 0xF7]
+        }],
+        "the host's own block"
+    );
+}
+
+#[test]
 fn a_plugin_that_declares_no_midi_out_writes_none_whatever_it_sends() {
     let mut host = playing::<Sender<Raw, false>>();
+    // A debug build's block panics to tell the author, a fault.
+    host.expect_faults(u64::from(cfg!(debug_assertions)));
     play(&mut host, &[], &[]);
     assert_eq!(host.sent(), []);
     assert_eq!(host.component().lost_out(), 0);

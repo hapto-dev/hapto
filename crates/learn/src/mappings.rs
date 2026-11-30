@@ -56,10 +56,11 @@ pub struct Mapping {
     /// its low byte, moves it not at all, so a pair a block cuts never dips
     /// to `high << 7`. A sender that sends high bytes alone never moves a
     /// binding that is not coarse, and one that sends each move's low byte
-    /// before its high byte moves it one high byte behind: after the first
-    /// pair, each low byte refines the high byte before it, and the high byte
-    /// that follows comes alone. Ignored by every other source, MIDI 2.0's
-    /// assignable controllers included.
+    /// before its high byte moves it one high byte behind while no data
+    /// entry but its own number's comes between on its channel: after the
+    /// first pair, each low byte refines the high byte before it, and the
+    /// high byte that follows comes alone. Ignored by every other source,
+    /// MIDI 2.0's assignable controllers included.
     pub coarse: bool,
 }
 
@@ -158,9 +159,10 @@ impl Default for Config {
 #[doc = include_str!("../doc/setup.rs")]
 /// let (mut learn, _audio) = Learn::new(&set, Config::default());
 ///
-/// // The upgrade consumes data entry (6), and 200 is not a controller.
-/// let data_entry = Mapping::new(Source::any(Control::Cc(6)));
-/// let blocked = learn.map(gain, data_entry);
+/// // The upgrade consumes an address byte (99), and 200 is not a
+/// // controller.
+/// let address = Mapping::new(Source::any(Control::Cc(99)));
+/// let blocked = learn.map(gain, address);
 /// assert!(matches!(blocked, Err(LearnError::Blocked(_))));
 /// let out_of_range = Mapping::new(Source::any(Control::Cc(200)));
 /// let bad = learn.map(gain, out_of_range);
@@ -878,7 +880,7 @@ impl Learn {
             .reserved_nrpns
             .iter()
             .any(|r| r.overlaps(&source));
-        if source.control.selects_a_number() || reserved {
+        if source.control.never_binds() || reserved {
             return Err(LearnError::Blocked(source));
         }
         let full = self.mappings.len() >= self.config.max_mappings;

@@ -2,7 +2,8 @@
 //! appendix D.2 of the UMP and MIDI 2.0 Protocol specification.
 
 use crate::controller::{
-    BANK_SELECT, BANK_SELECT_LSB, DATA_ENTRY, DATA_ENTRY_LSB, NRPN_LSB, NRPN_MSB, RPN_LSB, RPN_MSB,
+    BANK_SELECT, BANK_SELECT_LSB, DATA_ENTRY, DATA_ENTRY_LSB, NRPN_LSB, NRPN_MSB, NULL, RPN_LSB,
+    RPN_MSB,
 };
 use crate::head::split_14;
 use crate::scale::{down_16_to_7, down_32_to_7, down_32_to_14};
@@ -15,7 +16,7 @@ use crate::{
 /// 1.0, when someone asks for it or the other end forces it.
 ///
 /// It follows the specification's Default Translation. Values drop their low
-/// bits, and three messages change form.
+/// bits, and four messages change form.
 ///
 /// - A note-on that would drop to velocity 0, which MIDI 1.0 treats as a
 ///   note-off, goes out at velocity 1.
@@ -24,6 +25,11 @@ use crate::{
 ///   byte. A MIDI 1.0 receiver treats a low byte of 0 as no low byte.
 /// - A program change with a bank becomes bank select (0 and 32), then the
 ///   program, whatever it came from.
+/// - A controller 6 or 38, a data entry byte that
+///   [`Upgrade`](crate::Upgrade) passed on with no number selected, goes out
+///   after the null number (101 and 100 at 127). A receiver then reads it
+///   with no number selected, as its sender meant, whatever number an
+///   earlier controller went out under.
 ///
 /// [`Upgrade`](crate::Upgrade) also passes MIDI 1.0's bank select on as
 /// controllers, so MIDI 1.0 sent through both repeats its bank select before
@@ -40,6 +46,9 @@ use crate::{
 /// - any packet that MIDI 1.0 has no bytes for, such as a utility or stream
 ///   message, 8-bit SysEx, or a status that MIDI 1.0 leaves undefined
 ///
+/// It keeps no state between packets, so it has no value. Its calls are
+/// [`Downgrade::block`] and [`Downgrade::translate`].
+///
 /// # Examples
 ///
 /// ```
@@ -51,23 +60,17 @@ use crate::{
 ///     message: ChannelMessage::NoteOn { note: 60, velocity: 0x0100, attribute: Attribute::NONE },
 /// };
 /// let mut out = EventList::with_capacity(4);
-/// let lost = Downgrade::new().block(&[quiet.event(0)], &mut out);
+/// let lost = Downgrade::block(&[quiet.event(0)], &mut out);
 ///
 /// // It stays a note-on, at velocity 1 rather than the 0 that ends a note.
 /// let sent = out.as_slice()[0].midi1_voice().map(|voice| voice.message);
 /// assert_eq!(sent, Some(Midi1Message::NoteOn { note: 60, velocity: 1 }));
 /// assert_eq!(lost, 0);
 /// ```
-#[derive(Debug, Clone, Copy, Default)]
-#[non_exhaustive]
-pub struct Downgrade {}
+#[derive(Debug)]
+pub enum Downgrade {}
 
 impl Downgrade {
-    /// Returns a downgrade by the Default Translation.
-    pub const fn new() -> Self {
-        Downgrade {}
-    }
-
     /// Downgrades a block's packets, in order, into `out`, and returns how
     /// many MIDI 1.0 can't carry.
     ///
@@ -75,9 +78,9 @@ impl Downgrade {
     ///
     /// Thread: audio. Allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn block(&self, input: &[Event], out: &mut EventList) -> u32 {
+    pub fn block(input: &[Event], out: &mut EventList) -> u32 {
         input.iter().fold(0, |lost, event| {
-            lost.saturating_add(self.translate(event, |packet| out.push(packet)))
+            lost.saturating_add(Downgrade::translate(event, |packet| out.push(packet)))
         })
     }
 
@@ -95,15 +98,15 @@ impl Downgrade {
     /// // MIDI 2.0's controller 7 at full scale becomes MIDI 1.0's at 127.
     /// let mut sent = Vec::new();
     /// let controller = Event::new(5, [0x40B0_0700, u32::MAX, 0, 0]);
-    /// let lost = Downgrade::new().translate(&controller, |packet| sent.push(packet));
+    /// let lost = Downgrade::translate(&controller, |packet| sent.push(packet));
     /// assert_eq!((sent, lost), (vec![Event::new(5, [0x20B0_077F, 0, 0, 0])], 0));
     ///
     /// // A utility message has no MIDI 1.0 bytes.
-    /// let lost = Downgrade::new().translate(&Event::new(0, [0; 4]), |_| unreachable!());
+    /// let lost = Downgrade::translate(&Event::new(0, [0; 4]), |_| unreachable!());
     /// assert_eq!(lost, 1);
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn translate(&self, event: &Event, mut send: impl FnMut(Event)) -> u32 {
+    pub fn translate(event: &Event, mut send: impl FnMut(Event)) -> u32 {
         let Some(ChannelVoice {
             group,
             channel,
@@ -155,6 +158,10 @@ impl Downgrade {
                 0
             }
             ChannelMessage::ControlChange { controller, value } => {
+                if matches!(controller, DATA_ENTRY | DATA_ENTRY_LSB) {
+                    send(cc(RPN_MSB, NULL));
+                    send(cc(RPN_LSB, NULL));
+                }
                 send(cc(controller, down_32_to_7(value)));
                 0
             }

@@ -76,7 +76,6 @@ fn upgrade(sent: &[Vec<Event>]) -> Vec<Vec<Event>> {
 
 /// Downgrades `upgraded` one block at a time.
 fn downgrade(upgraded: &[Vec<Event>]) -> Vec<Vec<Event>> {
-    let downgrade = Downgrade::new();
     let mut lost = 0;
     let back = upgraded
         .iter()
@@ -84,7 +83,7 @@ fn downgrade(upgraded: &[Vec<Event>]) -> Vec<Vec<Event>> {
             // A program change with its bank becomes three messages, and a
             // controller becomes four.
             let mut out = EventList::with_capacity(block.len() * 4);
-            lost += downgrade.block(block, &mut out);
+            lost += Downgrade::block(block, &mut out);
             assert_eq!(out.dropped(), 0);
             out.as_slice().to_vec()
         })

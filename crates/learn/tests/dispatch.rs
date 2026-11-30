@@ -337,11 +337,11 @@ fn the_upgrade_keeps_an_address_sent_while_nothing_is_mapped() {
 
 #[test]
 fn the_parameter_number_controllers_never_bind() {
-    // The upgrade assembles an NRPN or RPN from its address and data entry
-    // controllers, and increment and decrement step a value rather than
-    // set one, so none of them binds.
+    // The upgrade selects an NRPN or RPN with its address controllers, and
+    // increment and decrement step a value rather than set one, so none of
+    // them binds.
     let mut rig = rig(1);
-    for controller in [6, 38, 96, 97, 98, 99, 100, 101] {
+    for controller in 96..=101 {
         let source = Source::any(Control::Cc(controller));
         assert_eq!(
             rig.learn.map(rig.ids[0], Mapping::new(source)),
@@ -350,8 +350,7 @@ fn the_parameter_number_controllers_never_bind() {
     }
     assert!(rig.learn.is_empty());
     // MIDI 2.0 sends parameter numbers as their own messages, so the same
-    // controllers there drive nothing either: not a CC binding, and not an
-    // NRPN they would assemble in MIDI 1.0.
+    // controllers there assemble no NRPN, as they would in MIDI 1.0.
     let mut rig = self::rig(2);
     rig.map(0, Source::any(Control::Cc(7)));
     rig.map(1, Source::any(Control::Nrpn(300)));
@@ -721,9 +720,7 @@ fn the_table_at_the_ceiling_still_finds_every_mapping() {
     // naming a group and channel, then every mapping on one source.
     let count = hapto_learn::DEFAULT_MAX_MAPPINGS;
     let mut rig = rig(count + 1);
-    let legal_ccs: Vec<u8> = (0..128)
-        .filter(|cc| ![6, 38, 96, 97, 98, 99, 100, 101].contains(cc))
-        .collect();
+    let legal_ccs: Vec<u8> = (0..128).filter(|cc| !(96..=101).contains(cc)).collect();
     // Sources repeat where a kind runs out of numbers, so some messages
     // drive several targets; each target must still move.
     let source_of = |index: usize| {
@@ -982,6 +979,22 @@ fn controllers_0_and_32_from_midi_1_drive_their_bindings() {
     rig.map(1, Source::any(Control::Cc(32)));
     rig.block(&[cc(0, 127), cc(32, 64)]);
     assert_eq!([rig.value(0), rig.value(1)], [1.0, 0.5]);
+}
+
+#[test]
+fn data_entry_with_no_number_selected_drives_its_binding() {
+    // A fader box whose controls start at 0 sends its seventh fader on 6,
+    // which the upgrade passes on while no number is selected.
+    let mut rig = rig(3);
+    rig.map(0, Source::any(Control::Cc(6)));
+    rig.map(1, Source::any(Control::Cc(38)));
+    rig.map(2, Source::any(Control::Nrpn(300)));
+    rig.block(&[cc(6, 127), cc(38, 64)]);
+    assert_eq!([rig.value(0), rig.value(1)], [1.0, 0.5]);
+    // Once an NRPN is selected, data entry is that number's value.
+    let [high, low] = nrpn_address(300);
+    rig.block(&[high, low, cc(6, 0), cc(38, 0)]);
+    assert_eq!([rig.value(0), rig.value(1), rig.value(2)], [1.0, 0.5, 0.0]);
 }
 
 #[cfg(debug_assertions)]
