@@ -3,16 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{adapter_of, cmake, exported_type, settings_test, write_settings_test};
+use crate::tests::temp;
 use crate::workspace::Plugin;
-
-/// A folder of this name for one run of the tests, empty.
-fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join("cargo-hapto-tests")
-        .join(format!("{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    dir
-}
 
 #[test]
 fn the_adapter_is_the_one_beside_the_hapto_host_the_crate_builds_against() {

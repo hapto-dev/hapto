@@ -4,31 +4,38 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use super::{Arch, Folder, Format, Layout, PE};
+use super::{Arch, ELF, Folder, Format, Layout, PE};
 
 #[test]
 fn the_bundle_holds_the_module_under_its_architecture() {
     let root = Path::new("target/bundle");
-    for (arch, folder) in [(Arch::X86_64, "x86_64-win"), (Arch::Aarch64, "arm64-win")] {
-        let (bundle, module) = PE.paths(root, "Gain", arch);
+    let contents = Path::new("target/bundle/Gain.vst3/Contents");
+    for (layout, arch, module) in [
+        (&PE, Arch::X86_64, "x86_64-win/Gain.vst3"),
+        (&PE, Arch::Aarch64, "arm64-win/Gain.vst3"),
+        (&ELF, Arch::X86_64, "x86_64-linux/Gain.so"),
+        (&ELF, Arch::Aarch64, "aarch64-linux/Gain.so"),
+    ] {
+        let (bundle, path) = layout.paths(root, "Gain", arch);
         assert_eq!(bundle, Path::new("target/bundle/Gain.vst3"));
-        let contents = Path::new("target/bundle/Gain.vst3/Contents");
-        assert_eq!(module, contents.join(folder).join("Gain.vst3"), "{arch:?}");
+        assert_eq!(path, contents.join(module), "{module}");
     }
 }
 
 #[test]
-fn only_pe_modules_have_a_bundle_layout_yet() {
-    let pe = Layout::of(Format::Pe).expect("PE has a layout");
-    assert!(std::ptr::eq(pe, &PE));
-    for format in [Format::Elf, Format::MachO] {
-        let refused = Layout::of(format).expect_err("no layout").to_string();
-        assert!(refused.contains(&format.to_string()), "{refused}");
+fn every_format_but_mach_o_has_a_bundle_layout() {
+    for (format, layout) in [(Format::Pe, &PE), (Format::Elf, &ELF)] {
+        let found = Layout::of(format).expect("a layout");
+        assert!(std::ptr::eq(found, layout), "{format}");
     }
+    let refused = Layout::of(Format::MachO)
+        .expect_err("no layout")
+        .to_string();
+    assert!(refused.contains(&Format::MachO.to_string()), "{refused}");
 }
 
 #[test]
-fn each_install_folder_is_under_its_variable() {
+fn each_install_folder_is_under_its_variable_or_at_its_path() {
     let var = |name: &str| Some(OsString::from(format!("/{name}")));
     assert_eq!(
         PE.install_folder(Folder::User, var).unwrap(),
@@ -41,6 +48,15 @@ fn each_install_folder_is_under_its_variable() {
     let unset = PE.install_folder(Folder::System, |_| None);
     let unset = unset.expect_err("unset").to_string();
     assert!(unset.contains("CommonProgramFiles"), "{unset}");
+    assert_eq!(
+        ELF.install_folder(Folder::User, var).unwrap(),
+        Path::new("/HOME/.vst3")
+    );
+    // It reads no variable.
+    assert_eq!(
+        ELF.install_folder(Folder::System, |_| None).unwrap(),
+        Path::new("/usr/local/lib/vst3")
+    );
 }
 
 #[test]

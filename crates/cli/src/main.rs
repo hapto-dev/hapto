@@ -20,6 +20,7 @@ mod tests;
 
 mod bundle;
 mod dev;
+mod helper;
 mod init;
 mod juce;
 mod page;

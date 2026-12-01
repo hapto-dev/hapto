@@ -1325,8 +1325,8 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/main.rs`: module, `Cli`, `Command`, `command_line`, `main`, `parse_as`
 - test `crates/cli/src/tests.rs`: `the_declarations_are_sound`, `each_command_is_read_by_its_name_and_says_its_help`
 - `crates/cli/src/workspace.rs`: `Workspace::find`, `Workspace::plugin`, `Package::plugin`, `Workspace::warn_of_another_version`, `locked_version`
-- `crates/cli/src/bundle.rs`: module, `Line`, `build`, `Bundle`, `file_name`, `module_of`, `install`, `copy_error`
-- `crates/cli/src/bundle/layout.rs`: module, `Folder`, `Layout`, `PE`, `Layout::of`, `Layout::paths`, `Layout::install_folder`
+- `crates/cli/src/bundle.rs`: module, `Line`, `build`, `Bundle`, `file_name`, `module_of`, `install`, `copy_error`, `mirror`, `copy_file`
+- `crates/cli/src/bundle/layout.rs`: module, `Folder`, `Layout`, `PE`, `ELF`, `Place`, `Layout::of`, `Layout::paths`, `Layout::install_folder`
 - `crates/cli/src/bundle/format.rs`: module, `Format`, `Arch`, `Format::of_system`, `Format::read_file`, `Format::read`
 - `crates/cli/src/tool.rs`: `Artifact`, `Artifact::read`, `build`
 - `crates/cli/src/page.rs`: `build`, `install`, `packages`, `scripts`
@@ -1335,7 +1335,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/tool.rs`: `generating_test`
 - `.github/workflows/ci.yml`: `validators:`
 - `crates/cli/src/dev.rs`: module, `Line`, `App::of`, `Copies`, `RELAUNCH`, `Ended`, `Ended::of`, `Seen`, `Build`, `Next`, `after_build`, `build_app`, `app_command`, `PageSource`, `page_source`, `in_app`, `Running::ended`, `Running::quit`, `check_system`, `APP_SYSTEMS`, `DEV_HOST_SYSTEMS`, `Built`
-- `crates/cli/src/dev/helper.rs`: module, `HELPER`, `webview_of`, `build_beside`, `put_beside`
+- `crates/cli/src/helper.rs`: module, `HELPER`, `needed_by`, `webview_of`, `build_beside`, `put_beside`
 - `crates/cli/src/tool.rs`: `Artifact::is`
 - `crates/cli/src/serve.rs`: module, `Options`, `run`
 - `crates/cli/src/watch.rs`: module, `Watch::fingerprint`, `TEMPORARY`, `WORKSPACE`, `walk`
@@ -1346,14 +1346,14 @@ move its line here; when a decision gains code, add one.
 - test `crates/cli/src/page/tests.rs`: `a_package_the_page_links_by_file_is_found`, `the_map_is_written_on_a_machine_and_checked_in_ci`, `a_port_something_listens_on_is_refused`, `a_held_port_is_refused_before_the_page_s_packages_are_installed`, `cargo_shows_its_progress_and_the_map_s_test_is_quiet`
 - test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_its_mode_does_not_run_on_before_it_starts_anything`
 - test `crates/cli/src/dev/tests.rs`: `the_systems_and_the_helper_s_name_are_the_ones_the_app_s_crates_hold`
-- test `crates/cli/src/dev/helper/tests.rs`: `the_hapto_webview_that_the_app_links_is_found_by_its_manifest`, `the_helper_goes_beside_the_app_again_only_when_it_was_rebuilt`
+- test `crates/cli/src/helper/tests.rs`: `the_hapto_webview_that_a_build_links_is_found_by_its_manifest`, `the_helper_goes_beside_the_app_again_only_when_it_was_rebuilt`
 - test `crates/cli/src/serve/tests.rs`: `with_no_arguments_it_serves_the_found_crate_on_the_dev_port`, `the_crate_and_port_are_read_and_bad_ones_refused`
 - test `crates/cli/src/watch/tests.rs`: `a_written_added_or_removed_source_changes_the_fingerprint`, `the_page_and_target_are_not_watched`, `an_editor_s_temporary_files_are_not_watched_but_an_included_one_is`, `a_file_swapped_for_one_as_old_changes_the_fingerprint`, `the_workspace_s_own_files_are_watched_too`
 - `.cargo/config.toml`: `hapto = "run --quiet --package cargo-hapto --"`
 - test `crates/cli/src/workspace/tests.rs`: `with_no_name_the_plugin_is_the_one_the_folder_is_in_or_the_only_one`, `a_crate_that_is_no_plugin_is_refused_by_name`, `the_locked_version_is_the_one_line_after_the_name`
 - test `crates/cli/src/page/tests.rs`: `packages_are_installed_only_when_missing_or_stale`, `a_page_with_no_lockfile_resolves_its_packages`, `a_page_is_type_checked_before_it_is_built`
-- test `crates/cli/src/bundle/tests.rs`: `build_looks_up_the_layout_before_it_starts_anything`, `the_module_is_the_one_cargo_wrote_for_the_cdylib`, `a_held_module_says_to_quit_the_host`, `a_name_no_file_can_hold_still_lays_the_bundle_out_in_its_folder`, `a_name_is_written_as_a_file_name_or_refused`
-- test `crates/cli/src/bundle/layout/tests.rs`: `the_bundle_holds_the_module_under_its_architecture`, `only_pe_modules_have_a_bundle_layout_yet`, `each_install_folder_is_under_its_variable`
+- test `crates/cli/src/bundle/tests.rs`: `build_looks_up_the_layout_before_it_starts_anything`, `the_module_is_the_one_cargo_wrote_for_the_cdylib`, `a_held_module_says_to_quit_the_host_on_windows`, `a_name_no_file_can_hold_still_lays_the_bundle_out_in_its_folder`, `a_name_is_written_as_a_file_name_or_refused`, `an_install_leaves_the_file_that_a_host_holds_as_it_was`, `an_install_removes_what_the_new_bundle_lacks`, `a_refused_system_copy_says_how_to_install_with_more_rights`
+- test `crates/cli/src/bundle/layout/tests.rs`: `the_bundle_holds_the_module_under_its_architecture`, `every_format_but_mach_o_has_a_bundle_layout`, `each_install_folder_is_under_its_variable_or_at_its_path`
 - test `crates/cli/src/bundle/format/tests.rs`: `each_format_s_machine_number_reads_as_its_processor`, `a_module_for_another_processor_is_refused_with_its_machine`, `a_32_bit_or_big_endian_elf_module_is_refused`, `unknown_or_truncated_headers_are_refused`, `each_system_builds_modules_of_its_own_format`, `a_module_built_here_reads_as_this_system_s`
 - test `crates/cli/src/tool/tests.rs`: `a_binary_s_executable_and_freshness_are_read`, `a_library_s_files_are_read`, `a_message_that_names_no_artifact_is_passed_over`
 - `crates/cli/template/build.rs.tmpl`: `cargo::warning=`

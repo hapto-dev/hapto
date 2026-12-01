@@ -492,18 +492,26 @@ jobs:
   # Full run only.
   # The example EQ's VST3 bundle and the MIDI probe's, which `cargo hapto
   # validate` builds, lays out as an author's is and runs pluginval on, then the
-  # Steinberg validator, built from the VST3 SDK at a pinned commit. The probe
-  # takes and sends MIDI, so its controller proxies, note expressions and event
-  # buses meet both. One job, so each bundle is built once; each run goes on
-  # whether or not one before it passed.
+  # Steinberg validator, built from the VST3 SDK at a pinned commit, on Windows
+  # and on Linux. The probe takes and sends MIDI, so its controller proxies,
+  # note expressions and event buses meet both. One job runs on each system, so
+  # each bundle is built once there. Each run goes on whether or not the one
+  # before it passed.
   validators:
-    name: plugin validators (windows)
+    name: plugin validators (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
     timeout-minutes: 30
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            pluginval_sha256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+          - os: ubuntu-24.04
+            pluginval_sha256: c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352
+    runs-on: ${{ matrix.os }}
     env:
       PLUGINVAL_VERSION: v1.0.4
-      PLUGINVAL_SHA256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
       VST3_SDK_TAG: v3.8.1_build_84
       VST3_SDK_COMMIT: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
     steps:
@@ -513,27 +521,33 @@ jobs:
           rustup toolchain install
           rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: The libraries that pluginval links
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2t64 libfontconfig1 libfreetype6
       # cargo hapto passes Cargo no --locked, so the lockfile is checked here.
       - run: cargo fetch --locked
       - name: Download pluginval
         shell: bash
         run: |
-          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/pluginval_Windows.zip"
-          echo "${PLUGINVAL_SHA256}  pluginval.zip" | sha256sum -c -
+          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/pluginval_${RUNNER_OS}.zip"
+          echo "${{ matrix.pluginval_sha256 }}  pluginval.zip" | sha256sum -c -
           unzip -q pluginval.zip
       # Its strictness and options are the command's: crates/cli/src/validate.rs.
+      # On Windows the command runs ./pluginval as pluginval.exe.
       - name: pluginval
         shell: bash
-        run: cargo hapto validate -p hapto-example-eq --pluginval ./pluginval.exe --logs pluginval-logs
+        run: cargo hapto validate -p hapto-example-eq --pluginval ./pluginval --logs pluginval-logs
       - name: pluginval, the MIDI probe
         if: ${{ !cancelled() }}
         shell: bash
-        run: cargo hapto validate -p hapto-example-midi-probe --pluginval ./pluginval.exe --logs pluginval-logs-midi-probe
+        run: cargo hapto validate -p hapto-example-midi-probe --pluginval ./pluginval --logs pluginval-logs-midi-probe
       - name: Keep the logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pluginval-logs
+          name: pluginval-logs-${{ runner.os }}
           path: |
             pluginval-logs
             pluginval-logs-midi-probe
@@ -544,23 +558,25 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: vst3sdk-build/bin/Release
-          key: vst3-validator-${{ env.VST3_SDK_COMMIT }}
+          key: vst3-validator-${{ runner.os }}-${{ env.VST3_SDK_COMMIT }}
+      # The build type makes Linux's single-configuration build write to
+      # bin/Release too, as Windows' does.
       - name: Build the Steinberg validator
         if: ${{ !cancelled() && steps.cached.outputs.cache-hit != 'true' }}
         shell: bash
         run: |
           git clone --depth 1 --branch "$VST3_SDK_TAG" --recurse-submodules --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
           test "$(git -C vst3sdk rev-parse HEAD)" = "$VST3_SDK_COMMIT"
-          cmake -S vst3sdk -B vst3sdk-build -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
           cmake --build vst3sdk-build --config Release --target validator --parallel 4
       - name: The Steinberg validator
         if: ${{ !cancelled() }}
         shell: bash
-        run: vst3sdk-build/bin/Release/validator.exe "target/bundle/Hapto Example EQ.vst3"
+        run: vst3sdk-build/bin/Release/validator "target/bundle/Hapto Example EQ.vst3"
       - name: The Steinberg validator, the MIDI probe
         if: ${{ !cancelled() }}
         shell: bash
-        run: vst3sdk-build/bin/Release/validator.exe "target/bundle/Hapto MIDI Probe.vst3"
+        run: vst3sdk-build/bin/Release/validator "target/bundle/Hapto MIDI Probe.vst3"
 
   # Full run only.
   # `cargo hapto init` writes a crate with this checkout's crates, and its

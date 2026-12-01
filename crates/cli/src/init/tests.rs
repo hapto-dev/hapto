@@ -8,17 +8,10 @@ use super::{
     FILES, INSTRUMENT_FILES, Identity, Options, TAKEN, au_code, cd_line, class_id, crate_name,
     folder_name, render, write,
 };
+use crate::tests::temp;
 
 fn identity(folder: &str) -> Identity {
     Identity::new(folder, None, None, None, [7; 16]).expect("an identity")
-}
-
-fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join("cargo-hapto-tests")
-        .join(format!("{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
 }
 
 #[test]

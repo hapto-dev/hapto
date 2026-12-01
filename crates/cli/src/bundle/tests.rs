@@ -5,7 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::format::Arch;
-use super::{Folder, Format, Layout, Options, Profile, copy_error, file_name, module_of};
+use super::{Folder, Format, Layout, Options, Profile, copy_error, file_name, mirror, module_of};
+use crate::tests::temp;
 use crate::tool::Artifact;
 use crate::workspace::Plugin;
 
@@ -85,22 +86,83 @@ fn a_name_is_written_as_a_file_name_or_refused() {
     }
 }
 
+/// Returns the words for `error`, met while installing `Gain.vst3` into
+/// `folder`.
+fn copy_message(error: &io::Error, folder: Folder) -> String {
+    let (bundle, into) = (Path::new("target/bundle/Gain.vst3"), Path::new("VST3"));
+    copy_error(error, Path::new("VST3/Gain.vst3"), folder, bundle, into)
+}
+
 #[test]
-fn a_held_module_says_to_quit_the_host() {
+fn a_held_module_says_to_quit_the_host_on_windows() {
+    // Windows' sharing violation, which is a broken pipe elsewhere.
     let held = io::Error::from_raw_os_error(32);
     for folder in [Folder::User, Folder::System] {
-        let message = copy_error(&held, Path::new("Gain.vst3"), folder);
-        assert!(message.contains("quit the host first"), "{message}");
+        let message = copy_message(&held, folder);
+        assert_eq!(
+            message.contains("quit the host first"),
+            cfg!(windows),
+            "{message}"
+        );
     }
 }
 
 #[test]
-fn a_refused_system_copy_says_it_needs_an_administrator() {
+fn an_install_removes_what_the_new_bundle_lacks() {
+    let dir = temp("mirror");
+    let (built, installed) = (dir.join("built"), dir.join("installed"));
+    let resources = installed.join("Contents").join("Resources");
+    std::fs::create_dir_all(built.join("Contents")).expect("made");
+    std::fs::create_dir_all(&resources).expect("made");
+    std::fs::write(built.join("Contents").join("module"), "new").expect("written");
+    // What an earlier build left, which a host would read.
+    std::fs::write(resources.join("moduleinfo.json"), "{}").expect("written");
+    mirror(&built, &installed).expect("installed");
+    let module = installed.join("Contents").join("module");
+    assert_eq!(std::fs::read_to_string(module).expect("read"), "new");
+    assert!(!resources.exists(), "the earlier build's folder is gone");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An open file stands in for the module that a host loaded. Windows copies
+/// in place, so the test runs on Unix only.
+#[cfg(unix)]
+#[test]
+fn an_install_leaves_the_file_that_a_host_holds_as_it_was() {
+    use std::io::Read as _;
+
+    let dir = temp("install");
+    let (built, installed) = (dir.join("built"), dir.join("installed"));
+    let source = built.join("Contents").join("module");
+    std::fs::create_dir_all(built.join("Contents")).expect("made");
+    std::fs::write(&source, "old").expect("written");
+    mirror(&built, &installed).expect("installed");
+    let module = installed.join("Contents").join("module");
+    let mut held = std::fs::File::open(&module).expect("opened");
+    std::fs::write(&source, "new").expect("written");
+    mirror(&built, &installed).expect("installed again");
+    let mut seen = String::new();
+    held.read_to_string(&mut seen).expect("read");
+    assert_eq!(seen, "old", "the host's file is the one it loaded");
+    assert_eq!(std::fs::read_to_string(&module).expect("read"), "new");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_refused_system_copy_says_how_to_install_with_more_rights() {
     let refused = io::Error::from(io::ErrorKind::PermissionDenied);
-    let message = copy_error(&refused, Path::new("VST3"), Folder::System);
-    assert!(message.contains("administrator"), "{message}");
-    let message = copy_error(&refused, Path::new("VST3"), Folder::User);
-    assert!(!message.contains("administrator"), "{message}");
+    let message = copy_message(&refused, Folder::System);
+    let sudo = r#"sudo cp -r --remove-destination "target/bundle/Gain.vst3" "VST3""#;
+    if cfg!(windows) {
+        assert!(message.contains("administrator"), "{message}");
+    } else {
+        assert!(message.contains(sudo), "{message}");
+    }
+    let message = copy_message(&refused, Folder::User);
+    assert!(
+        !message.contains("administrator") && !message.contains("sudo"),
+        "{message}"
+    );
 }
 
 #[test]

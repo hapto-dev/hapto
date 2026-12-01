@@ -3218,11 +3218,12 @@ registered again by the next timer.
 The cost is accepted: once an editor has opened, the plugin's file stays in use
 until the host exits, so installing a new build means restarting the host. On
 Linux the module stays loaded from the host's first call, so a host loads a new
-build only when it starts again. A plugin whose editor never opens leaves
-nothing with the host and keeps a clean unload. The pin does not cover another
-plugin in the same process that registered a class of the same name and was then
-unloaded; only that plugin's toolkit can. It cannot be tested in-process, since
-a test binary is never unloaded.
+build only when it starts again. An install still works while the host runs,
+because it renames the new file over the old one (D109). A plugin whose editor
+never opens leaves nothing with the host and keeps a clean unload. The pin does
+not cover another plugin in the same process that registered a class of the same
+name and was then unloaded; only that plugin's toolkit can. It cannot be tested
+in-process, since a test binary is never unloaded.
 
 **Alternatives.** The alternatives were pinning at load on Windows too, which
 keeps the file in use even for a host that only scans the plugin, and gives up
@@ -3542,17 +3543,29 @@ lockfile pins the crates it builds.
   takes the module from where Cargo's messages say it wrote it, whatever target
   folder and target Cargo was given. It reads the module's format and processor
   from its header, and takes the bundle's layout and install folders from a
-  table with a row for each format. A format with no row is refused before the
-  build, with an error that names it. The bundle takes the plugin's name with
-  each character a Windows file name cannot hold written as `-`, so a name with
-  `/` or `:` names one file in the bundle's folder and never a path out of it. A
-  name Windows keeps for a device, whatever follows it after a dot, is refused
-  before the build, and `init` refuses it too, with a crate whose module's name
-  would be one.
+  table with a row for each format. The table has rows for PE and ELF modules.
+  Linux's folder for every user is `/usr/local/lib/vst3`, because the system's
+  packages own `/usr/lib/vst3`. When an ELF module links `hapto-webview`, the
+  page's helper goes beside it, built as `dev` builds it. An install makes the
+  installed bundle hold what the built one holds, so a file that an earlier
+  build left goes, such as a `moduleinfo.json` that a host would read in place
+  of the module. Off Windows it copies each file to a new name beside the old
+  one and renames it over the old one, because writing into a module that a host
+  has loaded crashes the host. Windows refuses to replace a loaded module either
+  way, so there the install copies in place, and its error says to quit the
+  host. On Linux the folder for every user needs root, and Cargo and npm
+  shouldn't run as root in the user's checkout, so a refused `--install-system`
+  prints the `sudo cp` command that installs the bundle that it built. A format
+  with no row is refused before the build, with an error that names it. The
+  bundle takes the plugin's name with each character a Windows file name cannot
+  hold written as `-`, so a name with `/` or `:` names one file in the bundle's
+  folder and never a path out of it. A name Windows keeps for a device, whatever
+  follows it after a dot, is refused before the build, and `init` refuses it
+  too, with a crate whose module's name would be one.
 - **`validate`** builds the release bundle and runs pluginval on it, at
   strictness level 5, in pluginval's own process and without its GUI tests,
-  keeping its logs in a folder when asked. CI's validator lane runs it, so
-  the options are written once, in the command.
+  keeping its logs in a folder when asked. CI's validator lane runs it on
+  Windows and Linux, so the options are written once, in the command.
 - **`juce`** writes the plugin's settings for the JUCE adapter (D64) through its
   `juce_settings` test, as `build` writes the page's parameter map, or in CI
   checks them, and prints the CMake that builds the plugin through the adapter:
@@ -3565,9 +3578,9 @@ lockfile pins the crates it builds.
 
 This repository runs it through an alias, `cargo hapto`, and `cargo xtask` keeps
 the repository's own tasks: its generated files and its checks of source. Open:
-the command lays out bundles only for PE modules, so `build` and `validate` run
-only on Windows, and a real host needs the bundle built and the host started
-again after a change to Rust.
+the command lays out bundles for PE and ELF modules, so `build` and `validate`
+run on Windows and Linux and not yet on macOS, and a real host needs the bundle
+built and the host started again after a change to Rust.
 
 **Alternatives.** The alternatives were a library a plugin's own xtask calls,
 which its lockfile would pin with the crates; xtask's `bundle`, as it was,
@@ -4639,19 +4652,20 @@ own.
 The app's window is winit's, through its X11 backend. winit's X11 backend loads
 libxkbcommon-x11 when the window opens and panics if the library is missing,
 which it is on some desktops. The app checks for it first and names the package
-to install. The page's helper goes beside the app's executable, where the editor
-looks for it, and `cargo hapto dev` puts it there (D109).
+to install. The page's helper goes beside the app's executable or the plugin's
+module, where the editor looks for it, and `cargo hapto dev` and `build` put it
+there (D109).
 
 Open: the dev host isn't built for Linux yet, so it runs on Windows alone
-(D111). No bundle carries the helper yet, and nothing ships an app with it, so
-the tests name it. A host that runs as a Flatpak, as Bitwig Studio, Ardour and
-REAPER can, has no WebKitGTK 4.1 in its runtime, so the helper can't start there
-and the editor fails to open with that reason. On NVIDIA's drivers the page is
-unchecked. Of the hosts, JUCE's AudioPluginHost 8.0.12 and Ardour 9.0.0 are
-checked. REAPER, Bitwig Studio and Mixbus, which is built on Ardour, are not.
-Adding PipeWire takes more than its feature. cpal's default host is PipeWire
-whenever that feature is on, so the app is to choose its host by id, and cpal's
-PipeWire host lists its devices only when it is made.
+(D111). Nothing ships an app with its helper yet, so the tests name the helper.
+A host that runs as a Flatpak, as Bitwig Studio, Ardour and REAPER can, has no
+WebKitGTK 4.1 in its runtime, so the helper can't start there and the editor
+fails to open with that reason. On NVIDIA's drivers the page is unchecked. Of
+the hosts, JUCE's AudioPluginHost 8.0.12 and Ardour 9.0.0 are checked. REAPER,
+Bitwig Studio and Mixbus, which is built on Ardour, are not. Adding PipeWire
+takes more than its feature. cpal's default host is PipeWire whenever that
+feature is on, so the app is to choose its host by id, and cpal's PipeWire host
+lists its devices only when it is made.
 
 **Alternatives.** The alternatives were native Wayland windows, for the editor
 or for the app alone, WebKitGTK in the host's process, wry's own X11

@@ -1,9 +1,21 @@
 //! The command line: clap accepts the declarations, and each command's help
 //! and errors come from them.
 
+use std::path::PathBuf;
+
 use clap::{CommandFactory, Parser};
 
 use super::{Cli, Command};
+
+/// Returns a folder of the tests' own named by `name`, which doesn't exist
+/// yet, under the system's temporary folder.
+pub(crate) fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join("cargo-hapto-tests")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
 
 #[test]
 fn the_declarations_are_sound() {
