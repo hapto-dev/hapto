@@ -1336,7 +1336,6 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/dev.rs`: module, `Line`, `App::of`, `Copies`, `RELAUNCH`, `Ended`, `Ended::of`, `Seen`, `Build`, `Next`, `after_build`, `build_app`, `app_command`, `PageSource`, `page_source`, `in_app`, `Running::ended`, `Running::quit`, `check_system`, `APP_SYSTEMS`, `DEV_HOST_SYSTEMS`, `Built`
 - `crates/cli/src/dev/helper.rs`: module, `HELPER`, `webview_of`, `build_beside`, `put_beside`
 - `crates/cli/src/tool.rs`: `Artifact::is`
-
 - `crates/cli/src/serve.rs`: module, `Options`, `run`
 - `crates/cli/src/watch.rs`: module, `Watch::fingerprint`, `TEMPORARY`, `WORKSPACE`, `walk`
 - `crates/cli/src/page.rs`: `DevServer::start`, `DevServer::wait`, `PAGE_DEV_URL`, `prepare`, `claim`, `write_param_map`, `param_map_test`, `linked`
@@ -1347,7 +1346,6 @@ move its line here; when a decision gains code, add one.
 - test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_its_mode_does_not_run_on_before_it_starts_anything`
 - test `crates/cli/src/dev/tests.rs`: `the_systems_and_the_helper_s_name_are_the_ones_the_app_s_crates_hold`
 - test `crates/cli/src/dev/helper/tests.rs`: `the_hapto_webview_that_the_app_links_is_found_by_its_manifest`, `the_helper_goes_beside_the_app_again_only_when_it_was_rebuilt`
-
 - test `crates/cli/src/serve/tests.rs`: `with_no_arguments_it_serves_the_found_crate_on_the_dev_port`, `the_crate_and_port_are_read_and_bad_ones_refused`
 - test `crates/cli/src/watch/tests.rs`: `a_written_added_or_removed_source_changes_the_fingerprint`, `the_page_and_target_are_not_watched`, `an_editor_s_temporary_files_are_not_watched_but_an_included_one_is`, `a_file_swapped_for_one_as_old_changes_the_fingerprint`, `the_workspace_s_own_files_are_watched_too`
 - `.cargo/config.toml`: `hapto = "run --quiet --package cargo-hapto --"`
@@ -1602,7 +1600,6 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/Cargo.toml`: `xkbcommon-dl`, `[target.'cfg(target_os = "windows")'.dependencies]`
 - `crates/standalone/src/lib.rs`: `run`
 - `crates/standalone/src/app.rs`: `check_xkbcommon_x11`
-
 - test `crates/standalone/tests/app.rs`: `the_app_plays_and_keeps_its_block_once_stdin_closes`
 - `.github/workflows/ci.yml`: `hapto-example-gain/standalone`
 - `crates/webview/src/wire.rs`: module, `HELPER`, `PROTOCOL`, `Frame`, `Frame::decode`, `Setup`, `Start`, `PageId`, `Request`, `Request::page`, `Open`, `Place`, `FromHelper`, `read_on_a_thread`, `write_frame`, `read_frame`
