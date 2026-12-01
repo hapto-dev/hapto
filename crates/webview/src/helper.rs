@@ -278,13 +278,26 @@ fn temporary_folder() -> Result<(PathBuf, File), String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    let folder = base.join(format!("{TEMPORARY}{}-{now}", std::process::id()));
+    let name = format!("{TEMPORARY}{}-{now}", std::process::id());
+    // The folder is made and locked under a name that no helper scans for,
+    // and then renamed, because a helper that is removing left-behind
+    // folders meanwhile would take a new, unlocked one for one of them. The
+    // lock stays with the open file through the rename.
+    let making = base.join(format!(".{name}"));
     DirBuilder::new()
         .mode(0o700)
-        .create(&folder)
-        .map_err(|error| format!("couldn't make {}: {error}", folder.display()))?;
-    let lock = lock(&folder)?;
-    Ok((folder, lock))
+        .create(&making)
+        .map_err(|error| format!("couldn't make {}: {error}", making.display()))?;
+    let folder = base.join(name);
+    let made = lock(&making).and_then(|lock| {
+        std::fs::rename(&making, &folder)
+            .map(|()| lock)
+            .map_err(|error| format!("couldn't rename {}: {error}", making.display()))
+    });
+    if made.is_err() {
+        let _ = std::fs::remove_dir_all(&making);
+    }
+    Ok((folder, made?))
 }
 
 /// Removes each temporary folder in `base` whose lock no process holds, as
@@ -712,8 +725,15 @@ mod tests {
 
     #[test]
     fn a_second_helper_on_a_locked_folder_keeps_its_data_apart_and_removes_it() {
-        let (folder, _test) = temporary_folder().expect("a folder for the test");
-        drop(_test);
+        // The plugin's folder has a name that no helper scans for, because a
+        // helper that another test starts meanwhile would take an unlocked
+        // temporary folder for one left behind, and lock and remove it.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let folder =
+            std::env::temp_dir().join(format!("hapto-test-data-{}-{now}", std::process::id()));
+        std::fs::create_dir(&folder).expect("a folder for the test");
         let first = DataFolder::new(folder.clone()).expect("the first helper's folder");
         assert_eq!(first.path(), folder);
         let second = DataFolder::new(folder.clone()).expect("the second helper's folder");
