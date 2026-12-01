@@ -5,8 +5,12 @@
 //!
 //! A host should call the handler on its UI thread, the instance's main
 //! thread. A faulty host may call it on another thread, so the tick is `Send`
-//! and runs under a lock, which the timer's drop takes to wait for it.
+//! and runs under a lock, which the timer's drop takes to wait for it. A timer
+//! dropped inside its own tick, as when the editor whose frame drives it goes
+//! from inside a tick, can't wait for that tick, so the tick ends first and is
+//! dropped as it returns.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -31,6 +35,11 @@ pub(crate) struct Timer {
 #[derive(Clone)]
 pub(crate) struct Handle(ComWrapper<Handler>);
 
+thread_local! {
+    /// The handler whose tick runs on this thread, or null.
+    static TICKING: Cell<*const Handler> = const { Cell::new(std::ptr::null()) };
+}
+
 /// The COM object that the run loop calls.
 struct Handler {
     /// The tick, until it is taken. A tick holds the lock while it runs.
@@ -51,16 +60,29 @@ impl ITimerHandlerTrait for Handler {
         // A tick that is already running, nested in the host's loop or on
         // another thread, holds the lock, and so does a timer being dropped.
         // This tick then does nothing.
-        let Ok(tick) = self.tick.try_lock() else {
+        let Ok(mut tick) = self.tick.try_lock() else {
             return;
         };
-        if let Some(tick) = tick.as_ref() {
-            guard((), tick);
+        if let Some(run) = tick.as_ref() {
+            let outer = TICKING.replace(std::ptr::from_ref(self));
+            guard((), run);
+            TICKING.set(outer);
+        }
+        // A timer dropped inside this tick detached the handler and left the
+        // tick to go here, once it has returned.
+        if self.detached.load(Ordering::Acquire) {
+            drop(tick.take());
         }
     }
 }
 
 impl Handler {
+    /// Returns whether this handler's tick runs on the calling thread, which
+    /// then holds the tick's lock.
+    fn is_ticking_here(&self) -> bool {
+        TICKING.get() == std::ptr::from_ref(self)
+    }
+
     /// Takes the tick, after waiting for one that runs on another thread, so
     /// that none runs once this returns.
     fn take_tick(&self) {
@@ -100,7 +122,15 @@ impl Drop for Timer {
             // main-thread state.
             unsafe { self.run_loop.unregisterTimer(handler.as_ptr()) };
         }
-        self.handler.take_tick();
+        if self.handler.is_ticking_here() {
+            // The host is calling the handler now, and may have let go of it
+            // as it unregistered the timer. So the handler stays allocated,
+            // a few bytes leaked, and its tick goes once it returns.
+            self.handler.detached.store(true, Ordering::Release);
+            std::mem::forget(self.handler.clone());
+        } else {
+            self.handler.take_tick();
+        }
     }
 }
 

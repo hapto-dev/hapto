@@ -30,7 +30,7 @@ use hapto_params::{
 };
 use serde_json::{Map, Value as Json};
 
-use super::component::Component;
+use super::component::{Clock, Component};
 use super::test_host::{BusEvent, Recorder, Stream};
 use super::{HostCall, RESTART_LATENCY, RESTART_VALUES, Refused, TestHost, plugin_factory};
 use crate::engine::timer::pump;
@@ -1427,7 +1427,7 @@ fn a_sync_made_while_no_handler_is_linked_is_told_to_the_next_one() {
 
 /// A component, initialized on this thread, with no timer.
 fn initialized() -> ComWrapper<Component<Probe>> {
-    let component = Component::<Probe>::wrap(false);
+    let component = Component::<Probe>::wrap(Clock::ByHand);
     let plugin = component.as_com_ref::<IComponent>().expect("a component");
     // SAFETY: a call on a live component, passing no pointer.
     let initialized = unsafe { plugin.initialize(std::ptr::null_mut()) };
@@ -1437,7 +1437,7 @@ fn initialized() -> ComWrapper<Component<Probe>> {
 
 #[test]
 fn the_plugin_is_built_at_initialize_on_the_thread_that_calls_it() {
-    let component = std::thread::spawn(|| Component::<Probe>::wrap(false))
+    let component = std::thread::spawn(|| Component::<Probe>::wrap(Clock::ByHand))
         .join()
         .expect("created on another thread");
     let plugin = component.to_com_ptr::<IComponent>().expect("a component");
@@ -1784,10 +1784,7 @@ impl Plugin for WithSession {
 /// with no tick by hand: on macOS, the run loop timer, which CI checks only
 /// there.
 #[test]
-#[cfg_attr(
-    any(miri, not(any(windows, target_os = "macos"))),
-    ignore = "no thread timer under Miri or on this system"
-)]
+#[cfg_attr(miri, ignore = "no thread timer under Miri")]
 fn the_timer_ticks_the_plugin_and_a_host_load_reaches_its_session() {
     let host = TestHost::<WithSession>::with_timer();
     assert!(host.pump_until(|| TICKS.with(Cell::get) >= 3), "ticked");
@@ -1804,10 +1801,7 @@ fn the_timer_ticks_the_plugin_and_a_host_load_reaches_its_session() {
 /// through this thread's loop, and blocks with queues of points at offsets
 /// on a third thread while this one pumps.
 #[test]
-#[cfg_attr(
-    any(miri, not(any(windows, target_os = "macos"))),
-    ignore = "no thread timer under Miri or on this system"
-)]
+#[cfg_attr(miri, ignore = "no thread timer under Miri")]
 fn a_host_on_three_threads_with_real_ticks_and_points_at_offsets() {
     let host = TestHost::<Probe>::with(super::Options {
         created_elsewhere: true,
@@ -1979,7 +1973,7 @@ fn a_bus_wider_than_stereo_is_refused_by_name() {
 /// A component with its own timer, initialized on this thread, which runs
 /// the timer; and the timer's handle.
 fn ticking() -> (ComWrapper<Component<Probe>>, crate::engine::timer::Handle) {
-    let component = Component::<Probe>::wrap(true);
+    let component = Component::<Probe>::wrap(Clock::Thread);
     let plugin = component.as_com_ref::<IComponent>().expect("a component");
     // SAFETY: a call on a live component, passing no pointer.
     let initialized = unsafe { plugin.initialize(std::ptr::null_mut()) };
@@ -2000,10 +1994,7 @@ fn pump_until(mut done: impl FnMut() -> bool) -> bool {
 /// The tick's pointer to the engine is valid only while the timer that
 /// holds it lives: a release that frees the engine must stop it first.
 #[test]
-#[cfg_attr(
-    any(miri, not(any(windows, target_os = "macos"))),
-    ignore = "no thread timer under Miri or on this system"
-)]
+#[cfg_attr(miri, ignore = "no thread timer under Miri")]
 fn no_tick_reaches_a_released_instance() {
     let host = TestHost::<Probe>::with_timer();
     assert!(
@@ -2183,7 +2174,7 @@ impl Plugin for Unbuilt {
 fn a_refused_declaration_builds_no_instance_and_says_why_through_the_vst3_exporter() {
     let faults = thread_faults();
     written();
-    let component = Component::<Unbuilt>::wrap(false);
+    let component = Component::<Unbuilt>::wrap(Clock::ByHand);
     let plugin = component.to_com_ptr::<IComponent>().expect("a component");
     // SAFETY: the component was just made and `plugin` holds it;
     // `initialize` takes a null context.
@@ -2196,11 +2187,12 @@ fn a_refused_declaration_builds_no_instance_and_says_why_through_the_vst3_export
     assert!(lines.iter().any(|line| line == refusal), "{lines:?}");
 }
 
-/// Off Windows the exporter offers no view, and does not ask the plugin for
-/// an editor, so a host shows its own controls.
-#[cfg(not(windows))]
+/// Where the exporter has no window type to attach to, it offers no view
+/// and does not ask the plugin for an editor, so a host shows its own
+/// controls.
+#[cfg(not(any(windows, target_os = "linux")))]
 #[test]
-fn off_windows_a_plugin_with_an_editor_offers_no_view() {
+fn with_no_window_type_a_plugin_with_an_editor_offers_no_view() {
     use crate::{Editor, ParentWindow, Size};
 
     thread_local! {

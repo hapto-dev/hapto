@@ -1,18 +1,23 @@
 //! Tests the engine's timer on a host's run loop, through a component: a timer
 //! that runs until release, a second start, a tick on the wrong thread, a
 //! release inside a tick or on another thread, and a run loop that refuses
-//! the timer.
+//! the timer. Then where a Linux host passes its run loop: in the factory's
+//! context, only in views' frames, or nowhere.
+
+use std::cell::{Cell, RefCell};
+use std::error::Error;
 
 use ::vst3::ComWrapper;
 use ::vst3::Steinberg::Vst::{
     IComponent, IComponentHandler, IComponentTrait, IEditController, IEditControllerTrait,
 };
-use ::vst3::Steinberg::kResultOk;
+use ::vst3::Steinberg::{IPlugViewTrait, kResultOk};
 
-use super::super::TestRunLoop;
 use super::super::component::Component;
-use super::{Probe, Releaser, initialized, probe};
-use crate::faults::thread_faults;
+use super::super::{RunLoopIn, TestHost, TestRunLoop};
+use super::{Probe, Releaser, ShapedProcessor, initialized, probe};
+use crate::faults::{thread_faults, written};
+use crate::{Editor, ParentWindow, Parts, Plugin, PluginInfo, ProcessSetup, Size};
 
 /// Returns a component, initialized on this thread, whose timer runs on a
 /// run loop that the test fires, and the run loop.
@@ -150,4 +155,154 @@ fn a_run_loop_that_refuses_the_timer_counts_a_fault_and_never_ticks_it() {
         idles,
         "the kept handler reaches no tick"
     );
+}
+
+/// A plugin with an editor that does nothing, whose idles this thread counts,
+/// and whose idle runs what a test leaves it once.
+struct Framed;
+
+thread_local! {
+    static FRAMED_IDLES: Cell<u32> = const { Cell::new(0) };
+    static IN_IDLE: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+}
+
+/// How many times this thread's `Framed` idled.
+fn framed_idles() -> u32 {
+    FRAMED_IDLES.with(Cell::get)
+}
+
+struct Blank;
+
+impl Editor for Blank {
+    fn size(&self) -> Size {
+        Size {
+            width: 320,
+            height: 200,
+        }
+    }
+
+    fn open(&mut self, _parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
+        Ok(())
+    }
+
+    fn close(&mut self) {}
+    fn set_size(&mut self, _size: Size) {}
+    fn set_scale(&mut self, _scale: f64) {}
+    fn tick(&mut self) {}
+}
+
+impl Plugin for Framed {
+    const INFO: PluginInfo = Probe::INFO;
+    type Params = ();
+    type Processor = ShapedProcessor;
+
+    fn new((): (), _: Parts) -> Self {
+        FRAMED_IDLES.with(|idles| idles.set(0));
+        Framed
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> ShapedProcessor {
+        unreachable!("never activated")
+    }
+
+    fn idle(&mut self) {
+        FRAMED_IDLES.with(|idles| idles.set(idles.get() + 1));
+        if let Some(run) = IN_IDLE.with(|run| run.borrow_mut().take()) {
+            run();
+        }
+    }
+
+    fn editor(&mut self) -> Option<Box<dyn Editor>> {
+        Some(Box::new(Blank))
+    }
+}
+
+/// The line that says the host passed no run loop to the factory.
+const NO_RUN_LOOP: &str = "hapto: Probe: the host passed the plugin's factory no run loop, so \
+                           the plugin ticks only while its editor is open.";
+
+#[test]
+fn the_run_loop_in_the_factory_s_context_ticks_the_plugin_with_no_editor_open() {
+    written();
+    let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Context);
+    assert_eq!(host.run_loop().intervals(), [16]);
+    host.run_loop().fire();
+    host.run_loop().fire();
+    assert_eq!(framed_idles(), 2);
+    assert!(written().is_empty(), "no line about a missing run loop");
+}
+
+#[test]
+fn with_the_run_loop_only_in_frames_the_plugin_ticks_while_a_view_has_a_frame() {
+    written();
+    let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+    assert_eq!(written(), [NO_RUN_LOOP]);
+    assert!(
+        host.run_loop().intervals().is_empty(),
+        "no timer before a view"
+    );
+    let view = host.view().expect("a view");
+    assert_eq!(host.run_loop().intervals(), [16]);
+    host.run_loop().fire();
+    assert_eq!(framed_idles(), 1);
+    drop(view);
+    assert!(
+        host.run_loop().intervals().is_empty(),
+        "the timer went with the frame"
+    );
+    host.run_loop().fire();
+    assert_eq!(framed_idles(), 1);
+}
+
+#[test]
+fn the_timer_moves_to_the_next_frame_when_the_one_it_runs_from_goes() {
+    let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+    let first = host.view().expect("a view");
+    let second = host.view().expect("another view");
+    assert_eq!(host.run_loop().intervals().len(), 1, "one timer for both");
+    drop(first);
+    assert_eq!(
+        host.run_loop().intervals().len(),
+        1,
+        "the second frame's run loop runs it now"
+    );
+    host.run_loop().fire();
+    assert_eq!(framed_idles(), 1);
+    drop(second);
+    assert!(host.run_loop().intervals().is_empty());
+}
+
+#[test]
+fn a_frame_set_to_null_takes_the_timer_with_it() {
+    let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+    let view = host.view().expect("a view");
+    // SAFETY: the view is alive while `view` holds it, and a null frame is
+    // what a host passes as it lets the frame go.
+    let answer = unsafe { view.interface().setFrame(std::ptr::null_mut()) };
+    assert_eq!(answer, kResultOk);
+    assert!(host.run_loop().intervals().is_empty());
+}
+
+#[test]
+fn with_no_run_loop_anywhere_the_plugin_never_ticks() {
+    written();
+    let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Nowhere);
+    let _view = host.view().expect("a view");
+    assert!(host.run_loop().intervals().is_empty());
+    assert_eq!(written(), [NO_RUN_LOOP]);
+}
+
+/// A view whose frame drives the timer may go from inside a tick, as a host
+/// that runs its loop inside one of the plugin's calls lets it. The timer
+/// then stops once that tick has returned.
+#[test]
+fn a_frame_that_goes_inside_a_tick_stops_the_timer_after_the_tick() {
+    let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+    let view = host.view().expect("a view");
+    IN_IDLE.with(|run| *run.borrow_mut() = Some(Box::new(move || drop(view))));
+    host.run_loop().fire();
+    assert_eq!(framed_idles(), 1);
+    assert!(host.run_loop().intervals().is_empty());
+    host.run_loop().fire();
+    assert_eq!(framed_idles(), 1, "and never ticks again");
 }

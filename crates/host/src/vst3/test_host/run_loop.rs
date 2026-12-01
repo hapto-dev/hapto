@@ -12,6 +12,7 @@ use ::vst3::Steinberg::Linux::{
 use ::vst3::Steinberg::{kInvalidArgument, kNotImplemented, kResultFalse, kResultOk, tresult};
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 
+#[cfg(test)]
 use crate::engine::timer::Source;
 
 /// A run loop whose timers a test fires.
@@ -25,6 +26,10 @@ pub(crate) struct TestRunLoop {
 /// A timer registered with the run loop.
 struct Registered {
     handler: ComPtr<ITimerHandler>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only the exporter's own tests read it")
+    )]
     milliseconds: TimerInterval,
 }
 
@@ -40,6 +45,7 @@ impl TestRunLoop {
 
     /// Makes a run loop that refuses each timer, but keeps it and calls it
     /// all the same, as a faulty host might.
+    #[cfg(test)]
     pub(crate) fn refusing() -> ComWrapper<TestRunLoop> {
         Self::make(true)
     }
@@ -52,6 +58,7 @@ impl TestRunLoop {
     }
 
     /// Returns the run loop as the source that a host hands a plugin.
+    #[cfg(test)]
     pub(crate) fn source(run_loop: &ComWrapper<TestRunLoop>) -> Source {
         Source::RunLoop(run_loop.to_com_ptr().expect("an IRunLoop"))
     }
@@ -71,6 +78,7 @@ impl TestRunLoop {
     }
 
     /// Returns the interval of each registered timer, in milliseconds.
+    #[cfg(test)]
     pub(crate) fn intervals(&self) -> Vec<TimerInterval> {
         self.timers()
             .iter()

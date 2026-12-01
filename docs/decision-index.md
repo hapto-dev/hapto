@@ -583,12 +583,18 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/plugin.rs`: `Plugin::idle`
 - `crates/host/src/parts.rs`: `Driver::tick`
 - `crates/host/src/engine/timer.rs`: module, `Source`, `Timer`, `Handle::detach`
+- `crates/host/src/engine/timer/run_loop.rs`: module, `Handler::onTimer`, `Handler::is_ticking_here`, `Timer::drop`
 - `crates/host/src/engine/timer/macos.rs`: module
 - `crates/host/src/engine/timer/windows.rs`: module
-- `crates/host/src/vst3/component.rs`: `Component::initialize`
+- `crates/host/src/vst3/component.rs`: `Component::initialize`, `Clock`, `Clock::of_system`, `Component::start_clock`
+- `crates/host/src/vst3/factory.rs`: `Factory`, `Factory::clock`, `Factory::setHostContext`
+- `crates/host/src/vst3/view.rs`: `View::setFrame`, `View::retire`
 - `crates/host/src/vst3/mod.rs`: module, `export_vst3`
-- `crates/host/src/engine/timer_slot.rs`: module, `Engine::start_timer`, `Engine::ticker`
-- test `crates/host/src/engine/timer/tests.rs`: `a_thread_timer_ticks_through_the_threads_loop_until_dropped`, `a_detached_thread_timer_never_ticks_again`, `a_detached_timer_s_window_stops_it_at_its_next_message`
+- `crates/host/src/engine/timer_slot.rs`: module, `FrameLoop`, `Engine::start_timer`, `Engine::tick_from_frames`, `Engine::set_frame_run_loop`, `Engine::ticker`
+- `crates/host/src/vst3/test_host.rs`: `RunLoopIn`, `TestHost::on_run_loop`, `TestHost::pump_until`
+- `crates/host/src/vst3/test_host/view.rs`: `RunLoopFrame`
+- test `crates/host/src/engine/timer/tests.rs`: `a_thread_timer_ticks_through_the_threads_loop_until_dropped`, `a_detached_thread_timer_never_ticks_again`, `a_detached_timer_s_window_stops_it_at_its_next_message`, `a_run_loop_timer_dropped_inside_its_own_tick_stops_once_the_tick_returns`
+- test `crates/host/src/vst3/tests/run_loop.rs`: `the_run_loop_in_the_factory_s_context_ticks_the_plugin_with_no_editor_open`, `with_the_run_loop_only_in_frames_the_plugin_ticks_while_a_view_has_a_frame`, `the_timer_moves_to_the_next_frame_when_the_one_it_runs_from_goes`, `a_frame_set_to_null_takes_the_timer_with_it`, `with_no_run_loop_anywhere_the_plugin_never_ticks`, `a_frame_that_goes_inside_a_tick_stops_the_timer_after_the_tick`
 - test `crates/host/tests/plugin.rs`: `a_mapping_learned_after_the_session_ticks_waits_a_tick_for_the_save`
 
 ### D54. Detaching a learn target
@@ -1163,6 +1169,7 @@ move its line here; when a decision gains code, add one.
 
 - `crates/host/src/vst3/view.rs`: module, `View`, `View::call`, `View::call_held`, `View::only_holder`, `View::retire`, `ComponentRef`, `View::rect`, `View::size`, `View::ask_to_resize`, `create`, `is_offered`, `is_platform_type`
 - `crates/host/src/vst3/view/win32.rs`: module, `PLATFORM_TYPE`, `parent_window`
+- `crates/host/src/vst3/view/x11.rs`: module, `PLATFORM_TYPE`, `parent_window`
 - `crates/host/src/vst3/view/none.rs`: module, `PLATFORM_TYPE`
 - `crates/host/src/vst3/component.rs`: `Component::wrap`, `Component::this`
 - `crates/host/src/vst3/component/controller.rs`: `EDITOR`
@@ -1172,7 +1179,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/vst3/test_host/window.rs`: `HiddenWindow`
 - `crates/host/src/vst3/test_host/window/win32.rs`: `Window::hidden`, `Window::child`
 - `crates/host/src/vst3/test_host/window/x11.rs`: module, `Window::hidden`, `Window::child`, `Window::shown_children`
-- test `crates/host/src/vst3/tests.rs`: `off_windows_a_plugin_with_an_editor_offers_no_view`
+- test `crates/host/src/vst3/tests.rs`: `with_no_window_type_a_plugin_with_an_editor_offers_no_view`
+- test `crates/host/src/vst3/view/tests.rs`: `the_view_attaches_to_this_systems_window_only`
 - test `crates/host/src/vst3/view/tests.rs`: module, `the_instance_released_before_its_view_lives_until_the_view_goes`, `a_view_released_while_attached_closes_its_editor`, `an_editor_that_panics_as_it_drops_is_a_fault_and_the_host_goes_on`, `an_editor_that_panics_in_close_and_as_it_drops_is_two_faults_and_the_host_goes_on`, `a_view_call_from_another_thread_is_refused_and_counted`, `an_editor_that_fails_to_open_is_a_fault_with_its_reason`, `an_editor_that_panics_in_open_is_a_fault_and_stays_closed`, `a_resize_and_a_tick_from_inside_open_wait_until_it_returns`, `a_removal_from_inside_open_closes_the_editor_once_it_returns`, `an_attach_after_a_removal_inside_open_is_refused_and_counted`, `an_attach_while_the_editor_closes_is_refused_and_counted`, `an_attach_after_a_removal_inside_a_tick_is_refused_and_counted`, `a_view_the_host_releases_from_inside_open_lets_its_editor_go_after_it`, `a_new_scale_while_open_asks_the_frame_for_the_editors_size_there`, `a_resize_reaches_the_editor_in_logical_pixels`
 
 ### D102. A page's files and a build without them
@@ -1240,6 +1248,7 @@ move its line here; when a decision gains code, add one.
 
 - `crates/host/src/engine/module.rs`: module, `keep_loaded`
 - `crates/host/src/engine/timer/windows.rs`: `Handle::detach`
+- `crates/host/src/engine/timer/run_loop.rs`: `Handle::detach`
 - `crates/host/src/engine/editor.rs`: module, `EditorSlot::open`
 - `crates/host/src/editor.rs`: `Editor`
 - `crates/host/src/vst3/mod.rs`: module

@@ -1,10 +1,9 @@
 //! The page in a real web engine, in a window of the test's own that is never
-//! shown. On Windows that is WebView2, through the VST3 exporter as a host
-//! drives it, and on Linux WebKitGTK, through the standalone exporter. The
-//! page loads from the files built into the plugin, its `ready` is answered
-//! with a snapshot, its `set` reaches the parameter and its `setValue` the
-//! value, a native change to the value reaches it at the tick, and it cannot
-//! navigate away.
+//! shown, through the VST3 exporter as a host drives it. On Windows that is
+//! WebView2, and on Linux WebKitGTK. The page loads from the files built into
+//! the plugin, its `ready` is answered with a snapshot, its `set` reaches the
+//! parameter and its `setValue` the value, a native change to the value
+//! reaches it at the tick, and it cannot navigate away.
 //!
 //! Ignored in a normal run, because it needs the web engine and starts its
 //! processes. Run it by hand with `cargo test -p hapto-webview --features
@@ -217,7 +216,6 @@ impl Drop for Blocker {
 }
 
 /// The editor through the VST3 exporter, as a host drives it.
-#[cfg(windows)]
 mod exporter {
     use hapto_host::Plugin;
     use hapto_host::vst3::{HiddenWindow, TestHost, TestView};
@@ -227,8 +225,11 @@ mod exporter {
     /// The plugin's view, as the host asked for it.
     pub(crate) struct View(TestView);
 
-    /// Returns the view of `host`'s plugin.
+    /// Returns the view of `host`'s plugin. On Linux its page opens in the
+    /// helper that Cargo builds for this test with `--features helper`.
     pub(crate) fn view<P: Plugin>(host: &Host<P>) -> View {
+        #[cfg(target_os = "linux")]
+        hapto_webview::set_helper(env!("CARGO_BIN_EXE_hapto-webview-helper").into());
         View(host.view().expect("an editor"))
     }
 
@@ -262,62 +263,6 @@ mod exporter {
     pub(crate) fn level<P: Plugin>(host: &Host<P>) -> f64 {
         let id = hapto_params::host_id("level");
         host.plain(id, host.normalized(id))
-    }
-}
-
-/// The editor through the standalone exporter.
-///
-/// Open: the VST3 exporter refuses Linux until its X11 view is built, and
-/// then these tests can drive the editor through it, as on Windows.
-#[cfg(target_os = "linux")]
-mod exporter {
-    use std::time::Duration;
-
-    use hapto_host::Plugin;
-    use hapto_host::standalone::{Standalone, StandaloneEditor};
-    use hapto_host::vst3::HiddenWindow;
-
-    pub(crate) type Host<P> = Standalone<P>;
-
-    /// The plugin's editor, as the app asked for it.
-    pub(crate) struct View<P: Plugin>(StandaloneEditor<P>);
-
-    /// Returns the editor of `host`'s plugin, whose page opens in the helper
-    /// that Cargo builds for this test with `--features helper`.
-    pub(crate) fn view<P: Plugin>(host: &Host<P>) -> View<P> {
-        hapto_webview::set_helper(env!("CARGO_BIN_EXE_hapto-webview-helper").into());
-        View(host.editor().expect("an editor"))
-    }
-
-    impl<P: Plugin> View<P> {
-        /// Opens the editor in `window`.
-        pub(crate) fn open(&self, window: &HiddenWindow) -> Result<(), String> {
-            self.0.open(window).map_err(|error| error.to_string())
-        }
-
-        /// Closes the editor.
-        pub(crate) fn close(&self) {
-            self.0.close();
-        }
-    }
-
-    /// Waits about 10 ms. GTK runs in the helper's process, and the editor
-    /// reads the helper's frames at each tick, so this thread runs no message
-    /// loop.
-    pub(crate) fn turn<P: Plugin>(_: &Host<P>) {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    /// Checks that `host`'s plugin has had `count` faults.
-    pub(crate) fn expect_faults<P: Plugin>(host: &Host<P>, count: u64) {
-        assert_eq!(host.faults(), count);
-    }
-
-    /// Returns the plugin's level, as the app reads it.
-    pub(crate) fn level<P: Plugin>(host: &Host<P>) -> f64 {
-        let params = host.params();
-        let id = params.id("level").expect("the level");
-        f64::from(params.value(id))
     }
 }
 
@@ -606,7 +551,7 @@ mod mapped {
 #[cfg(target_os = "linux")]
 fn open_mapped() -> (
     [Host<Probe>; 1],
-    exporter::View<Probe>,
+    exporter::View,
     mapped::Mapped,
     HiddenWindow,
 ) {

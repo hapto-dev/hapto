@@ -51,9 +51,9 @@ x11rb = { workspace = true, optional = true }
 rustix = { workspace = true, optional = true }
 
 [dev-dependencies]
-# The test hosts and their windows, and on Linux the standalone exporter that
-# the page's tests open the editor through.
-hapto-host = { workspace = true, features = ["vst3", "test-host", "standalone"] }
+# The VST3 test host and its windows, which the page's tests open the editor
+# through.
+hapto-host = { workspace = true, features = ["vst3", "test-host"] }
 hapto-testkit.workspace = true
 
 # A connection of the page test's own to the X server, which maps a window,

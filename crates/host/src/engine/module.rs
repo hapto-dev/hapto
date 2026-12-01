@@ -1,13 +1,10 @@
 //! The plugin's own module, the library that the host loaded the plugin from.
 //!
 //! Once any editor has opened, or a timer has leaked, the module stays loaded
-//! until the process ends. Only a Windows VST3 module needs the pin today.
-//! macOS opens no editor yet, Linux builds no VST3 module yet, and a test
-//! binary or an app is never unloaded.
-//!
-//! Open: a Linux VST3 module needs the pin too, for what an editor's toolkit
-//! leaves and for a detached run loop timer's handler that the host still
-//! holds.
+//! until the process ends. Only a VST3 module on Windows or Linux needs the
+//! pin. macOS opens no editor yet, and a test binary or an app is never
+//! unloaded. On Linux, a detached run loop timer's handler that the host still
+//! holds needs it too.
 
 #[cfg(all(windows, feature = "vst3", not(miri)))]
 use windows_sys::Win32::Foundation::HINSTANCE;
@@ -45,8 +42,49 @@ pub(crate) fn keep_loaded() {
     find(GET_MODULE_HANDLE_EX_FLAG_PIN);
 }
 
+/// Keeps this module loaded until the process ends, from any thread, as on
+/// Windows: the loader marks it never to unload, which `RTLD_NODELETE` asks
+/// of a module that is loaded already. The first call does it, and later
+/// calls change nothing.
+///
+/// A host that unloads the module then keeps its mapping, so the host's next
+/// `dlopen` of it gets the same one, and `ModuleEntry` runs again with every
+/// static as it was left, as `InitDll` does on Windows.
+#[cfg(all(target_os = "linux", feature = "vst3", not(miri)))]
+pub(crate) fn keep_loaded() {
+    use std::ffi::c_void;
+    use std::mem::MaybeUninit;
+    use std::sync::Once;
+
+    static PINNED: Once = Once::new();
+    PINNED.call_once(|| {
+        let mut info = MaybeUninit::<libc::Dl_info>::uninit();
+        // SAFETY: the address is one of this module's own functions, and
+        // `info` has room for the answer.
+        let found = unsafe { libc::dladdr(keep_loaded as *const c_void, info.as_mut_ptr()) };
+        if found == 0 {
+            return;
+        }
+        // SAFETY: `dladdr` filled `info`, because it returned non-zero.
+        let file = unsafe { info.assume_init() }.dli_fname;
+        if file.is_null() {
+            return;
+        }
+        // SAFETY: `file` is the module's file name, which the loader keeps
+        // while the module is loaded, as it is. With `RTLD_NOLOAD` the call
+        // loads nothing: it finds the module, adds a reference that is never
+        // closed, and marks it never to unload.
+        unsafe {
+            libc::dlopen(
+                file,
+                libc::RTLD_LAZY | libc::RTLD_NOLOAD | libc::RTLD_NODELETE,
+            )
+        };
+    });
+}
+
 /// Does nothing, because nothing here needs the module pinned.
-#[cfg(not(all(windows, feature = "vst3", not(miri))))]
+#[cfg(not(all(any(windows, target_os = "linux"), feature = "vst3", not(miri))))]
 pub(crate) fn keep_loaded() {}
 
 /// Returns this module's handle, found from the address of one of its own

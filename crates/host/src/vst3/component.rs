@@ -28,6 +28,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 
+use ::vst3::Steinberg::Linux::IRunLoop;
 use ::vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_::BusFlags_, BusType, BusTypes_,
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandler2,
@@ -118,12 +119,36 @@ impl HostLink for Handler {
     }
 }
 
+/// What ticks an instance, from `initialize` to release.
+pub(crate) enum Clock {
+    /// Only the test host's own calls.
+    #[cfg(any(test, feature = "test-host"))]
+    ByHand,
+    /// The thread's own event loop, on Windows and macOS.
+    Thread,
+    /// The host's run loop, on Linux: the one that the host passed the
+    /// factory, or with `None`, the ones that open editors' frames offer.
+    RunLoop(Option<ComPtr<IRunLoop>>),
+}
+
+impl Clock {
+    /// This system's clock, given the run loop that the host passed the
+    /// factory, if it passed one.
+    pub(crate) fn of_system(run_loop: Option<ComPtr<IRunLoop>>) -> Clock {
+        if cfg!(target_os = "linux") {
+            Clock::RunLoop(run_loop)
+        } else {
+            Clock::Thread
+        }
+    }
+}
+
 /// A plugin as one VST3 component: a shell over its engine.
 pub(crate) struct Component<P: Plugin> {
     /// Built at `initialize`.
     engine: OnceLock<Owned<P>>,
-    /// Whether `initialize` starts the engine's timer.
-    timer: bool,
+    /// What ticks the instance once `initialize` has built it.
+    clock: Clock,
     /// The address of the component's own `IEditController`, set as it is
     /// made ([`wrap`](Self::wrap)), with no reference of its own: what a
     /// view takes a reference to the component through.
@@ -160,16 +185,16 @@ impl<P: Plugin> Class for Component<P> {
 }
 
 impl<P: Plugin> Component<P> {
-    /// Makes a component whose plugin `initialize` builds, as a COM object.
-    /// With `timer`, `initialize` also starts the plugin's tick.
+    /// Makes a component whose plugin `initialize` builds, as a COM object,
+    /// and then ticks as `clock` says.
     ///
     /// A plugin that declares a bus the exporter cannot arrange fails to
     /// build here, as in [`export_vst3!`](crate::export_vst3).
-    pub(crate) fn wrap(timer: bool) -> ComWrapper<Self> {
+    pub(crate) fn wrap(clock: Clock) -> ComWrapper<Self> {
         const { super::check_layouts(widths::<P>()) };
         let component = ComWrapper::new(Component {
             engine: OnceLock::new(),
-            timer,
+            clock,
             this: OnceLock::new(),
             notes: AudioSlot::new(midi::Notes::new()),
             midi_out: AudioSlot::new(midi_out::Out::new(P::INFO.midi_output)),
@@ -260,6 +285,18 @@ impl<P: Plugin> Component<P> {
     #[cfg(test)]
     pub(crate) fn lost_out(&self) -> u64 {
         self.midi_out.hold().lost()
+    }
+
+    /// Starts what ticks the instance, as its clock says, on its main
+    /// thread.
+    fn start_clock(&self, engine: &Engine<P, Handler>) {
+        match &self.clock {
+            #[cfg(any(test, feature = "test-host"))]
+            Clock::ByHand => {}
+            Clock::Thread => engine.start_timer(Source::Thread),
+            Clock::RunLoop(Some(run_loop)) => engine.start_timer(Source::RunLoop(run_loop.clone())),
+            Clock::RunLoop(None) => engine.tick_from_frames(),
+        }
     }
 
     /// Runs one main-thread tick, as `Engine::idle` does. For the test host.
@@ -478,8 +515,8 @@ impl<P: Plugin> IPluginBaseTrait for Component<P> {
             if engine.main().is_none() {
                 return kResultFalse;
             }
-            if built && self.timer {
-                engine.start_timer(Source::Thread);
+            if built {
+                self.start_clock(engine);
             }
             kResultOk
         })
@@ -813,14 +850,18 @@ pub(crate) fn class_id<P: Plugin>() -> TUID {
 ///
 /// `interface` is null or points to a 16-byte interface id, readable during
 /// the call, and `object` is null or valid for writing one pointer.
-pub(crate) unsafe fn create<P: Plugin>(interface: FIDString, object: *mut *mut c_void) -> tresult {
+pub(crate) unsafe fn create<P: Plugin>(
+    interface: FIDString,
+    object: *mut *mut c_void,
+    clock: Clock,
+) -> tresult {
     if object.is_null() || interface.is_null() {
         return kInvalidArgument;
     }
     // SAFETY: the caller's contract, with `object` non-null here.
     unsafe { *object = std::ptr::null_mut() };
     guard(kInternalError, || {
-        let component = Component::<P>::wrap(true);
+        let component = Component::<P>::wrap(clock);
         let Some(unknown) = component.to_com_ptr::<FUnknown>() else {
             return kInternalError;
         };

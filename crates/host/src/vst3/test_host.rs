@@ -7,6 +7,7 @@ use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::time::{Duration, Instant};
 
+use ::vst3::Steinberg::Linux::IRunLoop;
 use ::vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, BusDirection, BusDirections_, DataEvent, Event,
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandler2,
@@ -27,23 +28,23 @@ use ::vst3::Steinberg::{
     kInternalError, kInvalidArgument, kNoInterface, kNotImplemented, kNotInitialized, kOutOfMemory,
     kResultFalse, kResultOk, kResultTrue, tresult,
 };
+use ::vst3::Steinberg::{FUnknown, IPluginFactory3Trait};
 use ::vst3::{Class, ComPtr, ComWrapper};
 
-use super::component::Component;
+use super::component::{Clock, Component};
 use super::events::{
     DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
+use super::factory::Factory;
 use super::text::copy_utf16;
 use crate::Plugin;
 use crate::engine::timer::pump;
 use crate::layout::Width;
 
-#[cfg(test)]
 mod run_loop;
 mod view;
 mod window;
 
-#[cfg(test)]
 pub(crate) use run_loop::TestRunLoop;
 pub use view::TestView;
 pub use window::{ChildWindow, HiddenWindow};
@@ -201,6 +202,28 @@ pub struct Options {
     pub timer: bool,
 }
 
+/// Where a [`TestHost`] passes the plugin its run loop, VST3's `IRunLoop`,
+/// which the exporter's timer runs from on Linux. A test host made by
+/// [`with`](TestHost::with) passes it in the factory's context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the exporter's own tests pass the run loop elsewhere"
+    )
+)]
+pub(crate) enum RunLoopIn {
+    /// In the context that the host gives the plugin's factory, as the SDK
+    /// asks a Linux host to. The timer runs for the instance's life.
+    Context,
+    /// Only in each view's frame, as some Linux hosts do. The timer runs
+    /// only while a view has a frame.
+    Frames,
+    /// Nowhere, so the instance never ticks on Linux.
+    Nowhere,
+}
+
 /// A VST3 host for tests, holding one instance of `P`.
 ///
 /// It initializes the instance on the test's thread, which becomes the
@@ -239,6 +262,10 @@ pub struct Options {
 /// ```
 pub struct TestHost<P: Plugin> {
     component: ComWrapper<Component<P>>,
+    /// The host's run loop, which [`pump_until`](Self::pump_until) runs.
+    run_loop: ComWrapper<TestRunLoop>,
+    /// Where the host passes the run loop.
+    run_loop_in: RunLoopIn,
     plugin: ComPtr<IComponent>,
     processor: ComPtr<IAudioProcessor>,
     controller: ComPtr<IEditController>,
@@ -271,15 +298,15 @@ impl<P: Plugin> TestHost<P> {
     /// When the plugin's parameter set has its host event drain taken: the
     /// exporter owns it.
     pub fn new() -> Self {
-        Self::initialize(Component::<P>::wrap(false))
+        Self::with(Options::default())
     }
 
     /// Creates and initializes an instance whose own timer ticks it, as in a
     /// host.
     ///
     /// The timer ticks on this thread's message loop (Windows) or run loop
-    /// (macOS), which only [`pump_until`](Self::pump_until) runs. No timer
-    /// exists on any other platform.
+    /// (macOS), or on the run loop that the host passes the plugin's factory
+    /// (Linux), which only [`pump_until`](Self::pump_until) runs.
     ///
     /// # Panics
     ///
@@ -297,16 +324,52 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// As [`new`](Self::new).
     pub fn with(options: Options) -> Self {
-        let timer = options.timer;
-        let make = move || Component::<P>::wrap(timer);
-        let component = if options.created_elsewhere {
+        let clock: fn(Option<ComPtr<IRunLoop>>) -> Clock = if options.timer {
+            Clock::of_system
+        } else {
+            |_| Clock::ByHand
+        };
+        Self::through_factory(options.created_elsewhere, RunLoopIn::Context, clock)
+    }
+
+    /// Creates and initializes an instance whose timer runs from the host's
+    /// run loop on every system, as Linux's does, wherever `run_loop` says
+    /// that the host passes it.
+    #[cfg(test)]
+    pub(crate) fn on_run_loop(run_loop: RunLoopIn) -> Self {
+        Self::through_factory(false, run_loop, Clock::RunLoop)
+    }
+
+    /// Creates an instance through the plugin's factory, as a host does, on
+    /// another thread if `elsewhere`, with the host's run loop where
+    /// `run_loop_in` says and the clock that `clock` picks. Then initializes
+    /// it on this thread.
+    fn through_factory(
+        elsewhere: bool,
+        run_loop_in: RunLoopIn,
+        clock: fn(Option<ComPtr<IRunLoop>>) -> Clock,
+    ) -> Self {
+        let run_loop = TestRunLoop::new();
+        let context = (run_loop_in == RunLoopIn::Context)
+            .then(|| run_loop.to_com_ptr::<FUnknown>())
+            .flatten();
+        let make = move || {
+            let factory = Factory::<P>::with_clock(clock);
+            if let Some(context) = context {
+                // SAFETY: a live context, which the factory keeps a
+                // reference to if it takes it.
+                unsafe { factory.setHostContext(context.as_ptr()) };
+            }
+            Component::<P>::wrap(factory.clock())
+        };
+        let component = if elsewhere {
             std::thread::spawn(make)
                 .join()
                 .expect("created on another thread")
         } else {
             make()
         };
-        Self::initialize(component)
+        Self::initialize(component, run_loop, run_loop_in)
     }
 
     /// Runs this thread's message loop or run loop, as a host's would,
@@ -319,6 +382,7 @@ impl<P: Plugin> TestHost<P> {
                 return true;
             }
             pump(Duration::from_millis(10));
+            self.run_loop.fire();
         }
         done()
     }
@@ -336,7 +400,11 @@ impl<P: Plugin> TestHost<P> {
         })
     }
 
-    fn initialize(component: ComWrapper<Component<P>>) -> Self {
+    fn initialize(
+        component: ComWrapper<Component<P>>,
+        run_loop: ComWrapper<TestRunLoop>,
+        run_loop_in: RunLoopIn,
+    ) -> Self {
         let plugin = component.to_com_ptr::<IComponent>().expect("a component");
         let processor = component
             .to_com_ptr::<IAudioProcessor>()
@@ -359,6 +427,8 @@ impl<P: Plugin> TestHost<P> {
         TestHost {
             blocks: Blocks::new(plugin.clone(), processor.clone()),
             component,
+            run_loop,
+            run_loop_in,
             plugin,
             processor,
             controller,
@@ -382,6 +452,12 @@ impl<P: Plugin> TestHost<P> {
     #[cfg(test)]
     pub(crate) fn component(&self) -> &Component<P> {
         &self.component
+    }
+
+    /// The host's run loop, for the exporter's own tests.
+    #[cfg(test)]
+    pub(crate) fn run_loop(&self) -> &TestRunLoop {
+        &self.run_loop
     }
 
     /// The component's interfaces, for the exporter's own tests.

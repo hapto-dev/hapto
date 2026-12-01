@@ -38,6 +38,31 @@ fn a_thread_timer_ticks_through_the_threads_loop_until_dropped() {
     );
 }
 
+thread_local! {
+    /// The timer that a test's tick drops.
+    static DROPPED_IN_TICK: std::cell::RefCell<Option<Timer>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[test]
+fn a_run_loop_timer_dropped_inside_its_own_tick_stops_once_the_tick_returns() {
+    let (counted, ticks) = counting();
+    let tick: Tick = Box::new(move || {
+        counted();
+        DROPPED_IN_TICK.with(|timer| drop(timer.borrow_mut().take()));
+    });
+    let run_loop = TestRunLoop::new();
+    let timer = Timer::start(tick, TestRunLoop::source(&run_loop)).expect("a timer");
+    let handle = timer.handle();
+    DROPPED_IN_TICK.with(|slot| *slot.borrow_mut() = Some(timer));
+    run_loop.fire();
+    assert_eq!(ticks.load(Ordering::Relaxed), 1);
+    assert!(run_loop.intervals().is_empty(), "unregistered");
+    assert!(handle.is_detached());
+    run_loop.fire();
+    assert_eq!(ticks.load(Ordering::Relaxed), 1, "no tick after the drop");
+}
+
 #[test]
 #[cfg_attr(
     any(miri, not(any(windows, target_os = "macos"))),

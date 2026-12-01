@@ -13,9 +13,12 @@
 //! - Edits the plugin makes on the main thread reach the host after each
 //!   tick as `beginEdit`, `performEdit` and `endEdit`.
 //! - One timer per instance calls [`Plugin::idle`] about 60 times a second
-//!   from `initialize` to release, through a message-only window on Windows
-//!   and a run loop timer on macOS. Other platforms have none, so the macro
-//!   refuses to build there.
+//!   from `initialize` to release, through a message-only window on Windows,
+//!   a Core Foundation run loop timer on macOS, and the host's run loop on
+//!   Linux. A Linux host passes its run loop in the context it gives the
+//!   factory, or else only in an open editor's frame, and then the instance
+//!   ticks only while an editor is open. Other platforms have no timer, so
+//!   the macro refuses to build there.
 //! - The plugin is built at `initialize`, and the thread that calls it
 //!   becomes the instance's main thread, whichever thread created the
 //!   instance. A call that breaks [`Plugin`]'s threading rule, such as a
@@ -27,8 +30,8 @@
 //!   mapped through `IMidiMapping`.
 //! - What a plugin that declares MIDI output sends goes back as VST3's note
 //!   events and note expressions, and its controllers as MIDI 1.0.
-//! - On Windows the module stays loaded until the process ends once an
-//!   instance has leaked, because its timer's window outlives it, or once an
+//! - On Windows and Linux the module stays loaded until the process ends
+//!   once an instance has leaked, because its timer outlives it, or once an
 //!   editor has opened, because its toolkit may leave the host something
 //!   that points into the module.
 //!
@@ -57,14 +60,14 @@ use std::ffi::c_void;
 use ::vst3::Steinberg::IPluginFactory;
 use ::vst3::{ComPtr, ComWrapper};
 
-#[cfg(test)]
-pub(crate) use test_host::TestRunLoop;
 #[cfg(any(test, feature = "test-host"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "test-host")))]
 pub use test_host::{
     AudioSide, BusEvent, ChildWindow, HiddenWindow, HostCall, Options, ParamInfo, RESTART_LATENCY,
     RESTART_VALUES, Refused, TestHost, TestView,
 };
+#[cfg(test)]
+pub(crate) use test_host::{RunLoopIn, TestRunLoop};
 
 use crate::Plugin;
 use crate::boundary::guard;
@@ -199,13 +202,13 @@ impl Message {
 ///
 /// - A plugin that declares no layout or a bus wider than stereo.
 /// - A crate built with `panic = "abort"`, under which a panic ends the host.
-/// - Any platform but Windows and macOS.
+/// - Any platform but Windows, macOS and Linux.
 ///
 /// # Examples
 ///
 /// ```no_run
 #[doc = include_str!("../../doc/gain.rs")]
-/// # #[cfg(any(windows, target_os = "macos"))]
+/// # #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 /// hapto_host::export_vst3!(Gain);
 /// ```
 #[macro_export]
@@ -219,12 +222,11 @@ macro_rules! export_vst3 {
             "a VST3 module needs panic = \"unwind\": with abort, a panic ends the host"
         );
 
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         ::std::compile_error!(
-            "the VST3 exporter builds for Windows and macOS only: elsewhere it has no \
-             main-thread timer (a Linux host offers its run loop only through an editor's \
-             frame), so the plugin would never tick and a host's load would never reach its \
-             session; export the C interface for the JUCE adapter instead"
+            "the VST3 exporter builds for Windows, macOS and Linux only: elsewhere it has \
+             no main-thread timer, so the plugin would never tick and a host's load would \
+             never reach its session; export the C interface for the JUCE adapter instead"
         );
 
         /// The VST3 module's factory.
@@ -263,6 +265,23 @@ macro_rules! export_vst3 {
         #[allow(unsafe_code, reason = "a module entry point the host finds by name")]
         #[unsafe(no_mangle)]
         pub extern "system" fn bundleExit() -> bool {
+            $crate::vst3::exit_module()
+        }
+
+        /// Called by the host as it loads the module, with the handle that
+        /// `dlopen` gave it.
+        #[cfg(target_os = "linux")]
+        #[allow(unsafe_code, reason = "a module entry point the host finds by name")]
+        #[unsafe(no_mangle)]
+        pub extern "system" fn ModuleEntry(_library: *mut ::std::ffi::c_void) -> bool {
+            $crate::vst3::enter_module()
+        }
+
+        /// Called by the host before it unloads the module.
+        #[cfg(target_os = "linux")]
+        #[allow(unsafe_code, reason = "a module entry point the host finds by name")]
+        #[unsafe(no_mangle)]
+        pub extern "system" fn ModuleExit() -> bool {
             $crate::vst3::exit_module()
         }
     };

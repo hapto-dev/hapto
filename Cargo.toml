@@ -65,6 +65,7 @@ windows = "0.62.2"
 # alsa-lib's sequencer, for the MIDI device layer's ALSA backend
 # (hapto-midi-devices), and libc for its polls, its eventfds and the UMP
 # calls it looks up at run time. Both already in the lockfile through cpal.
+# libc also keeps a VST3 module loaded on Linux (hapto-host).
 alsa-sys = "0.4.0"
 libc = "0.2.191"
 # The host's window as a toolkit takes it: the editor's parent window in

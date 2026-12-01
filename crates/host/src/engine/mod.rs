@@ -60,6 +60,8 @@ use process::{Active, PendingReset, install};
 pub(crate) use process::{Rank, Role};
 #[cfg(feature = "vst3")]
 use timer::{Handle, Timer};
+#[cfg(feature = "vst3")]
+use timer_slot::FrameLoop;
 
 #[cfg(feature = "cabi")]
 use crate::boundary::Patience;
@@ -285,6 +287,11 @@ struct OnThread {
     /// The timer that ticks the instance.
     #[cfg(feature = "vst3")]
     timer: RefCell<Option<Timer>>,
+    /// The run loops that open editors' frames offer, in the order they
+    /// came, when they drive the timer because the host passed the instance
+    /// none of its own; `None` otherwise.
+    #[cfg(feature = "vst3")]
+    frames: RefCell<Option<Vec<FrameLoop>>>,
     /// The editors the plugin handed out, one for each view a host asked
     /// for, as long as the view keeps it; each tick ticks the open ones.
     #[cfg(any(feature = "vst3", feature = "standalone"))]
@@ -489,6 +496,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 driver,
                 #[cfg(feature = "vst3")]
                 timer: RefCell::new(None),
+                #[cfg(feature = "vst3")]
+                frames: RefCell::new(None),
                 #[cfg(any(feature = "vst3", feature = "standalone"))]
                 editors: RefCell::new(Vec::new()),
             }),

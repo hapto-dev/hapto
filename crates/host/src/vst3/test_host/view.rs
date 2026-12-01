@@ -5,16 +5,19 @@
 use std::cell::RefCell;
 use std::ffi::{CStr, c_void};
 
+use ::vst3::Steinberg::Linux::{
+    FileDescriptor, IEventHandler, IRunLoop, IRunLoopTrait, ITimerHandler, TimerInterval,
+};
 use ::vst3::Steinberg::Vst::IEditControllerTrait;
 use ::vst3::Steinberg::{
     FIDString, IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewContentScaleSupport,
     IPlugViewContentScaleSupportTrait, IPlugViewTrait, ViewRect, kInvalidArgument,
-    kPlatformTypeHWND, kResultOk, kResultTrue, tresult,
+    kPlatformTypeHWND, kPlatformTypeX11EmbedWindowID, kResultOk, kResultTrue, tresult,
 };
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{Refused, TestHost};
+use super::{Refused, RunLoopIn, TestHost, TestRunLoop};
 use crate::Plugin;
 
 impl<P: Plugin> TestHost<P> {
@@ -29,10 +32,18 @@ impl<P: Plugin> TestHost<P> {
         // and the view comes with the one reference the result holds.
         let view = unsafe { ComPtr::from_raw(self.controller.createView(c"editor".as_ptr())) }?;
         let frame = ComWrapper::new(Frame::default());
-        let pointer = frame.as_com_ref::<IPlugFrame>()?.as_ptr();
-        // SAFETY: the view was just made; `pointer` is a live frame, and the
+        let given = if self.run_loop_in == RunLoopIn::Frames {
+            let with_run_loop = RunLoopFrame {
+                frame: frame.clone(),
+                run_loop: self.run_loop.clone(),
+            };
+            ComWrapper::new(with_run_loop).to_com_ptr::<IPlugFrame>()?
+        } else {
+            frame.to_com_ptr::<IPlugFrame>()?
+        };
+        // SAFETY: the view was just made; `given` is a live frame, and the
         // view keeps its own reference to it.
-        if unsafe { view.setFrame(pointer) } != kResultOk {
+        if unsafe { view.setFrame(given.as_ptr()) } != kResultOk {
             return None;
         }
         Some(TestView {
@@ -111,9 +122,9 @@ impl TestView {
     /// # Errors
     ///
     /// As [`attach`](Self::attach).
-    #[cfg(all(test, windows))]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub(crate) fn attach_raw(&self, window: isize) -> Result<(), Refused> {
-        self.attached(kPlatformTypeHWND, window)
+        self.attached(PLATFORM, window)
     }
 
     /// Calls the view's `attached` with `platform` and `window`.
@@ -201,11 +212,18 @@ impl TestView {
     }
 
     /// The view's interface, for the exporter's own tests.
-    #[cfg(all(test, windows))]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub(crate) fn interface(&self) -> &ComPtr<IPlugView> {
         &self.view
     }
 }
+
+/// The platform type of this system's windows, as a host names it.
+#[cfg(all(test, windows))]
+const PLATFORM: FIDString = kPlatformTypeHWND;
+/// The platform type of this system's windows, as a host names it.
+#[cfg(all(test, target_os = "linux"))]
+const PLATFORM: FIDString = kPlatformTypeX11EmbedWindowID;
 
 /// Returns the platform type that VST3 names for `handle`'s kind of window,
 /// with the window as a view's `attached` takes it, or `None` for a kind that
@@ -213,6 +231,10 @@ impl TestView {
 fn platform_type(handle: RawWindowHandle) -> Option<(FIDString, isize)> {
     match handle {
         RawWindowHandle::Win32(handle) => Some((kPlatformTypeHWND, handle.hwnd.get())),
+        RawWindowHandle::Xlib(handle) => Some((
+            kPlatformTypeX11EmbedWindowID,
+            isize::try_from(handle.window).ok()?,
+        )),
         _ => None,
     }
 }
@@ -232,6 +254,57 @@ struct Frame {
 
 impl Class for Frame {
     type Interfaces = (IPlugFrame,);
+}
+
+/// A frame that also passes the host's run loop, as a Linux host's frame
+/// may.
+struct RunLoopFrame {
+    frame: ComWrapper<Frame>,
+    run_loop: ComWrapper<TestRunLoop>,
+}
+
+impl Class for RunLoopFrame {
+    type Interfaces = (IPlugFrame, IRunLoop);
+}
+
+impl IPlugFrameTrait for RunLoopFrame {
+    unsafe fn resizeView(&self, view: *mut IPlugView, size: *mut ViewRect) -> tresult {
+        // SAFETY: the plugin's contract, which the frame's own takes as it
+        // is.
+        unsafe { self.frame.resizeView(view, size) }
+    }
+}
+
+// SAFETY, for each call: the plugin's contract, which the run loop's own
+// takes as it is.
+impl IRunLoopTrait for RunLoopFrame {
+    unsafe fn registerEventHandler(
+        &self,
+        handler: *mut IEventHandler,
+        fd: FileDescriptor,
+    ) -> tresult {
+        // SAFETY: as above.
+        unsafe { self.run_loop.registerEventHandler(handler, fd) }
+    }
+
+    unsafe fn unregisterEventHandler(&self, handler: *mut IEventHandler) -> tresult {
+        // SAFETY: as above.
+        unsafe { self.run_loop.unregisterEventHandler(handler) }
+    }
+
+    unsafe fn registerTimer(
+        &self,
+        handler: *mut ITimerHandler,
+        milliseconds: TimerInterval,
+    ) -> tresult {
+        // SAFETY: as above.
+        unsafe { self.run_loop.registerTimer(handler, milliseconds) }
+    }
+
+    unsafe fn unregisterTimer(&self, handler: *mut ITimerHandler) -> tresult {
+        // SAFETY: as above.
+        unsafe { self.run_loop.unregisterTimer(handler) }
+    }
 }
 
 impl IPlugFrameTrait for Frame {

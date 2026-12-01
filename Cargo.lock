@@ -1193,6 +1193,7 @@ dependencies = [
  "hapto-testkit",
  "hapto-ump",
  "hapto-undo",
+ "libc",
  "loom",
  "proptest",
  "raw-window-handle",

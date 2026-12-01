@@ -305,26 +305,24 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 ## Threads
 
 - [Main](docs/glossary.md#main-thread): owns the plugin, builds the `Processor`
-  at activation, with learn's audio side when the parts have learn on, and
-  takes both back at deactivation. An activation ticks the parts first, so a
-  load the host made just before it is applied when the plugin builds, and
-  plays from the first block. A tick, about 60 times a second, ticks the
-  parts the plugin keeps, then calls `Plugin::idle`, then tells the host of
-  the plugin's [edits](docs/glossary.md#edit) and of state it does not list
-  that changed, then ticks each open editor
-  ([a plugin's editor][editor]); no editor runs a timer of its own. A page's
-  messages arrive on this thread too, from its message loop, outside any
-  tick. A session
-  restore applies to its participants in the parts' tick; `Driver::tick`
-  (`parts.rs`) says what it ticks, and in what order. The engine reaches the
-  parts through a `Driver`, which does not keep them alive, so a plugin that
-  drops its parts is not ticked. The JUCE adapter ticks through JUCE on
-  every platform, and the standalone app from its window's event loop. The
-  VST3 exporter runs its own timer on Windows and macOS, and refuses to build
-  for any other platform. There nothing would tick it: no edit
-  would reach the host, and a load would never apply session sections to their
-  participants ([what ticks a plugin][tick], [when a restore
-  applies][applies]).
+  at activation, with learn's audio side when the parts have learn on, and takes
+  both back at deactivation. An activation ticks the parts first, so a load the
+  host made just before it is applied when the plugin builds, and plays from the
+  first block. A tick, about 60 times a second, ticks the parts the plugin
+  keeps, then calls `Plugin::idle`, then tells the host of the plugin's
+  [edits](docs/glossary.md#edit) and of state it does not list that changed,
+  then ticks each open editor ([a plugin's editor][editor]); no editor runs a
+  timer of its own. A page's messages arrive on this thread too, from its
+  message loop, outside any tick. A session restore applies to its participants
+  in the parts' tick; `Driver::tick` (`parts.rs`) says what it ticks, and in
+  what order. The engine reaches the parts through a `Driver`, which does not
+  keep them alive, so a plugin that drops its parts is not ticked. The JUCE
+  adapter ticks through JUCE on every platform, and the standalone app from its
+  window's event loop. The VST3 exporter runs its own timer, on the host's run
+  loop on Linux, and refuses to build for a platform other than Windows, macOS
+  and Linux. There nothing would tick it: no edit would reach the host, and a
+  load would never apply session sections to their participants ([what ticks a
+  plugin][tick], [when a restore applies][applies]).
 - Audio: owns the processor and learn's audio side, and never waits. A host
   write may arrive here, and so may the C interface's `get`, which the JUCE
   adapter's parameter reads call there ([the C interface][cabi]). The audio
