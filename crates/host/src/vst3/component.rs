@@ -61,6 +61,7 @@ use crate::engine::{
     Engine, HostLink, MAX_SKIPPED_QUEUES, MidiIn, Outcome, Points, Release, Restart, Setup,
     TAIL_INFINITE, TAIL_NONE,
 };
+use crate::faults::report_line;
 use crate::layout::Width;
 use crate::{MAX_STATE_BYTES, Plugin, first_width, widths};
 use buses::{arrangement, bus_channels, channels_of, has_input, set_silence_flags, silence};
@@ -124,22 +125,31 @@ pub(crate) enum Clock {
     /// Only the test host's own calls.
     #[cfg(any(test, feature = "test-host"))]
     ByHand,
-    /// The thread's own event loop, on Windows and macOS.
-    Thread,
-    /// The host's run loop, on Linux: the one that the host passed the
-    /// factory, or with `None`, the ones that open editors' frames offer.
-    RunLoop(Option<ComPtr<IRunLoop>>),
+    /// A timer from this source.
+    Timer(Source),
+    /// A run loop that `initialize` looks for, because the host passed the
+    /// factory none: the one that `initialize`'s context offers, or else the
+    /// ones that editors' frames offer.
+    AtInitialize,
 }
 
 impl Clock {
-    /// This system's clock, given the run loop that the host passed the
-    /// factory, if it passed one.
+    /// Returns this system's clock, given the run loop that the host passed
+    /// the factory, if it passed one.
     pub(crate) fn of_system(run_loop: Option<ComPtr<IRunLoop>>) -> Clock {
         if cfg!(target_os = "linux") {
-            Clock::RunLoop(run_loop)
+            Clock::of_run_loop(run_loop)
         } else {
-            Clock::Thread
+            Clock::Timer(Source::Thread)
         }
+    }
+
+    /// Returns the clock of a host that passes its run loop, as a Linux host
+    /// does, given the one that it passed the factory, if it passed one.
+    pub(crate) fn of_run_loop(run_loop: Option<ComPtr<IRunLoop>>) -> Clock {
+        run_loop.map_or(Clock::AtInitialize, |run_loop| {
+            Clock::Timer(Source::RunLoop(run_loop))
+        })
     }
 }
 
@@ -288,14 +298,23 @@ impl<P: Plugin> Component<P> {
     }
 
     /// Starts what ticks the instance, as its clock says, on its main
-    /// thread.
-    fn start_clock(&self, engine: &Engine<P, Handler>) {
+    /// thread. `context` is the one that the host passed `initialize`.
+    fn start_clock(&self, engine: &Engine<P, Handler>, context: Option<ComRef<'_, FUnknown>>) {
         match &self.clock {
             #[cfg(any(test, feature = "test-host"))]
             Clock::ByHand => {}
-            Clock::Thread => engine.start_timer(Source::Thread),
-            Clock::RunLoop(Some(run_loop)) => engine.start_timer(Source::RunLoop(run_loop.clone())),
-            Clock::RunLoop(None) => engine.tick_from_frames(),
+            Clock::Timer(source) => engine.start_timer(source.clone()),
+            Clock::AtInitialize => match context.and_then(|context| context.cast::<IRunLoop>()) {
+                Some(run_loop) => engine.start_timer(Source::RunLoop(run_loop)),
+                None => {
+                    report_line(&format!(
+                        "hapto: {}: the host passed the plugin no run loop, so the plugin \
+                         ticks only while its editor is open.",
+                        P::INFO.name
+                    ));
+                    engine.tick_from_frames();
+                }
+            },
         }
     }
 
@@ -501,7 +520,7 @@ impl<P: Plugin> std::fmt::Debug for Component<P> {
 }
 
 impl<P: Plugin> IPluginBaseTrait for Component<P> {
-    unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+    unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
         self.guard(kInternalError, || {
             let mut built = false;
             let owned = self.engine.get_or_init(|| {
@@ -516,7 +535,11 @@ impl<P: Plugin> IPluginBaseTrait for Component<P> {
                 return kResultFalse;
             }
             if built {
-                self.start_clock(engine);
+                // SAFETY: the SDK's contract: `context` is null or the host's
+                // live context during the call. A run loop cast from it gets
+                // the reference that the timer keeps.
+                let context = unsafe { ComRef::from_raw(context) };
+                self.start_clock(engine, context);
             }
             kResultOk
         })

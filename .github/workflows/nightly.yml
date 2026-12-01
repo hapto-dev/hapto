@@ -75,8 +75,9 @@ jobs:
           PROPTEST_CASES: "4"
 
   # The host crate's tests again on Windows, where the VST3 view attaches to
-  # an HWND, as the job above runs them with an X11 window. The core crates'
-  # tests are the same on both systems and stay there.
+  # an HWND. The job above runs them on Linux, where it attaches to an X11
+  # window. The core crates' tests are the same on both systems and stay
+  # there.
   miri-windows:
     name: miri windows (${{ matrix.borrows }})
     runs-on: windows-2025

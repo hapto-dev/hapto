@@ -10,10 +10,10 @@
 //! fault. The editor is driven through the engine's [`EditorSlot`], which
 //! puts off what a host asks from inside another of the editor's calls.
 //!
-//! On Windows a view's size is in the screen's pixels, and an editor's in
-//! logical ones, so the view converts with the scale the host last gave. A
-//! scale that changes while the editor is open asks the host's frame for the
-//! size the editor now needs.
+//! A view's size is in the screen's pixels, and an editor's in logical ones,
+//! so the view converts with the scale the host last gave. A scale that
+//! changes while the editor is open asks the host's frame for the size the
+//! editor now needs.
 //!
 //! Each system's file, `view/win32.rs` or `view/x11.rs`, names the platform
 //! type that the view attaches to and converts the host's window to a
@@ -405,7 +405,8 @@ impl<P: Plugin> IPlugViewTrait for View<P> {
     }
 
     unsafe fn setFrame(&self, frame: *mut IPlugFrame) -> tresult {
-        self.call(kInternalError, |state, slot| {
+        // Held, because moving the timer reaches the host's run loop.
+        self.call_held(kInternalError, |state, slot| {
             // SAFETY: the SDK's contract: `frame` is null or the host's live
             // frame during the call; `to_com_ptr` adds a reference, which
             // keeps it alive until the next `setFrame` or the view's drop.

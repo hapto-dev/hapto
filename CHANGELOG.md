@@ -317,8 +317,8 @@ window anywhere but Windows.
   examples declare theirs this way.
 - The VST3 exporter (`export_vst3!`), for Windows, macOS and Linux, with its
   own main-thread timer. On Linux the timer runs on the run loop that the host
-  passes the factory, or else on an open editor's frame's, and the view
-  attaches to the host's X11 window.
+  passes the factory or `initialize`, or else on the run loop of an open
+  editor's frame, and the view attaches to the host's X11 window.
 - The C interface (`export_cabi!`) and its generated header, `include/hapto.h`,
   which asserts every struct's layout as Rust laid it out.
 - One exporter core under both. The core catches every panic at the boundary,
@@ -342,13 +342,13 @@ window anywhere but Windows.
   instance's timer ticks an open editor after `Plugin::idle`. An editor that
   fails to open is a fault with its reason, a panic in its `open`, its tick or
   its drop is a fault, an editor whose tick panicked is closed, and the host and
-  the audio go on. `vst3::TestView` drives a view in tests, and on Windows
-  attaches it to a `vst3::HiddenWindow`, which gives a real editor a window that
-  is never shown and says what the editor left in it.
-- `hapto-host`: on Windows, once an editor has opened, the plugin's module stays
-  loaded until the process ends, so what the editor left with the host stays
-  valid when the host unloads the module and loads it again. The plugin's file
-  stays in use until the host exits.
+  the audio go on. `vst3::TestView` drives a view in tests, and attaches it to a
+  `vst3::HiddenWindow`, which gives a real editor a window that is never shown
+  and says what the editor left in it.
+- `hapto-host`: on Windows and Linux, once an editor has opened, the plugin's
+  module stays loaded until the process ends, so what the editor left with the
+  host stays valid when the host unloads the module and loads it again. The
+  plugin's file stays in use until the host exits.
 - `hapto-bridge`: the page protocol, versioned, with its TypeScript generated
   from the Rust types and a check that the version moves when a message's shape
   does. Decoding refuses a position outside 0 to 1, from either side.

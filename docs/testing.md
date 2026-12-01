@@ -82,7 +82,7 @@ real-time sanitizer, which needs Linux.
 | `rust`: Gate matrix (release) | The example EQ through both exporters allocates nothing and equals the processor driven directly, across block sizes, sample rates and layouts (section 2). |
 | `rust`: Docs | Every doc builds with no warning, broken link included. |
 | `doc examples` (Windows, pinned nightly) | Every struct, enum, trait, function and macro a user can reach has a Rust example, in every library crate under `crates/` (see [Doc examples](#doc-examples)). |
-| `linux` | The code is formatted, and every crate with its default features, so the examples as VST3 modules, builds, passes clippy and passes its tests, gates and matrix on Linux, the VST3 view's in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). |
+| `linux` | The code is formatted. Every crate builds with its default features, which build the examples as VST3 modules, and passes clippy, its tests, gates and matrix on Linux. The VST3 view's tests run in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). |
 | `hapto.h` | The header compiles as C11 and C++11 for x86_64 and aarch64, so its size and offset assertions hold for both. |
 | `cross check` (aarch64 Linux, aarch64 Android) | The core, the bridge and the C interface type-check for those targets. Nothing is linked or run. |
 | `cargo deny` | Every dependency of the workspace has a licence `deny.toml` lists, no advisory applies (three are named there: two in the benchmark harness, and one in the GTK bindings' macros), no source is outside crates.io. It does not read `fuzz/`, which is outside the workspace and whose libFuzzer is under NCSA. |
@@ -398,8 +398,10 @@ The rules the exporters share are tested through both test hosts with one body
 each (`crates/host/src/engine/tests.rs`). The thread timer on macOS runs only
 in CI's macOS job. The run loop timer, which a Linux VST3 host drives, runs
 on every system against the test host's run loop (`TestRunLoop`), passed in
-the factory's context, only in views' frames, or nowhere. A test fires that
-loop by hand, from another thread too, so it waits on no clock.
+the factory's context, in `initialize`'s, only in views' frames, or nowhere.
+A test fires that loop by hand, from another thread too, so it waits on no
+clock. The tests that give views frames run only where the exporter offers a
+view, on Windows and Linux.
 
 Two tools cover what real threads cannot make happen on demand:
 
@@ -497,15 +499,15 @@ MIRIFLAGS="-Zmiri-ignore-leaks -Zmiri-tree-borrows" cargo +nightly miri test -p 
 
 `-Zmiri-ignore-leaks` is needed because some tests leak an instance on purpose.
 A release or destroy on another thread, or from a host callback inside a tick,
-must leak what a tick may still reach. Eight tests are ignored on Linux, and
-nine on Windows. Seven need a real timer, one reads 64 MiB of stream, which is
-too slow to interpret, and on Windows one makes real windows. The
+must leak what a tick may still reach. Nine tests are ignored on Linux and on
+Windows. Seven need a real timer, one reads 64 MiB of stream, which is too slow
+to interpret, and one makes real windows. The
 channel staging's model test, which tries 86,730 ways a host can hand its
 buffers, runs every 863rd of them, about a hundred, under miri.
 
 The nightly workflow runs this under both models, on Linux and again on Windows,
-since the VST3 view's tests build on Windows alone: a view attaches to an `HWND`
-only. On Linux it also runs the core crates' unit tests, the UMP crate's
+because the VST3 view attaches to an X11 window on one and an `HWND` on the
+other. On Linux it also runs the core crates' unit tests, the UMP crate's
 integration tests and `hapto-learn`'s capture, dispatch, saved and targets
 tests, with `-Zmiri-disable-isolation` and four property cases. Learn's four
 take about 20 seconds under either model on Windows. Its ceiling test maps 4,096

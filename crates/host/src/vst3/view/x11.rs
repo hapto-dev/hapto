@@ -1,6 +1,6 @@
-//! The view on Linux, where it attaches to an X11 window. A host that offers
-//! a Wayland surface as well asks for it by its own platform type, which the
-//! view declines, so the host gives it an X11 window instead.
+//! The view on Linux, where it attaches to an X11 window. A host that also
+//! offers a Wayland surface first asks whether the view supports
+//! `WaylandSurfaceID`. The view declines, so the host gives it an X11 window.
 
 use std::ffi::{CStr, c_ulong, c_void};
 

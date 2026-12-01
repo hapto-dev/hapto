@@ -205,6 +205,8 @@ pub struct Options {
 /// Where a [`TestHost`] passes the plugin its run loop, VST3's `IRunLoop`,
 /// which the exporter's timer runs from on Linux. A test host made by
 /// [`with`](TestHost::with) passes it in the factory's context.
+///
+/// Each place is one that some Linux host uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     not(test),
@@ -216,9 +218,12 @@ pub struct Options {
 pub(crate) enum RunLoopIn {
     /// In the context that the host gives the plugin's factory, as the SDK
     /// asks a Linux host to. The timer runs for the instance's life.
-    Context,
-    /// Only in each view's frame, as some Linux hosts do. The timer runs
-    /// only while a view has a frame.
+    Factory,
+    /// In the context that the host gives the instance's `initialize`. The
+    /// timer runs for the instance's life.
+    Initialize,
+    /// Only in each view's frame. The timer runs only while a view has a
+    /// frame.
     Frames,
     /// Nowhere, so the instance never ticks on Linux.
     Nowhere,
@@ -329,15 +334,15 @@ impl<P: Plugin> TestHost<P> {
         } else {
             |_| Clock::ByHand
         };
-        Self::through_factory(options.created_elsewhere, RunLoopIn::Context, clock)
+        Self::through_factory(options.created_elsewhere, RunLoopIn::Factory, clock)
     }
 
-    /// Creates and initializes an instance whose timer runs from the host's
-    /// run loop on every system, as Linux's does, wherever `run_loop` says
-    /// that the host passes it.
+    /// Creates and initializes an instance that ticks from the host's run
+    /// loop on every system, as on Linux. `run_loop` says where the host
+    /// passes it.
     #[cfg(test)]
     pub(crate) fn on_run_loop(run_loop: RunLoopIn) -> Self {
-        Self::through_factory(false, run_loop, Clock::RunLoop)
+        Self::through_factory(false, run_loop, Clock::of_run_loop)
     }
 
     /// Creates an instance through the plugin's factory, as a host does, on
@@ -350,17 +355,17 @@ impl<P: Plugin> TestHost<P> {
         clock: fn(Option<ComPtr<IRunLoop>>) -> Clock,
     ) -> Self {
         let run_loop = TestRunLoop::new();
-        let context = (run_loop_in == RunLoopIn::Context)
+        let context = (run_loop_in == RunLoopIn::Factory)
             .then(|| run_loop.to_com_ptr::<FUnknown>())
             .flatten();
         let make = move || {
-            let factory = Factory::<P>::with_clock(clock);
+            let factory = Factory::<P>::new();
             if let Some(context) = context {
                 // SAFETY: a live context, which the factory keeps a
                 // reference to if it takes it.
                 unsafe { factory.setHostContext(context.as_ptr()) };
             }
-            Component::<P>::wrap(factory.clock())
+            Component::<P>::wrap(factory.instance_clock(clock))
         };
         let component = if elsewhere {
             std::thread::spawn(make)
@@ -413,11 +418,18 @@ impl<P: Plugin> TestHost<P> {
             .to_com_ptr::<IEditController>()
             .expect("its own controller");
         let handler = ComWrapper::new(Recorder::default());
+        let with_run_loop = (run_loop_in == RunLoopIn::Initialize)
+            .then(|| run_loop.to_com_ptr::<FUnknown>())
+            .flatten();
+        let context = with_run_loop
+            .as_ref()
+            .map_or(std::ptr::null_mut(), ComPtr::as_ptr);
         // SAFETY: the component was just made and these interfaces hold it.
-        // `initialize` takes a null context; the handler is a live
+        // The context is null or a live run loop, which the instance keeps a
+        // reference to if it takes it. The handler is a live
         // `IComponentHandler`, and the component keeps its own reference.
         unsafe {
-            assert_eq!(plugin.initialize(std::ptr::null_mut()), kResultOk);
+            assert_eq!(plugin.initialize(context), kResultOk);
             let recorder = handler
                 .as_com_ref::<IComponentHandler>()
                 .expect("a handler")

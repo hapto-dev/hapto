@@ -33,12 +33,12 @@ use serde_json::{Map, Value as Json};
 use super::component::{Clock, Component};
 use super::test_host::{BusEvent, Recorder, Stream};
 use super::{HostCall, RESTART_LATENCY, RESTART_VALUES, Refused, TestHost, plugin_factory};
-use crate::engine::timer::pump;
+use crate::engine::timer::{Source, pump};
 use crate::faults::{thread_faults, written};
 use crate::layout::{AnyLayout, Stereo, Width};
 use crate::{
-    AuCodes, Block, Category, Feature, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
-    Tail,
+    AuCodes, Block, Category, Editor, Feature, ParentWindow, Parts, Plugin, PluginInfo,
+    ProcessSetup, Processor, Size, Status, Tail,
 };
 
 mod midi;
@@ -66,6 +66,27 @@ impl Params for Table {
         p.extend(PARAMS.iter().copied());
         Table
     }
+}
+
+/// An editor that does nothing.
+struct Blank;
+
+impl Editor for Blank {
+    fn size(&self) -> Size {
+        Size {
+            width: 320,
+            height: 200,
+        }
+    }
+
+    fn open(&mut self, _parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
+        Ok(())
+    }
+
+    fn close(&mut self) {}
+    fn set_size(&mut self, _size: Size) {}
+    fn set_scale(&mut self, _scale: f64) {}
+    fn tick(&mut self) {}
 }
 
 /// What the probe was asked to do and what it saw, shared by the plugin and
@@ -1780,11 +1801,11 @@ impl Plugin for WithSession {
     }
 }
 
-/// The exporter's own timer ticks the plugin through this thread's loop,
-/// with no tick by hand: on macOS, the run loop timer, which CI checks only
-/// there.
+/// The exporter's own timer ticks the plugin with no tick by hand: a
+/// window's timer on Windows, a run loop timer on macOS, which CI checks only
+/// there, and the host's run loop on Linux.
 #[test]
-#[cfg_attr(miri, ignore = "no thread timer under Miri")]
+#[cfg_attr(miri, ignore = "it waits on a real timer")]
 fn the_timer_ticks_the_plugin_and_a_host_load_reaches_its_session() {
     let host = TestHost::<WithSession>::with_timer();
     assert!(host.pump_until(|| TICKS.with(Cell::get) >= 3), "ticked");
@@ -1801,7 +1822,7 @@ fn the_timer_ticks_the_plugin_and_a_host_load_reaches_its_session() {
 /// through this thread's loop, and blocks with queues of points at offsets
 /// on a third thread while this one pumps.
 #[test]
-#[cfg_attr(miri, ignore = "no thread timer under Miri")]
+#[cfg_attr(miri, ignore = "it waits on a real timer")]
 fn a_host_on_three_threads_with_real_ticks_and_points_at_offsets() {
     let host = TestHost::<Probe>::with(super::Options {
         created_elsewhere: true,
@@ -1973,7 +1994,7 @@ fn a_bus_wider_than_stereo_is_refused_by_name() {
 /// A component with its own timer, initialized on this thread, which runs
 /// the timer; and the timer's handle.
 fn ticking() -> (ComWrapper<Component<Probe>>, crate::engine::timer::Handle) {
-    let component = Component::<Probe>::wrap(Clock::Thread);
+    let component = Component::<Probe>::wrap(Clock::Timer(Source::Thread));
     let plugin = component.as_com_ref::<IComponent>().expect("a component");
     // SAFETY: a call on a live component, passing no pointer.
     let initialized = unsafe { plugin.initialize(std::ptr::null_mut()) };
@@ -1994,7 +2015,7 @@ fn pump_until(mut done: impl FnMut() -> bool) -> bool {
 /// The tick's pointer to the engine is valid only while the timer that
 /// holds it lives: a release that frees the engine must stop it first.
 #[test]
-#[cfg_attr(miri, ignore = "no thread timer under Miri")]
+#[cfg_attr(miri, ignore = "it waits on a real timer")]
 fn no_tick_reaches_a_released_instance() {
     let host = TestHost::<Probe>::with_timer();
     assert!(
@@ -2193,30 +2214,8 @@ fn a_refused_declaration_builds_no_instance_and_says_why_through_the_vst3_export
 #[cfg(not(any(windows, target_os = "linux")))]
 #[test]
 fn with_no_window_type_a_plugin_with_an_editor_offers_no_view() {
-    use crate::{Editor, ParentWindow, Size};
-
     thread_local! {
         static ASKED: Cell<bool> = const { Cell::new(false) };
-    }
-
-    struct Blank;
-
-    impl Editor for Blank {
-        fn size(&self) -> Size {
-            Size {
-                width: 320,
-                height: 200,
-            }
-        }
-
-        fn open(&mut self, _parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
-            Ok(())
-        }
-
-        fn close(&mut self) {}
-        fn set_size(&mut self, _size: Size) {}
-        fn set_scale(&mut self, _scale: f64) {}
-        fn tick(&mut self) {}
     }
 
     struct WithEditor;

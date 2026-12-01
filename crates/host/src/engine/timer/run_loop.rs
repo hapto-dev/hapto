@@ -10,9 +10,9 @@
 //! from inside a tick, can't wait for that tick, so the tick ends first and is
 //! dropped as it returns.
 
-use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::{self, ThreadId};
 
 use ::vst3::Steinberg::Linux::{IRunLoop, IRunLoopTrait, ITimerHandler, ITimerHandlerTrait};
 use ::vst3::Steinberg::kResultOk;
@@ -35,15 +35,12 @@ pub(crate) struct Timer {
 #[derive(Clone)]
 pub(crate) struct Handle(ComWrapper<Handler>);
 
-thread_local! {
-    /// The handler whose tick runs on this thread, or null.
-    static TICKING: Cell<*const Handler> = const { Cell::new(std::ptr::null()) };
-}
-
 /// The COM object that the run loop calls.
 struct Handler {
     /// The tick, until it is taken. A tick holds the lock while it runs.
     tick: Mutex<Option<Tick>>,
+    /// The thread that runs the tick now, if one does.
+    ticking_on: Mutex<Option<ThreadId>>,
     /// Whether the timer was detached, after which no tick runs.
     detached: AtomicBool,
 }
@@ -64,12 +61,12 @@ impl ITimerHandlerTrait for Handler {
             return;
         };
         if let Some(run) = tick.as_ref() {
-            let outer = TICKING.replace(std::ptr::from_ref(self));
+            *self.ticking_on() = Some(thread::current().id());
             guard((), run);
-            TICKING.set(outer);
+            *self.ticking_on() = None;
         }
-        // A timer dropped inside this tick detached the handler and left the
-        // tick to go here, once it has returned.
+        // Once the handler is detached inside this tick, by `Handle::detach`
+        // or by the timer's drop, the tick is dropped here.
         if self.detached.load(Ordering::Acquire) {
             drop(tick.take());
         }
@@ -78,9 +75,16 @@ impl ITimerHandlerTrait for Handler {
 
 impl Handler {
     /// Returns whether this handler's tick runs on the calling thread, which
-    /// then holds the tick's lock.
+    /// then holds the tick's lock, even with other handlers' ticks nested
+    /// inside it.
     fn is_ticking_here(&self) -> bool {
-        TICKING.get() == std::ptr::from_ref(self)
+        *self.ticking_on() == Some(thread::current().id())
+    }
+
+    fn ticking_on(&self) -> MutexGuard<'_, Option<ThreadId>> {
+        self.ticking_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Takes the tick, after waiting for one that runs on another thread, so
@@ -95,6 +99,7 @@ impl Timer {
     pub(super) fn start(tick: Tick, run_loop: ComPtr<IRunLoop>) -> Option<Timer> {
         let handler = ComWrapper::new(Handler {
             tick: Mutex::new(Some(tick)),
+            ticking_on: Mutex::new(None),
             detached: AtomicBool::new(false),
         });
         let pointer = handler.as_com_ref::<ITimerHandler>()?.as_ptr();
@@ -102,7 +107,9 @@ impl Timer {
         // a live handler, which the timer keeps until its drop unregisters it.
         if unsafe { run_loop.registerTimer(pointer, PERIOD_MS) } != kResultOk {
             // A faulty host may keep the handler that it refused and call it
-            // later, when the instance that the tick reaches may be freed.
+            // later, when the instance that the tick reaches may be freed and
+            // the module unloaded.
+            module::keep_loaded();
             handler.take_tick();
             return None;
         }
@@ -124,8 +131,10 @@ impl Drop for Timer {
         }
         if self.handler.is_ticking_here() {
             // The host is calling the handler now, and may have let go of it
-            // as it unregistered the timer. So the handler stays allocated,
-            // a few bytes leaked, and its tick goes once it returns.
+            // as it unregistered the timer. So this leaks one reference, which
+            // keeps the handler allocated and its module loaded, and `onTimer`
+            // drops the tick after it returns.
+            module::keep_loaded();
             self.handler.detached.store(true, Ordering::Release);
             std::mem::forget(self.handler.clone());
         } else {

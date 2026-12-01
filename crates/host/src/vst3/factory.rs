@@ -3,7 +3,6 @@
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use ::vst3::Steinberg::Linux::IRunLoop;
@@ -19,7 +18,6 @@ use ::vst3::{Class, ComPtr, ComRef};
 use super::component::{Clock, class_id, create};
 use super::text::{copy_utf8, copy_utf16};
 use crate::Plugin;
-use crate::faults::report_line;
 
 /// The SDK version a class reports.
 const SDK_VERSION: &str = "VST 3.8.0";
@@ -31,47 +29,22 @@ pub(crate) struct Factory<P> {
     /// The run loop that the host passed in its context, for the instances
     /// made after.
     run_loop: Mutex<Option<ComPtr<IRunLoop>>>,
-    /// Picks an instance's clock, given that run loop.
-    clock: fn(Option<ComPtr<IRunLoop>>) -> Clock,
-    /// Whether the line saying that the host passed no run loop was written.
-    warned: AtomicBool,
     plugin: PhantomData<fn() -> P>,
 }
 
 impl<P: Plugin> Factory<P> {
     pub(crate) fn new() -> Self {
-        Self::with_clock(Clock::of_system)
-    }
-
-    /// Makes a factory whose instances tick as `clock` picks, given the run
-    /// loop that the host passed, for the test host.
-    pub(crate) fn with_clock(clock: fn(Option<ComPtr<IRunLoop>>) -> Clock) -> Self {
         Factory {
             run_loop: Mutex::new(None),
-            clock,
-            warned: AtomicBool::new(false),
             plugin: PhantomData,
         }
     }
 
-    /// Returns the clock of an instance made now. When the instance would
-    /// tick only while an editor is open, because the host passed no run
-    /// loop, it writes a line that says so, once.
-    pub(crate) fn clock(&self) -> Clock {
-        let run_loop = self
-            .run_loop
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let clock = (self.clock)(run_loop);
-        if matches!(clock, Clock::RunLoop(None)) && !self.warned.swap(true, Ordering::Relaxed) {
-            report_line(&format!(
-                "hapto: {}: the host passed the plugin's factory no run loop, so the plugin \
-                 ticks only while its editor is open.",
-                P::INFO.name
-            ));
-        }
-        clock
+    /// Returns the clock of an instance made now, as `pick` chooses it given
+    /// the run loop that the host passed, if it passed one.
+    pub(crate) fn instance_clock(&self, pick: fn(Option<ComPtr<IRunLoop>>) -> Clock) -> Clock {
+        let run_loop = self.run_loop.lock().unwrap_or_else(PoisonError::into_inner);
+        pick(run_loop.clone())
     }
 }
 
@@ -152,7 +125,7 @@ impl<P: Plugin> IPluginFactoryTrait for Factory<P> {
         // SAFETY: the SDK's contract for `createInstance` is `create`'s:
         // `interface` null or a 16-byte id, `object` null or room for one
         // pointer.
-        unsafe { create::<P>(interface, object, self.clock()) }
+        unsafe { create::<P>(interface, object, self.instance_clock(Clock::of_system)) }
     }
 }
 

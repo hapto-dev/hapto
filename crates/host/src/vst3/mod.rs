@@ -224,9 +224,9 @@ macro_rules! export_vst3 {
 
         #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         ::std::compile_error!(
-            "the VST3 exporter builds for Windows, macOS and Linux only: elsewhere it has \
+            "the VST3 exporter builds only for Windows, macOS and Linux. Elsewhere it has \
              no main-thread timer, so the plugin would never tick and a host's load would \
-             never reach its session; export the C interface for the JUCE adapter instead"
+             never reach its session. Export the C interface for the JUCE adapter instead."
         );
 
         /// The VST3 module's factory.

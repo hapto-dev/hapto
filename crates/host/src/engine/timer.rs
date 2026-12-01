@@ -35,6 +35,7 @@ use ::vst3::Steinberg::Linux::IRunLoop;
 pub(crate) type Tick = Box<dyn Fn() + Send>;
 
 /// What drives a timer.
+#[derive(Clone)]
 pub(crate) enum Source {
     /// The calling thread's own event loop.
     Thread,

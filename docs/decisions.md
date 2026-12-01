@@ -89,7 +89,7 @@ comments never cite an id: they state the reason in words, and
 | D50 | [How does each activation get learn's audio side? (L5)](#d50-learns-audio-side-per-activation) | `Learn::replace_audio()` makes a fresh one that reads the current mappings; the one handed out before keeps its last table and sees no later edit. Under an exporter the engine takes it (D91). | decided |
 | D51 | [Must a plugin be `Send`? (U5, S6, L7, H1)](#d51-whether-a-plugin-must-be-send) | No. The exporter calls the plugin and drops it on its main thread only. Only a plugin that is `Send` may leave that thread: the C interface binds it to no thread. | decided |
 | D52 | [Who makes the `RestoreClock`? (D19, D20, D39)](#d52-who-makes-the-restoreclock) | The `ParamSet`: `ParamSetBuilder::build` makes one, and nothing else can, so every history, value, list, session and load of one plugin shares one clock by construction. | decided |
-| D53 | [What ticks a plugin with no editor open? (U5, S6, L7, D47)](#d53-what-ticks-a-plugin-with-no-editor-open) | One main-thread timer per instance, at 60 Hz for the instance's life, editor open or not, ticks the plugin's parts and then calls `Plugin::idle`; the editor never ticks. The VST3 exporter and the JUCE adapter supply the timer; CLAP's exporter is to use the host's timer-support extension, and a CLAP host may lack timer support (still to settle). On Linux the VST3 exporter ticks from the run loop that the host passes to the factory. Where the host passes none, it ticks only while an editor is open, from the frame's run loop, and logs a warning. | decided |
+| D53 | [What ticks a plugin with no editor open? (U5, S6, L7, D47)](#d53-what-ticks-a-plugin-with-no-editor-open) | One main-thread timer per instance, at 60 Hz for the instance's life, editor open or not, ticks the plugin's parts and then calls `Plugin::idle`; the editor never ticks. The VST3 exporter and the JUCE adapter supply the timer; CLAP's exporter is to use the host's timer-support extension, and a CLAP host may lack timer support (still to settle). On Linux the VST3 exporter ticks from the run loop that the host passes to the factory, or else in `initialize`'s context. Where the host passes neither, it ticks only while an editor is open, from the frame's run loop, and logs a warning. | decided |
 | D54 | [What does detaching a learn target do to its mapping? (L8, L9)](#d54-detaching-a-learn-target) | Holds it. `Learn::detach` ends an arm on the target, closes its open burst once and drops the target, and its mapping becomes a held entry under its key. `unmap` is what removes a mapping. | decided |
 | D55 | [What happens to a participant whose apply panics? (S7, D14)](#d55-a-participant-whose-apply-panics) | Catch and hold: the session contains the panic as it does a failed apply, and ignores the participant's captures until a later apply succeeds, so a half-built state is never saved. | decided |
 | D56 | [Which hash names a parameter to hosts, and which ids does D22 reserve? (D31, P10)](#d56-the-hash-that-names-a-parameter) | 32-bit FNV-1a over the key's UTF-8 bytes with the top bit cleared. The builder refuses a key whose id another key already has, or that falls in `0x7FFF_0000` to `0x7FFF_FFFF`, the ids D22's proxies take. | decided |
@@ -1087,16 +1087,15 @@ its timer on it, every 16 ms. The SDK says that a host passes the run loop in
 two places, the editor's frame and the context it gives
 `IPlugFactory3::setHostContext`, so a plugin has one even with no editor open.
 The factory keeps the context's run loop, and each instance it makes after
-ticks from it for the instance's life. When a host's context has none, the
-factory writes a line saying that the plugin ticks only while its editor is
-open. The instance then ticks from the run loop of the first open editor's
-frame that offers one, and when that frame goes, the timer moves to the next
-frame's. A frame may go inside a tick, as when a host runs its loop inside
-one of the plugin's calls, so a timer stopped inside its own tick lets the
-tick finish and drops it as it returns. A host that provides neither never
-ticks the instance. JUCE's VST3 wrapper also takes the run loop from the
-context and from the frame, but it runs a message thread of its own when it
-has neither.
+ticks from it for the instance's life. An instance that the factory has no run
+loop for, because the host set no context or set it later, takes the one that
+the context of its `initialize` offers. When neither context has one, the
+instance writes a line saying that the plugin ticks only while its editor is
+open. It then ticks from the run loop of the first editor's frame that offers
+one, and when that frame goes, the timer moves to the next frame's. A host
+that provides none of these never ticks the instance. JUCE's VST3 wrapper also
+takes the run loop from the context and from the frame, but it runs a message
+thread of its own when it has neither.
 
 The JUCE adapter ticks from a `juce::Timer` on JUCE's message thread; CLAP's
 exporter is to use the host's timer-support extension. 60 Hz keeps learn's burst
@@ -3041,7 +3040,8 @@ platform type `X11EmbedWindowID`, and passes the window's id as the pointer's
 value. X11 measures a window in pixels, as Windows does, so the sizes need no
 other conversion. Using the id of a window that the host has destroyed raises
 an X error, which can end the process, but Hapto sends no X request in the
-host's process: the page's helper process does, and traps it (D119).
+host's process. Only the page's helper process sends them, and it traps the
+error (D119).
 
 **Alternatives.** The alternatives were a view that does not hold its
 component, with the engine closing views at its release, which leaves the

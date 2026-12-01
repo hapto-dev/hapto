@@ -27,30 +27,33 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// The view keeps the instance alive, so it may outlive this host.
     pub fn view(&self) -> Option<TestView> {
+        let in_frame = (self.run_loop_in == RunLoopIn::Frames).then(|| self.run_loop.clone());
+        self.view_with(in_frame)
+    }
+
+    /// Asks for a view as [`view`](Self::view) does, with a frame that offers
+    /// `run_loop`, for the exporter's own tests.
+    #[cfg(all(test, any(windows, target_os = "linux")))]
+    pub(crate) fn view_with_run_loop(
+        &self,
+        run_loop: &ComWrapper<TestRunLoop>,
+    ) -> Option<TestView> {
+        self.view_with(Some(run_loop.clone()))
+    }
+
+    /// Asks for a view, and gives it a frame that offers `run_loop`, if any.
+    fn view_with(&self, run_loop: Option<ComWrapper<TestRunLoop>>) -> Option<TestView> {
         // SAFETY: the component is alive while this host holds its
         // interfaces; the name is a terminated string valid for the call,
         // and the view comes with the one reference the result holds.
         let view = unsafe { ComPtr::from_raw(self.controller.createView(c"editor".as_ptr())) }?;
         let frame = ComWrapper::new(Frame::default());
-        let given = if self.run_loop_in == RunLoopIn::Frames {
-            let with_run_loop = RunLoopFrame {
-                frame: frame.clone(),
-                run_loop: self.run_loop.clone(),
-            };
-            ComWrapper::new(with_run_loop).to_com_ptr::<IPlugFrame>()?
-        } else {
-            frame.to_com_ptr::<IPlugFrame>()?
-        };
-        // SAFETY: the view was just made; `given` is a live frame, and the
-        // view keeps its own reference to it.
-        if unsafe { view.setFrame(given.as_ptr()) } != kResultOk {
-            return None;
-        }
-        Some(TestView {
+        let view = TestView {
             scale: view.cast::<IPlugViewContentScaleSupport>(),
             view,
             frame,
-        })
+        };
+        (view.set_frame(run_loop) == kResultOk).then_some(view)
     }
 }
 
@@ -116,8 +119,9 @@ impl TestView {
         }
     }
 
-    /// Attaches the view to the `HWND` `window`. The exporter's own tests pass
-    /// a number, any but 0, for stub editors that never touch the window.
+    /// Attaches the view to this system's window `window`. The exporter's own
+    /// tests pass a number, any but 0, for stub editors that never touch the
+    /// window.
     ///
     /// # Errors
     ///
@@ -190,8 +194,8 @@ impl TestView {
         unsafe { self.view.canResize() == kResultTrue }
     }
 
-    /// Gives the view the screen's scale, as a host does on Windows when
-    /// the window opens or moves to another screen.
+    /// Gives the view the screen's scale, as a host does when the window
+    /// opens or moves to another screen.
     ///
     /// # Errors
     ///
@@ -215,6 +219,32 @@ impl TestView {
     #[cfg(all(test, any(windows, target_os = "linux")))]
     pub(crate) fn interface(&self) -> &ComPtr<IPlugView> {
         &self.view
+    }
+
+    /// Gives the view a new frame, which offers `run_loop`, as a host may set
+    /// a view's frame again, for the exporter's own tests.
+    #[cfg(all(test, any(windows, target_os = "linux")))]
+    pub(crate) fn set_frame_again(&self, run_loop: &ComWrapper<TestRunLoop>) -> tresult {
+        self.set_frame(Some(run_loop.clone()))
+    }
+
+    /// Calls the view's `setFrame` with a frame around this one's record that
+    /// offers `run_loop`, if any, and returns the answer.
+    fn set_frame(&self, run_loop: Option<ComWrapper<TestRunLoop>>) -> tresult {
+        let given = match run_loop {
+            Some(run_loop) => ComWrapper::new(RunLoopFrame {
+                frame: self.frame.clone(),
+                run_loop,
+            })
+            .to_com_ptr::<IPlugFrame>(),
+            None => self.frame.to_com_ptr::<IPlugFrame>(),
+        };
+        let Some(given) = given else {
+            return kInvalidArgument;
+        };
+        // SAFETY: the view is alive while this holds it; `given` is a live
+        // frame, and the view keeps its own reference to it.
+        unsafe { self.view.setFrame(given.as_ptr()) }
     }
 }
 
@@ -269,14 +299,14 @@ impl Class for RunLoopFrame {
 
 impl IPlugFrameTrait for RunLoopFrame {
     unsafe fn resizeView(&self, view: *mut IPlugView, size: *mut ViewRect) -> tresult {
-        // SAFETY: the plugin's contract, which the frame's own takes as it
-        // is.
+        // SAFETY: the plugin's contract. The call passes the arguments on
+        // unchanged, and `Frame` has the same contract.
         unsafe { self.frame.resizeView(view, size) }
     }
 }
 
-// SAFETY, for each call: the plugin's contract, which the run loop's own
-// takes as it is.
+// SAFETY, for each call: the plugin's contract. Each call passes the
+// arguments on unchanged, and `TestRunLoop` has the same contract.
 impl IRunLoopTrait for RunLoopFrame {
     unsafe fn registerEventHandler(
         &self,

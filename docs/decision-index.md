@@ -586,15 +586,15 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/timer/run_loop.rs`: module, `Handler::onTimer`, `Handler::is_ticking_here`, `Timer::drop`
 - `crates/host/src/engine/timer/macos.rs`: module
 - `crates/host/src/engine/timer/windows.rs`: module
-- `crates/host/src/vst3/component.rs`: `Component::initialize`, `Clock`, `Clock::of_system`, `Component::start_clock`
-- `crates/host/src/vst3/factory.rs`: `Factory`, `Factory::clock`, `Factory::setHostContext`
+- `crates/host/src/vst3/component.rs`: `Component::initialize`, `Clock`, `Clock::of_system`, `Clock::of_run_loop`, `Component::start_clock`
+- `crates/host/src/vst3/factory.rs`: `Factory`, `Factory::instance_clock`, `Factory::setHostContext`
 - `crates/host/src/vst3/view.rs`: `View::setFrame`, `View::retire`
 - `crates/host/src/vst3/mod.rs`: module, `export_vst3`
-- `crates/host/src/engine/timer_slot.rs`: module, `FrameLoop`, `Engine::start_timer`, `Engine::tick_from_frames`, `Engine::set_frame_run_loop`, `Engine::ticker`
+- `crates/host/src/engine/timer_slot.rs`: module, `FrameLoops`, `FrameLoops::set`, `Engine::start_timer`, `Engine::tick_from_frames`, `Engine::set_frame_run_loop`, `Engine::ticker`
 - `crates/host/src/vst3/test_host.rs`: `RunLoopIn`, `TestHost::on_run_loop`, `TestHost::pump_until`
 - `crates/host/src/vst3/test_host/view.rs`: `RunLoopFrame`
 - test `crates/host/src/engine/timer/tests.rs`: `a_thread_timer_ticks_through_the_threads_loop_until_dropped`, `a_detached_thread_timer_never_ticks_again`, `a_detached_timer_s_window_stops_it_at_its_next_message`, `a_run_loop_timer_dropped_inside_its_own_tick_stops_once_the_tick_returns`
-- test `crates/host/src/vst3/tests/run_loop.rs`: `the_run_loop_in_the_factory_s_context_ticks_the_plugin_with_no_editor_open`, `with_the_run_loop_only_in_frames_the_plugin_ticks_while_a_view_has_a_frame`, `the_timer_moves_to_the_next_frame_when_the_one_it_runs_from_goes`, `a_frame_set_to_null_takes_the_timer_with_it`, `with_no_run_loop_anywhere_the_plugin_never_ticks`, `a_frame_that_goes_inside_a_tick_stops_the_timer_after_the_tick`
+- test `crates/host/src/vst3/tests/run_loop.rs`: `a_run_loop_in_either_context_ticks_the_plugin_with_no_editor_open`, `the_factory_keeps_the_run_loop_of_the_last_context_it_was_given`, `with_no_run_loop_anywhere_the_plugin_never_ticks`, `with_the_run_loop_only_in_frames_the_plugin_ticks_while_a_view_has_a_frame`, `the_timer_moves_to_the_next_frame_s_run_loop_when_the_one_it_runs_from_goes`, `a_view_that_sets_its_frame_again_keeps_its_place`, `a_frame_set_to_null_takes_the_timer_with_it`, `a_frame_that_goes_inside_a_tick_stops_the_timer_after_the_tick`, `a_frame_that_goes_inside_a_nested_tick_stops_the_timer_after_the_outer_tick`
 - test `crates/host/tests/plugin.rs`: `a_mapping_learned_after_the_session_ticks_waits_a_tick_for_the_save`
 
 ### D54. Detaching a learn target
