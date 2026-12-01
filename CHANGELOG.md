@@ -436,30 +436,32 @@ window on macOS.
   plugin driven by an app of its own with no host, through the same engine.
   With the feature, a fault's line goes to stderr on Windows too, the app's
   terminal.
-- `hapto-standalone`: a plugin as an app of its own, on Windows, which a plugin
-  crate's binary runs: its editor in a window, a test signal through it to the
-  system's audio output, which it follows to a new default output, and its
-  saved block kept between runs. A plugin that takes MIDI hears every MIDI
+- `hapto-standalone`: a plugin as an app of its own, on Windows and Linux, which
+  a plugin crate's binary runs: its editor in a window, a test signal through it
+  to the system's audio output, which it follows to a new default output, and
+  its saved block kept between runs. A plugin that takes MIDI hears every MIDI
   input the computer has, merged as a host merges them, opened and closed as
-  devices come and go, and a line names each, and one that sends MIDI sends
-  it to the outputs its binary chooses, each message at its frame. `App` says
-  in code, before the app runs, which devices open, a filter for each
-  direction, every input and no output by default. A device that another app
-  held is tried again each second, and lines say when a direction's filter
-  passes no device and when MIDI was dropped. Its title counts the plugin's
-  faults. Its dev
-  host, `cargo hapto dev --host`, runs the plugin through the VST3 exporter or
-  the C interface in process, in a window of the plugin's own with a bar that
-  names the format, and a settings window of what the host sees, a tab each,
-  which switches between the two formats keeping the saved block. It changes the
-  audio as a host does: the sample rate, of those the device takes, and the most
-  frames a block holds, each by reactivating the plugin, blocks cut as the
-  device asks, at the maximum, at random or at awkward lengths, and the test
-  signal; it stops and starts processing. It lists the parameters as the host
-  does, each with its kind and the MIDI learn mappings that name it, logs what
-  the plugin tells the host and what the dev host does to the plugin, and shows
-  the saved block and how its first load went. A block the plugin refused is
-  kept for the next run rather than saved over.
+  devices come and go, and a line names each, and one that sends MIDI sends it
+  to the outputs its binary chooses, each message at its frame. `App` says in
+  code, before the app runs, which devices open, a filter for each direction,
+  every input and no output by default. A device that another app held is tried
+  again each second, and lines say when a direction's filter passes no device
+  and when MIDI was dropped. Its title counts the plugin's faults. On Linux its
+  window is an X11 window, it
+  plays through ALSA's default device, and its page runs in the helper beside
+  its executable, which `cargo hapto dev` builds and puts there. Its dev host
+  (`cargo hapto dev --host`, Windows only) runs the plugin through the VST3
+  exporter or the C interface in process, in a window of the plugin's own with a
+  bar that names the format, and a settings window of what the host sees, a tab
+  each, which switches between the two formats keeping the saved block. It
+  changes the audio as a host does: the sample rate, of those the device takes,
+  and the most frames a block holds, each by reactivating the plugin, blocks cut
+  as the device asks, at the maximum, at random or at awkward lengths, and the
+  test signal; it stops and starts processing. It lists the parameters as the
+  host does, each with its kind and the MIDI learn mappings that name it, logs
+  what the plugin tells the host and what the dev host does to the plugin, and
+  shows the saved block and how its first load went. A block the plugin refused
+  is kept for the next run rather than saved over.
 - `hapto-host`: `vst3::TestView::attach` attaches a test host's view to any
   window of the caller's that gives a handle, and `vst3::ChildWindow` is a
   window inside one of the caller's for it, placed where a host wants the

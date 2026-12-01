@@ -6,16 +6,16 @@
 #[cfg(test)]
 mod tests;
 
-#[cfg(any(feature = "dev-host", test))]
+#[cfg(any(hapto_dev_host, test))]
 /// The sample rates the dev host offers, of the ones the device takes: the
 /// rates a host runs a plugin at.
 pub(crate) const STANDARD_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 
-#[cfg(any(feature = "dev-host", test))]
+#[cfg(any(hapto_dev_host, test))]
 /// The most frames a block holds, as the dev host offers it.
 pub(crate) const MAX_BLOCKS: [usize; 8] = [32, 64, 128, 256, 512, 1024, 2048, 4096];
 
-#[cfg(any(feature = "dev-host", test))]
+#[cfg(any(hapto_dev_host, test))]
 /// The maximum a block plan starts with.
 pub(crate) const DEFAULT_MAX: usize = 512;
 
@@ -34,7 +34,7 @@ pub enum Blocks {
     Awkward,
 }
 
-#[cfg(any(feature = "dev-host", test))]
+#[cfg(any(hapto_dev_host, test))]
 impl Blocks {
     /// Every plan, in the order the settings window lists them.
     pub(crate) const ALL: [Blocks; 4] = [
@@ -70,7 +70,7 @@ impl Blocks {
     }
 
     /// Returns the lengths it gives, in a line.
-    #[cfg(all(hapto_app, feature = "dev-host"))]
+    #[cfg(hapto_dev_host)]
     pub(crate) fn text(self) -> &'static str {
         match self {
             Blocks::Device => "Its buffers, cut at the block size.",
@@ -103,7 +103,7 @@ impl Blocks {
     }
 }
 
-#[cfg(any(feature = "dev-host", test))]
+#[cfg(any(hapto_dev_host, test))]
 /// The audio settings the plugin runs with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -115,7 +115,7 @@ pub(crate) struct Settings {
     pub(crate) blocks: Blocks,
 }
 
-#[cfg(any(feature = "dev-host", test))]
+#[cfg(any(hapto_dev_host, test))]
 impl Settings {
     /// Returns the settings a run starts with on a device at `rate`.
     pub(crate) fn starting(rate: u32) -> Settings {
@@ -147,7 +147,7 @@ impl Settings {
     }
 }
 
-#[cfg(any(feature = "dev-host", test))]
+#[cfg(any(hapto_dev_host, test))]
 /// Returns the standard rates within any of `ranges`, each the lowest and
 /// the highest rate one configuration of the device takes, and the device's
 /// own `default` rate, in order.

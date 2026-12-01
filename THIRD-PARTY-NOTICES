@@ -462,9 +462,9 @@ word but for the brackets around the placeholders of its appendix. It has no
 A standalone app built with hapto-standalone
 ===============================================================================
 
-An app a plugin crate builds with `hapto-standalone`, on Windows, carries what
-its plugin carries, above, and the works below besides: its window and its
-audio device, and what they bring with them.
+An app a plugin crate builds with `hapto-standalone`, on Windows or Linux,
+carries what its plugin carries, above, and the works below besides: its
+window and its audio device, and what they bring with them.
 
 -------------------------------------------------------------------------------
 cpal (the RustAudio project), version 0.18.2
@@ -479,12 +479,11 @@ word but for the brackets around the placeholders of its appendix. It has no
 audio_thread_priority (Paul Adenot), version 0.35.1
 -------------------------------------------------------------------------------
 
-`cpal` raises the priority of the app's audio thread through the
+On Windows, `cpal` raises the priority of the app's audio thread through the
 `audio_thread_priority` crate, version 0.35.1, unmodified. Its source is
-available from crates.io
-(https://crates.io/crates/audio_thread_priority/0.35.1) and from
-https://github.com/padenot/audio_thread_priority. Its notice, from Exhibit A
-of the licence its `LICENSE` file carries:
+available from crates.io (https://crates.io/crates/audio_thread_priority/0.35.1)
+and from https://github.com/padenot/audio_thread_priority. Its notice, from
+Exhibit A of the licence its `LICENSE` file carries:
 
   This Source Code Form is subject to the terms of the Mozilla Public
   License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -530,3 +529,190 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+===============================================================================
+A standalone app on Linux
+===============================================================================
+
+On Linux, an app built with `hapto-standalone` also carries the works below,
+which its window uses to reach X11 and its audio and MIDI devices use to reach
+ALSA. The page's helper, `hapto-webview-helper`, ships beside the app, and
+carries the works that the plugin's section names for it.
+
+-------------------------------------------------------------------------------
+alsa-sys (diwic), version 0.4.0
+-------------------------------------------------------------------------------
+
+The app reaches ALSA through `alsa-sys`, for its audio device through `cpal`
+and for its MIDI devices. Its notice, as its `LICENSE` file gives it:
+
+MIT License
+
+Copyright (c) 2018 diwic
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+calloop and dlib (Victor Berger), versions 0.13.0 and 0.5.3
+-------------------------------------------------------------------------------
+
+winit's X11 backend carries `calloop`, its event loop, and `dlib`, through which
+`xkbcommon-dl` loads libxkbcommon. The notice in each crate's `LICENSE.txt` is
+the same but for its year, 2015 for `dlib`. The notice, as `calloop`'s
+`LICENSE.txt` gives it:
+
+Copyright (c) 2018 Victor Berger
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+-------------------------------------------------------------------------------
+slab (Carl Lerche), version 0.4.12
+-------------------------------------------------------------------------------
+
+The app carries `slab`, through `calloop`. Its notice, as its `LICENSE` file
+gives it:
+
+Copyright (c) 2019 Carl Lerche
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+-------------------------------------------------------------------------------
+x11-dl (the x11-rs project), version 2.21.0
+-------------------------------------------------------------------------------
+
+winit's X11 backend calls Xlib through `x11-dl`. Its `LICENSE-MIT` file
+names no copyright holder. Its notice, as that file gives it:
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+-------------------------------------------------------------------------------
+xkbcommon-dl (Kirill Chibisov), version 0.4.2
+-------------------------------------------------------------------------------
+
+winit's X11 backend reads the keyboard through `xkbcommon-dl`. Its notice, as
+its `LICENSE` file gives it:
+
+The MIT License (MIT)
+
+Copyright (c) 2023 Kirill Chibisov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+libloading (Simonas Kazlauskas), version 0.8.9
+-------------------------------------------------------------------------------
+
+`dlib` and `x11rb` load libraries through `libloading`. Its notice, as its
+`LICENSE` file gives it:
+
+Copyright © 2015, Simonas Kazlauskas
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without
+fee is hereby granted, provided that the above copyright notice and this permission notice appear
+in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+-------------------------------------------------------------------------------
+gethostname (Sebastian Wiesner), version 1.1.0
+-------------------------------------------------------------------------------
+
+The app carries `gethostname` through `x11rb`, which winit's X11 backend uses.
+Its notice is the one quoted for the page's helper, above.

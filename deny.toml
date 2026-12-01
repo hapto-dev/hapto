@@ -13,8 +13,8 @@ all-features = true
 allow = [
     "Apache-2.0",
     "BSD-1-Clause",
-    # libloading, which winit's Linux keyboard backend reaches through dlib:
-    # hapto-standalone takes winit on Windows only, so no Hapto build has it.
+    # libloading, which winit's X11 backend reaches through dlib and x11rb,
+    # in the app on Linux.
     "ISC",
     "MIT",
     "MPL-2.0",

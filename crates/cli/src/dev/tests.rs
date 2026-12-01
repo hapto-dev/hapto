@@ -3,9 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
+use super::helper::HELPER;
+use super::{APP_SYSTEMS, DEV_HOST_SYSTEMS};
 use super::{
     App, Build, Copies, Ended, Mode, Next, Options, PageSource, RELAUNCH, Seen, after_build,
-    app_command, page_source, windows_only,
+    app_command, check_system, page_source,
 };
 use crate::bundle::Profile;
 use crate::page::{DEV_PORT, PAGE_DEV_URL};
@@ -188,11 +190,17 @@ fn source(path: &str) -> String {
 }
 
 #[test]
-fn dev_refuses_any_system_but_windows_before_it_starts_anything() {
-    assert!(windows_only("windows").is_ok());
-    for os in ["macos", "linux"] {
-        let refused = windows_only(os).expect_err(os).to_string();
-        assert!(refused.contains("standalone app"), "{refused}");
+fn dev_refuses_a_system_that_its_mode_does_not_run_on_before_it_starts_anything() {
+    for os in ["windows", "linux"] {
+        assert!(check_system(Mode::Standalone, os).is_ok(), "{os}");
+    }
+    assert!(check_system(Mode::DevHost, "windows").is_ok());
+    for (mode, os) in [
+        (Mode::Standalone, "macos"),
+        (Mode::DevHost, "macos"),
+        (Mode::DevHost, "linux"),
+    ] {
+        let refused = check_system(mode, os).expect_err(os).to_string();
         assert!(refused.contains(os), "{refused}");
     }
     let run = source("cli/src/dev.rs");
@@ -200,10 +208,10 @@ fn dev_refuses_any_system_but_windows_before_it_starts_anything() {
         .split("pub(crate) fn run(options: &Options) -> Result<()> {")
         .nth(1)
         .and_then(|body| body.lines().find(|line| !line.trim().is_empty()))
-        .unwrap_or_default();
+        .expect("run has a body");
     assert_eq!(
         first.trim(),
-        "windows_only(std::env::consts::OS)?;",
+        "check_system(options.mode, std::env::consts::OS)?;",
         "the first thing run does"
     );
 }
@@ -219,6 +227,22 @@ fn the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses() {
     );
     let read = format!("std::env::var(\"{PAGE_DEV_URL}\")");
     assert!(source("webview/src/assets.rs").contains(&read), "{read}");
+}
+
+#[test]
+fn the_systems_and_the_helper_s_name_are_the_ones_the_app_s_crates_hold() {
+    // This command links no Hapto crate, so it keeps copies; these are the
+    // lines the app's crates hold them in.
+    let lists = source("standalone/build.rs");
+    for (name, systems) in [
+        ("SYSTEMS", APP_SYSTEMS),
+        ("DEV_HOST_SYSTEMS", DEV_HOST_SYSTEMS),
+    ] {
+        let line = format!("const {name}: &[&str] = &{systems:?};");
+        assert!(lists.contains(&line), "{line}");
+    }
+    let helper = format!("pub(crate) const HELPER: &str = \"{HELPER}\";");
+    assert!(source("webview/src/wire.rs").contains(&helper), "{helper}");
 }
 
 #[test]

@@ -10,9 +10,11 @@
 //!
 //! In each, the page comes from its dev server, so an edit to the page shows
 //! at once, and the page's parameter map is written again before each build.
-//! A real host takes the debug bundle instead, with its page from `cargo
-//! hapto serve`.
+//! On Linux the page's helper is built too, and put beside the app. A real
+//! host takes the debug bundle instead, with its page from `cargo hapto
+//! serve`.
 
+mod helper;
 #[cfg(test)]
 mod tests;
 
@@ -214,18 +216,31 @@ pub(crate) struct Options {
     pub(crate) profile: Profile,
 }
 
-/// Returns an error on any system but Windows, because the standalone app
-/// runs only on Windows. [`run`] calls it first, so it fails before the page's
-/// packages are installed and the plugin is built.
+/// The systems that the standalone app runs on: `hapto-standalone`'s own
+/// list, which a test reads, because this command links no Hapto crate.
+const APP_SYSTEMS: &[&str] = &["windows", "linux"];
+
+/// The systems that the dev host runs on, from the same place.
+const DEV_HOST_SYSTEMS: &[&str] = &["windows"];
+
+/// Returns an error if the standalone app, or the dev host for `--host`,
+/// doesn't run on `os` yet. [`run`] calls it first, so it fails before the
+/// page's packages are installed and the plugin is built.
 ///
 /// # Errors
 ///
 /// Returns an error that names `os`.
-fn windows_only(os: &str) -> Result<()> {
-    ensure!(
-        os == "windows",
-        "dev runs the plugin's standalone app on Windows only, not yet on {os}"
-    );
+fn check_system(mode: Mode, os: &str) -> Result<()> {
+    match mode {
+        Mode::Standalone => ensure!(
+            APP_SYSTEMS.contains(&os),
+            "dev runs the plugin's standalone app on Windows and Linux, not yet on {os}"
+        ),
+        Mode::DevHost => ensure!(
+            DEV_HOST_SYSTEMS.contains(&os),
+            "dev --host runs the dev host on Windows only, not yet on {os}"
+        ),
+    }
     Ok(())
 }
 
@@ -235,7 +250,7 @@ fn windows_only(os: &str) -> Result<()> {
 ///
 /// Returns the step that failed and why.
 pub(crate) fn run(options: &Options) -> Result<()> {
-    windows_only(std::env::consts::OS)?;
+    check_system(options.mode, std::env::consts::OS)?;
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
     // A crate with no standalone binary is told so before the page's
     // packages and server, which take time.
@@ -321,8 +336,22 @@ fn in_app(
     // Taken before the first build, which can take minutes, so a change
     // saved while it runs starts the next.
     let mut built = watch.fingerprint();
-    let (mut exe, _) = build_app(workspace, plugin, app, options.profile)?;
-    let mut copies = Copies::new(session.join("app"));
+    let folder = session.join("app");
+    let mut copies = Copies::new(folder.clone());
+    let build_all = || -> Result<(PathBuf, Build)> {
+        let built = build_app(workspace, plugin, app, options.profile)?;
+        if let Some(webview) = &built.webview {
+            // The app's build stands without its helper, and the app's page
+            // then says that the helper is missing.
+            if let Err(error) =
+                helper::build_beside(webview, &workspace.target, options.profile, &folder)
+            {
+                eprintln!("the page's helper: {error:#}");
+            }
+        }
+        Ok((built.exe, built.build))
+    };
+    let (mut exe, _) = build_all()?;
     let mut launch = |exe: &Path| Running::start(&copies.next(exe)?, &app.args, url);
     // The app that runs; none after a crash, until a build succeeds.
     let mut running = Some(launch(&exe)?);
@@ -352,7 +381,7 @@ fn in_app(
             continue;
         }
         built = now;
-        let build = match build_app(workspace, plugin, app, options.profile) {
+        let build = match build_all() {
             Ok((new, build)) => {
                 exe = new;
                 build
@@ -398,18 +427,23 @@ fn in_app(
     }
 }
 
-/// Writes the page's map and builds the app's binary. Returns where Cargo
-/// wrote it, as its messages say, and whether the build wrote it afresh.
+/// What a build of the app wrote, as Cargo's messages say.
+struct Built {
+    /// The app's binary.
+    exe: PathBuf,
+    /// Whether the build wrote the binary afresh.
+    build: Build,
+    /// On Linux, the manifest of the `hapto-webview` that the app links,
+    /// whose helper the app's page runs in.
+    webview: Option<PathBuf>,
+}
+
+/// Writes the page's map and builds the app's binary.
 ///
 /// # Errors
 ///
 /// Returns the step that failed, or that the build wrote no such binary.
-fn build_app(
-    workspace: &Workspace,
-    plugin: &Plugin,
-    app: &App,
-    profile: Profile,
-) -> Result<(PathBuf, Build)> {
+fn build_app(workspace: &Workspace, plugin: &Plugin, app: &App, profile: Profile) -> Result<Built> {
     write_param_map(workspace, plugin)?;
     // The map's test builds the plugin's library with other features and
     // its dev dependencies, in the same target folder, and a path crate's
@@ -424,18 +458,27 @@ fn build_app(
             .args(profile.cargo_args())
             .current_dir(&workspace.root),
     )?;
-    artifacts
-        .into_iter()
-        .find(|a| a.target == app.bin && a.kinds.iter().any(|kind| kind == "bin"))
+    let (exe, build) = artifacts
+        .iter()
+        .find(|a| a.is(&app.bin, "bin"))
         .and_then(|a| {
             let build = if a.fresh {
                 Build::Unchanged
             } else {
                 Build::New
             };
-            Some((a.executable?, build))
+            Some((a.executable.clone()?, build))
         })
-        .with_context(|| format!("cargo build wrote no {}", app.bin))
+        .with_context(|| format!("cargo build wrote no {}", app.bin))?;
+    // Only on Linux does the page run in a helper.
+    let webview = cfg!(target_os = "linux")
+        .then(|| helper::webview_of(&artifacts).map(Path::to_path_buf))
+        .flatten();
+    Ok(Built {
+        exe,
+        build,
+        webview,
+    })
 }
 
 /// The command that runs the app at `exe` with `args`, its stdin piped,

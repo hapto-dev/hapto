@@ -15,7 +15,7 @@ use cpal::{DeviceId, ErrorKind};
 use crate::block::{Player, Render};
 
 /// The audio system that the app plays through. It is cpal's default host,
-/// which is WASAPI on Windows.
+/// which is WASAPI on Windows and ALSA on Linux.
 pub(crate) struct AudioSystem(cpal::Host);
 
 impl AudioSystem {
@@ -103,7 +103,7 @@ impl Output {
     /// Returns the standard sample rates the device takes, at its own
     /// channel count and in 32-bit floats, and its own rate. On Windows the
     /// system converts a stream at any of them to the device's own rate.
-    #[cfg(feature = "dev-host")]
+    #[cfg(hapto_dev_host)]
     pub(crate) fn rates(&self) -> Vec<u32> {
         let ranges = self
             .device
