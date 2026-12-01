@@ -1,22 +1,6 @@
 //! Cargo can't read a cfg that a build script sets, so a crate that sets one
 //! per system must name the same systems in its target tables.
 //! [`assert_target_tables_match`] checks that they agree.
-//!
-//! # Examples
-//!
-//! The build script passes its list to the crate with
-//! `cargo::rustc-env=MY_SYSTEMS=windows,linux`, and a test of the crate reads
-//! it with `env!("MY_SYSTEMS")`:
-//!
-//! ```
-//! use hapto_testkit::systems::assert_target_tables_match;
-//!
-//! let manifest = r#"
-//! [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
-//! wry = "0.57"
-//! "#;
-//! assert_target_tables_match(manifest, "linux,windows");
-//! ```
 
 use std::collections::BTreeSet;
 
@@ -30,6 +14,22 @@ use std::collections::BTreeSet;
 ///
 /// Panics when the two sets differ, and when `listed` names no system, so a
 /// check that reads nothing fails.
+///
+/// # Examples
+///
+/// The build script passes its list to the crate with
+/// `cargo::rustc-env=MY_SYSTEMS=windows,linux`, and a test of the crate reads
+/// it with `env!("MY_SYSTEMS")`:
+///
+/// ```
+/// use hapto_testkit::systems::assert_target_tables_match;
+///
+/// let manifest = r#"
+/// [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+/// wry = "0.57"
+/// "#;
+/// assert_target_tables_match(manifest, "linux,windows");
+/// ```
 #[track_caller]
 pub fn assert_target_tables_match(manifest: &str, listed: &str) {
     let listed: BTreeSet<&str> = listed
