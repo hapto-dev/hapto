@@ -4565,6 +4565,13 @@ hand-back. The page then knows when it has the focus
 (`document.hasFocus()`), which the page's transport needs before it hands
 the keyboard back.
 
+The page works in a GTK 2 host such as Ardour, because the host's process
+loads no GTK 3. Ardour takes its single-key shortcuts, such as the space bar
+and Return, before a plugin's window gets them, so those keys don't reach a
+field on the page until the user turns on the keyboard button in the plugin's
+window. Ardour treats every plugin editor that isn't built with GTK this way,
+so the page does nothing of its own about it.
+
 WebKitGTK draws the page in software unless the page asks for the GPU with
 `Page::with_hardware_acceleration`. Its GPU path showed a blank page on a
 VirtualBox machine's GNOME desktop and is known to on some NVIDIA drivers,
@@ -4595,8 +4602,10 @@ Windows alone (D110, D111). No bundle carries the helper yet, so the tests
 name it. A host that runs as a Flatpak, as Bitwig Studio, Ardour and REAPER
 can, has no WebKitGTK 4.1 in its runtime, so the helper can't start there
 and the editor fails to open with that reason. On NVIDIA's drivers the page
-is unchecked. Adding PipeWire takes more than its feature. cpal's default
-host is PipeWire whenever that feature is on, so the app is to choose its
+is unchecked. Of the hosts, JUCE's AudioPluginHost 8.0.12 and Ardour 9.0.0
+are checked. REAPER, Bitwig Studio and Mixbus, which is built on Ardour, are
+not. Adding PipeWire takes more than its feature. cpal's default host is
+PipeWire whenever that feature is on, so the app is to choose its
 host by id, and cpal's PipeWire host lists its devices only when it is made.
 
 **Alternatives.** The alternatives were native Wayland windows, for the editor
