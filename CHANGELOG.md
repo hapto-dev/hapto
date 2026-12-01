@@ -348,7 +348,10 @@ window on macOS.
 - `hapto-host`: on Windows and Linux, once an editor has opened, the plugin's
   module stays loaded until the process ends, so what the editor left with the
   host stays valid when the host unloads the module and loads it again. The
-  plugin's file stays in use until the host exits.
+  plugin's file stays in use until the host exits. On Linux the module stays
+  loaded from the host's first call, because a destructor that Rust's standard
+  library registers on the host's threads would otherwise run after the host
+  unloaded it.
 - `hapto-bridge`: the page protocol, versioned, with its TypeScript generated
   from the Rust types and a check that the version moves when a message's shape
   does. Decoding refuses a position outside 0 to 1, from either side.

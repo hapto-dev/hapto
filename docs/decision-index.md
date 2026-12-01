@@ -1246,7 +1246,8 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d105-the-module-stays-loaded-once-an-editor-has-opened)
 
-- `crates/host/src/engine/module.rs`: module, `keep_loaded`
+- `crates/host/src/engine/module.rs`: module, `keep_loaded`, `on_entry`
+- `crates/host/src/vst3/mod.rs`: `enter_module`, `plugin_factory`
 - `crates/host/src/engine/timer/windows.rs`: `Handle::detach`
 - `crates/host/src/engine/timer/run_loop.rs`: `Handle::detach`
 - `crates/host/src/engine/editor.rs`: module, `EditorSlot::open`

@@ -1,9 +1,10 @@
 //! The plugin's own module, the library that the host loaded the plugin from.
 //!
-//! Once any editor has opened, or a timer has leaked, the module stays loaded
-//! until the process ends. Only a VST3 module on Windows or Linux needs the
-//! pin, because macOS opens no editor yet, and a test binary or an app is
-//! never unloaded.
+//! On Linux the module stays loaded from the host's first call into it until
+//! the process ends, and on Windows once any editor has opened or a timer has
+//! leaked. Only a VST3 module on Windows or Linux needs the pin, because a
+//! test binary or an app is never unloaded. Open: whether a macOS module needs
+//! the pin at its first call is unchecked, and macOS opens no editor yet.
 
 #[cfg(all(windows, feature = "vst3", not(miri)))]
 use windows_sys::Win32::Foundation::HINSTANCE;
@@ -38,6 +39,24 @@ pub(crate) fn keep_loaded() {
     {
         static PINNED: std::sync::Once = std::sync::Once::new();
         PINNED.call_once(pin);
+    }
+}
+
+/// Keeps the module loaded on Linux, as [`keep_loaded`] does. The VST3 entry
+/// points call it, so the module stays loaded from the host's first call.
+///
+/// The first time a thread asks Rust's standard library for its own handle
+/// (`std::thread::current`), the library registers a destructor for it with
+/// the C library, which calls it when the thread ends. Hapto asks on the
+/// host's threads, to check which thread a call runs on, and the library does
+/// too when one of its channels blocks. A host may unload the module before
+/// such a thread ends, as JUCE's hosts do after a scan, and the destructor then
+/// runs code that is no longer mapped. Windows runs a module's thread
+/// destructors through the module itself, and stops when it is unloaded.
+#[cfg(feature = "vst3")]
+pub(crate) fn on_entry() {
+    if cfg!(target_os = "linux") {
+        keep_loaded();
     }
 }
 
