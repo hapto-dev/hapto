@@ -306,9 +306,9 @@ fn builds_and_passes_its_tests(name: &str, files: &[(&str, &str)]) {
 
 /// The gain that the template writes builds and passes its tests.
 ///
-/// The full CI run runs it on Windows and Linux, and `cargo test -p cargo-hapto --
-/// --ignored` by hand, in minutes the first time because the crate builds in
-/// its own target folder.
+/// The full CI run runs it on Windows and Linux, and `cargo test -p
+/// cargo-hapto -- --ignored` by hand, in minutes the first time because the
+/// crate builds in its own target folder.
 #[test]
 #[ignore = "builds a whole plugin crate"]
 fn a_new_crate_builds_and_passes_its_tests() {
