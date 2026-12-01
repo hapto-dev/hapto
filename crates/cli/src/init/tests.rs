@@ -281,8 +281,10 @@ fn a_vendor_with_no_letters_cannot_make_the_default_id() {
 
 /// Writes a crate from `files` with this checkout's crates, and checks that
 /// it builds, its generated files match its declarations and its tests pass.
+/// Each crate has a temporary folder of its own, because `temp` empties the
+/// folder that it returns, and the two tests that call this run at once.
 fn builds_and_passes_its_tests(name: &str, files: &[(&str, &str)]) {
-    let dir = temp("e2e").join(name);
+    let dir = temp(name).join(name);
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let checkout = std::path::absolute(checkout).expect("a path");
     let hapto = checkout.to_string_lossy().replace('\\', "/");
