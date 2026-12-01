@@ -8,7 +8,7 @@ may break the API.
 ## [Unreleased]
 
 Nothing is released yet. Not built: the CLAP exporter, and a page in a plugin
-window anywhere but Windows.
+window on macOS.
 
 ### Changed
 
