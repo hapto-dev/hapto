@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gtk::gdk::EventMask;
 use gtk::glib::{self, ControlFlow, IOCondition, WeakRef};
@@ -443,10 +443,14 @@ impl Pages {
         // wry's own default follows the helper's build, not the plugin's.
         .with_devtools(self.devtools)
         // The page finishes loading long after the open returns, so the host
-        // is back in its event loop when the wake arrives.
+        // is usually back in its event loop when the first wake arrives. A
+        // host that is still busy may queue that one too, so a second follows.
         .with_on_page_load_handler(move |event, _| {
             if matches!(event, PageLoadEvent::Finished) {
-                x.wake(socket.cast_unsigned());
+                let host = socket.cast_unsigned();
+                x.wake(host);
+                let x = Rc::clone(&x);
+                glib::timeout_add_local_once(SECOND_WAKE, move || x.wake(host));
             }
         });
         let builder = if self.devtools {
@@ -611,6 +615,10 @@ enum XEmbed {
 /// XEmbed's detail of a focus that stays on the widget that had it.
 const XEMBED_FOCUS_CURRENT: u32 = 0;
 
+/// How long after a page loads the helper wakes the host a second time
+/// ([`XConnection::wake`]).
+const SECOND_WAKE: Duration = Duration::from_millis(500);
+
 /// The keyboard over the helper's pages: the page that holds it, from a
 /// click until the hand-back. The helper tells each plug, as an XEmbed
 /// embedder would, whether it is active and has the keyboard.
@@ -728,31 +736,28 @@ impl XConnection {
                 0,
             ]
         };
-        self.send(window.get(), self.xembed, messages.map(data));
+        self.send(window.get(), self.xembed, &messages.map(data));
     }
 
-    /// Sends the host's window `host` a message that no host acts on, which
-    /// makes a JUCE host handle the events that a plug's arrival sent it.
+    /// Sends the host's window `host` an empty client message, so that a JUCE
+    /// host handles the events that the plug's arrival left in Xlib's queue.
     ///
-    /// JUCE's event loop on Linux has a bug, seen in JUCE 8.0.12 and fixed in
-    /// JUCE 9.0.5. The loop waits until the X connection's socket has data,
-    /// and then handles the events in Xlib's queue
-    /// (`juce_XWindowSystem_linux.cpp`). But JUCE also waits for replies to its
-    /// requests outside that loop, and Xlib then reads the events that came
-    /// before each reply into its queue, where they stay until more data
-    /// reaches the socket. So on an idle X server, the host doesn't learn of
-    /// the plug, never maps its window, and shows a blank editor until the
-    /// pointer moves. This message is that data.
+    /// JUCE before 9.0.5 handles X events only when its X socket has data.
+    /// When JUCE waits for a reply outside that handler, Xlib reads the events
+    /// that came before the reply into its queue, where they stay until more
+    /// data reaches the socket. So on an idle X server, the host doesn't learn
+    /// of the plug, never maps its window, and shows a blank editor until the
+    /// pointer moves. No host acts on this message's type.
     fn wake(&self, host: u32) {
-        self.send(host, self.wake, [[0; 5]]);
+        self.send(host, self.wake, &[[0; 5]]);
     }
 
     /// Sends `window` a client message of type `kind` for each of `messages`.
     /// The X server hands a message sent with no event mask to the client
     /// that made the window. An error, as for a window that is gone, is
     /// dropped, and so is every event that the connection gets.
-    fn send(&self, window: u32, kind: xproto::Atom, messages: impl IntoIterator<Item = [u32; 5]>) {
-        for data in messages {
+    fn send(&self, window: u32, kind: xproto::Atom, messages: &[[u32; 5]]) {
+        for &data in messages {
             let event = ClientMessageEvent::new(32, window, kind, data);
             let _ = self
                 .connection

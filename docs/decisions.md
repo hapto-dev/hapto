@@ -4541,11 +4541,13 @@ starts without the host's library paths and GTK settings, such as
 `LD_LIBRARY_PATH`, `GTK_PATH` and `GDK_BACKEND`, because a host such as Ardour
 points them at copies in its own bundle, which the system's GTK and WebKitGTK
 can't load. When a page has loaded, the helper sends the host's window a
-message that no host acts on. A bug in JUCE's event loop, seen in JUCE
-8.0.12's AudioPluginHost and fixed in JUCE 9.0.5, can leave the X events of
-the plug's arrival unhandled until another event arrives. The message makes
-JUCE handle them, so the editor doesn't stay blank until the pointer moves.
-Hosts keep the JUCE they were built with, so the helper still sends it.
+message that no host acts on, and again half a second later. A bug in JUCE's
+event loop, seen in JUCE 8.0.12's AudioPluginHost and fixed in JUCE 9.0.5, can
+leave the X events of the plug's arrival unhandled until another event
+arrives. The message makes JUCE handle them, so the editor doesn't stay blank
+until the pointer moves. The second covers a host that is still busy when the
+first arrives. Hosts keep the JUCE they were built with, so the helper still
+sends them.
 
 The page holds the keyboard from a click until the hand-back (D107) by
 selecting key events on its plug's window only then. X sends a key to the
