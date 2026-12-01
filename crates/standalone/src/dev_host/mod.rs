@@ -4,10 +4,10 @@
 //! Its window is the plugin's, as a host's would be, with a bar across the
 //! top: the format the plugin runs through, the audio, the faults, and a
 //! button for the settings window. In VST3 the plugin goes through the
-//! exporter's COM interfaces, as a host calls them, ticked by the exporter's
-//! own timer on the window's message loop, and its editor is the exporter's
-//! view, below the bar. In the C interface it goes through the table the
-//! JUCE adapter drives, ticked by the dev host, with no editor.
+//! exporter's COM interfaces as a host calls them, and the exporter's own
+//! timer ticks it. Its editor is the exporter's view, below the bar. In the C
+//! interface it goes through the table the JUCE adapter drives, ticked by
+//! the dev host, with no editor.
 //!
 //! The settings window shows what the host sees, a tab each: the audio,
 //! changed as a host changes it ([`audio`]); the parameters as the host
@@ -186,8 +186,8 @@ struct SettingsWindow {
 }
 
 /// How far the settings window's page has come. A script run before the
-/// page has loaded finds no `update` to call, and wry keeps no script for
-/// later, so the page says when it is ready.
+/// page has loaded finds no `update` to call, and the web engine keeps no
+/// script for later, so the page says when it is ready.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PageState {
     /// Loading: it is told nothing yet.
@@ -277,17 +277,38 @@ impl DevHost {
         let now = Instant::now();
         self.activity.calls(self.hosted.calls(), now);
         self.follow_the_view();
-        let mut messages = self.bar.as_ref().map(Panel::messages).unwrap_or_default();
-        if let Some(settings) = &self.settings {
-            messages.extend(settings.panel.messages());
-        }
-        for message in messages {
-            self.handle(message, event_loop);
+        match self.panel_messages() {
+            Ok(messages) => {
+                for message in messages {
+                    self.handle(message, event_loop);
+                }
+            }
+            Err(gone) => {
+                self.failed = Some(gone);
+                event_loop.exit();
+                return;
+            }
         }
         self.audio.check(&*self.hosted);
         for event in self.audio.events() {
             self.activity.note(event, now);
         }
+    }
+
+    /// Returns the messages that the bar's page and the settings window's
+    /// page posted since the last tick.
+    ///
+    /// # Errors
+    ///
+    /// Returns why a page has gone. The run ends then, because without its
+    /// bar the dev host can't switch format or open its settings.
+    fn panel_messages(&self) -> Result<Vec<Message>> {
+        let settings = self.settings.as_ref().map(|settings| &settings.panel);
+        let mut messages = Vec::new();
+        for panel in self.bar.iter().chain(settings) {
+            messages.extend(panel.poll()?);
+        }
+        Ok(messages)
     }
 
     /// Follows the system's default output, and keeps the settings a look

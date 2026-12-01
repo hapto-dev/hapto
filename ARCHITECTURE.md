@@ -84,7 +84,8 @@ reading how Hapto works inside, start with
   helper program, `hapto-webview-helper` (`helper.rs` and `src/bin/`), which
   shows every open page of a plugin in the host's process. The first editor
   to open starts it, and the editors talk to it over a socket in `wire.rs`'s
-  frames.
+  frames. The dev host shows its own pages through the same engines, as a
+  `Panel` (`panel.rs`).
 - `crates/midi-devices`: `hapto-midi-devices`, the computer's MIDI devices as
   UMP, for the app: the system's list and its changes (`devices.rs`), what names
   a device (`id.rs`), the inputs open on the main thread and read into each
@@ -104,7 +105,8 @@ reading how Hapto works inside, start with
   gate reaches the audio path through a hidden `gate` module (`gate.rs`). Its
   dev host (`dev_host/`, the `dev-host` feature) runs the plugin through the
   VST3 or C interface test host instead, below a bar that names the format, with
-  a settings window of what the host sees.
+  a settings window of what the host sees. The bar and the settings window are
+  pages that `hapto-webview` shows (`dev_host/panel.rs`).
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved
@@ -299,9 +301,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   CI ([what runs the generator][generator], [keeping the header true][header]).
 - A page in a plugin's window exists on Windows and Linux. Elsewhere
   `hapto-webview` offers no editor, and a host shows its own controls ([where
-  the WebView pieces live][webview]). The standalone app runs on Windows and
-  Linux, and elsewhere it says so and ends ([the standalone exporter and
-  app][standalone]).
+  the WebView pieces live][webview]). The standalone app and its dev host run
+  on Windows and Linux, and elsewhere the app says so and ends ([the
+  standalone exporter and app][standalone]).
 
 ## Threads
 

@@ -22,9 +22,10 @@
 //!   it arrives; what the dispatcher posts reaches the page in order. The
 //!   page's side is `webviewTransport` in the `@hapto/page` package. Each tick
 //!   tells the page what changed.
-//! - **Only the page.** The WebView navigates nowhere but the page, takes no
-//!   message from any other document, and takes a file dropped on it from
-//!   outside to nothing, where WebView2 would open it in the page's place.
+//! - **Only the page.** The WebView navigates nowhere but the page, opens no
+//!   new window, takes no message from any other document, and takes a file
+//!   dropped on it from outside to nothing, where WebView2 would open it in
+//!   the page's place.
 //!   On Windows that also turns off HTML drag and drop inside the page.
 //! - **The keyboard.** The WebView takes it when the page is clicked, not as
 //!   it opens. Whenever nothing in the page needs keys, after a click, a drag
@@ -143,6 +144,8 @@ mod fixtures;
 #[cfg(any(hapto_webview, test))]
 mod native;
 #[cfg(hapto_webview)]
+mod panel;
+#[cfg(hapto_webview)]
 mod platform;
 #[cfg(any(test, hapto_helper, hapto_webkitgtk))]
 mod wire;
@@ -152,6 +155,9 @@ mod wry_page;
 #[cfg(hapto_helper)]
 #[doc(hidden)]
 pub mod helper;
+#[cfg(hapto_webview)]
+#[doc(hidden)]
+pub use panel::Panel;
 #[cfg(hapto_webkitgtk)]
 #[doc(hidden)]
 pub use platform::set_helper;

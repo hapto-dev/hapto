@@ -5,6 +5,8 @@
 #[cfg(test)]
 mod tests;
 
+use hapto_host::Size;
+
 /// The bar's height.
 pub(crate) const BAR: u32 = 36;
 
@@ -29,16 +31,6 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
-    /// The whole of a window `width` by `height`.
-    pub(crate) fn whole(width: u32, height: u32) -> Rect {
-        Rect {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        }
-    }
-
     /// Returns it in the screen's pixels at `scale`, as Win32 takes it.
     pub(crate) fn pixels(self, scale: f64) -> (i32, i32, i32, i32) {
         let to = |value: u32| (f64::from(value) * scale).round() as i32;
@@ -49,8 +41,9 @@ impl Rect {
 /// The parts of the dev host's window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Layout {
-    /// The bar: across the top, or the whole window with no view.
-    pub(crate) bar: Rect,
+    /// The bar's size, at the window's top left: across the top, or the
+    /// whole window with no view.
+    pub(crate) bar: Size,
     /// The view, below the bar; `None` with no view.
     pub(crate) view: Option<Rect>,
 }
@@ -60,13 +53,13 @@ pub(crate) struct Layout {
 pub(crate) fn lay_out(width: u32, height: u32, has_view: bool) -> Layout {
     if !has_view {
         return Layout {
-            bar: Rect::whole(width, height),
+            bar: Size { width, height },
             view: None,
         };
     }
     let bar = BAR.min(height);
     Layout {
-        bar: Rect::whole(width, bar),
+        bar: Size { width, height: bar },
         view: Some(Rect {
             x: 0,
             y: bar,

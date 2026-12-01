@@ -197,8 +197,8 @@ pub struct Options {
     /// Create it on another thread, as a host may; it is initialized on the
     /// test's thread all the same.
     pub created_elsewhere: bool,
-    /// Start its own timer, as in a host, which only
-    /// [`pump_until`](TestHost::pump_until) runs.
+    /// Start its own timer, as in a host.
+    /// [`TestHost::with_timer`] says what runs it.
     pub timer: bool,
 }
 
@@ -267,7 +267,8 @@ pub(crate) enum RunLoopIn {
 /// ```
 pub struct TestHost<P: Plugin> {
     component: ComWrapper<Component<P>>,
-    /// The host's run loop, which [`pump_until`](Self::pump_until) runs.
+    /// The host's run loop, which [`pump_until`](Self::pump_until) and
+    /// [`fire_run_loop_timers`](Self::fire_run_loop_timers) run.
     run_loop: ComWrapper<TestRunLoop>,
     /// Where the host passes the run loop.
     run_loop_in: RunLoopIn,
@@ -311,7 +312,8 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// The timer ticks on this thread's message loop (Windows) or run loop
     /// (macOS), or on the run loop that the host passes the plugin's factory
-    /// (Linux), which only [`pump_until`](Self::pump_until) runs.
+    /// (Linux), which only [`pump_until`](Self::pump_until) and
+    /// [`fire_run_loop_timers`](Self::fire_run_loop_timers) run.
     ///
     /// # Panics
     ///
@@ -390,6 +392,15 @@ impl<P: Plugin> TestHost<P> {
             self.run_loop.fire();
         }
         done()
+    }
+
+    /// Calls each timer on the host's run loop, VST3's `IRunLoop`, once,
+    /// whatever its interval, as the host's loop does when a timer is due.
+    /// On Linux the exporter of a host made [`with_timer`](Self::with_timer)
+    /// puts its timer there. Elsewhere the exporter uses the system's loop,
+    /// so this calls nothing.
+    pub fn fire_run_loop_timers(&self) {
+        self.run_loop.fire();
     }
 
     /// Creates an instance on another thread, as a host may, then

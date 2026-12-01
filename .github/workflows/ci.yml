@@ -300,9 +300,9 @@ jobs:
 
   # Everything Hapto supports on Linux: the core, the bridge, the C interface
   # and the example EQ through it, the VST3 exporter and the examples' VST3
-  # modules, the page in WebKitGTK, and the examples' standalone apps. The
-  # dev host's feature is on too, so a cfg that builds part of the dev host on
-  # Linux, where none of it runs, fails clippy as dead code.
+  # modules, the page in WebKitGTK, and the examples' standalone apps with
+  # their dev host. `crates/standalone/tests/app.rs` runs the app and its dev
+  # host in Xvfb.
   linux:
     name: linux
     if: ${{ !github.event.pull_request.draft }}

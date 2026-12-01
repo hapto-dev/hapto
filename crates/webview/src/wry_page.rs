@@ -8,7 +8,7 @@ use std::panic::{self, AssertUnwindSafe};
 
 use wry::http::header::{CONTENT_TYPE, HeaderValue};
 use wry::http::{Response, StatusCode};
-use wry::{WebContext, WebViewBuilder};
+use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 use crate::Asset;
 use crate::assets::{SCHEME, Served, is_page, page_url, serve};
@@ -48,8 +48,11 @@ pub(crate) fn builder<'a>(
             }
         })
         // The WebView shows the page and nothing else, so a link or a script
-        // can't take it elsewhere.
+        // can't take it elsewhere or open a new window. wry refuses a new
+        // window by default too, and the handler keeps the rule if that
+        // default changes.
         .with_navigation_handler(move |url| is_page(&url, origin, navigable.as_deref()))
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         // The page takes the keyboard when it is clicked, not as it opens, so
         // the host keeps it until then.
         .with_focused(false)

@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use hapto_host::{ParentWindow, Size};
+use hapto_host::Size;
+use raw_window_handle::HasWindowHandle;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{Rect, WebContext, WebView, WebViewBuilderExtWindows};
 
@@ -22,7 +23,12 @@ impl WebView2 {
 impl WebEngine for WebView2 {
     const FOLDER: &'static str = "WebView2";
 
-    fn open(load: Load, parent: &ParentWindow, size: Size, scale: f64) -> Result<WebView2, String> {
+    fn open(
+        load: Load,
+        parent: &impl HasWindowHandle,
+        size: Size,
+        scale: f64,
+    ) -> Result<WebView2, String> {
         let mut context = WebContext::new(Some(load.folder));
         let webview = wry_page::builder(
             &mut context,

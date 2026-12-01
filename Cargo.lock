@@ -1293,9 +1293,9 @@ dependencies = [
  "hapto-midi-devices",
  "hapto-params",
  "hapto-testkit",
+ "hapto-webview",
  "serde_json",
  "winit",
- "wry",
  "xkbcommon-dl",
 ]
 

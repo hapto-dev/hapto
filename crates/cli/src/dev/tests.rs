@@ -3,10 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{APP_SYSTEMS, DEV_HOST_SYSTEMS};
+use super::APP_SYSTEMS;
 use super::{
     App, Build, Copies, Ended, Mode, Next, Options, PageSource, RELAUNCH, Seen, after_build,
-    app_command, check_system, page_source,
+    app_command, check_system, helper_failed, page_source,
 };
 use crate::bundle::Profile;
 use crate::helper::HELPER;
@@ -190,19 +190,12 @@ fn source(path: &str) -> String {
 }
 
 #[test]
-fn dev_refuses_a_system_that_its_mode_does_not_run_on_before_it_starts_anything() {
+fn dev_refuses_a_system_that_the_app_does_not_run_on_before_it_starts_anything() {
     for os in ["windows", "linux"] {
-        assert!(check_system(Mode::Standalone, os).is_ok(), "{os}");
+        assert!(check_system(os).is_ok(), "{os}");
     }
-    assert!(check_system(Mode::DevHost, "windows").is_ok());
-    for (mode, os) in [
-        (Mode::Standalone, "macos"),
-        (Mode::DevHost, "macos"),
-        (Mode::DevHost, "linux"),
-    ] {
-        let refused = check_system(mode, os).expect_err(os).to_string();
-        assert!(refused.contains(os), "{refused}");
-    }
+    let refused = check_system("macos").expect_err("macOS").to_string();
+    assert!(refused.contains("macos"), "{refused}");
     let run = source("cli/src/dev.rs");
     let first = run
         .split("pub(crate) fn run(options: &Options) -> Result<()> {")
@@ -211,9 +204,17 @@ fn dev_refuses_a_system_that_its_mode_does_not_run_on_before_it_starts_anything(
         .expect("run has a body");
     assert_eq!(
         first.trim(),
-        "check_system(options.mode, std::env::consts::OS)?;",
+        "check_system(std::env::consts::OS)?;",
         "the first thing run does"
     );
+}
+
+#[test]
+fn a_helper_that_fails_to_build_stops_only_the_dev_host() {
+    assert!(helper_failed(Mode::Standalone, anyhow::anyhow!("no GTK")).is_ok());
+    let refused = helper_failed(Mode::DevHost, anyhow::anyhow!("no GTK"))
+        .expect_err("the dev host needs its helper");
+    assert!(format!("{refused:#}").contains("no GTK"), "{refused:#}");
 }
 
 #[test]
@@ -233,14 +234,8 @@ fn the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses() {
 fn the_systems_and_the_helper_s_name_are_the_ones_the_app_s_crates_hold() {
     // This command links no Hapto crate, so it keeps copies; these are the
     // lines the app's crates hold them in.
-    let lists = source("standalone/build.rs");
-    for (name, systems) in [
-        ("SYSTEMS", APP_SYSTEMS),
-        ("DEV_HOST_SYSTEMS", DEV_HOST_SYSTEMS),
-    ] {
-        let line = format!("const {name}: &[&str] = &{systems:?};");
-        assert!(lists.contains(&line), "{line}");
-    }
+    let line = format!("const SYSTEMS: &[&str] = &{APP_SYSTEMS:?};");
+    assert!(source("standalone/build.rs").contains(&line), "{line}");
     let helper = format!("pub(crate) const HELPER: &str = \"{HELPER}\";");
     assert!(source("webview/src/wire.rs").contains(&helper), "{helper}");
 }

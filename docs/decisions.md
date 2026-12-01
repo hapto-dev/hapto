@@ -154,7 +154,7 @@ comments never cite an id: they state the reason in words, and
 | D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM and ALSA's sequencer (D118) are its backends so far. | to confirm |
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
-| D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, with JACK and PipeWire as options to add later. So far everything but the dev host is built. | decided |
+| D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, with JACK and PipeWire as options to add later. | decided |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -3145,12 +3145,18 @@ in order, as a script that calls `window.__hapto.receive`, which the page's
 `webviewTransport` installs. A panic inside a WebView callback, the IPC
 handler's or the scheme's, is caught, since it would unwind into WebView2:
 the message is dropped, and the file answered 500.
-The WebView stays on the page: a navigation to any address but the page's,
-the embedded one or a debug build's dev server, is cancelled; a message from
-any other document is dropped; and a file dropped on it from outside is taken
-to nothing, where WebView2 would open it in the page's place, a file a user
-drags from a DAW's browser among them. Taking drops also turns off HTML drag
-and drop inside the page, since wry's handler replaces WebView2's.
+The WebView stays on the page:
+
+- It cancels a navigation to any address but the page's, which is the
+  embedded one or a debug build's dev server.
+- It refuses a new window, which a link or a script may ask for. wry refuses
+  one by default too.
+- It drops a message from any other document.
+- It takes a file dropped on it from outside to nothing, because WebView2
+  would open the file in the page's place, such as a file that a user drags
+  from a DAW's browser. Taking drops also turns off HTML drag and drop inside
+  the page, because wry's handler replaces WebView2's.
+
 The WebView takes no keyboard focus as it opens, so the host keeps it until
 the page is clicked, and the page gives it back whenever nothing in it needs
 keys (D107). It is made hidden and shown once it started: wry leaves
@@ -3492,8 +3498,7 @@ lockfile pins the crates it builds.
 - **`dev`** runs the plugin while its author edits it (D110): its standalone
   binary, a `bin` target that needs the crate's `standalone` feature, in debug
   by default. On a system where the app doesn't run yet, it refuses at once,
-  before any build, and so does `--host` off Windows, because only Windows has
-  the dev host for now. It serves the page from Vite on the loopback address, on
+  before any build. It serves the page from Vite on the loopback address, on
   a port nothing else listens on there, writes the page's parameter map through
   the crate's `page_params` test, with Cargo's progress shown, since a new
   crate's first run compiles hundreds of crates there, and builds; with
@@ -3505,7 +3510,9 @@ lockfile pins the crates it builds.
   the app's build would link GTK into the app. It hard-links the helper beside
   the app's copies, where the app's editor looks for it, and does so again after
   each build that rebuilt the helper. A helper that fails to build leaves the
-  app's build standing. Open: the helper resolves its dependencies against
+  app's build standing, but not the dev host's, because the dev host's bar
+  and settings window open in the helper. Open: the helper resolves its
+  dependencies against
   `hapto-webview`'s own lockfile, not the plugin's, and for a `hapto-webview`
   from a registry Cargo would write that lockfile into its copy of the source.
   It runs a numbered copy of the build, since on Windows a running executable
@@ -3704,10 +3711,12 @@ checked against C++.
 hosts, in process, linked into the app.
 
 - **VST3.** `vst3::TestHost`, made with its timer, so the exporter ticks the
-  instance on the window's message loop as in a host, and its editor is the
-  exporter's view, attached with `TestView::attach` to a `ChildWindow`
-  below the bar, since an editor opens at the top left of the window it is
-  given. A resize the view asks of its frame resizes the window. The
+  instance as in a host. On Windows the timer runs on the window's message
+  loop. On Linux it runs on the test host's run loop, which the dev host runs
+  at each of its ticks. Its editor is the exporter's view, attached with
+  `TestView::attach` to a `ChildWindow` below the bar, since an editor opens
+  at the top left of the window it is given. A resize the view asks of its
+  frame resizes the window. The
   settings window's controls reach the processor as one-point queues with the
   next block, as a host's own controls do while it processes: a slot per
   parameter, the latest write winning, taken with no lock or allocation, up
@@ -3723,19 +3732,22 @@ hosts, in process, linked into the app.
   cannot resize fixes the window's size; one that can fills it below the
   bar. With no view, the bar fills the window and says the parameters are in
   the settings window, which opens with it.
-- **The settings window** is a WebView with its browser data in the session's
-  folder, shown ten times a second, a tab each: the audio; the parameters as the
-  host lists them, each with its kind, a control, the text the plugin gives its
-  value and the MIDI learn mappings in the saved block that name it, matched by
+- **The settings window** is a page that `hapto-webview` shows as it shows
+  a plugin's page. It keeps its browser data in the session's folder, it is
+  updated ten times a second, and it has a tab each: the audio; the
+  parameters as the host lists them, each with its kind, a control, the text
+  the plugin gives its value and the MIDI learn mappings in the saved block
+  that name it, matched by
   the host id a mapping's key hashes to; the Activity log; the saved block; the
   faults; and MIDI and MIDI-CI, marked planned, since the dev host hands the
   formats no MIDI yet. Its header switches the format and shows whether the
   plugin processes, its latency and its faults; AU, AUv3 and CLAP show there
   too, out of reach. It opens beside the main window, and a close hides it, so
   it opens again as it was. Its page says when it has loaded, and is told
-  everything then: wry keeps no script run before then. The bar's page and its
-  own go to no other page, since each posts to the dev host: navigation away, a
-  dropped file and a new window are refused.
+  everything then, because the web engine keeps no script run before then.
+  Like a plugin's page (D104), the bar's page and the settings window's
+  navigate nowhere else and refuse a dropped file and a new window, because
+  each posts to the dev host.
 - **The Activity log** is laid out as Windows MIDI Services' `midi endpoint
   monitor`: what the plugin told the host, each call by its name in the
   format with what it carried, and what the dev host did to the plugin, such
@@ -3793,6 +3805,12 @@ hosts, in process, linked into the app.
   to start it again; run on its own, the app starts itself again. A test
   host's audio side borrows the host and the device's callback owns that
   side, so each run makes its test host once and keeps it for the run.
+- **On Linux** the windows are X11 windows, as the app's window is, and the
+  bar's and the settings window's pages each run in a helper of their own,
+  as a plugin's page does (D119). `cargo hapto dev` puts the helper beside
+  the app (D109). If a page's helper exits, the run ends with the reason,
+  because without its bar the dev host can't switch format or open its
+  settings.
 
 Open: the plugin is linked in, so the module's loading and its factory are
 not the ones a host meets, and the instance is stopped and deactivated at the
@@ -4534,10 +4552,10 @@ plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111) The C++ Seam had
 no app or dev host, and its VST3 editor was JUCE's, which attaches to an X11
 window on Linux.
 
-**Rust.** Every window is an X11 window. That covers the app's window and the
-dev host's windows, which are still to be built, and the VST3 editor, which
-attaches to the host's X11 window (D101). On a Wayland desktop they run through
-XWayland, which GNOME, KDE and most other compositors run by default. The page
+**Rust.** Every window is an X11 window. That covers the app's window, the
+dev host's windows and the VST3 editor, which attaches to the host's X11
+window (D101). On a Wayland desktop they run through XWayland, which GNOME,
+KDE and most other compositors run by default. The page
 is a WebKitGTK view, with GDK limited to its X11 backend, so the page can be
 embedded in an X11 window on a Wayland desktop too.
 
@@ -4626,7 +4644,8 @@ The editor starts the helper with `WEBKIT_DISABLE_DMABUF_RENDERER` set,
 because WebKitGTK's own setting can be set only once wry has built the view,
 and set then, it left the page unanswered.
 
-The VST3 exporter ticks each instance from its host's run loop (D53).
+The VST3 exporter ticks each instance from its host's run loop (D53). The
+dev host runs its test host's run loop at each of its ticks (D111).
 
 The app plays through cpal's ALSA host, on ALSA's default device, because ALSA
 works on every Linux system. On a PipeWire desktop, ALSA's default device goes
@@ -4656,8 +4675,7 @@ to install. The page's helper goes beside the app's executable or the plugin's
 module, where the editor looks for it, and `cargo hapto dev` and `build` put it
 there (D109).
 
-Open: the dev host isn't built for Linux yet, so it runs on Windows alone
-(D111). Nothing ships an app with its helper yet, so the tests name the helper.
+Open: nothing ships an app with its helper yet, so the tests name the helper.
 A host that runs as a Flatpak, as Bitwig Studio, Ardour and REAPER can, has no
 WebKitGTK 4.1 in its runtime, so the helper can't start there and the editor
 fails to open with that reason. On NVIDIA's drivers the page is unchecked. Of

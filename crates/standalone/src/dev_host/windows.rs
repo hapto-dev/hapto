@@ -3,14 +3,15 @@
 //! hides, so it opens again as it was.
 
 use anyhow::{Context as _, Result};
+use hapto_host::Size;
 use hapto_host::vst3::ChildWindow;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
-use super::layout::{self, Rect};
-use super::panel::Panel;
+use super::layout;
+use super::panel::{BAR_PAGE, Panel, SETTINGS_PAGE};
 use super::{DevHost, PageState, SettingsWindow};
 use crate::app::{EditorShown, minimized};
 
@@ -61,9 +62,7 @@ impl DevHost {
                 }
             }
         }
-        let page = include_str!("bar.html");
-        let bar = Panel::open(&window, page, placed.bar, self.session.path("bar"))?;
-        self.bar = Some(bar);
+        self.bar = Some(Panel::open(&BAR_PAGE, &window, placed.bar, &self.session)?);
         window.set_visible(true);
         let has_view = view.is_some();
         self.view = view;
@@ -96,9 +95,7 @@ impl DevHost {
             .create_window(attributes)
             .context("the settings window")?;
         let size = logical(window.inner_size(), window.scale_factor());
-        let page = include_str!("settings.html");
-        let rect = Rect::whole(size.width, size.height);
-        let panel = Panel::open(&window, page, rect, self.session.path("settings"))?;
+        let panel = Panel::open(&SETTINGS_PAGE, &window, size, &self.session)?;
         self.settings = Some(SettingsWindow {
             panel,
             window,
@@ -121,8 +118,8 @@ impl DevHost {
         match event {
             WindowEvent::CloseRequested => settings.window.set_visible(false),
             WindowEvent::Resized(size) => {
-                let size = logical(size, settings.window.scale_factor());
-                settings.panel.place(Rect::whole(size.width, size.height));
+                let scale = settings.window.scale_factor();
+                settings.panel.place(logical(size, scale), scale);
             }
             _ => {}
         }
@@ -138,7 +135,7 @@ impl DevHost {
         let size = logical(size, scale);
         let placed = layout::lay_out(size.width, size.height, self.view.is_some());
         if let Some(bar) = &self.bar {
-            bar.place(placed.bar);
+            bar.place(placed.bar, scale);
         }
         if let (Some(frame), Some(rect)) = (&self.frame, placed.view) {
             let (x, y, width, height) = rect.pixels(scale);
@@ -170,6 +167,11 @@ fn fit(window: &Window, width: i32, height: i32) {
     let _resized = window.request_inner_size(LogicalSize::new(width, height));
 }
 
-fn logical(size: PhysicalSize<u32>, scale: f64) -> LogicalSize<u32> {
-    size.to_logical(scale)
+/// Returns `size` in logical pixels at `scale`.
+fn logical(size: PhysicalSize<u32>, scale: f64) -> Size {
+    let size: LogicalSize<u32> = size.to_logical(scale);
+    Size {
+        width: size.width,
+        height: size.height,
+    }
 }

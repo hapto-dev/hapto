@@ -31,11 +31,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-# A crate may depend only on crates of a lower layer. Learn is above session
-# because it reads the session's saved block; the WebView shell joins the
-# bridge to the host, the device layer reads the computer's MIDI devices for
-# the app, and the standalone app runs a plugin with no host; the
-# plugins, which depend on everything, are on top; xtask drives the examples.
+# A crate may depend only on crates of a lower layer. Learn is above session,
+# because it reads the session's saved block. The WebView shell joins the
+# bridge to the host, and the device layer reads the computer's MIDI devices
+# for the app. The standalone app runs a plugin with no host, and it is above
+# the WebView shell, because its dev host shows its pages through that shell.
+# The plugins depend on everything, so they are on top, and xtask drives the
+# examples.
 # cargo-hapto links no Hapto crate (it runs Cargo), so it sits with the tools.
 LAYERS = {
     "hapto-testkit": 0,
@@ -51,14 +53,14 @@ LAYERS = {
     "hapto-host": 4,
     "hapto-midi-devices": 4,
     "hapto-webview": 5,
-    "hapto-standalone": 5,
-    "xtask": 7,
-    "cargo-hapto": 7,
+    "hapto-standalone": 6,
+    "xtask": 8,
+    "cargo-hapto": 8,
 }
 
 # Every crate under examples/ is a plugin: it depends on the host and below,
 # and nothing depends on it but xtask.
-PLUGIN_LAYER = 6
+PLUGIN_LAYER = 7
 
 # The core and the projection that must build with no window, WebView or host:
 # every crate of layers 1 to 3, which is everything but the test tools (layer 0)

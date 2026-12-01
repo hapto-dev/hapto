@@ -3,7 +3,8 @@
 //! WebView2, and on Linux WebKitGTK. The page loads from the files built into
 //! the plugin, its `ready` is answered with a snapshot, its `set` reaches the
 //! parameter and its `setValue` the value, a native change to the value
-//! reaches it at the tick, and it cannot navigate away.
+//! reaches it at the tick, and it cannot navigate away. A tool's own page,
+//! as the dev host shows its bar, reaches its tool and stays on its page too.
 //!
 //! Ignored in a normal run, because it needs the web engine and starts its
 //! processes. Run it by hand with `cargo test -p hapto-webview --features
@@ -29,7 +30,7 @@ use hapto_host::{
     Status,
 };
 use hapto_params::{Declarer, Float, FloatDecl, Params, Value};
-use hapto_webview::{Asset, Page};
+use hapto_webview::{Asset, Page, Panel};
 
 /// A page that speaks the protocol by hand, as `@hapto/page`'s client does:
 /// it listens, sends `ready`, and once the snapshot arrives reports the
@@ -380,6 +381,44 @@ fn a_page_whose_data_folder_cant_be_made_fails_to_open_and_shows_nothing() {
     expect_faults(&host, 1);
     assert_eq!(window.shown_children(), 0);
     drop(view);
+}
+
+/// A tool's page, as the dev host's bar is: it posts as it loads, tries to
+/// leave for another address, and, still there a moment later, posts that
+/// it stayed.
+const PANEL_PAGE: &[Asset] = &[Asset {
+    path: "index.html",
+    bytes: br#"<!doctype html>
+<html><body><p>panel</p><script>
+  window.ipc.postMessage("loaded");
+  location.href = "http://127.0.0.1:9/";
+  setTimeout(() => window.ipc.postMessage("stayed"), 300);
+</script></body></html>"#,
+}];
+
+#[test]
+#[ignore = "opens a real web engine in a hidden window: run it by hand"]
+fn a_panel_s_page_reaches_its_tool_and_stays_on_its_page() {
+    #[cfg(target_os = "linux")]
+    hapto_webview::set_helper(env!("CARGO_BIN_EXE_hapto-webview-helper").into());
+    // A host's turn runs this thread's loop, which WebView2 needs.
+    let host = Host::<Probe>::new();
+    let window = HiddenWindow::new().expect("a window");
+    let folder = std::env::temp_dir().join(format!("hapto-panel-test-{}", std::process::id()));
+    let size = Size {
+        width: 320,
+        height: 200,
+    };
+    let panel = Panel::open(&window, PANEL_PAGE, size, 1.0, &folder).expect("the panel opens");
+    let mut posted = Vec::new();
+    let end = Instant::now() + Duration::from_secs(30);
+    while posted.len() < 2 && Instant::now() < end {
+        posted.extend(panel.poll().expect("the page is there"));
+        turn(&host);
+    }
+    drop(panel);
+    let _ = std::fs::remove_dir_all(&folder);
+    assert_eq!(posted, ["loaded", "stayed"]);
 }
 
 #[test]

@@ -31,8 +31,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use hapto_host::{ParentWindow, Size};
-use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+use hapto_host::Size;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{Load, WebEngine};
 use crate::wire::{self, Frame, FromHelper, HELPER, Open, PageId, Place, Request, Setup, Start};
@@ -101,7 +101,7 @@ impl WebEngine for WebKitGtk {
 
     fn open(
         load: Load,
-        parent: &ParentWindow,
+        parent: &impl HasWindowHandle,
         size: Size,
         scale: f64,
     ) -> Result<WebKitGtk, String> {
@@ -516,7 +516,7 @@ impl Drop for Connection {
 /// # Errors
 ///
 /// Returns why `parent` isn't an X11 window.
-fn x11_window(parent: &ParentWindow) -> Result<c_ulong, String> {
+fn x11_window(parent: &impl HasWindowHandle) -> Result<c_ulong, String> {
     let handle = parent.window_handle().map_err(|error| error.to_string())?;
     match handle.as_raw() {
         RawWindowHandle::Xlib(host) => Ok(host.window),
