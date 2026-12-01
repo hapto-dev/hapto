@@ -4549,6 +4549,13 @@ until the pointer moves. The second covers a host that is still busy when the
 first arrives. Hosts keep the JUCE they were built with, so the helper still
 sends them.
 
+GDK scales a window only by a whole number, so the helper zooms the page by the
+rest of the host's scale, and the page lays out in the same CSS pixels as on
+Windows. WebKitGTK also scales a page's text by GTK's font DPI divided by 96,
+and a desktop raises that DPI with its scale, so the text would be scaled twice
+and wrap where it doesn't on Windows. The helper sets its own font DPI to 96, so
+the text grows only with the rest of the page.
+
 The page holds the keyboard from a click until the hand-back (D107) by
 selecting key events on its plug's window only then. X sends a key to the
 window under the pointer when that window is inside the focused one, and

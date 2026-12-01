@@ -1591,7 +1591,7 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/src/bin/hapto-webview-helper.rs`: module, `main`
 - `crates/webview/src/lib.rs`: `Page::with_hardware_acceleration`
 - `crates/webview/src/platform/linux.rs`: module, `WebKitGtk`, `WebKitGtk::drop`, `Helper`, `Helper::start`, `Helper::open_page`, `Helper::drop`, `HELPERS`, `HOST_ONLY`, `command`, `exits_within`, `x11_window`, `Answer`, `Connection`, `Connection::new`, `Connection::send`, `Connection::answer`, `Connection::route`, `Connection::close_page`, `Connection::stopped`, `Connection::end`, `Connection::drop`, `set_helper`, `program`, `module`, `TIMEOUT`, `CLOSE_TIMEOUT`
-- `crates/webview/src/helper.rs`: module, `run`, `serve`, `connect`, `read_setup`, `start_gtk`, `Pages`, `Pages::run`, `Pages::poll`, `OpenPage`, `OpenPage::place`, `OpenPage::close`, `sync`, `plug_in`, `show`, `is_on_server`, `asset`, `DataFolder`, `lock`
+- `crates/webview/src/helper.rs`: module, `run`, `serve`, `connect`, `read_setup`, `start_gtk`, `Pages`, `Pages::run`, `Pages::poll`, `OpenPage`, `OpenPage::place`, `OpenPage::close`, `sync`, `plug_in`, `show`, `is_on_server`, `asset`, `DataFolder`, `lock`, `UNSCALED_DPI`
 - `crates/webview/src/wire.rs`: module, `HELPER`, `PROTOCOL`, `Frame`, `Frame::decode`, `Setup`, `Start`, `PageId`, `Request`, `Request::page`, `Open`, `Place`, `FromHelper`, `read_on_a_thread`, `write_frame`, `read_frame`
 - `crates/webview/src/platform.rs`: `WebEngine::poll`, `Load`
 - `crates/webview/src/editor.rs`: `PageEditor::create_folder`
