@@ -79,6 +79,33 @@ use none as backend;
 #[cfg(windows)]
 use winmm as backend;
 
+// Each public type is `Send` and `Sync`, or not, alike on every system, so
+// no backend changes them. A marker field takes away what a type must not
+// have, and these fail to compile where a backend's fields take away what it
+// must have.
+const _: () = {
+    const fn send<T: Send>() {}
+    const fn send_and_sync<T: Send + Sync>() {}
+    send::<Inputs>();
+    send::<Outputs>();
+    send_and_sync::<InputsReader>();
+    send_and_sync::<OutputsWriter>();
+    send_and_sync::<Device>();
+    send_and_sync::<DeviceId>();
+    send_and_sync::<Direction>();
+    send_and_sync::<Changes>();
+    send_and_sync::<Instant>();
+    send_and_sync::<OpenError>();
+};
+
+/// A marker that keeps a type on the thread that made it, `Send` and `Sync`
+/// neither.
+type OnItsThread = std::marker::PhantomData<*const ()>;
+
+/// A marker that lets a type move to another thread but never be shared
+/// between two, `Send` and not `Sync`.
+type OneThreadAtATime = std::marker::PhantomData<std::cell::Cell<()>>;
+
 pub use clock::Instant;
 pub use devices::{Changes, Devices};
 pub use error::OpenError;

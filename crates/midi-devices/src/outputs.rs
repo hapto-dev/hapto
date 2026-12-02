@@ -82,6 +82,7 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
     let outputs = Outputs {
         ports: Ports::new(consumers),
         signals: signals.iter().map(Arc::clone).collect(),
+        _shared: crate::OneThreadAtATime::default(),
     };
     let writer = OutputsWriter {
         rings: producers.into_iter().zip(signals).collect(),
@@ -136,6 +137,7 @@ pub struct Outputs {
     ports: Ports<backend::Output>,
     /// The signal that wakes each output's thread, set by the writer.
     signals: Box<[Arc<backend::Signal>]>,
+    _shared: crate::OneThreadAtATime,
 }
 
 impl Port for backend::Output {

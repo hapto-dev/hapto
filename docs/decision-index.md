@@ -1454,7 +1454,7 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d115-the-computers-midi-devices)
 
-- `crates/midi-devices/src/lib.rs`: module
+- `crates/midi-devices/src/lib.rs`: module, `OnItsThread`, `OneThreadAtATime`
 - `crates/midi-devices/src/id.rs`: `DeviceId`, `named`
 - `crates/midi-devices/src/devices.rs`: `Devices`, `Devices::tick`, `Looks`
 - `crates/midi-devices/src/inputs.rs`: `Inputs`, `Inputs::open`, `InputsReader::read`, `ready`, `frame`, `MAX_INPUTS`, `BURST`, `Lane::take`, `Lane::read`, `Lane::lose`

@@ -62,6 +62,7 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
     let (producers, consumers): (Vec<_>, Vec<_>) = (0..MAX_INPUTS).map(|_| ring(room)).unzip();
     let inputs = Inputs {
         ports: Ports::new(producers),
+        _shared: crate::OneThreadAtATime::default(),
     };
     (inputs, InputsReader::new(consumers))
 }
@@ -105,6 +106,7 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 /// ```
 pub struct Inputs {
     ports: Ports<backend::Input>,
+    _shared: crate::OneThreadAtATime,
 }
 
 impl Port for backend::Input {

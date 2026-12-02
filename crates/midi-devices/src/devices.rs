@@ -16,6 +16,8 @@ use crate::id::{Device, DeviceId, Direction};
 /// seconds after each read, because a system's list can lag behind its
 /// notification. Without notifications, the tick reads it every two seconds.
 ///
+/// It stays on the thread that made it, on every system.
+///
 /// Open: only WinMM is built, so elsewhere the list is empty.
 ///
 /// # Examples
@@ -41,6 +43,7 @@ pub struct Devices {
     /// Keeps notifications coming, or `None` where the backend has none.
     watch: Option<backend::Watch>,
     looks: Looks,
+    _thread: crate::OnItsThread,
 }
 
 /// The devices that came and went between two reads of the list.
@@ -93,6 +96,7 @@ impl Devices {
             marked,
             looks: Looks::new(watch.is_some()),
             watch,
+            _thread: crate::OnItsThread::default(),
         }
     }
 
