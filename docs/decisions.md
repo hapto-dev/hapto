@@ -4050,13 +4050,13 @@ early, so its jitter is the device's whole buffer, about 10 ms at Windows'
 default. Players hear that where a steady delay of the same length goes
 unnoticed, and a drum machine that follows the app's clock would swing.
 
-Which devices the app opens is its binary's to say, in code, before it runs.
-`App`'s `with_midi_inputs` and `with_midi_outputs` take a filter each, which
-the app asks of each device the system lists and of each that appears later.
-Every input opens by default, as before, and no output, for a plugin that takes
-MIDI or sends it, because opening every output would loop a plugin's MIDI back
-to it through a virtual port that is both an input and an output, drive gear
-no one asked it to, and hold every port from other apps. JUCE's standalone
+Which outputs the app opens is its binary's to say, in code, before it runs.
+`App::with_midi_outputs` takes a filter, which the app asks of each output the
+system lists and of each that appears later. Every input opens, for a plugin
+that takes MIDI, and no output unless the filter passes it, for a plugin that
+sends MIDI, because opening every output would loop a plugin's MIDI back to it
+through a virtual port that is both an input and an output, drive gear no one
+asked it to, and hold every port from other apps. JUCE's standalone
 opens none either way until its settings dialog picks them, a single output
 among them. Hapto adds no command-line flags for it, as an app's command line
 is its author's, and no settings of its own. The player stamps each block's
@@ -4076,8 +4076,9 @@ A device that passes but did not open, because another app held it, is tried
 again once a second while it still passes. A device that left stays out of what
 opens for five seconds, while the system's list may still show it, and comes
 back sooner if the list does. The app matches devices by their id, whatever
-their names. A line says when a direction's filter passes none of the listed
-devices, and names them. Another says when MIDI was dropped, as an input's
+their names. A line says when no device of a direction would open, because
+the system lists none or the outputs' filter passes none of those it lists,
+which it names. Another says when MIDI was dropped, as an input's
 ring, a block's room, an output's queue and the downgrade count it, once for
 each kind as its count moves, and once a second at most.
 
@@ -4088,6 +4089,10 @@ latency to it.
 Open: a SysEx longer than an input's room goes out as it comes, so a message
 from another input cuts it, because every input shares group 1.
 
+Open: where a driver lets one program at a time open a device, as WinMM's
+does, the app takes every MIDI input from other programs while it plays, and
+an author can't narrow that in code.
+
 Open: WinMM opens a device by its place in the list, which it finds by the
 device's id just before. A device that leaves between the two moves the places,
 so another device could open in its stead, and nothing checks the device that
@@ -4095,17 +4100,18 @@ opened.
 
 **Alternatives.** The alternatives were midir or RtMidi, whose MIDI 1.0 byte
 callbacks fight both this design and D114, and RtMidi's places in the list; a
-handle that changes the filters while the app runs, which waits for its first
-caller; JUCE's lock and whole-message SysEx; sending a block's MIDI at once as
-it ends, alone or beside frame timing as a setting, which keeps the least
-latency but jitters by the device's buffer; resetting a device to end its
-notes, which through Windows MIDI Services ends nothing; a group for each
-device, the lowest free, as Windows MIDI Services gives each MIDI 1.0 port of an
-endpoint, which tells devices apart but makes a learned mapping hang on which
-device opened first and differ from what a host hands a plugin; holding every
-other device while one sends a SysEx, which stalls them for a slow device's
-whole dump; and handing SysEx buffers back inside the callback, as JUCE, midir
-and RtMidi do against WinMM's documentation.
+filter for the inputs and a handle that changes the filters while the app
+runs, which wait for their first callers; JUCE's lock and whole-message SysEx;
+sending a block's MIDI at once as it ends, alone or beside frame timing as a
+setting, which keeps the least latency but jitters by the device's buffer;
+resetting a device to end its notes, which through Windows MIDI Services ends
+nothing; a group for each device, the lowest free, as Windows MIDI Services
+gives each MIDI 1.0 port of an endpoint, which tells devices apart but makes a
+learned mapping hang on which device opened first and differ from what a host
+hands a plugin; holding every other device while one sends a SysEx, which
+stalls them for a slow device's whole dump; and handing SysEx buffers back
+inside the callback, as JUCE, midir and RtMidi do against WinMM's
+documentation.
 
 ### D116. MIDI in musicians' terms
 

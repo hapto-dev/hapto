@@ -1,4 +1,4 @@
-//! Tests that the builder's settings reach the app's MIDI filters, and that
+//! Tests that the builder's setting reaches the app's MIDI filter, and that
 //! the app fails with a reason where it doesn't run.
 
 use hapto_host::layout::Stereo;
@@ -62,21 +62,19 @@ impl Plugin for Quiet {
 }
 
 #[test]
-fn what_the_builder_says_reaches_the_apps_filters() {
-    let app = App::<Quiet>::new()
-        .with_midi_inputs(|device| device.name() == "Keys")
-        .with_midi_outputs(|_| true);
-    let Filters { inputs, outputs } = &app.filters;
-    assert!(inputs(&Device::for_tests("Keys", Direction::Input)));
-    assert!(!inputs(&Device::for_tests("Pads", Direction::Input)));
-    assert!(outputs(&Device::for_tests("Synth", Direction::Output)));
-    // A default app opens every input and no output, and names its plugin.
-    let plain = App::<Quiet>::default();
-    assert!((plain.filters.inputs)(&Device::for_tests(
-        "Pads",
-        Direction::Input
+fn what_the_builder_says_reaches_the_apps_filter() {
+    let app = App::<Quiet>::new().with_midi_outputs(|device| device.name() == "Synth");
+    assert!((app.outputs)(&Device::for_tests(
+        "Synth",
+        Direction::Output
     )));
-    assert!(!(plain.filters.outputs)(&Device::for_tests(
+    assert!(!(app.outputs)(&Device::for_tests(
+        "Port",
+        Direction::Output
+    )));
+    // A default app opens no output, and names its plugin.
+    let plain = App::<Quiet>::default();
+    assert!(!(plain.outputs)(&Device::for_tests(
         "Synth",
         Direction::Output
     )));
