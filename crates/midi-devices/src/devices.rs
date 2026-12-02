@@ -41,7 +41,7 @@ pub struct Devices {
     /// Set from the system's thread when the list may have changed.
     marked: Arc<AtomicBool>,
     /// Keeps notifications coming, or `None` where the backend has none.
-    watch: Option<backend::Watch>,
+    _watch: Option<backend::Watch>,
     looks: Looks,
     _thread: crate::OnItsThread,
 }
@@ -54,7 +54,7 @@ pub struct Devices {
 /// use hapto_midi_devices::Devices;
 ///
 /// let mut devices = Devices::new();
-/// let changes = devices.refresh();
+/// let changes = devices.tick(std::time::Instant::now());
 /// for device in &changes.added {
 ///     println!("came: {}", device.name());
 /// }
@@ -95,7 +95,7 @@ impl Devices {
             list: backend::list(),
             marked,
             looks: Looks::new(watch.is_some()),
-            watch,
+            _watch: watch,
             _thread: crate::OnItsThread::default(),
         }
     }
@@ -144,19 +144,11 @@ impl Devices {
     }
 
     /// Reads the list now, and returns what came and went since the last read.
-    ///
-    /// Thread: main.
-    pub fn refresh(&mut self) -> Changes {
+    fn refresh(&mut self) -> Changes {
         let list = backend::list();
         let changes = changed(&self.list, &list);
         self.list = list;
         changes
-    }
-
-    /// Returns whether the system notifies of changes, so a tick reads the
-    /// list only then.
-    pub fn is_watching(&self) -> bool {
-        self.watch.is_some()
     }
 }
 
