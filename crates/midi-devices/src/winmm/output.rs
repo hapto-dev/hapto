@@ -29,7 +29,7 @@ use super::{CLOSE_TRIES, UNPREPARE_TRIES, Waits, check};
 use crate::Instant;
 use crate::error::OpenError;
 use crate::id::{Device, Direction};
-use crate::ring::Consumer;
+use crate::ring::{Consumer, Reading};
 
 /// How long the output's thread waits at a time for the driver to send a
 /// SysEx.
@@ -231,14 +231,15 @@ impl fmt::Debug for Output {
 }
 
 impl Output {
-    /// Opens `device` to send what `consumer`'s ring holds, with `signal` to
-    /// wake its thread.
+    /// Opens `device` to send what `consumer`'s ring holds, with `reading`
+    /// marking the ring as read and `signal` waking its thread.
     ///
     /// On an error, the consumer comes back, unless the thread failed to
     /// start and took it.
     pub(crate) fn open(
         device: &Device,
         consumer: Consumer,
+        reading: Reading,
         signal: Arc<Signal>,
     ) -> Result<Output, (OpenError, Option<Consumer>)> {
         let Some(index) = super::index_of(Direction::Output, device.id()) else {
@@ -272,7 +273,12 @@ impl Output {
         let (thread_shared, thread_signal) = (Arc::clone(&shared), Arc::clone(&signal));
         let started = thread::Builder::new()
             .name("hapto midi out".to_owned())
-            .spawn(move || send(handle, &thread_shared, &thread_signal, consumer));
+            .spawn(move || {
+                // The ring is read until the thread ends, however it ends, so
+                // the writer never pushes into a ring that nobody reads.
+                let _reading = reading;
+                send(handle, &thread_shared, &thread_signal, consumer)
+            });
         let mut output = Output {
             handle,
             shared: Some(shared),
@@ -339,28 +345,25 @@ impl Drop for Output {
 ///
 /// The thread waits for `signal` while nothing is waiting to be sent, and on
 /// its own timer for a packet due later, which the signal also ends.
-fn send(handle: Handle, shared: &Shared, signal: &Signal, consumer: Consumer) -> Consumer {
-    // The ring is marked as read until the thread ends, however it ends, so
-    // the writer never pushes into a ring that nobody reads.
-    let mut consumer = Reading::new(consumer);
+fn send(handle: Handle, shared: &Shared, signal: &Signal, mut consumer: Consumer) -> Consumer {
     let timer = Timer::new();
     let mut sysex = Sysex::new();
     while !shared.stop.load(Ordering::Acquire) {
-        let Some((due, words)) = consumer.peek() else {
+        let Some(entry) = consumer.peek() else {
             timer.wait(signal, None);
             continue;
         };
         let now = Instant::now();
-        if due > now {
-            timer.wait(signal, Some(due.since(now)));
+        if entry.at > now {
+            timer.wait(signal, Some(entry.at.since(now)));
             continue;
         }
         consumer.pop();
         // The writer pushes only what MIDI 1.0 bytes can carry.
-        let Some(bytes) = Bytes::of(words) else {
+        let Some(bytes) = Bytes::of(entry.words) else {
             continue;
         };
-        let event = Event::new(0, words);
+        let event = Event::new(0, entry.words);
         let joined = sysex.join(&event, consumer.dropped());
         for _ in 0..joined.dropped {
             consumer.count_dropped();
@@ -372,48 +375,7 @@ fn send(handle: Handle, shared: &Shared, signal: &Signal, consumer: Consumer) ->
             short(handle, shared, &bytes);
         }
     }
-    consumer.into_inner()
-}
-
-/// A consumer that its output's thread reads from, marked as read while it
-/// lives.
-struct Reading(Option<Consumer>);
-
-impl Reading {
-    fn new(consumer: Consumer) -> Reading {
-        consumer.set_reading(true);
-        Reading(Some(consumer))
-    }
-
-    /// Returns the consumer, marked as no longer read.
-    fn into_inner(mut self) -> Consumer {
-        let consumer = self.0.take().expect("held until here");
-        consumer.set_reading(false);
-        consumer
-    }
-}
-
-impl std::ops::Deref for Reading {
-    type Target = Consumer;
-
-    fn deref(&self) -> &Consumer {
-        self.0.as_ref().expect("held until into_inner")
-    }
-}
-
-impl std::ops::DerefMut for Reading {
-    fn deref_mut(&mut self) -> &mut Consumer {
-        self.0.as_mut().expect("held until into_inner")
-    }
-}
-
-impl Drop for Reading {
-    fn drop(&mut self) {
-        // The thread ended in a panic, so the ring is no longer read.
-        if let Some(consumer) = &self.0 {
-            consumer.set_reading(false);
-        }
-    }
+    consumer
 }
 
 /// Sends one message of up to three bytes, packed by `pack`.

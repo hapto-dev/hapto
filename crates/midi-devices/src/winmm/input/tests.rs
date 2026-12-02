@@ -20,8 +20,9 @@ fn shared() -> (Shared, Consumer) {
 /// two words.
 fn taken(consumer: &mut Consumer) -> Vec<(u64, [u32; 2])> {
     let mut taken = Vec::new();
-    while let Some((at, [first, second, ..])) = consumer.pop() {
-        taken.push((at.nanos() / 1_000_000, [first, second]));
+    while let Some(entry) = consumer.pop() {
+        let [first, second, ..] = entry.words;
+        taken.push((entry.at.nanos() / 1_000_000, [first, second]));
     }
     taken
 }

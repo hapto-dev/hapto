@@ -440,7 +440,15 @@ Two tools cover what real threads cannot make happen on demand:
     the length counts reads whole, in order
     (`crates/midi-devices/src/ring.rs`);
   - the same ring renewed for a new device: a packet it pushed comes with its
-    new generation (`crates/midi-devices/src/ring.rs`).
+    new generation (`crates/midi-devices/src/ring.rs`);
+  - the same ring's marks: each loss is read once, at its place, on the
+    first entry pushed after what found no room, or once the ring is empty if
+    nothing came after, and a device's close after every packet it pushed
+    (`crates/midi-devices/src/ring.rs`).
+
+  Both sides of the ring's models run on threads of their own. A model whose
+  own thread read while a spawned one pushed ran in one interleaving only, so
+  it raced nothing.
 
   A model fails when the ordering that publishes its data is weakened, with one
   exception: the queue's `dirty` flag. Its release and acquire are needed under

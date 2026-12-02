@@ -209,7 +209,10 @@ impl Outputs {
             };
             // A device doesn't send what a block pushed before it came.
             consumer.clear();
-            backend::Output::open(device, consumer, Arc::clone(signal))
+            // The ring counts as read from now on, so the next block's MIDI
+            // reaches the device however late its thread starts.
+            let reading = consumer.reading();
+            backend::Output::open(device, consumer, reading, Arc::clone(signal))
         })
     }
 
@@ -256,8 +259,8 @@ impl Outputs {
         let consumer = self.ports.free_mut(output)?;
         consumer.set_reading(true);
         let mut taken = Vec::new();
-        while let Some(packet) = consumer.pop() {
-            taken.push(packet);
+        while let Some(entry) = consumer.pop() {
+            taken.push((entry.at, entry.words));
         }
         Some(taken)
     }

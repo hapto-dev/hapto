@@ -255,20 +255,16 @@ impl Shared {
     }
 
     /// Returns the ring's producer, once nothing else holds the shared state.
+    ///
+    /// A SysEx that the close cut short gets no end, because the close's
+    /// own mark in the ring tells the reader where the device stopped.
     fn into_producer(this: Arc<Shared>) -> Option<Producer> {
         let shared = Arc::try_unwrap(this).ok()?;
-        let Reading {
-            bytes: mut stream,
-            mut producer,
-        } = shared
+        let reading = shared
             .reading
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        // A SysEx that the close cut short ends there, so the reader doesn't
-        // hold it, and the real-time messages behind it, forever.
-        let now = Instant::now();
-        stream.cut(|words| producer.push(now, words));
-        Some(producer)
+        Some(reading.producer)
     }
 }
 

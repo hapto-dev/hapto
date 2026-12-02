@@ -150,6 +150,16 @@ impl<P: Port> Ports<P> {
     }
 }
 
+impl<P: Port> Drop for Ports<P> {
+    /// Closes every device as [`close`](Ports::close) does, so what a close
+    /// does for its room is done as the rooms drop too.
+    fn drop(&mut self) {
+        for slot in &mut self.slots {
+            slot.shut();
+        }
+    }
+}
+
 /// What [`Inputs`](crate::Inputs) and [`Outputs`](crate::Outputs) share, for
 /// code that handles both alike.
 ///

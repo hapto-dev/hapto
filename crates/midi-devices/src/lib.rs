@@ -54,6 +54,7 @@
 mod clock;
 mod devices;
 mod error;
+mod held;
 mod id;
 mod inputs;
 #[cfg(not(windows))]
