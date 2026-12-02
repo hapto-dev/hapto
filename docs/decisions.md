@@ -110,7 +110,7 @@ comments never cite an id: they state the reason in words, and
 | D71 | [What does learn route after a restore whose `midiLearn` section it cannot read? (L9, D14, H2)](#d71-learn-after-an-unreadable-midilearn-section) | Nothing from before it. Learn ends the arm, clears every mapping and held entry and publishes the empty table, then closes open bursts (D82) and fails the apply, so the session keeps the section. | decided |
 | D72 | [How much may a host ask of an instance? (H2, D59, D62)](#d72-how-much-a-host-may-ask) | Fixed limits: a processor is built for at most 65,536 frames a block, a setup that promises more being built for that many, a saved block is at most 64 MiB, and a block's automation has room for 8 points per parameter on average, shared by its queues. | decided |
 | D73 | [What does an activation make of what the host's setup leaves open? (D58, D59, D62)](#d73-what-an-activation-makes-of-an-open-setup) | An activation while active builds a fresh processor and hands the old one back to the plugin, in both exporters. A setup whose block size is 0, or negative in VST3, takes 1,024 frames. | decided |
-| D74 | [Which plugins and platforms does `export_vst3!` refuse to build? (D53, D58, D119)](#d74-what-export_vst3-refuses-to-build) | A main bus wider than stereo, any platform but Windows, macOS and Linux, a plugin that declares no layout, and a crate built with `panic = "abort"`. | decided |
+| D74 | [Which plugins and platforms does `export_vst3!` refuse to build? (D53, D58, D119, D120)](#d74-what-export_vst3-refuses-to-build) | A main bus wider than stereo, any platform but Windows, macOS and Linux, a plugin that declares no layout, and a crate built with `panic = "abort"`. | decided |
 | D75 | [How does a fault the exporters catch become visible outside a test? (D60)](#d75-making-a-caught-fault-visible) | It is counted, and its kind reported once. Each instance counts its faults from every thread, wait-free, and the first fault of each kind in an instance is written as one line. | decided |
 | D76 | [What does a panic leave queued while the exporter tells the host of edits? (P9, P11)](#d76-a-panic-while-edits-are-told-to-the-host) | Everything not yet told: the parameter keeps the flags whose events it had not handed out and the queue is marked to be scanned again, so the host still hears a balanced bracket. | decided |
 | D77 | [How deep may a session section nest? (S1, S4, H2)](#d77-how-deep-a-session-section-may-nest) | 125 levels (`hapto_session::MAX_SECTION_DEPTH`). A deeper capture is refused as it is taken, so a save never writes a block the same build cannot load. A capture that would grow the block past `MAX_STATE_BYTES` is refused too, against a budget the saved state sets whenever it is made, and a load whose block would save back past it is refused whole. | decided |
@@ -137,16 +137,16 @@ comments never cite an id: they state the reason in words, and
 | D98 | [What does the native side do with a page's write that names a key the plugin does not list? (B2)](#d98-a-page-write-naming-an-unknown-key) | It drops it unanswered and counts it in `Refusals`: no parameter has a state to answer with. | to confirm |
 | D99 | [What becomes of a page's call still running when a new page session starts? (B5)](#d99-a-call-across-page-sessions) | None can be: a command runs to its end inside the call, so its reply always goes to the session that asked. | to confirm |
 | D100 | [How does a plugin hand out an editor, and what ticks it? (D53)](#d100-a-plugins-editor-and-its-tick) | `Plugin::editor` returns an `Editor`, `None` by default; the trait knows no toolkit. The exporter drives it, and the plugin's one main-thread timer ticks an open editor after `Plugin::idle`. | to confirm |
-| D101 | [What does the VST3 exporter's view of the editor keep to? (D59, D60)](#d101-the-vst3-editor-view) | A view holds its component; it is made and attaches on Windows and Linux only; its sizes are the screen's pixels at the scale the host gave; it puts off what a host asks while the editor is in a call; a failed open is a fault with its reason. | to confirm |
+| D101 | [What does the VST3 exporter's view of the editor keep to? (D59, D60)](#d101-the-vst3-editor-view) | A view holds its component; it is made and attaches on Windows and Linux, with macOS to come (D120); its sizes are the screen's pixels at the scale the host gave; it puts off what a host asks while the editor is in a call; a failed open is a fault with its reason. | to confirm |
 | D102 | [Where do a page's files come from, and what does a build without them do? (D26)](#d102-a-pages-files-and-a-build-without-them) | From bytes the plugin is built with, served over the editor's own scheme; a debug build may load a dev server instead. A plugin built without its page offers no editor and its build warns; it never shows a placeholder, and Cargo never runs Node. | to confirm |
-| D103 | [Where does the WebView keep its data? (D16)](#d103-the-webviews-data-folder) | In the plugin's data folder, named by its id below the user's data folder, which every instance of the plugin and the standalone app's session share. | to confirm |
+| D103 | [Where does the WebView keep its data? (D16)](#d103-the-webviews-data-folder) | In the plugin's data folder, named by its id below the user's data folder, which every instance of the plugin and the standalone app's session share. On macOS it is to be a WebKit data store of the plugin's own, which WebKit keeps per host (D120). | to confirm |
 | D104 | [How do the page's messages cross the WebView, and what does the WebView take from the host? (D16, B1)](#d104-the-webviews-messages-and-what-it-takes) | The page posts through the WebView's IPC and the native side answers with a script, in order; a panic in a WebView callback is caught. The WebView takes no focus as it opens, and a release build shows no browser menu or shortcut. | to confirm |
-| D105 | [What keeps valid what an editor leaves with the host, when the host unloads the module? (D59, D101)](#d105-the-module-stays-loaded-once-an-editor-has-opened) | Once any editor has opened, the module stays loaded until the process ends: one call at every open, before the editor is told its size or opened, for every editor of every plugin. The plugin's file then stays in use until the host exits. On Linux it stays loaded from the host's first call, because a destructor that Rust's standard library registers on the host's threads would otherwise run after the host unloads it. | to confirm |
+| D105 | [What keeps valid what an editor leaves with the host, when the host unloads the module? (D59, D101)](#d105-the-module-stays-loaded-once-an-editor-has-opened) | Once any editor has opened, the module stays loaded until the process ends: one call at every open, before the editor is told its size or opened, for every editor of every plugin. The plugin's file then stays in use until the host exits. On Linux it stays loaded from the host's first call, because a destructor that Rust's standard library registers on the host's threads would otherwise run after the host unloads it. On macOS no module is unloaded, because each has thread-local variables (D120). | to confirm |
 | D106 | [How does a page show and write plugin state that is not a parameter? (B1, B2, D99)](#d106-page-bound-values) | As a value the plugin binds by key (`Values::value`, `Page::value`): the snapshot carries it, a `value` message brings each change at the tick whatever made it, and a `setValue` is the user's write through `Value::set`, stored when it decodes to the value's type and answered either way. | to confirm |
 | D107 | [How do keys reach the host while a page is in its window? (D104)](#d107-the-keyboard-goes-back-to-the-host) | The page gives the keyboard back whenever nothing in it needs keys: after a click, a drag or a blur, decided in the next task, the WebView transport posts one fixed text below the protocol, and the editor focuses the host's window. A field, a `select` until a pick, editable content and a control marked `data-hapto-keys` keep it. | to confirm |
 | D108 | [Is the host told when state it does not list changed? (D1, D53, D92, D96)](#d108-the-host-is-told-of-state-it-does-not-list) | Yes, once at the tick that follows, after the parts' tick and the plugin's idle: a saved section a participant reported changed, an edit to a parameter made at run time, a learned mapping of one. Never for a load, a learned controller's write or a listed parameter. VST3 calls `IComponentHandler2::setDirty`; the C interface passes `HAPTO_RESTART_STATE`. | to confirm |
 | D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm and Node and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, builds its page and module, lays out and installs its bundle, and validates it. It warns when the workspace locks another Hapto version than its own. | to confirm |
-| D110 | [How does a plugin run with no host, while its author works on it and as an app of its own? (D16, D100, D109)](#d110-the-standalone-exporter-and-app) | Through a standalone exporter over the same engine, which the app is the host of, and `hapto-standalone`, an app any plugin crate's binary runs: the editor in a window, a test signal to the audio output, the saved block kept between runs, on Windows and Linux. | to confirm |
+| D110 | [How does a plugin run with no host, while its author works on it and as an app of its own? (D16, D100, D109)](#d110-the-standalone-exporter-and-app) | Through a standalone exporter over the same engine, which the app is the host of, and `hapto-standalone`, an app any plugin crate's binary runs: the editor in a window, a test signal to the audio output, the saved block kept between runs, on Windows and Linux, with macOS to come (D120). | to confirm |
 | D111 | [How does a plugin's author see it through a plugin format while working on it, with no real host? (D109, D110)](#d111-the-dev-host) | The standalone app's dev host: the plugin through Hapto's own VST3 and C interface test hosts, in process, its editor as the exporter's view below a bar that names the format, with a settings window of what the host sees, a tab each. It changes the sample rate, of those the device takes, and the most frames a block holds by reactivating the plugin as a host does, cuts blocks by a plan, and logs what the plugin tells the host. A switch of format starts the app again with the saved block, and a block the plugin refused is kept for the next run. It stands in for no real host. | to confirm |
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
 | D113 | [Where do the audio types live? (D112)](#d113-the-audio-types-crate) | In `hapto-audio`, a core crate of layer 1 beside `hapto-params` and `hapto-ump`, which `hapto-host` re-exports, so code that only writes audio, such as a voice, needs no host. | decided |
@@ -155,6 +155,7 @@ comments never cite an id: they state the reason in words, and
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
+| D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app is to play through cpal's CoreAudio host, and a VST3 bundle is to hold a universal binary signed ad hoc. None of it is built yet beyond the VST3 exporter's timer and entry points. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -1952,9 +1953,10 @@ nothing, and a setup with no block size refused.
 ### D74. What export_vst3! refuses to build
 
 **Question and C++ Seam.** Which plugins and platforms does `export_vst3!`
-refuse to build? (D53, D58, D119) JUCE's VST3 wrapper offers any bus layout the
-processor accepts, and builds on Linux, where it ticks from the host's run loop,
-or from a message thread of its own when the host provides none (D53).
+refuse to build? (D53, D58, D119, D120) JUCE's VST3 wrapper offers any bus
+layout the processor accepts, and builds on Linux, where it ticks from the
+host's run loop, or from a message thread of its own when the host provides
+none (D53).
 
 **Rust.** A main bus wider than stereo, naming the layout: the exporter arranges
 a bus of one channel as mono and of two as stereo and nothing else, so it never
@@ -1962,9 +1964,10 @@ offers an arrangement it then refuses, and a wider plugin exports the C
 interface for the JUCE adapter. The exporter refuses any platform but Windows,
 macOS and Linux, because elsewhere it has no main-thread timer. On Linux it
 ticks from the host's run loop (D53) and attaches its view to an X11 window
-(D101, D119). The exporter also refuses a plugin that declares no layout, or a
-crate built with `panic = "abort"` (D60). The library itself builds everywhere,
-so its tests and models run on Linux.
+(D101, D119). On macOS it ticks from its own run loop timer (D53), and its
+view is to attach to an `NSView` (D101, D120). The exporter also refuses a
+plugin that declares no layout, or a crate built with `panic = "abort"` (D60).
+The library itself builds everywhere, so its tests and models run on Linux.
 
 **Alternatives.** The alternatives were VST3's wider speaker arrangements built
 properly, and refusing Linux for good, which the run loop in the factory's
@@ -3043,6 +3046,14 @@ an X error, which can end the process, but Hapto sends no X request in the
 host's process. Only the page's helper process sends them, and it traps the
 error (D119).
 
+On macOS the view is to attach to the host's `NSView` (D120). The host names
+its platform type `NSView` and passes the view as the pointer. VST3 measures
+a view in points there, as AppKit does, and the system draws a point with as
+many pixels as the display needs, so the view is to take the host's sizes as
+the editor's logical size and expect no scale from
+`IPlugViewContentScaleSupport`. Open: whether a Mac host gives a scale anyway
+is unchecked.
+
 **Alternatives.** The alternatives were a view that does not hold its
 component, with the engine closing views at its release, which leaves the
 view's calls a dangling engine for a host that releases out of order; and a
@@ -3101,6 +3112,12 @@ The WebView keeps its data in its engine's own folder there, `WebView2` on
 Windows and `WebKitGTK` on Linux. A reverse-DNS id, as `cargo hapto init`
 writes, keeps every character. The editor makes the folder before the engine
 starts.
+
+On macOS the page's storage is to live in a WebKit data store of the plugin's
+own, named by a UUID made from its id, because WebKit offers no public way to
+name a store's folder and keeps every store inside the app that shows it. So
+there a page's storage is per host, and not shared by every host as the
+folder is elsewhere (D120).
 
 When the variable that names the user's data folder is unset or empty, the
 WebView keeps its data below a fallback folder that the engine names, so the
@@ -3189,9 +3206,10 @@ plugin makes the editor, and its size is read, earlier, at `createView`, with
 the module not pinned, so `Editor` asks an editor to register nothing with the
 system before then. The first call pins the module and every later one changes
 nothing, so no flag records it. It is one call for every editor of every plugin,
-and names no toolkit. The leaked timer's pin (D59) is the same call. No editor
-opens on macOS yet, since the exporter offers a view on Windows and Linux only
-(D101).
+and names no toolkit. The leaked timer's pin (D59) is the same call. On macOS
+the call does nothing, because dyld never unloads an image that has
+thread-local variables, and Rust's standard library gives every module some
+(D120).
 
 On Linux the call is a `dlopen` of the module's own file with `RTLD_NOLOAD` and
 `RTLD_NODELETE`, which marks the loaded module never to unload. A run loop timer
@@ -3223,13 +3241,14 @@ registered again by the next timer.
 
 The cost is accepted: once an editor has opened, the plugin's file stays in use
 until the host exits, so installing a new build means restarting the host. On
-Linux the module stays loaded from the host's first call, so a host loads a new
-build only when it starts again. An install still works while the host runs,
-because it renames the new file over the old one (D109). A plugin whose editor
-never opens leaves nothing with the host and keeps a clean unload. The pin does
-not cover another plugin in the same process that registered a class of the same
-name and was then unloaded; only that plugin's toolkit can. It cannot be tested
-in-process, since a test binary is never unloaded.
+Linux the module stays loaded from the host's first call, and on macOS from its
+load, so a host loads a new build only when it starts again. An install still
+works while the host runs, because it renames the new file over the old one
+(D109). A plugin whose editor never opens leaves nothing with the host and keeps
+a clean unload. The pin does not cover another plugin in the same process that
+registered a class of the same name and was then unloaded; only that plugin's
+toolkit can. It cannot be tested in-process, since a test binary is never
+unloaded.
 
 **Alternatives.** The alternatives were pinning at load on Windows too, which
 keeps the file in use even for a host that only scans the plugin, and gives up
@@ -3673,6 +3692,10 @@ against C++.
   run tries it again. Its line says where the block is, and that deleting it
   starts from the plugin's defaults.
 
+On macOS the app is to open its window through winit's AppKit backend and play
+through cpal's CoreAudio host, which calls the audio callback on a real-time
+thread of its own (D120).
+
 The app runs only on the systems that its build script lists, which are Windows
 and Linux (D119). Elsewhere `main` says that the app doesn't run on that system
 and ends. Open: the app takes no audio input from a device, and the shipped app
@@ -3815,6 +3838,10 @@ hosts, in process, linked into the app.
   the app (D109). If a page's helper exits, the run ends with the reason,
   because without its bar the dev host can't switch format or open its
   settings.
+- **On macOS** the windows are to be AppKit windows, and the bar's and the
+  settings window's pages WKWebViews in the app's process. The test host is
+  to run no run loop there, because the exporter ticks from its own timer
+  (D120).
 
 Open: the plugin is linked in, so the module's loading and its factory are
 not the ones a host meets, and the instance is stopped and deactivated at the
@@ -4742,6 +4769,102 @@ down, because neither can name the app's node, client or ports after the
 plugin, and cpal's PipeWire thread is real-time only with D-Bus.
 
 [History](decision-history.md#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux)
+
+### D120. The app, the dev host and the VST3 editor on macOS
+
+**Question and C++ Seam.** How do the standalone app, the dev host and a
+plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111) The
+C++ Seam had no app or dev host, and its VST3 editor was JUCE's, which attaches
+to an `NSView` on macOS.
+
+**Rust.** Little of it is built yet. The VST3 exporter's timer (D53), its
+module's entry points and the data folder (D103) exist on macOS, so the
+paragraphs below say what the other pieces are to do.
+
+Hapto supports macOS 14 and later, on Apple silicon and on Intel Macs. macOS 14
+is the first release whose WebKit gives a page a data store named by an id, so
+on every supported Mac each plugin's page keeps its storage in a store of its
+own, through one code path. `cargo hapto` is to build the app and the module
+for macOS 14 (D109).
+
+Every window is an AppKit window. That covers the app's window, which winit
+opens, the dev host's windows and the VST3 editor, which is to attach to the
+`NSView` that the host passes (D101). AppKit makes and changes views only on
+the main thread, which is where VST3 calls the view and where the app runs its
+event loop.
+
+The page is a WKWebView, which wry places in the window's view, in the host's
+process. Every Mac host already runs AppKit and its main run loop, which is all
+that WebKit needs from the host's process, so the page needs no helper process,
+as it does on Linux (D119), and the editor's tick has nothing to dispatch for
+it. WebKit runs the page itself in processes of its own.
+
+Each plugin's page is to keep its storage, such as `localStorage`, in a WebKit
+data store named by a UUID that is made from the plugin's id (a version 5
+UUID), so it is apart from every other plugin's page and from the host's own
+web views. WebKit keeps a store inside the app that shows it, in a folder below
+`~/Library/WebKit` named after the app, and offers no public way to name
+another folder. So on macOS a page's storage is per host, and what a page
+stores in one host, or in the standalone app, isn't there in another. On
+Windows and Linux every host shares the plugin's data folder (D103).
+
+At the hand-back (D107), the editor is to make the host's view the window's
+first responder again, so the host's own key handling gets the keys.
+
+The VST3 exporter ticks each instance from its own run loop timer on the main
+thread (D53). The SDK defines `IRunLoop` for Linux alone, so a Mac host passes
+none, and none is needed. The dev host's test host runs no run loop on macOS
+either. A Hapto module is never unloaded on macOS, because dyld never unloads an
+image that has thread-local variables, and Rust's standard library gives every
+module some (D105).
+
+The app is to play through cpal's CoreAudio host, on the system's default
+output, and to follow a new default as it does on Windows (D110). CoreAudio
+calls the app's audio callback on a real-time thread of its own, so the app
+raises no thread's priority itself. The computer's MIDI devices are to come
+through a CoreMIDI backend of the device layer (D115), and until then the app
+lists none on macOS.
+
+A VST3 bundle on macOS is to hold the module in `Contents/MacOS`, named after
+the plugin's file, with an `Info.plist` and a `PkgInfo`. It is to install to
+`~/Library/Audio/Plug-Ins/VST3`, or to `/Library/Audio/Plug-Ins/VST3` for every
+user (D109). The module is to be a universal binary, one file that holds an
+arm64 build and an x86_64 build, so one bundle loads in a host on either kind
+of Mac, and in a host that runs under Rosetta. The bundle is to be signed ad
+hoc, because macOS on Apple silicon loads no code without a valid signature.
+That is enough on the Mac that built it. A plugin that people download needs a
+signature with a Developer ID and Apple's notarization, which are to come
+later.
+
+The dev host is to show the bar's page and the settings window's page in
+WKWebViews in the app's process, and to attach the plugin's VST3 view to a
+child view below the bar (D111).
+
+Open: wry gives its Objective-C classes fixed names, such as `WryWebView`, and
+only its URL scheme handler's name carries the module's address. Each module
+that links wry registers the same classes in the host's process, so two
+plugins built with Hapto, or a Hapto plugin beside another built with wry, may
+clash once both pages have opened. This is unchecked, and the page on macOS
+waits for the check. On a Mac with macOS 26.3, a data store named by a UUID
+kept a page's storage between runs, another app with the same UUID got an
+empty store, and a library with thread-local variables stayed loaded after
+`dlclose`, while one without them was unloaded.
+
+**Alternatives.** The alternatives were:
+
+- A helper process for the page, as on Linux, which keeps no toolkit out of the
+  host's process on macOS, since every host runs AppKit already, and would need
+  another process's view in the host's window.
+- macOS 12 as the oldest release, with each page kept apart in the host's
+  default store through an origin made from the plugin's id. That works, and
+  Audio Units take MIDI 2.0 from macOS 12, but it is a second code path for
+  the page.
+- WebKit's private calls that name a store's folder, which would let every host
+  share a page's storage but may change with any release of macOS.
+- A module for arm64 alone, which an Intel Mac, or a host that runs under
+  Rosetta, can't load.
+
+[History](decision-history.md#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos)
 
 ## How to read this
 

@@ -1407,6 +1407,26 @@ fixes and two changes. Each audio system now implements one interface in the
 device module, with cpal's code in a module of its own, and the automatic
 choice skips a PipeWire whose graph has no audio output.
 
+### D120. The app, the dev host and the VST3 editor on macOS
+
+[The decision](decisions.md#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos)
+
+On 2026-12-02 the owner asked whether VST3 is needed on macOS, and kept it,
+because Cubase, Nuendo, Dorico and Bitwig load no Audio Units, and because the
+VST3 exporter already builds there.
+
+The same day the owner chose macOS 14 as the oldest supported release, over
+macOS 12, which the plan recommended because Audio Units take MIDI 2.0 from
+12, and macOS 11, the first release for Apple silicon. A check on a Mac mini
+with macOS 26.3 had shown that each plugin's page could be kept apart on 12
+and 13 too, in the host's default store through an origin made from the
+plugin's id. With 14, one code path serves every supported Mac.
+
+The same check found that WebKit keeps every store inside the app that shows
+it, so a page's storage isn't shared between hosts on macOS, and that dyld
+never unloads a library that has thread-local variables, so a Hapto module
+stays loaded there without a pin.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
