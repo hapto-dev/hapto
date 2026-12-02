@@ -3,8 +3,7 @@
 //! [`main`] runs any [`Plugin`] standalone, with its editor in a window and
 //! its output on the system's audio output. Its inputs get silence unless
 //! the command line gives a test signal. A plugin that takes or sends MIDI
-//! reaches the computer's MIDI devices as [`MidiDevices`] says, set through
-//! [`App`].
+//! reaches the computer's MIDI devices, as [`App`] sets them in code.
 //!
 //! A plugin crate gives it a binary behind a `standalone` feature, so that
 //! the plugin's module never links it:
@@ -69,7 +68,8 @@ use std::process::ExitCode;
 
 use hapto_host::Plugin;
 pub use hapto_midi_devices::{Device, DeviceId, Direction};
-pub use routing::MidiDevices;
+
+use crate::routing::Filters;
 
 /// Runs `P` standalone, as a binary's `main`, reading the command line, until
 /// its window closes. Returns the exit code: failure, with the reason
@@ -132,9 +132,12 @@ pub fn main<P: Plugin>() -> ExitCode {
 
 /// `P` as an app, with its MIDI devices set in code.
 ///
-/// A filter for each direction follows the rules and defaults of
-/// [`MidiDevices`]. [`midi`](Self::midi) returns the handle that
-/// changes them while the app runs. [`main`] is `App::<P>::new().run()`.
+/// A plugin that takes MIDI reads the inputs that a filter passes, every
+/// one by default, and a plugin that sends MIDI sends to the outputs that a
+/// filter passes, none by default. The app asks a filter of each device that
+/// the system lists, now and later, and the devices that pass open as they
+/// come and close as they go, each with a line. [`main`] is
+/// `App::<P>::new().run()`.
 ///
 /// # Examples
 ///
@@ -179,24 +182,15 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// #         Pass
 /// #     }
 /// # }
-/// use std::sync::OnceLock;
-///
-/// use hapto_standalone::MidiDevices;
-///
-/// /// The app's MIDI devices, where the plugin's own code, such as a page
-/// /// that lists them for a user to pick, can reach them.
-/// static MIDI: OnceLock<MidiDevices> = OnceLock::new();
-///
 /// fn main() -> std::process::ExitCode {
-///     let app = hapto_standalone::App::<MyPlugin>::new()
+///     hapto_standalone::App::<MyPlugin>::new()
 ///         .with_midi_inputs(|device| device.name().contains("Xkey"))
-///         .with_midi_outputs(|device| device.name().starts_with("loopMIDI"));
-///     let _ = MIDI.set(app.midi());
-///     app.run()
+///         .with_midi_outputs(|device| device.name().starts_with("loopMIDI"))
+///         .run()
 /// }
 /// ```
 pub struct App<P: Plugin> {
-    midi: MidiDevices,
+    filters: Filters,
     plugin: PhantomData<fn() -> P>,
 }
 
@@ -204,8 +198,7 @@ impl<P: Plugin> std::fmt::Debug for App<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("App")
             .field("plugin", &P::INFO.name)
-            .field("midi", &self.midi)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -216,45 +209,40 @@ impl<P: Plugin> Default for App<P> {
 }
 
 impl<P: Plugin> App<P> {
-    /// Returns `P` as an app with the default MIDI devices of
-    /// [`MidiDevices`].
+    /// Returns `P` as an app that opens every MIDI input and no output, for
+    /// a plugin that takes or sends MIDI.
     pub fn new() -> Self {
         App {
-            midi: MidiDevices::new(),
+            filters: Filters::default(),
             plugin: PhantomData,
         }
     }
 
-    /// Opens the MIDI inputs that `filter` passes, as
-    /// [`MidiDevices::set_inputs`] does.
+    /// Opens only the MIDI inputs that `filter` passes, for a plugin that
+    /// takes MIDI.
     #[must_use]
     pub fn with_midi_inputs(
-        self,
+        mut self,
         filter: impl Fn(&Device) -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.midi.set_inputs(filter);
+        self.filters.inputs = std::sync::Arc::new(filter);
         self
     }
 
-    /// Opens the MIDI outputs that `filter` passes, as
-    /// [`MidiDevices::set_outputs`] does.
+    /// Opens the MIDI outputs that `filter` passes, for a plugin that sends
+    /// MIDI.
+    ///
+    /// Without a filter the app opens no output, because opening every one
+    /// would loop the plugin's MIDI back to it through a virtual port that is
+    /// both an input and an output, drive gear no one asked it to, and hold
+    /// every port from other apps.
     #[must_use]
     pub fn with_midi_outputs(
-        self,
+        mut self,
         filter: impl Fn(&Device) -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.midi.set_outputs(filter);
+        self.filters.outputs = std::sync::Arc::new(filter);
         self
-    }
-
-    /// Returns the handle that changes the app's MIDI devices while it runs,
-    /// as [`MidiDevices`] says.
-    ///
-    /// The plugin is made inside [`run`](Self::run), so the binary keeps the
-    /// handle where the plugin's code can reach it, such as a `static`, as
-    /// [`App`]'s example does.
-    pub fn midi(&self) -> MidiDevices {
-        self.midi.clone()
     }
 
     /// Reads the command line and runs the app until its window closes.
@@ -262,7 +250,7 @@ impl<P: Plugin> App<P> {
     /// Returns the exit code, which is failure, with the reason printed, if
     /// the app couldn't run.
     pub fn run(self) -> ExitCode {
-        run::<P>(self.midi).unwrap_or_else(|reason| {
+        run::<P>(self.filters).unwrap_or_else(|reason| {
             eprintln!("{reason:#}");
             ExitCode::FAILURE
         })
@@ -270,7 +258,7 @@ impl<P: Plugin> App<P> {
 }
 
 #[cfg(windows)]
-fn run<P: Plugin>(midi: MidiDevices) -> anyhow::Result<ExitCode> {
+fn run<P: Plugin>(filters: Filters) -> anyhow::Result<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{}", options::USAGE);
@@ -283,11 +271,11 @@ fn run<P: Plugin>(midi: MidiDevices) -> anyhow::Result<ExitCode> {
         #[cfg(not(feature = "dev-host"))]
         anyhow::bail!("--host needs hapto-standalone's dev-host feature");
     }
-    app::run::<P>(&options, midi)
+    app::run::<P>(&options, filters)
 }
 
 #[cfg(not(windows))]
-fn run<P: Plugin>(_midi: MidiDevices) -> anyhow::Result<ExitCode> {
+fn run<P: Plugin>(_filters: Filters) -> anyhow::Result<ExitCode> {
     Err(anyhow::anyhow!(
         "{}: the standalone app runs on Windows only for now",
         P::INFO.name

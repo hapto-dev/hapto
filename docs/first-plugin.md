@@ -663,9 +663,9 @@ again; the server goes on. The dev host stands in for none of these: a real
 host's quirks are what it cannot show.
 
 The app runs on Windows only, as the page does. The computer's MIDI inputs
-reach the plugin, as the app's `MidiDevices` says, but no automation does:
-the app is the host, and an edit the page makes lands in the parameters with
-no one else to tell.
+reach the plugin, as the app's `App` says, but no automation does: the app is
+the host, and an edit the page makes lands in the parameters with no one else
+to tell.
 
 ## Your own crate
 

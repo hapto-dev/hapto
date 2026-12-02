@@ -17,7 +17,7 @@ use hapto_midi_devices::{
 };
 
 use crate::block::Dropped;
-use crate::routing::{MidiDevices, plan};
+use crate::routing::{Filters, plan};
 
 /// How many packets each input holds between two blocks, beyond which they
 /// are dropped and counted.
@@ -68,9 +68,7 @@ pub(crate) struct Midi {
     /// The line that last said that no input passes its filter, and the
     /// same for the outputs, until one passes.
     none: [Option<String>; 2],
-    routing: MidiDevices,
-    /// The routing's changes applied so far.
-    applied: u64,
+    filters: Filters,
     takes: bool,
     sends: bool,
     /// The plugin's name, for the lines.
@@ -79,8 +77,8 @@ pub(crate) struct Midi {
 
 impl Midi {
     /// Reads the system's list, opening nothing yet, for a plugin that
-    /// `takes` MIDI or `sends` it, as `routing` selects.
-    pub(crate) fn new(name: &'static str, takes: bool, sends: bool, routing: MidiDevices) -> Midi {
+    /// `takes` MIDI or `sends` it, with the devices that `filters` pass.
+    pub(crate) fn new(name: &'static str, takes: bool, sends: bool, filters: Filters) -> Midi {
         Midi {
             devices: Devices::new(),
             inputs: None,
@@ -91,8 +89,7 @@ impl Midi {
             dropped: None,
             next_drops: Instant::now(),
             none: [None, None],
-            routing,
-            applied: 0,
+            filters,
             takes,
             sends,
             name,
@@ -106,13 +103,15 @@ impl Midi {
     /// at a time hold a device.
     pub(crate) fn streams(&mut self) -> (Option<InputsReader>, Option<OutputsWriter>) {
         self.stop();
-        let (applied, takes, sends) = self.routing.filters();
-        self.applied = applied;
+        let Filters {
+            inputs: takes,
+            outputs: sends,
+        } = &self.filters;
         let mut closed = false;
         let [none_in, none_out] = &mut self.none;
         let reader = self.takes.then(|| {
             let (mut inputs, reader) = hapto_midi_devices::inputs(ROOM);
-            let listed = listed(&self.devices, &self.departed, Direction::Input, &*takes);
+            let listed = listed(&self.devices, &self.departed, Direction::Input, &**takes);
             say_none(self.name, Direction::Input, &listed, none_in);
             closed |= follow(self.name, &listed, &mut inputs, &mut self.said);
             self.inputs = Some(inputs);
@@ -120,14 +119,13 @@ impl Midi {
         });
         let writer = self.sends.then(|| {
             let (mut outputs, writer) = hapto_midi_devices::outputs(OUT_ROOM);
-            let listed = listed(&self.devices, &self.departed, Direction::Output, &*sends);
+            let listed = listed(&self.devices, &self.departed, Direction::Output, &**sends);
             say_none(self.name, Direction::Output, &listed, none_out);
             closed |= follow(self.name, &listed, &mut outputs, &mut self.said);
             self.outputs = Some(outputs);
             writer
         });
         self.retry = closed.then(|| Instant::now() + RETRY);
-        self.report();
         (reader, writer)
     }
 
@@ -140,7 +138,6 @@ impl Midi {
         drop(self.inputs.take());
         drop(self.outputs.take());
         self.dropped = None;
-        self.report();
     }
 
     /// Reads what `dropped` counts for the stream that started last, and
@@ -163,9 +160,7 @@ impl Midi {
             }
         }
         let changes = self.devices.tick(now);
-        let (count, takes, sends) = self.routing.filters();
-        let reapply = count != self.applied;
-        let mut moved = !changes.is_empty() || reapply;
+        let mut moved = !changes.is_empty();
         // A device that was added again, or whose wait is over, can open.
         let kept = self.departed.len();
         self.departed.retain(|(id, left)| {
@@ -189,33 +184,23 @@ impl Midi {
         if !moved {
             return;
         }
-        self.applied = count;
+        let Filters {
+            inputs: takes,
+            outputs: sends,
+        } = &self.filters;
         let mut closed = false;
         let [none_in, none_out] = &mut self.none;
         if let Some(inputs) = &mut self.inputs {
-            let listed = listed(&self.devices, &self.departed, Direction::Input, &*takes);
+            let listed = listed(&self.devices, &self.departed, Direction::Input, &**takes);
             say_none(self.name, Direction::Input, &listed, none_in);
             closed |= follow(self.name, &listed, inputs, &mut self.said);
         }
         if let Some(outputs) = &mut self.outputs {
-            let listed = listed(&self.devices, &self.departed, Direction::Output, &*sends);
+            let listed = listed(&self.devices, &self.departed, Direction::Output, &**sends);
             say_none(self.name, Direction::Output, &listed, none_out);
             closed |= follow(self.name, &listed, outputs, &mut self.said);
         }
         self.retry = closed.then(|| now + RETRY);
-        self.report();
-    }
-
-    /// Reports to the routing which devices are listed and open now.
-    fn report(&self) {
-        let open = self
-            .inputs
-            .iter()
-            .flat_map(Inputs::devices)
-            .chain(self.outputs.iter().flat_map(Outputs::devices))
-            .cloned()
-            .collect();
-        self.routing.report(self.devices.all(), open);
     }
 }
 

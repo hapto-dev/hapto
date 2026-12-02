@@ -24,7 +24,7 @@ use crate::block::{Plan, Player};
 use crate::device::{self, Answer, LOOK, Look, Output, Playing, answer, say_once};
 use crate::midi::Midi;
 use crate::options::Options;
-use crate::routing::MidiDevices;
+use crate::routing::Filters;
 use crate::session::Session;
 use crate::settings::Blocks;
 use crate::signal::Signal;
@@ -59,13 +59,13 @@ pub(crate) enum Wake {
 }
 
 /// Runs `P` standalone until its window closes, opening the MIDI devices
-/// that `routing` selects.
+/// that `filters` pass.
 ///
 /// # Errors
 ///
 /// Returns an error if there is no audio device or window, or an activation
 /// is refused.
-pub(crate) fn run<P: Plugin>(options: &Options, routing: MidiDevices) -> Result<ExitCode> {
+pub(crate) fn run<P: Plugin>(options: &Options, filters: Filters) -> Result<ExitCode> {
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
         .context("the window's event loop")?;
@@ -85,7 +85,7 @@ pub(crate) fn run<P: Plugin>(options: &Options, routing: MidiDevices) -> Result<
     // that sends MIDI its outputs, because WinMM lets one app at a time hold
     // a device.
     let (takes, sends) = (P::INFO.midi_input, P::INFO.midi_output);
-    let mut midi = (takes || sends).then(|| Midi::new(P::INFO.name, takes, sends, routing));
+    let mut midi = (takes || sends).then(|| Midi::new(P::INFO.name, takes, sends, filters));
     let audio = start_audio(&plugin, options.signal, midi.as_mut())?;
     let mut app = App {
         audio: Some(audio),
