@@ -15,7 +15,7 @@ use std::fmt;
 use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use windows::Win32::Media::Audio::{
     CALLBACK_EVENT, HMIDIOUT, MHDR_DONE, MIDIERR_NODEVICE, MIDIHDR, midiOutClose, midiOutLongMsg,
@@ -34,6 +34,7 @@ use crate::error::OpenError;
 use crate::id::{Device, Direction};
 use crate::outputs::{Feed, Next, Sink};
 use crate::ring::{Consumer, Reading};
+use crate::thread::{Join, Thread};
 
 /// How long the output's thread waits at a time for the driver to send a
 /// SysEx.
@@ -41,7 +42,10 @@ const SYSEX_WAIT_MS: u32 = 10;
 /// How long the thread waits, once a close has reset the device, for the
 /// driver to hand a SysEx back, before leaving the SysEx's buffer to the
 /// driver.
-const RESET_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+const RESET_WAIT: Duration = Duration::from_secs(1);
+/// How long a close waits for the output's thread to end, before it leaves
+/// the thread behind with the device.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
 
 /// A WinMM output handle, which any thread can use.
 #[derive(Clone, Copy)]
@@ -161,10 +165,13 @@ pub(crate) struct Output {
     handle: Handle,
     /// `None` once closed.
     shared: Option<Arc<Shared>>,
-    thread: Option<JoinHandle<Consumer>>,
+    thread: Option<Thread<Consumer>>,
     /// The signal that wakes the thread, which the audio thread sets when it
     /// pushes.
     signal: Arc<Signal>,
+    /// A second mark that the ring is read, which the close lets go of, so
+    /// a thread that the close leaves behind is handed no more blocks.
+    reading: Option<Reading>,
 }
 
 impl fmt::Debug for Output {
@@ -216,26 +223,26 @@ impl Output {
         }
         let handle = Handle(handle);
         let (thread_shared, thread_signal) = (Arc::clone(&shared), Arc::clone(&signal));
-        let started = thread::Builder::new()
-            .name("hapto midi out".to_owned())
-            .spawn(move || {
-                // The ring is read until the thread ends, however it ends, so
-                // the writer never pushes into a ring that nobody reads.
-                let _reading = reading;
-                send(handle, &thread_shared, &thread_signal, consumer)
-            });
+        let until_close = consumer.reading();
+        let started = Thread::spawn("hapto midi out", move || {
+            // The ring is read until the thread ends, however it ends, so
+            // the writer never pushes into a ring that nobody reads.
+            let _reading = reading;
+            send(handle, &thread_shared, &thread_signal, consumer)
+        });
         let mut output = Output {
             handle,
             shared: Some(shared),
             thread: None,
             signal,
+            reading: Some(until_close),
         };
         match started {
-            Ok(thread) => {
+            Some(thread) => {
                 output.thread = Some(thread);
                 Ok(output)
             }
-            Err(_) => {
+            None => {
                 output.shut();
                 Err((OpenError::NoMemory, None))
             }
@@ -258,17 +265,34 @@ impl Output {
     /// Stops the thread, which ends the notes the device holds down, then
     /// closes the device.
     ///
-    /// If the device doesn't close, the event that it sets is leaked, because
-    /// the driver might still set it.
+    /// - A thread that hasn't ended a second after it was told to, because
+    ///   the driver holds it in a send, is left behind, with its shared state,
+    ///   the handle and its SysEx's buffer. A call on the handle would wait
+    ///   behind the stuck send, so the device stays open and the room is
+    ///   lost.
+    /// - If the device doesn't close, the event that it sets is leaked,
+    ///   because the driver might still set it.
     fn shut(&mut self) -> Option<Consumer> {
         let shared = self.shared.take()?;
         shared.stop.store(true, Ordering::Release);
-        // Wakes the thread, waiting for a packet or on a SysEx.
+        // The writer hands the ring no more, whatever the thread does.
+        drop(self.reading.take());
+        // Wakes the thread, waiting for an event or on a SysEx.
         self.signal.set();
-        // SAFETY: the shared event, alive with `shared`.
         shared.done.set();
         // The thread ends the device's notes before it returns.
-        let consumer = self.thread.take().and_then(|thread| thread.join().ok());
+        let consumer = match self
+            .thread
+            .take()
+            .map(|thread| thread.join_within(CLOSE_WAIT))
+        {
+            Some(Join::StillRunning) => {
+                std::mem::forget(shared);
+                return None;
+            }
+            Some(Join::Ended(consumer)) => consumer,
+            None => None,
+        };
         let handle = self.handle.0;
         // SAFETY: the handle is open and closed once, and the stopped thread
         // no longer uses it.
