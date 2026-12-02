@@ -147,6 +147,9 @@ fn start_audio<P: Plugin>(
     );
     let (reader, writer) = midi.as_deref_mut().map_or((None, None), Midi::streams);
     let player = player.with_midi(reader).with_midi_out(writer);
+    if let Some(midi) = midi.as_deref_mut() {
+        midi.watch(player.dropped());
+    }
     let stream = output.start(rate, player).inspect_err(|_| {
         plugin.deactivate();
         // No stream plays the devices, so they go back to other apps.

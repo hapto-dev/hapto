@@ -1478,12 +1478,12 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/thread.rs`: module, `Thread`, `Thread::join_within`, `Join`
 - test `crates/midi-devices/src/thread.rs`: module
 - `crates/midi-devices/src/winmm/signal.rs`: module, `Signal`, `Timer::wait`
-- `crates/standalone/src/midi.rs`: module, `Midi::streams`, `Midi::stop`, `Midi::tick`, `listed`, `follow`, `Said`, `LEFT_WAIT`, `RETRY`, `OUT_ROOM`
-- test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`, `a_device_that_another_app_holds_is_tried_until_it_opens`
+- `crates/standalone/src/midi.rs`: module, `Midi::streams`, `Midi::stop`, `Midi::watch`, `Midi::tick`, `listed`, `follow`, `none_passes`, `say_none`, `drop_lines`, `Said`, `LEFT_WAIT`, `RETRY`, `DROPS_LOOK`, `OUT_ROOM`
+- test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`, `a_device_that_another_app_holds_is_tried_until_it_opens`, `a_direction_whose_filter_passes_no_device_says_so_and_names_them`, `each_kind_of_drop_is_said_once_until_its_count_moves`
 - `crates/standalone/src/app.rs`: `start_audio`, `App::silence`
 - `crates/standalone/src/routing.rs`: `MidiDevices`, `plan`
 - `crates/standalone/src/lib.rs`: `App`
-- `crates/standalone/src/block.rs`: `Render`, `Player::new`, `Player::with_midi`, `Player::with_midi_out`, `Player::block_start`, `Player::input_until`, `Player::play_at`
+- `crates/standalone/src/block.rs`: `Render`, `Dropped`, `Player::new`, `Player::dropped`, `Player::with_midi`, `Player::with_midi_out`, `Player::block_start`, `Player::input_until`, `Player::play_at`
 - test `crates/midi-devices/src/inputs/tests.rs`: module
 - test `crates/midi-devices/src/winmm/input/tests.rs`: module
 - test `crates/midi-devices/src/outputs/tests.rs`: module
@@ -1495,7 +1495,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/src/devices.rs`: `a_notice_brings_four_looks_each_wait_twice_the_last`, `with_no_notice_the_list_is_read_every_two_seconds`
 - test `crates/midi-devices/src/ring.rs`: `loom_the_audio_thread_takes_what_the_device_pushed_in_order_and_whole`, `loom_a_clear_racing_a_push_leaves_whole_packets_in_order`, `loom_every_packet_the_length_counts_reads_whole_by_its_place`, `loom_a_packet_a_new_device_pushed_comes_with_its_generation`, `loom_a_mark_is_read_with_the_entry_it_belongs_to`
 - test `crates/midi-devices/tests/alloc_gate.rs`: module
-- test `crates/standalone/src/block/tests.rs`: `the_apps_midi_inputs_reach_the_plugin_in_its_blocks`, `each_blocks_midi_is_due_where_its_frames_fall_in_the_devices_buffer`, `each_block_of_a_buffer_reads_its_own_share_of_the_time_since_the_last`, `the_spacing_holds_across_a_buffers_parts_and_its_queue`
+- test `crates/standalone/src/block/tests.rs`: `the_apps_midi_inputs_reach_the_plugin_in_its_blocks`, `each_blocks_midi_is_due_where_its_frames_fall_in_the_devices_buffer`, `each_block_of_a_buffer_reads_its_own_share_of_the_time_since_the_last`, `the_spacing_holds_across_a_buffers_parts_and_its_queue`, `the_player_counts_what_the_apps_midi_dropped_for_the_main_thread`
 - test `crates/standalone/src/routing/tests.rs`: module
 
 ### D116. MIDI in musicians' terms
