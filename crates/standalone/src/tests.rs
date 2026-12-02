@@ -65,12 +65,10 @@ impl Plugin for Quiet {
 fn what_the_builder_says_reaches_the_handle_the_app_hands_out() {
     let app = App::<Quiet>::new()
         .with_midi_inputs(|device| device.name() == "Keys")
-        .with_midi_outputs(|_| true)
-        .with_midi_out_timing(Timing::AtFrames);
+        .with_midi_outputs(|_| true);
     let midi = app.midi();
-    assert_eq!(midi.timing(), Timing::AtFrames);
     let (changes, inputs, outputs) = midi.filters();
-    assert_eq!(changes, 3, "one change for each call");
+    assert_eq!(changes, 2, "one change for each call");
     assert!(inputs(&Device::for_tests("Keys", Direction::Input)));
     assert!(!inputs(&Device::for_tests("Pads", Direction::Input)));
     assert!(outputs(&Device::for_tests("Synth", Direction::Output)));

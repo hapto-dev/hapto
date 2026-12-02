@@ -1,0 +1,210 @@
+//! Tests what an output's thread sends from its ring, with a device that
+//! records what it takes, so no system device is needed.
+
+use std::time::Duration;
+
+use hapto_ump::{SysEx7, SysExForm};
+
+use super::*;
+use crate::ring::{Producer, ring};
+
+const START: Instant = Instant::from_nanos(1_000_000_000);
+
+/// A device that takes every message, and records each as its bytes.
+#[derive(Default)]
+struct Device {
+    sent: Vec<Vec<u8>>,
+    /// Whether it refuses every message other than a SysEx.
+    refuses: bool,
+}
+
+impl Sink for Device {
+    fn short(&mut self, bytes: &[u8]) -> bool {
+        if self.refuses {
+            return false;
+        }
+        self.sent.push(bytes.to_vec());
+        true
+    }
+
+    fn sysex(&mut self, bytes: &mut Vec<u8>) -> bool {
+        self.sent.push(bytes.clone());
+        true
+    }
+}
+
+/// Runs the feed until it waits, as its thread does once a block wakes it.
+fn run(feed: &mut Feed, ring: &mut Consumer, now: Instant, device: &mut Device) -> Next {
+    loop {
+        match feed.step(ring, now, device) {
+            Next::Now => {}
+            next => return next,
+        }
+    }
+}
+
+fn note_on(note: u32) -> [u32; 4] {
+    [0x4090_0000 | note << 8, 0xFFFF_0000, 0, 0]
+}
+
+fn note_off(note: u32) -> [u32; 4] {
+    [0x4080_0000 | note << 8, 0, 0, 0]
+}
+
+fn damper(value: u32) -> [u32; 4] {
+    [0x40B0_4000, value, 0, 0]
+}
+
+fn sysex(form: SysExForm, data: &[u8]) -> [u32; 4] {
+    SysEx7::new(0, form, data).words()
+}
+
+fn rig(room: usize) -> (Producer, Consumer, Feed, Device) {
+    let (producer, consumer) = ring(room);
+    (producer, consumer, Feed::new(), Device::default())
+}
+
+#[test]
+fn each_event_goes_out_as_midi_1_at_its_time_and_a_late_one_at_once() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    producer.push(START, note_on(60));
+    producer.push(START.after(Duration::from_millis(10)), note_off(60));
+    assert_eq!(
+        run(&mut feed, &mut ring, START, &mut device),
+        Next::After(Duration::from_millis(10))
+    );
+    assert_eq!(device.sent, [vec![0x90, 60, 0x7F]]);
+    // Long past its time: it goes at once, not dropped.
+    let late = START.after(Duration::from_secs(5));
+    assert_eq!(run(&mut feed, &mut ring, late, &mut device), Next::Signal);
+    assert_eq!(device.sent.len(), 2);
+    assert_eq!(ring.dropped(), 0);
+}
+
+#[test]
+fn a_registered_controller_goes_out_as_its_four_and_a_sysex_whole() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    // A pitch bend range of 12 semitones, then a SysEx of eight bytes.
+    let range = hapto_ump::scale::up_14_to_32(12 << 7);
+    producer.push(START, [0x4020_0000, range, 0, 0]);
+    producer.push(START, sysex(SysExForm::Start, &[1, 2, 3, 4, 5, 6]));
+    producer.push(START, sysex(SysExForm::End, &[7, 8]));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(
+        device.sent,
+        [
+            vec![0xB0, 101, 0],
+            vec![0xB0, 100, 0],
+            vec![0xB0, 6, 12],
+            vec![0xB0, 38, 0],
+            vec![0xF0, 1, 2, 3, 4, 5, 6, 7, 8, 0xF7],
+        ]
+    );
+}
+
+#[test]
+fn what_midi_1_has_no_message_for_is_counted_and_not_sent() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    // A per-note pitch bend, then a utility message.
+    producer.push(START, [0x4060_3C00, 0x8000_0000, 0, 0]);
+    producer.push(START, [0, 0, 0, 0]);
+    run(&mut feed, &mut ring, START, &mut device);
+    assert!(device.sent.is_empty());
+    assert_eq!((producer.untranslated(), ring.dropped()), (2, 0));
+}
+
+#[test]
+fn a_close_ends_every_note_and_pedal_that_the_device_holds() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    producer.push(START, note_on(60));
+    producer.push(START, damper(u32::MAX));
+    producer.push(START, note_on(64));
+    producer.push(START, note_off(64));
+    run(&mut feed, &mut ring, START, &mut device);
+    device.sent.clear();
+    feed.close(&ring, &mut device);
+    assert_eq!(device.sent, [vec![0x80, 60, 64], vec![0xB0, 64, 0]]);
+    feed.close(&ring, &mut device);
+    assert_eq!(device.sent.len(), 2, "a second close sends nothing more");
+}
+
+#[test]
+fn a_note_off_that_the_device_refused_is_sent_again_at_the_close() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    producer.push(START, note_on(60));
+    run(&mut feed, &mut ring, START, &mut device);
+    device.refuses = true;
+    producer.push(START, note_off(60));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(ring.dropped(), 1, "the refusal is counted");
+    device.refuses = false;
+    feed.close(&ring, &mut device);
+    assert_eq!(device.sent, [vec![0x90, 60, 0x7F], vec![0x80, 60, 64]]);
+}
+
+#[test]
+fn a_loss_ends_the_devices_notes_before_the_event_after_it() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(2);
+    // A block pushes all of its events before the thread wakes, so the
+    // note-off finds no room.
+    producer.push(START, note_on(60));
+    producer.push(START, note_on(62));
+    producer.push(START, note_off(60));
+    assert_eq!(feed.step(&mut ring, START, &mut device), Next::Now);
+    producer.push(START, note_off(62));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(
+        device.sent,
+        [
+            vec![0x90, 60, 0x7F],
+            vec![0x90, 62, 0x7F],
+            // The loss, before 62's own note-off.
+            vec![0x80, 60, 64],
+            vec![0x80, 62, 64],
+            vec![0x80, 62, 0],
+        ]
+    );
+}
+
+#[test]
+fn a_loss_that_nothing_came_after_ends_the_devices_notes() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(1);
+    producer.push(START, note_on(60));
+    producer.push(START, note_off(60));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(device.sent, [vec![0x90, 60, 0x7F], vec![0x80, 60, 64]]);
+}
+
+#[test]
+fn a_sysex_that_lost_packets_before_the_thread_read_its_start_is_not_sent() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(4);
+    // A block's SysEx is pushed whole before the thread wakes, so the ring
+    // has dropped two of its packets before the thread reads its start.
+    producer.push(START, sysex(SysExForm::Start, &[1; 6]));
+    for _ in 0..5 {
+        producer.push(START, sysex(SysExForm::Continue, &[2; 6]));
+    }
+    for _ in 0..2 {
+        assert_eq!(feed.step(&mut ring, START, &mut device), Next::Now);
+    }
+    // The next block brings the rest, after the hole.
+    producer.push(START, sysex(SysExForm::Continue, &[3; 6]));
+    producer.push(START, sysex(SysExForm::End, &[4]));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert!(device.sent.is_empty(), "{:?}", device.sent);
+    // The SysEx that comes next is whole.
+    producer.push(START, sysex(SysExForm::Complete, &[9]));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(device.sent, [vec![0xF0, 9, 0xF7]]);
+}
+
+#[test]
+fn a_message_on_its_group_ends_a_sysex_under_way_which_is_counted_once() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    producer.push(START, sysex(SysExForm::Start, &[1; 6]));
+    producer.push(START, note_on(60));
+    producer.push(START, sysex(SysExForm::End, &[2]));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(device.sent, [vec![0x90, 60, 0x7F]]);
+    assert_eq!(ring.dropped(), 1, "the cut SysEx, and not its stray end");
+}

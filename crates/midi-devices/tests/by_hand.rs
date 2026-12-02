@@ -14,8 +14,8 @@ use std::thread;
 use std::time::Duration;
 
 use hapto_midi_devices::{
-    Changes, Device, Devices, Direction, Inputs, Instant, MAX_INPUTS, MAX_OUTPUTS, Outputs, Timing,
-    inputs, outputs,
+    Changes, Device, Devices, Direction, Inputs, Instant, MAX_INPUTS, MAX_OUTPUTS, Outputs, inputs,
+    outputs,
 };
 use hapto_ump::{Event, EventList, SysEx7, SysExJoin};
 
@@ -45,7 +45,6 @@ fn a_chord_and_a_sysex_play_on_the_systems_synth_each_at_its_time() {
         return;
     };
     let (mut outputs, mut writer) = outputs(64);
-    outputs.set_timing(Timing::AtFrames);
     outputs.open(synth).expect("the synth opens");
     // General MIDI on, then C, E and G a quarter second apart, held until one
     // second, in one second-long block at 1 kHz.

@@ -62,6 +62,9 @@ struct Ring {
     no_room: AtomicU64,
     /// Messages that the consumer dropped itself, which only it counts.
     consumer_dropped: AtomicU64,
+    /// Messages that the consumer dropped because MIDI 1.0 has no message
+    /// for them, which only it counts.
+    untranslated: AtomicU64,
     /// Whether a device takes from the ring now. An output's producer pushes
     /// only then.
     reading: AtomicBool,
@@ -157,6 +160,7 @@ pub(crate) fn ring(room: usize) -> (Producer, Consumer) {
         tail: AtomicUsize::new(0),
         no_room: AtomicU64::new(0),
         consumer_dropped: AtomicU64::new(0),
+        untranslated: AtomicU64::new(0),
         reading: AtomicBool::new(false),
     });
     let producer = Producer {
@@ -243,6 +247,12 @@ impl Producer {
     pub(crate) fn dropped(&self) -> u64 {
         self.ring.dropped()
     }
+
+    /// Returns how many messages the consumer dropped because MIDI 1.0 has no
+    /// message for them.
+    pub(crate) fn untranslated(&self) -> u64 {
+        self.ring.untranslated.load(Ordering::Relaxed)
+    }
 }
 
 /// The taking end, used by the audio thread for an input and by the device
@@ -296,6 +306,22 @@ impl Consumer {
     )]
     pub(crate) fn count_dropped(&self) {
         self.ring.consumer_dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts `count` messages that the consumer dropped because MIDI 1.0
+    /// has no message for them.
+    #[cfg_attr(
+        all(not(windows), not(test)),
+        expect(
+            dead_code,
+            reason = "only a backend's output downgrades, and this system has none"
+        )
+    )]
+    pub(crate) fn count_untranslated(&self, count: u32) {
+        if count > 0 {
+            let untranslated = &self.ring.untranslated;
+            untranslated.fetch_add(u64::from(count), Ordering::Relaxed);
+        }
     }
 
     /// Returns the oldest entry not taken yet.
@@ -446,7 +472,9 @@ mod tests {
         producer.push(Instant::from_nanos(0), packet(0));
         producer.push(Instant::from_nanos(1), packet(1));
         consumer.count_dropped();
+        consumer.count_untranslated(3);
         assert_eq!((consumer.dropped(), producer.dropped()), (2, 2));
+        assert_eq!(producer.untranslated(), 3, "counted apart");
     }
 
     #[test]

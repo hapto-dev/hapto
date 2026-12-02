@@ -9,7 +9,7 @@ mod tests;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use hapto_midi_devices::{Device, Timing};
+use hapto_midi_devices::Device;
 use hapto_params::audio_thread;
 
 /// A filter, which returns whether the app opens a device.
@@ -17,8 +17,8 @@ type Filter = Arc<dyn Fn(&Device) -> bool + Send + Sync>;
 
 /// The app's MIDI devices, as the author's code reaches them.
 ///
-/// It sets which devices the app opens and when its outputs send, and
-/// reports which are listed and open now. [`App::midi`](crate::App::midi)
+/// It sets which devices the app opens, and reports which are listed and
+/// open now. [`App::midi`](crate::App::midi)
 /// makes it, and it's cheap to clone and send to another thread, where a
 /// plugin's page or the author's own thread can change them.
 ///
@@ -32,9 +32,7 @@ type Filter = Arc<dyn Fn(&Device) -> bool + Send + Sync>;
 /// A change applies at the app's next tick, on its main thread, so the
 /// devices that now pass open and the open ones that no longer pass close.
 /// By default, every input opens and no output, only for a plugin that takes
-/// or sends MIDI. The outputs send each block's MIDI as soon as it has
-/// played, for the least latency, unless
-/// [`set_timing`](Self::set_timing) has them keep each message's frame.
+/// or sends MIDI.
 ///
 /// # Examples
 ///
@@ -60,7 +58,6 @@ pub struct MidiDevices {
 struct Routing {
     inputs: Filter,
     outputs: Filter,
-    timing: Timing,
     /// The number of changes, so the app applies each once.
     changes: u64,
     /// The system's devices, and the ones open, as of the app's last tick.
@@ -85,7 +82,6 @@ impl MidiDevices {
             shared: Arc::new(Mutex::new(Routing {
                 inputs: Arc::new(|_| true),
                 outputs: Arc::new(|_| false),
-                timing: Timing::default(),
                 changes: 0,
                 listed: Vec::new(),
                 open: Vec::new(),
@@ -115,24 +111,6 @@ impl MidiDevices {
         routing.changes = routing.changes.wrapping_add(1);
     }
 
-    /// Sets the outputs' timing to `timing` from now on.
-    ///
-    /// Thread: any but audio.
-    pub fn set_timing(&self, timing: Timing) {
-        audio_thread::assert_not_here("MidiDevices::set_timing");
-        let mut routing = self.lock();
-        routing.timing = timing;
-        routing.changes = routing.changes.wrapping_add(1);
-    }
-
-    /// Returns when the outputs send.
-    ///
-    /// Thread: any but audio.
-    pub fn timing(&self) -> Timing {
-        audio_thread::assert_not_here("MidiDevices::timing");
-        self.lock().timing
-    }
-
     /// Returns the system's MIDI devices, inputs and outputs, as of the
     /// app's last tick.
     ///
@@ -154,8 +132,7 @@ impl MidiDevices {
     /// Returns the filters and their change count.
     ///
     /// The main thread calls the filters with no lock held, so a filter can
-    /// call this routing. The timing comes from
-    /// [`timing`](Self::timing).
+    /// call this routing.
     #[cfg_attr(
         all(not(windows), not(test)),
         expect(dead_code, reason = "the app that applies them runs on Windows alone")

@@ -10,9 +10,11 @@
 //!   frames timed by one [`Instant`] clock.
 //! - [`outputs`] makes the app's MIDI out. [`Outputs`] opens devices on the
 //!   main thread, and [`OutputsWriter`] hands each block's MIDI to them on
-//!   the audio thread. Each device's own thread sends it as soon as the
-//!   block has played, or each message at its frame's time, as [`Timing`]
-//!   says.
+//!   the audio thread. Each device's own thread sends each message at its
+//!   frame's time.
+//! - A device that closes leaves no note on, nor does a ring that dropped
+//!   messages: what an input's device held down ends in the next block, and
+//!   an output's thread ends what it turned on.
 //!
 //! A device's messages pass between the system's thread and the audio thread
 //! through a ring that never waits, locks or allocates, either way.
@@ -79,5 +81,5 @@ pub use devices::{Changes, Devices};
 pub use error::OpenError;
 pub use id::{Device, DeviceId, Direction};
 pub use inputs::{Inputs, InputsReader, MAX_INPUTS, inputs};
-pub use outputs::{MAX_OUTPUTS, Outputs, OutputsWriter, Timing, outputs};
+pub use outputs::{MAX_OUTPUTS, Outputs, OutputsWriter, outputs};
 pub use ports::OpenDevices;

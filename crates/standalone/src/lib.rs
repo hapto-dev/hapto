@@ -68,7 +68,7 @@ use std::marker::PhantomData;
 use std::process::ExitCode;
 
 use hapto_host::Plugin;
-pub use hapto_midi_devices::{Device, DeviceId, Direction, Timing};
+pub use hapto_midi_devices::{Device, DeviceId, Direction};
 pub use routing::MidiDevices;
 
 /// Runs `P` standalone, as a binary's `main`, reading the command line, until
@@ -132,8 +132,8 @@ pub fn main<P: Plugin>() -> ExitCode {
 
 /// `P` as an app, with its MIDI devices set in code.
 ///
-/// A filter for each direction and the outputs' timing follow the rules and
-/// defaults of [`MidiDevices`]. [`midi`](Self::midi) returns the handle that
+/// A filter for each direction follows the rules and defaults of
+/// [`MidiDevices`]. [`midi`](Self::midi) returns the handle that
 /// changes them while the app runs. [`main`] is `App::<P>::new().run()`.
 ///
 /// # Examples
@@ -190,9 +190,7 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// fn main() -> std::process::ExitCode {
 ///     let app = hapto_standalone::App::<MyPlugin>::new()
 ///         .with_midi_inputs(|device| device.name().contains("Xkey"))
-///         .with_midi_outputs(|device| device.name().starts_with("loopMIDI"))
-///         // An arpeggiator, whose notes keep their spacing.
-///         .with_midi_out_timing(hapto_standalone::Timing::AtFrames);
+///         .with_midi_outputs(|device| device.name().starts_with("loopMIDI"));
 ///     let _ = MIDI.set(app.midi());
 ///     app.run()
 /// }
@@ -246,14 +244,6 @@ impl<P: Plugin> App<P> {
         filter: impl Fn(&Device) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.midi.set_outputs(filter);
-        self
-    }
-
-    /// Sets the outputs' timing to `timing`, as
-    /// [`MidiDevices::set_timing`] does.
-    #[must_use]
-    pub fn with_midi_out_timing(self, timing: Timing) -> Self {
-        self.midi.set_timing(timing);
         self
     }
 

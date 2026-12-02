@@ -1469,8 +1469,12 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/winmm/input.rs`: module, `Shared::message`, `Shared::cut`, `Shared::into_producer`, `Input::shut`, `hand_back`, `callback`
 - `crates/ump/src/bytes.rs`: `ByteStream::cut`
 - test `crates/ump/tests/bytes.rs`: `a_cut_ends_a_sysex_that_began_and_drops_one_that_did_not`
-- `crates/midi-devices/src/outputs.rs`: `Timing`, `Outputs`, `Outputs::open`, `OutputsWriter::write`, `MAX_OUTPUTS`
-- `crates/midi-devices/src/winmm/output.rs`: module, `Sysex::join`, `Sysex::send`, `Output::shut`, `send`, `RESET_WAIT`
+- `crates/midi-devices/src/outputs.rs`: `Outputs`, `Outputs::open`, `OutputsWriter`, `OutputsWriter::write`, `MAX_OUTPUTS`
+- `crates/midi-devices/src/outputs/feed.rs`: module, `Sink`, `Next`, `Feed`, `Feed::step`, `Feed::close`, `Feed::send`
+- `crates/midi-devices/src/outputs/sysex.rs`: `SYSEX_BYTES`, `OutgoingSysex`, `OutgoingSysex::join`, `OutgoingSysex::cut`
+- test `crates/midi-devices/src/outputs/feed/tests.rs`: module
+- test `crates/midi-devices/src/outputs/sysex.rs`: module
+- `crates/midi-devices/src/winmm/output.rs`: module, `Sender::short`, `Sender::sysex`, `Output::shut`, `send`, `raise_priority`, `RESET_WAIT`
 - `crates/midi-devices/src/winmm/signal.rs`: module, `Signal`, `Timer::wait`
 - `crates/standalone/src/midi.rs`: module, `Midi::streams`, `Midi::stop`, `Midi::tick`, `follow`, `Said`, `LEFT_WAIT`
 - test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`
@@ -1489,7 +1493,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/src/devices.rs`: `a_notice_brings_four_looks_each_wait_twice_the_last`, `with_no_notice_the_list_is_read_every_two_seconds`
 - test `crates/midi-devices/src/ring.rs`: `loom_the_audio_thread_takes_what_the_device_pushed_in_order_and_whole`, `loom_a_clear_racing_a_push_leaves_whole_packets_in_order`, `loom_every_packet_the_length_counts_reads_whole_by_its_place`, `loom_a_packet_a_new_device_pushed_comes_with_its_generation`, `loom_a_mark_is_read_with_the_entry_it_belongs_to`
 - test `crates/midi-devices/tests/alloc_gate.rs`: module
-- test `crates/standalone/src/block/tests.rs`: `the_apps_midi_inputs_reach_the_plugin_in_its_blocks`, `at_frames_each_blocks_midi_is_due_where_its_frames_fall_in_the_devices_buffer`, `each_block_of_a_buffer_reads_its_own_share_of_the_time_since_the_last`, `at_frames_the_spacing_holds_across_a_buffers_parts_and_its_queue`
+- test `crates/standalone/src/block/tests.rs`: `the_apps_midi_inputs_reach_the_plugin_in_its_blocks`, `each_blocks_midi_is_due_where_its_frames_fall_in_the_devices_buffer`, `each_block_of_a_buffer_reads_its_own_share_of_the_time_since_the_last`, `the_spacing_holds_across_a_buffers_parts_and_its_queue`
 - test `crates/standalone/src/routing/tests.rs`: module
 
 ### D116. MIDI in musicians' terms

@@ -321,10 +321,9 @@ impl Render for Sender {
 }
 
 #[test]
-fn at_frames_each_blocks_midi_is_due_where_its_frames_fall_in_the_devices_buffer() {
+fn each_blocks_midi_is_due_where_its_frames_fall_in_the_devices_buffer() {
     let plan = Plan::new(Blocks::Fixed, Signal::Silence);
     let (mut outputs, writer) = outputs(16);
-    outputs.set_timing(hapto_midi_devices::Timing::AtFrames);
     outputs.take(0);
     let mut player =
         Player::new(Sender, Width::STEREO, 2, 48_000.0, 64, plan).with_midi_out(Some(writer));
@@ -343,15 +342,14 @@ fn at_frames_each_blocks_midi_is_due_where_its_frames_fall_in_the_devices_buffer
         gaps.iter().all(|gap| gap.abs_diff(1_333_333) <= 1),
         "{gaps:?}"
     );
-    // Downgraded, as a device takes it.
-    assert_eq!(taken[0].1[0], 0x2090_3C7F);
+    // As the plugin sent it, for the output's thread to downgrade.
+    assert_eq!(taken[0].1[0], 0x4090_3C00);
 }
 
 #[test]
-fn at_frames_the_spacing_holds_across_a_buffers_parts_and_its_queue() {
+fn the_spacing_holds_across_a_buffers_parts_and_its_queue() {
     let plan = Plan::new(Blocks::Fixed, Signal::Silence);
     let (mut outputs, writer) = outputs(64);
-    outputs.set_timing(hapto_midi_devices::Timing::AtFrames);
     outputs.take(0);
     let mut player =
         Player::new(Sender, Width::STEREO, 2, 48_000.0, 64, plan).with_midi_out(Some(writer));

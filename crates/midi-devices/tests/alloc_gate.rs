@@ -3,7 +3,9 @@
 //!
 //! - Every input's packets read into a block, merged in time order and
 //!   upgraded, with a SysEx held until whole, and the pushes that feed them.
-//! - Each block's MIDI downgraded and handed to every output that is read.
+//! - A loss in an input's ring, which ends what the input held down.
+//! - Each block's MIDI handed to every output that is read, an event a
+//!   slot.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -49,13 +51,32 @@ fn reading_every_input_into_blocks_does_not_allocate() {
 }
 
 #[test]
+fn a_loss_that_ends_every_held_note_does_not_allocate() {
+    let (mut inputs, mut reader) = inputs(64);
+    let mut block = EventList::with_capacity(256);
+    let ended = assert_no_allocations("a loss read into a block", || {
+        // 128 note-ons into a room of 64, so half are lost, and the loss at
+        // the end ends the 64 that came.
+        for note in 0..128_u32 {
+            let at = Instant::from_nanos(u64::from(note));
+            inputs.push(0, at, [0x2090_0064 | note << 8, 0, 0, 0]);
+        }
+        reader.read(Instant::from_nanos(1_000), 128, &mut block);
+        block.as_slice().len()
+    });
+    assert_eq!(ended, 64 + 64, "each note that came, and its note-off");
+    assert_eq!(reader.dropped(), 64);
+}
+
+#[test]
 fn writing_blocks_to_every_output_does_not_allocate() {
     let (mut outputs, mut writer) = outputs(64);
     // Every output is read, as open devices read them.
     for output in 0..MAX_OUTPUTS {
         outputs.take(output);
     }
-    // A note, a registered controller (sent as four controllers) and a SysEx.
+    // A note, a registered controller (one event, which its output's thread
+    // sends as four controllers) and a SysEx.
     let block = [
         Event::new(0, [0x4090_3C00, 0xFFFF_0000, 0, 0]),
         Event::new(4, [0x4020_0000, 0x1800_0000, 0, 0]),
@@ -68,6 +89,6 @@ fn writing_blocks_to_every_output_does_not_allocate() {
         }
     });
     let taken = outputs.take(0).map(|taken| taken.len());
-    assert_eq!(taken, Some(4 * 7), "seven packets a block");
+    assert_eq!(taken, Some(4 * 4), "each event once, as one entry");
     assert_eq!((writer.dropped(), writer.lost()), (0, 0));
 }

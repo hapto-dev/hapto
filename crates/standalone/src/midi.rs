@@ -8,6 +8,7 @@
 
 use std::time::{Duration, Instant};
 
+use hapto_host::MAX_EVENTS;
 use hapto_midi_devices::{
     Device, DeviceId, Devices, Direction, Inputs, InputsReader, OpenDevices, OpenError, Outputs,
     OutputsWriter,
@@ -15,9 +16,14 @@ use hapto_midi_devices::{
 
 use crate::routing::{MidiDevices, plan};
 
-/// How many packets each input holds between two blocks, and each output
-/// holds before sending, beyond which they are dropped and counted.
+/// How many packets each input holds between two blocks, beyond which they
+/// are dropped and counted.
 const ROOM: usize = 1024;
+
+/// How many events each output holds before sending: two blocks of the most
+/// that a block sends, because a block's events wait for their frames' times
+/// while the next block's arrive.
+const OUT_ROOM: usize = 2 * MAX_EVENTS;
 
 /// How long a device that left is kept from opening again.
 ///
@@ -91,8 +97,7 @@ impl Midi {
             reader
         });
         let writer = self.sends.then(|| {
-            let (mut outputs, writer) = hapto_midi_devices::outputs(ROOM);
-            outputs.set_timing(self.routing.timing());
+            let (mut outputs, writer) = hapto_midi_devices::outputs(OUT_ROOM);
             for device in self
                 .devices
                 .outputs()
@@ -163,7 +168,6 @@ impl Midi {
             follow(self.name, &listed, inputs, &mut self.said);
         }
         if let Some(outputs) = &mut self.outputs {
-            outputs.set_timing(self.routing.timing());
             let listed: Vec<(&Device, bool)> = self
                 .devices
                 .outputs()
