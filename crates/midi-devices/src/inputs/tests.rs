@@ -374,8 +374,8 @@ fn a_new_device_ends_the_notes_of_one_whose_close_found_no_room() {
 
 #[test]
 fn the_rest_of_a_sysex_that_a_loss_broke_never_reaches_a_block() {
-    // Room for 4 packets: the SysEx's start and three more, then its end is
-    // lost.
+    // Room for 4 packets, the SysEx's start and three more, so the packet
+    // after them is lost.
     let (mut producers, mut reader) = rig(4);
     producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
     for tag in 2..5 {

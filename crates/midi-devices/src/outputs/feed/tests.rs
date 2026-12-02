@@ -74,7 +74,7 @@ fn each_event_goes_out_as_midi_1_at_its_time_and_a_late_one_at_once() {
         Next::After(Duration::from_millis(10))
     );
     assert_eq!(device.sent, [vec![0x90, 60, 0x7F]]);
-    // Long past its time: it goes at once, not dropped.
+    // Long past its time, it goes at once and is not dropped.
     let late = START.after(Duration::from_secs(5));
     assert_eq!(run(&mut feed, &mut ring, late, &mut device), Next::Signal);
     assert_eq!(device.sent.len(), 2);

@@ -12,9 +12,9 @@
 //!   main thread, and [`OutputsWriter`] hands each block's MIDI to them on
 //!   the audio thread. Each device's own thread sends each message at its
 //!   frame's time.
-//! - A device that closes leaves no note on, nor does a ring that dropped
-//!   messages: what an input's device held down ends in the next block, and
-//!   an output's thread ends what it turned on.
+//! - A device that closes, or a ring that drops messages, leaves no note on,
+//!   because what an input's device held down ends in the next block, and an
+//!   output's thread ends what it turned on.
 //!
 //! A device's messages pass between the system's thread and the audio thread
 //! through a ring that never waits, locks or allocates, either way.

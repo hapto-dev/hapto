@@ -1,4 +1,4 @@
-//! What an output's thread does with its ring, whatever the system: it
+//! What an output's thread does with its ring, whatever the system. It
 //! downgrades each event to MIDI 1.0 once it is due, joins a SysEx to send it
 //! whole, and keeps what the device holds down, so that a loss or a close
 //! ends it.
