@@ -1474,7 +1474,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/outputs/sysex.rs`: `SYSEX_BYTES`, `OutgoingSysex`, `OutgoingSysex::join`, `OutgoingSysex::cut`
 - test `crates/midi-devices/src/outputs/feed/tests.rs`: module
 - test `crates/midi-devices/src/outputs/sysex.rs`: module
-- `crates/midi-devices/src/winmm/output.rs`: module, `Sender::short`, `Sender::sysex`, `Output::shut`, `send`, `raise_priority`, `RESET_WAIT`, `CLOSE_WAIT`
+- `crates/midi-devices/src/winmm/output.rs`: module, `Sender::short`, `Sender::sysex`, `Sender::piece`, `pieces`, `again_if_busy`, `PIECE`, `Output::shut`, `send`, `raise_priority`, `RESET_WAIT`, `CLOSE_WAIT`
 - `crates/midi-devices/src/thread.rs`: module, `Thread`, `Thread::join_within`, `Join`
 - test `crates/midi-devices/src/thread.rs`: module
 - `crates/midi-devices/src/winmm/signal.rs`: module, `Signal`, `Timer::wait`

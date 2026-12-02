@@ -7,9 +7,9 @@
 //! it, then sends what is due through the shared [`Feed`]. It runs at a
 //! raised priority, so it wakes on time.
 //!
-//! A SysEx is joined from its packets and sent whole as one long message.
-//! The thread waits while the driver sends it, so a slow port holds up only
-//! its own output.
+//! A SysEx is joined from its packets and sent whole, a piece at a time.
+//! The thread waits while the driver sends each piece, so a slow port holds
+//! up only its own output, and a close waits for one piece at most.
 
 use std::fmt;
 use std::ptr;
@@ -18,8 +18,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Media::Audio::{
-    CALLBACK_EVENT, HMIDIOUT, MHDR_DONE, MIDIERR_NODEVICE, MIDIHDR, midiOutClose, midiOutLongMsg,
-    midiOutOpen, midiOutPrepareHeader, midiOutReset, midiOutShortMsg, midiOutUnprepareHeader,
+    CALLBACK_EVENT, HMIDIOUT, MHDR_DONE, MIDIERR_NODEVICE, MIDIERR_NOTREADY, MIDIHDR, midiOutClose,
+    midiOutLongMsg, midiOutOpen, midiOutPrepareHeader, midiOutReset, midiOutShortMsg,
+    midiOutUnprepareHeader,
 };
 use windows::Win32::Media::{MMSYSERR_NODRIVER, MMSYSERR_NOERROR};
 use windows::Win32::System::Threading::{
@@ -39,6 +40,9 @@ use crate::thread::{Join, Thread};
 /// How long the output's thread waits at a time for the driver to send a
 /// SysEx.
 const SYSEX_WAIT_MS: u32 = 10;
+/// The most bytes of a SysEx that one call sends, about 80 ms on a MIDI
+/// cable, so a close never waits long for a piece under way.
+const PIECE: usize = 256;
 /// How long the thread waits, once a close has reset the device, for the
 /// driver to hand a SysEx back, before leaving the SysEx's buffer to the
 /// driver.
@@ -82,30 +86,77 @@ struct Sender<'a> {
 
 impl Sink for Sender<'_> {
     fn short(&mut self, bytes: &[u8]) -> bool {
+        let (handle, message) = (self.handle, pack(bytes));
         // SAFETY: the handle is open.
-        let sent = unsafe { midiOutShortMsg(self.handle.0, pack(bytes)) };
+        let sent = again_if_busy(|| unsafe { midiOutShortMsg(handle.0, message) });
         note_gone(self.shared, sent);
         sent == MMSYSERR_NOERROR
     }
 
-    /// Sends the SysEx, waits until the driver is done or a close resets the
-    /// device, and returns whether it was sent.
+    /// Sends the SysEx a piece at a time, and returns whether all of it was
+    /// sent.
+    ///
+    /// A close is seen between two pieces, and what is left of the SysEx is
+    /// not sent, so the close waits for one piece at most. A device that
+    /// takes it in pieces still has one SysEx, because only its last piece
+    /// holds its end.
     fn sysex(&mut self, bytes: &mut Vec<u8>) -> bool {
+        for range in pieces(bytes.len()) {
+            if self.shared.stop.load(Ordering::Acquire) {
+                return false;
+            }
+            let Some(piece) = bytes.get_mut(range) else {
+                return false;
+            };
+            match self.piece(piece) {
+                Piece::Sent => {}
+                Piece::Refused => return false,
+                Piece::Kept => {
+                    // A driver that never hands the header back might still
+                    // read the bytes, so they are leaked to it, and the
+                    // device is marked as left. This doesn't help for a
+                    // device unplugged during a SysEx, because the WDM driver
+                    // then never returns from the send, as the open note on
+                    // `Outputs` says.
+                    std::mem::take(bytes).leak();
+                    self.shared.left.store(true, Ordering::Release);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// What came of sending one piece of a SysEx.
+enum Piece {
+    Sent,
+    /// The driver refused it, and is done with it.
+    Refused,
+    /// The driver kept it past a close's reset, so its bytes must stay where
+    /// they are.
+    Kept,
+}
+
+impl Sender<'_> {
+    /// Sends `piece`, part of a SysEx, and waits until the driver is done
+    /// with it or a close resets the device.
+    fn piece(&mut self, piece: &mut [u8]) -> Piece {
         let (handle, shared) = (self.handle, self.shared);
         let size = size_of::<MIDIHDR>() as u32;
-        let length = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+        let length = u32::try_from(piece.len()).unwrap_or(u32::MAX);
         self.header.0 = MIDIHDR {
-            lpData: PSTR(bytes.as_mut_ptr()),
+            lpData: PSTR(piece.as_mut_ptr()),
             dwBufferLength: length,
             dwBytesRecorded: length,
             ..MIDIHDR::default()
         };
         let header = &raw mut self.header.0;
-        // SAFETY: the handle is open, and the header points at the joined
-        // bytes. Neither moves until it is unprepared below.
+        // SAFETY: the handle is open, and the header points at the piece's
+        // bytes. Neither moves until it is unprepared below, or leaked.
         let prepared = unsafe { midiOutPrepareHeader(handle.0, header, size) };
         if prepared != MMSYSERR_NOERROR {
-            return false;
+            return Piece::Refused;
         }
         // SAFETY: as above, now prepared.
         let sent = unsafe { midiOutLongMsg(handle.0, header, size) };
@@ -119,18 +170,10 @@ impl Sink for Sender<'_> {
                     reset = Some(Instant::now());
                 }
                 if reset.is_some_and(|at| Instant::now().since(at) > RESET_WAIT) {
-                    // A driver that never hands the header back might still
-                    // read it and its bytes, so they are leaked to it, and
-                    // the device is marked as left. This doesn't help for a
-                    // device unplugged during a SysEx, because the WDM driver
-                    // then never returns from the send, as the open note on
-                    // `Outputs` says.
                     let header =
                         std::mem::replace(&mut self.header, Box::new(Header(MIDIHDR::default())));
                     Box::leak(header);
-                    std::mem::take(bytes).leak();
-                    shared.left.store(true, Ordering::Release);
-                    return false;
+                    return Piece::Kept;
                 }
                 shared.done.wait(SYSEX_WAIT_MS);
             }
@@ -140,7 +183,28 @@ impl Sink for Sender<'_> {
         // SAFETY: the handle is open, and the driver is done with the
         // header.
         Waits(UNPREPARE_TRIES).retry(|| unsafe { midiOutUnprepareHeader(handle.0, header, size) });
-        sent == MMSYSERR_NOERROR
+        if sent == MMSYSERR_NOERROR {
+            Piece::Sent
+        } else {
+            Piece::Refused
+        }
+    }
+}
+
+/// Returns the ranges of a SysEx of `length` bytes that go out one call
+/// each.
+fn pieces(length: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+    (0..length)
+        .step_by(PIECE)
+        .map(move |from| from..from.saturating_add(PIECE).min(length))
+}
+
+/// Calls `send`, and once more if the device answers that it is busy with
+/// other data.
+fn again_if_busy(mut send: impl FnMut() -> u32) -> u32 {
+    match send() {
+        MIDIERR_NOTREADY => send(),
+        sent => sent,
     }
 }
 
