@@ -38,20 +38,12 @@ use crate::wire::{
 };
 use crate::wry_page;
 
-/// The origin that WebKitGTK serves the page's scheme at.
-const ORIGIN: &str = "hapto://localhost";
-
 /// The file in a data folder that the helper using it locks.
 const LOCK: &str = "hapto-webview.lock";
 
 /// The start of a temporary data folder's name, which the helper's process
 /// id follows.
 const TEMPORARY: &str = "hapto-webview-";
-
-/// A script that cancels the default action of a right click, so WebKitGTK
-/// shows no menu of its own. A listener of the page's own still runs.
-const NO_CONTEXT_MENU: &str =
-    "document.addEventListener('contextmenu', (event) => event.preventDefault(), true);";
 
 /// Runs the helper. It reads what every page of the plugin shares and the
 /// page's files from the editors' socket, starts GTK, and runs GTK's main
@@ -447,13 +439,11 @@ impl Pages {
         let x = Rc::clone(&self.x);
         let builder = wry_page::builder(
             &mut self.context,
-            ORIGIN,
             self.dev.clone(),
             self.assets,
             move |message| to_editor.send(&FromHelper::Message(id, message)),
+            self.devtools,
         )
-        // wry's own default follows the helper's build, not the plugin's.
-        .with_devtools(self.devtools)
         // The page finishes loading long after the open returns, so the host
         // is usually back in its event loop when the first wake arrives. A
         // host that is still busy may queue that one too, so a second follows.
@@ -465,11 +455,6 @@ impl Pages {
                 glib::timeout_add_local_once(SECOND_WAKE, move || x.wake(host));
             }
         });
-        let builder = if self.devtools {
-            builder
-        } else {
-            builder.with_initialization_script(NO_CONTEXT_MENU)
-        };
         let webview = builder.build_gtk(&plug).map_err(|error| {
             plug.close();
             format!("the WebView did not start: {error}")
@@ -784,12 +769,6 @@ impl XConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assets::{is_page, page_url};
-
-    #[test]
-    fn the_page_built_in_is_the_page_at_webkitgtks_origin() {
-        assert!(is_page(&page_url(None), ORIGIN, None));
-    }
 
     #[test]
     fn a_second_helper_on_a_locked_folder_keeps_its_data_apart_and_removes_it() {

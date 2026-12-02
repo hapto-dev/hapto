@@ -1,11 +1,11 @@
 //! The editor's view through its COM interfaces, with a stub editor that
 //! records each call the exporter makes of it, and a host that calls back in
-//! from inside the editor's own `open`, `close` and tick. Windows and Linux
-//! only: the exporter offers no view elsewhere.
+//! from inside the editor's own `open`, `close` and tick. Windows, Linux and
+//! macOS only, because the exporter offers no view elsewhere.
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
-use std::ffi::{CStr, c_void};
+use std::ffi::CStr;
 
 use ::vst3::Steinberg::Vst::IEditControllerTrait;
 use ::vst3::Steinberg::{IPlugView, IPlugViewTrait, ViewRect, kInternalError, kResultFalse};
@@ -13,6 +13,7 @@ use ::vst3::{ComPtr, ComRef};
 
 use crate::faults::written;
 use crate::layout::{AnyLayout, Width};
+use crate::vst3::test_host::stub_window;
 use crate::vst3::{ChildWindow, HiddenWindow, Refused, TestHost, TestView};
 use crate::{
     AuCodes, Block, Category, Editor, ParentWindow, Parts, Plugin, PluginInfo, ProcessSetup,
@@ -249,6 +250,9 @@ const PLATFORM: &CStr = c"HWND";
 /// The platform type of this system's windows, as a host names it.
 #[cfg(target_os = "linux")]
 const PLATFORM: &CStr = c"X11EmbedWindowID";
+/// The platform type of this system's windows, as a host names it.
+#[cfg(target_os = "macos")]
+const PLATFORM: &CStr = c"NSView";
 
 #[test]
 fn the_view_attaches_to_this_systems_window_only() {
@@ -269,7 +273,7 @@ fn the_view_attaches_to_this_systems_window_only() {
     // SAFETY: the view is alive, and the type is a terminated string valid
     // for the call. The window is a number, which the stub editor never
     // touches.
-    let attached = unsafe { view.attached(window, c"NSView".as_ptr()) };
+    let attached = unsafe { view.attached(window, c"WaylandSurfaceID".as_ptr()) };
     assert_eq!(attached, kResultFalse);
     assert!(calls().is_empty(), "the editor isn't told or opened");
 }
@@ -292,6 +296,10 @@ fn attaching_tells_the_editor_its_scale_and_size_then_opens_it() {
 
 #[test]
 #[cfg_attr(miri, ignore = "it makes real windows, which the interpreter cannot")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "AppKit makes windows only on the main thread, and libtest runs each test on another"
+)]
 fn the_view_opens_in_a_child_window_a_host_places_in_its_own() {
     let (_host, view) = viewed();
     let window = HiddenWindow::new().expect("a window");
@@ -314,6 +322,20 @@ fn a_null_window_is_refused_and_the_editor_not_opened() {
     assert!(calls().is_empty());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_host_s_scale_is_refused_and_the_editor_keeps_its_points() {
+    let (_host, view) = viewed();
+    assert_eq!(view.set_scale(2.0), Err(Refused(kResultFalse)));
+    assert_eq!(view.size(), Some((320, 200)));
+    assert_eq!(view.attach_raw(1), Ok(()));
+    assert_eq!(
+        calls(),
+        [Call::Scale(1.0), Call::Size(320, 200), Call::Open]
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_resize_reaches_the_editor_in_logical_pixels() {
     let (_host, view) = viewed();
@@ -331,6 +353,7 @@ fn a_resize_reaches_the_editor_in_logical_pixels() {
     assert_eq!(view.size(), Some((900, 600)));
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_scale_before_opening_sizes_the_window_and_asks_for_nothing() {
     let (_host, view) = viewed();
@@ -344,6 +367,7 @@ fn a_scale_before_opening_sizes_the_window_and_asks_for_nothing() {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_new_scale_while_open_asks_the_frame_for_the_editors_size_there() {
     let (_host, view) = viewed();
@@ -515,9 +539,7 @@ fn a_view_call_from_another_thread_is_refused_and_counted() {
             let answer = unsafe { interface.getSize(&mut rect) };
             assert_eq!(answer, kInternalError);
             // SAFETY: as above.
-            let answer = unsafe {
-                interface.attached(std::ptr::dangling_mut::<c_void>(), PLATFORM.as_ptr())
-            };
+            let answer = unsafe { interface.attached(stub_window(2), PLATFORM.as_ptr()) };
             assert_eq!(answer, kResultFalse);
         });
     });
@@ -650,10 +672,10 @@ fn an_attach_after_a_removal_inside_open_is_refused_and_counted() {
     written();
     during_open(move || {
         // SAFETY: the view is alive while `view` holds it; the second window
-        // is a number the stub never touches.
+        // is a stand-in that the stub never touches.
         unsafe {
             assert_eq!(interface.removed(), 0);
-            let second = std::ptr::dangling_mut::<c_void>();
+            let second = stub_window(2);
             assert_eq!(interface.attached(second, PLATFORM.as_ptr()), kResultFalse);
         }
     });
@@ -687,9 +709,9 @@ fn an_attach_while_the_editor_closes_is_refused_and_counted() {
     calls();
     written();
     during_close(move || {
-        let second = std::ptr::dangling_mut::<c_void>();
+        let second = stub_window(2);
         // SAFETY: the view is alive while `view` holds it; the second window
-        // is a number the stub never touches.
+        // is a stand-in that the stub never touches.
         let answer = unsafe { interface.attached(second, PLATFORM.as_ptr()) };
         assert_eq!(answer, kResultFalse);
     });
@@ -708,10 +730,10 @@ fn an_attach_after_a_removal_inside_a_tick_is_refused_and_counted() {
     written();
     during_tick(move || {
         // SAFETY: the view is alive while `view` holds it; the second window
-        // is a number the stub never touches.
+        // is a stand-in that the stub never touches.
         unsafe {
             assert_eq!(interface.removed(), 0);
-            let second = std::ptr::dangling_mut::<c_void>();
+            let second = stub_window(2);
             assert_eq!(interface.attached(second, PLATFORM.as_ptr()), kResultFalse);
         }
     });
@@ -750,7 +772,7 @@ fn a_view_the_host_releases_from_inside_open_lets_its_editor_go_after_it() {
     let answer = unsafe {
         ComRef::from_raw(raw)
             .expect("a view")
-            .attached(std::ptr::dangling_mut::<c_void>(), PLATFORM.as_ptr())
+            .attached(stub_window(2), PLATFORM.as_ptr())
     };
     assert_eq!(answer, 0);
     // Released once the call returned: the editor closed and went.

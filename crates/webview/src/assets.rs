@@ -2,8 +2,7 @@
 //! served them. It also holds the URL that the WebView loads.
 
 /// The scheme that serves the page built into the plugin. The origin that the
-/// page then has differs between engines, and each engine's `ORIGIN` names
-/// it.
+/// page then has differs between engines, and `wry_page`'s `ORIGIN` names it.
 pub(crate) const SCHEME: &str = "hapto";
 
 /// The URL of the page built into the plugin, at [`SCHEME`].

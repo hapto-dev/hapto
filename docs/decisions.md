@@ -137,9 +137,9 @@ comments never cite an id: they state the reason in words, and
 | D98 | [What does the native side do with a page's write that names a key the plugin does not list? (B2)](#d98-a-page-write-naming-an-unknown-key) | It drops it unanswered and counts it in `Refusals`: no parameter has a state to answer with. | to confirm |
 | D99 | [What becomes of a page's call still running when a new page session starts? (B5)](#d99-a-call-across-page-sessions) | None can be: a command runs to its end inside the call, so its reply always goes to the session that asked. | to confirm |
 | D100 | [How does a plugin hand out an editor, and what ticks it? (D53)](#d100-a-plugins-editor-and-its-tick) | `Plugin::editor` returns an `Editor`, `None` by default; the trait knows no toolkit. The exporter drives it, and the plugin's one main-thread timer ticks an open editor after `Plugin::idle`. | to confirm |
-| D101 | [What does the VST3 exporter's view of the editor keep to? (D59, D60)](#d101-the-vst3-editor-view) | A view holds its component; it is made and attaches on Windows and Linux, with macOS to come (D120); its sizes are the screen's pixels at the scale the host gave; it puts off what a host asks while the editor is in a call; a failed open is a fault with its reason. | to confirm |
+| D101 | [What does the VST3 exporter's view of the editor keep to? (D59, D60)](#d101-the-vst3-editor-view) | A view holds its component. It is made and attaches on Windows, Linux and macOS (D120). Its sizes are the screen's pixels at the scale the host gave, or points on macOS. It puts off what a host asks while the editor is in a call, and a failed open is a fault with its reason. | to confirm |
 | D102 | [Where do a page's files come from, and what does a build without them do? (D26)](#d102-a-pages-files-and-a-build-without-them) | From bytes the plugin is built with, served over the editor's own scheme; a debug build may load a dev server instead. A plugin built without its page offers no editor and its build warns; it never shows a placeholder, and Cargo never runs Node. | to confirm |
-| D103 | [Where does the WebView keep its data? (D16)](#d103-the-webviews-data-folder) | In the plugin's data folder, named by its id below the user's data folder, which every instance of the plugin and the standalone app's session share. On macOS it is to be a WebKit data store of the plugin's own, which WebKit keeps per host (D120). | to confirm |
+| D103 | [Where does the WebView keep its data? (D16)](#d103-the-webviews-data-folder) | In the plugin's data folder, named by its id below the user's data folder, which every instance of the plugin and the standalone app's session share. On macOS that folder's path names a WebKit data store of the plugin's own, which WebKit keeps per host (D120). | to confirm |
 | D104 | [How do the page's messages cross the WebView, and what does the WebView take from the host? (D16, B1)](#d104-the-webviews-messages-and-what-it-takes) | The page posts through the WebView's IPC and the native side answers with a script, in order; a panic in a WebView callback is caught. The WebView takes no focus as it opens, and a release build shows no browser menu or shortcut. | to confirm |
 | D105 | [What keeps valid what an editor leaves with the host, when the host unloads the module? (D59, D101)](#d105-the-module-stays-loaded-once-an-editor-has-opened) | Once any editor has opened, the module stays loaded until the process ends: one call at every open, before the editor is told its size or opened, for every editor of every plugin. The plugin's file then stays in use until the host exits. On Linux it stays loaded from the host's first call, because a destructor that Rust's standard library registers on the host's threads would otherwise run after the host unloads it. On macOS no module is unloaded, because each has thread-local variables (D120). | to confirm |
 | D106 | [How does a page show and write plugin state that is not a parameter? (B1, B2, D99)](#d106-page-bound-values) | As a value the plugin binds by key (`Values::value`, `Page::value`): the snapshot carries it, a `value` message brings each change at the tick whatever made it, and a `setValue` is the user's write through `Value::set`, stored when it decodes to the value's type and answered either way. | to confirm |
@@ -155,7 +155,7 @@ comments never cite an id: they state the reason in words, and
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
-| D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app is to play through cpal's CoreAudio host, and a VST3 bundle is to hold a universal binary signed ad hoc. None of it is built yet beyond the VST3 exporter's timer and entry points. | to confirm |
+| D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app is to play through cpal's CoreAudio host, and a VST3 bundle is to hold a universal binary signed ad hoc. The page and the VST3 editor are built, and the app, the bundle and the dev host are not yet. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -394,8 +394,8 @@ own write.
 server and "open the page in this window" live? Not applicable.
 
 **Rust.** In `hapto-webview`, a shell-tier crate on `hapto-bridge`, `hapto-host`
-and wry, built for Windows and Linux. `hapto-bridge` has no window or WebView
-dependency under any features.
+and wry, built for Windows, Linux and macOS. `hapto-bridge` has no window or
+WebView dependency under any features.
 
 [History](decision-history.md#d16-where-the-webview-pieces-live)
 
@@ -1965,7 +1965,7 @@ interface for the JUCE adapter. The exporter refuses any platform but Windows,
 macOS and Linux, because elsewhere it has no main-thread timer. On Linux it
 ticks from the host's run loop (D53) and attaches its view to an X11 window
 (D101, D119). On macOS it ticks from its own run loop timer (D53), and its
-view is to attach to an `NSView` (D101, D120). The exporter also refuses a
+view attaches to an `NSView` (D101, D120). The exporter also refuses a
 plugin that declares no layout, or a crate built with `panic = "abort"` (D60).
 The library itself builds everywhere, so its tests and models run on Linux.
 
@@ -2992,9 +2992,9 @@ window is.
 **Question and C++ Seam.** What does the VST3 exporter's `IPlugView` keep
 to? (D59, D60) JUCE's VST3 wrapper wrote the C++ Seam's.
 
-**Rust.** `createView("editor")` asks the plugin for an editor on Windows and
-Linux, and answers null for none and on any other platform. The view
-(`vst3/view.rs`) keeps to these:
+**Rust.** `createView("editor")` asks the plugin for an editor on Windows,
+Linux and macOS, and answers null for none and on any other platform. The
+view (`vst3/view.rs`) keeps to these:
 
 - **It holds its component.** A view keeps a reference to the component, as
   the SDK's own views do, so a host that releases the component first, or
@@ -3006,11 +3006,11 @@ Linux, and answers null for none and on any other platform. The view
   `close` there, and then drops it inside the guard, so that a panic in the
   editor's `close`, in its drop or in both is a fault and never reaches the
   host.
-- **`HWND` or X11.** It attaches to a Windows window, or on Linux to an X11
-  window, and declines every other platform type, so a host that offers a
-  Wayland surface as well gives it an X11 window. On any other platform
-  `createView` answers null without asking the plugin, so a host shows its
-  own controls.
+- **`HWND`, X11 or `NSView`.** It attaches to a Windows window, on Linux to an
+  X11 window and on macOS to an AppKit view, and declines every other
+  platform type, so a host that offers a Wayland surface as well gives it an
+  X11 window. On any other platform `createView` answers null without asking
+  the plugin, so a host shows its own controls.
 - **Sizes.** VST3 gives a view's size in the screen's pixels on Windows, and
   the editor's is logical, so the view converts with the scale from
   `IPlugViewContentScaleSupport`, 1 until the host gives one. The view is
@@ -3046,13 +3046,13 @@ an X error, which can end the process, but Hapto sends no X request in the
 host's process. Only the page's helper process sends them, and it traps the
 error (D119).
 
-On macOS the view is to attach to the host's `NSView` (D120). The host names
-its platform type `NSView` and passes the view as the pointer. VST3 measures
-a view in points there, as AppKit does, and the system draws a point with as
-many pixels as the display needs, so the view is to take the host's sizes as
-the editor's logical size and expect no scale from
-`IPlugViewContentScaleSupport`. Open: whether a Mac host gives a scale anyway
-is unchecked.
+On macOS the view attaches to the host's `NSView` (D120). The host names its
+platform type `NSView` and passes the view as the pointer. The exporter
+retains the view until the editor's `open` returns, so an editor that runs a
+nested loop in its `open` never meets a freed view. VST3 measures a view in
+points there, as AppKit does, and AppKit draws a point with as many pixels as
+the display needs. So the view takes the host's sizes as the editor's logical
+size, and refuses a scale from `IPlugViewContentScaleSupport`, as JUCE's does.
 
 **Alternatives.** The alternatives were a view that does not hold its
 component, with the engine closing views at its release, which leaves the
@@ -3109,22 +3109,22 @@ The user's data folder is:
   that is unset or not absolute.
 
 The WebView keeps its data in its engine's own folder there, `WebView2` on
-Windows and `WebKitGTK` on Linux. A reverse-DNS id, as `cargo hapto init`
+Windows and `WebKitGTK` on Linux. On macOS the engine's folder is `WebKit`,
+which only names the page's store. A reverse-DNS id, as `cargo hapto init`
 writes, keeps every character. The editor makes the folder before the engine
 starts.
 
-On macOS the page's storage is to live in a WebKit data store of the plugin's
-own, named by a UUID made from its id, because WebKit offers no public way to
-name a store's folder and keeps every store inside the app that shows it. So
-there a page's storage is per host, and not shared by every host as the
-folder is elsewhere (D120).
+On macOS WebKit writes nothing to the `WebKit` folder. Its path names a
+WebKit data store, through a UUID made from the path, and WebKit keeps the
+store inside the app that shows the page, so a page's storage is per host
+(D120).
 
 When the variable that names the user's data folder is unset or empty, the
 WebView keeps its data below a fallback folder that the engine names, so the
-editor still opens. On Windows that is the temporary folder, which is the
-user's own. On Linux it is `$XDG_RUNTIME_DIR`, because every user shares
-`/tmp`, and with no such folder the editor doesn't open. The app fails then, so
-it never keeps a session where the system may delete it.
+editor still opens. On Windows and macOS that is the temporary folder, which
+is the user's own. On Linux it is `$XDG_RUNTIME_DIR`, because every user
+shares `/tmp`, and with no such folder the editor doesn't open. The app fails
+then, so it never keeps a session where the system may delete it.
 
 WebView2's default is beside the host's executable, which a host below
 `Program Files` cannot write. Every instance of the plugin shares the folder,
@@ -4777,9 +4777,9 @@ plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111) The
 C++ Seam had no app or dev host, and its VST3 editor was JUCE's, which attaches
 to an `NSView` on macOS.
 
-**Rust.** Little of it is built yet. The VST3 exporter's timer (D53), its
-module's entry points and the data folder (D103) exist on macOS, so the
-paragraphs below say what the other pieces are to do.
+**Rust.** The VST3 exporter's timer (D53), its module's entry points, the
+data folder (D103), the page and the VST3 editor are built on macOS. The
+paragraphs below say what the app, the bundle and the dev host are to do.
 
 Hapto supports macOS 14 and later, on Apple silicon and on Intel Macs. macOS 14
 is the first release whose WebKit gives a page a data store named by an id, so
@@ -4788,28 +4788,35 @@ own, through one code path. `cargo hapto` is to build the app and the module
 for macOS 14 (D109).
 
 Every window is an AppKit window. That covers the app's window, which winit
-opens, the dev host's windows and the VST3 editor, which is to attach to the
+opens, the dev host's windows and the VST3 editor, which attaches to the
 `NSView` that the host passes (D101). AppKit makes and changes views only on
 the main thread, which is where VST3 calls the view and where the app runs its
 event loop.
 
-The page is a WKWebView, which wry places in the window's view, in the host's
-process. Every Mac host already runs AppKit and its main run loop, which is all
-that WebKit needs from the host's process, so the page needs no helper process,
-as it does on Linux (D119), and the editor's tick has nothing to dispatch for
-it. WebKit runs the page itself in processes of its own.
+The page's WKWebView, which wry places in the host's view, lives in the host's
+process, and WebKit runs the page itself in processes of its own. Every Mac
+host already runs AppKit and its main run loop, which is all that WebKit needs
+from the host's process, so the page needs no helper process of Hapto's, as it
+does on Linux (D119), and the editor's tick has nothing to dispatch for it.
 
-Each plugin's page is to keep its storage, such as `localStorage`, in a WebKit
-data store named by a UUID that is made from the plugin's id (a version 5
-UUID), so it is apart from every other plugin's page and from the host's own
-web views. WebKit keeps a store inside the app that shows it, in a folder below
-`~/Library/WebKit` named after the app, and offers no public way to name
-another folder. So on macOS a page's storage is per host, and what a page
-stores in one host, or in the standalone app, isn't there in another. On
-Windows and Linux every host shares the plugin's data folder (D103).
+wry reads the window of the host's view as it builds and places the page. So
+the editor refuses to open in a view that is in no window, with that reason,
+and doesn't place a page whose view has left its window. When WebKit's process
+for a page ends, as when it crashes or the system ends it to free memory, the
+editor reports at its next tick that the page has gone, as it does on Linux
+when the page's helper exits.
 
-At the hand-back (D107), the editor is to make the host's view the window's
-first responder again, so the host's own key handling gets the keys.
+Each plugin's page keeps its storage, such as `localStorage`, in a WebKit data
+store named by a version 8 UUID made from the path of the `WebKit` folder in
+the plugin's data folder (D103), so it is apart from every other plugin's page
+and from the host's own web views. WebKit keeps every store inside the app
+that shows it, in a folder below `~/Library/WebKit` named after the app, and
+offers no public way to name another folder. As a result, on macOS what a page
+stores in one host, or in the standalone app, isn't there in another, while on
+Windows and Linux every host shares the plugin's data folder.
+
+At the hand-back (D107), the editor makes the host's view the window's first
+responder again, so the host's own key handling gets the keys.
 
 The VST3 exporter ticks each instance from its own run loop timer on the main
 thread (D53). The SDK defines `IRunLoop` for Linux alone, so a Mac host passes
@@ -4840,15 +4847,27 @@ The dev host is to show the bar's page and the settings window's page in
 WKWebViews in the app's process, and to attach the plugin's VST3 view to a
 child view below the bar (D111).
 
-Open: wry gives its Objective-C classes fixed names, such as `WryWebView`, and
-only its URL scheme handler's name carries the module's address. Each module
-that links wry registers the same classes in the host's process, so two
-plugins built with Hapto, or a Hapto plugin beside another built with wry, may
-clash once both pages have opened. This is unchecked, and the page on macOS
-waits for the check. On a Mac with macOS 26.3, a data store named by a UUID
-kept a page's storage between runs, another app with the same UUID got an
-empty store, and a library with thread-local variables stayed loaded after
-`dlclose`, while one without them was unloaded.
+wry defines its Objective-C classes with objc2's `define_class!` and names none
+of them, so objc2 names each after its Rust path and wry's version, such as
+`wry::wkwebview::class::wry_web_view::WryWebView0.57.4`. Only the URL scheme
+handler's class name carries the module's address. The first module that opens
+a page registers the classes, and every later module that links the same
+version of wry reuses them, so its pages run the first module's code. objc2
+reuses the classes on purpose, and this works only while their data has the
+same layout in each module.
+
+On a Mac with macOS 26.3, the layout matched for modules built with Rust 1.88
+and Rust 1.99, and the pages of both worked in either order. On the same Mac, a
+data store named by a UUID kept a page's storage between runs, another app with
+the same UUID got an empty store, and a library with thread-local variables
+stayed loaded after `dlclose`, while one without them was unloaded.
+
+Open: a Rust release that changes the layout of `Mutex` or `HashMap`, which
+wry's view holds, would break the classes' reuse, and the fix belongs in objc2
+or wry. A host that attaches the view before it puts the view in a window gets
+no page, and which hosts do so is unchecked. Whether WKWebView in a host's
+process loads a dev server's page over plain `http://127.0.0.1` (D26) is
+unchecked too.
 
 **Alternatives.** The alternatives were:
 

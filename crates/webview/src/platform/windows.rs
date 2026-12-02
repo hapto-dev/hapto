@@ -5,20 +5,13 @@ use std::path::PathBuf;
 use hapto_host::Size;
 use raw_window_handle::HasWindowHandle;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
-use wry::{Rect, WebContext, WebView, WebViewBuilderExtWindows};
+use wry::{Rect, WebContext, WebView};
 
 use super::{Load, WebEngine};
 use crate::wry_page;
 
 /// The page in a WebView2 window, a child of the host's window.
 pub(crate) struct WebView2(WebView);
-
-impl WebView2 {
-    /// The origin that WebView2 loads the page built into the plugin from.
-    /// WebView2 can't register a scheme of its own, so wry serves the page's
-    /// `hapto://localhost/` at `http://hapto.localhost/`.
-    const ORIGIN: &'static str = "http://hapto.localhost";
-}
 
 impl WebEngine for WebView2 {
     const FOLDER: &'static str = "WebView2";
@@ -32,10 +25,10 @@ impl WebEngine for WebView2 {
         let mut context = WebContext::new(Some(load.folder));
         let webview = wry_page::builder(
             &mut context,
-            Self::ORIGIN,
             load.dev,
             load.assets,
             load.receive,
+            load.devtools,
         )
         // WebView2 opens a file dropped on it from outside in the page's
         // place. A drop handler turns that off, and this one takes the files
@@ -46,8 +39,6 @@ impl WebEngine for WebView2 {
         // wry leaves its window in the host's window when the WebView fails
         // to start, and a hidden window shows nothing there.
         .with_visible(false)
-        .with_default_context_menus(load.devtools)
-        .with_browser_accelerator_keys(load.devtools)
         .build_as_child(parent)
         .map_err(|error| format!("the WebView did not start: {error}"))?;
         // If showing fails, dropping `webview` destroys its window.
@@ -96,16 +87,6 @@ fn bounds(size: Size, scale: f64) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assets::is_page;
-
-    #[test]
-    fn the_page_built_in_is_the_page_at_webview2s_origin() {
-        assert!(is_page(
-            "http://hapto.localhost/index.html",
-            WebView2::ORIGIN,
-            None
-        ));
-    }
 
     #[test]
     fn webview2_s_folder_keeps_its_name() {

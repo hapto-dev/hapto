@@ -11,6 +11,8 @@ use crate::Asset;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -19,6 +21,8 @@ pub use linux::set_helper;
 
 #[cfg(target_os = "linux")]
 pub(crate) use linux::WebKitGtk as Engine;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::WkWebView as Engine;
 #[cfg(windows)]
 pub(crate) use windows::WebView2 as Engine;
 
@@ -28,7 +32,8 @@ pub(crate) use windows::WebView2 as Engine;
 /// Thread: main, for each item.
 pub(crate) trait WebEngine: Sized {
     /// The name of the engine's own folder in the plugin's data folder, where
-    /// the engine keeps its data.
+    /// the engine keeps its data. On macOS WebKit writes nothing there, and
+    /// the folder's path names the page's store.
     const FOLDER: &'static str;
 
     /// Opens the page that `load` describes inside `parent`, sized to `size`

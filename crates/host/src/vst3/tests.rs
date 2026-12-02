@@ -2225,7 +2225,7 @@ fn a_refused_declaration_builds_no_instance_and_says_why_through_the_vst3_export
 /// Where the exporter has no window type to attach to, it offers no view
 /// and does not ask the plugin for an editor, so a host shows its own
 /// controls.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[test]
 fn with_no_window_type_a_plugin_with_an_editor_offers_no_view() {
     thread_local! {

@@ -7,7 +7,7 @@
 //! - `hapto_helper` on Linux when the `helper` feature builds the page's
 //!   helper process.
 //! - `hapto_wry` wherever this crate's code runs wry: in the editor on
-//!   Windows, and in the helper on Linux.
+//!   Windows and macOS, and in the helper on Linux.
 //! - `hapto_webkitgtk` where the editor shows the page through the helper,
 //!   which is on Linux wherever `hapto_webview` is set.
 //!
@@ -16,7 +16,7 @@
 //! `HAPTO_WEBVIEW_SYSTEMS`, and a test checks the tables against it.
 
 /// The systems that have a web engine, as `CARGO_CFG_TARGET_OS` names them.
-const SYSTEMS: &[&str] = &["windows", "linux"];
+const SYSTEMS: &[&str] = &["windows", "linux", "macos"];
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
@@ -34,7 +34,7 @@ fn main() {
     if helper {
         println!("cargo::rustc-cfg=hapto_helper");
     }
-    if (webview && os == "windows") || helper {
+    if (webview && (os == "windows" || os == "macos")) || helper {
         println!("cargo::rustc-cfg=hapto_wry");
     }
     if webview && os == "linux" {

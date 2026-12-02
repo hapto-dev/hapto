@@ -41,9 +41,10 @@ jobs:
       matrix:
         # A pull request takes macOS alone, and only the steps that show its
         # code lints and passes: Clippy with all features, Clippy of the MIDI
-        # devices for Windows, and the tests in debug. That leg is the gate's
-        # one build of the VST3 exporter; a developer's Windows machine shows
-        # the rest. The full run takes both systems and every step.
+        # devices for Windows, the tests in debug, and the page in a real web
+        # engine. That leg is the gate's one build of the VST3 exporter; a
+        # developer's Windows machine shows the rest. The full run takes both
+        # systems and every step.
         os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-2025", "macos-15"]' || '["macos-15"]') }}
     runs-on: ${{ matrix.os }}
     env:
@@ -88,6 +89,12 @@ jobs:
         # sixteen times as many on a run started by hand.
         env:
           PROPTEST_CASES: ${{ github.event_name == 'workflow_dispatch' && '4096' || '256' }}
+      # The page in WKWebView through the VST3 exporter, in windows that are
+      # never shown, on the main thread. A macOS runner has a desktop
+      # session, which AppKit needs. On Windows the page tests run by hand.
+      - name: The page in a real web engine
+        if: runner.os == 'macOS'
+        run: cargo test -p hapto-webview --test hidden_window --locked -- --ignored
       # Everything again on optimised code, doc tests included: a test that
       # branches on debug assertions takes its other side here.
       - name: Test (release)

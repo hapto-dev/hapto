@@ -248,7 +248,7 @@ fn with_no_run_loop_anywhere_the_plugin_never_ticks() {
 
 /// The tests that give views frames, on the systems where the exporter
 /// offers a view.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod frames {
     use ::vst3::Steinberg::{IPlugViewTrait, kResultOk};
 

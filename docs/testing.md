@@ -33,7 +33,7 @@ scripts/run-sequencer-tests.sh       # pull request; Linux, with virtme-ng and Q
 xvfb-run -a scripts/run-audio-server-tests.sh   # pull request; Linux, with PipeWire, WirePlumber and valgrind: the app's PipeWire client against a PipeWire of the script's own, which leaves the user's alone
 cd page && npm ci && npm run typecheck && npm test                   # pull request
 cd examples/gain/page && npm ci && npm run typecheck && npm run build   # pull request: the gain's page
-cargo test -p hapto-webview --features helper --test hidden_window -- --ignored   # by hand on Windows, and in the linux and coverage lanes under xvfb-run: the page in a real WebView2, or in WebKitGTK through the page's helper, in windows never shown, except that on Linux two tests map theirs to read the page's pixels and send it keys through XTest
+cargo test -p hapto-webview --features helper --test hidden_window -- --ignored   # by hand on Windows, in the macOS leg of `rust`, and in the linux and coverage lanes under xvfb-run: the page in a real WebView2, in WKWebView on the main thread, or in WebKitGTK through the page's helper, in windows never shown, except that on Linux two tests map theirs to read the page's pixels and send it keys through XTest
 cargo test -p hapto-example-gain --test page -- --ignored              # by hand, Windows, with the gain's page built: the same, for its page
 cargo build -p hapto-webview --features helper --bin hapto-webview-helper && xvfb-run -a cargo test -p hapto-standalone --features dev-host --test app   # by hand on Linux, and in the linux lane: the app and its dev host in Xvfb, with the helper that the build puts in the target folder
 cargo test -p hapto-midi-devices --test by_hand -- --ignored --nocapture --test-threads 1   # by hand, Windows and Linux: the computer's MIDI devices: their list, a chord on the system's synth at its times, every output, what a keyboard plays, a device replugged past every slot, and a device unplugged while notes go out to it; with a loopback port (HAPTO_LOOPBACK, HAPTO_LOOPBACK_IN), what the chord and every output sent coming back, a SysEx that an input's room holds, and the notes an output's and an input's close end. No test without a device can open an output, so only these show that `Outputs::open` marks the output's ring read at once
@@ -54,9 +54,10 @@ cargo hapto validate -p hapto-example-midi-probe   # full run (the validator lan
 
 **A pull request** takes a thin gate, in about three minutes: what a
 developer's own Windows machine cannot show, and the checks that cost seconds.
-Those are `linux`, the macOS leg of `rust` (two steps: Clippy with all
-features, and Test), `core builds alone`, `loom models`, `benchmarks`, `page`,
-`hapto.h` and `protocol shape history`. It runs once the pull request is ready
+Those are `linux`, the macOS leg of `rust` (four steps: Clippy with all
+features, Clippy of the MIDI devices for Windows, Test, and the page in a real
+web engine), `core builds alone`, `loom models`, `benchmarks`, `page`, `hapto.h`
+and `protocol shape history`. It runs once the pull request is ready
 for review. A draft runs nothing, and `main` is not tested again after a
 merge: the squash of a branch rebased onto `main` is the tree its pull request
 tested. So before a pull request, the commands above marked for it are run on
@@ -79,6 +80,7 @@ real-time sanitizer, which needs Linux.
 | `rust` (Windows, macOS): Format | The code is formatted. |
 | `rust`: Clippy, default features and all features | No warning, including the workspace's doc and panic lints, with each feature set. |
 | `rust`: Test | Every test passes in debug, where contract assertions fire: the drift gates, the allocation gates and the example EQ's golden-file parity test included. |
+| `rust` (macOS): The page in a real web engine | The page tests that run by hand on Windows pass in WKWebView, through the VST3 exporter, in windows that are never shown, and the page refuses a host's view that is in no window. The tests' own runner, `tests/hidden_window/main.rs`, runs them one at a time on the main thread, and says why. |
 | `rust`: Clippy (release) | No warning with debug assertions off, where the code under `cfg(debug_assertions)` drops out. |
 | `rust`: Test (release) | Every test and doc test passes in optimised code with no debug assertions, which is what a host runs: the audio-thread mark's release half and the doc examples that read it included. |
 | `rust`: Allocation gates (release) | The audio path still does not allocate in optimised code, which is what a host runs. |

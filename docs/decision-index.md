@@ -1168,9 +1168,10 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d101-the-vst3-editor-view)
 
 - `crates/host/src/vst3/view.rs`: module, `View`, `View::call`, `View::call_held`, `View::only_holder`, `View::retire`, `ComponentRef`, `View::rect`, `View::size`, `View::ask_to_resize`, `create`, `is_offered`, `is_platform_type`
-- `crates/host/src/vst3/view/win32.rs`: module, `PLATFORM_TYPE`, `parent_window`
-- `crates/host/src/vst3/view/x11.rs`: module, `PLATFORM_TYPE`, `parent_window`
-- `crates/host/src/vst3/view/none.rs`: module, `PLATFORM_TYPE`
+- `crates/host/src/vst3/view/win32.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`, `parent_window`
+- `crates/host/src/vst3/view/x11.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`, `parent_window`
+- `crates/host/src/vst3/view/appkit.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`, `parent_window`
+- `crates/host/src/vst3/view/none.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`
 - `crates/host/src/vst3/component.rs`: `Component::wrap`, `Component::this`
 - `crates/host/src/vst3/component/controller.rs`: `EDITOR`
 - `crates/host/src/engine/editor.rs`: `EditorSlot::close`, `EditorSlot::catch_up`, `Opened`
@@ -1179,6 +1180,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/vst3/test_host/window.rs`: `HiddenWindow`
 - `crates/host/src/vst3/test_host/window/win32.rs`: `Window::hidden`, `Window::child`
 - `crates/host/src/vst3/test_host/window/x11.rs`: module, `Window::hidden`, `Window::child`, `Window::shown_children`
+- `crates/host/src/vst3/test_host/window/appkit.rs`: module, `Window::hidden`, `Window::child`, `Window::shown_children`
 - test `crates/host/src/vst3/tests.rs`: `with_no_window_type_a_plugin_with_an_editor_offers_no_view`
 - test `crates/host/src/vst3/view/tests.rs`: `the_view_attaches_to_this_systems_window_only`
 - test `crates/host/src/vst3/view/tests.rs`: module, `the_instance_released_before_its_view_lives_until_the_view_goes`, `a_view_released_while_attached_closes_its_editor`, `an_editor_that_panics_as_it_drops_is_a_fault_and_the_host_goes_on`, `an_editor_that_panics_in_close_and_as_it_drops_is_two_faults_and_the_host_goes_on`, `a_view_call_from_another_thread_is_refused_and_counted`, `an_editor_that_fails_to_open_is_a_fault_with_its_reason`, `an_editor_that_panics_in_open_is_a_fault_and_stays_closed`, `a_resize_and_a_tick_from_inside_open_wait_until_it_returns`, `a_removal_from_inside_open_closes_the_editor_once_it_returns`, `an_attach_after_a_removal_inside_open_is_refused_and_counted`, `an_attach_while_the_editor_closes_is_refused_and_counted`, `an_attach_after_a_removal_inside_a_tick_is_refused_and_counted`, `a_view_the_host_releases_from_inside_open_lets_its_editor_go_after_it`, `a_new_scale_while_open_asks_the_frame_for_the_editors_size_there`, `a_resize_reaches_the_editor_in_logical_pixels`
@@ -1188,17 +1190,14 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d102-a-pages-files-and-a-build-without-them)
 
 - `crates/webview/src/assets.rs`: `Asset`, `serve`, `content_type`, `page_url`, `dev_url`, `SCHEME`
-- `crates/webview/src/wry_page.rs`: `builder`
-- `crates/webview/src/platform/windows.rs`: `WebView2::ORIGIN`
-- `crates/webview/src/helper.rs`: `ORIGIN`
+- `crates/webview/src/wry_page.rs`: `builder`, `ORIGIN`
 - `crates/webview/src/lib.rs`: module, `Page`, `Page::into_editor`
 - `examples/gain/build.rs`: `BUILT`, `main`
 - `examples/gain/src/page.rs`: module, `PAGE`, `editor`
 - `.github/workflows/ci.yml`: `page:`
 - test `crates/webview/src/lib.rs`: `a_page_with_no_files_is_an_editor_only_where_a_dev_server_serves_it`
 - test `crates/webview/src/assets.rs`: `the_root_and_each_file_are_served_with_their_content_type`, `anything_else_is_not_found`, `the_embedded_page_at_the_scheme_unless_a_dev_server_is_given`
-- test `crates/webview/src/platform/windows.rs`: `the_page_built_in_is_the_page_at_webview2s_origin`
-- test `crates/webview/src/helper.rs`: `the_page_built_in_is_the_page_at_webkitgtks_origin`
+- test `crates/webview/src/wry_page.rs`: `the_page_built_in_is_the_page_at_the_engine_s_origin`
 - test `examples/gain/tests/page.rs`: `the_built_page_renders_and_calls_the_plugin_once_answered`
 - test `examples/gain/tests/page_params.rs`: `the_pages_parameter_map_matches_the_gains_declarations`
 
@@ -1210,6 +1209,7 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/src/platform.rs`: `WebEngine::FOLDER`, `WebEngine::fallback`
 - `crates/webview/src/platform/windows.rs`: `WebView2::FOLDER`, `WebView2::fallback`
 - `crates/webview/src/platform/linux.rs`: `WebKitGtk::FOLDER`, `WebKitGtk::fallback`, `Helper::running`
+- `crates/webview/src/platform/macos.rs`: `WkWebView::FOLDER`, `WkWebView::fallback`, `store_id`
 - `crates/webview/src/helper.rs`: `DataFolder`, `DataFolder::new`, `lock`, `temporary_folder`, `remove_left_behind`, `LOCK`, `TEMPORARY`
 - `crates/webview/src/editor.rs`: `engine_folder`, `PageEditor::new`, `PageEditor::open`
 - `crates/standalone/src/session.rs`: `Session::open`
@@ -1217,28 +1217,31 @@ move its line here; when a decision gains code, add one.
 - test `crates/webview/src/editor.rs`: `the_engine_keeps_its_data_in_its_own_folder_in_the_plugins`
 - test `crates/webview/src/platform/windows.rs`: `webview2_s_folder_keeps_its_name`
 - test `crates/webview/src/platform/linux.rs`: `webkitgtk_s_folder_keeps_its_name`
+- test `crates/webview/src/platform/macos.rs`: `wkwebview_s_folder_keeps_its_name`
 - test `crates/webview/src/helper.rs`: `a_second_helper_on_a_locked_folder_keeps_its_data_apart_and_removes_it`, `a_temporary_folder_that_no_helper_holds_is_removed`
 - test `crates/host/src/data_folder/tests.rs`: `the_runtime_folder_is_xdg_s_unless_it_is_unset_empty_or_relative`
-- test `crates/webview/tests/hidden_window.rs`: `sixteen_editors_open_in_one_process`
+- test `crates/webview/tests/hidden_window/page.rs`: `sixteen_editors_open_in_one_process`
 
 ### D104. The WebView's messages and what it takes
 
 [Record section](decisions.md#d104-the-webviews-messages-and-what-it-takes)
 
 - `crates/webview/src/editor.rs`: module, `ToPage`, `deliver`, `PageEditor::open`, `PageEditor::close`, `PageEditor::tick`
-- `crates/webview/src/wry_page.rs`: module, `builder`, `respond`, `answer`, `FAILED`
+- `crates/webview/src/wry_page.rs`: module, `builder`, `ORIGIN`, `with_devtools`, `respond`, `answer`, `FAILED`, `NO_CONTEXT_MENU`
 - `crates/webview/src/native.rs`: module, `script`, `Native`, `Native::deliver`, `Native::end_session`, `Native::catch_up`
 - `crates/webview/src/platform.rs`: module, `WebEngine`
-- `crates/webview/src/platform/windows.rs`: `WebView2::ORIGIN`, `WebView2::open`
+- `crates/webview/src/platform/windows.rs`: `WebView2::open`
+- `crates/webview/src/platform/macos.rs`: `WkWebView::open`
 - `crates/webview/src/platform/linux.rs`: `WebKitGtk::open`, `WebKitGtk::evaluate`, `WebKitGtk::poll`, `Helper::receive`, `Helper::route`
-- `crates/webview/src/helper.rs`: `ORIGIN`, `Pages::open`, `NO_CONTEXT_MENU`, `ToEditor::send`, `Pages::apply`, `OpenPage::evaluate`
-- test `crates/webview/src/helper.rs`: `the_page_built_in_is_the_page_at_webkitgtks_origin`
+- `crates/webview/src/helper.rs`: `Pages::open`, `ToEditor::send`, `Pages::apply`, `OpenPage::evaluate`
+- test `crates/webview/src/wry_page.rs`: `the_page_built_in_is_the_page_at_the_engine_s_origin`
 - test `crates/webview/src/wry_page.rs`: `a_file_is_served_and_a_panic_while_serving_answers_500`
 - test `crates/webview/src/editor.rs`: `closing_the_editor_ends_the_pages_session`
 - test `crates/webview/src/native.rs`: `a_message_reaches_the_transport_as_a_javascript_string`, `a_message_held_while_a_command_runs_keeps_its_place`, `a_close_while_a_command_runs_ends_the_session_as_it_returns`
 - `crates/webview/src/assets.rs`: `is_page`, `origin`
 - `page/src/transport.ts`: `webviewTransport`, `WebViewGlobals`
-- test `crates/webview/tests/hidden_window.rs`: module, `a_page_in_a_hidden_window_is_answered_and_its_set_reaches_the_parameter`, `a_page_whose_data_folder_cant_be_made_fails_to_open_and_shows_nothing`
+- test `crates/webview/tests/hidden_window/main.rs`: module
+- test `crates/webview/tests/hidden_window/page.rs`: `a_page_in_a_hidden_window_is_answered_and_its_set_reaches_the_parameter`, `a_page_whose_data_folder_cant_be_made_fails_to_open_and_shows_nothing`
 - test `crates/webview/src/assets.rs`: `only_the_page_is_the_page`, `a_dev_servers_page_is_the_page_only_when_it_is_given`
 - test `page/test/webviewTransport.test.ts`: `sends each message as JSON text through ipc`, `delivers what the native side posts to every listener, in order`, `carries a client's handshake both ways`
 
@@ -1268,7 +1271,7 @@ move its line here; when a decision gains code, add one.
 - `examples/gain/src/page.rs`: `editor`
 - test `crates/bridge/tests/dispatcher.rs`: `a_ready_of_this_version_is_answered_with_every_parameter_and_value_in_order`, `a_load_an_undo_and_the_plugins_own_write_of_a_value_reach_the_page_at_the_next_tick_once`, `a_set_value_is_the_users_write_one_undo_step_and_is_answered`, `a_set_value_of_the_wrong_type_stores_nothing_is_counted_and_answered_with_the_value_held`, `a_set_value_naming_a_key_the_plugin_does_not_bind_is_dropped_and_counted`, `a_second_ready_answers_with_the_values_as_they_are_then`, `a_value_bound_twice_panics`
 - test `crates/bridge/tests/alloc_gate.rs`: `a_tick_with_nothing_moved_does_not_allocate`
-- test `crates/webview/tests/hidden_window.rs`: `a_page_in_a_hidden_window_is_answered_and_its_set_reaches_the_parameter`
+- test `crates/webview/tests/hidden_window/page.rs`: `a_page_in_a_hidden_window_is_answered_and_its_set_reaches_the_parameter`
 - test `page/test/useValue.test.ts`: module
 - test `page/test/client.test.ts`: `caches the snapshot's values and later value messages`, `onValue fires for each later value of its key only, never a parameter's of the same name`, `writes before the snapshot wait, the latest of a key replacing the rest until a held call`
 - test `page/test/held.test.ts`: `held writes and calls keep their order, gestures, values at each call and bound`, `a value's key never meets a parameter's of the same name`
@@ -1283,13 +1286,14 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/src/platform.rs`: `WebEngine::focus_host`
 - `crates/webview/src/platform/windows.rs`: `WebView2::focus_host`
 - `crates/webview/src/platform/linux.rs`: `WebKitGtk::focus_host`
+- `crates/webview/src/platform/macos.rs`: `WkWebView::focus_host`
 - `crates/webview/src/helper.rs`: `take_keys_at_a_click`, `select_keys`, `Keyboard`, `Keyboard::give_to_page`, `Keyboard::give_to_host`, `Keyboard::send`, `XEmbed`
 - `crates/webview/src/native.rs`: `HAND_BACK`, `Native::in_call`
 - `crates/webview/src/lib.rs`: module
 - `crates/webview/tests/fixtures/shell.json`: module
 - `examples/gain/page/src/main.tsx`: `LabelField`
 - test `crates/webview/src/editor.rs`: `the_hand_back_reaches_no_dispatcher_and_any_other_text_does`, `a_hand_back_with_no_webview_open_does_nothing`, `a_hand_back_while_a_command_runs_is_dropped`
-- test `crates/webview/tests/hidden_window.rs`: `a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard`
+- test `crates/webview/tests/hidden_window/page.rs`: `a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard`
 - test `crates/webview/src/native.rs`: `the_hand_back_is_the_fixtures_text`, `it_is_in_a_call_while_a_command_runs_and_not_after`
 - test `page/test/keys.test.ts`: module
 - test `page/test/webviewTransport.test.ts`: `the hand-back is the shell fixture's text`, `gives the keyboard back through ipc, before the snapshot too, never held by the client`, `watches nothing outside a plugin's window, with no ipc`, `the memory transport gives nothing back`
@@ -1403,7 +1407,7 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/src/dev_host/panel.rs`: module, `Page`, `BAR_PAGE`, `SETTINGS_PAGE`, `Panel::open`, `Panel::place`, `Panel::poll`
 - `crates/standalone/src/dev_host/mod.rs`: `DevHost::panel_messages`
 - `crates/webview/src/panel.rs`: module, `Panel`, `Panel::open`, `Panel::poll`
-- test `crates/webview/tests/hidden_window.rs`: `a_panel_s_page_reaches_its_tool_and_stays_on_its_page`
+- test `crates/webview/tests/hidden_window/page.rs`: `a_panel_s_page_reaches_its_tool_and_stays_on_its_page`
 - `crates/standalone/src/dev_host/layout.rs`: module, `lay_out`, `window_for`, `BAR`, `NO_EDITOR`, `SETTINGS`
 - `crates/standalone/src/dev_host/windows.rs`: module, `DevHost::open_window`, `DevHost::open_settings`, `DevHost::settings_event`, `DevHost::resized`, `DevHost::follow_the_view`, `fit`
 - `crates/standalone/src/dev_host/bar.html`: module
@@ -1620,17 +1624,27 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/src/platform.rs`: `WebEngine::poll`, `Load`, `Load::new`
 - `crates/webview/src/editor.rs`: `PageEditor::load`
 - `.github/workflows/ci.yml`: `hapto-webview/helper`
-- test `crates/webview/tests/hidden_window.rs`: `exporter`, `a_page_in_a_mapped_window_draws_its_pixels`
+- test `crates/webview/tests/hidden_window/page.rs`: `exporter`, `a_page_in_a_mapped_window_draws_its_pixels`
 - test `crates/webview/src/platform/linux.rs`: `this_code_s_module_is_the_running_test`, `a_frame_to_a_helper_that_has_gone_is_an_error_and_ends_the_connection`
 - test `crates/webview/src/wire.rs`: `every_frame_reads_back_as_it_was_written`, `the_reader_passes_on_each_frame_wakes_after_each_and_then_disconnects`, `a_frame_cut_short_out_of_turn_or_of_another_version_is_an_error`, `a_length_longer_than_what_arrives_is_an_error`, `a_signal_while_a_frame_is_awaited_does_not_end_the_read`
 - test `crates/webview/src/platform/linux.rs`: `a_close_waits_for_its_own_answer_and_routes_the_rest_to_their_pages`, `the_helper_starts_without_the_host_s_library_paths_and_draws_in_software_by_default`
-- test `crates/webview/tests/hidden_window.rs`: `the_helper_is_built_under_the_name_that_the_editor_looks_for`
+- test `crates/webview/tests/hidden_window/page.rs`: `the_helper_is_built_under_the_name_that_the_editor_looks_for`
 
 ### D120. The app, the dev host and the VST3 editor on macOS
 
 [Record section](decisions.md#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos)
 
-- no code site
+- `crates/webview/build.rs`: `SYSTEMS`
+- `crates/webview/src/platform/macos.rs`: module, `WkWebView`, `WkWebView::open`, `WkWebView::place`, `WkWebView::poll`, `check_parent`, `bounds`, `store_id`
+- test `crates/webview/src/platform/macos.rs`: `a_folder_names_its_store_by_a_version_8_uuid_of_its_path`
+- `crates/host/src/vst3/view/appkit.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`, `parent_window`
+- `crates/host/src/vst3/view.rs`: `View::setContentScaleFactor`
+- `crates/host/src/boundary/window.rs`: `ParentWindow::new`, `ParentWindow::drop`
+- test `crates/host/src/vst3/view/tests.rs`: `a_mac_host_s_scale_is_refused_and_the_editor_keeps_its_points`
+- test `crates/webview/tests/hidden_window/page.rs`: `a_page_opens_only_in_a_view_in_a_window`
+- `crates/host/src/vst3/test_host/window/appkit.rs`: module, `Window`, `Window::hidden`, `Window::child`, `Window::place`
+- test `crates/webview/tests/hidden_window/main.rs`: `main`
+- `.github/workflows/ci.yml`: `The page in a real web engine`
 
 ## Parameters
 

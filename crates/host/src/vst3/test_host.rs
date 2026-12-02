@@ -47,6 +47,8 @@ mod window;
 
 pub(crate) use run_loop::TestRunLoop;
 pub use view::TestView;
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+pub(crate) use view::stub_window;
 pub use window::{ChildWindow, HiddenWindow};
 
 /// VST3's restart flag asking the host to re-read every parameter value.
