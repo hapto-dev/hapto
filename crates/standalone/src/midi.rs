@@ -1,9 +1,9 @@
 //! The computer's MIDI devices, played into and out of the plugin.
 //!
-//! The app opens every input and the outputs that the author's filter
-//! passes. The inputs are merged on group 1, as a host merges them, and each
-//! output gets every message that the plugin sends. The open devices follow
-//! the system's list as it changes. A line tells the author each device
+//! The app opens the inputs and outputs that the author's filters pass. The
+//! inputs are merged on group 1, as a host merges them, and each output gets
+//! every message that the plugin sends. The open devices follow the system's
+//! list and the filters as they change. A line tells the author each device
 //! that opens, leaves, closes or fails to open, a direction whose filter
 //! passes no device, and MIDI that was dropped.
 
@@ -17,7 +17,7 @@ use hapto_midi_devices::{
 };
 
 use crate::block::Dropped;
-use crate::routing::{Filter, plan};
+use crate::routing::{Filters, plan};
 
 /// How many packets each input holds between two blocks, beyond which they
 /// are dropped and counted.
@@ -43,6 +43,7 @@ const RETRY: Duration = Duration::from_secs(1);
 const DROPS_LOOK: Duration = Duration::from_secs(1);
 
 /// The app's MIDI devices, on the main thread.
+#[derive(Debug)]
 pub(crate) struct Midi {
     devices: Devices,
     /// The inputs that a stream reads while one plays, if the plugin takes
@@ -67,28 +68,17 @@ pub(crate) struct Midi {
     /// The line that last said that no input passes its filter, and the
     /// same for the outputs, until one passes.
     none: [Option<String>; 2],
-    /// The filter of the outputs that the app opens.
-    outputs_filter: Filter,
+    filters: Filters,
     takes: bool,
     sends: bool,
     /// The plugin's name, for the lines.
     name: &'static str,
 }
 
-impl std::fmt::Debug for Midi {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Midi")
-            .field("inputs", &self.inputs)
-            .field("outputs", &self.outputs)
-            .finish_non_exhaustive()
-    }
-}
-
 impl Midi {
     /// Reads the system's list, opening nothing yet, for a plugin that
-    /// `takes` MIDI or `sends` it, with every input and the outputs that
-    /// `outputs` passes.
-    pub(crate) fn new(name: &'static str, takes: bool, sends: bool, outputs: Filter) -> Midi {
+    /// `takes` MIDI or `sends` it, with the devices that `filters` pass.
+    pub(crate) fn new(name: &'static str, takes: bool, sends: bool, filters: Filters) -> Midi {
         Midi {
             devices: Devices::new(),
             inputs: None,
@@ -99,26 +89,29 @@ impl Midi {
             dropped: None,
             next_drops: Instant::now(),
             none: [None, None],
-            outputs_filter: outputs,
+            filters,
             takes,
             sends,
             name,
         }
     }
 
-    /// Opens the devices that pass again for a new stream, and
+    /// Opens the devices that the filters pass again for a new stream, and
     /// returns the stream's reader and writer.
     ///
     /// An older stream's devices close first, because WinMM lets one opener
     /// at a time hold a device.
     pub(crate) fn streams(&mut self) -> (Option<InputsReader>, Option<OutputsWriter>) {
         self.stop();
-        let sends = &self.outputs_filter;
+        let Filters {
+            inputs: takes,
+            outputs: sends,
+        } = &self.filters;
         let mut closed = false;
         let [none_in, none_out] = &mut self.none;
         let reader = self.takes.then(|| {
             let (mut inputs, reader) = hapto_midi_devices::inputs(ROOM);
-            let listed = listed(&self.devices, &self.departed, Direction::Input, &|_| true);
+            let listed = listed(&self.devices, &self.departed, Direction::Input, &**takes);
             say_none(self.name, Direction::Input, &listed, none_in);
             closed |= follow(self.name, &listed, &mut inputs, &mut self.said);
             self.inputs = Some(inputs);
@@ -191,11 +184,14 @@ impl Midi {
         if !moved {
             return;
         }
-        let sends = &self.outputs_filter;
+        let Filters {
+            inputs: takes,
+            outputs: sends,
+        } = &self.filters;
         let mut closed = false;
         let [none_in, none_out] = &mut self.none;
         if let Some(inputs) = &mut self.inputs {
-            let listed = listed(&self.devices, &self.departed, Direction::Input, &|_| true);
+            let listed = listed(&self.devices, &self.departed, Direction::Input, &**takes);
             say_none(self.name, Direction::Input, &listed, none_in);
             closed |= follow(self.name, &listed, inputs, &mut self.said);
         }

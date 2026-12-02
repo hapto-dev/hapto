@@ -428,11 +428,12 @@ window anywhere but Windows.
   input the computer has, merged as a host merges them, opened and closed as
   devices come and go, and a line names each, and one that sends MIDI sends
   it to the outputs its binary chooses, each message at its frame. `App` says
-  in code, before the app runs, which outputs open, by a filter, none by
-  default. A device that another app held is tried again each second, and
-  lines say when a direction opens no device and when MIDI was dropped. Its
-  title counts the plugin's faults. Its dev host, `cargo hapto dev --host`,
-  runs the plugin through the VST3 exporter or
+  in code, before the app runs, which devices open, a filter for each
+  direction, every input and no output by default. A device that another app
+  held is tried again each second, and lines say when a direction's filter
+  passes no device and when MIDI was dropped. Its title counts the plugin's
+  faults. Its dev
+  host, `cargo hapto dev --host`, runs the plugin through the VST3 exporter or
   the C interface in process, in a window of the plugin's own with a bar that
   names the format, and a settings window of what the host sees, a tab each,
   which switches between the two formats keeping the saved block. It changes the

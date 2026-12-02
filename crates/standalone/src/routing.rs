@@ -1,16 +1,44 @@
 //! Which of the computer's MIDI devices the app opens.
 //!
-//! The author's code sets a filter for the outputs before the app runs.
+//! The author's code sets a filter for each direction before the app runs.
 
 #[cfg(test)]
 mod tests;
 
+use std::fmt;
 use std::sync::Arc;
 
 use hapto_midi_devices::Device;
 
 /// A filter, which returns whether the app opens a device.
 pub(crate) type Filter = Arc<dyn Fn(&Device) -> bool + Send + Sync>;
+
+/// The filters that say which devices the app opens, one for each
+/// direction.
+///
+/// The app asks a filter of each device that the system lists, now or
+/// later.
+#[derive(Clone)]
+pub(crate) struct Filters {
+    pub(crate) inputs: Filter,
+    pub(crate) outputs: Filter,
+}
+
+impl Default for Filters {
+    /// Every input and no output.
+    fn default() -> Filters {
+        Filters {
+            inputs: Arc::new(|_| true),
+            outputs: Arc::new(|_| false),
+        }
+    }
+}
+
+impl fmt::Debug for Filters {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Filters").finish_non_exhaustive()
+    }
+}
 
 /// Returns the devices to open and close in one direction after the list
 /// changes.

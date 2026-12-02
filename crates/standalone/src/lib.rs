@@ -69,7 +69,7 @@ use std::process::ExitCode;
 use hapto_host::Plugin;
 pub use hapto_midi_devices::{Device, DeviceId, Direction};
 
-use crate::routing::Filter;
+use crate::routing::Filters;
 
 /// Runs `P` standalone, as a binary's `main`, reading the command line, until
 /// its window closes. Returns the exit code: failure, with the reason
@@ -132,16 +132,17 @@ pub fn main<P: Plugin>() -> ExitCode {
 
 /// `P` as an app, with its MIDI devices set in code.
 ///
-/// A plugin that takes MIDI reads every input the computer has, and a plugin
-/// that sends MIDI sends to the outputs that a filter passes, none by
-/// default. The app asks the filter of each output that the system lists, now
-/// and later, and the devices open as they come and close as they go, each
-/// with a line. [`main`] is `App::<P>::new().run()`.
+/// A plugin that takes MIDI reads the inputs that a filter passes, every
+/// one by default, and a plugin that sends MIDI sends to the outputs that a
+/// filter passes, none by default. The app asks a filter of each device that
+/// the system lists, now and later, and the devices that pass open as they
+/// come and close as they go, each with a line. [`main`] is
+/// `App::<P>::new().run()`.
 ///
 /// # Examples
 ///
-/// A plugin crate's `src/bin/standalone.rs`, which sends to a virtual
-/// port:
+/// A plugin crate's `src/bin/standalone.rs`, which reads one keyboard and
+/// sends to a virtual port:
 ///
 /// ```no_run
 /// # use hapto_host::layout::Stereo;
@@ -183,13 +184,13 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// # }
 /// fn main() -> std::process::ExitCode {
 ///     hapto_standalone::App::<MyPlugin>::new()
+///         .with_midi_inputs(|device| device.name().contains("Xkey"))
 ///         .with_midi_outputs(|device| device.name().starts_with("loopMIDI"))
 ///         .run()
 /// }
 /// ```
 pub struct App<P: Plugin> {
-    /// The filter of the outputs that the app opens.
-    outputs: Filter,
+    filters: Filters,
     plugin: PhantomData<fn() -> P>,
 }
 
@@ -212,9 +213,20 @@ impl<P: Plugin> App<P> {
     /// a plugin that takes or sends MIDI.
     pub fn new() -> Self {
         App {
-            outputs: std::sync::Arc::new(|_| false),
+            filters: Filters::default(),
             plugin: PhantomData,
         }
+    }
+
+    /// Opens only the MIDI inputs that `filter` passes, for a plugin that
+    /// takes MIDI.
+    #[must_use]
+    pub fn with_midi_inputs(
+        mut self,
+        filter: impl Fn(&Device) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.filters.inputs = std::sync::Arc::new(filter);
+        self
     }
 
     /// Opens the MIDI outputs that `filter` passes, for a plugin that sends
@@ -229,7 +241,7 @@ impl<P: Plugin> App<P> {
         mut self,
         filter: impl Fn(&Device) -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.outputs = std::sync::Arc::new(filter);
+        self.filters.outputs = std::sync::Arc::new(filter);
         self
     }
 
@@ -238,7 +250,7 @@ impl<P: Plugin> App<P> {
     /// Returns the exit code, which is failure, with the reason printed, if
     /// the app couldn't run.
     pub fn run(self) -> ExitCode {
-        run::<P>(self.outputs).unwrap_or_else(|reason| {
+        run::<P>(self.filters).unwrap_or_else(|reason| {
             eprintln!("{reason:#}");
             ExitCode::FAILURE
         })
@@ -246,7 +258,7 @@ impl<P: Plugin> App<P> {
 }
 
 #[cfg(windows)]
-fn run<P: Plugin>(outputs: Filter) -> anyhow::Result<ExitCode> {
+fn run<P: Plugin>(filters: Filters) -> anyhow::Result<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{}", options::USAGE);
@@ -259,11 +271,11 @@ fn run<P: Plugin>(outputs: Filter) -> anyhow::Result<ExitCode> {
         #[cfg(not(feature = "dev-host"))]
         anyhow::bail!("--host needs hapto-standalone's dev-host feature");
     }
-    app::run::<P>(&options, outputs)
+    app::run::<P>(&options, filters)
 }
 
 #[cfg(not(windows))]
-fn run<P: Plugin>(_outputs: Filter) -> anyhow::Result<ExitCode> {
+fn run<P: Plugin>(_filters: Filters) -> anyhow::Result<ExitCode> {
     Err(anyhow::anyhow!(
         "{}: the standalone app runs on Windows only for now",
         P::INFO.name

@@ -1,7 +1,22 @@
-//! Tests the app's MIDI routing without a device: what a change in the
-//! list opens and closes.
+//! Tests the app's MIDI routing without a device: the default filters, and
+//! what a change in the list opens and closes.
+
+use hapto_midi_devices::Direction;
 
 use super::*;
+
+#[test]
+fn every_input_and_no_output_by_default() {
+    let filters = Filters::default();
+    assert!((filters.inputs)(&Device::for_tests(
+        "Keys",
+        Direction::Input
+    )));
+    assert!(!(filters.outputs)(&Device::for_tests(
+        "Synth",
+        Direction::Output
+    )));
+}
 
 #[test]
 fn a_change_opens_what_now_passes_and_closes_what_no_longer_does() {
