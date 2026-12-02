@@ -21,7 +21,7 @@ use ::vst3::Steinberg::Vst::{
 use ::vst3::Steinberg::{
     IBStream, IPluginBaseTrait, IPluginFactory, IPluginFactory2Trait, IPluginFactory3,
     IPluginFactory3Trait, IPluginFactoryTrait, PClassInfo, PClassInfo2, PClassInfoW, PFactoryInfo,
-    int32, kInternalError, kInvalidArgument, kNoInterface, kNotImplemented, kNotInitialized,
+    TUID, int32, kInternalError, kInvalidArgument, kNoInterface, kNotImplemented, kNotInitialized,
     kResultFalse, kResultOk, tresult,
 };
 use ::vst3::{Class, ComPtr, ComWrapper, Interface};
@@ -258,6 +258,37 @@ fn running(max_frames: usize) -> TestHost<Probe> {
     host
 }
 
+/// Returns the bytes of the UUID that `cid` stands for, in the order the UUID
+/// is written, as `PluginInfo::vst3_class_id` holds them. On Windows VST3 lays
+/// out a class id in COM's order, whose first three fields are little-endian.
+fn as_written(cid: TUID) -> [u8; 16] {
+    let mut bytes = cid.map(|byte| byte as u8);
+    if cfg!(windows) {
+        bytes[0..4].reverse();
+        bytes[4..6].reverse();
+        bytes[6..8].reverse();
+    }
+    bytes
+}
+
+#[test]
+fn the_class_id_is_laid_out_as_this_system_s_vst3_reads_one() {
+    // The probe's id is the bytes 1 to 16, so a field whose bytes swap shows.
+    let expected: [u8; 16] = if cfg!(windows) {
+        [4, 3, 2, 1, 6, 5, 8, 7, 9, 10, 11, 12, 13, 14, 15, 16]
+    } else {
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    };
+    assert_eq!(
+        super::component::class_id::<Probe>().map(|byte| byte as u8),
+        expected
+    );
+    assert_eq!(
+        as_written(super::component::class_id::<Probe>()),
+        Probe::INFO.vst3_class_id
+    );
+}
+
 #[test]
 fn the_factory_lists_one_class_that_is_its_own_controller() {
     let faults = thread_faults();
@@ -282,7 +313,7 @@ fn the_factory_lists_one_class_that_is_its_own_controller() {
 
         let mut first: PClassInfo = std::mem::zeroed();
         assert_eq!(factory.getClassInfo(0, &mut first), kResultOk);
-        assert_eq!(first.cid.map(|byte| byte as u8), Probe::INFO.vst3_class_id);
+        assert_eq!(as_written(first.cid), Probe::INFO.vst3_class_id);
         assert_eq!(text_of(&first.category), "Audio Module Class");
         assert_eq!(text_of(&first.name), "Probe");
         assert_eq!(factory.getClassInfo(1, &mut first), kInvalidArgument);
@@ -294,7 +325,7 @@ fn the_factory_lists_one_class_that_is_its_own_controller() {
         assert_eq!(text_of(&class.subCategories), "Fx|EQ|Delay");
         assert_eq!(text_of(&class.version), "1.2.3");
         assert_eq!(text_of(&class.sdkVersion), "VST 3.8.0");
-        assert_eq!(class.cid.map(|byte| byte as u8), Probe::INFO.vst3_class_id);
+        assert_eq!(as_written(class.cid), Probe::INFO.vst3_class_id);
         assert_eq!(factory.getClassInfo2(1, &mut class), kInvalidArgument);
         let mut wide: PClassInfoW = std::mem::zeroed();
         assert_eq!(factory.getClassInfoUnicode(0, &mut wide), kResultOk);

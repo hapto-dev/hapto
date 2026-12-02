@@ -1119,6 +1119,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/Cargo.toml`: `[package.metadata.hapto]`, `manifest`
 - `crates/macros/src/lib.rs`: `manifest_info`
 - `crates/macros/src/manifest.rs`: module, `expand`, `written_once`, `refusal`, `info`, `identity`, `Reader`, `uuid`, `is_plain_version`
+- `crates/host/src/vst3/component.rs`: `class_id`
+- test `crates/host/src/vst3/tests.rs`: `the_class_id_is_laid_out_as_this_system_s_vst3_reads_one`, `as_written`
 - `examples/eq/Cargo.toml`: `[package.metadata.hapto]`
 - `examples/eq/src/lib.rs`: `ExampleEq::INFO`
 - `examples/gain/Cargo.toml`: `[package.metadata.hapto]`
