@@ -7,7 +7,9 @@
 //! The app's window needs the process's main thread, which libtest keeps for
 //! itself, so this test has no harness. It starts its own binary again as the
 //! app, in a home folder of its own whose `.asoundrc` makes ALSA's default
-//! device the null device, because CI's runners have no sound card. It needs
+//! device the null device, because CI's runners have no sound card. The app
+//! plays through ALSA, or through the audio system that `HAPTO_TEST_AUDIO`
+//! names, as `scripts/run-audio-server-tests.sh` names PipeWire. The test needs
 //! an X server, as the VST3 view's tests do. The dev host also needs the
 //! page's helper, which a build with `hapto-webview`'s `helper` feature puts
 //! in the target folder.
@@ -115,6 +117,9 @@ mod on_linux {
 }
 "#;
 
+    /// Names the audio system that the app plays through, when it is set.
+    const AUDIO: &str = "HAPTO_TEST_AUDIO";
+
     /// How long the app has to play its first block, and then to quit.
     const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -182,15 +187,16 @@ mod on_linux {
     /// Starts this binary as the app, run as `run` says, in the home folder
     /// `home`, with its dev session in `session` and a sine on its inputs.
     fn start(run: Run, home: &Path, session: &Path) -> Child {
+        // ALSA's default device here is the null device. The test names an
+        // audio system because an app built with the pipewire feature would
+        // otherwise play through PipeWire whenever PipeWire is running.
+        let audio = std::env::var(AUDIO).unwrap_or_else(|_| "alsa".to_owned());
         let mut command = Command::new(std::env::current_exe().expect("this test's binary"));
         command
             .arg("--dev")
             .arg(session)
             .args(["--signal", "sine"])
-            // The test names ALSA, whose default device here is the null
-            // device, because an app built with the pipewire feature would
-            // otherwise play through PipeWire whenever PipeWire is running.
-            .args(["--audio", "alsa"])
+            .args(["--audio", &audio])
             .env(AS_APP, "1")
             .env("HOME", home)
             .stdin(Stdio::piped())

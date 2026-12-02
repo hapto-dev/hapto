@@ -228,8 +228,8 @@ fn after_the_start_an_error_plays_on_and_a_disconnect_reopens() {
     assert_eq!(answer(reported.kind), Answer::Reopen);
 }
 
-/// No CI lane runs PipeWire, so this test runs by hand, as
-/// `docs/testing.md` says.
+/// The linux lane runs this test against a PipeWire of its own, through
+/// `scripts/run-audio-server-tests.sh`.
 #[test]
 #[ignore = "needs PipeWire running with an output"]
 fn the_app_s_node_plays_and_stops_again_and_again() {

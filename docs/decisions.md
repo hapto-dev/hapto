@@ -4721,15 +4721,17 @@ Bitwig Studio and Mixbus, which is built on Ardour, are not. In a VM's GNOME
 session, the app's PipeWire node plays, follows a new default output and plays
 again after PipeWire restarts. The app falls back to ALSA there when PipeWire's
 socket exists but nothing serves it, and when PipeWire's graph has no audio
-output. A test starts and drops the node three times there, once under
-valgrind. When the user's settings for PipeWire or its session manager give
-the node a target that doesn't exist and set `node.dont-fallback`, the session
-manager removes the node, and the app opens it again at each look, as it does
-for any output that fails once it has opened. This is kept, because the case
-is rare and the app plays again by itself once the target exists. In a desktop
-login there, PipeWire's `module-rt` raises the node's data thread to real-time
-priority through RTKit. RTKit doesn't raise a program started over ssh,
-because polkit counts it as remote.
+output. The linux lane runs a PipeWire of its own, with a null sink as its
+audio output and WirePlumber. There a test starts and drops the node three
+times, once under valgrind, and the app and its dev host play through it. When
+the user's settings for PipeWire or its session manager give the node a target
+that doesn't exist and set `node.dont-fallback`, the session manager removes the
+node, and the app opens it again at each look, as it does for any output that
+fails once it has opened. This is kept, because the case is rare and the app
+plays again by itself once the target exists. In a desktop login there,
+PipeWire's `module-rt` raises the node's data thread to real-time priority
+through RTKit. RTKit doesn't raise a program started over ssh, because polkit
+counts it as remote.
 
 **Alternatives.** The alternatives were native Wayland windows, for the editor
 or for the app alone, WebKitGTK in the host's process, wry's own X11

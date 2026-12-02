@@ -306,7 +306,7 @@ jobs:
   linux:
     name: linux
     if: ${{ !github.event.pull_request.draft }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     runs-on: ubuntu-24.04
     env:
       PACKAGES: --workspace
@@ -325,11 +325,12 @@ jobs:
       # WebKitGTK and GTK for the page's helper process, libxkbcommon-x11 for
       # the app's window, and Xvfb for an X server to open them in.
       # PipeWire's headers, which bindgen reads with the runner's libclang to
-      # generate the bindings for the app's PipeWire client.
+      # generate the bindings for the app's PipeWire client, and PipeWire,
+      # WirePlumber and valgrind for the client's tests.
       - name: alsa-lib, WebKitGTK, PipeWire, Xvfb, and a kernel with the ALSA sequencer
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev libpipewire-0.3-dev libxkbcommon-x11-0 xvfb virtme-ng qemu-system-x86 linux-image-virtual-hwe-24.04
+          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev libpipewire-0.3-dev pipewire wireplumber valgrind libxkbcommon-x11-0 xvfb virtme-ng qemu-system-x86 linux-image-virtual-hwe-24.04
           sudo chmod a+r /boot/vmlinuz-*
           sudo chmod a+rw /dev/kvm
       # Here as well as in `rust`, whose Format step a pull request skips.
@@ -345,6 +346,9 @@ jobs:
           PROPTEST_CASES: ${{ github.event_name == 'workflow_dispatch' && '4096' || '256' }}
       - name: The ALSA backend against the sequencer
         run: scripts/run-sequencer-tests.sh
+      # Against servers of the script's own, with the Test step's build.
+      - name: The app's audio clients against their servers
+        run: xvfb-run -a scripts/run-audio-server-tests.sh $PACKAGES $FEATURES
       # docs/testing.md says what the page's tests check.
       - name: The page in WebKitGTK
         run: xvfb-run -a cargo test $PACKAGES $FEATURES --test hidden_window --locked -- --ignored
