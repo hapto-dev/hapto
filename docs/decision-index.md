@@ -1478,8 +1478,8 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/thread.rs`: module, `Thread`, `Thread::join_within`, `Join`
 - test `crates/midi-devices/src/thread.rs`: module
 - `crates/midi-devices/src/winmm/signal.rs`: module, `Signal`, `Timer::wait`
-- `crates/standalone/src/midi.rs`: module, `Midi::streams`, `Midi::stop`, `Midi::tick`, `follow`, `Said`, `LEFT_WAIT`
-- test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`
+- `crates/standalone/src/midi.rs`: module, `Midi::streams`, `Midi::stop`, `Midi::tick`, `listed`, `follow`, `Said`, `LEFT_WAIT`, `RETRY`, `OUT_ROOM`
+- test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`, `a_device_that_another_app_holds_is_tried_until_it_opens`
 - `crates/standalone/src/app.rs`: `start_audio`, `App::silence`
 - `crates/standalone/src/routing.rs`: `MidiDevices`, `plan`
 - `crates/standalone/src/lib.rs`: `App`

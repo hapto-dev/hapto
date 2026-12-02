@@ -31,6 +31,10 @@ const OUT_ROOM: usize = 2 * MAX_EVENTS;
 /// after a change.
 const LEFT_WAIT: Duration = Duration::from_secs(5);
 
+/// How often a device that passes its filter but did not open is tried
+/// again, such as one that another app held and has let go of.
+const RETRY: Duration = Duration::from_secs(1);
+
 /// The app's MIDI devices, on the main thread.
 #[derive(Debug)]
 pub(crate) struct Midi {
@@ -46,6 +50,9 @@ pub(crate) struct Midi {
     /// The devices that left and when, kept from opening while the list might
     /// still show them.
     departed: Vec<(DeviceId, Instant)>,
+    /// When the devices that pass and did not open are tried again, while
+    /// there are some.
+    retry: Option<Instant>,
     routing: MidiDevices,
     /// The routing's changes applied so far.
     applied: u64,
@@ -65,6 +72,7 @@ impl Midi {
             outputs: None,
             said: Said::default(),
             departed: Vec::new(),
+            retry: None,
             routing,
             applied: 0,
             takes,
@@ -82,32 +90,22 @@ impl Midi {
         self.stop();
         let (applied, takes, sends) = self.routing.filters();
         self.applied = applied;
-        let departed = &self.departed;
-        let kept_out = |device: &Device| departed.iter().any(|(id, _)| id == device.id());
+        let mut closed = false;
         let reader = self.takes.then(|| {
             let (mut inputs, reader) = hapto_midi_devices::inputs(ROOM);
-            for device in self
-                .devices
-                .inputs()
-                .filter(|device| takes(device) && !kept_out(device))
-            {
-                self.said.open(self.name, device, inputs.open(device));
-            }
+            let listed = listed(&self.devices, &self.departed, Direction::Input, &*takes);
+            closed |= follow(self.name, &listed, &mut inputs, &mut self.said);
             self.inputs = Some(inputs);
             reader
         });
         let writer = self.sends.then(|| {
             let (mut outputs, writer) = hapto_midi_devices::outputs(OUT_ROOM);
-            for device in self
-                .devices
-                .outputs()
-                .filter(|device| sends(device) && !kept_out(device))
-            {
-                self.said.open(self.name, device, outputs.open(device));
-            }
+            let listed = listed(&self.devices, &self.departed, Direction::Output, &*sends);
+            closed |= follow(self.name, &listed, &mut outputs, &mut self.said);
             self.outputs = Some(outputs);
             writer
         });
+        self.retry = closed.then(|| Instant::now() + RETRY);
         self.report();
         (reader, writer)
     }
@@ -151,30 +149,21 @@ impl Midi {
             self.departed.push((device.id().clone(), now));
             moved = true;
         }
+        moved |= self.retry.is_some_and(|at| now >= at);
         if !moved {
             return;
         }
         self.applied = count;
-        let departed = &self.departed;
-        let passes = |device: &Device, filter: &dyn Fn(&Device) -> bool| {
-            filter(device) && !departed.iter().any(|(id, _)| id == device.id())
-        };
+        let mut closed = false;
         if let Some(inputs) = &mut self.inputs {
-            let listed: Vec<(&Device, bool)> = self
-                .devices
-                .inputs()
-                .map(|device| (device, passes(device, &*takes)))
-                .collect();
-            follow(self.name, &listed, inputs, &mut self.said);
+            let listed = listed(&self.devices, &self.departed, Direction::Input, &*takes);
+            closed |= follow(self.name, &listed, inputs, &mut self.said);
         }
         if let Some(outputs) = &mut self.outputs {
-            let listed: Vec<(&Device, bool)> = self
-                .devices
-                .outputs()
-                .map(|device| (device, passes(device, &*sends)))
-                .collect();
-            follow(self.name, &listed, outputs, &mut self.said);
+            let listed = listed(&self.devices, &self.departed, Direction::Output, &*sends);
+            closed |= follow(self.name, &listed, outputs, &mut self.said);
         }
+        self.retry = closed.then(|| now + RETRY);
         self.report();
     }
 
@@ -191,11 +180,36 @@ impl Midi {
     }
 }
 
+/// Returns each device of `direction` that `devices` lists, with whether
+/// `filter` passes it and it isn't kept out after it left.
+fn listed<'a>(
+    devices: &'a Devices,
+    departed: &[(DeviceId, Instant)],
+    direction: Direction,
+    filter: &dyn Fn(&Device) -> bool,
+) -> Vec<(&'a Device, bool)> {
+    devices
+        .all()
+        .iter()
+        .filter(|device| device.direction() == direction)
+        .map(|device| {
+            let kept_out = departed.iter().any(|(id, _)| id == device.id());
+            (device, filter(device) && !kept_out)
+        })
+        .collect()
+}
+
 /// Opens the `listed` devices that pass and aren't open, and closes the open
-/// ones that don't pass or aren't listed, with a line for each.
+/// ones that don't pass or aren't listed, with a line for each. Returns
+/// whether a device that passes is still not open.
 ///
 /// Devices match by id, whatever their names.
-fn follow(name: &str, listed: &[(&Device, bool)], ends: &mut impl OpenDevices, said: &mut Said) {
+fn follow(
+    name: &str,
+    listed: &[(&Device, bool)],
+    ends: &mut impl OpenDevices,
+    said: &mut Said,
+) -> bool {
     let keyed: Vec<(DeviceId, bool)> = listed
         .iter()
         .map(|&(device, passes)| (device.id().clone(), passes))
@@ -211,11 +225,15 @@ fn follow(name: &str, listed: &[(&Device, bool)], ends: &mut impl OpenDevices, s
             said.forget(id);
         }
     }
+    let mut closed = false;
     for id in &to_open {
         if let Some(&(device, _)) = listed.iter().find(|(device, _)| device.id() == id) {
-            said.open(name, device, ends.open(device));
+            let opened = ends.open(device);
+            closed |= opened.is_err();
+            said.open(name, device, opened);
         }
     }
+    closed
 }
 
 /// The last line printed for each device, saying that it opened or why it
@@ -276,9 +294,60 @@ fn say(name: &str, device: &Device, opened: Result<(), OpenError>) {
 
 #[cfg(test)]
 mod tests {
-    use hapto_midi_devices::OpenError;
+    use hapto_midi_devices::{Device, DeviceId, Direction, OpenDevices, OpenError};
 
-    use super::Said;
+    use super::{Said, follow};
+
+    /// Devices that open unless another app holds them.
+    #[derive(Default)]
+    struct Ends {
+        open: Vec<Device>,
+        held: Vec<DeviceId>,
+    }
+
+    impl OpenDevices for Ends {
+        fn devices(&self) -> impl Iterator<Item = &Device> {
+            self.open.iter()
+        }
+
+        fn open(&mut self, device: &Device) -> Result<(), OpenError> {
+            if self.held.contains(device.id()) {
+                return Err(OpenError::InUse);
+            }
+            self.open.push(device.clone());
+            Ok(())
+        }
+
+        fn close(&mut self, id: &DeviceId) -> bool {
+            let before = self.open.len();
+            self.open.retain(|device| device.id() != id);
+            self.open.len() != before
+        }
+
+        fn tick(&mut self) -> Vec<Device> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn a_device_that_another_app_holds_is_tried_until_it_opens() {
+        let keys = Device::for_tests("Keys", Direction::Input);
+        let pads = Device::for_tests("Pads", Direction::Input);
+        let drums = Device::for_tests("Drums", Direction::Input);
+        let mut ends = Ends {
+            held: vec![keys.id().clone()],
+            ..Ends::default()
+        };
+        let mut said = Said::default();
+        // The filter passes the keys and the pads, not the drums.
+        let listed = [(&keys, true), (&pads, true), (&drums, false)];
+        assert!(follow("Test", &listed, &mut ends, &mut said), "the keys");
+        assert_eq!(ends.open, std::slice::from_ref(&pads));
+        assert!(follow("Test", &listed, &mut ends, &mut said), "still held");
+        ends.held.clear();
+        assert!(!follow("Test", &listed, &mut ends, &mut said), "all open");
+        assert_eq!(ends.open, [pads, keys]);
+    }
 
     #[test]
     fn a_device_is_said_open_or_refused_once_until_it_changes() {
