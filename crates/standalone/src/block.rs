@@ -279,6 +279,10 @@ impl<R: Render> Player<R> {
         let max = max.max(1);
         let channels =
             |count: usize, frames: usize| vec![vec![0.0; frames]; count.min(MAX_CHANNELS)];
+        // The clock starts at its first read, which waits for any other
+        // thread's first read to finish, so it is read here, on the main
+        // thread, and never first on the audio thread.
+        let _ = Instant::now();
         Player {
             render,
             signal: Generator::new(plan.signal(), sample_rate),

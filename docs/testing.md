@@ -167,11 +167,17 @@ What keeps that true:
 ## 2. The audio path does not allocate
 
 Code the audio thread runs never allocates, frees, locks or makes a system call,
-but for one: the standalone app's MIDI out sets each output's signal, an event
-whose setting never blocks, once a block has handed it MIDI, and the sanitizer
-lane cannot see it, since Linux builds no signal. Every buffer it touches has a
-fixed capacity, sized when the plugin is activated on the main thread and never
-grown.
+but for two in the standalone app:
+
+- Its MIDI out sets each output's signal, an event whose setting never
+  blocks, once a block has handed it MIDI. The sanitizer lane cannot see it,
+  since Linux builds no signal.
+- Its player reads the MIDI clock, the system's performance counter, once a
+  device buffer. The main thread reads the clock first, when it makes the
+  player, so the audio thread never waits on the clock's start.
+
+Every buffer that the audio thread touches has a fixed capacity, sized when the
+plugin is activated on the main thread and never grown.
 
 Allocation is checked by test. Each crate with audio-thread code has a test
 target named `alloc_gate` (`tests/alloc_gate.rs`): `hapto-host`, `hapto-learn`,

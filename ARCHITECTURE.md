@@ -253,9 +253,12 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   ([`faults.rs`](crates/host/src/faults.rs) says when, and on which thread;
   [a panic in a host's call][panic], [making a fault visible][faults]).
 - The audio path never allocates, locks or makes a system call, except while a
-  panic unwinds (`faults.rs` says why) and where the standalone app's MIDI out
+  panic unwinds (`faults.rs` says why), where the standalone app's MIDI out
   sets each output's signal, an event whose setting never blocks, once a block
-  has handed it MIDI (`crates/midi-devices/src/outputs.rs`).
+  has handed it MIDI (`crates/midi-devices/src/outputs.rs`), and where the
+  app's player reads the MIDI clock, the system's performance counter, once a
+  device buffer (`crates/standalone/src/block.rs`). The main thread reads the
+  clock first, so the audio thread never waits on its start.
   Allocation gates, and in a debug build the exporters' audio-thread mark, check
   what the tests reach;
   [testing.md](docs/testing.md#2-the-audio-path-does-not-allocate) says what

@@ -1483,7 +1483,7 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/src/app.rs`: `start_audio`, `App::silence`
 - `crates/standalone/src/routing.rs`: `MidiDevices`, `plan`
 - `crates/standalone/src/lib.rs`: `App`
-- `crates/standalone/src/block.rs`: `Render`, `Player::with_midi`, `Player::with_midi_out`, `Player::block_start`, `Player::input_until`, `Player::play_at`
+- `crates/standalone/src/block.rs`: `Render`, `Player::new`, `Player::with_midi`, `Player::with_midi_out`, `Player::block_start`, `Player::input_until`, `Player::play_at`
 - test `crates/midi-devices/src/inputs/tests.rs`: module
 - test `crates/midi-devices/src/winmm/input/tests.rs`: module
 - test `crates/midi-devices/src/outputs/tests.rs`: module
