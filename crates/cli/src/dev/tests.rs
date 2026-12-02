@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::APP_SYSTEMS;
+use super::{APP_SYSTEMS, FEATURED_AUDIO};
 use super::{
     App, Build, Copies, Ended, Mode, Next, Options, PageSource, RELAUNCH, Seen, after_build,
     app_command, check_system, helper_failed, page_source,
@@ -39,6 +39,7 @@ fn with_no_arguments_the_plugin_runs_standalone_in_debug_with_its_page() {
             package: None,
             mode: Mode::Standalone,
             signal: None,
+            audio: None,
             port: DEV_PORT,
             page: true,
             profile: Profile::Debug,
@@ -74,7 +75,7 @@ fn the_signal_port_and_page_are_read_and_bad_ones_refused() {
 
 #[test]
 fn the_standalone_app_runs_with_its_dev_session() {
-    let options = parse(&["--signal", "silence"]).expect("valid");
+    let options = parse(&["--signal", "silence", "--audio", "alsa"]).expect("valid");
     let app = App::of(
         &gain(Some("gain-standalone")),
         &options,
@@ -82,17 +83,42 @@ fn the_standalone_app_runs_with_its_dev_session() {
     )
     .expect("an app");
     assert_eq!(app.bin, "gain-standalone");
-    assert_eq!(app.features, "standalone");
+    assert_eq!(app.features, ["standalone"]);
     let path = Path::new("/w/target/hapto/dev/gain").display().to_string();
-    assert_eq!(app.args, ["--dev", path.as_str(), "--signal", "silence"]);
+    assert_eq!(
+        app.args,
+        [
+            "--dev",
+            path.as_str(),
+            "--signal",
+            "silence",
+            "--audio",
+            "alsa"
+        ]
+    );
 }
 
 #[test]
 fn the_dev_host_is_the_same_binary_with_its_feature_and_flag() {
     let options = parse(&["--host"]).expect("valid");
     let app = App::of(&gain(Some("gain-standalone")), &options, Path::new("s")).expect("an app");
-    assert_eq!(app.features, "standalone,hapto-standalone/dev-host");
+    assert_eq!(app.features, ["standalone", "hapto-standalone/dev-host"]);
     assert_eq!(app.args, ["--dev", "s", "--host"]);
+}
+
+#[test]
+fn the_app_that_plays_through_pipewire_is_built_with_its_feature() {
+    let options = parse(&["--host", "--audio", "PipeWire"]).expect("valid");
+    let app = App::of(&gain(Some("gain-standalone")), &options, Path::new("s")).expect("an app");
+    assert_eq!(
+        app.features,
+        [
+            "standalone",
+            "hapto-standalone/dev-host",
+            "hapto-standalone/pipewire"
+        ]
+    );
+    assert_eq!(app.args, ["--dev", "s", "--host", "--audio", "PipeWire"]);
 }
 
 #[test]
@@ -231,11 +257,27 @@ fn the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses() {
 }
 
 #[test]
-fn the_systems_and_the_helper_s_name_are_the_ones_the_app_s_crates_hold() {
+fn the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold() {
     // This command links no Hapto crate, so it keeps copies; these are the
     // lines the app's crates hold them in.
     let line = format!("const SYSTEMS: &[&str] = &{APP_SYSTEMS:?};");
     assert!(source("standalone/build.rs").contains(&line), "{line}");
+    for (name, feature) in FEATURED_AUDIO {
+        let named = format!("const {}: &str = \"{name}\";", name.to_uppercase());
+        assert!(
+            source("standalone/src/device.rs").contains(&named),
+            "{named}"
+        );
+        let (_, feature) = feature.split_once('/').expect("a feature of a crate");
+        let defined = format!(
+            "
+{feature} = ["
+        );
+        assert!(
+            source("standalone/Cargo.toml").contains(&defined),
+            "{defined}"
+        );
+    }
     let helper = format!("pub(crate) const HELPER: &str = \"{HELPER}\";");
     assert!(source("webview/src/wire.rs").contains(&helper), "{helper}");
 }

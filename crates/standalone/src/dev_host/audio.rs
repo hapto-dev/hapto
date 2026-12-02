@@ -24,14 +24,13 @@ mod tests;
 use std::sync::Arc;
 
 use anyhow::Result;
-use cpal::DeviceId;
 use hapto_host::layout::Width;
 
 use super::hosted::Hosted;
 use super::message::AudioShown;
 use crate::block::{Plan, Player, Render};
 use crate::device::{
-    Answer, AudioSystem, DeviceError, Look, Output, Playing, answer, look, say_once,
+    Answer, AudioSystem, DeviceError, Look, Output, OutputId, Playing, answer, look, say_once,
 };
 use crate::settings::{MAX_BLOCKS, Settings};
 use crate::signal::Signal;
@@ -82,13 +81,13 @@ pub(crate) trait System {
 
 impl Device for Output {
     type Stream = Playing;
-    type Id = DeviceId;
+    type Id = OutputId;
 
     fn name(&self) -> String {
         Output::name(self)
     }
 
-    fn id(&self) -> &DeviceId {
+    fn id(&self) -> &OutputId {
         Output::id(self)
     }
 
@@ -116,7 +115,7 @@ impl Device for Output {
 impl System for AudioSystem {
     type Output = Output;
 
-    fn default_output_id(&self) -> Option<DeviceId> {
+    fn default_output_id(&self) -> Option<OutputId> {
         AudioSystem::default_output_id(self)
     }
 

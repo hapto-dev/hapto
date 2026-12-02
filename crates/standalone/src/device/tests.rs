@@ -1,6 +1,18 @@
+use std::sync::Arc;
+
 use cpal::ErrorKind;
 
-use super::{Answer, KINDS, Look, answer, kind_at, kind_index, look, say_once, text};
+use super::cpal::host_named;
+use super::{
+    Answer, AudioSystem, DeviceError, Heard, KINDS, Look, Reader, answer, kind_at, kind_index,
+    look, say_once, text,
+};
+
+/// The plugin name that the tests pass to `AudioSystem::new`.
+const NAME: &str = "Test";
+
+/// The plugin id that the tests pass to `AudioSystem::new`.
+const ID: &str = "dev.hapto.test";
 
 #[test]
 fn each_kind_of_error_either_plays_on_or_opens_the_default_again() {
@@ -74,4 +86,55 @@ fn a_failure_repeated_at_every_look_is_said_once_and_again_when_it_changes() {
     assert_eq!(say_once(&mut said, gone.clone()), Some(gone), "a new one");
     said = None;
     assert_eq!(say_once(&mut said, busy()), Some(busy()), "after a start");
+}
+
+#[test]
+fn a_reported_error_is_read_once_and_only_the_newest_is_read() {
+    let heard = Arc::new(Heard::default());
+    let mut reader = Reader::new(Arc::clone(&heard));
+    assert_eq!(reader.newest(), None, "nothing reported");
+    heard.report(cpal::Error::with_message(ErrorKind::Xrun, "late"));
+    heard.report(cpal::Error::with_message(
+        ErrorKind::StreamInvalidated,
+        "PipeWire: connection error",
+    ));
+    let newest = DeviceError {
+        kind: ErrorKind::StreamInvalidated,
+        text: "PipeWire: connection error".to_owned(),
+    };
+    assert_eq!(reader.newest(), Some(newest));
+    assert_eq!(reader.newest(), None, "read once");
+}
+
+#[test]
+fn a_host_is_named_in_any_case() {
+    let default = cpal::default_host().id();
+    let lowered = default.name().to_lowercase();
+    assert_ne!(lowered, default.name(), "the name has capitals");
+    assert_eq!(host_named(&lowered), Some(default));
+}
+
+#[test]
+fn an_unknown_audio_system_lists_the_available_ones() {
+    let default = cpal::default_host().id();
+    let Err(refused) = AudioSystem::new(Some("nonsense"), NAME, ID) else {
+        panic!("no audio system is named \"nonsense\"");
+    };
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains("\"nonsense\"") && refused.contains(default.name()),
+        "{refused}"
+    );
+}
+
+#[cfg(not(hapto_pipewire))]
+#[test]
+fn a_build_without_pipewire_says_what_pipewire_needs() {
+    let Err(refused) = AudioSystem::new(Some("PipeWire"), NAME, ID) else {
+        panic!("this build has no PipeWire");
+    };
+    assert!(
+        format!("{refused:#}").contains("pipewire feature"),
+        "{refused:#}"
+    );
 }

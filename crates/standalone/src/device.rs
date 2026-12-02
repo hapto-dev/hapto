@@ -1,161 +1,250 @@
-//! The audio device: the system's default output, through cpal, and the rule
-//! that follows it from device to device.
+//! The app's audio output. It plays to the system's default output through
+//! one of cpal's hosts or through a client of Hapto's own, which is PipeWire's
+//! on Linux with the `pipewire` feature. The module also holds the rule that
+//! follows the default output from device to device.
+//!
+//! Each audio system implements [`Backend`], and each output that it opens
+//! implements [`BackendOutput`], so the app and the dev host use every audio
+//! system in the same way.
 
 #[cfg(test)]
 mod tests;
 
+mod cpal;
+#[cfg_attr(not(hapto_pipewire), path = "device/no_pipewire.rs")]
+mod pipewire;
+
+use std::any::Any;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, bail};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{DeviceId, ErrorKind};
+use ::cpal::{DeviceId, ErrorKind};
+use anyhow::{Context as _, Result};
 
 use crate::block::{Player, Render};
 
-/// The audio system that the app plays through. It is cpal's default host,
-/// which is WASAPI on Windows and ALSA on Linux.
-pub(crate) struct AudioSystem(cpal::Host);
-
-impl AudioSystem {
-    /// Returns cpal's default host for this operating system.
-    pub(crate) fn new() -> AudioSystem {
-        AudioSystem(cpal::default_host())
+/// An audio system as the app uses it. cpal's hosts and each of Hapto's own
+/// clients implement it.
+trait Backend {
+    /// Returns whether the system has an output to play to. The automatic
+    /// choice skips a client without one. By default, this is whether the
+    /// system has a default output.
+    fn has_output(&self) -> bool {
+        self.default_output_id().is_some()
     }
 
-    /// Returns the id of the device that is the system's default output now,
-    /// `None` when there is none. It opens nothing and builds no stream.
-    pub(crate) fn default_output_id(&self) -> Option<DeviceId> {
-        self.0.default_output_device()?.id().ok()
-    }
+    /// Returns the id of the system's default output now, `None` when there
+    /// is none. It opens nothing and builds no stream.
+    fn default_output_id(&self) -> Option<OutputId>;
 
-    /// Opens the device that is the system's default output now, taken from
-    /// the host by its id, in its own configuration. Its stream stays on that
-    /// device and tells of no change of the default, which
-    /// [`default_output_id`](Self::default_output_id) says.
-    ///
-    /// cpal's own default device is not used: on Windows it cannot be opened
-    /// again once any audio device has left during the run.
+    /// Opens the system's default output.
     ///
     /// # Errors
     ///
-    /// Returns why there is none to play to: no device, a default that is
-    /// not found again by its id, or one that does not take 32-bit floats,
-    /// which shared-mode devices on Windows do.
-    pub(crate) fn open_default_output(&self) -> Result<Output> {
-        let id = self
-            .default_output_id()
-            .context("there is no audio output device")?;
-        let device = self
-            .0
-            .device_by_id(&id)
-            .context("there is no audio output device: none has the default's id")?;
-        let supported = device
-            .default_output_config()
-            .context("the audio output device")?;
-        if supported.sample_format() != cpal::SampleFormat::F32 {
-            bail!(
-                "the audio output device takes {:?} samples, and the app plays 32-bit floats",
-                supported.sample_format()
-            );
+    /// Returns why there is no output to play to.
+    fn open_default_output(&self) -> Result<Box<dyn BackendOutput>>;
+}
+
+/// An output that a [`Backend`] opened.
+trait BackendOutput {
+    /// Returns the output's id.
+    fn id(&self) -> OutputId;
+
+    /// Returns the output's name, as the system shows it.
+    fn name(&self) -> String;
+
+    /// Returns the output's own sample rate.
+    fn sample_rate(&self) -> u32;
+
+    /// Returns the number of channels that the output plays.
+    fn channels(&self) -> usize;
+
+    /// Returns the standard sample rates that the output takes, and its own
+    /// rate.
+    #[cfg(hapto_dev_host)]
+    fn rates(&self) -> Vec<u32>;
+
+    /// Starts the output at `rate`, calls `play` for each block, and reports
+    /// later errors to `heard`. The output plays until the returned value
+    /// drops, and once it has dropped, `play` isn't called again.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the output didn't start.
+    fn start(&self, rate: u32, play: Play, heard: Arc<Heard>) -> Result<Box<dyn Any>>;
+}
+
+/// Plays the next block into a buffer of interleaved samples.
+type Play = Box<dyn FnMut(&mut [f32]) + Send>;
+
+/// One of Hapto's own clients, which is an audio system that cpal doesn't
+/// provide.
+struct Client {
+    /// The client's name, which `--audio` takes in any case.
+    name: &'static str,
+    /// Whether this build has the client.
+    built: bool,
+    /// Connects to the audio system for the plugin whose name and id are
+    /// given.
+    connect: fn(&'static str, &'static str) -> Result<Box<dyn Backend>>,
+}
+
+/// PipeWire's name as an audio system.
+const PIPEWIRE: &str = "PipeWire";
+
+/// Hapto's own clients, in the order that the automatic choice tries them.
+const CLIENTS: [Client; 1] = [Client {
+    name: PIPEWIRE,
+    built: cfg!(hapto_pipewire),
+    connect: pipewire::connect,
+}];
+
+/// The audio system that the app plays through.
+pub(crate) struct AudioSystem(Box<dyn Backend>);
+
+impl AudioSystem {
+    /// Returns the audio system named `audio`, in any case, for the plugin
+    /// `name`, whose id is `id`. Without a name, it returns the first of
+    /// Hapto's own clients that this build has, that connects and that has an
+    /// output, and otherwise cpal's default host.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error that lists the available names if none of them is
+    /// `audio`, and an error if the system that `audio` names doesn't
+    /// connect.
+    pub(crate) fn new(
+        audio: Option<&str>,
+        name: &'static str,
+        id: &'static str,
+    ) -> Result<AudioSystem> {
+        let Some(audio) = audio else {
+            let client = CLIENTS
+                .iter()
+                .filter(|client| client.built)
+                .find_map(|client| {
+                    (client.connect)(name, id)
+                        .ok()
+                        .filter(|system| system.has_output())
+                });
+            return Ok(AudioSystem(
+                client.unwrap_or_else(|| Box::new(cpal::System::default())),
+            ));
+        };
+        if let Some(client) = CLIENTS
+            .iter()
+            .find(|client| client.name.eq_ignore_ascii_case(audio))
+        {
+            return (client.connect)(name, id).map(AudioSystem);
         }
+        let host = cpal::host_named(audio).with_context(|| {
+            format!(
+                "no audio system is named {audio:?}. This app has {}.",
+                names().join(", ")
+            )
+        })?;
+        Ok(AudioSystem(Box::new(cpal::System::new(host)?)))
+    }
+
+    /// Returns the id of the output that is the system's default now, `None`
+    /// when there is none. It opens nothing and builds no stream.
+    pub(crate) fn default_output_id(&self) -> Option<OutputId> {
+        self.0.default_output_id()
+    }
+
+    /// Opens the system's default output. A cpal device's stream stays on
+    /// that device when the default changes, so the caller polls
+    /// [`default_output_id`](Self::default_output_id).
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no output to play to.
+    pub(crate) fn open_default_output(&self) -> Result<Output> {
+        let backend = self.0.open_default_output()?;
         Ok(Output {
-            device,
-            config: supported.config(),
-            id,
+            id: backend.id(),
+            backend,
         })
     }
 }
 
-/// The device that was the system's default output when it was opened, and
-/// the stream configuration it prefers.
+/// Returns the names of the audio systems that this build has and that are
+/// available on the system.
+fn names() -> Vec<&'static str> {
+    cpal::names()
+        .chain(
+            CLIENTS
+                .iter()
+                .filter(|client| client.built)
+                .map(|client| client.name),
+        )
+        .collect()
+}
+
+/// An output's identity, which a look compares to see whether the default
+/// output changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OutputId {
+    /// A device of one of cpal's hosts, by its id.
+    Device(DeviceId),
+    /// PipeWire's graph, which the app's node joins.
+    #[cfg_attr(
+        not(hapto_pipewire),
+        expect(dead_code, reason = "only PipeWire's client opens the graph")
+    )]
+    PipeWire,
+}
+
+/// The output that was the system's default when it was opened.
 pub(crate) struct Output {
-    device: cpal::Device,
-    config: cpal::StreamConfig,
-    id: DeviceId,
+    /// The id that the output was opened by.
+    id: OutputId,
+    backend: Box<dyn BackendOutput>,
 }
 
 impl Output {
-    /// Returns the id it was opened by.
-    pub(crate) fn id(&self) -> &DeviceId {
+    /// Returns the id that the output was opened by.
+    pub(crate) fn id(&self) -> &OutputId {
         &self.id
     }
 
-    /// Returns the device's own sample rate.
+    /// Returns the output's own sample rate.
     pub(crate) fn sample_rate(&self) -> u32 {
-        self.config.sample_rate
+        self.backend.sample_rate()
     }
 
-    /// Returns how many channels the device plays.
+    /// Returns the number of channels that the output plays.
     pub(crate) fn channels(&self) -> usize {
-        usize::from(self.config.channels)
+        self.backend.channels()
     }
 
-    /// Returns the device's name, as the system shows it.
+    /// Returns the output's name, as the system shows it.
     pub(crate) fn name(&self) -> String {
-        self.device
-            .description()
-            .map(|d| d.name().to_owned())
-            .unwrap_or_else(|_| "the default output".to_owned())
+        self.backend.name()
     }
 
-    /// Returns the standard sample rates the device takes, at its own
-    /// channel count and in 32-bit floats, and its own rate. On Windows the
-    /// system converts a stream at any of them to the device's own rate.
+    /// Returns the standard sample rates that the output takes, and its own
+    /// rate.
     #[cfg(hapto_dev_host)]
     pub(crate) fn rates(&self) -> Vec<u32> {
-        let ranges = self
-            .device
-            .supported_output_configs()
-            .into_iter()
-            .flatten()
-            .filter(|range| {
-                range.sample_format() == cpal::SampleFormat::F32
-                    && range.channels() == self.config.channels
-            })
-            .map(|range| (range.min_sample_rate(), range.max_sample_rate()));
-        crate::settings::offered(ranges, self.sample_rate())
+        self.backend.rates()
     }
 
-    /// Starts the device at `rate`, playing `player`'s blocks, until the
+    /// Starts the output at `rate`, playing `player`'s blocks, until the
     /// stream it returns drops. Once it has dropped, no more of the
     /// player's blocks run.
     ///
     /// # Errors
     ///
-    /// Returns why the device did not start.
+    /// Returns why the output did not start.
     pub(crate) fn start<R: Render>(&self, rate: u32, mut player: Player<R>) -> Result<Playing> {
-        let config = cpal::StreamConfig {
-            sample_rate: rate,
-            ..self.config
-        };
         let heard = Arc::new(Heard::default());
-        let told = Arc::clone(&heard);
-        let stream = self
-            .device
-            .build_output_stream(
-                config,
-                move |data: &mut [f32], _| player.play(data),
-                // On cpal's own thread, which may be the one that plays the
-                // blocks: it never waits for the lock, and the error's text
-                // is made by whoever reads it.
-                move |error| {
-                    let kind = kind_index(error.kind());
-                    if let Ok(mut last) = told.last.try_lock() {
-                        *last = Some(error);
-                    }
-                    told.kind.store(kind, Ordering::Relaxed);
-                    told.errors.fetch_add(1, Ordering::Release);
-                },
-                None,
-            )
-            .with_context(|| format!("the audio output device at {rate} Hz"))?;
-        stream.play().context("the audio output device")?;
+        let play = Box::new(move |block: &mut [f32]| player.play(block));
+        let stream = self.backend.start(rate, play, Arc::clone(&heard))?;
         Ok(Playing {
             _stream: stream,
-            heard,
-            read: 0,
+            errors: Reader::new(heard),
         })
     }
 }
@@ -236,16 +325,17 @@ pub(crate) fn answer(kind: ErrorKind) -> Answer {
 pub(crate) struct DeviceError {
     /// What kind it is, which says what it asks of the app.
     pub(crate) kind: ErrorKind,
-    /// Its text: plain words for a device that went away, else cpal's own,
-    /// or its kind's when cpal's was not kept.
+    /// The error's text. A device that went away gets plain words, and any
+    /// other error keeps the text that it was reported with, or its kind's
+    /// text if that was lost.
     pub(crate) text: String,
 }
 
-/// Returns the text of an error of `kind`, given the error the callback
-/// `kept`. A device that went away is said in plain words, since cpal's
-/// text names a call of the system's and a number; every other kind keeps
-/// cpal's text.
-fn text(kind: ErrorKind, kept: Option<cpal::Error>) -> String {
+/// Returns the text of an error of `kind`, given the error that the callback
+/// `kept`. An error for a device that went away gets plain words, because
+/// cpal's text names a system call and a number. Every other kind keeps the
+/// text that it was reported with.
+fn text(kind: ErrorKind, kept: Option<::cpal::Error>) -> String {
     if kind == ErrorKind::DeviceNotAvailable {
         return "the audio device went away".to_owned();
     }
@@ -291,43 +381,76 @@ fn kind_at(index: u8) -> ErrorKind {
         .unwrap_or(ErrorKind::Other)
 }
 
-/// What cpal's error callback tells the thread that reads it: how many
-/// errors came, and the newest one's kind, in atomics, so neither is ever
-/// lost. The error is behind a lock because cpal hands it over by value on
-/// its own thread and no atomic holds one; that thread only tries the lock,
-/// so its text may be lost, never its kind.
+/// The errors that an output reports, which a [`Reader`] reads. The count
+/// and the newest error's kind are atomics, so neither is lost. The newest
+/// error is behind a lock, because it arrives by value on the output's
+/// thread and no atomic can hold it. That thread only tries the lock, so an
+/// error's text can be lost but its kind can't.
 #[derive(Default)]
 struct Heard {
     errors: AtomicU64,
     kind: AtomicU8,
-    last: Mutex<Option<cpal::Error>>,
+    last: Mutex<Option<::cpal::Error>>,
 }
 
-/// The device playing a player's blocks, until it drops.
-pub(crate) struct Playing {
-    _stream: cpal::Stream,
+impl Heard {
+    /// Counts `error` and stores it as the newest. It never waits for the
+    /// lock and never formats the error, because it can run on the thread
+    /// that plays the blocks. The reader formats the error.
+    fn report(&self, error: ::cpal::Error) {
+        let kind = kind_index(error.kind());
+        if let Ok(mut last) = self.last.try_lock() {
+            *last = Some(error);
+        }
+        self.kind.store(kind, Ordering::Relaxed);
+        self.errors.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// Reads each error that an output reports to a [`Heard`] once.
+struct Reader {
     heard: Arc<Heard>,
-    /// How many errors had come at the last read.
+    /// The number of errors that had been reported at the last read.
     read: u64,
+}
+
+impl Reader {
+    /// Returns a reader that hasn't read any of `heard`'s errors.
+    fn new(heard: Arc<Heard>) -> Reader {
+        Reader { heard, read: 0 }
+    }
+
+    /// Returns the newest error if any error was reported since the last
+    /// read. It takes the newest error's text, so a later read doesn't
+    /// return that text again.
+    fn newest(&mut self) -> Option<DeviceError> {
+        // Pairs with the count in `report`, so the kind read below is the
+        // counted error's or a newer one's.
+        let errors = self.heard.errors.load(Ordering::Acquire);
+        if errors == self.read {
+            return None;
+        }
+        self.read = errors;
+        let kind = kind_at(self.heard.kind.load(Ordering::Relaxed));
+        let kept = self.heard.last.lock().ok().and_then(|mut last| last.take());
+        Some(DeviceError {
+            kind,
+            text: text(kind, kept),
+        })
+    }
+}
+
+/// The output playing a player's blocks, until it drops.
+pub(crate) struct Playing {
+    /// What plays the blocks, which stops when it drops.
+    _stream: Box<dyn Any>,
+    errors: Reader,
 }
 
 impl Playing {
     /// Returns the newest error the device reported since the last call,
     /// and clears it.
     pub(crate) fn error(&mut self) -> Option<DeviceError> {
-        let heard = &self.heard;
-        // Pairs with the error callback's count, so the kind is at least the
-        // counted error's.
-        let errors = heard.errors.load(Ordering::Acquire);
-        if errors == self.read {
-            return None;
-        }
-        self.read = errors;
-        let kind = kind_at(heard.kind.load(Ordering::Relaxed));
-        let kept = heard.last.lock().ok().and_then(|mut last| last.take());
-        Some(DeviceError {
-            kind,
-            text: text(kind, kept),
-        })
+        self.errors.newest()
     }
 }

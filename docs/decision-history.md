@@ -1365,6 +1365,48 @@ MIDI 1.0's bytes carry, which drops utility, flex data, stream and 8-bit SysEx
 packets too: each place it serves writes MIDI 1.0 as bytes or as a host's MIDI
 1.0 events, and each had filtered what came out by a rule of its own.
 
+### D119. The app, the dev host and the VST3 editor on Linux
+
+[The decision](decisions.md#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux)
+
+On 2026-11-24 the owner chose X11 windows through XWayland, ALSA first with JACK
+and PipeWire still possible later, and real-time priority through RTKit. On
+2026-12-01 the owner left RTKit out, because cpal raises a thread only for a raw
+device, which a desktop's default isn't.
+
+Later on 2026-12-01, building JACK and PipeWire as cpal's hosts showed that
+cpal 0.18.2 names a JACK client `cpal_client_<pid>_out`, its ports `out_0`
+and `out_1`, and a PipeWire node `cpal-playback-<pid>`, and that it raises
+its PipeWire thread only with D-Bus. The owner asked whether PipeWire alone
+would leave a gap, and chose a PipeWire client of Hapto's own, behind a
+feature, with JACK to come later.
+
+An audit of the client, also on 2026-12-01, found that each stream's teardown
+wrote to freed memory, that any error from PipeWire reopened the node, that a
+leftover socket stopped the app at start, and that a PipeWire that hangs froze
+the window for about 10 seconds at each look. The owner chose the fixes and
+four additions:
+
+- `App::with_audio`, so that an author can choose the audio system in code.
+- `cargo hapto dev --audio pipewire`, which turns the feature on.
+- A stub module for builds without PipeWire.
+- A limit of 2 seconds on each wait for PipeWire.
+
+After the fixes, the node's data thread was checked to run at real-time
+priority in a desktop login on the VM. The owner kept the app opening its node
+again once a second when the session manager removes it. That happens only
+when the node has a target that doesn't exist and `node.dont-fallback`, and
+the app plays again by itself once the target exists.
+
+A second audit, also on 2026-12-01, found two gaps. The app looked for
+PipeWire's socket in fewer places than libpipewire does, so with no runtime
+folder set, the app could stop for the rest of the run. Nothing checked the
+version of the system's libpipewire, so an app built for 0.3.49 could read a
+field of the buffer that an older library doesn't have. The owner chose the
+fixes and two changes. Each audio system now implements one interface in the
+device module, with cpal's code in a module of its own, and the automatic
+choice skips a PipeWire whose graph has no audio output.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

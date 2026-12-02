@@ -24,6 +24,11 @@ dev-host = [
     "dep:hapto-webview",
     "dep:serde_json",
 ]
+# On Linux, the app plays through PipeWire by default when PipeWire is running
+# with an audio output, as a node named after the plugin. Building it needs
+# libclang and the headers of PipeWire 0.3.49 or newer (libpipewire-0.3-dev on
+# Debian and Ubuntu), and running it needs PipeWire 0.3.49 or newer.
+pipewire = ["dep:pipewire", "dep:bytemuck"]
 
 [dependencies]
 # Errors, each with the step that failed.
@@ -54,6 +59,12 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 # panics when it is missing.
 [target.'cfg(target_os = "linux")'.dependencies]
 xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
+# The Rust bindings to libpipewire, PipeWire's client library, for the
+# `pipewire` feature, and bytemuck, which casts PipeWire's buffer to floats.
+# The `v0_3_49` feature adds `Buffer::requested`, the number of frames that
+# PipeWire requests in each cycle.
+pipewire = { version = "0.10.1", features = ["v0_3_49"], optional = true }
+bytemuck = { version = "1.25.2", optional = true }
 
 [dev-dependencies]
 # The plugins of the doc example, the dev host's tests and the allocation

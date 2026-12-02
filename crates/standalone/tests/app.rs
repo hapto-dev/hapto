@@ -187,6 +187,10 @@ mod on_linux {
             .arg("--dev")
             .arg(session)
             .args(["--signal", "sine"])
+            // The test names ALSA, whose default device here is the null
+            // device, because an app built with the pipewire feature would
+            // otherwise play through PipeWire whenever PipeWire is running.
+            .args(["--audio", "alsa"])
             .env(AS_APP, "1")
             .env("HOME", home)
             .stdin(Stdio::piped())

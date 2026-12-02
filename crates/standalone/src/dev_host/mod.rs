@@ -100,7 +100,7 @@ pub(crate) fn run<P: Plugin>(options: &Options) -> Result<ExitCode> {
     }
     let kept = session.audio();
     let mut audio = Audio::open(
-        AudioSystem::new(),
+        AudioSystem::new(options.audio.as_deref(), P::INFO.name, P::INFO.id)?,
         hapto_host::first_width::<P>(),
         options.signal,
         kept.as_deref(),

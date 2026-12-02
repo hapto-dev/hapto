@@ -88,7 +88,7 @@ pub(crate) fn run<P: Plugin>(options: &Options, filters: Filters) -> Result<Exit
     // a device.
     let (takes, sends) = (P::INFO.midi_input, P::INFO.midi_output);
     let mut midi = (takes || sends).then(|| Midi::new(P::INFO.name, takes, sends, filters));
-    let system = AudioSystem::new();
+    let system = AudioSystem::new(options.audio.as_deref(), P::INFO.name, P::INFO.id)?;
     let audio = start_audio(&system, &plugin, options.signal, midi.as_mut())?;
     let mut app = App {
         audio: Some(audio),

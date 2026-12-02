@@ -1345,7 +1345,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/cli/src/init/tests.rs`: `a_folders_name_gives_the_crate_its_type_and_its_names`, `names_the_template_cannot_take_are_refused`, `names_the_generated_code_could_not_compile_are_refused`, `a_folder_git_alone_holds_takes_the_new_crate`, `the_folder_s_name_is_read_from_a_dot_or_a_dot_dot_too`, `every_type_a_template_file_imports_is_taken`, `init_refuses_a_name_the_bundle_or_the_module_cannot_take`, `a_vendor_with_no_letters_cannot_make_the_default_id`, `the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s`, `each_init_writes_a_fresh_version_4_class_id`, `every_placeholder_of_every_file_is_filled`, `a_new_crate_is_written_only_into_a_new_or_empty_folder`, `a_new_crate_builds_and_passes_its_tests`, `the_next_step_quotes_a_folder_with_a_space_and_skips_the_one_it_ran_in`
 - test `crates/cli/src/page/tests.rs`: `a_package_the_page_links_by_file_is_found`, `the_map_is_written_on_a_machine_and_checked_in_ci`, `a_port_something_listens_on_is_refused`, `a_held_port_is_refused_before_the_page_s_packages_are_installed`, `cargo_shows_its_progress_and_the_map_s_test_is_quiet`
 - test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_the_app_does_not_run_on_before_it_starts_anything`
-- test `crates/cli/src/dev/tests.rs`: `the_systems_and_the_helper_s_name_are_the_ones_the_app_s_crates_hold`, `a_helper_that_fails_to_build_stops_only_the_dev_host`
+- test `crates/cli/src/dev/tests.rs`: `the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold`, `a_helper_that_fails_to_build_stops_only_the_dev_host`
 - test `crates/cli/src/helper/tests.rs`: `the_hapto_webview_that_a_build_links_is_found_by_its_manifest`, `the_helper_goes_beside_the_app_again_only_when_it_was_rebuilt`
 - test `crates/cli/src/serve/tests.rs`: `with_no_arguments_it_serves_the_found_crate_on_the_dev_port`, `the_crate_and_port_are_read_and_bad_ones_refused`
 - test `crates/cli/src/watch/tests.rs`: `a_written_added_or_removed_source_changes_the_fingerprint`, `the_page_and_target_are_not_watched`, `an_editor_s_temporary_files_are_not_watched_but_an_included_one_is`, `a_file_swapped_for_one_as_old_changes_the_fingerprint`, `the_workspace_s_own_files_are_watched_too`
@@ -1592,7 +1592,15 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux)
 
-- `crates/standalone/src/device.rs`: `AudioSystem`, `AudioSystem::new`
+- `crates/standalone/src/device.rs`: `Backend`, `Backend::has_output`, `BackendOutput`, `Play`, `Client`, `PIPEWIRE`, `CLIENTS`, `AudioSystem`, `AudioSystem::new`, `AudioSystem::default_output_id`, `AudioSystem::open_default_output`, `names`, `OutputId`, `Output`, `Heard::report`, `Reader`, `Reader::newest`
+- `crates/standalone/src/device/cpal.rs`: module, `host_named`, `names`, `System`, `System::new`, `System::open_default_output`, `default_device_id`, `Device`, `Device::rates`, `Device::start`
+- `crates/standalone/src/device/pipewire.rs`: module, `POSITIONS`, `TIMEOUT`, `OLDEST`, `connect`, `check_version`, `Plugin`, `System`, `System::has_output`, `System::default_output_id`, `System::open_default_output`, `Node`, `Node::start`, `Stream`, `is_running`, `sockets`, `connection`, `run`, `properties`, `on_state`, `process`, `frame_limit`, `fill`, `audio_format`, `Graph`, `Rates`, `Rates::with`, `Rates::graph_rate`, `is_audio_output`, `is_settings`, `read_graph`, `listen_to_settings`, `roundtrip`
+- `crates/standalone/src/device/no_pipewire.rs`: module, `connect`
+- test `crates/standalone/src/device/tests.rs`: `a_host_is_named_in_any_case`, `an_unknown_audio_system_lists_the_available_ones`, `a_build_without_pipewire_says_what_pipewire_needs`, `a_reported_error_is_read_once_and_only_the_newest_is_read`
+- test `crates/standalone/src/device/pipewire/tests.rs`: `the_socket_is_looked_for_in_the_runtime_folder_and_then_in_the_system_s`, `an_absolute_remote_is_the_socket_and_an_empty_variable_is_unset`, `a_forced_rate_comes_before_the_graph_s_own_and_the_default_comes_last`, `a_value_that_isn_t_a_rate_clears_it_and_other_keys_are_ignored`, `only_the_frames_that_pipewire_requests_are_played`, `a_buffer_that_isn_t_aligned_for_floats_gets_nothing`, `the_node_starts_once_it_is_paused_or_streaming_or_fails_to`, `after_the_start_an_error_plays_on_and_a_disconnect_reopens`, `the_app_s_node_plays_and_stops_again_and_again`
+- `crates/cli/src/dev.rs`: `Line`, `App::of`, `FEATURED_AUDIO`
+- test `crates/cli/src/dev/tests.rs`: `the_app_that_plays_through_pipewire_is_built_with_its_feature`, `the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold`
+- `.github/workflows/ci.yml`: `hapto-standalone/pipewire`
 - `crates/host/src/data_folder.rs`: `user_data`
 - `crates/webview/Cargo.toml`: `helper`, `hapto-webview-helper`
 - `crates/webview/src/bin/hapto-webview-helper.rs`: module, `main`
@@ -1600,8 +1608,8 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/src/platform/linux.rs`: module, `WebKitGtk`, `WebKitGtk::drop`, `Helper`, `Helper::start`, `Helper::open_page`, `Helper::drop`, `HELPERS`, `HOST_ONLY`, `command`, `exits_within`, `x11_window`, `Answer`, `Connection`, `Connection::new`, `Connection::send`, `Connection::answer`, `Connection::route`, `Connection::close_page`, `Connection::stopped`, `Connection::end`, `Connection::drop`, `set_helper`, `program`, `module`, `TIMEOUT`, `CLOSE_TIMEOUT`
 - `crates/webview/src/helper.rs`: module, `run`, `serve`, `connect`, `read_setup`, `start_gtk`, `Pages`, `Pages::run`, `Pages::poll`, `OpenPage`, `OpenPage::place`, `OpenPage::close`, `sync`, `plug_in`, `show`, `is_on_server`, `asset`, `DataFolder`, `lock`, `UNSCALED_DPI`
 - `crates/standalone/build.rs`: `SYSTEMS`
-- `crates/standalone/Cargo.toml`: `xkbcommon-dl`, `dev-host`
-- `crates/standalone/src/lib.rs`: `run`
+- `crates/standalone/Cargo.toml`: `xkbcommon-dl`, `dev-host`, `pipewire`
+- `crates/standalone/src/lib.rs`: `run`, `App::with_audio`
 - `crates/standalone/src/app.rs`: `check_xkbcommon_x11`
 - test `crates/standalone/tests/app.rs`: `plays_and_keeps_its_block_once_stdin_closes`, `Run`
 - `crates/host/src/vst3/test_host.rs`: `TestHost::fire_run_loop_timers`

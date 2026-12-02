@@ -154,7 +154,7 @@ comments never cite an id: they state the reason in words, and
 | D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM and ALSA's sequencer (D118) are its backends so far. | to confirm |
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
-| D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, with JACK and PipeWire as options to add later. | decided |
+| D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -3633,44 +3633,45 @@ against C++.
 - **The app**, `hapto-standalone`: `hapto_standalone::main::<P>()`, which a
   plugin crate's binary calls, behind a `standalone` feature of the crate's so
   the module never links it, or an `App` the binary builds, which says the MIDI
-  devices the app opens (D115). It opens the plugin's editor in a winit window,
-  activates for the system's default output through cpal in its own
-  configuration, at 32-bit floats and blocks of up to 1024 frames, and plays
-  into every input what `--signal` asks for: silence by default, so nothing
-  sounds until its author asks, or a 440 Hz sine at -24 dBFS, or white noise at
-  -24 dBFS. A plugin with one output plays it on every channel, and a plugin
-  with inputs says at start that they hear silence, when they do. It opens
-  the device that is the system's default output by its id, not cpal's own
-  default device: with cpal 0.18.2 that one cannot be opened again once any
-  audio device has left during the run. A stream on a device taken by its id
-  stays on it, so the app looks once a second at which device is the
-  default, the second counted from the last look's end, so the window still
-  gets a second between two tries at a default that is slow to fail. A new
-  default is followed: the stream is dropped first, so no block runs, the
-  plugin is deactivated and activated at the new device's rate, and a line
-  says where the app plays now. An error the device reports is judged by its
-  kind. A glitch, a refused rise in the audio thread's priority, or a change
-  of route the device followed itself plays on, and is said in a line. Any
-  other drops the stream and deactivates the plugin at once, and so does a
-  look that finds no default output; the next look that finds one opens it.
-  A stop is said in a line, a device that went away in plain words, and in
+  devices the app opens (D115) and the audio system that it plays through. It
+  opens the plugin's editor in a winit window, activates for the system's
+  default output, through cpal in the device's own configuration or through
+  PipeWire on Linux (D119), at 32-bit floats and blocks of up to 1024 frames,
+  and plays into every input what `--signal` asks for: silence by default, so
+  nothing sounds until its author asks, or a 440 Hz sine at -24 dBFS, or white
+  noise at -24 dBFS. `--audio` names the audio system for one run. A plugin
+  with one output plays it on every channel, and a plugin with inputs says at
+  start that they hear silence, when they do. It opens the device that is the
+  system's default output by its id, not cpal's own default device: with cpal
+  0.18.2 that one cannot be opened again once any audio device has left during
+  the run. A stream on a device taken by its id stays on it, so the app looks
+  once a second at which device is the default, the second counted from the last
+  look's end, so the window still gets a second between two tries at a default
+  that is slow to fail. A new default is followed: the stream is dropped first,
+  so no block runs, the plugin is deactivated and activated at the new device's
+  rate, and a line says where the app plays now. An error the device reports is
+  judged by its kind. A glitch, a refused rise in the audio thread's priority,
+  or a change of route the device followed itself plays on, and is said in a
+  line. Any other drops the stream and deactivates the plugin at once, and so
+  does a look that finds no default output; the next look that finds one opens
+  it. A stop is said in a line, a device that went away in plain words, and in
   the window's title until the audio plays again. A default that does not
   open is tried at every look and said once for each reason, so no device
   error stops the audio for the run. On Windows the audio thread runs at
   real-time priority, through cpal's `realtime` feature, so a build on every
-  core does not break up the tone, and on Linux at normal priority (D119). A
-  fault's line goes to the terminal as well as to a
-  debugger, and the window's title counts the faults. It ticks the plugin
-  every 16 ms from the window's event loop, woken by a thread of its own,
-  since the loop's deadline is not served while a title bar is held or a
-  window menu is open.
-  The saved block is kept in a session folder, the `Standalone` folder in the
-  plugin's data folder (D103), or under `cargo hapto dev` the one `--dev` names,
-  where it is also kept each second it changed and the app quits, keeping it,
-  when its stdin closes. A block the plugin refuses, or one that cannot be read,
-  is held: the session writes nothing over it, so the plugin's defaults never
-  replace the author's state, and the next run tries it again. Its line says
-  where the block is, and that deleting it starts from the plugin's defaults.
+  core does not break up the tone. On Linux it runs at normal priority through
+  ALSA and at real-time priority through PipeWire (D119). A fault's line goes to
+  the terminal as well as to a debugger, and the window's title counts the
+  faults. It ticks the plugin every 16 ms from the window's event loop, woken by
+  a thread of its own, since the loop's deadline is not served while a title bar
+  is held or a window menu is open. The saved block is kept in a session folder,
+  the `Standalone` folder in the plugin's data folder (D103), or under `cargo
+  hapto dev` the one `--dev` names, where it is also kept each second it changed
+  and the app quits, keeping it, when its stdin closes. A block the plugin
+  refuses, or one that cannot be read, is held: the session writes nothing over
+  it, so the plugin's defaults never replace the author's state, and the next
+  run tries it again. Its line says where the block is, and that deleting it
+  starts from the plugin's defaults.
 
 The app runs only on the systems that its build script lists, which are Windows
 and Linux (D119). Elsewhere `main` says that the app doesn't run on that system
@@ -3681,17 +3682,18 @@ output plays its own stale samples there: whether that part should be silence,
 or the outputs set the block's length, is still to discuss. A shipped app
 carries cpal and winit, under the Apache License 2.0 alone, tracing, under MIT,
 audio_thread_priority, under MPL-2.0, and on Linux the bindings through which it
-reaches X11 and ALSA, which a plugin's module never links; THIRD-PARTY-NOTICES
-holds their notices apart from a plugin's, and nothing ships that file with an
-app or a bundle yet. Open: on Windows cpal's output stream reports none of the
-three kinds the app plays on after: a glitch only on an input, no change of
-route, and a refused priority as a backend error, which stops the audio until
-the next look. Open: the app can go back to cpal's own default device once a
-cpal release opens it again after a device has left; its stream tells of a new
-default at once, where a look finds one up to a second later. Open: with cpal
-0.18.2 each look leaks the default's id, about 140 bytes, since cpal does not
-free the string the system hands it; cpal has fixed that and not yet released
-it, and the release that has it ends the leak.
+reaches X11, ALSA and, with the `pipewire` feature, PipeWire. A plugin's module
+links none of these. THIRD-PARTY-NOTICES holds their notices apart from a
+plugin's, and nothing ships that file with an app or a bundle yet. Open: on
+Windows cpal's output stream reports none of the three kinds the app plays on
+after: a glitch only on an input, no change of route, and a refused priority as
+a backend error, which stops the audio until the next look. Open: the app can go
+back to cpal's own default device once a cpal release opens it again after a
+device has left; its stream tells of a new default at once, where a look finds
+one up to a second later. Open: with cpal 0.18.2 each look leaks the default's
+id, about 140 bytes, since cpal does not free the string the system hands it;
+cpal has fixed that and not yet released it, and the release that has it ends
+the leak.
 
 **Alternatives.** The alternatives were the JUCE adapter's standalone app,
 which needs CMake and JUCE in a `cargo` loop; and a plugin hosted in a real
@@ -3764,20 +3766,22 @@ hosts, in process, linked into the app.
   standard rates, 44.1 to 192 kHz, that the system's default output takes
   through cpal, and the device's own, which it marks: on Windows the system
   converts a stream at any of them to the device's own rate, and the dev host
-  resamples nothing itself. It offers maxima of 32 to 4,096 frames. A new rate
-  or maximum drops the device's stream, so no block runs, stops processing,
-  deactivates the plugin, sets it up again and activates it, then starts the
-  stream at the new rate. A plugin's refusal brings the settings before back and
-  shows its reason. Reactivate does the same with the settings the plugin has.
-  Stop processing deactivates the plugin, with no block running, until Start,
-  and a new rate or maximum then waits for the start. A start the plugin refuses
-  brings back the settings it last ran with, and at a run's first start, kept
-  settings it refuses give way to the device's own; one it refuses even then
-  leaves processing stopped with its reason, so no refusal keeps the dev host
-  from starting. A start the device refuses stops the plugin again. It
-  follows the system's default output as the app does (D110), looking once a
-  second, as a host follows a change of device. Processing, a new default
-  stops processing and the plugin, which starts again there, with the
+  resamples nothing itself. Through PipeWire it offers every standard rate,
+  because PipeWire resamples the app's node from any rate, and marks the rate
+  that PipeWire's settings name for the graph as the device's own. It offers
+  maxima of 32 to 4,096 frames. A new rate or maximum drops the device's stream,
+  so no block runs, stops processing, deactivates the plugin, sets it up again
+  and activates it, then starts the stream at the new rate. A plugin's refusal
+  brings the settings before back and shows its reason. Reactivate does the same
+  with the settings the plugin has. Stop processing deactivates the plugin, with
+  no block running, until Start, and a new rate or maximum then waits for the
+  start. A start the plugin refuses brings back the settings it last ran with,
+  and at a run's first start, kept settings it refuses give way to the device's
+  own; one it refuses even then leaves processing stopped with its reason, so no
+  refusal keeps the dev host from starting. A start the device refuses stops the
+  plugin again. It follows the system's default output as the app does (D110),
+  looking once a second, as a host follows a change of device. Processing, a new
+  default stops processing and the plugin, which starts again there, with the
   settings it had where the new device offers their rate, and else at the
   device's own; the Activity log and the Audio tab name the device. An error
   the device reports is judged by its kind, as the app judges it: one it
@@ -4649,24 +4653,57 @@ dev host runs its test host's run loop at each of its ticks (D111).
 
 The app plays through cpal's ALSA host, on ALSA's default device, because ALSA
 works on every Linux system. On a PipeWire desktop, ALSA's default device goes
-through PipeWire. The app's device code takes the audio system as a value,
-`AudioSystem`, which is cpal's default host for now, so cpal's JACK and PipeWire
-hosts can be added later as options, each behind a feature. JACK is worth
-adding, because a running JACK server holds the sound card, so the ALSA path
-fails unless a bridge is set up, and JACK's users expect an app to appear as a
-JACK client with named ports. A PipeWire client gets a node of its own in
-PipeWire's graph.
+through PipeWire. With `hapto-standalone`'s `pipewire` feature, the app plays
+through PipeWire directly, with a client of Hapto's own. The app is then a node
+in PipeWire's graph. The node's description, which desktops show, is the
+plugin's name, and its `node.name` is the plugin's id. The session manager
+links the node to the default output and moves it when the default changes, so
+the app needs no code of its own to follow the default. The node plays two
+channels at the rate that PipeWire's settings name for the graph, and PipeWire
+mixes them into the output's own channels. The feature is off by default,
+because building PipeWire's bindings needs libclang and the headers of
+PipeWire 0.3.49 or newer. `cargo hapto dev --audio pipewire` turns it on for
+its build. As the app connects, it also checks that the system's libpipewire
+is 0.3.49 or newer, because an older one lacks a field of the buffer that the
+app reads.
 
-The app's audio thread runs at normal priority on Linux. cpal raises a thread
-through RTKit, over D-Bus, only for a raw hardware device, and skips the ALSA
-plugins of PipeWire and PulseAudio and `dmix`, because a raised thread that
+The app's `--audio`, or `App::with_audio` in the app's code, names the audio
+system. Without either, the app plays through PipeWire if it was built with
+the feature, PipeWire is running, and PipeWire's graph has an audio output. It
+plays through cpal's default host otherwise. The check for an audio output is
+for a desktop that runs PipeWire only to share the screen and plays its sound
+through PulseAudio. Each audio system implements one interface in the app's
+device module, so the app and the dev host use cpal's hosts and PipeWire in
+the same way. Hapto's own clients are listed in one table there, which JACK's
+client is to join.
+
+PipeWire reports an error on the app's node, such as the session manager
+finding no output for it, as a change of the stream's state. The node stays
+connected, so the app prints the error and plays on. A node that PipeWire
+disconnects, as when PipeWire restarts, is opened again at the next look
+(D110). A look checks only that PipeWire's socket exists, in each place where
+libpipewire looks for it. The app waits at most 2 seconds for PipeWire at each
+step, because each wait blocks the main thread. The steps are the check as the
+app starts, reading the settings as it opens the node, and connecting the
+node.
+
+JACK is to come later, through a client of Hapto's own as well. A running JACK
+server holds the sound card, so neither the ALSA path nor PipeWire reaches it,
+and JACK's users expect an app to appear as a JACK client with named ports.
+PipeWire also provides JACK's API through its own JACK library, so JACK
+programs run on most desktops without a JACK server.
+
+Through ALSA, the app's audio thread runs at normal priority. cpal raises a
+thread through RTKit, over D-Bus, only for a raw hardware device, and skips the
+ALSA plugins of PipeWire and PulseAudio and `dmix`, because a raised thread that
 feeds a sound server can invert priorities. ALSA's default device on a desktop
 is one of those, and the sound server reads the app's audio from a buffer on a
 real-time thread of its own. cpal's `realtime-dbus` feature would help only a
 raw device, and it would make every Linux build of an app need D-Bus's headers,
-so it is off. A real-time thread for the plugin is to come with the JACK and
-PipeWire hosts, whose libraries call the app from a real-time thread of their
-own.
+so it is off. Through PipeWire, the node's process callback runs on PipeWire's
+data thread, which PipeWire's own `module-rt` makes real-time through RTKit or
+the user's limits, as it does for every client. A real-time thread through
+JACK is to come with JACK's client.
 
 The app's window is winit's, through its X11 backend. winit's X11 backend loads
 libxkbcommon-x11 when the window opens and panics if the library is missing,
@@ -4680,16 +4717,29 @@ A host that runs as a Flatpak, as Bitwig Studio, Ardour and REAPER can, has no
 WebKitGTK 4.1 in its runtime, so the helper can't start there and the editor
 fails to open with that reason. On NVIDIA's drivers the page is unchecked. Of
 the hosts, JUCE's AudioPluginHost 8.0.12 and Ardour 9.0.0 are checked. REAPER,
-Bitwig Studio and Mixbus, which is built on Ardour, are not. Adding PipeWire
-takes more than its feature. cpal's default host is PipeWire whenever that
-feature is on, so the app is to choose its host by id, and cpal's PipeWire host
-lists its devices only when it is made.
+Bitwig Studio and Mixbus, which is built on Ardour, are not. In a VM's GNOME
+session, the app's PipeWire node plays, follows a new default output and plays
+again after PipeWire restarts. The app falls back to ALSA there when PipeWire's
+socket exists but nothing serves it, and when PipeWire's graph has no audio
+output. A test starts and drops the node three times there, once under
+valgrind. When the user's settings for PipeWire or its session manager give
+the node a target that doesn't exist and set `node.dont-fallback`, the session
+manager removes the node, and the app opens it again at each look, as it does
+for any output that fails once it has opened. This is kept, because the case
+is rare and the app plays again by itself once the target exists. In a desktop
+login there, PipeWire's `module-rt` raises the node's data thread to real-time
+priority through RTKit. RTKit doesn't raise a program started over ssh,
+because polkit counts it as remote.
 
 **Alternatives.** The alternatives were native Wayland windows, for the editor
 or for the app alone, WebKitGTK in the host's process, wry's own X11
 embedding, and ALSA alone, which the paragraphs above turn down.
 JACK's or PipeWire's own API alone was turned down too, because each reaches
-only a system that runs its server.
+only a system that runs its server. cpal's PipeWire and JACK hosts were turned
+down, because neither can name the app's node, client or ports after the
+plugin, and cpal's PipeWire thread is real-time only with D-Bus.
+
+[History](decision-history.md#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux)
 
 ## How to read this
 

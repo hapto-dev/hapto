@@ -681,11 +681,21 @@ host's quirks are what it cannot show.
 The app and its dev host (`--host`) run on Windows and Linux. On Linux the
 windows are X11 windows, which XWayland shows on a Wayland desktop, and the
 app plays through ALSA's default device, which PipeWire or PulseAudio serves
-on a desktop. `cargo hapto dev` builds the page's helper too and puts it
-beside the app. Building the app and the helper there needs the headers of
-alsa-lib, WebKitGTK 4.1 and GTK 3, which Debian and Ubuntu package as
-`libasound2-dev`, `libwebkit2gtk-4.1-dev` and `libgtk-3-dev`, and the window
-needs `libxkbcommon-x11-0`. The computer's MIDI inputs reach the plugin, as the
+on a desktop. With `hapto-standalone`'s `pipewire` feature, the app plays
+through PipeWire by default when PipeWire is running with an audio output, as
+a node named after the plugin. A plugin crate turns the feature on in its own
+`standalone` feature, as
+`standalone = ["dep:hapto-standalone", "hapto-standalone/pipewire"]`. The build
+then also needs libclang and the headers of PipeWire 0.3.49 or newer, which
+Debian and Ubuntu package as `libclang-dev` and `libpipewire-0.3-dev`, and the
+app needs PipeWire 0.3.49 or newer to run. `--audio alsa` or `--audio pipewire`
+chooses the audio system for one run, and `cargo hapto dev --audio pipewire`
+builds the app with the feature. `App::with_audio` chooses it in the app's code.
+`cargo hapto dev` builds the page's helper too and puts it beside the app.
+Building the app and the helper there needs the headers of alsa-lib, WebKitGTK
+4.1 and GTK 3, which Debian and Ubuntu package as `libasound2-dev`,
+`libwebkit2gtk-4.1-dev` and `libgtk-3-dev`, and the window needs
+`libxkbcommon-x11-0`. The computer's MIDI inputs reach the plugin, as the
 app's `App` says, but no automation does: the app is the host, and an
 edit the page makes lands in the parameters with no one else to tell.
 

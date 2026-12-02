@@ -455,7 +455,12 @@ window on macOS.
   and when MIDI was dropped. Its title counts the plugin's faults. On Linux its
   window is an X11 window, it
   plays through ALSA's default device, and its page runs in the helper beside
-  its executable, which `cargo hapto dev` builds and puts there. Its dev host
+  its executable, which `cargo hapto dev` builds and puts there. With the
+  `pipewire` feature, it plays through PipeWire by default when PipeWire is
+  running with an audio output, as a node named after the plugin, and the node
+  follows the default output. `--audio`, or `App::with_audio` in code, chooses
+  the audio system. `cargo hapto dev` passes `--audio` on, and with
+  `--audio pipewire` it also builds the app with the feature. Its dev host
   (`cargo hapto dev --host`) runs the plugin through the VST3 exporter or the C
   interface in process, in a window of the plugin's own with a bar that names
   the format, and a settings window of what the host sees, a tab each, which
