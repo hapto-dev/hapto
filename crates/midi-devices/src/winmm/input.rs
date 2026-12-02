@@ -170,15 +170,18 @@ impl Shared {
         }
     }
 
-    /// Handles one WinMM message and its parameters, `first` and `second`.
-    fn message(&self, message: u32, first: usize, second: usize) {
+    /// Handles one WinMM message and its parameters, `first` and `second`,
+    /// which came by `now`.
+    fn message(&self, message: u32, first: usize, second: usize, now: Instant) {
         // Sequentially consistent with the close's store and its wait on
         // `in_callback`, so a callback either sees the close or is counted
         // before the close waits.
         if self.closing.load(Ordering::SeqCst) {
             return;
         }
-        let at = self.stamp(second);
+        // A stamp ahead of the clock would hold the message, and every one
+        // behind it on the input, until the clock caught up.
+        let at = self.stamp(second).min(now);
         match message {
             MM_MIM_DATA | MM_MIM_MOREDATA => {
                 // A whole message, with running status filled in and the
@@ -281,7 +284,10 @@ unsafe extern "system" fn callback(
     // callback of its device, as `Shared` says.
     let shared = unsafe { &*(instance as *const Shared) };
     shared.in_callback.fetch_add(1, Ordering::SeqCst);
-    let _ = panic::catch_unwind(AssertUnwindSafe(|| shared.message(message, first, second)));
+    let now = Instant::now();
+    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+        shared.message(message, first, second, now);
+    }));
     shared.in_callback.fetch_sub(1, Ordering::SeqCst);
 }
 
