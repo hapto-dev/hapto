@@ -156,15 +156,68 @@ unsafe extern "C" fn callout(_timer: CFRunLoopTimerRef, info: *mut c_void) {
 /// Does nothing, because the timers register no class.
 pub(super) fn unregister() {}
 
+// The run loop's calls that only the test helpers below make.
+#[cfg(any(test, feature = "test-host"))]
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFRunLoopDefaultMode: CFStringRef;
+    fn CFRunLoopRunInMode(mode: CFStringRef, seconds: f64, return_after_source: u8) -> i32;
+}
+
 /// Runs this thread's run loop for `period`.
 #[cfg(any(test, feature = "test-host"))]
 pub(super) fn pump(period: std::time::Duration) {
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        static kCFRunLoopDefaultMode: CFStringRef;
-        fn CFRunLoopRunInMode(mode: CFStringRef, seconds: f64, return_after_source: u8) -> i32;
-    }
     // SAFETY: runs the calling thread's own run loop in its default mode, one
     // of the common modes that the timers are added to.
     unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, period.as_secs_f64(), 0) };
+}
+
+/// A run loop mode of the test's own, which this thread's run loop counts
+/// among its common modes, as AppKit counts the modes that a menu's or a modal
+/// window's loop runs in.
+#[cfg(test)]
+pub(super) struct CommonMode(CFStringRef);
+
+#[cfg(test)]
+impl CommonMode {
+    /// Adds a mode of the test's own to this thread's common modes.
+    pub(super) fn new() -> CommonMode {
+        #[link(name = "CoreFoundation", kind = "framework")]
+        unsafe extern "C" {
+            fn CFStringCreateWithCString(
+                allocator: CFAllocatorRef,
+                text: *const std::ffi::c_char,
+                encoding: u32,
+            ) -> CFStringRef;
+            fn CFRunLoopAddCommonMode(run_loop: CFRunLoopRef, mode: CFStringRef);
+        }
+        /// `kCFStringEncodingUTF8`.
+        const UTF8: u32 = 0x0800_0100;
+        // SAFETY: the text is a static NUL-terminated string, and the run loop
+        // is the calling thread's own. Core Foundation has no call that removes
+        // a common mode, so the mode stays one for the rest of the thread's
+        // life.
+        unsafe {
+            let mode =
+                CFStringCreateWithCString(std::ptr::null(), c"hapto-test-modal".as_ptr(), UTF8);
+            CFRunLoopAddCommonMode(CFRunLoopGetCurrent(), mode);
+            CommonMode(mode)
+        }
+    }
+
+    /// Runs this thread's run loop in the mode for `period`.
+    pub(super) fn pump(&self, period: std::time::Duration) {
+        // SAFETY: runs the calling thread's own run loop, in the mode whose
+        // name `self` holds.
+        unsafe { CFRunLoopRunInMode(self.0, period.as_secs_f64(), 0) };
+    }
+}
+
+#[cfg(test)]
+impl Drop for CommonMode {
+    fn drop(&mut self) {
+        // SAFETY: `new` made the name, and the run loop keeps a reference of
+        // its own to it.
+        unsafe { CFRelease(self.0) };
+    }
 }

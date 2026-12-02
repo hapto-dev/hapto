@@ -38,6 +38,23 @@ fn a_thread_timer_ticks_through_the_threads_loop_until_dropped() {
     );
 }
 
+/// A host's menu or modal window runs the run loop in a mode of its own,
+/// which AppKit makes one of the common modes before any timer starts, so the
+/// timer ticks there too.
+#[cfg(all(target_os = "macos", not(miri)))]
+#[test]
+fn a_thread_timer_ticks_in_another_common_mode_as_in_a_host_s_menu() {
+    let mode = macos::CommonMode::new();
+    let (tick, ticks) = counting();
+    let _timer = Timer::start(tick, Source::Thread).expect("a timer");
+    mode.pump(Duration::from_millis(400));
+    let ticked = ticks.load(Ordering::Relaxed);
+    assert!(
+        ticked >= 5,
+        "{ticked} ticks in 400 ms in another common mode"
+    );
+}
+
 thread_local! {
     /// The timer that a test's tick drops.
     static DROPPED_IN_TICK: std::cell::RefCell<Option<Timer>> =
