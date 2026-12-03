@@ -267,3 +267,46 @@ fn a_sysex_that_begins_right_after_a_loss_comes_after_the_losss_note_offs() {
         "its end came"
     );
 }
+
+#[test]
+fn a_held_sysex_goes_as_it_is_when_a_packet_after_a_loss_comes() {
+    let (mut inputs, mut reader) = inputs(1024);
+    let mut block = EventList::with_capacity(2048);
+    reader.read(at(0), 480, &mut block);
+    assert!(inputs.push(0, at(1), MIDDLE_C_ON));
+    for value in 0..1021 {
+        inputs.push(0, at(1), wheel(value));
+    }
+    // A SysEx's start and a packet more fill the ring, so its third packet
+    // is lost.
+    inputs.push(0, at(5), sysex(SysExForm::Start, &[1; 6]));
+    inputs.push(0, at(5), sysex(SysExForm::Continue, &[2; 6]));
+    inputs.push(0, at(5), sysex(SysExForm::Continue, &[2; 6]));
+    block.clear();
+    reader.read(at(2), 480, &mut block);
+    assert_eq!(block.as_slice().len(), 1022, "what came before the block");
+    // A packet after the loss, and no end.
+    inputs.push(0, at(6), sysex(SysExForm::Continue, &[2; 6]));
+    block.clear();
+    reader.read(at(10), 480, &mut block);
+    // The block spans 2 ms to 10 ms, so 5 ms is its frame 180 and 6 ms its
+    // frame 240.
+    let read: Vec<_> = block
+        .as_slice()
+        .iter()
+        .map(|event| {
+            let form = SysEx7::decode(event.words).map(|packet| packet.form);
+            (event.offset, form)
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (180, Some(SysExForm::Start)),
+            (180, Some(SysExForm::Continue)),
+            (240, None),
+        ],
+        "what came of the SysEx as it is, then the loss's note-off"
+    );
+    assert_eq!(middle_c(&block), [(240, false)]);
+}
