@@ -1479,7 +1479,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/src/thread.rs`: module
 - `crates/midi-devices/src/winmm/signal.rs`: module, `Signal`, `Timer::wait`
 - `crates/standalone/src/midi.rs`: module, `Midi::streams`, `Midi::stop`, `Midi::watch`, `Midi::tick`, `listed`, `follow`, `none_passes`, `say_none`, `drop_lines`, `Said`, `LEFT_WAIT`, `RETRY`, `DROPS_LOOK`, `OUT_ROOM`
-- test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`, `a_device_that_another_app_holds_is_tried_until_it_opens`, `a_direction_whose_filter_passes_no_device_says_so_and_names_them`, `each_kind_of_drop_is_said_once_until_its_count_moves`
+- test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`, `a_device_kept_out_after_it_left_is_neither_listed_nor_named`, `a_device_that_another_app_holds_is_tried_until_it_opens`, `a_direction_whose_filter_passes_no_device_says_so_and_names_them`, `each_kind_of_drop_is_said_once_until_its_count_moves`
 - `crates/standalone/src/app.rs`: `start_audio`, `App::silence`
 - `crates/standalone/src/routing.rs`: `Filters`, `plan`
 - `crates/standalone/src/lib.rs`: `App`

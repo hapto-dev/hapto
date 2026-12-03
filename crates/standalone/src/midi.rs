@@ -111,7 +111,12 @@ impl Midi {
         let [none_in, none_out] = &mut self.none;
         let reader = self.takes.then(|| {
             let (mut inputs, reader) = hapto_midi_devices::inputs(ROOM);
-            let listed = listed(&self.devices, &self.departed, Direction::Input, &**takes);
+            let listed = listed(
+                self.devices.all(),
+                &self.departed,
+                Direction::Input,
+                &**takes,
+            );
             say_none(self.name, Direction::Input, &listed, none_in);
             closed |= follow(self.name, &listed, &mut inputs, &mut self.said);
             self.inputs = Some(inputs);
@@ -119,7 +124,12 @@ impl Midi {
         });
         let writer = self.sends.then(|| {
             let (mut outputs, writer) = hapto_midi_devices::outputs(OUT_ROOM);
-            let listed = listed(&self.devices, &self.departed, Direction::Output, &**sends);
+            let listed = listed(
+                self.devices.all(),
+                &self.departed,
+                Direction::Output,
+                &**sends,
+            );
             say_none(self.name, Direction::Output, &listed, none_out);
             closed |= follow(self.name, &listed, &mut outputs, &mut self.said);
             self.outputs = Some(outputs);
@@ -191,12 +201,22 @@ impl Midi {
         let mut closed = false;
         let [none_in, none_out] = &mut self.none;
         if let Some(inputs) = &mut self.inputs {
-            let listed = listed(&self.devices, &self.departed, Direction::Input, &**takes);
+            let listed = listed(
+                self.devices.all(),
+                &self.departed,
+                Direction::Input,
+                &**takes,
+            );
             say_none(self.name, Direction::Input, &listed, none_in);
             closed |= follow(self.name, &listed, inputs, &mut self.said);
         }
         if let Some(outputs) = &mut self.outputs {
-            let listed = listed(&self.devices, &self.departed, Direction::Output, &**sends);
+            let listed = listed(
+                self.devices.all(),
+                &self.departed,
+                Direction::Output,
+                &**sends,
+            );
             say_none(self.name, Direction::Output, &listed, none_out);
             closed |= follow(self.name, &listed, outputs, &mut self.said);
         }
@@ -204,22 +224,22 @@ impl Midi {
     }
 }
 
-/// Returns each device of `direction` that `devices` lists, with whether
-/// `filter` passes it and it isn't kept out after it left.
+/// Returns each device of `direction` in `devices`, with whether `filter`
+/// passes it.
+///
+/// A device in `departed` is left out, because it left and closed then, so
+/// it is neither opened nor named as one that the filter doesn't pass.
 fn listed<'a>(
-    devices: &'a Devices,
+    devices: &'a [Device],
     departed: &[(DeviceId, Instant)],
     direction: Direction,
     filter: &dyn Fn(&Device) -> bool,
 ) -> Vec<(&'a Device, bool)> {
     devices
-        .all()
         .iter()
         .filter(|device| device.direction() == direction)
-        .map(|device| {
-            let kept_out = departed.iter().any(|(id, _)| id == device.id());
-            (device, filter(device) && !kept_out)
-        })
+        .filter(|device| !departed.iter().any(|(id, _)| id == device.id()))
+        .map(|device| (device, filter(device)))
         .collect()
 }
 
@@ -379,7 +399,9 @@ fn say(name: &str, device: &Device, opened: Result<(), OpenError>) {
 mod tests {
     use hapto_midi_devices::{Device, DeviceId, Direction, OpenDevices, OpenError};
 
-    use super::{Said, drop_lines, follow, none_passes};
+    use std::time::Instant;
+
+    use super::{Said, drop_lines, follow, listed, none_passes};
 
     #[test]
     fn a_direction_whose_filter_passes_no_device_says_so_and_names_them() {
@@ -403,6 +425,35 @@ mod tests {
         assert_eq!(
             none_passes("Synth", Direction::Input, &[]).as_deref(),
             Some("Synth: MIDI in reads no device: the system lists no MIDI input")
+        );
+    }
+
+    #[test]
+    fn a_device_kept_out_after_it_left_is_neither_listed_nor_named() {
+        let keys = Device::for_tests("Keys", Direction::Input);
+        let pads = Device::for_tests("Pads", Direction::Input);
+        let departed = [(keys.id().clone(), Instant::now())];
+        // The only device just left, under a filter that passes every one.
+        let every = |_: &Device| true;
+        let only = listed(
+            std::slice::from_ref(&keys),
+            &departed,
+            Direction::Input,
+            &every,
+        );
+        assert_eq!(only, []);
+        assert_eq!(
+            none_passes("Synth", Direction::Input, &only).as_deref(),
+            Some("Synth: MIDI in reads no device: the system lists no MIDI input")
+        );
+        // Beside it, a device that the filter doesn't pass.
+        let not_pads = |device: &Device| device.name() != "Pads";
+        let both = [keys.clone(), pads.clone()];
+        let listed = listed(&both, &departed, Direction::Input, &not_pads);
+        assert_eq!(listed, [(&pads, false)]);
+        assert_eq!(
+            none_passes("Synth", Direction::Input, &listed).as_deref(),
+            Some("Synth: MIDI in reads no device: its filter passes none of Pads")
         );
     }
 
