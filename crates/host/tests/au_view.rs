@@ -1,7 +1,10 @@
 //! The Audio Units editor's view, as a host makes it on the main thread: the
 //! view factory makes a view and opens the plugin's editor in it, the view
 //! passes the editor the sizes that the host gives it, and the view's
-//! release, or the instance's close, closes the editor.
+//! release, or the instance's close, closes the editor. And an instance that
+//! the main thread opened, as macOS's out-of-process hosting opens one, runs
+//! the `Initialize` and `Uninitialize` that another thread calls on the main
+//! thread.
 //!
 //! AppKit makes views only on the main thread, but libtest runs each test on
 //! a thread of its own. So the file runs its tests itself, through
@@ -25,7 +28,7 @@ mod view {
     use std::error::Error;
     use std::ffi::c_void;
 
-    use hapto_host::au::TestHost;
+    use hapto_host::au::{Refused, TestHost};
     use hapto_host::layout::{AnyLayout, Width};
     use hapto_host::{
         AuCodes, Block, Category, Editor, ParentWindow, Parts, Plugin, PluginInfo, ProcessSetup,
@@ -34,6 +37,7 @@ mod view {
     use libtest_mimic::Trial;
     use objc2::rc::{Retained, autoreleasepool};
     use objc2_app_kit::NSView;
+    use objc2_audio_toolbox::kAudioUnitErr_CannotDoInCurrentContext;
     use objc2_foundation::NSSize;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -56,6 +60,10 @@ mod view {
             trial!(closing_the_instance_closes_the_editor_of_a_view_that_the_host_still_holds),
             trial!(each_view_has_an_editor_of_its_own_and_the_first_is_the_one_made_at_open),
             trial!(a_plugin_that_makes_no_editor_offers_no_view),
+            trial!(an_initialize_and_an_uninitialize_from_another_thread_run_on_the_main_thread),
+            trial!(
+                an_initialize_from_another_thread_is_refused_when_the_main_thread_never_takes_it
+            ),
         ]
     }
 
@@ -153,6 +161,7 @@ mod view {
         }
 
         fn activate(&mut self, _: &ProcessSetup) -> Silent {
+            record("activate".to_owned());
             Silent
         }
 
@@ -246,5 +255,63 @@ mod view {
     fn a_plugin_that_makes_no_editor_offers_no_view() {
         let host = TestHost::<Plain>::new();
         assert!(host.view(SIZE).is_none());
+    }
+
+    /// Runs `call` on another thread while this one, the main thread, runs
+    /// its loop, as the main thread of macOS's out-of-process hosting does,
+    /// and returns what the call returned.
+    fn from_another_thread<R: Send>(host: &TestHost<Viewed>, call: impl FnOnce() -> R + Send) -> R {
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(call);
+            assert!(host.pump_until(|| worker.is_finished()), "the call ended");
+            worker.join().expect("the other thread")
+        })
+    }
+
+    fn an_initialize_and_an_uninitialize_from_another_thread_run_on_the_main_thread() {
+        let host = TestHost::<Viewed>::new();
+        host.feed().expect("the input fed");
+        calls();
+        let handle = host.handle();
+        assert_eq!(
+            from_another_thread(&host, move || handle.initialize()),
+            Ok(())
+        );
+        // The thread's own record holds the call, so it ran on this thread.
+        assert_eq!(calls(), ["activate"]);
+        host.render(64, 2).expect("an initialized instance renders");
+        assert_eq!(
+            from_another_thread(&host, move || handle.uninitialize()),
+            Ok(())
+        );
+        assert_eq!(
+            host.render(64, 2).err(),
+            Some(Refused(objc2_audio_toolbox::kAudioUnitErr_Uninitialized)),
+            "uninitialized"
+        );
+    }
+
+    /// This thread waits for the other one without running its loop, as a
+    /// host's main thread might while it waits for the call.
+    fn an_initialize_from_another_thread_is_refused_when_the_main_thread_never_takes_it() {
+        let host = TestHost::<Viewed>::new();
+        calls();
+        let handle = host.handle();
+        let refused = std::thread::scope(|scope| {
+            scope
+                .spawn(move || handle.initialize())
+                .join()
+                .expect("the other thread")
+        });
+        assert_eq!(
+            refused,
+            Err(Refused(kAudioUnitErr_CannotDoInCurrentContext))
+        );
+        // The loop now reaches the queued call, which doesn't run.
+        let mut once = false;
+        host.pump_until(|| std::mem::replace(&mut once, true));
+        assert_eq!(calls(), Vec::<String>::new(), "the plugin wasn't activated");
+        host.initialize().expect("initialized on this thread");
+        assert_eq!(calls(), ["activate"]);
     }
 }

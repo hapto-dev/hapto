@@ -156,7 +156,7 @@ comments never cite an id: they state the reason in words, and
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
 | D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. | to confirm |
-| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come, and `cargo hapto` is to build the bundle. | to confirm |
+| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come, and `cargo hapto` is to build the bundle. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -4968,7 +4968,14 @@ supported, so an `aufx` offers no MIDI selectors.
 `Open` builds the engine bound to the thread that calls it, as VST3's
 `initialize` does, and starts the engine's timer on that thread's run loop
 (D53). A main-thread selector called on another thread is refused, which counts
-as a fault. The render and the parameter and MIDI selectors take no lock and
+as a fault, but when the bound thread is the process's main thread, `Initialize`
+and `Uninitialize` from another thread run there. macOS's out-of-process hosting
+opens a component on the main thread of the process that hosts it and calls
+`Initialize` from a thread of its own, so the call hands its body to the main
+thread through the main dispatch queue and waits. A body that the main thread
+hasn't started within two seconds never runs, and the call is refused with
+`kAudioUnitErr_CannotDoInCurrentContext`, because the main thread may be waiting
+for the caller. The render and the parameter and MIDI selectors take no lock and
 allocate nothing. The MIDI selectors may be called on any thread, so they put
 each packet in a queue, and the next render takes them out. A non-real-time
 selector holds no lock while it calls the plugin, another unit or a host's
@@ -5067,14 +5074,14 @@ and the engine's shared tests run through it as well. The allocation gate
 renders through it.
 
 Open: clap-wrapper's source says that Logic may call `Initialize` on a worker
-thread while the editor runs. The exporter refuses that call, so the plugin
-would not run there. Whether Logic does so, and how the engine would serve it,
-is unchecked. The view is unchecked in a real host. A render's error reaches the
-host when it reads it, but no listener is notified of it from the render thread.
-Automation that a host recorded against the JUCE-built component doesn't reach
-this one's parameters, because JUCE names each parameter by a hash of its own.
-MIDI out, factory presets, the context name, the CPU load and AUv3 are to come,
-and `cargo hapto` is to build the bundle.
+thread while the editor runs. When Logic opened the instance on its main thread,
+the call now runs there, but whether Logic does so is unchecked. The view is
+unchecked in a real host. A render's error reaches the host when it reads it,
+but no listener is notified of it from the render thread. Automation that a host
+recorded against the JUCE-built component doesn't reach this one's parameters,
+because JUCE names each parameter by a hash of its own. MIDI out, factory
+presets, the context name, the CPU load and AUv3 are to come, and `cargo hapto`
+is to build the bundle.
 
 **Alternatives.** The alternatives were:
 

@@ -1673,7 +1673,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/build.rs`: module
 - `crates/host/src/au_export.rs`: module, `export_au`
 - `crates/host/src/au/mod.rs`: module, `type_code`, `takes_midi`, `check`
-- `crates/host/src/au/instance.rs`: module, `Instance`, `Instance::call`, `Instance::enter`, `Instance::set_bypass`, `factory`, `open`, `close`
+- `crates/host/src/au/main_thread.rs`: module, `run`, `PATIENCE`
+- `crates/host/src/au/instance.rs`: module, `Instance`, `Instance::call`, `Instance::call_main`, `Instance::enter`, `Instance::set_bypass`, `factory`, `open`, `close`
 - `crates/host/src/au/selectors.rs`: module, `lookup`, `initialize`, `uninitialize`, `schedule_parameters`, `ParameterEvent`
 - `crates/host/src/au/midi.rs`: module, `midi_event`, `sysex`, `midi_event_list`, `read_event_list`
 - `crates/host/src/boundary/queue.rs`: module, `Queue`
@@ -1699,7 +1700,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/au/tests/render.rs`: `a_render_takes_no_more_frames_than_the_buffers_that_initialize_built`, `a_render_whose_input_pull_fails_still_plays_the_block_on_silent_input`, `an_effect_that_nothing_feeds_plays_silent_input_and_returns_no_connection`, `a_render_of_another_bus_or_with_no_time_or_buffers_is_refused`, `a_block_that_did_not_play_is_marked_as_silence_and_one_that_played_is_not`, `an_input_that_its_source_marks_as_silence_is_silence`, `uninitialize_from_a_render_notification_is_refused_and_leaves_the_instance_initialized`, `uninitialize_from_the_input_callback_is_refused_and_leaves_the_instance_initialized`
 - test `crates/host/src/au/tests/state.rs`: `the_class_info_restores_the_state_it_was_read_with`, `a_class_info_of_version_0_or_1_restores_and_one_of_another_version_is_refused`, `a_class_info_without_hapto_s_block_restores_the_parameter_data_as_an_untitled_preset`, `a_class_info_restore_prefers_hapto_s_block_then_juce_s_then_the_parameter_data`, `the_present_preset_is_a_name_the_host_sets_and_a_factory_preset_is_refused`, `a_change_of_state_during_the_plugin_s_own_gestures_is_announced_as_the_last_one_ends`
 - test `crates/host/src/au/tests/view.rs`: `only_a_plugin_with_an_editor_offers_a_view`, `the_view_factory_describes_itself_with_the_plugin_s_name`, `a_host_on_another_thread_finds_the_same_view_with_no_fault_and_no_new_editor`
-- test `crates/host/tests/au_view.rs`: module, `a_view_opens_the_editor_passes_it_the_host_s_sizes_and_closes_it_when_freed`, `closing_the_instance_closes_the_editor_of_a_view_that_the_host_still_holds`, `each_view_has_an_editor_of_its_own_and_the_first_is_the_one_made_at_open`, `a_plugin_that_makes_no_editor_offers_no_view`
+- test `crates/host/tests/au_view.rs`: module, `a_view_opens_the_editor_passes_it_the_host_s_sizes_and_closes_it_when_freed`, `closing_the_instance_closes_the_editor_of_a_view_that_the_host_still_holds`, `each_view_has_an_editor_of_its_own_and_the_first_is_the_one_made_at_open`, `a_plugin_that_makes_no_editor_offers_no_view`, `an_initialize_and_an_uninitialize_from_another_thread_run_on_the_main_thread`, `an_initialize_from_another_thread_is_refused_when_the_main_thread_never_takes_it`
 - test `crates/host/src/engine/tests.rs`: `through_every_shell`, `Editing`, `a_release_closes_each_editor_that_a_view_still_holds_open`
 - test `crates/host/src/boundary/loom_models.rs`: `loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order`
 - test `crates/host/tests/alloc_gate.rs`: `a_render_through_the_audio_units_exporter_does_not_allocate`

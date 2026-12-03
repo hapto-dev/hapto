@@ -198,7 +198,7 @@ pub(super) unsafe extern "C-unwind" fn lookup<P: Plugin>(selector: i16) -> Audio
 /// Builds the processor for the buses' formats and the maximum frames per
 /// slice, and the render's buffers.
 extern "C-unwind" fn initialize<P: Plugin>(instance: &Instance<P>) -> i32 {
-    instance.call(kAudioUnitErr_FailedInitialization, |engine| {
+    instance.call_main(kAudioUnitErr_FailedInitialization, |engine| {
         if instance.is_initialized() {
             return Ok(());
         }
@@ -226,12 +226,13 @@ extern "C-unwind" fn initialize<P: Plugin>(instance: &Instance<P>) -> i32 {
 /// Takes the processor back, and frees the render's buffers and the MIDI
 /// that waits for a render.
 extern "C-unwind" fn uninitialize<P: Plugin>(instance: &Instance<P>) -> i32 {
-    instance.call(OK, |engine| {
-        // A callback of the instance's own render that uninitialized it would
-        // wait for that render forever.
-        if instance.shared.render_thread.load(Ordering::Acquire) == render::this_thread() {
-            return Err(kAudioUnitErr_CannotDoInCurrentContext);
-        }
+    // A callback of the instance's own render that uninitialized it would
+    // wait for that render forever. This is checked on the calling thread,
+    // before the body may move to the main thread.
+    if instance.shared.render_thread.load(Ordering::Acquire) == render::this_thread() {
+        return kAudioUnitErr_CannotDoInCurrentContext;
+    }
+    instance.call_main(OK, |engine| {
         if !instance.shared.initialized.swap(false, Ordering::AcqRel) {
             return Ok(());
         }

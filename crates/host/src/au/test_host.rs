@@ -619,8 +619,7 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// What the component refused it with.
     pub fn uninitialize(&self) -> Result<(), Refused> {
-        // SAFETY: an open instance.
-        Refused::check(unsafe { AudioUnitUninitialize(self.unit) })
+        self.handle().uninitialize()
     }
 
     /// Resets the instance, so the next render starts the processor afresh.
@@ -1054,10 +1053,22 @@ impl Handle<'_> {
     ///
     /// What the component refused it with, such as
     /// `kAudioUnitErr_FailedInitialization` on a thread other than the one
-    /// that opened the instance.
+    /// that opened the instance, unless that thread is the process's main
+    /// thread, which then runs the call.
     pub fn initialize(self) -> Result<(), Refused> {
         // SAFETY: an open instance.
         Refused::check(unsafe { AudioUnitInitialize(self.unit) })
+    }
+
+    /// Uninitializes the instance, as [`TestHost::uninitialize`] does, on
+    /// this thread.
+    ///
+    /// # Errors
+    ///
+    /// What the component refused it with.
+    pub fn uninitialize(self) -> Result<(), Refused> {
+        // SAFETY: an open instance.
+        Refused::check(unsafe { AudioUnitUninitialize(self.unit) })
     }
 
     /// Renders `frames` frames of `channels` channels into buffers that it

@@ -347,9 +347,11 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   read. None touches the plugin ([whether a plugin must be Send][send]).
 - Which thread is main: VST3 builds the plugin at `initialize`, on the thread
   that calls it, which stays its main thread, and the Audio Units exporter
-  builds it at `Open` the same way. The C interface keeps a plugin
-  that is not `Send` on the thread that called `create`, and lends one that is
-  `Send` to each main-thread call in turn, on any thread (a
+  builds it at `Open` the same way. When that thread is the process's main
+  thread, an Audio Units `Initialize` or `Uninitialize` from another thread
+  runs there, as macOS's out-of-process hosting needs. The C interface keeps a
+  plugin that is not `Send` on the thread that called `create`, and lends one
+  that is `Send` to each main-thread call in turn, on any thread (a
   [loan](docs/glossary.md#loan)). The state is `MainThread` (`boundary.rs`),
   bound to one thread or lent call by call. Lent state holds nothing that is
   not `Send`: such a plugin keeps no parts, and the engine keeps no driver and

@@ -1528,6 +1528,16 @@ owner chose to fix every finding, to refuse an effect without an input bus at
 compile time, and to share the SysEx length rule and the feature sets of the
 engine's `cfg` attributes, which `build.rs` now names.
 
+An audit of the bundle step, also on 2026-12-03, found that `auval -oop`, which
+loads a component in a process of macOS's own, failed every example's
+`Initialize`. A probe showed that the hosting process opens the component on its
+main thread and calls `Initialize` from another thread, which the bound engine
+refused. Reports say that GarageBand, and Logic for some plugins, host Audio
+Units that way. The owner chose to run such a call on the main thread, through
+the main dispatch queue with a time limit, over lending a `Send` plugin to any
+thread, which would leave a plugin that isn't `Send` failing and a lent one
+without its parts. All three examples then passed `auval -oop -strict`.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

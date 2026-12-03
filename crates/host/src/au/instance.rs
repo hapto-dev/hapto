@@ -11,18 +11,21 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::ThreadId;
 
 use hapto_params::ParamSet;
+use objc2::MainThreadMarker;
 use objc2_audio_toolbox::{
     AudioComponentInstance, AudioComponentPlugInInterface, HostCallbackInfo,
-    kAudioUnitErr_FailedInitialization, kAudioUnitErr_Initialized,
-    kAudioUnitErr_InvalidPropertyValue,
+    kAudioUnitErr_CannotDoInCurrentContext, kAudioUnitErr_FailedInitialization,
+    kAudioUnitErr_Initialized, kAudioUnitErr_InvalidPropertyValue,
 };
 use objc2_core_audio_types::kAudio_ParamError;
 
 use super::buses::{Format, Source, default_width};
 use super::host::{Host, Unit, parameter_changed};
 use super::listeners::Listeners;
+use super::main_thread;
 use super::properties::Property;
 use super::render::{Buffers, Notify};
 use super::selectors;
@@ -66,6 +69,8 @@ pub(super) struct Instance<P: Plugin> {
     /// The component instance that `Open` gave, which listeners and
     /// parameter events name.
     unit: OnceLock<Unit>,
+    /// The thread that called `Open`, the instance's main thread.
+    opened_on: OnceLock<Opener>,
     engine: OnceLock<Box<Engine<P, Host>>>,
     /// What only the non-real-time selectors touch.
     state: Mutex<State>,
@@ -78,6 +83,14 @@ pub(super) struct Instance<P: Plugin> {
     /// How many calls are running on the instance. A `Close` while one runs
     /// leaves the allocation in place, because that call still holds it.
     calls: AtomicU32,
+}
+
+/// The thread that opened an instance.
+#[derive(Debug, Clone, Copy)]
+struct Opener {
+    thread: ThreadId,
+    /// Whether it is the process's main thread.
+    is_main: bool,
 }
 
 /// One bus, as the host set it up.
@@ -174,6 +187,7 @@ impl<P: Plugin> Instance<P> {
                 reserved: std::ptr::null_mut(),
             },
             unit: OnceLock::new(),
+            opened_on: OnceLock::new(),
             engine: OnceLock::new(),
             state: Mutex::new(State {
                 input: bus(width.inputs),
@@ -267,6 +281,31 @@ impl<P: Plugin> Instance<P> {
         }
     }
 
+    /// Runs the body of a selector that needs the instance's main thread, as
+    /// [`call`](Self::call) does. Called on another thread when that main
+    /// thread is the process's, the body runs there and this thread waits
+    /// (`main_thread.rs`). A body that the main thread doesn't start in time
+    /// never runs, and the call is refused with
+    /// `kAudioUnitErr_CannotDoInCurrentContext`.
+    pub(super) fn call_main(
+        &self,
+        refused: i32,
+        body: impl FnOnce(&Engine<P, Host>) -> Result<(), i32>,
+    ) -> i32 {
+        let elsewhere = self
+            .opened_on
+            .get()
+            .is_some_and(|opener| opener.is_main && opener.thread != std::thread::current().id());
+        if !elsewhere {
+            return self.call(refused, body);
+        }
+        // Counted here too, so a `Close` while this thread waits leaves the
+        // instance in place.
+        let _entered = self.enter();
+        main_thread::run(|| self.call(refused, body))
+            .unwrap_or(kAudioUnitErr_CannotDoInCurrentContext)
+    }
+
     /// Sets the maximum frames per slice, which may be at most Hapto's
     /// [`MAX_FRAMES`]. The count it has may always be set again, and another
     /// one only while uninitialized. Returns whether it changed.
@@ -347,6 +386,10 @@ unsafe extern "C-unwind" fn open<P: Plugin>(
     let opened = guard(false, || {
         let unit = Unit::new(unit);
         let _ = instance.unit.set(unit);
+        let _ = instance.opened_on.set(Opener {
+            thread: std::thread::current().id(),
+            is_main: MainThreadMarker::new().is_some(),
+        });
         let host = Host::new(unit, Arc::clone(&instance.listeners));
         // The engine goes into the instance before the timer starts, because
         // each tick reaches the engine at that address.
