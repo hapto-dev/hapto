@@ -28,10 +28,11 @@ const ROOM: usize = 1024;
 /// while the next block's arrive.
 const OUT_ROOM: usize = 2 * MAX_EVENTS;
 
-/// How long a device that left is kept from opening again.
+/// How long a device that left is kept from opening again, while the
+/// system's list may still show it.
 ///
-/// The system's list might show it until the list's last read, four seconds
-/// after a change.
+/// It outlasts the list's reads at 0.5, 1.5 and 3.5 seconds after a change,
+/// but not its last read, at 7.5 seconds.
 const LEFT_WAIT: Duration = Duration::from_secs(5);
 
 /// How often a device that passes its filter but did not open is tried
