@@ -12,7 +12,8 @@
 //! The tests that read back what they sent need a loopback port, which
 //! brings what is sent to its output back in at an input. The output's name
 //! starts with `HAPTO_LOOPBACK`, or if that is unset, with `loopMIDI` on
-//! Windows, a port loopMIDI adds, and with `Midi Through` on Linux, the
+//! Windows, a port loopMIDI adds, with `IAC Driver` on macOS, a bus that a
+//! person turns on in Audio MIDI Setup, and with `Midi Through` on Linux, the
 //! kernel's own. The input's starts with `HAPTO_LOOPBACK_IN`, or with the
 //! output's if that is unset. For Windows MIDI Services' own pair, they are
 //! `Default App Loopback (A)` and `Default App Loopback (B)`. These tests make
@@ -35,6 +36,8 @@ const SYNTH: &str = "Microsoft GS Wavetable Synth";
 /// The start of a loopback port's name, which `HAPTO_LOOPBACK` overrides.
 const LOOPBACK: &str = if cfg!(windows) {
     "loopMIDI"
+} else if cfg!(target_os = "macos") {
+    "IAC Driver"
 } else {
     "Midi Through"
 };

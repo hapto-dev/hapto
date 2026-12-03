@@ -1615,10 +1615,12 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `Reading::into_producer`, `UnderWay`
 - `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Output::close`, `Sender`, `Sender::sysex`, `Sender::send`, `Line::send`, `Pace`, `send`, `CLOSE_WAIT`
 - `crates/midi-devices/src/alsa/watch.rs`: `Watch`, `watch`
-- `crates/midi-devices/src/alsa/worker.rs`: `Waiter`, `Waiter::wait`, `Worker`
+- `crates/midi-devices/src/alsa/worker.rs`: `Waiter`, `Waiter::wait`, `spawn`
+- `crates/midi-devices/src/worker.rs`: module, `Worker`, `Stop`
 - `crates/midi-devices/src/alsa/signal.rs`: `Signal`
 - test `crates/midi-devices/src/alsa/tests.rs`: module
 - test `crates/midi-devices/src/alsa/input.rs`: `a_cut_ends_a_midi_2_sysex_and_passes_over_the_rest_of_it`, `a_close_leaves_a_sysex_under_way_with_no_end`
+- test `crates/midi-devices/src/backend_tests.rs`: module
 - test `crates/midi-devices/src/alsa/output.rs`: `the_pace_keeps_a_busy_port_half_a_page_ahead_of_a_cable`, `a_device_that_says_it_is_full_is_given_time_to_drain`
 
 ### D119. The app, the dev host and the VST3 editor on Linux
@@ -1690,6 +1692,27 @@ move its line here; when a decision gains code, add one.
 - test `crates/cli/src/workspace/tests.rs`: `the_plugin_s_id_and_version_are_read_from_the_metadata`
 - `crates/cli/src/bundle/layout.rs`: `MACH_O`
 - `.github/workflows/ci.yml`: `The targets of a universal module`, `validators:`
+
+### D121. The computer's MIDI devices on macOS
+
+[Record section](decisions.md#d121-the-computers-midi-devices-on-macos)
+
+- `crates/midi-devices/build.rs`: module
+- `crates/midi-devices/src/lib.rs`: module
+- `crates/midi-devices/src/coremidi/mod.rs`: module, `list`, `find`, `devices_of`
+- `crates/midi-devices/src/coremidi/client.rs`: module, `get`, `start`, `create`, `check`, `InputPort::connect`, `OutputPort`
+- `crates/midi-devices/src/coremidi/watch.rs`: module, `notified`, `changes_list`, `Watch`
+- `crates/midi-devices/src/coremidi/endpoint.rs`: `Endpoint::listed`, `Endpoint::key`, `Endpoint::protocol`, `Presence::find`, `Presence::has_left`
+- `crates/midi-devices/src/coremidi/events.rs`: module, `for_each_packet`, `on_group_1`, `Outgoing`, `LIST_WORDS`
+- `crates/midi-devices/src/coremidi/input.rs`: module, `Input`, `Reading::read`, `Reading::into_producer`
+- `crates/midi-devices/src/coremidi/output.rs`: module, `Output`, `run`, `Sender::send`, `Line::add`, `Line::flush`
+- `crates/midi-devices/src/coremidi/signal.rs`: `Signal`, `Signal::wait`
+- `crates/midi-devices/src/coremidi/time.rs`: module, `instant`
+- `crates/midi-devices/src/worker.rs`: module, `Worker`, `Stop`
+- test `crates/midi-devices/src/coremidi/tests.rs`: module
+- test `crates/midi-devices/src/backend_tests.rs`: module
+- test `crates/midi-devices/src/coremidi/events.rs`: `messages_at_one_stamp_share_a_packet_and_a_later_stamp_starts_one`, `a_packet_holds_at_most_64_words_and_a_list_at_most_64_kib`, `a_message_of_a_type_with_a_group_moves_to_group_1`
+- test `crates/midi-devices/src/coremidi/time.rs`: `ticks_and_nanoseconds_convert_at_the_hosts_rate`, `a_packet_with_no_stamp_or_a_later_one_came_now`
 
 ### D122. The Audio Units exporter
 

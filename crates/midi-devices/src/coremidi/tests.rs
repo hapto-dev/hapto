@@ -1,0 +1,361 @@
+//! Tests the backend against CoreMIDI itself, with virtual sources and
+//! destinations that the tests make. The list shows them as it shows a
+//! keyboard or a synth.
+//!
+//! They need CoreMIDI's server, which every Mac runs, but no hardware.
+
+use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use block2::RcBlock;
+use hapto_testkit::sync::wait_until;
+use hapto_ump::{Event, EventList, Packets};
+use objc2_core_foundation::CFString;
+use objc2_core_midi::{
+    MIDIDestinationCreateWithProtocol, MIDIEndpointDispose, MIDIEndpointRef, MIDIEventList,
+    MIDIReceivedEventList, MIDISourceCreateWithProtocol, MIDITimeStamp,
+};
+
+use super::endpoint::Protocol;
+use super::events::{self, Outgoing};
+use super::{client, time};
+use crate::backend_tests::{joined, listed, packets, read_until, sysex};
+use crate::{Devices, Direction, Instant, inputs, outputs};
+
+/// A virtual source of the tests' own, which sends what a test plays, and
+/// leaves when it drops.
+struct Keys {
+    source: MIDIEndpointRef,
+    protocol: Protocol,
+}
+
+impl Keys {
+    fn new(name: &str, protocol: Protocol) -> Keys {
+        let mut source = 0;
+        // SAFETY: the name lives through the call, and `source` is a place
+        // for the result.
+        let status = unsafe {
+            MIDISourceCreateWithProtocol(
+                client::for_tests(),
+                &CFString::from_str(name),
+                protocol.id(),
+                NonNull::from(&mut source),
+            )
+        };
+        assert_eq!(status, 0, "a virtual source");
+        Keys { source, protocol }
+    }
+
+    /// Sends `words`, a stream of UMP, stamped now.
+    fn play(&self, words: &[u32]) {
+        self.play_at(time::host_now(), words);
+    }
+
+    /// Sends `words`, a stream of UMP, stamped `stamp`.
+    fn play_at(&self, stamp: MIDITimeStamp, words: &[u32]) {
+        let mut list = Outgoing::new(self.protocol);
+        for event in Packets::new(words, 0).map(|packet| packet.expect("whole")) {
+            let length = event.message_type().words();
+            assert!(list.has_room(length), "room");
+            list.push(stamp, &event.words[..length]);
+        }
+        // SAFETY: the source is the test's own, and the list is whole and
+        // lives through the call.
+        let status = unsafe { MIDIReceivedEventList(self.source, list.as_list()) };
+        assert_eq!(status, 0, "CoreMIDI takes it");
+    }
+}
+
+impl Drop for Keys {
+    fn drop(&mut self) {
+        // SAFETY: the source is the test's own, disposed of once.
+        unsafe { MIDIEndpointDispose(self.source) };
+    }
+}
+
+/// A virtual MIDI 1.0 destination of the tests' own, which keeps the words
+/// it hears, and leaves when it drops.
+struct Synth {
+    destination: MIDIEndpointRef,
+    heard: Arc<Mutex<Vec<u32>>>,
+}
+
+impl Synth {
+    fn new(name: &str) -> Synth {
+        let heard = Arc::<Mutex<Vec<u32>>>::default();
+        let hearing = Arc::clone(&heard);
+        let block = RcBlock::new(move |list: NonNull<MIDIEventList>, _: *mut c_void| {
+            let mut heard = hearing.lock().unwrap_or_else(PoisonError::into_inner);
+            // SAFETY: CoreMIDI hands the block a whole list that lives
+            // through the call.
+            unsafe {
+                events::for_each_packet(list, |_, words| heard.extend_from_slice(words));
+            }
+        });
+        let mut destination = 0;
+        // SAFETY: the name and the block live through the call, CoreMIDI
+        // keeps its own copy of the block, and `destination` is a place for
+        // the result.
+        let status = unsafe {
+            MIDIDestinationCreateWithProtocol(
+                client::for_tests(),
+                &CFString::from_str(name),
+                Protocol::Midi1.id(),
+                NonNull::from(&mut destination),
+                RcBlock::as_ptr(&block),
+            )
+        };
+        assert_eq!(status, 0, "a virtual destination");
+        Synth { destination, heard }
+    }
+
+    /// Returns the words heard since the last call, once `done` accepts
+    /// them.
+    fn heard(&self, done: impl Fn(&[u32]) -> bool) -> Vec<u32> {
+        let mut words = Vec::new();
+        wait_until("the test's synth to hear it", || {
+            words.extend(self.taken());
+            done(&words)
+        });
+        words
+    }
+
+    /// Returns the words heard since the last call.
+    fn taken(&self) -> Vec<u32> {
+        std::mem::take(&mut *self.heard.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl Drop for Synth {
+    fn drop(&mut self) {
+        // SAFETY: the destination is the test's own, disposed of once.
+        unsafe { MIDIEndpointDispose(self.destination) };
+    }
+}
+
+/// Returns `events` as the stream of words that a list carries.
+fn stream(events: &[Event]) -> Vec<u32> {
+    events
+        .iter()
+        .flat_map(|event| event.words[..event.message_type().words()].to_vec())
+        .collect()
+}
+
+#[test]
+fn a_virtual_endpoint_is_listed_by_its_name_in_its_direction() {
+    let _keys = Keys::new("listed keys", Protocol::Midi1);
+    let _synth = Synth::new("listed synth");
+    let keys = listed("listed keys", Direction::Input);
+    assert_eq!(keys.id().as_str(), "in:virtual:listed keys#0");
+    listed("listed synth", Direction::Output);
+    let devices = Devices::new();
+    assert!(
+        devices
+            .outputs()
+            .all(|device| device.name() != "listed keys")
+    );
+    assert!(
+        devices
+            .inputs()
+            .all(|device| device.name() != "listed synth")
+    );
+}
+
+#[test]
+fn what_a_midi_1_source_plays_reaches_the_block_upgraded_on_group_1() {
+    let keys = Keys::new("upgraded keys", Protocol::Midi1);
+    let (mut inputs, mut reader) = inputs(1024);
+    inputs
+        .open(&listed("upgraded keys", Direction::Input))
+        .expect("the test's keys open");
+    // A note-on on group 4, which merges onto group 1.
+    keys.play(&[0x2390_3C64]);
+    let read = read_until(&mut reader, |read| !read.is_empty());
+    let [note] = read.as_slice() else {
+        panic!("one note: {read:?}")
+    };
+    // A MIDI 2.0 note-on on group 1, channel 1, key 60, attribute none.
+    assert_eq!(note.words[0], 0x4090_3C00);
+    // Velocity 100 at 16 bits, by the Default Translation.
+    assert_eq!(note.words[1] >> 16, 0xC924);
+}
+
+#[test]
+fn a_midi_2_sources_packets_reach_the_block_unchanged_on_their_groups() {
+    let keys = Keys::new("midi 2 keys", Protocol::Midi2);
+    let (mut inputs, mut reader) = inputs(1024);
+    inputs
+        .open(&listed("midi 2 keys", Direction::Input))
+        .expect("the test's keys open");
+    // MIDI 2.0 note-ons on group 4, keys 60 to 62, velocity 0xC800.
+    let notes: Vec<[u32; 4]> = (0..3)
+        .map(|key| [0x4390_3C00 + (key << 8), 0xC800_0000, 0, 0])
+        .collect();
+    let words: Vec<u32> = notes.iter().flat_map(|note| note[..2].to_vec()).collect();
+    keys.play(&words);
+    let read = read_until(&mut reader, |read| read.len() >= notes.len());
+    assert_eq!(
+        read.iter().map(|event| event.words).collect::<Vec<_>>(),
+        notes
+    );
+}
+
+#[test]
+fn a_long_sysex_reaches_the_block_whole() {
+    let keys = Keys::new("sysex keys", Protocol::Midi1);
+    // Room for the whole SysEx, because CoreMIDI hands it over at once.
+    let (mut inputs, mut reader) = inputs(8192);
+    inputs
+        .open(&listed("sysex keys", Direction::Input))
+        .expect("the test's keys open");
+    let sent = sysex(20_000);
+    keys.play(&stream(&packets(0, &sent)));
+    let read = read_until(&mut reader, |read| joined(read).is_some());
+    assert_eq!(joined(&read), Some(sent));
+}
+
+#[test]
+fn a_message_keeps_the_time_its_source_stamped_it_with() {
+    let keys = Keys::new("stamped keys", Protocol::Midi1);
+    let (mut inputs, mut reader) = inputs(1024);
+    inputs
+        .open(&listed("stamped keys", Direction::Input))
+        .expect("the test's keys open");
+    let mut block = EventList::with_capacity(64);
+    let start = Instant::now();
+    reader.read(start, 1000, &mut block);
+    std::thread::sleep(Duration::from_millis(100));
+    // A note stamped 50 ms before it is sent.
+    let sent = Instant::now();
+    let stamped = Instant::from_nanos(sent.nanos() - 50_000_000);
+    keys.play_at(
+        time::host_now() - time::ticks_in(Duration::from_millis(50)),
+        &[0x2090_3C64],
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    let end = Instant::now();
+    reader.read(end, 1000, &mut block);
+    let [note] = block.as_slice() else {
+        panic!("one note: {:?}", block.as_slice())
+    };
+    // The frame where a time falls in the block from `start` to `end`.
+    let frame =
+        |at: Instant| (at.since(start).as_nanos() * 1000 / end.since(start).as_nanos()) as u32;
+    // The note lands where its stamp puts it, 50 ms before where its send
+    // would.
+    assert!(
+        note.offset.abs_diff(frame(stamped)) < 30,
+        "at {} with its stamp at {} and its send at {}",
+        note.offset,
+        frame(stamped),
+        frame(sent)
+    );
+}
+
+#[test]
+fn a_source_that_leaves_is_closed_at_the_tick() {
+    let keys = Keys::new("leaving keys", Protocol::Midi1);
+    let device = listed("leaving keys", Direction::Input);
+    let (mut inputs, _reader) = inputs(64);
+    inputs.open(&device).expect("the test's keys open");
+    drop(keys);
+    let mut left = Vec::new();
+    wait_until("a tick to close the device that left", || {
+        left = inputs.tick();
+        !left.is_empty()
+    });
+    assert_eq!(left, std::slice::from_ref(&device));
+    assert!(!inputs.is_open(device.id()));
+}
+
+#[test]
+fn a_source_that_comes_is_added_at_a_tick() {
+    let mut devices = Devices::new();
+    let _keys = Keys::new("coming keys", Protocol::Midi1);
+    wait_until("a tick to add the device that came", || {
+        devices
+            .tick()
+            .added
+            .iter()
+            .any(|device| device.name() == "coming keys")
+    });
+}
+
+#[test]
+fn an_output_sends_a_long_sysex_whole_and_every_message_on_group_1() {
+    let synth = Synth::new("played synth");
+    let device = listed("played synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(1024);
+    outputs.open(&device).expect("the test's synth opens");
+    let long = sysex(1000);
+    // A note-on on group 3, then the SysEx on group 3.
+    let mut sent = vec![Event::new(0, [0x2290_3C64, 0, 0, 0])];
+    sent.extend(packets(2, &long));
+    writer.write(Instant::now(), 48_000.0, &sent);
+    let mut expected = vec![0x2090_3C64];
+    expected.extend(stream(&packets(0, &long)));
+    let heard = synth.heard(|heard| heard.len() >= expected.len());
+    assert_eq!(heard, expected);
+    assert!(outputs.close(device.id()));
+}
+
+#[test]
+fn a_sysex_longer_than_one_list_goes_out_whole_across_lists() {
+    let synth = Synth::new("long synth");
+    let device = listed("long synth", Direction::Output);
+    // Room for every packet of the SysEx.
+    let (mut outputs, mut writer) = outputs(16_384);
+    outputs.open(&device).expect("the test's synth opens");
+    // 60,000 bytes take 20,000 words of SysEx7 packets, more than the 16,384
+    // words of one 64 KiB list.
+    let long = sysex(60_000);
+    writer.write(Instant::now(), 48_000.0, &packets(0, &long));
+    let expected = stream(&packets(0, &long));
+    let heard = synth.heard(|heard| heard.len() >= expected.len());
+    assert!(heard == expected, "the SysEx, word for word");
+    assert_eq!(writer.dropped(), 0);
+}
+
+#[test]
+fn a_message_goes_at_its_frames_time_and_a_close_ends_its_note_and_drops_a_later_one() {
+    let synth = Synth::new("timed synth");
+    let device = listed("timed synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(64);
+    outputs.open(&device).expect("the test's synth opens");
+    // At frame 4,800 of a block at 48 kHz, a tenth of a second on.
+    let start = Instant::now();
+    writer.write(start, 48_000.0, &[Event::new(4800, [0x2090_3C64, 0, 0, 0])]);
+    assert_eq!(synth.heard(|heard| !heard.is_empty()), [0x2090_3C64]);
+    let waited = Instant::now().since(start);
+    assert!(waited >= Duration::from_millis(90), "{waited:?}");
+    // A note due in a second, then the close, which ends key 60 with a
+    // note-off at half velocity and drops the note not yet due.
+    writer.write(
+        Instant::now(),
+        48_000.0,
+        &[Event::new(48_000, [0x2090_3D64, 0, 0, 0])],
+    );
+    assert!(outputs.close(device.id()));
+    assert_eq!(synth.heard(|heard| !heard.is_empty()), [0x2080_3C40]);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(synth.taken(), []);
+}
+
+#[test]
+fn a_message_on_a_sysexs_group_drops_the_sysex_as_on_windows() {
+    let synth = Synth::new("cut synth");
+    let device = listed("cut synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(1024);
+    outputs.open(&device).expect("the test's synth opens");
+    // A SysEx's start, a note on its group, then its end.
+    let mut sent = packets(0, &sysex(12));
+    sent.insert(1, Event::new(0, [0x2090_3C64, 0, 0, 0]));
+    writer.write(Instant::now(), 48_000.0, &sent);
+    assert_eq!(synth.heard(|heard| !heard.is_empty()), [0x2090_3C64]);
+    wait_until("the SysEx to be dropped", || writer.dropped() > 0);
+    assert_eq!(writer.dropped(), 1, "the SysEx, dropped and counted");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(synth.taken(), [], "none of it went out");
+}

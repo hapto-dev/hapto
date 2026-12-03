@@ -32,6 +32,15 @@ windows = { workspace = true, features = [
 alsa-sys.workspace = true
 libc.workspace = true
 
+# The CoreMIDI backend: the app's client, its ports and the system's
+# endpoints, the blocks that CoreMIDI calls with what a device sends, and
+# the semaphore that wakes an output's thread.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+dispatch2.workspace = true
+objc2-core-foundation = { workspace = true, features = ["CFRunLoop", "CFString"] }
+objc2-core-midi = { workspace = true, features = ["MIDIServices", "block2", "objc2", "objc2-core-foundation"] }
+
 [target.'cfg(loom)'.dependencies]
 loom.workspace = true
 

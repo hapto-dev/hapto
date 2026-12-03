@@ -68,6 +68,12 @@ windows = "0.62.2"
 # libc also keeps a VST3 module loaded on Linux (hapto-host).
 alsa-sys = "0.4.0"
 libc = "0.2.191"
+# CoreMIDI, for the MIDI device layer's CoreMIDI backend (hapto-midi-devices),
+# with the blocks it calls back through and a dispatch semaphore. All from the
+# objc2 project, whose crates cpal already brings into the lockfile on macOS.
+block2 = "0.6.2"
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
+objc2-core-midi = { version = "0.3.2", default-features = false, features = ["std"] }
 # The host's window as a toolkit takes it: the editor's parent window in
 # hapto-host.
 raw-window-handle = "0.6.2"
@@ -90,7 +96,8 @@ objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "NSGraphics", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSGeometry"] }
 # AudioToolbox, CoreAudio's types and CoreFoundation, for hapto-host's Audio
-# Units exporter on macOS. All three are in the lockfile through cpal already.
+# Units exporter on macOS. The CoreMIDI backend also uses CoreFoundation, for
+# its strings and run loop. All three are in the lockfile through cpal already.
 objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std"] }
 objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }

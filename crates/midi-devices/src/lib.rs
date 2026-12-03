@@ -25,12 +25,13 @@
 //! 1.0. Only an app links this crate, so a plugin in a host never sees a
 //! device.
 //!
-//! The backends are WinMM on Windows, which carries only MIDI 1.0, and ALSA's
-//! sequencer on Linux, which carries MIDI 1.0 both ways and MIDI 2.0 input
-//! where the kernel and alsa-lib support UMP. Elsewhere the list is empty and
-//! no input or output opens.
+//! The backends are WinMM on Windows, ALSA's sequencer on Linux and CoreMIDI on
+//! macOS. The WinMM backend carries only MIDI 1.0. The other two send MIDI 1.0
+//! and read both MIDI 1.0 and MIDI 2.0, on Linux only where the kernel and
+//! alsa-lib support UMP. Elsewhere the list is empty and no input or output
+//! opens.
 //!
-//! Open: backends for Windows MIDI Services and CoreMIDI.
+//! Open: a backend for Windows MIDI Services.
 //!
 //! # Examples
 //!
@@ -68,7 +69,15 @@
     reason = "a system boundary: every block says why it holds"
 )]
 mod alsa;
+#[cfg(all(test, hapto_backend, not(windows)))]
+mod backend_tests;
 mod clock;
+#[cfg(all(target_os = "macos", hapto_backend))]
+#[allow(
+    unsafe_code,
+    reason = "a system boundary: every block says why it holds"
+)]
+mod coremidi;
 mod devices;
 mod error;
 mod held;
@@ -88,9 +97,15 @@ mod thread;
     reason = "a system boundary: every block says why it holds"
 )]
 mod winmm;
+// The ALSA and CoreMIDI backends serve each open device from a thread of
+// their own.
+#[cfg(all(hapto_backend, not(windows)))]
+mod worker;
 
 #[cfg(all(target_os = "linux", hapto_backend))]
 use alsa as backend;
+#[cfg(all(target_os = "macos", hapto_backend))]
+use coremidi as backend;
 #[cfg(not(hapto_backend))]
 use none as backend;
 #[cfg(windows)]
