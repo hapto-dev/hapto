@@ -985,6 +985,7 @@ move its line here; when a decision gains code, add one.
 
 - `crates/host/src/vst3/test_host.rs`: `Refused`, `Refused::check`, `REFUSALS`, `TestHost::load`, `Blocks::send`
 - `crates/host/src/cabi/test_host.rs`: `Refused`, `Refused::check`, `TestHost::activate`, `TestHost::load`
+- `crates/host/src/au/test_host.rs`: `Refused`, `Refused::check`, `REFUSALS`, `TestHost::load`
 - test `crates/host/src/engine/tests.rs`: `Shell::Refused`, `a_block_padded_with_nuls_loads_and_one_followed_by_anything_else_fails`
 - test `crates/host/src/vst3/tests.rs`: `the_host_writes_through_process_and_through_the_controller`, `layouts_follow_the_declaration`, `a_panicking_entry_point_answers_an_error`, `state_round_trips_through_streams_on_any_thread`, `setup_is_refused_while_active`, `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`
 - test `crates/host/src/cabi/tests.rs`: `activation_builds_a_processor_for_the_setup_and_layout`, `a_panic_in_activate_or_idle_is_answered`, `the_saved_block_round_trips_and_a_stranger_changes_nothing`, `an_instrument_plays_with_no_input_or_a_narrower_one`
@@ -1663,6 +1664,45 @@ move its line here; when a decision gains code, add one.
 - test `crates/cli/src/workspace/tests.rs`: `the_plugin_s_id_and_version_are_read_from_the_metadata`
 - `crates/cli/src/bundle/layout.rs`: `MACH_O`
 - `.github/workflows/ci.yml`: `The targets of a universal module`, `validators:`
+
+### D122. The Audio Units exporter
+
+[Record section](decisions.md#d122-the-audio-units-exporter)
+
+- `crates/host/Cargo.toml`: `au`
+- `crates/host/build.rs`: module
+- `crates/host/src/au_export.rs`: module, `export_au`
+- `crates/host/src/au/mod.rs`: module, `type_code`, `takes_midi`, `check`
+- `crates/host/src/au/instance.rs`: module, `Instance`, `Instance::call`, `Instance::enter`, `Instance::set_bypass`, `factory`, `open`, `close`
+- `crates/host/src/au/selectors.rs`: module, `lookup`, `initialize`, `uninitialize`, `schedule_parameters`, `ParameterEvent`
+- `crates/host/src/au/midi.rs`: module, `midi_event`, `sysex`, `midi_event_list`, `read_event_list`
+- `crates/host/src/boundary/queue.rs`: module, `Queue`
+- `crates/host/src/au/swap.rs`: module, `Swap`
+- `crates/host/src/au/listeners.rs`: module, `Listeners`, `Listeners::notify`
+- `crates/host/src/au/buses.rs`: module, `Format`, `default_width`, `channel_infos`, `set_format`, `Instance::connect`
+- `crates/host/src/au/render.rs`: module, `render`, `Buffers`, `this_thread`
+- `crates/host/src/au/data.rs`: module, `AnyBitPattern`, `InData`, `OutData`
+- `crates/host/src/au/properties.rs`: module, `Property`, `Scope`, `Place`, `Access`, `check_place`
+- `crates/host/src/au/params.rs`: module, `info`, `display`, `string_from_value`, `value_from_string`
+- `crates/host/src/au/host.rs`: module, `Host`, `Gestures`
+- `crates/host/src/au/state.rs`: module, `save`, `restore`
+- `crates/host/src/au/view.rs`: module, `OWNER`, `token`, `cocoa_view_info`, `instance_of`, `description`
+- `crates/host/src/au/test_host.rs`: module, `TestHost`, `Handle`, `Output`, `Told`, `Refused`, `TestHost::told`, `TestHost::view`
+- `crates/host/src/engine/mod.rs`: `Engine::release`, `Engine::close_editors`, `Engine::open_editor`, `Engine::keep_editor`
+- `crates/host/src/engine/process.rs`: `MidiIn::add_dropped_sysex`, `sysex_data`
+- `crates/host/src/boundary/window.rs`: `ParentWindow::app_kit`
+- `.github/workflows/ci.yml`: `Clippy (the Audio Units exporter alone)`
+- test `crates/host/src/au/tests.rs`: `the_effect_plays_its_input_through_the_processor`, `each_kind_of_plugin_is_a_component_of_its_own_type`, `a_render_needs_an_initialized_instance_and_no_more_frames_than_the_maximum_per_slice`, `the_most_frames_per_slice_a_host_may_set_is_hapto_s_limit`, `a_format_changes_only_while_uninitialized`, `properties_check_their_scope_and_element`, `midi_reaches_the_processor_as_midi_2_at_its_frame`, `a_sysex_from_audiotoolbox_past_the_limit_is_dropped_whole_and_counted`, `the_sysex_selector_refuses_a_sysex_before_initialize_and_drops_and_counts_one_past_the_limit`, `the_midi_event_selector_queues_a_message_at_its_frame_and_refuses_a_byte_that_starts_none`, `an_instance_initialized_again_renders_and_hears_no_midi_from_before`, `an_event_list_is_read_by_its_counts_and_a_message_its_packet_cuts_short_is_dropped`, `an_effect_offers_no_midi_selectors`, `a_main_thread_selector_on_another_thread_is_refused_and_counted_as_a_fault`, `the_instance_s_timer_ticks_the_plugin_on_the_run_loop_of_the_thread_that_opened_it`, `a_bypass_with_no_parameter_passes_the_input_through_drops_midi_and_ends_with_a_reset`, `a_bypass_parameter_and_the_bypass_property_follow_each_other`, `scheduled_parameter_events_land_at_once_and_a_ramp_at_its_end`, `a_unit_takes_its_input_from_another_unit_s_output_but_not_from_its_own`, `a_render_into_buffers_with_no_data_fills_the_component_s_own`, `the_first_render_error_waits_until_the_host_reads_it`, `an_instrument_with_an_input_bus_renders_silent_input_while_nothing_feeds_it`
+- test `crates/host/src/au/tests/listeners.rs`: `listeners_hear_a_set_property_and_notifications_surround_a_render`, `a_property_listener_hears_a_set_only_when_the_value_changed`, `a_listener_that_an_earlier_listener_removed_during_the_notification_is_not_called`, `a_listener_is_removed_with_its_data_or_with_any_data_it_was_added_with`, `a_render_notification_is_added_once_for_its_data_and_removed_with_it`
+- test `crates/host/src/au/tests/params.rs`: `parameters_are_listed_in_declaration_order_with_their_ranges_and_units`, `a_parameter_s_text_shows_a_given_value_or_the_current_one_and_text_reads_back_as_a_value`, `a_host_reads_and_writes_parameters_in_the_global_scope_and_writes_only_finite_values`, `a_skewed_range_shows_on_the_display_curve_whose_middle_lies_nearest_its_own`, `a_unit_that_audio_units_has_no_code_for_is_a_custom_unit_with_its_name`, `the_c_name_holds_as_much_of_the_name_as_fits_before_its_nul`
+- test `crates/host/src/au/tests/properties.rs`: `the_export_check_refuses_an_effect_with_no_layout_that_has_inputs`, `the_export_check_passes_an_instrument_with_no_inputs_and_an_effect_with_some`, `the_supported_channel_counts_leave_out_the_layouts_with_no_inputs_where_there_is_an_input_bus`, `an_effect_whose_first_layout_has_no_inputs_starts_its_input_bus_at_the_first_that_has`, `a_bus_s_sample_rate_is_its_format_s_and_changes_only_while_uninitialized`, `a_format_the_component_does_not_take_is_refused_and_a_layout_the_plugin_lacks_fails_initialize`, `while_a_connection_feeds_the_input_the_input_s_format_and_rate_are_the_source_s`, `a_connection_that_changes_the_input_s_format_notifies_its_listeners_before_the_connection_s`, `the_host_s_callbacks_read_back_as_set_with_zeros_past_what_an_older_host_passed`, `offline_rendering_is_a_setting_whose_listeners_hear_each_change`, `whether_the_component_keeps_buffers_of_its_own_is_set_for_each_bus_while_uninitialized`, `a_component_that_takes_midi_takes_midi_1_and_only_an_instrument_counts_its_instruments`, `the_latency_and_the_tail_are_in_seconds_at_the_output_s_rate_and_an_endless_tail_is_infinity`, `a_property_read_with_no_buffer_returns_its_size_and_one_into_a_short_buffer_its_first_bytes`, `a_property_set_needs_data_exactly_when_it_has_a_size_and_enough_of_it`
+- test `crates/host/src/au/tests/render.rs`: `a_render_takes_no_more_frames_than_the_buffers_that_initialize_built`, `a_render_whose_input_pull_fails_still_plays_the_block_on_silent_input`, `an_effect_that_nothing_feeds_plays_silent_input_and_returns_no_connection`, `a_render_of_another_bus_or_with_no_time_or_buffers_is_refused`, `a_block_that_did_not_play_is_marked_as_silence_and_one_that_played_is_not`, `an_input_that_its_source_marks_as_silence_is_silence`, `uninitialize_from_a_render_notification_is_refused_and_leaves_the_instance_initialized`, `uninitialize_from_the_input_callback_is_refused_and_leaves_the_instance_initialized`
+- test `crates/host/src/au/tests/state.rs`: `the_class_info_restores_the_state_it_was_read_with`, `a_class_info_of_version_0_or_1_restores_and_one_of_another_version_is_refused`, `a_class_info_without_hapto_s_block_restores_the_parameter_data_as_an_untitled_preset`, `a_class_info_restore_prefers_hapto_s_block_then_juce_s_then_the_parameter_data`, `the_present_preset_is_a_name_the_host_sets_and_a_factory_preset_is_refused`, `a_change_of_state_during_the_plugin_s_own_gestures_is_announced_as_the_last_one_ends`
+- test `crates/host/src/au/tests/view.rs`: `only_a_plugin_with_an_editor_offers_a_view`, `the_view_factory_describes_itself_with_the_plugin_s_name`, `a_host_on_another_thread_finds_the_same_view_with_no_fault_and_no_new_editor`
+- test `crates/host/tests/au_view.rs`: module, `a_view_opens_the_editor_passes_it_the_host_s_sizes_and_closes_it_when_freed`, `closing_the_instance_closes_the_editor_of_a_view_that_the_host_still_holds`, `each_view_has_an_editor_of_its_own_and_the_first_is_the_one_made_at_open`, `a_plugin_that_makes_no_editor_offers_no_view`
+- test `crates/host/src/engine/tests.rs`: `through_every_shell`, `Editing`, `a_release_closes_each_editor_that_a_view_still_holds_open`
+- test `crates/host/src/boundary/loom_models.rs`: `loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order`
+- test `crates/host/tests/alloc_gate.rs`: `a_render_through_the_audio_units_exporter_does_not_allocate`
 
 ## Parameters
 

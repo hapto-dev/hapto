@@ -7,6 +7,8 @@
 //! - A block of the host's MIDI through the VST3 exporter, in and back out.
 //! - MIDI past every room and note table, through the C interface and VST3.
 //! - The standalone exporter's audio side around the engine.
+//! - A render through the Audio Units exporter, as AudioToolbox calls it,
+//!   with the host's MIDI and parameter writes between renders.
 //! - A plugin's idle tick when nothing changed, which every instance runs
 //!   about 60 times a second.
 
@@ -737,4 +739,119 @@ fn a_block_through_the_standalone_exporter_does_not_allocate() {
     );
     assert_eq!(app.faults(), 0);
     drop(audio);
+}
+
+/// The Audio Units exporter, through its test host, which registers the
+/// plugin in this process and calls it through AudioToolbox, as a host on
+/// macOS calls it.
+#[cfg(all(feature = "au", feature = "test-host", target_os = "macos"))]
+#[allow(
+    unsafe_code,
+    reason = "AudioToolbox's call that adds a render notification, which says why it holds"
+)]
+mod audio_units {
+    use std::ffi::c_void;
+    use std::ptr::NonNull;
+
+    use hapto_host::au::{Output, TestHost};
+    use hapto_host::layout::AnyLayout;
+    use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+    use hapto_params::host_id;
+    use hapto_testkit::alloc::assert_no_allocations;
+    use objc2_audio_toolbox::{AudioUnitAddRenderNotify, AudioUnitRenderActionFlags};
+    use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp};
+
+    use super::{Gain, Listening};
+
+    /// Adds a hundredth to its input for each message it reads.
+    struct Reader;
+
+    impl Processor for Reader {
+        type Layout = AnyLayout;
+
+        fn process(&mut self, mut block: Block<'_, AnyLayout>) -> Status {
+            let heard = block.midi.iter().count() as f32 * 0.01;
+            for channel in block.audio.channels_mut() {
+                for sample in channel {
+                    *sample += heard;
+                }
+            }
+            Status::Continue
+        }
+    }
+
+    /// An effect that takes MIDI, an `aumf`, as `Listening` is.
+    struct Reading;
+
+    impl Plugin for Reading {
+        const INFO: PluginInfo = PluginInfo {
+            id: "dev.hapto.au-reading",
+            ..Listening::INFO
+        };
+        type Params = Gain;
+        type Processor = Reader;
+
+        fn new(_: Gain, _: Parts) -> Self {
+            Reading
+        }
+
+        fn activate(&mut self, _: &ProcessSetup) -> Reader {
+            Reader
+        }
+    }
+
+    /// The host's render notification, which counts the calls at `data`.
+    unsafe extern "C-unwind" fn notified(
+        data: NonNull<c_void>,
+        _flags: NonNull<AudioUnitRenderActionFlags>,
+        _time: NonNull<AudioTimeStamp>,
+        _bus: u32,
+        _frames: u32,
+        _list: *mut AudioBufferList,
+    ) -> i32 {
+        // SAFETY: the test's own count, which outlives the instance.
+        unsafe { *data.cast::<u32>().as_mut() += 1 };
+        0
+    }
+
+    #[test]
+    fn a_render_through_the_audio_units_exporter_does_not_allocate() {
+        let mut notifications = 0_u32;
+        let host = TestHost::<Reading>::new();
+        assert_eq!(host.feed(), Ok(()), "fed with 0.25");
+        let count = NonNull::from(&mut notifications).cast().as_ptr();
+        // SAFETY: an open instance, and a count that outlives it.
+        let status = unsafe { AudioUnitAddRenderNotify(host.unit(), Some(notified), count) };
+        assert_eq!(status, 0, "notified");
+
+        let gain = host_id("gain");
+        let between = || {
+            assert_eq!(host.midi([0x90, 60, 100], 0), Ok(()), "a note");
+            assert_eq!(host.set_parameter(gain, 0.25), Ok(()), "a write");
+            assert_eq!(host.parameter(gain), Ok(0.25), "a read");
+        };
+        // The host's buffers, made before the gate.
+        let mut output = Output::new(2, 512);
+
+        // AudioToolbox sets up what it needs at a unit's first calls, so the
+        // instance renders once and is then initialized again for the gate.
+        assert_eq!(host.initialize(), Ok(()));
+        between();
+        assert_eq!(host.render_into(&mut output, 512), Ok(()));
+        assert_eq!(host.uninitialize(), Ok(()));
+        assert_eq!(host.initialize(), Ok(()));
+
+        assert_no_allocations(
+            "renders through the Audio Units exporter, the first after Initialize on",
+            || {
+                for frames in [512, 1, 256] {
+                    between();
+                    assert_eq!(host.render_into(&mut output, frames), Ok(()));
+                }
+            },
+        );
+        assert_eq!(output.channel(0)[0], 0.26, "the input and the note");
+        drop(host);
+        assert_eq!(notifications, 2 * 4, "before and after each render");
+    }
 }

@@ -41,10 +41,11 @@ jobs:
       matrix:
         # A pull request takes macOS alone, and only the steps that show its
         # code lints and passes: Clippy with all features, Clippy of the MIDI
-        # devices for Windows, an audio output for the app's test, the tests in
-        # debug, and the page in a real web engine. That leg is the gate's one
-        # build of the VST3 exporter; a developer's Windows machine shows the
-        # rest. The full run takes both systems and every step.
+        # devices for Windows, Clippy of the Audio Units exporter alone, an
+        # audio output for the app's test, the tests in debug, and the page in
+        # a real web engine. That leg is the gate's one build of the VST3
+        # exporter; a developer's Windows machine shows the rest. The full run
+        # takes both systems and every step.
         os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-2025", "macos-15"]' || '["macos-15"]') }}
     runs-on: ${{ matrix.os }}
     env:
@@ -76,6 +77,12 @@ jobs:
         run: |
           rustup target add x86_64-pc-windows-msvc
           cargo clippy -p hapto-midi-devices --all-targets --target x86_64-pc-windows-msvc --locked -- -D warnings
+      # The Audio Units exporter builds on macOS alone, and a build with its
+      # feature alone is the only one that checks the engine's `cfg`
+      # attributes for it.
+      - name: Clippy (the Audio Units exporter alone)
+        if: runner.os == 'macOS'
+        run: cargo clippy -p hapto-host --no-default-features --features au --all-targets --locked -- -D warnings
       # Release builds drop debug assertions, so the code and the lints that
       # see it differ from the debug build's.
       - name: Clippy (release)

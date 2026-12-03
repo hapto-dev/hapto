@@ -3,6 +3,7 @@ use loom::sync::Arc;
 use loom::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use super::queue::{Queue, Timed};
 use super::{AudioSlot, MainThread, Refused};
 
 /// A processor whose state loom tracks.
@@ -129,5 +130,89 @@ fn loom_a_block_racing_an_activation_sees_one_whole_processor() {
             matches!((old, new), (1, 2) | (11, 2) | (1, 12)),
             "old {old}, new {new}"
         );
+    });
+}
+
+/// The room of the model's MIDI queue, small so that it fills in a few steps.
+const ROOM: usize = 2;
+
+/// The packet that producer `producer` pushes as its `index`th, with its
+/// tag in the offset and in every word, so a torn packet shows.
+fn tagged(producer: u32, index: u32) -> Timed {
+    let tag = producer * 10 + index;
+    Timed {
+        offset: tag,
+        words: [tag; 4],
+    }
+}
+
+/// The Audio Units exporter's MIDI queue, with room for two packets. This
+/// thread pushes two packets and another pushes one, while the render thread
+/// drains it once, and it is drained again once all three are done. Whatever
+/// the interleaving, the first packets that fit the room come out, every
+/// packet comes out whole and once, this thread's packets come out in the
+/// order it pushed them, and each one that found the queue full is counted as
+/// dropped. Then a queue filled past its room on one thread counts the
+/// packet that found no room.
+///
+/// This thread pushes after it starts the others, so loom's first run drains
+/// after every push, and its search then moves the drain earlier. Loom keeps
+/// only the last access to each atomic, so a drain that ran first would be
+/// hidden by the producer's own load of the slot before its store, and loom
+/// would find no race to try.
+#[test]
+fn loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order() {
+    loom::model(|| {
+        let queue = Arc::new(Queue::<ROOM>::new());
+        let other = {
+            let queue = Arc::clone(&queue);
+            loom::thread::spawn(move || queue.push(tagged(2, 1)))
+        };
+        let render = {
+            let queue = Arc::clone(&queue);
+            loom::thread::spawn(move || {
+                let mut taken = Vec::new();
+                let dropped = queue.drain(|packet| taken.push(packet));
+                (taken, dropped)
+            })
+        };
+        for index in 1..=2 {
+            queue.push(tagged(1, index));
+        }
+        other.join().expect("the other producer's thread");
+        let (mut taken, mut dropped) = render.join().expect("the render thread");
+        dropped += queue.drain(|packet| taken.push(packet));
+
+        let tags: Vec<u32> = taken.iter().map(|packet| packet.offset).collect();
+        for packet in &taken {
+            let tag = packet.offset;
+            assert!(
+                [11, 12, 21].contains(&tag),
+                "a packet that no thread pushed: {taken:?}"
+            );
+            assert_eq!(packet.words, [tag; 4], "torn: {taken:?}");
+        }
+        let first: Vec<u32> = tags.iter().copied().filter(|tag| tag / 10 == 1).collect();
+        assert!(
+            first.windows(2).all(|pair| pair[0] < pair[1]),
+            "out of order or twice: {tags:?}"
+        );
+        assert!(
+            tags.iter().filter(|&&tag| tag == 21).count() <= 1,
+            "twice: {tags:?}"
+        );
+        assert!(taken.len() >= ROOM, "the room always fits: {tags:?}");
+        assert_eq!(
+            taken.len() + dropped as usize,
+            3,
+            "{tags:?} taken and {dropped} counted"
+        );
+
+        for index in 0..=ROOM as u32 {
+            queue.push(tagged(3, index));
+        }
+        let mut count = 0;
+        assert_eq!(queue.drain(|_| count += 1), 1, "one past the room");
+        assert_eq!(count, ROOM);
     });
 }

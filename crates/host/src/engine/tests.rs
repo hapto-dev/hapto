@@ -5,7 +5,7 @@ use std::error::Error;
 use std::rc::Rc;
 
 use hapto_learn::{Config, LearnAudio, SESSION_KEY, Takes};
-#[cfg(feature = "vst3")]
+#[cfg(hapto_native_format)]
 use hapto_params::host_id;
 use hapto_params::{Declarer, Float, FloatDecl, Params, Value, audio_thread};
 use hapto_session::{ApplyError, Participant, Registration, Section};
@@ -14,6 +14,8 @@ use hapto_undo::{Bound, History};
 use serde_json::{Map, Value as Json};
 
 use super::process::tests::upgraded_cc;
+#[cfg(any(feature = "vst3", hapto_au))]
+use super::{EditorSlot, Engine, HostLink, Opened};
 use crate::faults::written;
 use crate::layout::Stereo;
 #[cfg(feature = "cabi")]
@@ -22,6 +24,10 @@ use crate::{
     AuCodes, Block, Category, Driver, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
     Tail, boundary_faults,
 };
+#[cfg(any(feature = "vst3", hapto_au))]
+use crate::{Editor, ParentWindow, Size};
+#[cfg(any(feature = "vst3", hapto_au))]
+use raw_window_handle::{RawWindowHandle, WebWindowHandle};
 
 /// The parameters every plugin here declares: one gain, which hosts list
 /// first.
@@ -152,12 +158,15 @@ struct Heard {
     other: usize,
 }
 
+/// The sample rate, in hertz, that every shell activates at.
+const SAMPLE_RATE: f64 = 48_000.0;
+
 /// A shell's test host, as the shared bodies drive it.
 trait Shell {
     /// What the shell's host was answered when the plugin refused a call.
     type Refused: std::fmt::Debug + PartialEq;
     fn create() -> Self;
-    /// Activates in stereo at 48 kHz for blocks of up to 64 frames.
+    /// Activates in stereo at [`SAMPLE_RATE`] for blocks of up to 64 frames.
     fn activate(&mut self) -> Result<(), Self::Refused>;
     fn deactivate(&mut self);
     /// Whatever the shell's host says as it starts processing.
@@ -169,10 +178,6 @@ trait Shell {
     const HOLDS_WRITES_WHILE_PROCESSING: bool;
     /// A block of 8 frames of `input` in place; the left channel after it.
     fn play(&mut self, input: f32) -> [f32; 8];
-    /// The same block on a thread of its own, as a host's audio thread,
-    /// with its processor told to panic or not; the left channel after it,
-    /// and what was written on that thread.
-    fn play_elsewhere(&mut self, input: f32, panic: bool) -> ([f32; 8], Vec<String>);
     /// A write of the gain through the host's controller.
     fn write(&mut self, normalized: f64);
     fn gain(&self) -> f64;
@@ -194,15 +199,33 @@ trait Shell {
 
 /// A shell's test host that can create an instance its plugin runs on
 /// another thread.
+#[cfg(any(feature = "vst3", feature = "cabi"))]
 trait Elsewhere: Shell {
     /// Creates the instance on another thread; this one calls it first.
     fn create_elsewhere() -> Self;
+    /// The same block on a thread of its own, as a host's audio thread,
+    /// with its processor told to panic or not; the left channel after it,
+    /// and what was written on that thread.
+    fn play_elsewhere(&mut self, input: f32, panic: bool) -> ([f32; 8], Vec<String>);
 }
 
 #[cfg(feature = "vst3")]
 impl<P: Plugin> Elsewhere for crate::vst3::TestHost<P> {
     fn create_elsewhere() -> Self {
         Self::created_elsewhere()
+    }
+
+    fn play_elsewhere(&mut self, input: f32, panic: bool) -> ([f32; 8], Vec<String>) {
+        let mut side = self.audio_side();
+        on_another_thread(
+            move || {
+                let (mut left, mut right) = ([input; 8], [input; 8]);
+                let block = &mut [&mut left[..], &mut right[..]];
+                assert_eq!(side.process_in_place(block, 8, &[]), Ok(()));
+                left
+            },
+            panic,
+        )
     }
 }
 
@@ -217,7 +240,7 @@ impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
 
     fn activate(&mut self) -> Result<(), Self::Refused> {
         // Refused while active, as the SDK has it; the setup stays.
-        let _ = self.setup(48_000.0, 64);
+        let _ = self.setup(SAMPLE_RATE, 64);
         crate::vst3::TestHost::activate(self)
     }
 
@@ -239,19 +262,6 @@ impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
         let block = &mut [&mut left[..], &mut right[..]];
         assert_eq!(self.process_in_place(block, 8, &[]), Ok(()));
         left
-    }
-
-    fn play_elsewhere(&mut self, input: f32, panic: bool) -> ([f32; 8], Vec<String>) {
-        let mut side = self.audio_side();
-        on_another_thread(
-            move || {
-                let (mut left, mut right) = ([input; 8], [input; 8]);
-                let block = &mut [&mut left[..], &mut right[..]];
-                assert_eq!(side.process_in_place(block, 8, &[]), Ok(()));
-                left
-            },
-            panic,
-        )
     }
 
     fn write(&mut self, normalized: f64) {
@@ -304,6 +314,18 @@ impl<P: Plugin + Send> Elsewhere for crate::cabi::TestHost<P> {
     fn create_elsewhere() -> Self {
         Self::created_elsewhere()
     }
+
+    fn play_elsewhere(&mut self, input: f32, panic: bool) -> ([f32; 8], Vec<String>) {
+        let side = self.audio_side();
+        on_another_thread(
+            move || {
+                let (mut left, mut right) = ([input; 8], [input; 8]);
+                side.process_in_place(&mut [&mut left, &mut right], 8);
+                left
+            },
+            panic,
+        )
+    }
 }
 
 #[cfg(feature = "cabi")]
@@ -316,7 +338,7 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
     }
 
     fn activate(&mut self) -> Result<(), Self::Refused> {
-        crate::cabi::TestHost::activate(self, 48_000.0, 64, Width::STEREO)
+        crate::cabi::TestHost::activate(self, SAMPLE_RATE, 64, Width::STEREO)
     }
 
     fn deactivate(&mut self) {
@@ -333,18 +355,6 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
         let (mut left, mut right) = ([input; 8], [input; 8]);
         self.process_in_place(&mut [&mut left, &mut right], 8);
         left
-    }
-
-    fn play_elsewhere(&mut self, input: f32, panic: bool) -> ([f32; 8], Vec<String>) {
-        let side = self.audio_side();
-        on_another_thread(
-            move || {
-                let (mut left, mut right) = ([input; 8], [input; 8]);
-                side.process_in_place(&mut [&mut left, &mut right], 8);
-                left
-            },
-            panic,
-        )
     }
 
     fn write(&mut self, normalized: f64) {
@@ -395,8 +405,116 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
     }
 }
 
+#[cfg(hapto_au)]
+impl<P: Plugin> Shell for crate::au::TestHost<P> {
+    type Refused = crate::au::Refused;
+    const HOLDS_WRITES_WHILE_PROCESSING: bool = false;
+
+    fn create() -> Self {
+        let host = Self::new();
+        assert_eq!(host.feed(), Ok(()));
+        host
+    }
+
+    fn activate(&mut self) -> Result<(), Self::Refused> {
+        // An initialized unit takes no new formats, and its `Initialize`
+        // changes nothing, so a host that sets it up again uninitializes it
+        // first.
+        assert_eq!(self.uninitialize(), Ok(()));
+        assert_eq!(self.set_buses(2, SAMPLE_RATE), Ok(()));
+        assert_eq!(self.set_max_frames(64), Ok(()));
+        self.initialize()
+    }
+
+    fn deactivate(&mut self) {
+        assert_eq!(self.uninitialize(), Ok(()));
+    }
+
+    fn start(&mut self) {}
+
+    fn ask_reset(&mut self) {
+        assert_eq!(self.reset(), Ok(()));
+    }
+
+    fn play(&mut self, input: f32) -> [f32; 8] {
+        self.set_input(input);
+        left_as_played(self.render(8, 2))
+    }
+
+    fn write(&mut self, normalized: f64) {
+        assert_eq!(self.set_normalized(host_id("gain"), normalized), Ok(()));
+    }
+
+    fn gain(&self) -> f64 {
+        self.normalized(host_id("gain"))
+    }
+
+    fn tick(&mut self) {
+        crate::au::TestHost::tick(self);
+    }
+
+    fn heard(&self) -> Heard {
+        use objc2_audio_toolbox::{kAudioUnitProperty_ClassInfo, kAudioUnitProperty_PresentPreset};
+
+        use crate::au::Told;
+        let told = self.told();
+        let count = |id| {
+            told.iter()
+                .filter(|&&told| told == Told::Property(id))
+                .count()
+        };
+        // A change of state is announced as the class info's and as the
+        // present preset's, which Logic listens to instead.
+        let state = count(kAudioUnitProperty_ClassInfo);
+        assert_eq!(count(kAudioUnitProperty_PresentPreset), state, "{told:?}");
+        Heard {
+            state,
+            other: told.len() - 2 * state,
+        }
+    }
+
+    fn tail(&self) -> u32 {
+        let seconds = crate::au::TestHost::tail(self).expect("a tail");
+        (seconds * SAMPLE_RATE).round() as u32
+    }
+
+    fn save(&self) -> Vec<u8> {
+        crate::au::TestHost::save(self).expect("saved")
+    }
+
+    fn load(&mut self, block: &[u8]) -> Result<(), Self::Refused> {
+        crate::au::TestHost::load(self, block)
+    }
+
+    fn expect_faults(&self, count: u64) {
+        crate::au::TestHost::expect_faults(self, count);
+    }
+
+    fn holds_learn_audio(&self) -> Option<bool> {
+        crate::au::TestHost::holds_learn_audio(self)
+    }
+}
+
+/// The left channel of an Audio Units render, as a host plays it. A render
+/// that the unit refuses because it is uninitialized plays as silence.
+#[cfg(hapto_au)]
+fn left_as_played(rendered: Result<Vec<Vec<f32>>, crate::au::Refused>) -> [f32; 8] {
+    match rendered {
+        Ok(channels) => channels[0].as_slice().try_into().expect("8 frames"),
+        Err(refused) => {
+            assert_eq!(
+                refused,
+                crate::au::Refused(objc2_audio_toolbox::kAudioUnitErr_Uninitialized),
+                "only an uninitialized unit refuses a render here"
+            );
+            [0.0; 8]
+        }
+    }
+}
+
 /// Runs `block` on a thread of its own with its processor told to panic or
 /// not, and answers its result and what was written on that thread.
+#[cfg(any(feature = "vst3", feature = "cabi"))]
 fn on_another_thread(
     block: impl FnOnce() -> [f32; 8] + Send,
     panic: bool,
@@ -415,23 +533,46 @@ fn on_another_thread(
 }
 
 /// Runs each shared body through every shell built, with `$plugin`.
+///
+/// Bodies listed after `Elsewhere` create their instance on another thread,
+/// so they skip Audio Units, which binds its plugin to the thread that opens
+/// it. Bodies listed after `Editing` open the plugin's editor, so they skip
+/// the C interface, which has none.
 macro_rules! through_every_shell {
     ($plugin:ident: $($body:ident),* $(,)?) => {
-        $(
-            mod $body {
-                #[cfg(feature = "vst3")]
-                #[test]
-                fn vst3() {
-                    super::$body::<crate::vst3::TestHost<super::$plugin>>();
-                }
-
-                #[cfg(feature = "cabi")]
-                #[test]
-                fn cabi() {
-                    super::$body::<crate::cabi::TestHost<super::$plugin>>();
-                }
-            }
-        )*
+        $(through_every_shell!(@body $plugin, $body, [vst3, cabi, au]);)*
+    };
+    (Elsewhere $plugin:ident: $($body:ident),* $(,)?) => {
+        $(through_every_shell!(@body $plugin, $body, [vst3, cabi]);)*
+    };
+    (Editing $plugin:ident: $($body:ident),* $(,)?) => {
+        $(through_every_shell!(@body $plugin, $body, [vst3, au]);)*
+    };
+    (@body $plugin:ident, $body:ident, [$($shell:ident),*]) => {
+        mod $body {
+            $(through_every_shell!(@test $plugin, $body, $shell);)*
+        }
+    };
+    (@test $plugin:ident, $body:ident, vst3) => {
+        #[cfg(feature = "vst3")]
+        #[test]
+        fn vst3() {
+            super::$body::<crate::vst3::TestHost<super::$plugin>>();
+        }
+    };
+    (@test $plugin:ident, $body:ident, cabi) => {
+        #[cfg(feature = "cabi")]
+        #[test]
+        fn cabi() {
+            super::$body::<crate::cabi::TestHost<super::$plugin>>();
+        }
+    };
+    (@test $plugin:ident, $body:ident, au) => {
+        #[cfg(hapto_au)]
+        #[test]
+        fn au() {
+            super::$body::<crate::au::TestHost<super::$plugin>>();
+        }
     };
 }
 
@@ -442,17 +583,21 @@ mod told;
 through_every_shell!(
     Probe:
     the_parameters_new_is_handed_are_the_ones_the_host_writes,
-    a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first,
     an_activation_while_active_rebuilds_and_recovers_a_panicked_processor,
     a_block_with_no_processor_is_silent,
     a_reset_runs_before_the_next_block_unless_an_activation_replaced_the_processor,
     a_controller_write_while_processing_is_held_off_only_where_the_host_sends_it_again,
     a_fault_on_the_audio_path_is_reported_at_the_next_tick_once_per_instance_and_kind,
     the_block_runs_marked_as_the_audio_thread_and_no_processor_drops_there,
-    created_on_one_thread_driven_from_a_second_and_played_on_a_third,
     a_finite_tail_never_reads_as_infinite,
     a_block_padded_with_nuls_loads_and_one_followed_by_anything_else_fails,
     a_release_reports_the_faults_no_tick_reported,
+);
+
+through_every_shell!(
+    Elsewhere Probe:
+    a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first,
+    created_on_one_thread_driven_from_a_second_and_played_on_a_third,
 );
 
 fn the_parameters_new_is_handed_are_the_ones_the_host_writes<S: Shell>() {
@@ -466,6 +611,7 @@ fn the_parameters_new_is_handed_are_the_ones_the_host_writes<S: Shell>() {
     );
 }
 
+#[cfg(any(feature = "vst3", feature = "cabi"))]
 fn a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first<S: Elsewhere>() {
     let mut host = S::create_elsewhere();
     host.write(0.5);
@@ -602,6 +748,7 @@ fn the_block_runs_marked_as_the_audio_thread_and_no_processor_drops_there<S: She
     assert_eq!(seen(|seen| (seen.drops, seen.drops_marked)), (2, 0));
 }
 
+#[cfg(any(feature = "vst3", feature = "cabi"))]
 fn created_on_one_thread_driven_from_a_second_and_played_on_a_third<S: Elsewhere>() {
     let mut host = S::create_elsewhere();
     host.write(0.5);
@@ -978,6 +1125,129 @@ fn an_activation_takes_no_audio_side_of_learn_while_learn_is_off<S: Shell>() {
 
 fn an_activation_takes_no_audio_side_of_learn_from_parts_the_plugin_dropped<S: Shell>() {
     an_activation_takes_no_audio_side_of_learn::<S>();
+}
+
+/// A shell's test host whose plugin's editor a view opens.
+#[cfg(any(feature = "vst3", hapto_au))]
+trait Editing: Shell {
+    /// Opens an editor as the shell's view opens one, through the engine,
+    /// and returns its slot, which the view would hold.
+    fn open_editor(&self) -> Rc<EditorSlot>;
+}
+
+/// Opens an editor of `engine`'s plugin as a view opens one, in a window
+/// that the editor never touches.
+#[cfg(any(feature = "vst3", hapto_au))]
+fn opened<P: Plugin, H: HostLink>(engine: &Engine<P, H>) -> Rc<EditorSlot> {
+    let main = engine.main().expect("this thread's");
+    let slot = engine.editor(&main).expect("an editor");
+    drop(main);
+    let parent = ParentWindow::new(RawWindowHandle::Web(WebWindowHandle::new(1)));
+    let opened = engine.open_editor(&slot, &parent, "busy");
+    assert!(matches!(opened, Opened::Yes), "{opened:?}");
+    slot
+}
+
+#[cfg(feature = "vst3")]
+impl<P: Plugin> Editing for crate::vst3::TestHost<P> {
+    fn open_editor(&self) -> Rc<EditorSlot> {
+        opened(self.component().engine().expect("initialized"))
+    }
+}
+
+#[cfg(hapto_au)]
+impl<P: Plugin> Editing for crate::au::TestHost<P> {
+    fn open_editor(&self) -> Rc<EditorSlot> {
+        opened(self.engine())
+    }
+}
+
+#[cfg(any(feature = "vst3", hapto_au))]
+thread_local! {
+    /// The calls of the editors of [`Shown`] on this thread.
+    static SHOWN: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Takes the calls of the editors of [`Shown`] since the last call.
+#[cfg(any(feature = "vst3", hapto_au))]
+fn shown() -> Vec<&'static str> {
+    SHOWN.take()
+}
+
+/// An editor that records its open and its close.
+#[cfg(any(feature = "vst3", hapto_au))]
+struct Panel;
+
+#[cfg(any(feature = "vst3", hapto_au))]
+impl Editor for Panel {
+    fn size(&self) -> Size {
+        Size {
+            width: 320,
+            height: 200,
+        }
+    }
+
+    fn open(&mut self, _parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
+        SHOWN.with_borrow_mut(|shown| shown.push("open"));
+        Ok(())
+    }
+
+    fn close(&mut self) {
+        SHOWN.with_borrow_mut(|shown| shown.push("close"));
+    }
+
+    fn set_size(&mut self, _size: Size) {}
+    fn set_scale(&mut self, _scale: f64) {}
+    fn tick(&mut self) {}
+}
+
+/// A plugin with an editor, a [`Panel`].
+#[cfg(any(feature = "vst3", hapto_au))]
+struct Shown(Gain);
+
+#[cfg(any(feature = "vst3", hapto_au))]
+impl Plugin for Shown {
+    const INFO: PluginInfo = Probe::INFO;
+    type Params = Gain;
+    type Processor = Adder;
+
+    fn new(params: Gain, _: Parts) -> Self {
+        Shown(params)
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Adder {
+        Adder(self.0.clone())
+    }
+
+    fn editor(&mut self) -> Option<Box<dyn Editor>> {
+        Some(Box::new(Panel))
+    }
+}
+
+#[cfg(any(feature = "vst3", hapto_au))]
+through_every_shell!(
+    Editing Shown:
+    a_release_closes_each_editor_that_a_view_still_holds_open,
+);
+
+#[cfg(any(feature = "vst3", hapto_au))]
+fn a_release_closes_each_editor_that_a_view_still_holds_open<S: Editing>() {
+    let host = S::create();
+    let (first, second) = (host.open_editor(), host.open_editor());
+    second.close();
+    assert_eq!(shown(), ["open", "open", "close"]);
+    drop(host);
+    assert_eq!(
+        shown(),
+        ["close"],
+        "the one still open, as the instance went"
+    );
+    drop((first, second));
+    assert_eq!(
+        shown(),
+        Vec::<&str>::new(),
+        "and none again as the views go"
+    );
 }
 
 /// Version 1 of its schema renamed `level` to `gain`.

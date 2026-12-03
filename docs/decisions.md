@@ -156,6 +156,7 @@ comments never cite an id: they state the reason in words, and
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
 | D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. | to confirm |
+| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come, and `cargo hapto` is to build the bundle. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -2310,7 +2311,9 @@ refused? (D60) Not applicable.
 **Rust.** `Result<(), Refused>`, for every call the plugin can refuse.
 `hapto_host::vst3::Refused` carries the `tresult` the plugin answered and names
 it when shown; `hapto_host::cabi::Refused` stands for the C interface's `false`,
-which carries nothing more. A test then pins the exact answer, or uses `?`.
+which carries nothing more. `hapto_host::au::Refused` carries the status that
+the component or AudioToolbox returned, and names it when shown. A test then
+pins the exact answer, or uses `?`.
 `save` answers `Result<Vec<u8>, Refused>` too, so the VST3 host's carries the
 `tresult` `getState` answered. A lookup (`parameter`, `text`, `parse`) answers
 `Option`.
@@ -4931,6 +4934,162 @@ name, such as `hapto-example-gain-standalone-1`.
   Rosetta, can't load.
 
 [History](decision-history.md#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos)
+
+### D122. The Audio Units exporter
+
+**Question and C++ Seam.** How does a plugin reach Logic, GarageBand and the
+other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114,
+D120) The C++ Seam built its Audio Units through JUCE's wrapper, and Hapto's
+JUCE adapter still can (D62, D65), but then a plugin needs JUCE and CMake in its
+build for the hosts that load only Audio Units.
+
+**Rust.** `hapto-host`'s `au` feature builds a native exporter of Audio Units
+version 2, and `export_au!` exports a plugin through it. The exporter builds on
+macOS alone. The macro is defined wherever the feature is on, so on any other
+system it refuses to build with a message of its own, as it does for a crate
+built with `panic = "abort"`. The exporter is a shell over the same engine as
+the VST3 exporter.
+
+The macro exports one factory function, `HaptoAudioUnitFactory`, which the
+bundle's `Info.plist` names. The factory makes one allocation for each instance,
+with AudioToolbox's interface at its start, and `Close` frees it. Each selector
+counts itself as in progress from its first line, so a `Close` that arrives
+while one is in progress, from inside it or on another thread, releases the
+engine and leaves the allocation in place, because that call still holds it. The
+component's type follows the plugin's category and MIDI. An effect with no MIDI
+input is an `aufx`, an effect with MIDI input an `aumf`, and an instrument an
+`aumu`. An effect needs a layout with inputs, because Logic and `auval` refuse
+an effect without an input bus, so `export_au!` refuses to build one. The lookup
+returns each selector's function under the selector's own prototype, which takes
+the instance as a reference. It returns null for a selector that the type has no
+use for, because AudioToolbox and `auval` treat an offered selector as
+supported, so an `aufx` offers no MIDI selectors.
+
+`Open` builds the engine bound to the thread that calls it, as VST3's
+`initialize` does, and starts the engine's timer on that thread's run loop
+(D53). A main-thread selector called on another thread is refused, which counts
+as a fault. The render and the parameter and MIDI selectors take no lock and
+allocate nothing. The MIDI selectors may be called on any thread, so they put
+each packet in a queue, and the next render takes them out. A non-real-time
+selector holds no lock while it calls the plugin, another unit or a host's
+callback.
+
+Each bus takes 32-bit floats, native, packed and non-interleaved, as Apple's
+base classes take them, and its format changes only while the instance is
+uninitialized. The component publishes the plugin's layouts as its channel
+counts. A plugin with an input bus starts it at the first layout that has
+inputs, and leaves the layouts without inputs out of its channel counts, because
+the bus always has channels. An input that another unit feeds takes that unit's
+format, which a host can't set while the connection lasts, and a connection that
+changes it notifies the format's listeners. `Initialize` builds the processor
+for the buses' formats and for the maximum frames per slice, which is 1,156
+until the host sets it, and at most Hapto's own limit of 65,536 (D72). A render
+keeps the order of Apple's base classes. It makes its checks, calls the
+notifications before it, pulls the input through a connection or a callback,
+plays the block, and calls the notifications after it. It checks its frames
+against the buffers that `Initialize` made as well as against the maximum,
+because a host may set another maximum while `Initialize` runs. An instrument
+whose input nothing feeds renders with silent input, an input that its source
+marks as silence is silence, and an output that the plugin leaves silent is
+marked so. A render whose input can't be pulled still plays its block on silent
+input and returns the pull's error, so the MIDI that waited for the block
+reaches the plugin on time and the host's buffers hold this block's output. The
+first error of a failed render is kept until the host reads it. An
+`Uninitialize` from a callback of the instance's own render is refused, because
+it would wait for that render forever.
+
+A plugin with a bypass parameter is bypassed through it, and the host's bypass
+property and the parameter follow each other. A plugin without one has its input
+passed through. Either way the plugin receives no MIDI while bypassed, and it is
+reset as it comes out of bypass, as Apple's base classes reset it.
+
+The parameters are listed in declaration order under their host ids, in their
+own units, with each one's range, unit, default and text from its declaration. A
+skewed range gets the display curve whose middle lies nearest its own, such as a
+logarithmic one for a frequency, so a host's own slider and automation lane
+follow the skew. A host's write lands at once, so a read returns it. A scheduled
+ramp lands at its end value, and a scheduled event that names no parameter
+leaves the others to apply. An edit that the plugin makes reaches the host
+through `AUEventListenerNotify`, as a gesture's begin, value and end.
+
+The component reports to the host that it takes MIDI 1.0, and the engine
+upgrades it to MIDI 2.0 (D114). It takes the host's MIDI 1.0 messages and event
+lists at their frames of the next render, before `Initialize` too, as JUCE's
+wrapper takes them. It takes a SysEx at the start of the next render, after
+`Initialize` only, as Apple's base classes take it. A SysEx longer than the
+engine takes whole is dropped and counted, as the other formats drop it.
+
+The class info holds the keys that every component's state has, with the
+parameters in the base classes' layout under `data`, and Hapto's saved block
+under `hapto-state`. A restore prefers Hapto's block, then the one that the JUCE
+adapter's component saved under `jucePluginState`, then `data`. It takes version
+0 and version 1, which an AUv3 writes, and refuses another component's state.
+The component has no factory presets, and the preset that a host sets is a name
+that the class info keeps. When state that the host doesn't list changes, the
+listeners of the class info and of the present preset are notified, because
+Logic listens to the preset alone. While a gesture is open, the notification
+waits until the gesture ends, because Logic records none of a gesture's changes
+when the preset changes inside it, as clap-wrapper found. A host's set of a
+format, the maximum frames, the bypass, a bus's allocation or the offline flag
+notifies the property's listeners only when its value changed. A connection, a
+render callback and a preset notify theirs on every set, and a restored class
+info notifies the present preset's, as Apple's base classes notify them. A
+listener that an earlier listener removed during the same notification isn't
+called.
+
+A plugin that makes an editor offers it as a Cocoa view, and one that makes none
+offers no view, so the host shows its own controls. The engine asks the plugin
+for its editor when the instance opens, on the instance's main thread, and keeps
+it for the first view, so a host may ask on any thread whether there is a view.
+The view factory and the view are Objective-C classes made at run time, a
+factory for each plugin and one view class. The factory's name holds a token of
+the plugin's type and of the loaded binary, and the view class's name a token of
+the binary, so two plugins, or two builds of one, never share a class. The
+runtime puts a class made at run time in the main bundle, so the `CocoaUI`
+property names that bundle, as JUCE's wrapper does. The factory describes itself
+with the plugin's name, which a host shows for the view. It finds its instance
+through a private property, whose value carries the plugin's token too, so one
+plugin's factory never reads another's instance. The view holds the editor's
+slot, passes the editor the size that the host gives the view, in points (D101),
+and closes the editor when it is freed on the main thread. AudioToolbox frees an
+instance at `Close` even while the host still shows its view, so the engine's
+release closes each editor that is still open. The engine does this for every
+exporter, but a VST3 host meets it less often, because a VST3 view keeps its
+component alive.
+
+On a Mac mini with macOS 26.3, `auval -strict` passed the example gain as an
+`aumf` and the example EQ as an `aufx`, each built into a bundle by hand.
+AudioToolbox there hands a host's `MusicDeviceMIDIEvent` and `MusicDeviceSysEx`
+to the event-list selector, one packet a call, and refuses a SysEx before
+`Initialize` itself. The exporter's tests register their plugins in the test's
+own process with `AudioComponentRegister` and drive them through AudioToolbox,
+and the engine's shared tests run through it as well. The allocation gate
+renders through it.
+
+Open: clap-wrapper's source says that Logic may call `Initialize` on a worker
+thread while the editor runs. The exporter refuses that call, so the plugin
+would not run there. Whether Logic does so, and how the engine would serve it,
+is unchecked. The view is unchecked in a real host. A render's error reaches the
+host when it reads it, but no listener is notified of it from the render thread.
+Automation that a host recorded against the JUCE-built component doesn't reach
+this one's parameters, because JUCE names each parameter by a hash of its own.
+MIDI out, factory presets, the context name, the CPU load and AUv3 are to come,
+and `cargo hapto` is to build the bundle.
+
+**Alternatives.** The alternatives were:
+
+- AUv3 first, an app extension that runs in a process of its own. It needs an
+  app to contain it and classes that the system loads, and every host on the
+  Mac that loads AUv3 loads AUv2 too.
+- JUCE's wrapper through the C interface (D64), which works now but puts JUCE
+  and CMake in the plugin's build.
+- An unbound engine for every plugin that is `Send`, as the C interface builds,
+  which would serve a host that initializes on another thread, at the cost of a
+  second way to build the engine.
+- Classes defined with objc2's `define_class!`, whose names are fixed when
+  Hapto is built, so two Hapto plugins in one host would collide.
+
+[History](decision-history.md#d122-the-audio-units-exporter)
 
 ## How to read this
 

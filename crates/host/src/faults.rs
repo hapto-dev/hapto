@@ -53,7 +53,7 @@ static TOTAL: AtomicU64 = AtomicU64::new(0);
 
 /// The kinds reported for faults outside any instance.
 #[cfg_attr(
-    not(any(feature = "vst3", feature = "cabi", feature = "standalone", test)),
+    not(any(hapto_exporter, test)),
     expect(
         dead_code,
         reason = "only a format's entry points run outside an instance"
@@ -98,10 +98,15 @@ static REPORTED: AtomicU16 = AtomicU16::new(0);
 /// ```
 #[cfg_attr(
     docsrs,
-    doc(cfg(any(feature = "vst3", feature = "cabi", feature = "standalone")))
+    doc(cfg(any(
+        feature = "vst3",
+        feature = "cabi",
+        feature = "standalone",
+        feature = "au"
+    )))
 )]
 #[cfg_attr(
-    not(any(feature = "vst3", feature = "cabi", feature = "standalone")),
+    not(hapto_exporter),
     expect(unreachable_pub, reason = "an exporter re-exports it at the root")
 )]
 pub fn boundary_faults() -> u64 {
@@ -236,7 +241,7 @@ fn count() {
 /// Records a fault outside any instance, and reports its kind the first
 /// time it happens in the process. The caller is not the audio thread.
 #[cfg_attr(
-    not(any(feature = "vst3", feature = "cabi", feature = "standalone", test)),
+    not(any(hapto_exporter, test)),
     expect(
         dead_code,
         reason = "only a format's entry points run outside an instance"
@@ -286,7 +291,7 @@ impl Faults {
     /// the instance, only when a line is written. Later ones are counted, as
     /// [`record`](Self::record) counts them. The caller is not the audio
     /// thread.
-    #[cfg(any(feature = "vst3", feature = "standalone"))]
+    #[cfg(hapto_editor)]
     pub(crate) fn record_with_reason(
         &self,
         fault: Fault,
@@ -422,5 +427,5 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) use tests::thread_faults;
-#[cfg(all(test, any(feature = "vst3", feature = "cabi", feature = "standalone")))]
+#[cfg(all(test, hapto_exporter))]
 pub(crate) use tests::written;

@@ -35,12 +35,21 @@ use crate::layout::Width;
 use crate::{Audio, Block, Event, EventList, Plugin, ProcessSetup, Processor, Status};
 
 /// The longest SysEx, in data bytes, that the engine's decoder joins, and that
-/// the VST3 exporter and the C interface hand it whole.
+/// the VST3 exporter, the C interface and the Audio Units exporter hand it
+/// whole.
 ///
 /// They read it here, not from `hapto-midi`, so a room that a plugin declares
 /// later changes one place. The standalone exporter hands over packets, and
 /// the decoder's join applies the limit to them.
 pub(crate) const SYSEX_BYTES: usize = hapto_midi::SYSEX_BYTES;
+
+/// Returns a SysEx's data bytes, which [`SYSEX_BYTES`] counts: its bytes
+/// without the F0 that may start them and the F7 that may end them.
+#[cfg(hapto_native_format)]
+pub(crate) fn sysex_data(bytes: &[u8]) -> &[u8] {
+    let data = bytes.strip_prefix(&[0xF0]).unwrap_or(bytes);
+    data.strip_suffix(&[0xF7]).unwrap_or(data)
+}
 
 /// What the audio thread works with while the plugin is active.
 #[derive(Debug)]
@@ -179,7 +188,7 @@ impl<R> Active<R> {
 /// note-off for every key of every channel at once, nor MIDI lost before the
 /// engine or on the way out.
 #[cfg_attr(
-    not(any(feature = "standalone", feature = "cabi", feature = "vst3", test)),
+    not(any(hapto_exporter, test)),
     expect(dead_code, reason = "no exporter is built")
 )]
 pub(crate) struct MidiIn<'a> {
@@ -191,7 +200,7 @@ impl MidiIn<'_> {
     /// room.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     #[cfg_attr(
-        not(any(feature = "standalone", feature = "cabi", feature = "vst3", test)),
+        not(any(hapto_exporter, test)),
         expect(dead_code, reason = "no exporter is built")
     )]
     pub(crate) fn push(&mut self, event: Event) {
@@ -246,11 +255,25 @@ impl MidiIn<'_> {
     /// Counts `count` messages that the host sent and the exporter did not
     /// read for lack of room, or that its host lost before them.
     #[cfg_attr(
-        not(any(feature = "cabi", feature = "vst3", test)),
+        not(any(hapto_hosted, test)),
         expect(dead_code, reason = "no exporter reads a host's claims")
     )]
     pub(crate) fn add_dropped(&mut self, count: u32) {
         self.arrivals.dropped = self.arrivals.dropped.saturating_add(count);
+    }
+
+    /// Counts `count` SysEx messages that the exporter dropped whole before
+    /// the block, as [`admit_sysex`](Self::admit_sysex) counts one that it
+    /// refuses.
+    #[cfg_attr(
+        not(hapto_au),
+        expect(
+            dead_code,
+            reason = "only the Audio Units exporter drops a SysEx before the block"
+        )
+    )]
+    pub(crate) fn add_dropped_sysex(&mut self, count: u32) {
+        self.arrivals.sysex = self.arrivals.sysex.saturating_add(count);
     }
 
     /// Returns whether a SysEx of `bytes` data bytes in `packets` packets goes

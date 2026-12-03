@@ -1489,6 +1489,45 @@ which are points on macOS, because a VST3 view on macOS gives its size in
 points. The app's build script and `cargo hapto dev` went back to one list of
 systems, because the dev host runs wherever the app does.
 
+### D122. The Audio Units exporter
+
+[The decision](decisions.md#d122-the-audio-units-exporter)
+
+On 2026-12-03 the owner chose Audio Units version 2 first, over AUv3, because
+every host on the Mac that loads AUv3 loads AUv2 too, and AUv2 needs no app to
+contain it.
+
+While the exporter was built, also on 2026-12-03, the plan to build a `Send`
+plugin's engine unbound, as the C interface does, gave way to binding every
+plugin to the thread that opens it, as VST3 does. An unbound engine needs a
+timer that the instance owns, so that way is left open until a host shows that
+it needs it. `auval` first ran over SSH and found no component in the user's
+folder, because only the system's registrar runs there, and it reads the
+system's folder alone. It passed once it ran in the user's desktop session,
+after that session's registrar was restarted to read the new bundle.
+
+An audit on the same day found that every render allocated, that a `Close`
+from inside another call freed the instance under that call, and that the
+engine dropped outside a panic guard. It also found that MIDI waited through a
+bypass, that the host's maximum frames had no limit, and that the plugin's
+token was a generic function's address, which can differ between compilation
+units. The owner chose to fix every finding and to leave Logic's `Initialize`
+on a worker thread open. The same work moved the CoreFoundation code onto
+`objc2-core-foundation`, announced state through the present preset for
+Logic, and read the JUCE adapter's state.
+
+A second audit on the same day found that a render checked its frames against
+the maximum that the host had set, not against the buffers that `Initialize` had
+made, so a host that set the maximum on another thread during `Initialize` could
+have the plugin read and write past them. It also found that the MIDI selectors
+didn't count themselves as in progress for `Close`, that a failed input pull
+dropped the MIDI that waited, and that a listener removed during a notification
+was still called. Asking whether the plugin has an editor made one, and was
+refused off the main thread, so the editor is now made once, at `Open`. The
+owner chose to fix every finding, to refuse an effect without an input bus at
+compile time, and to share the SysEx length rule and the feature sets of the
+engine's `cfg` attributes, which `build.rs` now names.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

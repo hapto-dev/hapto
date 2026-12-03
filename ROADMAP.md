@@ -24,8 +24,9 @@ the design of what is decided and waiting.
   the Windows one is, with the page in its window. The scheduled CI lanes
   return with it: the nightly and weekly workflows and the JUCE adapter's
   macOS build, which are started by hand until then.
-- **The page in more formats.** The JUCE adapter shows a plugin's editor,
-  which brings the page to AU hosts first. A standalone app and AAX follow.
+- **The page in more formats.** The Audio Units exporter shows the page in
+  AUv2 hosts, and the JUCE adapter's editor is to bring it to AUv3 hosts. A
+  standalone app and AAX follow.
 - **MIDI through the exporters.** MIDI in and out for a plugin in a host, and
   with it MIDI learn in VST3.
 - **More for the page.** The hooks the page's README lists as

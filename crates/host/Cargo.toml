@@ -1,6 +1,6 @@
 [package]
 name = "hapto-host"
-description = "The format-agnostic plugin trait, and its VST3, C ABI and standalone exporters behind features"
+description = "The format-agnostic plugin trait, and its VST3, Audio Units, C ABI and standalone exporters behind features"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -36,12 +36,22 @@ vst3 = ["dep:vst3", "dep:windows-sys", "dep:libc"]
 # The C ABI and generated header the JUCE adapter (AU, AUv3, AAX, hosting)
 # is driven by.
 cabi = []
+# Audio Units (AUv2), natively in Rust, on macOS: parameters, state, MIDI in,
+# and the editor as the component's Cocoa view. Elsewhere it builds nothing.
+au = [
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-audio-toolbox",
+    "dep:objc2-core-audio-types",
+    "dep:objc2-core-foundation",
+    "dep:objc2-foundation",
+]
 # The standalone exporter, `standalone::Standalone`: a plugin as an app of its
 # own, which `hapto-standalone` makes.
 standalone = []
-# The test hosts, `vst3::TestHost` and `cabi::TestHost`, which drive a plugin
-# through an exporter in tests: for a plugin crate's dev-dependencies, so a
-# shipping plugin carries none of it.
+# The test hosts, `vst3::TestHost`, `cabi::TestHost` and, with `au` on macOS,
+# `au::TestHost`, which drive a plugin through an exporter in tests: for a
+# plugin crate's dev-dependencies, so a shipping plugin carries none of it.
 test-host = ["dep:x11rb", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 # `manifest_info!`, which writes a plugin's `PluginInfo` from its manifest's
 # `[package.metadata.hapto]`, checked while compiling.
@@ -76,17 +86,38 @@ windows-sys = { workspace = true, optional = true, features = [
 x11rb = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
 
-# The test host's windows on macOS.
+# The test host's windows on macOS, and the Audio Units exporter.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true, optional = true }
 objc2-app-kit = { workspace = true, optional = true }
-objc2-foundation = { workspace = true, optional = true }
+objc2-foundation = { workspace = true, optional = true, features = ["NSString"] }
+objc2-audio-toolbox = { workspace = true, optional = true, features = [
+    "AUComponent",
+    "AudioComponent",
+    "AudioUnitProperties",
+    "AudioUnitUtilities",
+    "MusicDevice",
+    "objc2-core-audio-types",
+    "objc2-core-foundation",
+] }
+objc2-core-audio-types = { workspace = true, optional = true }
+objc2-core-foundation = { workspace = true, optional = true, features = [
+    "CFArray",
+    "CFBase",
+    "CFBundle",
+    "CFData",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+    "CFURL",
+] }
 
 [target.'cfg(loom)'.dependencies]
 loom.workspace = true
 
 [dev-dependencies]
 hapto-testkit.workspace = true
+libtest-mimic.workspace = true
 proptest.workspace = true
 
 # The test host's windows, which the crate's own tests build too.
@@ -97,6 +128,13 @@ x11rb.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
+
+# The Audio Units view's tests, which run on the main thread, because AppKit
+# makes views only there.
+[[test]]
+name = "au_view"
+harness = false
+required-features = ["au", "test-host"]
 
 [lints]
 workspace = true

@@ -7,29 +7,37 @@
 //! offers one, and moves to the next when that frame goes.
 
 use std::ptr::NonNull;
+#[cfg(feature = "vst3")]
 use std::rc::{Rc, Weak};
 use std::sync::{MutexGuard, PoisonError};
 
+#[cfg(feature = "vst3")]
 use ::vst3::ComPtr;
+#[cfg(feature = "vst3")]
 use ::vst3::Steinberg::Linux::IRunLoop;
 
+#[cfg(feature = "vst3")]
+use super::EditorSlot;
 use super::timer::{Handle, Source, Tick, Timer};
-use super::{EditorSlot, Engine, HostLink, OnThread};
+use super::{Engine, HostLink, OnThread};
 use crate::Plugin;
 use crate::faults::Fault;
 
 /// The run loops that editors' frames offer, in the order that the editors
 /// first offered one.
+#[cfg(feature = "vst3")]
 #[derive(Default)]
 pub(super) struct FrameLoops(Vec<FrameLoop>);
 
 /// The run loop that one editor's frame offers.
+#[cfg(feature = "vst3")]
 struct FrameLoop {
     /// The editor whose view's frame offered it.
     editor: Weak<EditorSlot>,
     run_loop: ComPtr<IRunLoop>,
 }
 
+#[cfg(feature = "vst3")]
 impl FrameLoops {
     /// Records the run loop that `editor`'s frame offers, or `None` when it
     /// offers none or goes. An editor keeps its place when its frame changes,
@@ -94,6 +102,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 
     /// Lets editors' frames drive the timer, for an instance whose host
     /// passed no run loop of its own. Thread: main.
+    #[cfg(feature = "vst3")]
     pub(crate) fn tick_from_frames(&self) {
         if let Some(on_thread) = self.on_thread() {
             on_thread
@@ -107,6 +116,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// `None` when its frame offers none or goes, and moves the timer to the
     /// first frame's run loop. It does nothing unless frames drive the timer.
     /// Thread: main.
+    #[cfg(feature = "vst3")]
     pub(crate) fn set_frame_run_loop(
         &self,
         editor: &Rc<EditorSlot>,
@@ -161,7 +171,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     }
 
     /// Returns the running timer's handle.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "vst3"))]
     pub(crate) fn timer_handle(&self) -> Option<Handle> {
         self.handle_slot().clone()
     }

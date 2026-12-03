@@ -2,9 +2,6 @@
 //! its view as the pointer.
 
 use std::ffi::{CStr, c_void};
-use std::ptr::NonNull;
-
-use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
 
 use crate::ParentWindow;
 
@@ -18,8 +15,5 @@ pub(super) const TAKES_SCALE: bool = false;
 
 /// Returns the host's view as an editor takes it, or `None` for null.
 pub(super) fn parent_window(parent: *mut c_void) -> Option<ParentWindow> {
-    let view = NonNull::new(parent)?;
-    Some(ParentWindow::new(RawWindowHandle::AppKit(
-        AppKitWindowHandle::new(view),
-    )))
+    ParentWindow::app_kit(parent)
 }

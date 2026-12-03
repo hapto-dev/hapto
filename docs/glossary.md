@@ -125,9 +125,10 @@ one step, or every step a [transaction](#transaction) recorded
 
 ### Exporter
 
-The code that turns one plugin format's calls into calls on a plugin: VST3, the
-C interface the JUCE adapter drives, and the standalone one, for a plugin as an
-app of its own with no host; CLAP's is planned, not built. The exporters are
+The code that turns one plugin format's calls into calls on a plugin: VST3,
+Audio Units version 2 on macOS, the C interface the JUCE adapter drives, and the
+standalone one, for a plugin as an app of its own with no host; CLAP's is
+planned, not built. The exporters are
 thin shells over one core, the engine ([hapto-host](../crates/host/src/lib.rs)).
 
 ### Fault

@@ -50,6 +50,7 @@ fn register() -> bool {
 }
 
 /// Unregisters the window class.
+#[cfg(feature = "vst3")]
 pub(super) fn unregister() {
     if REGISTERED.swap(false, Ordering::AcqRel) {
         // SAFETY: the class that the plugin's module registered. A dropped
@@ -86,7 +87,7 @@ impl Handle {
 
     /// Returns whether the window procedure finds no tick, because the timer
     /// was dropped, which destroyed its window, or detached.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "vst3"))]
     pub(super) fn is_detached(self) -> bool {
         // SAFETY: reads the user data of a window that the plugin's module
         // made, from any thread. A destroyed window's read returns 0, as a

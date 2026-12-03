@@ -3,9 +3,10 @@
 //! A plugin implements [`Plugin`] once, with no knowledge of any format. An
 //! exporter, a module behind the cargo feature of its name, projects it into
 //! one format, as a thin shell over the core all exporters share: the `vst3`
-//! module natively, the `cabi` module as a C ABI plus a generated header,
-//! and the `standalone` module for an app of the plugin's own, with no host.
-//! One generic JUCE adapter turns the C ABI into AU, AUv3, AAX and hosting.
+//! module natively, the `au` module natively as Audio Units version 2 on
+//! macOS, the `cabi` module as a C ABI plus a generated header, and the
+//! `standalone` module for an app of the plugin's own, with no host. One
+//! generic JUCE adapter turns the C ABI into AUv3, AAX and hosting.
 //!
 //! Hapto builds each instance's [`Parts`], its parameter set, session and
 //! saved state, from the plugin's declarations, and hands them to
@@ -34,9 +35,9 @@
 //! # Examples
 //!
 //! A plugin is one [`Plugin`] impl and one export macro at the root of its
-//! crate: `export_vst3!` for a VST3 module, or `export_cabi!` for the JUCE
-//! adapter's static library. [`Plugin::idle`]'s example adds undo and MIDI
-//! learn.
+//! crate: `export_vst3!` for a VST3 module, `export_au!` for an Audio Unit,
+//! or `export_cabi!` for the JUCE adapter's static library.
+//! [`Plugin::idle`]'s example adds undo and MIDI learn.
 //!
 //! ```no_run
 //! use hapto_host::layout::Stereo;
@@ -122,6 +123,12 @@
 // docs.rs shows which feature each gated item needs.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+#[cfg(hapto_au)]
+#[cfg_attr(docsrs, doc(cfg(feature = "au")))]
+#[allow(unsafe_code, reason = "a host boundary: every block says why it holds")]
+pub mod au;
+#[cfg(feature = "au")]
+mod au_export;
 mod audio;
 mod data_folder;
 mod editor;
@@ -145,13 +152,13 @@ mod boundary;
 pub mod cabi;
 #[allow(unsafe_code, reason = "a host boundary: every block says why it holds")]
 #[cfg_attr(
-    not(any(feature = "vst3", feature = "cabi", feature = "standalone")),
+    not(hapto_exporter),
     expect(dead_code, reason = "only an exporter drives the engine")
 )]
 mod engine;
 #[allow(unsafe_code, reason = "a host boundary: every block says why it holds")]
 #[cfg_attr(
-    not(any(feature = "vst3", feature = "cabi", feature = "standalone")),
+    not(hapto_exporter),
     expect(dead_code, reason = "only an exporter drives the core")
 )]
 mod faults;
@@ -174,7 +181,7 @@ pub use boundary::ParentWindow;
 #[doc(hidden)]
 pub use data_folder::{NoDataFolder, data_folder, plugin_folder, runtime_folder};
 pub use editor::{Editor, Size};
-#[cfg(any(feature = "vst3", feature = "cabi", feature = "standalone"))]
+#[cfg(hapto_exporter)]
 pub use faults::boundary_faults;
 #[doc(hidden)]
 pub use faults::report_line;

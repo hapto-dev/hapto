@@ -59,17 +59,17 @@ and `app-…`, are safe to delete.
 
 `.github/workflows/ci.yml` runs in two sizes.
 
-**A pull request** takes a thin gate, in about three minutes: what a
-developer's own Windows machine cannot show, and the checks that cost seconds.
-Those are `linux`, the macOS leg of `rust` (five steps: Clippy with all
-features, Clippy of the MIDI devices for Windows, an audio output for the app's
-test, Test, and the page in a real web engine), `core builds alone`, `loom
-models`, `benchmarks`, `page`, `hapto.h`
-and `protocol shape history`. It runs once the pull request is ready
-for review. A draft runs nothing, and `main` is not tested again after a
-merge: the squash of a branch rebased onto `main` is the tree its pull request
-tested. So before a pull request, the commands above marked for it are run on
-the developer's machine, where they cover Windows.
+**A pull request** takes a thin gate, in about three minutes: what a developer's
+own Windows machine cannot show, and the checks that cost seconds. Those are
+`linux`, the macOS leg of `rust` (six steps: Clippy with all features, Clippy of
+the MIDI devices for Windows, Clippy of the Audio Units exporter alone, an audio
+output for the app's test, Test, and the page in a real web engine), `core
+builds alone`, `loom models`, `benchmarks`, `page`, `hapto.h` and `protocol
+shape history`. It runs once the pull request is ready for review. A draft runs
+nothing, and `main` is not tested again after a merge: the squash of a branch
+rebased onto `main` is the tree its pull request tested. So before a pull
+request, the commands above marked for it are run on the developer's machine,
+where they cover Windows.
 
 **The full run** is the same workflow started by hand, from any branch. It
 takes every lane in the table, the Windows leg of `rust`, every step of both
@@ -87,12 +87,13 @@ real-time sanitizer, which needs Linux.
 | --- | --- |
 | `rust` (Windows, macOS): Format | The code is formatted. |
 | `rust`: Clippy, default features and all features | No warning, including the workspace's doc and panic lints, with each feature set. |
-| `rust`: Test | Every test passes in debug, where contract assertions fire: the drift gates, the allocation gates and the example EQ's golden-file parity test included. On macOS the leg first installs BlackHole, a virtual output, so that the runner always has a default output. The app's test plays a block to it through the app and through its dev host, and checks that each keeps its saved block when its stdin closes and when the app menu's Quit ends it (`crates/standalone/tests/app.rs`). |
+| `rust` (macOS): Clippy (the Audio Units exporter alone) | No warning in a build with the `au` feature alone, the only build that compiles the engine for Audio Units and no other exporter, so a `cfg` attribute that leaves Audio Units out shows there. |
+| `rust`: Test | Every test passes in debug, where contract assertions fire: the drift gates, the allocation gates and the example EQ's golden-file parity test included. On macOS the leg first installs BlackHole, a virtual output, so that the runner always has a default output. The Audio Units exporter's tests drive their plugins through `hapto_host::au::TestHost` (`crates/host/src/au/tests.rs` and the modules under `crates/host/src/au/tests/`). The view's tests need the main thread, so `crates/host/tests/au_view.rs` runs them itself, one at a time on the main thread, through `libtest-mimic`. The app's test plays a block to it through the app and through its dev host, and checks that each keeps its saved block when its stdin closes and when the app menu's Quit ends it (`crates/standalone/tests/app.rs`). |
 | `rust` (macOS): The page in a real web engine | The page tests that run by hand on Windows pass in WKWebView, through the VST3 exporter, in windows that are never shown. The page also refuses a host's view that is in no window, and the hand-back makes the host's view the window's first responder again. The tests' own runner, `tests/hidden_window/main.rs`, runs them one at a time on the main thread, and says why. |
 | `rust`: Clippy (release) | No warning with debug assertions off, where the code under `cfg(debug_assertions)` drops out. |
 | `rust`: Test (release) | Every test and doc test passes in optimised code with no debug assertions, which is what a host runs: the audio-thread mark's release half and the doc examples that read it included. |
 | `rust`: Allocation gates (release) | The audio path still does not allocate in optimised code, which is what a host runs. |
-| `rust`: Gate matrix (release) | The example EQ through both exporters allocates nothing and equals the processor driven directly, across block sizes, sample rates and layouts (section 2). |
+| `rust`: Gate matrix (release) | The example EQ through the VST3 exporter and the C interface allocates nothing and equals the processor driven directly, across block sizes, sample rates and layouts (section 2). |
 | `rust`: Docs | Every doc builds with no warning, broken link included. |
 | `doc examples` (Windows, pinned nightly) | Every struct, enum, trait, function and macro a user can reach has a Rust example, in every library crate under `crates/` (see [Doc examples](#doc-examples)). |
 | `linux` | The code is formatted. Every crate builds with its default features, which build the examples as VST3 modules, and passes clippy, its tests, gates and matrix on Linux. The VST3 view's tests run in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). The gain's and the MIDI probe's standalone apps build and pass clippy with hapto-standalone's `dev-host` and `pipewire` features on. The app runs in Xvfb's X server, plays a block to ALSA's null device, and quits keeping its saved block once its stdin closes, and so does its dev host, whose bar and settings window each open in a helper of their own (`crates/standalone/tests/app.rs`). Against a PipeWire of its own, with a null sink as its audio output and WirePlumber to link the app's node to it, the app's PipeWire client starts, plays and stops its node three times, once directly and once under valgrind, and the app and its dev host play a block through PipeWire (`scripts/run-audio-server-tests.sh`). |
@@ -174,16 +175,19 @@ What keeps that true:
 
   `hapto_host::vst3::TestHost` drives a plugin through the VST3 exporter's own
   COM interfaces, its editor's view included (`TestHost::view`).
-  `hapto_host::cabi::TestHost` drives it through the C interface's table, as
-  the JUCE adapter calls it. A call the plugin may refuse
-  answers `Result<(), Refused>`: the VST3 host's `Refused` carries the
-  `tresult`, the C interface's stands for its `false`, so a test pins what the
-  host was told. Both exist only with `hapto-host`'s `test-host` feature, which
-  a plugin crate turns on in its dev-dependencies, so a shipping plugin carries
-  neither. When dropped, each checks that its instance had no fault on any
-  thread, less the faults the test declares with `expect_faults`. A test that
-  provokes one on purpose declares it and checks that the count moved by exactly
-  one.
+  `hapto_host::cabi::TestHost` drives it through the C interface's table, as the
+  JUCE adapter calls it. On macOS, with the `au` feature,
+  `hapto_host::au::TestHost` registers the plugin's component in the test's own
+  process and drives it through AudioToolbox, its listeners, render callback and
+  Cocoa view included. A call that the plugin may refuse returns `Result<(),
+  Refused>`. The VST3 host's `Refused` carries the `tresult`, the C interface's
+  stands for its `false`, and the Audio Units host's carries the status that the
+  component or AudioToolbox returned, so a test pins what the host was told. The
+  three exist only with `hapto-host`'s `test-host` feature, which a plugin crate
+  turns on in its dev-dependencies, so a shipping plugin carries none of them.
+  When dropped, each checks that its instance had no fault on any thread, less
+  the faults the test declares with `expect_faults`. A test that provokes one on
+  purpose declares it and checks that the count moved by exactly one.
 
 ## 2. The audio path does not allocate
 
@@ -208,7 +212,10 @@ which checks the gate itself, and so does `hapto-bridge`, whose tick runs on
 every main-thread tick of an open editor and allocates nothing while nothing
 moved. `hapto-standalone`'s audio path is private to the crate, so its gate
 reaches it through `hapto_standalone::gate`, a hidden module open to the gate
-alone. Each:
+alone. On macOS, `hapto-host`'s gate also renders through the Audio Units
+exporter with `hapto_host::au::TestHost`, as AudioToolbox calls it, into an
+`Output` made before the gate, so the test host's render allocates nothing
+either. Each:
 
 1. installs the counting allocator once: `hapto_testkit::install_alloc_gate!();`
 2. builds and activates what it tests outside the gate, where allocating is
@@ -254,14 +261,16 @@ attributes on the module or the function. The lints are `indexing_slicing`,
 are the UMP readers and event list, learn's dispatch, and the parameter store
 and its host event queue. The rest are the exporter core's process path,
 automation walk and channel staging (`crates/host/src/boundary/channels.rs`),
-the VST3 exporter's MIDI in and out, the MIDI crate's decoder, block lists and
+the VST3 exporter's MIDI in and out, the Audio Units exporter's render
+(`crates/host/src/au/render.rs`) and MIDI queue
+(`crates/host/src/boundary/queue.rs`), the MIDI crate's decoder, block lists and
 encoder, the devices crate's rings, reader and writer, and the example EQ's
-filters and block. A site that cannot fail says why in an
-`#[expect(..., reason = "...")]`.
+filters and block. A site that cannot fail says why in an `#[expect(..., reason
+= "...")]`.
 
-`examples/eq/tests/matrix.rs` runs the example EQ through both exporters under
-the allocation gate. It runs in debug and release, with the audio-thread mark
-held. The matrix covers:
+`examples/eq/tests/matrix.rs` runs the example EQ through the VST3 exporter and
+the C interface under the allocation gate. It runs in debug and release, with
+the audio-thread mark held. The matrix covers:
 
 - eight block sizes (1, 2, 31, 32, 64, 512, 4,096 and 8,192 frames);
 - six rates (44.1, 48, 88.2, 96, 176.4 and 192 kHz);
@@ -280,10 +289,12 @@ run, plays the matrix at random for `HAPTO_SOAK_SECONDS` and prints the seed it
 used (`HAPTO_SOAK_SEED` repeats a run).
 
 The standalone exporter is left out of the matrix and of the engine's rules
-tests, which run each rule through the VST3 and C interface test hosts. It
-drives the same engine with no host writes and no automation, which most of
-their checks are about. Its own code around the engine is under `hapto-host`'s
-allocation gate.
+tests, which run each rule through the other exporters' test hosts. It drives
+the same engine with no host writes and no automation, which most of their
+checks are about. Its own code around the engine is under `hapto-host`'s
+allocation gate. The Audio Units exporter is left out of the matrix, which runs
+the same on every system, and `hapto-host`'s allocation gate renders through it
+on macOS.
 
 The example EQ's parity output must also equal its golden file. That test runs
 on Windows only.
@@ -331,7 +342,9 @@ audio thread's entry points. These carry it, in `hapto-host`:
   (`crates/host/src/cabi/mod.rs`) and the VST3 exporter's `process` and
   `setProcessing` (`crates/host/src/vst3/component.rs`): the calls that carry
   the audio-thread mark. The VST3 exporter does not build for Linux, so its
-  marks are compiled on Windows and macOS and never run under the sanitizer.
+  marks are compiled on Windows and macOS and never run under the sanitizer;
+- the Audio Units exporter's `render` (`crates/host/src/au/render.rs`), which
+  builds on macOS alone, so its mark is never run under the sanitizer either.
 
 The parameter store's audio-side reads and writes (`crates/params/src/set.rs`,
 `host_events.rs`), learn's audio side (`crates/learn/src/audio.rs`), the UMP
@@ -408,14 +421,22 @@ The exporters' test hosts drive an instance as impolitely as real hosts do:
   loop (`with_timer`, `pump_until`), or on Linux through the host's run loop
   (`fire_run_loop_timers`).
 
-The rules the exporters share are tested through both test hosts with one body
-each (`crates/host/src/engine/tests.rs`). The thread timer on macOS runs only
-in CI's macOS job. The run loop timer, which a Linux VST3 host drives, runs
-on every system against the test host's run loop (`TestRunLoop`), passed in
-the factory's context, in `initialize`'s, only in views' frames, or nowhere.
-A test fires that loop by hand, from another thread too, so it waits on no
-clock. The tests that give views frames run only where the exporter offers a
-view, on Windows and Linux.
+The rules the exporters share are tested through every exporter's test host with
+one body each (`crates/host/src/engine/tests.rs`). The hosts are VST3's, the C
+interface's and, on macOS, the Audio Units exporter's, which registers its
+plugin in the test's own process and drives it through AudioToolbox. Audio Units
+binds a plugin to the thread that opens it, so the two bodies that make an
+instance on one thread and run it on another run through the other two alone.
+The body that checks that a release closes each editor still open runs through
+VST3 and Audio Units alone, because the C interface has no editor. It opens each
+editor through the engine, as the exporters' views do, because a VST3 view keeps
+its instance alive, so a real view never meets a release while it is open. The
+thread timer on macOS runs only in CI's macOS job. The run loop timer, which
+a Linux VST3 host drives, runs on every system against the test host's run loop
+(`TestRunLoop`), passed in the factory's context, in `initialize`'s, only in
+views' frames, or nowhere. A test fires that loop by hand, from another thread
+too, so it waits on no clock. The tests that give views frames run only where
+the exporter offers a view, on Windows and Linux.
 
 Two tools cover what real threads cannot make happen on demand:
 
@@ -479,7 +500,12 @@ Two tools cover what real threads cannot make happen on demand:
   - the same ring's marks: each loss is read once, at its place, on the
     first entry pushed after what found no room, or once the ring is empty if
     nothing came after, and a device's close after every packet it pushed
-    (`crates/midi-devices/src/ring.rs`).
+    (`crates/midi-devices/src/ring.rs`);
+  - the Audio Units exporter's MIDI queue, which two producers fill while a
+    render drains it. Each packet that fits comes out once and whole, a
+    producer's packets stay in order, and what found no room is counted
+    (`crates/host/src/boundary/queue.rs`,
+    `crates/host/src/boundary/loom_models.rs`).
 
   Both sides of the ring's models run on threads of their own. A model whose
   own thread read while a spawned one pushed ran in one interleaving only, so
@@ -706,7 +732,9 @@ root through public modules and re-exports as a user's `use` does, and fails
 below 100 % in any crate. Every struct, enum, trait, function and macro a user
 can reach has a Rust code block that is not marked `ignore`, `text` or
 `compile_fail`. `#[doc(hidden)]` items are skipped. The examples themselves run
-in `rust`: Test, as doc tests.
+in `rust`: Test, as doc tests. The Audio Units exporter builds on macOS alone,
+so the script, which runs on Windows, doesn't reach `hapto_host::au`. Its
+examples run as doc tests in the macOS leg of `rust`.
 
 The same script also reports, and does not gate, how many public methods each
 crate has with an example and without. A method is a public function in an

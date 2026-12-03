@@ -1,6 +1,7 @@
 //! The main-thread timer, for a shell whose host gives it no tick of its own.
-//! VST3 gives a component no idle call without an editor. An instance has one
-//! timer at most, on its main thread.
+//! VST3 gives a component no idle call without an editor, and Audio Units
+//! gives a component none at all. An instance has one timer at most, on its
+//! main thread.
 //!
 //! A [`Source`] says what drives the timer. The thread timer is a
 //! message-only window's timer on Windows (`windows.rs`) and a Core
@@ -16,6 +17,7 @@
 mod macos;
 #[cfg(any(miri, not(any(windows, target_os = "macos"))))]
 mod none;
+#[cfg(feature = "vst3")]
 mod run_loop;
 #[cfg(all(windows, not(miri)))]
 mod windows;
@@ -27,7 +29,9 @@ use none as system;
 #[cfg(all(windows, not(miri)))]
 use windows as system;
 
+#[cfg(feature = "vst3")]
 use ::vst3::ComPtr;
+#[cfg(feature = "vst3")]
 use ::vst3::Steinberg::Linux::IRunLoop;
 
 /// What a timer calls. A host's run loop may call it on any thread, so it is
@@ -40,6 +44,7 @@ pub(crate) enum Source {
     /// The calling thread's own event loop.
     Thread,
     /// A VST3 host's run loop, which is the only source on Linux.
+    #[cfg(feature = "vst3")]
     RunLoop(ComPtr<IRunLoop>),
 }
 
@@ -48,6 +53,7 @@ pub(crate) enum Source {
 #[derive(Debug)]
 pub(crate) enum Timer {
     Thread(system::Timer),
+    #[cfg(feature = "vst3")]
     RunLoop(run_loop::Timer),
 }
 
@@ -55,6 +61,7 @@ pub(crate) enum Timer {
 #[derive(Debug, Clone)]
 pub(crate) enum Handle {
     Thread(system::Handle),
+    #[cfg(feature = "vst3")]
     RunLoop(run_loop::Handle),
 }
 
@@ -64,6 +71,7 @@ impl Timer {
     pub(crate) fn start(tick: Tick, source: Source) -> Option<Timer> {
         match source {
             Source::Thread => system::Timer::start(tick).map(Timer::Thread),
+            #[cfg(feature = "vst3")]
             Source::RunLoop(run_loop) => run_loop::Timer::start(tick, run_loop).map(Timer::RunLoop),
         }
     }
@@ -72,6 +80,7 @@ impl Timer {
     pub(crate) fn handle(&self) -> Handle {
         match self {
             Timer::Thread(timer) => Handle::Thread(timer.handle()),
+            #[cfg(feature = "vst3")]
             Timer::RunLoop(timer) => Handle::RunLoop(timer.handle()),
         }
     }
@@ -85,13 +94,14 @@ impl Handle {
     pub(crate) fn detach(&self) {
         match self {
             Handle::Thread(handle) => handle.detach(),
+            #[cfg(feature = "vst3")]
             Handle::RunLoop(handle) => handle.detach(),
         }
     }
 
     /// Returns whether the timer never calls its tick again, because it was
     /// dropped or detached. For tests.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "vst3"))]
     pub(crate) fn is_detached(&self) -> bool {
         match self {
             Handle::Thread(handle) => handle.is_detached(),
@@ -102,6 +112,7 @@ impl Handle {
 
 /// Undoes what the first thread timer registered with the system, as the
 /// host unloads the module.
+#[cfg(feature = "vst3")]
 pub(crate) fn unregister() {
     system::unregister();
 }

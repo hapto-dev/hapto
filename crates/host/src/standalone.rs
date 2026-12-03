@@ -679,24 +679,17 @@ impl<P: Plugin> StandaloneEditor<P> {
         // The slot catches a panic in the editor's own open; this catches
         // one after it, as the editor is told what arrived meanwhile.
         self.engine.guard(Err(OpenError::Panicked), || {
-            match self.slot.open(&ParentWindow::new(raw)) {
+            let busy = "the app opened the editor again while it was still in a call, so it \
+                        stays closed until the next open";
+            match self
+                .engine
+                .open_editor(&self.slot, &ParentWindow::new(raw), busy)
+            {
                 Opened::Yes => Ok(()),
                 Opened::Already => Err(OpenError::Open),
-                Opened::Busy => {
-                    self.engine.editor_failed(
-                        &"the app opened the editor again while it was still in a call, \
-                          so it stays closed until the next open",
-                    );
-                    Err(OpenError::Busy)
-                }
-                Opened::Failed(error) => {
-                    self.engine.editor_failed(&error);
-                    Err(OpenError::Failed(error))
-                }
-                Opened::Panicked => {
-                    self.engine.editor_panicked();
-                    Err(OpenError::Panicked)
-                }
+                Opened::Busy => Err(OpenError::Busy),
+                Opened::Failed(error) => Err(OpenError::Failed(error)),
+                Opened::Panicked => Err(OpenError::Panicked),
             }
         })
     }

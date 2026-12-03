@@ -44,12 +44,14 @@ impl ParentWindow {
                 any(windows, target_os = "linux", target_os = "macos"),
                 feature = "vst3"
             ),
-            feature = "standalone"
+            feature = "standalone",
+            hapto_au
         )),
         expect(
             dead_code,
             reason = "the VST3 exporter opens an editor on Windows, Linux and \
-                      macOS alone, and the standalone one in the app's window"
+                      macOS alone, the Audio Units one on macOS, and the \
+                      standalone one in the app's window"
         )
     )]
     pub(crate) fn new(raw: RawWindowHandle) -> Self {
@@ -61,6 +63,19 @@ impl ParentWindow {
             unsafe { objc_retain(view.ns_view.as_ptr()) };
         }
         ParentWindow { raw }
+    }
+}
+
+#[cfg(all(target_os = "macos", hapto_native_format))]
+impl ParentWindow {
+    /// The `NSView` at `view`, or `None` for null. An exporter makes it only
+    /// from a live view that a host hands it or that the exporter made, as
+    /// [`new`](Self::new) asks.
+    pub(crate) fn app_kit(view: *mut std::ffi::c_void) -> Option<Self> {
+        let view = std::ptr::NonNull::new(view)?;
+        Some(ParentWindow::new(RawWindowHandle::AppKit(
+            raw_window_handle::AppKitWindowHandle::new(view),
+        )))
     }
 }
 
