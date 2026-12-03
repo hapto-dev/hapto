@@ -75,12 +75,18 @@ mod tests {
             let _ = never.recv();
         })
         .expect("a thread");
-        let started = Instant::now();
-        assert_eq!(
-            thread.join_within(Duration::from_millis(100)),
-            Join::StillRunning
-        );
-        let waited = started.elapsed();
+        // The join runs on a helper thread, so a join that never returns
+        // fails the test at the watchdog's limit instead of hanging the run.
+        let (answer, answered) = mpsc::channel();
+        thread::spawn(move || {
+            let started = Instant::now();
+            let joined = thread.join_within(Duration::from_millis(100));
+            let _ = answer.send((joined, started.elapsed()));
+        });
+        let (joined, waited) = answered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the join returns within ten seconds");
+        assert_eq!(joined, Join::StillRunning);
         assert!(waited >= Duration::from_millis(100), "{waited:?}");
         assert!(waited < Duration::from_secs(5), "{waited:?}");
     }
