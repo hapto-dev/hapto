@@ -244,9 +244,9 @@ window anywhere but Windows.
   MIDI to them from the audio thread, where a thread of each output's own
   downgrades each message to MIDI 1.0 and sends it at its frame's time. A
   device's close, or a loss in its ring, ends the notes and pedals it held,
-  in both directions, and a close never waits more than about a second on a
-  device stuck in its driver. The public types are `Send` and `Sync` alike on
-  every system. WinMM is its backend, on Windows.
+  in both directions, and an output's close never waits more than about a
+  second on a device stuck in its driver. The public types are `Send` and
+  `Sync` alike on every system. WinMM is its backend, on Windows.
 - `hapto-ump`: `Upgrade::reset` forgets what an upgrade holds, in place, for a
   new source.
 - `hapto-ump`: Universal MIDI Packets: a fixed-capacity event list per block,

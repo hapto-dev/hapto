@@ -3958,7 +3958,8 @@ reader drops the rest of a SysEx that the plugin has a part of, so the plugin
 never joins it whole around the hole. The reader finds each input's next
 message once a block and again only once it read that input.
 
-Nothing that a device does leaves a note on. The reader keeps a table of the
+A device's close that the system lets happen, and a loss, leave no note on.
+The reader keeps a table of the
 notes, the damper and the sostenuto that each input's device holds down, 16
 channels by 128 keys, which allocates nothing. When the device closes, when
 the ring lost packets, which may have been its note-offs, or when the next
@@ -3976,12 +3977,24 @@ messages when the output closes or its queue lost events. A message that ends
 a channel's notes, such as All Notes Off, leaves a table as it is, because a
 plugin or a device may ignore it.
 
+Open: three cases still leave a note on. An input whose close the system keeps
+refusing gets no close, so what its device holds stays on, as an "Open:" on
+`Inputs` says. An output's thread that a close leaves behind, stuck in its
+driver, sends no note-offs. A note-off that a device refuses twice leaves its
+note on at the device until the output next ends what the device holds, at its
+close or at its queue's next loss.
+
 On WinMM the callback only reads and pushes. A thread of the input's own hands
 SysEx buffers back to the system, since the callback may not call WinMM. A
 close stops the device, resets it, takes its buffers back and closes it, and
 waits out a callback already running. The close's mark then follows every
-packet that the device pushed, so the reader ends a SysEx the close cut short,
-as it ends a driver's error, and never holds a start whose end will not come.
+packet that the device pushed, so the reader ends a SysEx that the close cut
+short, as it ends one that a driver's error cut short, and holds neither one's
+start for an end that will not come. A device that stays open and never ends a
+SysEx that it started is held, with every real-time message that it sends
+behind it, until its ring fills as the rule above says. With only MIDI clock
+behind it, that takes many seconds, and a plugin that follows the clock gets no
+tick until then.
 A message the reset sends does nothing, and if the close fails the buffers are
 leaked rather than freed under the driver. A device that leaves while open is
 closed at the next tick. WinMM closed it as it left and said so, so its buffers
@@ -4089,7 +4102,9 @@ changes, so a stream that starts again, or keeps failing to, says nothing new.
 A device that passes but did not open, because another app held it, is tried
 again once a second while it still passes. A device that left stays out of what
 opens for five seconds, while the system's list may still show it, and comes
-back sooner if the list does. The app matches devices by their id, whatever
+back sooner if the list does. The five seconds outlast the list's reads at 0.5,
+1.5 and 3.5 seconds after a change, but not its last, at 7.5.
+The app matches devices by their id, whatever
 their names. A line says when a direction's filter passes none of the listed
 devices, and names them. Another says when MIDI was dropped, as an input's
 ring, a block's room, an output's queue and the downgrade count it, once for

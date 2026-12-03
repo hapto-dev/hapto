@@ -131,11 +131,18 @@ pass as a line in a log.
 What keeps that true:
 
 - **No detached threads.** A test runs its threads in `std::thread::scope` or
-  joins them, so their panics reach it. Library code never detaches a thread
-  either. A panic nobody joins is a failure nobody sees. One test leaves a
-  thread behind, and only when it fails: `crates/params/tests/drops.rs` runs
-  each drop on a worker it gives up on after a bound, since the regression it
-  pins is a deadlock.
+  joins them, so their panics reach it. A panic nobody joins is a failure
+  nobody sees. Library code detaches a thread in one place, the close of an
+  output in `hapto-midi-devices`. It waits about a second for the output's
+  thread and then leaves it behind, because a send stuck in a driver never
+  returns, and the close must not wait on it. Two tests leave a thread
+  behind. `crates/params/tests/drops.rs` runs each drop on a worker it gives
+  up on after a bound, and only when it fails, since the regression it pins
+  is a deadlock. And
+  `a_thread_that_never_ends_is_left_running_once_the_wait_is_over`
+  (`crates/midi-devices/src/thread.rs`) leaves the thread under test running
+  on purpose, and doesn't join the helper thread that runs the join, so a
+  join that hangs fails the test instead of hanging the run.
 - **A deliberate violation is declared.** A test that breaks a contract on
   purpose wraps the call in
   `hapto_testkit::contract::expect_contract_panic(expected, f)`. That fails when
@@ -364,6 +371,13 @@ that something does not happen, or it runs a real timer.
   (`crates/host/src/vst3/tests.rs`) paces its audio thread's blocks 250 µs
   apart while it waits, ten seconds at most, for one to hear the main thread's
   tick.
+- `a_thread_that_never_ends_is_left_running_once_the_wait_is_over`
+  (`crates/midi-devices/src/thread.rs`) waits 100 ms for a thread that never
+  ends, to check that the wait gives up and leaves it running.
+- `the_timer_ends_a_wait_no_earlier_than_asked`
+  (`crates/midi-devices/src/winmm/signal/tests.rs`) runs an output thread's
+  high-resolution timer for 3 ms, twenty times, and checks that no wait ends
+  early.
 
 Every wait is bounded. A slow machine can only make a check that something does
 not happen pass wrongly, never fail wrongly; the one test that counts ticks
