@@ -141,9 +141,9 @@ impl Midi {
 
     /// Closes every device when the audio stops.
     ///
-    /// The ports go back to other apps, and each output's reset ends its
-    /// notes. No line is printed, and the next stream opens the devices again
-    /// without one.
+    /// The ports go back to other apps, and each output's thread ends the
+    /// notes and pedals that its device holds as it closes. No line is
+    /// printed, and the next stream opens the devices again without one.
     pub(crate) fn stop(&mut self) {
         drop(self.inputs.take());
         drop(self.outputs.take());

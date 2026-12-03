@@ -109,9 +109,12 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 /// device and the output's room, and returns.
 ///
 /// Open: with Windows 10's WDM driver, unplugging a device during a long
-/// SysEx leaves the send stuck in the driver for good. A close and the app's
-/// exit go on past it, but every later read of the device list waits behind
-/// it, so a tick hangs. Short messages are safe, and JUCE hangs the same way.
+/// SysEx leaves the send stuck in the driver for good. A close goes on past
+/// it, but every later read of the device list waits behind it.
+/// [`Devices::tick`](crate::Devices::tick) reads the list half a second
+/// after the system tells of the unplug, so the thread that ticks hangs
+/// there, and an app's exit goes on only if it begins before that read.
+/// Short messages are safe, and JUCE hangs the same way.
 ///
 /// Thread: main.
 ///

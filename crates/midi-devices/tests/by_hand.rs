@@ -474,8 +474,8 @@ fn notes() -> Vec<Event> {
 /// are safe.
 ///
 /// With Windows 10's WDM driver, unplugging a device during a long SysEx
-/// leaves the send stuck in the driver, and the process can't end after
-/// that, as the open note on `Outputs` says.
+/// leaves the send stuck in the driver, and the next read of the device
+/// list hangs behind it, as the open note on `Outputs` says.
 #[test]
 #[ignore = "by hand: unplug a USB MIDI device while notes go out to it, then plug it in"]
 fn a_device_unplugged_while_notes_go_out_closes_at_once_and_opens_again() {

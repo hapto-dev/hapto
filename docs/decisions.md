@@ -151,7 +151,7 @@ comments never cite an id: they state the reason in words, and
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
 | D113 | [Where do the audio types live? (D112)](#d113-the-audio-types-crate) | In `hapto-audio`, a core crate of layer 1 beside `hapto-params` and `hapto-ump`, which `hapto-host` re-exports, so code that only writes audio, such as a voice, needs no host. | decided |
 | D114 | [Which MIDI does Hapto pass inside, and how does MIDI 1.0 reach it? (D10, D23, D70)](#d114-midi-20-inside) | MIDI 2.0: `ChannelVoice` reads and writes MIDI 2.0's channel voice messages alone. The engine upgrades MIDI 1.0 on the way in with `Upgrade`, for every exporter, and an exporter downgrades with `Downgrade` only for a destination that takes MIDI 1.0 alone, both by the specification's Default Translation. Each packet keeps its `Origin`, so learn reads a value upgraded from MIDI 1.0 at the width it was sent at. | to confirm |
-| D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM is its only backend so far. | to confirm |
+| D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM is its only backend so far. | to confirm |
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
@@ -4028,7 +4028,9 @@ which is left to it, and its device is taken as gone. The thread then ends
 what the device holds down, and the close closes the device. The close waits
 about a second for the thread and then leaves it behind, with the device and
 the output's room, so a close, the stream's stop and the app's exit never wait
-on a stuck send. The thread marks its ring read while it runs, however it ends.
+on a stuck send in the close itself. The app's tick can still hang behind one
+first, as the open question below says. The thread marks its ring read while
+it runs, however it ends.
 JUCE's standalone sends a block's MIDI from the audio thread instead, in one
 burst as the block ends, through calls that can block, so a SysEx sleeps the
 audio thread until the driver has sent its last byte. Its scheduler, which the
@@ -4039,10 +4041,13 @@ Open: a device unplugged while a long message goes out to it. Through Windows
 10's WDM driver the send never returns, because `midiOutLongMsg`, and
 `midiStreamOut` alike, waits on a write the driver never finishes, holding the
 device's handle.
-A close and the app's exit go on past it, but a reset from another thread waits
-behind it, and so does every later WinMM call that reads the list of devices
-again, for good. So the app's tick hangs in the list. Short messages are safe,
-because once the device is gone each returns an error, and the list goes on.
+A close goes on past it, but a reset from another thread waits behind it, and
+so does every later WinMM call that reads the list of devices again, for good.
+The app's tick reads the list half a second after the system tells of the
+unplug, so the main thread hangs there and the window can no longer be closed.
+The app's exit goes on past the stuck send only if it begins before that read.
+Short messages are safe, because once the device is gone each returns an
+error, and the list goes on.
 JUCE 9
 hangs the same way, its writer in `sendMessageNow` and its message thread once
 its notice of the change reads the list again. A fix would keep WinMM's list

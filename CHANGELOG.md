@@ -238,7 +238,8 @@ window anywhere but Windows.
   input open is read on the system's thread into a ring that never waits, locks
   or allocates, then into each block at the frames its messages came at. Every
   device is merged on group 1, as a host hands a plugin its MIDI, each upgraded
-  to MIDI 2.0 with a translation of its own, and a SysEx reaches a block whole.
+  to MIDI 2.0 with a translation of its own, and a SysEx from a device that
+  sends no faster than the app reads reaches a block whole.
   `Outputs` opens devices to send to, and `OutputsWriter` hands each block's
   MIDI to them from the audio thread, where a thread of each output's own
   downgrades each message to MIDI 1.0 and sends it at its frame's time. A
