@@ -1,9 +1,10 @@
 //! The file format of a built module and the processor that it is built for,
 //! read from the module's header.
 //!
-//! Open: a universal Mach-O file, which holds a module for each of several
-//! processors, is not read yet. `cargo build` writes a module for one
-//! processor, so only a macOS bundle that joins two would make one.
+//! A universal Mach-O file, which holds a module for each of several
+//! processors, isn't read. Only the macOS bundle makes one, with `lipo`, from
+//! builds for the targets that it chooses, so it knows their processors
+//! already.
 
 #[cfg(test)]
 mod tests;

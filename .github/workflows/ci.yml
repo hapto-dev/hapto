@@ -540,23 +540,29 @@ jobs:
   # Full run only.
   # The example EQ's VST3 bundle and the MIDI probe's, which `cargo hapto
   # validate` builds, lays out as an author's is and runs pluginval on, then the
-  # Steinberg validator, built from the VST3 SDK at a pinned commit, on Windows
-  # and on Linux. The probe takes and sends MIDI, so its controller proxies,
+  # Steinberg validator, built from the VST3 SDK at a pinned commit, on Windows,
+  # Linux and macOS. The probe takes and sends MIDI, so its controller proxies,
   # note expressions and event buses meet both. One job runs on each system, so
   # each bundle is built once there. Each run goes on whether or not the one
   # before it passed.
   validators:
     name: plugin validators (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
-    timeout-minutes: 30
+    # A macOS bundle builds every crate twice, once for each processor.
+    timeout-minutes: ${{ matrix.os == 'macos-15' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-2025
             pluginval_sha256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+            pluginval: ./pluginval
           - os: ubuntu-24.04
             pluginval_sha256: c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352
+            pluginval: ./pluginval
+          - os: macos-15
+            pluginval_sha256: 3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f
+            pluginval: ./pluginval.app
     runs-on: ${{ matrix.os }}
     env:
       PLUGINVAL_VERSION: v1.0.4
@@ -569,6 +575,11 @@ jobs:
           rustup toolchain install
           rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # A macOS bundle's module is one universal file, joined from a build for
+      # each of these targets.
+      - name: The targets of a universal module
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: The libraries that pluginval links
         if: runner.os == 'Linux'
         run: |
@@ -580,17 +591,20 @@ jobs:
         shell: bash
         run: |
           curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/pluginval_${RUNNER_OS}.zip"
-          echo "${{ matrix.pluginval_sha256 }}  pluginval.zip" | sha256sum -c -
+          # Windows' and Linux's runners have sha256sum, and macOS's has shasum.
+          if command -v sha256sum > /dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
+          echo "${{ matrix.pluginval_sha256 }}  pluginval.zip" | $sum -c -
           unzip -q pluginval.zip
       # Its strictness and options are the command's: crates/cli/src/validate.rs.
-      # On Windows the command runs ./pluginval as pluginval.exe.
+      # On Windows the command runs ./pluginval as pluginval.exe, and on macOS
+      # the program inside pluginval.app.
       - name: pluginval
         shell: bash
-        run: cargo hapto validate -p hapto-example-eq --pluginval ./pluginval --logs pluginval-logs
+        run: cargo hapto validate -p hapto-example-eq --pluginval ${{ matrix.pluginval }} --logs pluginval-logs
       - name: pluginval, the MIDI probe
         if: ${{ !cancelled() }}
         shell: bash
-        run: cargo hapto validate -p hapto-example-midi-probe --pluginval ./pluginval --logs pluginval-logs-midi-probe
+        run: cargo hapto validate -p hapto-example-midi-probe --pluginval ${{ matrix.pluginval }} --logs pluginval-logs-midi-probe
       - name: Keep the logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -607,8 +621,8 @@ jobs:
         with:
           path: vst3sdk-build/bin/Release
           key: vst3-validator-${{ runner.os }}-${{ env.VST3_SDK_COMMIT }}
-      # The build type makes Linux's single-configuration build write to
-      # bin/Release too, as Windows' does.
+      # The build type makes the single-configuration builds of Linux and macOS
+      # write to bin/Release too, as Windows' does.
       - name: Build the Steinberg validator
         if: ${{ !cancelled() && steps.cached.outputs.cache-hit != 'true' }}
         shell: bash

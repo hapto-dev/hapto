@@ -26,12 +26,16 @@ pub(crate) struct Workspace {
 pub(crate) struct Package {
     /// The package's name, as `-p` takes it.
     pub(crate) name: String,
+    /// The package's version.
+    pub(crate) version: String,
     /// The folder of its manifest.
     pub(crate) dir: PathBuf,
     /// Its build targets.
     pub(crate) targets: Vec<Target>,
     /// The name every host shows, from `[package.metadata.hapto]`.
     pub(crate) hapto_name: Option<String>,
+    /// The plugin's id, from `[package.metadata.hapto]`.
+    pub(crate) hapto_id: Option<String>,
 }
 
 /// A build target of a package.
@@ -61,6 +65,11 @@ pub(crate) struct Plugin {
     pub(crate) package: String,
     /// The name every host shows; the bundle's name too.
     pub(crate) name: String,
+    /// The plugin's id, such as `dev.hapto.example-gain`, when the manifest
+    /// names one. A macOS bundle takes it as its identifier.
+    pub(crate) id: Option<String>,
+    /// The package's version.
+    pub(crate) version: String,
     /// The `cdylib`'s name, with Cargo's `_` for `-`, as the file it writes.
     pub(crate) lib: String,
     /// The crate's folder.
@@ -83,6 +92,29 @@ impl Plugin {
     pub(crate) fn page(&self) -> Option<PathBuf> {
         let page = self.dir.join("page");
         page.join("package.json").is_file().then_some(page)
+    }
+}
+
+#[cfg(test)]
+impl Plugin {
+    /// The plugin of the package `package`, named `name`, in `dir`, with its
+    /// library's source at `src/lib.rs`, version 0.1.0, no id, no standalone
+    /// binary and none of the generating tests. A test sets any other field
+    /// with struct update syntax.
+    pub(crate) fn for_tests(package: &str, name: &str, dir: impl Into<PathBuf>) -> Plugin {
+        let dir = dir.into();
+        Plugin {
+            package: package.to_owned(),
+            name: name.to_owned(),
+            id: None,
+            version: "0.1.0".to_owned(),
+            lib: package.replace('-', "_"),
+            lib_source: dir.join("src").join("lib.rs"),
+            dir,
+            standalone: None,
+            has_param_map_test: false,
+            has_juce_settings_test: false,
+        }
     }
 }
 
@@ -244,6 +276,8 @@ impl Package {
         Ok(Plugin {
             package: self.name.clone(),
             name,
+            id: self.hapto_id.clone(),
+            version: self.version.clone(),
             lib: lib.name.replace('-', "_"),
             dir: self.dir.clone(),
             lib_source: lib
@@ -280,6 +314,9 @@ fn package(value: &serde_json::Value) -> Result<Package> {
     let name = value["name"]
         .as_str()
         .context("cargo metadata gave a package no name")?;
+    let version = value["version"]
+        .as_str()
+        .with_context(|| format!("cargo metadata gave {name} no version"))?;
     let manifest = value["manifest_path"]
         .as_str()
         .with_context(|| format!("cargo metadata gave {name} no manifest_path"))?;
@@ -307,12 +344,13 @@ fn package(value: &serde_json::Value) -> Result<Package> {
             })
         })
         .collect();
+    let hapto = |key: &str| value["metadata"]["hapto"][key].as_str().map(str::to_owned);
     Ok(Package {
         name: name.to_owned(),
+        version: version.to_owned(),
         dir: dir.to_path_buf(),
         targets,
-        hapto_name: value["metadata"]["hapto"]["name"]
-            .as_str()
-            .map(str::to_owned),
+        hapto_name: hapto("name"),
+        hapto_id: hapto("id"),
     })
 }

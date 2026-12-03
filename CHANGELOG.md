@@ -7,8 +7,8 @@ may break the API.
 
 ## [Unreleased]
 
-Nothing is released yet. Not built: the CLAP exporter, and the dev host, the
-MIDI devices and the bundles on macOS.
+Nothing is released yet. Not built: the CLAP exporter, and the dev host and the
+MIDI devices on macOS.
 
 ### Changed
 
@@ -430,13 +430,16 @@ MIDI devices and the bundles on macOS.
   runs the page's dev server alone, for the debug bundle in a real host. `cargo
   hapto build` writes a plugin crate's page map, builds its page and the crate
   in release, lays out its VST3 bundle under `target/bundle/` and installs it,
-  per user or for every user, on Windows and Linux. On Linux the bundle carries
-  the page's helper beside the module, and an install renames each new file over
-  the old one, so a host that has the module loaded keeps running. An install
-  removes what the new bundle lacks, and on Linux a refused `--install-system`
-  prints the `sudo cp` command that installs the bundle. `cargo hapto validate`
-  runs pluginval on that bundle as CI does: CI's validator lane runs it. `cargo
-  hapto juce` writes the crate's settings for the JUCE adapter through a
+  per user or for every user, on Windows, Linux and macOS. On Linux the bundle
+  carries the page's helper beside the module. On macOS the module is one
+  universal file for Apple silicon and Intel Macs, built for macOS 14, and the
+  bundle is signed ad hoc. Off Windows an install renames each new file over the
+  old one, so a host that has the module loaded keeps running. An install
+  removes what the new bundle lacks, and on Linux and macOS a refused
+  `--install-system` prints the commands, run with `sudo`, that install the
+  bundle. `cargo hapto validate` runs pluginval on that bundle as CI's validator
+  lane does, and on macOS `--pluginval` takes pluginval's app. `cargo hapto
+  juce` writes the crate's settings for the JUCE adapter through a
   `juce_settings` test, which it adds the first time, and prints the CMake that
   builds it through JUCE, with the adapter beside the `hapto-host` that the
   crate builds against. `init` writes the crate with a `cabi` feature and no

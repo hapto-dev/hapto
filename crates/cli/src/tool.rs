@@ -107,6 +107,12 @@ pub(crate) fn cargo() -> Command {
     Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
+/// Returns the rustc that Cargo builds with: the one that `RUSTC` names,
+/// else the one on the PATH.
+pub(crate) fn rustc() -> Command {
+    Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+}
+
 /// Returns npm. It is a script, `npm.cmd`, on Windows, and a bare name finds
 /// only an `.exe` there.
 pub(crate) fn npm() -> Command {

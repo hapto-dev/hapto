@@ -1,7 +1,7 @@
 //! `cargo hapto dev` reads its mode, and builds and runs the app's binary
 //! with the features and arguments each mode needs.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{APP_SYSTEMS, DEV_HOST_SYSTEMS, FEATURED_AUDIO};
 use super::{
@@ -19,14 +19,13 @@ fn parse(args: &[&str]) -> Result<Options, clap::Error> {
 
 fn gain(standalone: Option<&str>) -> Plugin {
     Plugin {
-        package: "hapto-example-gain".into(),
-        name: "Hapto Example Gain".into(),
-        lib: "hapto_example_gain".into(),
-        dir: PathBuf::from("/w/examples/gain"),
-        lib_source: PathBuf::from("/w/examples/gain/src/lib.rs"),
         standalone: standalone.map(str::to_owned),
         has_param_map_test: true,
-        has_juce_settings_test: false,
+        ..Plugin::for_tests(
+            "hapto-example-gain",
+            "Hapto Example Gain",
+            "/w/examples/gain",
+        )
     }
 }
 

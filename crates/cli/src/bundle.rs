@@ -3,13 +3,15 @@
 //!
 //! It builds the crate's page when the crate has one, then the crate in
 //! release, or in debug with `--debug`, then lays the bundle out under
-//! `target/bundle/`, with the page's helper beside the module on Linux, and
-//! prints its path; with `--install` or `--install-system` it copies the
-//! bundle into a VST3 folder the host scans. [`Layout::of`] returns the
-//! bundle's layout for the module's file format.
+//! `target/bundle/` and prints its path; with `--install` or
+//! `--install-system` it copies the bundle into a VST3 folder the host scans.
+//! [`Layout::of`] returns the bundle's layout for the system's module format.
+//! On Linux the page's helper goes beside the module. On macOS the module is
+//! universal, and the bundle is signed ad hoc (`mach_o.rs`).
 
 mod format;
 mod layout;
+mod mach_o;
 #[cfg(test)]
 mod tests;
 
@@ -17,8 +19,11 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{Context as _, Result, anyhow, bail};
+
+use self::format::Arch;
 
 pub(crate) use self::format::Format;
 use self::layout::{Folder, Layout};
@@ -49,8 +54,9 @@ pub(crate) struct Line {
     #[arg(long, conflicts_with = "install_system")]
     install: bool,
     /// Copy the bundle to the VST3 folder for every user, from an
-    /// administrator's shell on Windows. On Linux, which needs root there, a
-    /// refused copy prints the command that copies the bundle as root.
+    /// administrator's shell on Windows. On Linux and macOS that folder needs
+    /// root, so a refused copy prints the `sudo` commands that install the
+    /// bundle.
     #[arg(long)]
     install_system: bool,
 }
@@ -196,15 +202,15 @@ pub(crate) fn file_name(name: &str) -> Result<String> {
     Ok(mapped)
 }
 
-/// Words a failed copy of `bundle` into `folder`, which failed at `path`: the
-/// host holding the module, the folder needing an administrator or root, or
-/// the error itself. `into` is the folder that the bundle goes in.
+/// Words a failed copy of `bundle` into `folder`, as `installed`, which failed
+/// at `path`: the host holding the module, the folder needing an
+/// administrator or root, or the error itself.
 pub(crate) fn copy_error(
     error: &io::Error,
     path: &Path,
     folder: Folder,
     bundle: &Path,
-    into: &Path,
+    installed: &Path,
 ) -> String {
     let at = path.display();
     let refused = error.kind() == io::ErrorKind::PermissionDenied && folder == Folder::System;
@@ -220,17 +226,29 @@ pub(crate) fn copy_error(
         )
     } else if refused {
         // Cargo and npm can't run as root in the user's checkout, so only the
-        // copy does. Removing each old file first keeps a running host's.
+        // copy does. Removing the old bundle first leaves a running host the
+        // files that it has loaded, as an install's rename does, and drops
+        // what the new bundle lacks. The copy names the bundle's whole path,
+        // so it lands right whether or not the folder was there.
+        let parent = installed.parent().unwrap_or(installed);
         format!(
             "{at}: {error}\n--install-system needs root, so install the bundle that this \
-             command built with\n  sudo cp -r --remove-destination \"{}\" \"{}\"\nor use \
-             --install, which copies to the per-user folder and needs neither",
-            bundle.display(),
-            into.display()
+             command built with\n  sudo mkdir -p {} && sudo rm -rf {} && sudo cp -R {} {}\nor \
+             use --install, which copies to the per-user folder and needs neither",
+            quoted(parent),
+            quoted(installed),
+            quoted(bundle),
+            quoted(installed)
         )
     } else {
         format!("{at}: {error}")
     }
+}
+
+/// Returns `path` in single quotes for a POSIX shell, so that no character
+/// in it, such as `$` or `!`, has a meaning there.
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
 
 /// Runs `cargo hapto build` with `options`.
@@ -253,6 +271,18 @@ pub(crate) fn run(options: &Options) -> Result<()> {
     Ok(())
 }
 
+/// A module that a build wrote, before it is laid out.
+struct Built {
+    /// The module's file.
+    module: PathBuf,
+    /// A processor that the module holds code for, which places it in the
+    /// bundle.
+    arch: Arch,
+    /// The manifest of the `hapto-webview` whose helper goes beside the
+    /// module, when the module needs one.
+    webview: Option<PathBuf>,
+}
+
 /// Builds `plugin`'s page, when `page` holds and it has one, and its module
 /// in `profile`, and lays out its bundle under `target/bundle/`, with the
 /// page's helper beside the module when the module needs one. Returns the
@@ -267,41 +297,79 @@ pub(crate) fn build(
     page: bool,
     profile: Profile,
 ) -> Result<Bundle> {
-    // These two checks come before the builds, which take minutes, so the
-    // command fails at once on a system whose modules have no layout, or for a
-    // name that no file can take.
-    Layout::of(Format::of_system(std::env::consts::OS))?;
+    let format = Format::of_system(std::env::consts::OS);
+    // These checks come before the builds, which take minutes, so the command
+    // fails at once for a name that no file can take, or for a macOS bundle
+    // whose plugin has no id or whose targets lack Rust's standard library.
     let file = file_name(&plugin.name)?;
+    let universal = match format {
+        Format::MachO => Some(mach_o::Universal::new(workspace, plugin, &file)?),
+        Format::Pe | Format::Elf => None,
+    };
     match plugin.page() {
         None => println!("{} has no page", plugin.package),
         Some(dir) if page => page::prepare(workspace, plugin, &dir)?,
         Some(_) => println!("skipped the page (--no-page): the bundle has the page last built"),
     }
-    let artifacts = tool::build(
-        cargo()
-            .args(["build", "-p", &plugin.package])
-            .args(profile.cargo_args())
-            .current_dir(&workspace.root),
-    )?;
-    let built = module_of(&artifacts, plugin)?;
-    let (format, arch) = Format::read_file(&built)?;
-    let layout = Layout::of(format)?;
-    let (bundle, module) = layout.paths(&workspace.target.join("bundle"), &file, arch);
+    let built = match &universal {
+        Some(universal) => universal.build(workspace, plugin, profile)?,
+        None => build_native(workspace, plugin, profile, format)?,
+    };
+    let layout = Layout::of(format);
+    let (bundle, module) = layout.paths(&workspace.target.join("bundle"), &file, built.arch);
     if file != plugin.name {
         println!(
             "the bundle is named {file:?}: a file name cannot hold all of {:?}",
             plugin.name
         );
     }
-    let folder = lay_out(&built, &bundle, &module)?;
-    if let Some(webview) = helper::needed_by(format, &artifacts) {
+    let folder = lay_out(&built.module, &bundle, &module)?;
+    if let Some(webview) = &built.webview {
         helper::build_beside(webview, &workspace.target, profile, &folder)?;
+    }
+    if let Some(universal) = &universal {
+        universal.write_info_and_sign(&bundle)?;
     }
     println!("bundled {}", bundle.display());
     Ok(Bundle {
         path: bundle,
         layout,
     })
+}
+
+/// Builds `plugin`'s module in `profile` for this system's processor, whose
+/// modules are of `format`.
+///
+/// # Errors
+///
+/// Returns the build that failed, or why its module can't be bundled.
+fn build_native(
+    workspace: &Workspace,
+    plugin: &Plugin,
+    profile: Profile,
+    format: Format,
+) -> Result<Built> {
+    let artifacts = tool::build(&mut cargo_build(workspace, plugin, profile))?;
+    let module = module_of(&artifacts, plugin)?;
+    // `module_of` finds the file by this system's library prefix and suffix,
+    // so its format is the system's.
+    let (_, arch) = Format::read_file(&module)?;
+    Ok(Built {
+        module,
+        arch,
+        webview: helper::needed_by(format, &artifacts).map(Path::to_path_buf),
+    })
+}
+
+/// Returns `cargo build` for `plugin`'s package in `profile`, run in
+/// `workspace`'s root, to which a caller adds its own arguments.
+pub(crate) fn cargo_build(workspace: &Workspace, plugin: &Plugin, profile: Profile) -> Command {
+    let mut command = cargo();
+    command
+        .args(["build", "-p", &plugin.package])
+        .args(profile.cargo_args())
+        .current_dir(&workspace.root);
+    command
 }
 
 /// Returns the module `plugin`'s build wrote, as its `artifacts` name it: the
@@ -353,7 +421,7 @@ pub(crate) fn install(bundle: &Bundle, folder: Folder) -> Result<()> {
     let parent = bundle.layout.install_folder(folder, std::env::var_os)?;
     let into = parent.join(name);
     mirror(&bundle.path, &into)
-        .map_err(|(path, e)| anyhow!(copy_error(&e, &path, folder, &bundle.path, &parent)))?;
+        .map_err(|(path, e)| anyhow!(copy_error(&e, &path, folder, &bundle.path, &into)))?;
     println!("installed {}", into.display());
     let other = bundle
         .layout

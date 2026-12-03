@@ -4,7 +4,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use super::{Options, pluginval_command, run_pluginval};
+use super::{Options, pluginval_command, program, run_pluginval};
 
 fn parse(args: &[&str]) -> Result<Options, clap::Error> {
     crate::parse_as::<Options>(args)
@@ -69,4 +69,13 @@ fn where_to_find_pluginval_is_said_only_when_it_is_not_found() {
         !format!("{failed:#}").contains("github.com"),
         "it was found: {failed}"
     );
+}
+
+#[test]
+fn a_macos_app_runs_the_pluginval_inside_it() {
+    assert_eq!(
+        program(OsStr::new("tools/pluginval.app")),
+        Path::new("tools/pluginval.app/Contents/MacOS/pluginval")
+    );
+    assert_eq!(program(OsStr::new("C:/pv.exe")), Path::new("C:/pv.exe"));
 }

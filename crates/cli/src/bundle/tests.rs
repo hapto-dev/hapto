@@ -5,7 +5,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::format::Arch;
-use super::{Folder, Format, Layout, Options, Profile, copy_error, file_name, mirror, module_of};
+use super::{
+    Folder, Format, Layout, Options, Profile, copy_error, file_name, mirror, module_of, quoted,
+};
 use crate::tests::temp;
 use crate::tool::Artifact;
 use crate::workspace::Plugin;
@@ -52,7 +54,7 @@ fn bad_arguments_are_refused() {
 #[test]
 fn a_name_no_file_can_hold_still_lays_the_bundle_out_in_its_folder() {
     let root = Path::new("target/bundle");
-    let layout = Layout::of(Format::Pe).expect("PE has a layout");
+    let layout = Layout::of(Format::Pe);
     for name in ["../escape", "C:\\elsewhere", "A/B Gain", "EQ: Pro"] {
         let file = file_name(name).expect("a usable name");
         let (bundle, module) = layout.paths(root, &file, Arch::X86_64);
@@ -89,8 +91,11 @@ fn a_name_is_written_as_a_file_name_or_refused() {
 /// Returns the words for `error`, met while installing `Gain.vst3` into
 /// `folder`.
 fn copy_message(error: &io::Error, folder: Folder) -> String {
-    let (bundle, into) = (Path::new("target/bundle/Gain.vst3"), Path::new("VST3"));
-    copy_error(error, Path::new("VST3/Gain.vst3"), folder, bundle, into)
+    let (bundle, installed) = (
+        Path::new("target/bundle/Gain.vst3"),
+        Path::new("VST3/Gain.vst3"),
+    );
+    copy_error(error, installed, folder, bundle, installed)
 }
 
 #[test]
@@ -152,7 +157,8 @@ fn an_install_leaves_the_file_that_a_host_holds_as_it_was() {
 fn a_refused_system_copy_says_how_to_install_with_more_rights() {
     let refused = io::Error::from(io::ErrorKind::PermissionDenied);
     let message = copy_message(&refused, Folder::System);
-    let sudo = r#"sudo cp -r --remove-destination "target/bundle/Gain.vst3" "VST3""#;
+    let sudo = "sudo mkdir -p 'VST3' && sudo rm -rf 'VST3/Gain.vst3' && sudo cp -R \
+                'target/bundle/Gain.vst3' 'VST3/Gain.vst3'";
     if cfg!(windows) {
         assert!(message.contains("administrator"), "{message}");
     } else {
@@ -166,17 +172,17 @@ fn a_refused_system_copy_says_how_to_install_with_more_rights() {
 }
 
 #[test]
+fn a_path_in_the_root_commands_means_nothing_to_the_shell() {
+    assert_eq!(quoted(Path::new("VST3/Gain.vst3")), "'VST3/Gain.vst3'");
+    assert_eq!(
+        quoted(Path::new("VST3/Ka$h's Boom!.vst3")),
+        r"'VST3/Ka$h'\''s Boom!.vst3'"
+    );
+}
+
+#[test]
 fn the_module_is_the_one_cargo_wrote_for_the_cdylib() {
-    let plugin = Plugin {
-        package: "gain".into(),
-        name: "Gain".into(),
-        lib: "gain".into(),
-        dir: PathBuf::from("/w/gain"),
-        lib_source: PathBuf::from("/w/gain/src/lib.rs"),
-        standalone: None,
-        has_param_map_test: false,
-        has_juce_settings_test: false,
-    };
+    let plugin = Plugin::for_tests("gain", "Gain", "/w/gain");
     let dll = format!(
         "{}gain{}",
         std::env::consts::DLL_PREFIX,
@@ -208,18 +214,19 @@ fn the_module_is_the_one_cargo_wrote_for_the_cdylib() {
 }
 
 #[test]
-fn build_looks_up_the_layout_before_it_starts_anything() {
-    let first = include_str!("../bundle.rs")
+fn build_checks_what_the_bundle_needs_before_it_starts_anything() {
+    let before = include_str!("../bundle.rs")
         .split(") -> Result<Bundle> {")
         .nth(1)
-        .and_then(|body| {
-            body.lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty() && !line.starts_with("//"))
-        })
+        .and_then(|body| body.split("match plugin.page()").next())
         .unwrap_or_default();
-    assert_eq!(
-        first, "Layout::of(Format::of_system(std::env::consts::OS))?;",
-        "the first thing build does"
-    );
+    for check in [
+        "file_name(&plugin.name)?",
+        "mach_o::Universal::new(workspace, plugin, &file)?",
+    ] {
+        assert!(
+            before.contains(check),
+            "{check} comes before the page and the builds"
+        );
+    }
 }

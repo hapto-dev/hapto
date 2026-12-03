@@ -155,7 +155,7 @@ comments never cite an id: they state the reason in words, and
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
-| D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle is to hold a universal binary signed ad hoc. The page, the VST3 editor and the app are built, and the bundle and the dev host are not yet. | to confirm |
+| D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. The dev host is not built yet. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -3567,22 +3567,24 @@ lockfile pins the crates it builds.
   and builds it, then builds the crate, and lays out its VST3 bundle under
   `target/bundle/`, installing it per user or for every user when asked. It
   takes the module from where Cargo's messages say it wrote it, whatever target
-  folder and target Cargo was given. It reads the module's format and processor
-  from its header, and takes the bundle's layout and install folders from a
-  table with a row for each format. The table has rows for PE and ELF modules.
-  Linux's folder for every user is `/usr/local/lib/vst3`, because the system's
-  packages own `/usr/lib/vst3`. When an ELF module links `hapto-webview`, the
-  page's helper goes beside it, built as `dev` builds it. An install makes the
-  installed bundle hold what the built one holds, so a file that an earlier
-  build left goes, such as a `moduleinfo.json` that a host would read in place
-  of the module. Off Windows it copies each file to a new name beside the old
-  one and renames it over the old one, because writing into a module that a host
-  has loaded crashes the host. Windows refuses to replace a loaded module either
-  way, so there the install copies in place, and its error says to quit the
-  host. On Linux the folder for every user needs root, and Cargo and npm
-  shouldn't run as root in the user's checkout, so a refused `--install-system`
-  prints the `sudo cp` command that installs the bundle that it built. A format
-  with no row is refused before the build, with an error that names it. The
+  folder and target Cargo was given. It takes the bundle's layout and install
+  folders from a table with a row for each system's module format: PE, ELF and
+  Mach-O. On Windows and Linux it reads the module's processor from its header,
+  and on macOS it joins a build for each processor into one universal module and
+  signs the bundle (D120). Linux's folder for every user is
+  `/usr/local/lib/vst3`, because the system's packages own `/usr/lib/vst3`. When
+  an ELF module links `hapto-webview`, the page's helper goes beside it, built
+  as `dev` builds it. An install makes the installed bundle hold what the built
+  one holds, so a file that an earlier build left goes, such as a
+  `moduleinfo.json` that a host would read in place of the module. Off Windows
+  it copies each file to a new name beside the old one and renames it over the
+  old one, because writing into a module that a host has loaded crashes the
+  host. Windows refuses to replace a loaded module either way, so there the
+  install copies in place, and its error says to quit the host. On Linux and
+  macOS the folder for every user needs root, and Cargo and npm shouldn't run as
+  root in the user's checkout, so a refused `--install-system` prints the
+  commands, run with `sudo`, that make the folder, remove the installed bundle
+  and copy the one that it built in its place, each path in single quotes. The
   bundle takes the plugin's name with each character a Windows file name cannot
   hold written as `-`, so a name with `/` or `:` names one file in the bundle's
   folder and never a path out of it. A name Windows keeps for a device, whatever
@@ -3590,8 +3592,9 @@ lockfile pins the crates it builds.
   too, with a crate whose module's name would be one.
 - **`validate`** builds the release bundle and runs pluginval on it, at
   strictness level 5, in pluginval's own process and without its GUI tests,
-  keeping its logs in a folder when asked. CI's validator lane runs it on
-  Windows and Linux, so the options are written once, in the command.
+  keeping its logs in a folder when asked. `--pluginval` takes pluginval's
+  program or its macOS app. CI's validator lane runs it on Windows, Linux and
+  macOS, so the options are written once, in the command.
 - **`juce`** writes the plugin's settings for the JUCE adapter (D64) through its
   `juce_settings` test, as `build` writes the page's parameter map, or in CI
   checks them, and prints the CMake that builds the plugin through the adapter:
@@ -3604,9 +3607,8 @@ lockfile pins the crates it builds.
 
 This repository runs it through an alias, `cargo hapto`, and `cargo xtask` keeps
 the repository's own tasks: its generated files and its checks of source. Open:
-the command lays out bundles for PE and ELF modules, so `build` and `validate`
-run on Windows and Linux and not yet on macOS, and a real host needs the bundle
-built and the host started again after a change to Rust.
+a real host needs the bundle built and the host started again after a change to
+Rust.
 
 **Alternatives.** The alternatives were a library a plugin's own xtask calls,
 which its lockfile would pin with the crates; xtask's `bundle`, as it was,
@@ -4779,19 +4781,20 @@ C++ Seam had no app or dev host, and its VST3 editor was JUCE's, which attaches
 to an `NSView` on macOS.
 
 **Rust.** The VST3 exporter's timer (D53), its module's entry points, the data
-folder (D103), the page, the VST3 editor and the standalone app are built on
-macOS. The paragraphs below say what the bundle and the dev host are to do.
+folder (D103), the page, the VST3 editor, the standalone app and the VST3 bundle
+are built on macOS. The dev host isn't built yet, and a paragraph below says
+what it is to do.
 
 Hapto supports macOS 14 and later, on Apple silicon and on Intel Macs. macOS 14
 is the first release whose WebKit gives a page a data store named by an id, so
 on every supported Mac each plugin's page keeps its storage in a store of its
 own, through one code path. On macOS 13 and older, wry gives the page the app's
-default store instead. `cargo hapto` is to build the module for macOS 14 (D109).
-Cargo doesn't build a crate again when `MACOSX_DEPLOYMENT_TARGET` changes, so
-the variable is to be set only for builds whose folders `cargo hapto` alone
-writes, such as the bundle's builds for each architecture with `--target`. `dev`
-builds the app as Cargo does, for Rust's default deployment target, which is
-macOS 11 on Apple silicon.
+default store instead. `cargo hapto build` builds the module for macOS 14
+(D109). Cargo doesn't build a crate again when `MACOSX_DEPLOYMENT_TARGET`
+changes, so the command sets the variable only for its builds for each processor
+with `--target`, whose folders no plain `cargo build` writes. `dev` builds the
+app as Cargo does, for Rust's default deployment target, which is macOS 11 on
+Apple silicon.
 
 Every window is an AppKit window. That covers the app's window, which winit
 opens, the dev host's windows and the VST3 editor, which attaches to the
@@ -4840,16 +4843,23 @@ its event loop ends, however it ends (D110). The computer's MIDI devices are to
 come through a CoreMIDI backend of the device layer (D115), and until then the
 app lists none on macOS.
 
-A VST3 bundle on macOS is to hold the module in `Contents/MacOS`, named after
-the plugin's file, with an `Info.plist` and a `PkgInfo`. It is to install to
+A VST3 bundle on macOS holds the module in `Contents/MacOS`, named after the
+plugin's file, with an `Info.plist` and a `PkgInfo`. The `Info.plist` names the
+plugin's id as the bundle's identifier, its file name as its name, the package's
+version as numbers alone, and macOS 14 as the oldest release. So a plugin
+crate's manifest needs an id for a macOS bundle. The bundle installs to
 `~/Library/Audio/Plug-Ins/VST3`, or to `/Library/Audio/Plug-Ins/VST3` for every
-user (D109). The module is to be a universal binary, one file that holds an
-arm64 build and an x86_64 build, so one bundle loads in a host on either kind
-of Mac, and in a host that runs under Rosetta. The bundle is to be signed ad
-hoc, because macOS on Apple silicon loads no code without a valid signature.
-That is enough on the Mac that built it. A plugin that people download needs a
-signature with a Developer ID and Apple's notarization, which are to come
-later.
+user (D109). The module is a universal binary, one file that `lipo` joins from a
+build for Apple silicon and one for Intel Macs, so one bundle loads in a host on
+either kind of Mac, and in a host that runs under Rosetta. A debug bundle is
+universal too, because the build for the second processor adds only about ten
+seconds from cold. The builds need Rust's standard library for both targets,
+which the command checks for before it builds anything. Before the bundle is
+signed, its extended attributes are cleared, because `codesign` refuses a file
+with Finder information. It is signed ad hoc, because macOS on Apple silicon
+loads no code without a valid signature. That is enough on the Mac that built
+it. A plugin that people download needs a signature with a Developer ID and
+Apple's notarization, which are to come later.
 
 The dev host is to show the bar's page and the settings window's page in
 WKWebViews in the app's process, and to attach the plugin's VST3 view to a
@@ -4878,6 +4888,13 @@ ticked about 60 times a second with that editor open or closed.
 On the same Mac, the app followed a new default output within a second. When the
 output's rate changed, cpal reported that the stream had to be built again, so
 the app dropped it and played again at the new rate at its next look.
+
+On the same Mac, pluginval at strictness level 5 and the Steinberg validator,
+with its 47 tests, passed the bundles of the example EQ and the MIDI probe,
+which each passed `codesign --verify --strict` and `plutil -lint`. The Steinberg
+validator passed them as an arm64 program and as an x86_64 one under Rosetta.
+AudioPluginHost kept running, with the gain's editor open, while the gain was
+installed again.
 
 Open: a Rust release that changes the layout of `Mutex` or `HashMap`, which
 wry's view holds, would break the classes' reuse, and the fix belongs in objc2

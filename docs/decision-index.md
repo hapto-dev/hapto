@@ -1329,12 +1329,14 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/main.rs`: module, `Cli`, `Command`, `command_line`, `main`, `parse_as`
 - test `crates/cli/src/tests.rs`: `the_declarations_are_sound`, `each_command_is_read_by_its_name_and_says_its_help`
 - `crates/cli/src/workspace.rs`: `Workspace::find`, `Workspace::plugin`, `Package::plugin`, `Workspace::warn_of_another_version`, `locked_version`
-- `crates/cli/src/bundle.rs`: module, `Line`, `build`, `Bundle`, `file_name`, `module_of`, `install`, `copy_error`, `mirror`, `copy_file`
-- `crates/cli/src/bundle/layout.rs`: module, `Folder`, `Layout`, `PE`, `ELF`, `Place`, `Layout::of`, `Layout::paths`, `Layout::install_folder`
+- `crates/cli/src/bundle.rs`: module, `Line`, `build`, `Built`, `build_native`, `cargo_build`, `quoted`, `Bundle`, `file_name`, `module_of`, `install`, `copy_error`, `mirror`, `copy_file`
+- `crates/cli/src/bundle/layout.rs`: module, `Folder`, `Layout`, `PE`, `ELF`, `MACH_O`, `Place`, `Layout::of`, `Layout::paths`, `Layout::install_folder`
+- `crates/cli/src/bundle/mach_o.rs`: module, `MINIMUM_MACOS`, `TARGETS`, `PACKAGE_TYPE`, `CREATOR`, `Universal`, `Universal::new`, `Universal::of`, `Universal::build`, `Universal::write_info_and_sign`, `Universal::plist`, `check_targets`, `escape_xml`
+- test `crates/cli/src/bundle/mach_o/tests.rs`: `the_bundle_takes_the_plugin_s_id_and_a_version_of_numbers`, `a_plugin_with_no_id_has_no_macos_bundle`, `the_plist_names_the_bundle_and_escapes_its_text`, `plutil_accepts_the_plist`
 - `crates/cli/src/bundle/format.rs`: module, `Format`, `Arch`, `Format::of_system`, `Format::read_file`, `Format::read`
 - `crates/cli/src/tool.rs`: `Artifact`, `Artifact::read`, `build`
 - `crates/cli/src/page.rs`: `build`, `install`, `packages`, `scripts`
-- `crates/cli/src/validate.rs`: module, `Options`, `PLUGINVAL_ARGS`, `pluginval_command`, `run_pluginval`
+- `crates/cli/src/validate.rs`: module, `Options`, `PLUGINVAL_ARGS`, `pluginval_command`, `run_pluginval`, `program`
 - `crates/cli/src/juce.rs`: `Options`, `settings_test`
 - `crates/cli/src/tool.rs`: `generating_test`
 - `.github/workflows/ci.yml`: `validators:`
@@ -1356,8 +1358,8 @@ move its line here; when a decision gains code, add one.
 - `.cargo/config.toml`: `hapto = "run --quiet --package cargo-hapto --"`
 - test `crates/cli/src/workspace/tests.rs`: `with_no_name_the_plugin_is_the_one_the_folder_is_in_or_the_only_one`, `a_crate_that_is_no_plugin_is_refused_by_name`, `the_locked_version_is_the_one_line_after_the_name`
 - test `crates/cli/src/page/tests.rs`: `packages_are_installed_only_when_missing_or_stale`, `a_page_with_no_lockfile_resolves_its_packages`, `a_page_is_type_checked_before_it_is_built`
-- test `crates/cli/src/bundle/tests.rs`: `build_looks_up_the_layout_before_it_starts_anything`, `the_module_is_the_one_cargo_wrote_for_the_cdylib`, `a_held_module_says_to_quit_the_host_on_windows`, `a_name_no_file_can_hold_still_lays_the_bundle_out_in_its_folder`, `a_name_is_written_as_a_file_name_or_refused`, `an_install_leaves_the_file_that_a_host_holds_as_it_was`, `an_install_removes_what_the_new_bundle_lacks`, `a_refused_system_copy_says_how_to_install_with_more_rights`
-- test `crates/cli/src/bundle/layout/tests.rs`: `the_bundle_holds_the_module_under_its_architecture`, `every_format_but_mach_o_has_a_bundle_layout`, `each_install_folder_is_under_its_variable_or_at_its_path`
+- test `crates/cli/src/bundle/tests.rs`: `build_checks_what_the_bundle_needs_before_it_starts_anything`, `the_module_is_the_one_cargo_wrote_for_the_cdylib`, `a_held_module_says_to_quit_the_host_on_windows`, `a_name_no_file_can_hold_still_lays_the_bundle_out_in_its_folder`, `a_name_is_written_as_a_file_name_or_refused`, `an_install_leaves_the_file_that_a_host_holds_as_it_was`, `an_install_removes_what_the_new_bundle_lacks`, `a_refused_system_copy_says_how_to_install_with_more_rights`, `a_path_in_the_root_commands_means_nothing_to_the_shell`
+- test `crates/cli/src/bundle/layout/tests.rs`: `the_bundle_holds_the_module_under_its_architecture`, `each_format_has_its_own_bundle_layout`, `each_install_folder_is_under_its_variable_or_at_its_path`
 - test `crates/cli/src/bundle/format/tests.rs`: `each_format_s_machine_number_reads_as_its_processor`, `a_module_for_another_processor_is_refused_with_its_machine`, `a_32_bit_or_big_endian_elf_module_is_refused`, `unknown_or_truncated_headers_are_refused`, `each_system_builds_modules_of_its_own_format`, `a_module_built_here_reads_as_this_system_s`
 - test `crates/cli/src/tool/tests.rs`: `a_binary_s_executable_and_freshness_are_read`, `a_library_s_files_are_read`, `a_message_that_names_no_artifact_is_passed_over`
 - `crates/cli/template/build.rs.tmpl`: `cargo::warning=`
@@ -1653,6 +1655,10 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/Cargo.toml`: `[target.'cfg(target_os = "macos")'.dev-dependencies]`
 - `.github/workflows/ci.yml`: `An audio output for the app's test`, `template:`, `The app's crate where the app doesn't run`
 - `THIRD-PARTY-NOTICES`: `A standalone app on macOS`
+- `crates/cli/src/bundle/mach_o.rs`: module, `Universal`, `Universal::build`, `Universal::write_info_and_sign`
+- test `crates/cli/src/workspace/tests.rs`: `the_plugin_s_id_and_version_are_read_from_the_metadata`
+- `crates/cli/src/bundle/layout.rs`: `MACH_O`
+- `.github/workflows/ci.yml`: `The targets of a universal module`, `validators:`
 
 ## Parameters
 

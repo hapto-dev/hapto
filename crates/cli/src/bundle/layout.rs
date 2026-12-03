@@ -1,5 +1,5 @@
 //! The layout of a VST3 bundle and the folders that it installs to, for each
-//! module format that has one.
+//! module format.
 
 #[cfg(test)]
 mod tests;
@@ -7,7 +7,7 @@ mod tests;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result};
 
 use super::format::{Arch, Format};
 
@@ -93,19 +93,27 @@ static ELF: Layout = Layout {
     system: Place::At("/usr/local/lib/vst3"),
 };
 
+/// The layout for a Mach-O module, on macOS. The module is one universal
+/// file, so it goes in `Contents/MacOS` for every processor, where every
+/// macOS bundle keeps its executable.
+static MACH_O: Layout = Layout {
+    folder: |_| "MacOS",
+    // A bundle's executable has no suffix.
+    suffix: "",
+    user: Place::Under {
+        variable: "HOME",
+        folders: &["Library", "Audio", "Plug-Ins", "VST3"],
+    },
+    system: Place::At("/Library/Audio/Plug-Ins/VST3"),
+};
+
 impl Layout {
     /// Returns the layout for modules of `format`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error that names `format` if it has no layout yet.
-    pub(super) fn of(format: Format) -> Result<&'static Layout> {
+    pub(super) fn of(format: Format) -> &'static Layout {
         match format {
-            Format::Pe => Ok(&PE),
-            Format::Elf => Ok(&ELF),
-            Format::MachO => {
-                bail!("cargo hapto has no VST3 bundle layout for {format} modules yet")
-            }
+            Format::Pe => &PE,
+            Format::Elf => &ELF,
+            Format::MachO => &MACH_O,
         }
     }
 

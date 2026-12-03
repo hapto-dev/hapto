@@ -1,10 +1,10 @@
 //! A format's layout places the module in the bundle and finds the install
-//! folders, and a format with no layout is refused by name.
+//! folders.
 
 use std::ffi::OsString;
 use std::path::Path;
 
-use super::{Arch, ELF, Folder, Format, Layout, PE};
+use super::{Arch, ELF, Folder, Format, Layout, MACH_O, PE};
 
 #[test]
 fn the_bundle_holds_the_module_under_its_architecture() {
@@ -15,6 +15,8 @@ fn the_bundle_holds_the_module_under_its_architecture() {
         (&PE, Arch::Aarch64, "arm64-win/Gain.vst3"),
         (&ELF, Arch::X86_64, "x86_64-linux/Gain.so"),
         (&ELF, Arch::Aarch64, "aarch64-linux/Gain.so"),
+        (&MACH_O, Arch::X86_64, "MacOS/Gain"),
+        (&MACH_O, Arch::Aarch64, "MacOS/Gain"),
     ] {
         let (bundle, path) = layout.paths(root, "Gain", arch);
         assert_eq!(bundle, Path::new("target/bundle/Gain.vst3"));
@@ -23,15 +25,14 @@ fn the_bundle_holds_the_module_under_its_architecture() {
 }
 
 #[test]
-fn every_format_but_mach_o_has_a_bundle_layout() {
-    for (format, layout) in [(Format::Pe, &PE), (Format::Elf, &ELF)] {
-        let found = Layout::of(format).expect("a layout");
-        assert!(std::ptr::eq(found, layout), "{format}");
+fn each_format_has_its_own_bundle_layout() {
+    for (format, layout) in [
+        (Format::Pe, &PE),
+        (Format::Elf, &ELF),
+        (Format::MachO, &MACH_O),
+    ] {
+        assert!(std::ptr::eq(Layout::of(format), layout), "{format}");
     }
-    let refused = Layout::of(Format::MachO)
-        .expect_err("no layout")
-        .to_string();
-    assert!(refused.contains(&Format::MachO.to_string()), "{refused}");
 }
 
 #[test]
@@ -56,6 +57,14 @@ fn each_install_folder_is_under_its_variable_or_at_its_path() {
     assert_eq!(
         ELF.install_folder(Folder::System, |_| None).unwrap(),
         Path::new("/usr/local/lib/vst3")
+    );
+    assert_eq!(
+        MACH_O.install_folder(Folder::User, var).unwrap(),
+        Path::new("/HOME/Library/Audio/Plug-Ins/VST3")
+    );
+    assert_eq!(
+        MACH_O.install_folder(Folder::System, |_| None).unwrap(),
+        Path::new("/Library/Audio/Plug-Ins/VST3")
     );
 }
 
