@@ -307,26 +307,40 @@ mod tests {
     #[test]
     fn midi_2_counts_as_midi_1_does_and_a_note_on_at_velocity_0_starts_a_note() {
         let mut held = Held::new();
-        let voice = |message| {
+        let voice = |channel, message| {
             ChannelVoice {
                 group: 4,
-                channel: 1,
+                channel,
                 message,
             }
             .event(0)
             .words
         };
-        held.read(voice(ChannelMessage::NoteOn {
-            note: 64,
-            velocity: 0,
-            attribute: hapto_ump::Attribute::NONE,
-        }));
-        held.read(voice(ChannelMessage::ControlChange {
+        let damper = |value| ChannelMessage::ControlChange {
             controller: DAMPER,
-            value: 0x8000_0000,
-        }));
-        let sent = released(&mut held);
-        assert_eq!(sent.len(), 2, "the note and the damper: {sent:?}");
+            value,
+        };
+        held.read(voice(
+            1,
+            ChannelMessage::NoteOn {
+                note: 64,
+                velocity: 0,
+                attribute: hapto_ump::Attribute::NONE,
+            },
+        ));
+        // Half way down holds the damper, and just short of it doesn't.
+        held.read(voice(1, damper(0x8000_0000)));
+        held.read(voice(2, damper(0x7FFF_FFFF)));
+        let sent = released_at_most(&mut held, usize::MAX);
+        let off = Midi1Message::NoteOff {
+            note: 64,
+            velocity: RELEASE,
+        };
+        let lift = Midi1Message::ControlChange {
+            controller: DAMPER,
+            value: 0,
+        };
+        assert_eq!(sent, [(1, off), (1, lift)], "the note and one damper");
     }
 
     #[test]
