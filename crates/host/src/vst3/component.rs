@@ -24,7 +24,7 @@
 //! Open: a note-on in a flush that a stop follows plays after the stop's
 //! reset, so a host that relied on the reset to end it leaves it sounding.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 
@@ -795,9 +795,16 @@ impl<P: Plugin> IProcessContextRequirementsTrait for Component<P> {
     }
 }
 
-/// The class id as the SDK's type.
+/// The class id as the SDK's type. `PluginInfo::vst3_class_id` holds a UUID's
+/// bytes in the order the UUID is written, and the SDK's `uid` lays them out as
+/// each system's VST3 reads a class id: in COM's order on Windows, whose first
+/// three fields are little-endian, and as written elsewhere. So a host shows
+/// the same UUID on every system, and a session saved on one finds the plugin
+/// on another.
 pub(crate) fn class_id<P: Plugin>() -> TUID {
-    P::INFO.vst3_class_id.map(|byte| byte as c_char)
+    let id = P::INFO.vst3_class_id;
+    let word = |at: usize| u32::from_be_bytes([id[at], id[at + 1], id[at + 2], id[at + 3]]);
+    ::vst3::uid(word(0), word(4), word(8), word(12))
 }
 
 /// Creates a component and hands the host the interface it asked for.

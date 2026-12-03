@@ -213,7 +213,9 @@ pub struct PluginInfo {
     /// JUCE adapter's bundle id, and the id a CLAP build will take. No other
     /// format's id derives from it.
     pub id: &'static str,
-    /// The VST3 class id: 16 bytes no other plugin uses.
+    /// The VST3 class id: 16 bytes no other plugin uses, a UUID's in the order
+    /// it is written. The VST3 exporter lays them out as each system's VST3
+    /// reads a class id, so a host shows the same UUID on every system.
     ///
     /// Make it once from 16 random bytes, such as a version 4 UUID's, and
     /// never change it after release: a host treats a plugin with a new id as

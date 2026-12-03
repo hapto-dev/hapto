@@ -2872,6 +2872,12 @@ line in the manifest. The macro includes the manifest's text, so a change to
 it builds the crate again. A `PluginInfo` written by hand still works, as the
 rest of `hapto-host`'s doc examples write theirs.
 
+The `vst3-class-id` is written as a UUID, and `PluginInfo::vst3_class_id`
+holds its bytes in the order the UUID is written. The VST3 exporter lays them
+out as each system's VST3 reads a class id, which on Windows is COM's order,
+with the first three fields little-endian. So a host shows the same UUID on
+every system, and a session saved on one finds the plugin on another.
+
 Open: the JUCE adapter's settings are still written by compiling the plugin, in
 its `juce_settings` test. With the identity in the manifest, a tool can read
 most of them through `cargo metadata`, though not the MIDI flags or the

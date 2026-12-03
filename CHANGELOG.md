@@ -12,6 +12,13 @@ window anywhere but Windows.
 
 ### Changed
 
+- **Breaking for a Windows build.** The VST3 exporter lays out the class id as
+  each system's VST3 reads one: in COM's order on Windows, whose first three
+  fields are little-endian. A host now shows the manifest's `vst3-class-id` as
+  the same UUID on every system, so a session saved on Windows finds the plugin
+  on macOS and Linux. Before, a Windows build showed it with those fields
+  swapped, and a host treats a Windows build made before this as a different
+  plugin.
 - The project was named Seam until this release, and is now Hapto: every
   crate, Rust path, C interface name, CMake function and variable, environment
   variable, the manifest's `[package.metadata.hapto]` table and the page
