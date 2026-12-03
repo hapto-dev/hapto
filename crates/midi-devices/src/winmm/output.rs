@@ -46,10 +46,19 @@ const PIECE: usize = 256;
 /// How long the thread waits, once a close has reset the device, for the
 /// driver to hand a SysEx back, before leaving the SysEx's buffer to the
 /// driver.
-const RESET_WAIT: Duration = Duration::from_secs(1);
+///
+/// It is at most half of [`CLOSE_WAIT`], because the close starts its own
+/// wait first, and after this one the thread still sends the messages that
+/// end the device's notes. So a driver that keeps the buffer still lets the
+/// thread end in time, and the close closes the device.
+const RESET_WAIT: Duration = Duration::from_millis(500);
 /// How long a close waits for the output's thread to end, before it leaves
 /// the thread behind with the device.
+///
+/// It is at least twice [`RESET_WAIT`], so the thread's own wait after a
+/// reset, and the messages it sends after it, fit inside this one.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
+const _: () = assert!(RESET_WAIT.as_millis() * 2 <= CLOSE_WAIT.as_millis());
 
 /// A WinMM output handle, which any thread can use.
 #[derive(Clone, Copy)]
