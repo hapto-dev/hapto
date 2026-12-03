@@ -15,7 +15,8 @@
 //! - a close, an entry that holds no packet and says that the device closed.
 //!
 //! A loss with no entry after it shows once the ring is empty, through
-//! [`Consumer::take_loss_at_end`].
+//! [`Consumer::take_loss_at_end`]. While entries still wait ahead of it,
+//! [`Consumer::has_loss_at_end`] says that it is there and takes nothing.
 
 // A panic on the audio path ends the app's audio, so indexing, unwrap,
 // expect, panic and unchecked arithmetic are denied. A provably safe site
@@ -394,6 +395,31 @@ impl Consumer {
         }
         self.last.drops = drops;
         true
+    }
+
+    /// Returns whether the producer dropped entries after the newest entry
+    /// that waits, or after the last one taken when none waits, and takes
+    /// nothing.
+    ///
+    /// The producer may push or drop meanwhile. That never changes how a
+    /// loss is told, because only an entry's mark and
+    /// [`take_loss_at_end`](Self::take_loss_at_end) tell one, so a wrong
+    /// answer costs only timing. A drop during this call can be missed, and
+    /// the next call finds it. An entry pushed after the caller last looked
+    /// at the ring counts as the newest, so a drop after that entry answers
+    /// `true` though the caller never saw the entry.
+    ///
+    /// Thread: the consumer's. Allocates nothing.
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub(crate) fn has_loss_at_end(&self) -> bool {
+        // Acquire, before the length, as in `take_loss_at_end`, so every
+        // entry pushed before these drops can be read.
+        let drops = self.ring.no_room.load(Ordering::Acquire) as u32;
+        let newest = self
+            .len()
+            .checked_sub(1)
+            .and_then(|index| self.peek_at(index));
+        drops != newest.map_or(self.last, |entry| entry.mark).drops
     }
 
     /// Returns how many entries wait to be taken.

@@ -176,3 +176,94 @@ fn a_note_off_that_a_full_input_lost_still_ends_its_note() {
     assert_eq!(notes, [(1, true), (9, false)], "ended at the block's end");
     assert_eq!(reader.dropped(), 1);
 }
+
+#[test]
+fn a_loss_behind_a_sysex_that_waits_for_its_lost_end_is_told_in_the_block() {
+    let (mut inputs, mut reader) = inputs(1024);
+    let mut block = EventList::with_capacity(2048);
+    reader.read(at(0), 480, &mut block);
+    // The player holds middle C and moves the wheel while the audio stalls.
+    // The keyboard starts a SysEx that fills the ring, so its end and the
+    // note-off find no room, and then nothing more comes.
+    assert!(inputs.push(0, at(1), MIDDLE_C_ON));
+    for value in 0..900 {
+        inputs.push(0, at(1), wheel(value));
+    }
+    inputs.push(0, at(2), sysex(SysExForm::Start, &[1; 6]));
+    for _ in 0..122 {
+        inputs.push(0, at(2), sysex(SysExForm::Continue, &[2; 6]));
+    }
+    inputs.push(0, at(3), sysex(SysExForm::End, &[3]));
+    inputs.push(0, at(3), MIDDLE_C_OFF);
+    block.clear();
+    reader.read(at(10), 480, &mut block);
+    assert_eq!(
+        block.as_slice().len(),
+        1025,
+        "every packet, then the note-off"
+    );
+    assert_eq!(middle_c(&block), [(48, true), (479, false)]);
+    let last = block.as_slice().last().and_then(Event::channel_voice);
+    assert!(
+        matches!(
+            last.map(|voice| voice.message),
+            Some(ChannelMessage::NoteOff { note: 60, .. })
+        ),
+        "the note-off ends the block: {last:?}"
+    );
+    assert_eq!(whole_sysex([block.as_slice()]), 0);
+    assert_eq!(reader.dropped(), 2);
+}
+
+#[test]
+fn a_sysex_that_begins_right_after_a_loss_comes_after_the_losss_note_offs() {
+    let (mut inputs, mut reader) = inputs(1024);
+    let mut block = EventList::with_capacity(2048);
+    reader.read(at(0), 480, &mut block);
+    // The note-off finds the ring full.
+    assert!(inputs.push(0, at(1), MIDDLE_C_ON));
+    for value in 0..10 {
+        inputs.push(0, at(1), wheel(value));
+    }
+    for value in 0..1013 {
+        inputs.push(0, at(5), wheel(value));
+    }
+    inputs.push(0, at(5), MIDDLE_C_OFF);
+    block.clear();
+    reader.read(at(2), 480, &mut block);
+    assert_eq!(block.as_slice().len(), 11, "what came before the block");
+    // The keyboard's next packets begin a SysEx, whose end is on its way.
+    inputs.push(0, at(6), sysex(SysExForm::Start, &[1; 6]));
+    for _ in 0..2 {
+        inputs.push(0, at(6), sysex(SysExForm::Continue, &[2; 6]));
+    }
+    block.clear();
+    reader.read(at(10), 480, &mut block);
+    let events = block.as_slice();
+    assert_eq!(events.len(), 1013 + 4);
+    // The block spans 2 ms to 10 ms, so 6 ms is its frame 240.
+    assert_eq!(middle_c(&block), [(240, false)]);
+    let forms: Vec<_> = events[1013..]
+        .iter()
+        .map(|event| (event.offset, SysEx7::decode(event.words).map(|p| p.form)))
+        .collect();
+    assert_eq!(
+        forms,
+        [
+            (240, None),
+            (240, Some(SysExForm::Start)),
+            (240, Some(SysExForm::Continue)),
+            (240, Some(SysExForm::Continue)),
+        ],
+        "the note-off, then the SysEx as it came"
+    );
+    let first = block.as_slice().to_vec();
+    inputs.push(0, at(12), sysex(SysExForm::End, &[3]));
+    block.clear();
+    reader.read(at(20), 480, &mut block);
+    assert_eq!(
+        whole_sysex([&first[..], block.as_slice()]),
+        1,
+        "its end came"
+    );
+}

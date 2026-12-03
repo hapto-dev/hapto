@@ -3949,7 +3949,11 @@ its input's ring less room than a device hands over at once, 172 packets for
 WinMM's buffer of 1,024 bytes, and fills at least half of it, goes out as it
 comes instead, even while its newest packets are newer than the block, so the
 device's next buffer of it still fits. A loss, a new device or a close before
-its end breaks a SysEx, and what came goes out as it is. After a loss the
+its end breaks a SysEx, and what came goes out as it is. So does a loss after
+the ring's newest packet, once every packet in the ring is older than the
+block, and that loss's offs then land at the block's end. A SysEx that begins
+right after a loss goes out as it comes, so the loss's offs land before it at
+its frame and not when its end comes. After a loss the
 reader drops the rest of a SysEx that the plugin has a part of, so the plugin
 never joins it whole around the hole. The reader finds each input's next
 message once a block and again only once it read that input.

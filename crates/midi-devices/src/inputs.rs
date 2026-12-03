@@ -227,9 +227,10 @@ impl OpenDevices for Inputs {
 /// A SysEx from a device that sends no faster than the reader reads reaches
 /// the block whole once all of it has come, at the frame its end came, and
 /// other devices' messages go on meanwhile without cutting into it. One
-/// longer than its input's room goes out as it comes. A loss, in the ring or
-/// past a block's room, breaks a SysEx, and the reader drops the rest of it,
-/// so it never reaches a block whole with a hole in it.
+/// longer than its input's room goes out as it comes, and so does one that
+/// begins right after a loss, after the loss's note-offs. A loss, in the
+/// ring or past a block's room, breaks a SysEx, and the reader drops the
+/// rest of it, so it never reaches a block whole with a hole in it.
 ///
 /// Open: a SysEx that goes out as it comes is cut by a message from another
 /// input, because every input shares group 1.
@@ -461,19 +462,33 @@ fn sysex_form(words: [u32; 4]) -> Option<SysExForm> {
 ///   and is at least half full, even while the rest of it is newer than the
 ///   block. It then goes out a packet at a time as it came, so the device's
 ///   next buffer of it still fits.
+/// - It also stops waiting when the producer dropped packets after the
+///   ring's newest entry and every entry is older than the block, because
+///   that loss breaks it. What came is ready as it is, at its last packet's
+///   time, and the loss is told at the block's end. If its end came just
+///   before the drop, while this looked, it goes out in two parts.
+/// - A start that is the first entry after a loss is ready alone, as any
+///   other message is, so the loss is told at its frame. That SysEx then
+///   goes out a packet at a time as it came.
 fn ready(ring: &Consumer, now: Instant) -> Option<(Instant, usize)> {
     let first = ring.peek()?;
     if first.at >= now {
         return None;
     }
-    if first.mark.is_close() || sysex_form(first.words) != Some(SysExForm::Start) {
+    if first.mark.is_close()
+        || sysex_form(first.words) != Some(SysExForm::Start)
+        || first.mark.lost_since(ring.last())
+    {
         return Some((first.at, 1));
     }
+    let count = ring.len();
     let mut latest = first.at;
-    for index in 1..ring.len() {
+    let mut scanned_all = true;
+    for index in 1..count {
         let entry = ring.peek_at(index)?;
         // The rest comes in a later block.
         if entry.at >= now {
+            scanned_all = false;
             break;
         }
         // A loss, a new device or a close breaks the SysEx there, so what
@@ -494,7 +509,10 @@ fn ready(ring: &Consumer, now: Instant) -> Option<(Instant, usize)> {
         .capacity()
         .saturating_sub(BURST)
         .max(ring.capacity().div_euclid(2));
-    (ring.len() >= full).then_some((first.at, 1))
+    if ring.len() >= full {
+        return Some((first.at, 1));
+    }
+    (scanned_all && ring.has_loss_at_end()).then_some((latest, count))
 }
 
 /// Returns the frame of `at` when the time from `last` to `now` maps onto a
