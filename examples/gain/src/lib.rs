@@ -3,14 +3,16 @@
 //! learned to.
 //!
 //! It shows a plugin that uses the parts Hapto builds for it: parameters,
-//! saved state, undo, the session, learn and the VST3 export. The guide
-//! `docs/first-plugin.md` walks through it.
+//! saved state, undo, the session, learn and the VST3 and Audio Units
+//! exports. The guide `docs/first-plugin.md` walks through it.
 //!
 //! The page's Learn button arms learn on the gain, and from then on the next
 //! controller that a host or the app's MIDI inputs send drives it.
 
 #[cfg(feature = "vst3")]
 hapto_host::export_vst3!(Gain);
+#[cfg(feature = "au")]
+hapto_host::export_au!(Gain);
 
 mod page;
 

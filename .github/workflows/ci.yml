@@ -546,10 +546,12 @@ jobs:
 
   # Full run only.
   # The example EQ's VST3 bundle and the MIDI probe's, which `cargo hapto
-  # validate` builds, lays out as an author's is and runs pluginval on, then the
-  # Steinberg validator, built from the VST3 SDK at a pinned commit, on Windows,
-  # Linux and macOS. The probe takes and sends MIDI, so its controller proxies,
-  # note expressions and event buses meet both. One job runs on each system, so
+  # validate` builds, lays out as an author's is and runs pluginval on, then
+  # the Steinberg validator, built from the VST3 SDK at a pinned commit, on
+  # Windows, Linux and macOS. On macOS the command also runs auval on their
+  # Audio Units components, in process and out of process. The probe takes and
+  # sends MIDI, so pluginval and the Steinberg validator check its controller
+  # proxies, note expressions and event buses. One job runs on each system, so
   # each bundle is built once there. Each run goes on whether or not the one
   # before it passed.
   validators:
@@ -605,10 +607,10 @@ jobs:
       # Its strictness and options are the command's: crates/cli/src/validate.rs.
       # On Windows the command runs ./pluginval as pluginval.exe, and on macOS
       # the program inside pluginval.app.
-      - name: pluginval
+      - name: pluginval, and auval on macOS
         shell: bash
         run: cargo hapto validate -p hapto-example-eq --pluginval ${{ matrix.pluginval }} --logs pluginval-logs
-      - name: pluginval, the MIDI probe
+      - name: pluginval, and auval on macOS, the MIDI probe
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo hapto validate -p hapto-example-midi-probe --pluginval ${{ matrix.pluginval }} --logs pluginval-logs-midi-probe

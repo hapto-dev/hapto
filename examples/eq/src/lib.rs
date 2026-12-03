@@ -4,8 +4,9 @@
 //! It has parameters and saved state only, with no editor, undo or MIDI
 //! learn, so it can be measured against the same EQ written straight in
 //! JUCE. Its `cdylib` is a VST3 module through Hapto's exporter (the `vst3`
-//! feature, on by default); with only `cabi` on, it exports the C interface
-//! instead, for the JUCE adapter.
+//! feature, on by default), and on macOS an Audio Unit too (the `au`
+//! feature, also on by default). With only `cabi` on, it exports the C
+//! interface instead, for the JUCE adapter.
 //!
 //! A band retunes at the start of the first block after one of its
 //! parameters moves. A band that is off keeps running and passes its input
@@ -17,6 +18,8 @@ pub mod params;
 
 #[cfg(feature = "vst3")]
 hapto_host::export_vst3!(ExampleEq);
+#[cfg(feature = "au")]
+hapto_host::export_au!(ExampleEq);
 #[cfg(feature = "cabi")]
 hapto_host::export_cabi!(ExampleEq);
 

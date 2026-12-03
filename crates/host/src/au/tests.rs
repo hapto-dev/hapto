@@ -8,6 +8,7 @@
 mod listeners;
 mod params;
 mod properties;
+mod record;
 mod render;
 mod state;
 mod view;

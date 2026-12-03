@@ -1,13 +1,28 @@
-//! `cargo hapto validate` reads its arguments, and runs pluginval on the bundle
-//! as CI does, keeping its logs where asked.
+//! `cargo hapto validate` reads its arguments, runs pluginval on the bundle
+//! and `auval` on the component as CI does, says where to look only for a
+//! failure that the hint fits, and reports every validator that failed.
 
 use std::ffi::OsStr;
 use std::path::Path;
+use std::process::Command;
 
-use super::{Options, pluginval_command, program, run_pluginval};
+use anyhow::anyhow;
+
+use super::{Load, Options, Validator, auval_command, pluginval_command, program, run_validator};
+use crate::bundle::Component;
+use crate::tool;
 
 fn parse(args: &[&str]) -> Result<Options, clap::Error> {
     crate::parse_as::<Options>(args)
+}
+
+/// Returns `command`'s arguments, joined by spaces.
+fn args(command: &Command) -> String {
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    args.join(" ")
 }
 
 #[test]
@@ -31,12 +46,11 @@ fn the_crate_pluginval_and_the_logs_are_read() {
 fn pluginval_runs_on_the_bundle_at_strictness_5_keeping_its_logs_when_asked() {
     let args = |logs: Option<&str>| -> String {
         let bundle = Path::new("target/bundle/Gain.vst3");
-        let command = pluginval_command(OsStr::new("pluginval"), bundle, logs.map(OsStr::new));
-        let args: Vec<String> = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        args.join(" ")
+        args(&pluginval_command(
+            OsStr::new("pluginval"),
+            bundle,
+            logs.map(OsStr::new),
+        ))
     };
     let common = "--strictness-level 5 --validate-in-process --skip-gui-tests";
     assert_eq!(args(None), format!("{common} target/bundle/Gain.vst3"));
@@ -47,10 +61,22 @@ fn pluginval_runs_on_the_bundle_at_strictness_5_keeping_its_logs_when_asked() {
 }
 
 #[test]
+fn auval_runs_strictly_on_the_component_s_codes_in_process_and_out_of_process() {
+    let record = b"hapto-au 1\0aumf\0SmGn\0Hapt\0Hapto\0Hapto Example Gain\0Effects\0";
+    let component = Component::parse(record).expect("a record");
+    let command = auval_command(&component, Load::InProcess);
+    assert_eq!(command.get_program(), "auval");
+    assert_eq!(args(&command), "-strict -v aumf SmGn Hapt");
+    let command = auval_command(&component, Load::OutOfProcess);
+    assert_eq!(args(&command), "-strict -v aumf SmGn Hapt -oop");
+}
+
+#[test]
 fn where_to_find_pluginval_is_said_only_when_it_is_not_found() {
-    let missing = run_pluginval(&mut std::process::Command::new(
-        "no-such-pluginval-for-this-test",
-    ))
+    let missing = run_validator(
+        Validator::Pluginval,
+        &mut Command::new("no-such-pluginval-for-this-test"),
+    )
     .expect_err("not found");
     assert!(
         format!("{missing:#}").contains("github.com/Tracktion/pluginval"),
@@ -58,8 +84,9 @@ fn where_to_find_pluginval_is_said_only_when_it_is_not_found() {
     );
     // A program that runs and fails, as pluginval does for a bundle that
     // does not pass.
-    let failed = run_pluginval(
-        crate::tool::cargo()
+    let failed = run_validator(
+        Validator::Pluginval,
+        tool::cargo()
             .arg("--no-such-flag")
             .stderr(std::process::Stdio::null()),
     )
@@ -69,6 +96,44 @@ fn where_to_find_pluginval_is_said_only_when_it_is_not_found() {
         !format!("{failed:#}").contains("github.com"),
         "it was found: {failed}"
     );
+}
+
+#[test]
+fn the_ssh_hint_is_added_only_when_auval_did_not_find_the_component() {
+    let validator = Validator::Auval(Load::OutOfProcess);
+    assert_eq!(validator.name(), "auval -oop");
+    let output = "TESTING OPEN TIMES:\nFATAL ERROR: didn't find the component\n";
+    assert!(
+        validator
+            .hint(output)
+            .is_some_and(|hint| hint.contains("SSH"))
+    );
+    assert_eq!(validator.hint("Render Test\n* * FAIL\n"), None);
+    assert_eq!(Validator::Pluginval.hint(output), None);
+}
+
+#[test]
+fn the_output_of_a_validator_whose_hint_reads_it_is_kept() {
+    // `cargo --version` stands in for `auval`: it writes a line and passes.
+    let mut command = tool::cargo();
+    command.arg("--version");
+    let (status, output) = super::run_keeping_output(&mut command).expect("runs");
+    assert!(status.success());
+    assert!(output.starts_with("cargo "), "{output}");
+}
+
+#[test]
+fn every_validator_that_failed_is_reported() {
+    let joined = tool::joined([
+        Err(anyhow!("pluginval failed: exit code: 1")),
+        Ok(()),
+        Err(anyhow!("auval -oop failed: exit code: 2")),
+    ]);
+    assert_eq!(
+        format!("{:#}", joined.expect_err("two failed")),
+        "pluginval failed: exit code: 1\nauval -oop failed: exit code: 2"
+    );
+    tool::joined([Ok(()), Ok(())]).expect("both passed");
 }
 
 #[test]

@@ -156,7 +156,8 @@ comments never cite an id: they state the reason in words, and
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
 | D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. | to confirm |
-| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come, and `cargo hapto` is to build the bundle. | to confirm |
+| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come. | to confirm |
+| D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -3568,9 +3569,10 @@ lockfile pins the crates it builds.
   and those of a package it links by `file:` when that has none, since
   TypeScript checks a linked package's source with them. It type-checks the page
   and builds it, then builds the crate, and lays out its VST3 bundle under
-  `target/bundle/`, installing it per user or for every user when asked. It
-  takes the module from where Cargo's messages say it wrote it, whatever target
-  folder and target Cargo was given. It takes the bundle's layout and install
+  `target/bundle/`, and on macOS its Audio Units component beside it (D123),
+  installing them per user or for every user when asked. It takes the module
+  from where Cargo's messages say it wrote it, whatever target folder and target
+  Cargo was given. It takes the bundle's layout and install
   folders from a table with a row for each system's module format: PE, ELF and
   Mach-O. On Windows and Linux it reads the module's processor from its header,
   and on macOS it joins a build for each processor into one universal module and
@@ -3596,8 +3598,9 @@ lockfile pins the crates it builds.
 - **`validate`** builds the release bundle and runs pluginval on it, at
   strictness level 5, in pluginval's own process and without its GUI tests,
   keeping its logs in a folder when asked. `--pluginval` takes pluginval's
-  program or its macOS app. CI's validator lane runs it on Windows, Linux and
-  macOS, so the options are written once, in the command.
+  program or its macOS app. On macOS it also runs `auval` on the Audio Units
+  component, in process and out of process (D123). CI's validator lane runs it
+  on Windows, Linux and macOS, so the options are written once, in the command.
 - **`juce`** writes the plugin's settings for the JUCE adapter (D64) through its
   `juce_settings` test, as `build` writes the page's parameter map, or in CI
   checks them, and prints the CMake that builds the plugin through the adapter:
@@ -4945,10 +4948,9 @@ build for the hosts that load only Audio Units.
 
 **Rust.** `hapto-host`'s `au` feature builds a native exporter of Audio Units
 version 2, and `export_au!` exports a plugin through it. The exporter builds on
-macOS alone. The macro is defined wherever the feature is on, so on any other
-system it refuses to build with a message of its own, as it does for a crate
-built with `panic = "abort"`. The exporter is a shell over the same engine as
-the VST3 exporter.
+macOS alone, and on any other system the macro exports nothing (D123). On macOS
+it refuses to build a crate built with `panic = "abort"`. The exporter is a
+shell over the same engine as the VST3 exporter.
 
 The macro exports one factory function, `HaptoAudioUnitFactory`, which the
 bundle's `Info.plist` names. The factory makes one allocation for each instance,
@@ -5080,8 +5082,7 @@ unchecked in a real host. A render's error reaches the host when it reads it,
 but no listener is notified of it from the render thread. Automation that a host
 recorded against the JUCE-built component doesn't reach this one's parameters,
 because JUCE names each parameter by a hash of its own. MIDI out, factory
-presets, the context name, the CPU load and AUv3 are to come, and `cargo hapto`
-is to build the bundle.
+presets, the context name, the CPU load and AUv3 are to come.
 
 **Alternatives.** The alternatives were:
 
@@ -5097,6 +5098,99 @@ is to build the bundle.
   Hapto is built, so two Hapto plugins in one host would collide.
 
 [History](decision-history.md#d122-the-audio-units-exporter)
+
+### D123. The Audio Units bundle
+
+**Question and C++ Seam.** How does `cargo hapto` lay out, install and validate
+a plugin's Audio Unit? (D120, D122) The C++ Seam's components came from JUCE's
+CMake, whose settings repeat the plugin's codes, type and name for the bundle's
+`Info.plist`.
+
+**Rust.** On macOS, `cargo hapto build` lays out a `.component` bundle beside
+the VST3 bundle when the plugin crate exports an Audio Unit. The component holds
+the same universal module, because the two formats' entry points have names of
+their own, and its `Info.plist` adds an `AudioComponents` entry to the VST3
+bundle's keys. It has the same identifier as the VST3 bundle and is signed ad
+hoc as that one is (D120).
+
+`export_au!` puts a record of the component in the module, in a section of its
+own, `__DATA,__hapto_au`. The record holds its own format and version, then the
+component's type, subtype and manufacturer codes, the vendor, the plugin's name
+and the component's tags, from the plugin's `INFO`, and the command reads it
+from the build for Apple silicon. So the entry matches the code, including the
+type, which follows the plugin's MIDI input (D122). A module without a record
+gets no component. The command links no Hapto crate, so it keeps its own copy of
+the record's format, and a golden record,
+`crates/host/tests/fixtures/au_record.bin`, binds the two copies: `hapto-host`'s
+tests check that a record matches it, and `cargo hapto`'s tests parse it. The
+entry names the factory, `HaptoAudioUnitFactory`, takes the package's version as
+a number in Audio Units' layout, and tags the component with Apple's standard
+tag for its category and for each feature that has one. It doesn't declare the
+component `sandboxSafe`, because nothing has checked it inside a host's sandbox.
+A sandboxed host, GarageBand among them, may then open it out of process, in a
+process of macOS's own that calls `Initialize` from another thread than
+`Open`'s, which D122 serves.
+
+The build checks the version before it lays out either bundle, so a version
+that Audio Units' layout can't hold fails the build of a plugin that exports a
+component, and leaves both bundles as they were. Each bundle is put together in
+a staging folder under `target/hapto/` and moves into `target/bundle/` only once
+it is whole and signed, so a failed step leaves no half-built bundle. When the
+module records no component, the build removes the component that an earlier
+build laid out, and an install warns about an installed one, which hosts still
+find.
+
+`--install` copies the component to `~/Library/Audio/Plug-Ins/Components`, and
+`--install-system` to `/Library/Audio/Plug-Ins/Components`. Then the command
+ends AudioToolbox's registrar, which reads the installed components again when a
+host next asks, so a host started after the install finds the new build. A host
+that has the component loaded keeps the old code until it starts again. An
+install tries every bundle whether or not one before it failed. When the
+folders for every user refuse the copies, the command prints one set of `sudo`
+commands that installs every refused bundle, followed, when a component is among
+them, by the `killall` that ends the registrar, which runs as the user.
+
+`cargo hapto validate` installs the component for the user and runs `auval
+-strict -v` with its codes twice, in `auval`'s own process and out of process
+(`-oop`), because macOS loads some components for a host in a process of their
+own. It runs them after pluginval on the VST3 bundle, and runs each validator
+whether or not the others passed. `auval` sees only the components that the
+desktop session's registrar lists. It works in a desktop session, which CI's
+macOS runners have, but over SSH it reports an installed component as missing.
+So the command adds that hint to a failure only when `auval`'s output says that
+it didn't find the component.
+
+On any other system `export_au!` exports nothing, so a crate writes the line
+once, without a `cfg` on the system, as it writes the VST3 one. The examples and
+the crates that `cargo hapto init` writes turn `au` on by default. The JUCE
+adapter's static library builds with `cabi` alone, so it holds no component of
+Hapto's.
+
+On a Mac mini with macOS 26.3, `cargo hapto validate` passed the example gain as
+an `aumf`, the EQ as an `aufx` and the MIDI probe as an `aumu`, with no warning
+from `auval -strict`, in process and out of process. With its page built, the
+gain's view factory loaded and passed `auval`'s check of its Cocoa view. CI's
+full run validates the EQ and the MIDI probe on macOS.
+
+Open: nobody has loaded the component in GarageBand or Logic by hand yet. A
+component of Hapto's and one that the JUCE adapter built with the same codes
+would both be installed under one description, and the registrar would keep one
+of them. A component that people download needs a Developer ID signature and
+notarization.
+
+**Alternatives.** The alternatives were:
+
+- The entry from `[package.metadata.hapto]`, with a new `midi-input` key, which
+  would move a field of `INFO` out of Rust and leave a plugin whose `INFO` is
+  written by hand without a bundle.
+- A file that a test of the plugin crate writes, as `cargo hapto juce` writes
+  `hapto-juce.cmake`, which is one more generated file to keep up to date.
+- A module built for each format, which doubles the builds, because one module
+  serves both.
+- `export_au!` refusing every system but macOS, as D122 first had it, so that a
+  crate for every system gates the line on `target_os = "macos"`.
+
+[History](decision-history.md#d123-the-audio-units-bundle)
 
 ## How to read this
 

@@ -1538,6 +1538,25 @@ the main dispatch queue with a time limit, over lending a `Send` plugin to any
 thread, which would leave a plugin that isn't `Send` failing and a lent one
 without its parts. All three examples then passed `auval -oop -strict`.
 
+### D123. The Audio Units bundle
+
+[The decision](decisions.md#d123-the-audio-units-bundle)
+
+On 2026-12-03 the owner chose to take the `AudioComponents` entry from a record
+that `export_au!` puts in the module, over a new manifest key and a generated
+file, because the manifest gives every part of the entry except the type, which
+follows the plugin's MIDI input, and that is written in Rust. The owner also
+chose to have `export_au!` export nothing off macOS, in place of D122's refusal,
+so that the examples and the template write one line for every system.
+
+The audit of the same day found that a refused `--install-system` stopped at the
+VST3 bundle and never tried the component, and that a version too large for
+Audio Units failed only after the VST3 bundle was laid out, leaving a half-built
+component. It also found that a crate which stopped exporting an Audio Unit kept
+its old component, and that the SSH hint followed every failure of `auval`. The
+owner chose to fix all of them, to run `auval` out of process too, and to bind
+the two crates' copies of the record's format with a golden record.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

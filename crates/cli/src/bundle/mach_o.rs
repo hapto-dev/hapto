@@ -9,13 +9,16 @@
 mod tests;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context as _, Result, ensure};
 
+use super::component::{Component, version_number};
 use super::format::Arch;
-use super::{Built, Profile, cargo_build, module_of};
+use super::layout::{COMPONENT, MACH_O};
+use super::plist::{self, Value};
+use super::{Bundles, ComponentBundle, Profile, Site, cargo_build, module_of};
 use crate::tool;
 use crate::workspace::{Plugin, Workspace};
 
@@ -46,6 +49,10 @@ pub(super) struct Universal {
     /// The package's version without its pre-release and build parts, such
     /// as `1.2.3`.
     version: String,
+    /// The version as the number that an Audio Units entry takes, or `None`
+    /// when it is too large for one, which fails a build only when the module
+    /// records a component.
+    au_version: Option<u32>,
 }
 
 impl Universal {
@@ -88,14 +95,33 @@ impl Universal {
         Ok(Universal {
             id,
             file: file.to_owned(),
+            au_version: version_number(&version),
             version,
         })
     }
 
+    /// Builds `plugin`'s module in `profile` and lays out its bundles at
+    /// `site`, as [`lay_out`](Universal::lay_out) does.
+    ///
+    /// # Errors
+    ///
+    /// Returns the build, the join or the lay-out that failed, or why the
+    /// component's record could not be read.
+    pub(super) fn build(
+        &self,
+        workspace: &Workspace,
+        plugin: &Plugin,
+        profile: Profile,
+        site: &Site,
+    ) -> Result<Bundles> {
+        let (module, component) = self.build_module(workspace, plugin, profile)?;
+        self.lay_out(site, &module, component)
+    }
+
     /// Builds `plugin`'s module in `profile` for each of [`TARGETS`], for
     /// [`MINIMUM_MACOS`], and joins the builds into one universal file with
-    /// `lipo`. The macOS layout puts the module in `Contents/MacOS` whatever
-    /// the processor, so the returned processor is the first target's.
+    /// `lipo`. Returns the file, and the Audio Units component that the first
+    /// target's build records, if it records one.
     ///
     /// Cargo doesn't build a crate again when `MACOSX_DEPLOYMENT_TARGET`
     /// changes, so the variable is set only here, for builds with `--target`,
@@ -104,23 +130,25 @@ impl Universal {
     ///
     /// # Errors
     ///
-    /// Returns the build or the join that failed.
-    pub(super) fn build(
+    /// Returns the build or the join that failed, or why the component's
+    /// record could not be read.
+    fn build_module(
         &self,
         workspace: &Workspace,
         plugin: &Plugin,
         profile: Profile,
-    ) -> Result<Built> {
-        let mut slices = Vec::new();
-        for (target, _) in TARGETS {
+    ) -> Result<(PathBuf, Option<Component>)> {
+        let build = |target: &str| {
             let artifacts = tool::build(
                 cargo_build(workspace, plugin, profile)
                     .args(["--target", target])
                     .env("MACOSX_DEPLOYMENT_TARGET", MINIMUM_MACOS),
             )
             .with_context(|| format!("the module for {target}"))?;
-            slices.push(module_of(&artifacts, plugin)?);
-        }
+            module_of(&artifacts, plugin)
+        };
+        let [(first, _), (second, _)] = TARGETS;
+        let slices = [build(first)?, build(second)?];
         let folder = workspace.target.join("hapto").join("universal");
         fs::create_dir_all(&folder).with_context(|| folder.display().to_string())?;
         let universal = folder.join(&self.file);
@@ -132,26 +160,79 @@ impl Universal {
                 .arg(&universal),
             "lipo",
         )?;
+        let [first_slice, _] = &slices;
+        Ok((universal, Component::read(first_slice)?))
+    }
+
+    /// Lays out at `site` the VST3 bundle with `module` and, when the module
+    /// records `component`, the component's bundle with the same module,
+    /// because the two formats' entry points have names of their own. When
+    /// it records none, removes the component's bundle that an earlier build
+    /// laid out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error before either bundle is laid out when the version
+    /// can't number the component, or the lay-out that failed.
+    fn lay_out(&self, site: &Site, module: &Path, component: Option<Component>) -> Result<Bundles> {
+        let component = match component {
+            Some(component) => Some((self.entry(&component)?, component)),
+            None => None,
+        };
+        // The macOS layouts put the module in `Contents/MacOS` whatever the
+        // processor.
         let [(_, arch), _] = TARGETS;
-        Ok(Built {
-            module: universal,
-            arch,
-            webview: None,
+        let vst3 = site.lay_out(&MACH_O, module, arch, |bundle, _| {
+            self.write_info_and_sign(bundle, None)
+        })?;
+        let Some((entry, component)) = component else {
+            return Ok(Bundles {
+                vst3,
+                component: None,
+                stale: Some(site.remove(&COMPONENT)?),
+            });
+        };
+        let bundle = site.lay_out(&COMPONENT, module, arch, |bundle, _| {
+            self.write_info_and_sign(bundle, Some(entry))
+        })?;
+        Ok(Bundles {
+            vst3,
+            component: Some(ComponentBundle { bundle, component }),
+            stale: None,
         })
     }
 
+    /// Returns `component`'s `AudioComponents` entry, for this bundle's
+    /// version.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the version is too large for an Audio Unit.
+    fn entry(&self, component: &Component) -> Result<Value> {
+        let version = self.au_version.with_context(|| {
+            format!(
+                "an Audio Unit's version holds a major version up to 65,535 and a minor version \
+                 and patch up to 255 each, so it can't hold {}",
+                self.version
+            )
+        })?;
+        Ok(component.entry(version))
+    }
+
     /// Writes the `Info.plist` and the `PkgInfo` into `bundle`'s `Contents`,
-    /// clears the bundle's extended attributes, because `codesign` refuses a
-    /// file with Finder information or a resource fork, and signs the bundle
-    /// ad hoc. The signature covers the module and the `Info.plist`.
+    /// and, for a component's bundle, its `AudioComponents` entry, `entry`.
+    /// Then clears the bundle's extended attributes, because `codesign`
+    /// refuses a file with Finder information or a resource fork, and signs
+    /// the bundle ad hoc. The signature covers the module and the
+    /// `Info.plist`.
     ///
     /// # Errors
     ///
     /// Returns the write or the command that failed.
-    pub(super) fn write_info_and_sign(&self, bundle: &Path) -> Result<()> {
+    fn write_info_and_sign(&self, bundle: &Path, entry: Option<Value>) -> Result<()> {
         let contents = bundle.join("Contents");
         for (name, text) in [
-            ("Info.plist", self.plist()),
+            ("Info.plist", self.plist(entry)),
             ("PkgInfo", format!("{PACKAGE_TYPE}{CREATOR}")),
         ] {
             let path = contents.join(name);
@@ -166,35 +247,25 @@ impl Universal {
         )
     }
 
-    /// Returns the bundle's `Info.plist`.
-    fn plist(&self) -> String {
-        let entries = [
-            ("CFBundleDevelopmentRegion", "en"),
-            ("CFBundleExecutable", &self.file),
-            ("CFBundleIdentifier", &self.id),
-            ("CFBundleInfoDictionaryVersion", "6.0"),
-            ("CFBundleName", &self.file),
-            ("CFBundlePackageType", PACKAGE_TYPE),
-            ("CFBundleShortVersionString", &self.version),
-            ("CFBundleSignature", CREATOR),
-            ("CFBundleVersion", &self.version),
-            ("LSMinimumSystemVersion", MINIMUM_MACOS),
+    /// Returns the bundle's `Info.plist`, and, for a component's bundle, its
+    /// `AudioComponents` entry, `entry`.
+    fn plist(&self, entry: Option<Value>) -> String {
+        let mut entries = vec![
+            ("CFBundleDevelopmentRegion", Value::string("en")),
+            ("CFBundleExecutable", Value::string(&self.file)),
+            ("CFBundleIdentifier", Value::string(&self.id)),
+            ("CFBundleInfoDictionaryVersion", Value::string("6.0")),
+            ("CFBundleName", Value::string(&self.file)),
+            ("CFBundlePackageType", Value::string(PACKAGE_TYPE)),
+            ("CFBundleShortVersionString", Value::string(&self.version)),
+            ("CFBundleSignature", Value::string(CREATOR)),
+            ("CFBundleVersion", Value::string(&self.version)),
+            ("LSMinimumSystemVersion", Value::string(MINIMUM_MACOS)),
         ];
-        let body: String = entries
-            .iter()
-            .map(|(key, value)| {
-                format!(
-                    "\t<key>{key}</key>\n\t<string>{}</string>\n",
-                    escape_xml(value)
-                )
-            })
-            .collect();
-        format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
-             \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-             <plist version=\"1.0\">\n<dict>\n{body}</dict>\n</plist>\n"
-        )
+        if let Some(entry) = entry {
+            entries.push(("AudioComponents", Value::Array(vec![entry])));
+        }
+        plist::document(&Value::Dict(entries))
     }
 }
 
@@ -226,12 +297,4 @@ fn check_targets(workspace: &Workspace) -> Result<()> {
         missing.join(" ")
     );
     Ok(())
-}
-
-/// Returns `text` with the characters that XML gives a meaning written as
-/// entities.
-fn escape_xml(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }

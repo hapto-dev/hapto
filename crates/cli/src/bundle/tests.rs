@@ -1,12 +1,16 @@
 //! `cargo hapto build` reads its arguments, lays a bundle out where a host
-//! looks, and words a failed copy so the user knows what to do.
+//! looks without leaving a half-built one, and words failed copies so the
+//! user knows what to do.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
+use anyhow::anyhow;
+
 use super::format::Arch;
 use super::{
-    Folder, Format, Layout, Options, Profile, copy_error, file_name, mirror, module_of, quoted,
+    Folder, Format, InstallError, Layout, Options, Profile, RootCopy, Site, copy_error, file_name,
+    joined, mirror, module_of, needs_root, quoted,
 };
 use crate::tests::temp;
 use crate::tool::Artifact;
@@ -91,11 +95,7 @@ fn a_name_is_written_as_a_file_name_or_refused() {
 /// Returns the words for `error`, met while installing `Gain.vst3` into
 /// `folder`.
 fn copy_message(error: &io::Error, folder: Folder) -> String {
-    let (bundle, installed) = (
-        Path::new("target/bundle/Gain.vst3"),
-        Path::new("VST3/Gain.vst3"),
-    );
-    copy_error(error, installed, folder, bundle, installed)
+    copy_error(error, Path::new("VST3/Gain.vst3"), folder)
 }
 
 #[test]
@@ -154,21 +154,150 @@ fn an_install_leaves_the_file_that_a_host_holds_as_it_was() {
 }
 
 #[test]
-fn a_refused_system_copy_says_how_to_install_with_more_rights() {
+fn a_refused_system_copy_needs_root_off_windows_and_an_administrator_on_it() {
     let refused = io::Error::from(io::ErrorKind::PermissionDenied);
+    assert_eq!(needs_root(&refused, Folder::System), !cfg!(windows));
+    assert!(!needs_root(&refused, Folder::User));
+    let other = io::Error::from(io::ErrorKind::NotFound);
+    assert!(!needs_root(&other, Folder::System));
     let message = copy_message(&refused, Folder::System);
-    let sudo = "sudo mkdir -p 'VST3' && sudo rm -rf 'VST3/Gain.vst3' && sudo cp -R \
-                'target/bundle/Gain.vst3' 'VST3/Gain.vst3'";
-    if cfg!(windows) {
-        assert!(message.contains("administrator"), "{message}");
-    } else {
-        assert!(message.contains(sudo), "{message}");
-    }
-    let message = copy_message(&refused, Folder::User);
-    assert!(
-        !message.contains("administrator") && !message.contains("sudo"),
+    assert_eq!(
+        message.contains("administrator"),
+        cfg!(windows),
         "{message}"
     );
+    let message = copy_message(&refused, Folder::User);
+    assert!(!message.contains("administrator"), "{message}");
+}
+
+/// Returns a copy of the bundle `name` into `folder`, refused for root.
+fn root_copy(folder: &str, name: &str, rescan: bool) -> RootCopy {
+    RootCopy {
+        refusal: format!("{folder}/{name}: Permission denied"),
+        bundle: PathBuf::from(format!("target/bundle/{name}")),
+        installed: PathBuf::from(format!("{folder}/{name}")),
+        rescan,
+    }
+}
+
+#[test]
+fn refused_copies_give_one_set_of_commands_that_rescans_after_a_component() {
+    let installs = vec![
+        Err(InstallError::NeedsRoot(root_copy(
+            "VST3",
+            "Gain.vst3",
+            false,
+        ))),
+        Err(InstallError::NeedsRoot(root_copy(
+            "Components",
+            "Gain.component",
+            true,
+        ))),
+    ];
+    let message = format!("{:#}", joined(installs).expect_err("refused"));
+    let vst3 = "  sudo mkdir -p 'VST3' && sudo rm -rf 'VST3/Gain.vst3' && sudo cp -R \
+                'target/bundle/Gain.vst3' 'VST3/Gain.vst3'\n";
+    let component = "  sudo mkdir -p 'Components' && sudo rm -rf 'Components/Gain.component' \
+                     && sudo cp -R 'target/bundle/Gain.component' 'Components/Gain.component'\n";
+    let commands = format!("{vst3}{component}  killall -9 AudioComponentRegistrar\n");
+    assert!(message.contains(&commands), "{message}");
+    assert!(
+        message.starts_with(
+            "VST3/Gain.vst3: Permission denied\nComponents/Gain.component: Permission denied\n"
+        ),
+        "{message}"
+    );
+    assert_eq!(message.matches("--install-system needs root").count(), 1);
+    let vst3_only = vec![Err(InstallError::NeedsRoot(root_copy(
+        "VST3",
+        "Gain.vst3",
+        false,
+    )))];
+    let message = format!("{:#}", joined(vst3_only).expect_err("refused"));
+    assert!(!message.contains("killall"), "{message}");
+}
+
+#[test]
+fn every_failed_install_is_reported_with_the_commands_last() {
+    let installs = vec![
+        Err(InstallError::NeedsRoot(root_copy(
+            "VST3",
+            "Gain.vst3",
+            false,
+        ))),
+        Ok(()),
+        Err(InstallError::Other(anyhow!("killall: not found"))),
+    ];
+    let message = format!("{:#}", joined(installs).expect_err("failed"));
+    let (other, sudo) = (
+        message
+            .find("killall: not found")
+            .expect("the other failure"),
+        message.find("sudo").expect("the commands"),
+    );
+    assert!(other < sudo, "{message}");
+    joined(vec![Ok(()), Ok(())]).expect("nothing failed");
+}
+
+/// Returns a site under the test folder `name` for bundles named `Gain`,
+/// with a module file to lay out.
+fn site_with_module(name: &str) -> (Site, PathBuf) {
+    let dir = temp(name);
+    std::fs::create_dir_all(&dir).expect("made");
+    let module = dir.join("built");
+    std::fs::write(&module, "new").expect("written");
+    let site = Site {
+        root: dir.join("bundle"),
+        staging: dir.join("staging"),
+        file: "Gain".to_owned(),
+    };
+    (site, module)
+}
+
+#[test]
+fn a_bundle_moves_into_place_only_once_it_is_whole() {
+    let (site, module) = site_with_module("lay-out");
+    let layout = Layout::of(Format::Pe);
+    let module_in = |bundle: &Path| bundle.join("Contents/x86_64-win/Gain.vst3");
+    let first = site
+        .lay_out(layout, &module, Arch::X86_64, |bundle, folder| {
+            assert!(bundle.starts_with(&site.staging), "put together aside");
+            std::fs::write(folder.join("helper"), "helper").map_err(Into::into)
+        })
+        .expect("laid out");
+    assert_eq!(first.path, site.root.join("Gain.vst3"));
+    assert!(first.path.join("Contents/x86_64-win/helper").is_file());
+    std::fs::write(&module, "newer").expect("written");
+    let failed = site.lay_out(layout, &module, Arch::X86_64, |_, _| {
+        Err(anyhow!("the signature failed"))
+    });
+    assert!(failed.is_err());
+    let kept = std::fs::read_to_string(module_in(&first.path)).expect("the earlier bundle");
+    assert_eq!(kept, "new", "the earlier bundle is left whole");
+    let second = site
+        .lay_out(layout, &module, Arch::X86_64, |_, _| Ok(()))
+        .expect("laid out");
+    let laid = std::fs::read_to_string(module_in(&second.path)).expect("the new bundle");
+    assert_eq!(laid, "newer");
+    assert!(
+        !second.path.join("Contents/x86_64-win/helper").exists(),
+        "a fresh bundle"
+    );
+    let _ = std::fs::remove_dir_all(site.root.parent().expect("the test folder"));
+}
+
+#[test]
+fn a_bundle_that_a_build_no_longer_makes_is_removed() {
+    let (site, module) = site_with_module("removed-bundle");
+    let layout = Layout::of(Format::Pe);
+    let laid = site
+        .lay_out(layout, &module, Arch::X86_64, |_, _| Ok(()))
+        .expect("laid out");
+    let removed = site.remove(layout).expect("removed");
+    assert_eq!(removed.path, laid.path);
+    assert!(!removed.path.exists());
+    site.remove(layout).expect("nothing to remove");
+    let _ = std::fs::remove_dir_all(site.root.parent().expect("the test folder"));
 }
 
 #[test]
@@ -216,7 +345,7 @@ fn the_module_is_the_one_cargo_wrote_for_the_cdylib() {
 #[test]
 fn build_checks_what_the_bundle_needs_before_it_starts_anything() {
     let before = include_str!("../bundle.rs")
-        .split(") -> Result<Bundle> {")
+        .split(") -> Result<Bundles> {")
         .nth(1)
         .and_then(|body| body.split("match plugin.page()").next())
         .unwrap_or_default();

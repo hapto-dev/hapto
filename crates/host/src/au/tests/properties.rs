@@ -28,7 +28,7 @@ use super::{
 };
 use crate::au::code;
 use crate::layout::Width;
-use crate::{Parts, Plugin, PluginInfo, ProcessSetup, Tail};
+use crate::{AuCodes, Parts, Plugin, PluginInfo, ProcessSetup, Tail};
 
 /// An effect whose first layout has no inputs, and whose second has.
 struct Late {
@@ -84,6 +84,34 @@ impl Plugin for Inputless {
     }
 }
 
+/// An effect whose AU subtype and manufacturer code are `SUBTYPE` and
+/// `MANUFACTURER`, as numbers. No test opens it.
+struct Coded<const SUBTYPE: u32, const MANUFACTURER: u32> {
+    parts: Parts,
+}
+
+impl<const SUBTYPE: u32, const MANUFACTURER: u32> Plugin for Coded<SUBTYPE, MANUFACTURER> {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Coded",
+        id: "dev.hapto.au.coded",
+        au_codes: AuCodes {
+            subtype: SUBTYPE.to_be_bytes(),
+            manufacturer: MANUFACTURER.to_be_bytes(),
+        },
+        ..Effect::INFO
+    };
+    type Params = Table;
+    type Processor = Player;
+
+    fn new(_: Table, parts: Parts) -> Self {
+        Coded { parts }
+    }
+
+    fn activate(&mut self, setup: &ProcessSetup) -> Player {
+        Player::new(&self.parts, setup)
+    }
+}
+
 /// The channel counts of one layout, as `AUChannelInfo` lays them out.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -104,6 +132,18 @@ fn channels(inputs: i16, outputs: i16) -> Channels {
 #[should_panic(expected = "an Audio Units effect needs a layout with inputs")]
 fn the_export_check_refuses_an_effect_with_no_layout_that_has_inputs() {
     crate::au::check::<Inputless>();
+}
+
+#[test]
+#[should_panic(expected = "manufacturer code is lower-case letters alone")]
+fn the_export_check_refuses_a_manufacturer_code_of_lower_case_letters_alone() {
+    crate::au::check::<Coded<{ code(*b"SmGn") }, { code(*b"hapt") }>>();
+}
+
+#[test]
+#[should_panic(expected = "AU subtype isn't four printable ASCII characters")]
+fn the_export_check_refuses_an_au_code_that_is_not_printable_ascii() {
+    crate::au::check::<Coded<{ code(*b"Sm\tG") }, { code(*b"Hapt") }>>();
 }
 
 #[test]

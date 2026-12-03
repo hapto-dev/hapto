@@ -415,25 +415,34 @@ impl Reader<'_> {
             name: "`au-codes`",
         };
         self.unknown(codes, AU_CODES, "an AU code");
-        (
-            self.code(codes, "subtype"),
-            self.code(codes, "manufacturer"),
-        )
+        let (_, subtype) = self.code(codes, "subtype");
+        let (line, manufacturer) = self.code(codes, "manufacturer");
+        // Apple keeps the codes of lower-case letters alone for its own
+        // components, and `auval` refuses another's.
+        if manufacturer.iter().all(u8::is_ascii_lowercase) {
+            let text = String::from_utf8_lossy(&manufacturer);
+            let message = format!(
+                "`manufacturer` has a character that isn't a lower-case letter, because Apple \
+                 keeps the codes of lower-case letters alone: \"{text}\" has none"
+            );
+            self.refuse(line, message);
+        }
+        (subtype, manufacturer)
     }
 
-    /// One AU code: four printable ASCII characters.
-    fn code(&mut self, codes: Table<'_, '_>, key: &str) -> [u8; 4] {
+    /// One AU code, four printable ASCII characters, and the line it is on.
+    fn code(&mut self, codes: Table<'_, '_>, key: &str) -> (Option<usize>, [u8; 4]) {
         let what = "four printable ASCII characters";
         let (line, text) = self.required(codes, key, what);
         if text.is_empty() {
-            return [0; 4];
+            return (line, [0; 4]);
         }
         let printable = text.bytes().all(|byte| matches!(byte, b' '..=b'~'));
         match <[u8; 4]>::try_from(text.as_bytes()) {
-            Ok(code) if printable => code,
+            Ok(code) if printable => (line, code),
             _ => {
                 self.refuse(line, format!("`{key}` is {what}: \"{text}\" is not"));
-                [0; 4]
+                (line, [0; 4])
             }
         }
     }
@@ -663,6 +672,25 @@ features = ["equaliser", "delay", "delay"]
             "11: `efect` is not a category: one is effect or instrument",
             "12: `equaliser` is not a feature: they are analyzer, delay, distortion, dynamics, equalizer, filter, mastering, modulation, pitch-shift, restoration, reverb, spatial, tools, drum, piano, sampler and synthesizer",
             "12: the feature `delay` is listed twice",
+        ];
+        assert_eq!(mistakes(manifest, "0.1.0"), expected);
+    }
+
+    #[test]
+    fn a_manufacturer_code_of_lower_case_letters_alone_is_refused() {
+        let manifest = r#"[package]
+name = "hapto-example-gain"
+
+[package.metadata.hapto]
+name = "Gain"
+vendor = "Hapto"
+id = "dev.hapto.example-gain"
+vst3-class-id = "5b0ad271-3e96-4c18-a37f-e0248db56a19"
+au-codes = { subtype = "SmGn", manufacturer = "hapt" }
+category = "effect"
+"#;
+        let expected = [
+            "9: `manufacturer` has a character that isn't a lower-case letter, because Apple keeps the codes of lower-case letters alone: \"hapt\" has none",
         ];
         assert_eq!(mistakes(manifest, "0.1.0"), expected);
     }

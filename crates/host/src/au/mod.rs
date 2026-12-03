@@ -44,6 +44,7 @@ mod main_thread;
 mod midi;
 mod params;
 mod properties;
+mod record;
 mod render;
 mod selectors;
 mod state;
@@ -58,6 +59,8 @@ use crate::{Category, Plugin};
 
 #[doc(hidden)]
 pub use instance::factory;
+#[doc(hidden)]
+pub use record::{record, record_len};
 #[cfg(any(test, feature = "test-host"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "test-host")))]
 pub use test_host::{Handle, Output, Refused, TestHost, Told};
@@ -96,9 +99,13 @@ pub(crate) const fn code(chars: [u8; 4]) -> u32 {
     u32::from_be_bytes(chars)
 }
 
-/// Checks, at compile time, what a host requires of `P`'s component: an
+/// Checks, at compile time, what a host requires of `P`'s component. An
 /// effect needs an input bus, because Logic and `auval` refuse an effect
-/// without one.
+/// without one. Each AU code is four printable ASCII characters, and the
+/// manufacturer's has a character that isn't a lower-case letter, because
+/// Apple keeps those codes for its own components. `manifest_info!` checks
+/// the codes as it reads them, and this checks a `PluginInfo` written by
+/// hand.
 #[doc(hidden)]
 pub const fn check<P: Plugin>() {
     assert!(
@@ -106,4 +113,42 @@ pub const fn check<P: Plugin>() {
         "an Audio Units effect needs a layout with inputs, because Logic and auval refuse an \
          effect without an input bus"
     );
+    let codes = P::INFO.au_codes;
+    assert!(
+        printable(codes.subtype),
+        "the plugin's AU subtype isn't four printable ASCII characters"
+    );
+    assert!(
+        printable(codes.manufacturer),
+        "the plugin's AU manufacturer code isn't four printable ASCII characters"
+    );
+    assert!(
+        !lower_case(codes.manufacturer),
+        "the plugin's AU manufacturer code is lower-case letters alone, which Apple keeps for \
+         its own components, and auval refuses it"
+    );
+}
+
+/// Returns whether each byte of `code` is a printable ASCII character.
+const fn printable(code: [u8; 4]) -> bool {
+    let mut index = 0;
+    while index < code.len() {
+        if !matches!(code[index], b' '..=b'~') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Returns whether each byte of `code` is a lower-case ASCII letter.
+const fn lower_case(code: [u8; 4]) -> bool {
+    let mut index = 0;
+    while index < code.len() {
+        if !code[index].is_ascii_lowercase() {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

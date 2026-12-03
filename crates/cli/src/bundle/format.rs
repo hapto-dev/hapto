@@ -6,6 +6,7 @@
 //! builds for the targets that it chooses, so it knows their processors
 //! already.
 
+pub(super) mod section;
 #[cfg(test)]
 mod tests;
 

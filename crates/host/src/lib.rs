@@ -34,9 +34,10 @@
 //!
 //! # Examples
 //!
-//! A plugin is one [`Plugin`] impl and one export macro at the root of its
-//! crate: `export_vst3!` for a VST3 module, `export_au!` for an Audio Unit,
-//! or `export_cabi!` for the JUCE adapter's static library.
+//! A plugin is one [`Plugin`] impl and, at the root of its crate, an export
+//! macro for each format that it ships in: `export_vst3!` for a VST3 module,
+//! `export_au!` for an Audio Unit, or `export_cabi!` for the JUCE adapter's
+//! static library.
 //! [`Plugin::idle`]'s example adds undo and MIDI learn.
 //!
 //! ```no_run
