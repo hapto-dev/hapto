@@ -57,8 +57,7 @@ pub const MAX_OUTPUTS: usize = 16;
 /// # Examples
 ///
 /// ```no_run
-/// use hapto_midi_devices::{Devices, Instant, outputs};
-/// use hapto_ump::Event;
+/// use hapto_midi_devices::{Devices, Event, Instant, outputs};
 ///
 /// // Two blocks of up to 2,048 events.
 /// let (mut outputs, mut writer) = outputs(2 * 2048);
@@ -271,8 +270,7 @@ impl OpenDevices for Outputs {
 /// # Examples
 ///
 /// ```
-/// use hapto_midi_devices::{Instant, outputs};
-/// use hapto_ump::Event;
+/// use hapto_midi_devices::{Event, Instant, outputs};
 ///
 /// let (_outputs, mut writer) = outputs(2 * 2048);
 /// // Each block, on the audio thread, once the plugin has played it. The

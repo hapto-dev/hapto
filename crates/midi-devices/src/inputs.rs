@@ -43,8 +43,7 @@ pub const MAX_INPUTS: usize = 16;
 /// # Examples
 ///
 /// ```no_run
-/// use hapto_midi_devices::{Devices, Instant, inputs};
-/// use hapto_ump::EventList;
+/// use hapto_midi_devices::{Devices, EventList, Instant, inputs};
 ///
 /// let (mut inputs, mut reader) = inputs(1024);
 /// // On the main thread, every keyboard that the computer has.
@@ -245,8 +244,7 @@ impl OpenDevices for Inputs {
 /// # Examples
 ///
 /// ```
-/// use hapto_midi_devices::{Instant, inputs};
-/// use hapto_ump::EventList;
+/// use hapto_midi_devices::{EventList, Instant, inputs};
 ///
 /// let (_inputs, mut reader) = inputs(1024);
 /// let mut midi = EventList::with_capacity(2048);

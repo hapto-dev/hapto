@@ -35,8 +35,7 @@
 //! Every input that the computer has, read into each block:
 //!
 //! ```no_run
-//! use hapto_midi_devices::{Devices, Instant, inputs};
-//! use hapto_ump::EventList;
+//! use hapto_midi_devices::{Devices, EventList, Instant, inputs};
 //!
 //! let devices = Devices::new();
 //! let (mut inputs, mut reader) = inputs(1024);
@@ -119,3 +118,8 @@ pub use id::{Device, DeviceId, Direction};
 pub use inputs::{Inputs, InputsReader, MAX_INPUTS, inputs};
 pub use outputs::{MAX_OUTPUTS, Outputs, OutputsWriter, outputs};
 pub use ports::OpenDevices;
+// Inlined: `Event` and `EventList` are `hapto_ump`'s, shown here as this
+// crate's, so an app needs no `hapto_ump` import for the MIDI it reads and
+// writes.
+#[doc(inline)]
+pub use hapto_ump::{Event, EventList};
