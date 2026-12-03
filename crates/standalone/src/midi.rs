@@ -57,9 +57,8 @@ pub(crate) struct Midi {
     /// The devices that left and when, kept from opening while the list might
     /// still show them.
     departed: Vec<(DeviceId, Instant)>,
-    /// When the devices that pass and did not open are tried again, while
-    /// there are some.
-    retry: Option<Instant>,
+    /// When the devices that pass and did not open are tried again.
+    retry: Retry,
     /// What the stream's MIDI drops, and each kind's count that a line last
     /// said.
     dropped: Option<(Arc<Dropped>, [u64; 4])>,
@@ -85,7 +84,7 @@ impl Midi {
             outputs: None,
             said: Said::default(),
             departed: Vec::new(),
-            retry: None,
+            retry: Retry::default(),
             dropped: None,
             next_drops: Instant::now(),
             none: [None, None],
@@ -135,7 +134,7 @@ impl Midi {
             self.outputs = Some(outputs);
             writer
         });
-        self.retry = closed.then(|| Instant::now() + RETRY);
+        self.retry.after(Instant::now(), closed);
         (reader, writer)
     }
 
@@ -161,13 +160,9 @@ impl Midi {
     ///
     /// Call it once per tick.
     pub(crate) fn tick(&mut self, now: Instant) {
-        if now >= self.next_drops {
-            self.next_drops = now + DROPS_LOOK;
-            if let Some((dropped, said)) = &mut self.dropped {
-                for line in drop_lines(self.name, dropped.counts(), said) {
-                    eprintln!("{line}");
-                }
-            }
+        let dropped = self.dropped.as_mut();
+        for line in look_at_drops(self.name, now, &mut self.next_drops, dropped) {
+            eprintln!("{line}");
         }
         let changes = self.devices.tick(now);
         let mut moved = !changes.is_empty();
@@ -190,7 +185,7 @@ impl Midi {
             self.departed.push((device.id().clone(), now));
             moved = true;
         }
-        moved |= self.retry.is_some_and(|at| now >= at);
+        moved |= self.retry.is_due(now);
         if !moved {
             return;
         }
@@ -220,8 +215,46 @@ impl Midi {
             say_none(self.name, Direction::Output, &listed, none_out);
             closed |= follow(self.name, &listed, outputs, &mut self.said);
         }
-        self.retry = closed.then(|| now + RETRY);
+        self.retry.after(now, closed);
     }
+}
+
+/// When the devices that pass but did not open are tried again, a second
+/// after the last try, while there are some.
+#[derive(Debug, Default)]
+struct Retry(Option<Instant>);
+
+impl Retry {
+    /// Schedules the next try a second after a try at `now`, if `refused`
+    /// says that a device that passes is still not open, or no try if not.
+    fn after(&mut self, now: Instant, refused: bool) {
+        self.0 = refused.then(|| now + RETRY);
+    }
+
+    /// Returns whether a try is due by `now`.
+    fn is_due(&self, now: Instant) -> bool {
+        self.0.is_some_and(|at| now >= at)
+    }
+}
+
+/// Returns the lines of [`drop_lines`] for the stream's `dropped` counts, if
+/// the look that `next` paces is due by `now`, and paces the next look a
+/// second later.
+///
+/// Returns no line when the look isn't due, or when no stream plays.
+fn look_at_drops(
+    name: &str,
+    now: Instant,
+    next: &mut Instant,
+    dropped: Option<&mut (Arc<Dropped>, [u64; 4])>,
+) -> Vec<String> {
+    if now < *next {
+        return Vec::new();
+    }
+    *next = now + DROPS_LOOK;
+    dropped.map_or_else(Vec::new, |(dropped, said)| {
+        drop_lines(name, dropped.counts(), said)
+    })
 }
 
 /// Returns each device of `direction` in `devices`, with whether `filter`
@@ -399,9 +432,12 @@ fn say(name: &str, device: &Device, opened: Result<(), OpenError>) {
 mod tests {
     use hapto_midi_devices::{Device, DeviceId, Direction, OpenDevices, OpenError};
 
-    use std::time::Instant;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
 
-    use super::{Said, drop_lines, follow, listed, none_passes};
+    use super::{RETRY, Retry, Said, drop_lines, follow, listed, look_at_drops, none_passes};
+    use crate::block::Dropped;
 
     #[test]
     fn a_direction_whose_filter_passes_no_device_says_so_and_names_them() {
@@ -475,6 +511,41 @@ mod tests {
         );
         let again = drop_lines("Synth", [3, 1, 2, 7], &mut said);
         assert_eq!(again.len(), 2, "{again:?}");
+    }
+
+    #[test]
+    fn the_drops_are_looked_at_once_a_second_at_most() {
+        let start = Instant::now();
+        let mut next = start;
+        let counts = Arc::new(Dropped::default());
+        let mut dropped = Some((Arc::clone(&counts), [0; 4]));
+        let mut look =
+            |after: Duration| look_at_drops("Synth", start + after, &mut next, dropped.as_mut());
+        assert!(look(Duration::ZERO).is_empty(), "nothing dropped yet");
+        // Half a second after the look, a block drops three messages.
+        counts.block.fetch_add(3, Ordering::Relaxed);
+        assert!(look(Duration::from_millis(500)).is_empty(), "not yet due");
+        assert!(look(Duration::from_millis(999)).is_empty(), "not yet due");
+        assert_eq!(
+            look(Duration::from_secs(1)),
+            ["Synth: 3 MIDI messages in dropped so far: they were past what a block holds"]
+        );
+        assert!(look(Duration::from_secs(3)).is_empty(), "said once");
+    }
+
+    #[test]
+    fn a_refused_device_is_tried_a_second_later_until_every_one_opens() {
+        let start = Instant::now();
+        let mut retry = Retry::default();
+        assert!(!retry.is_due(start), "nothing refused");
+        retry.after(start, true);
+        let before = start + RETRY - Duration::from_millis(1);
+        assert!(!retry.is_due(before), "before its second");
+        assert!(retry.is_due(start + RETRY), "at its second");
+        // The try at that second opened every device.
+        retry.after(start + RETRY, false);
+        let later = start + Duration::from_secs(3600);
+        assert!(!retry.is_due(later), "never, once every device is open");
     }
 
     /// Devices that open unless another app holds them.
