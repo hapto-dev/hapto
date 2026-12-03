@@ -273,7 +273,7 @@ fn tick_until(
 ) {
     let start = std::time::Instant::now();
     loop {
-        if each(&devices.tick(std::time::Instant::now())) {
+        if each(&devices.tick()) {
             return;
         }
         assert!(start.elapsed() < limit, "no {waiting_for} within {limit:?}");

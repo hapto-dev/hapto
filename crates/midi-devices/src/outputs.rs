@@ -127,7 +127,7 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 /// let (mut outputs, _writer) = outputs(2 * 2048);
 ///
 /// // At each tick, follow the devices that come and go.
-/// let changes = devices.tick(std::time::Instant::now());
+/// let changes = devices.tick();
 /// for device in &changes.removed {
 ///     outputs.close(device.id());
 /// }

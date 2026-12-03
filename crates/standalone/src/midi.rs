@@ -164,7 +164,7 @@ impl Midi {
         for line in look_at_drops(self.name, now, &mut self.next_drops, dropped) {
             eprintln!("{line}");
         }
-        let changes = self.devices.tick(now);
+        let changes = self.devices.tick();
         let mut moved = !changes.is_empty();
         // A device that was added again, or whose wait is over, can open.
         let kept = self.departed.len();

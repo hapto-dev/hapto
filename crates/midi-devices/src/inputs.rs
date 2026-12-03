@@ -99,7 +99,7 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 /// }
 ///
 /// // At each tick, follow the devices that come and go.
-/// let changes = devices.tick(std::time::Instant::now());
+/// let changes = devices.tick();
 /// for device in &changes.removed {
 ///     inputs.close(device.id());
 /// }

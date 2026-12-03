@@ -30,7 +30,7 @@ use crate::id::{Device, DeviceId, Direction};
 ///     println!("{}", device.name());
 /// }
 /// // Once per tick of the app's main thread.
-/// let changes = devices.tick(std::time::Instant::now());
+/// let changes = devices.tick();
 /// for device in &changes.added {
 ///     println!("came: {}", device.name());
 /// }
@@ -54,7 +54,7 @@ pub struct Devices {
 /// use hapto_midi_devices::Devices;
 ///
 /// let mut devices = Devices::new();
-/// let changes = devices.tick(std::time::Instant::now());
+/// let changes = devices.tick();
 /// for device in &changes.added {
 ///     println!("came: {}", device.name());
 /// }
@@ -126,13 +126,14 @@ impl Devices {
         self.list.iter().find(|device| device.id() == id)
     }
 
-    /// Reads the list again if it may have changed and a read is due by
-    /// `now`, and returns what came and went.
+    /// Reads the list again if it may have changed and a read is due, and
+    /// returns what came and went.
     ///
     /// Call it once per tick.
     ///
     /// Thread: main.
-    pub fn tick(&mut self, now: std::time::Instant) -> Changes {
+    pub fn tick(&mut self) -> Changes {
+        let now = std::time::Instant::now();
         if self.marked.swap(false, Ordering::Acquire) {
             self.looks.marked(now);
         }
