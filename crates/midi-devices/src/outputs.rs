@@ -114,7 +114,8 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 /// [`Devices::tick`](crate::Devices::tick) reads the list half a second
 /// after the system tells of the unplug, so the thread that ticks hangs
 /// there, and an app's exit goes on only if it begins before that read.
-/// Short messages are safe, and JUCE hangs the same way.
+/// Short messages are safe, and any app that sends a long message through
+/// WinMM meets the same hang.
 ///
 /// Thread: main.
 ///
@@ -300,9 +301,11 @@ impl OutputsWriter {
     /// `start` (the block's first frame) plus its frame at `rate` frames a
     /// second.
     ///
-    /// An output that its device starts to read while the block is handed
-    /// over takes the next block on, so it never takes a block from its
-    /// middle. An event past an output's room is dropped and counted in
+    /// Each output sends the events in the order of `sent`, so an event at an
+    /// earlier frame than the one before it waits behind that one. An output
+    /// that its device starts to read while the block is handed over takes
+    /// the next block on, so it never takes a block from its middle. An event
+    /// past an output's room is dropped and counted in
     /// [`dropped`](Self::dropped).
     ///
     /// Thread: audio. Allocates nothing, and wakes each output it handed MIDI

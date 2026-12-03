@@ -281,7 +281,8 @@ unsafe extern "system" fn callback(
     second: usize,
 ) {
     // SAFETY: `instance` is the input's shared state, which outlives every
-    // callback of its device, as `Shared` says.
+    // callback of its device, as `Shared` says. That rests on WinMM, which
+    // starts no callback once `midiInClose` has returned.
     let shared = unsafe { &*(instance as *const Shared) };
     shared.in_callback.fetch_add(1, Ordering::SeqCst);
     let now = Instant::now();
@@ -448,8 +449,10 @@ impl Input {
             std::thread::yield_now();
         }
         if let Some(buffers) = self.buffers.take() {
-            // SAFETY: the device is closed, so WinMM has let go of them, and
-            // no callback is reading them.
+            // SAFETY: the device is closed, so WinMM has let go of them. The
+            // wait above covers only a callback that had counted itself when
+            // the wait looked, so the free also rests on WinMM, which starts
+            // no callback once `midiInClose` has returned.
             unsafe { buffers.free() };
         }
         Shared::into_producer(shared)

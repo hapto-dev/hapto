@@ -37,8 +37,13 @@ pub const MAX_INPUTS: usize = 16;
 ///
 /// Every input's room and translation state is allocated here, so opening a
 /// device later allocates only the system's own buffers, on the main
-/// thread. A SysEx that fits in the room usually reaches a block whole, and
-/// [`InputsReader`] describes when it doesn't.
+/// thread.
+///
+/// A SysEx waits in the room until its end comes, or until the room fills to
+/// the larger of half its size and its size less 172 packets, the most that
+/// a device hands over at once. A packet carries six bytes of a SysEx, so
+/// `inputs(1024)` holds one of about 5 KB whole. [`InputsReader`] says what
+/// becomes of a longer one.
 ///
 /// # Examples
 ///
@@ -234,13 +239,20 @@ impl OpenDevices for Inputs {
 /// A SysEx from a device that sends no faster than the reader reads reaches
 /// the block whole once all of it has come, at the frame its end came, and
 /// other devices' messages go on meanwhile without cutting into it. One
-/// longer than its input's room goes out as it comes, and so does one that
-/// begins right after a loss, after the loss's note-offs. A loss, in the
-/// ring or past a block's room, breaks a SysEx, and the reader drops the
-/// rest of it, so it never reaches a block whole with a hole in it.
+/// longer than its input's room can hold whole, as [`inputs`] says, goes out
+/// as it comes, and so does one that begins right after a loss, after the
+/// loss's note-offs. A loss, in the ring or past a block's room, breaks a
+/// SysEx, and the reader drops the rest of it, so it never reaches a block
+/// whole with a hole in it.
 ///
 /// Open: a SysEx that goes out as it comes is cut by a message from another
 /// input, because every input shares group 1.
+///
+/// Open: while a device's SysEx waits for its end, the real-time messages
+/// that the device sends meanwhile wait with it. So a plugin that follows
+/// the device's MIDI clock gets no tick until the SysEx ends, is cut short
+/// or goes out as it comes, and then gets every tick that waited at once. A
+/// patch dump of 4 KB down a MIDI cable holds the clock for over a second.
 ///
 /// # Examples
 ///
@@ -261,6 +273,10 @@ pub struct InputsReader {
 }
 
 /// One input, as the reader reads it.
+///
+/// The reader takes an input's messages in the order they came, each at its
+/// stamp's frame, so they reach the plugin in that order only while the
+/// driver's stamps never go back. Nothing here guards a stamp that does.
 struct Lane {
     ring: Consumer,
     /// The input's translation to MIDI 2.0.

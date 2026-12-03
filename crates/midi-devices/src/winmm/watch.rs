@@ -13,7 +13,8 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 use windows::core::GUID;
 
 /// The device interface classes of MIDI inputs and outputs, whose devices
-/// WinMM lists. JUCE watches the same classes.
+/// WinMM lists. Windows' `mmdeviceapi.h` names them `DEVINTERFACE_MIDI_INPUT`
+/// and `DEVINTERFACE_MIDI_OUTPUT`.
 const MIDI_INPUT: GUID = GUID::from_u128(0x504b_e32c_ccf6_4d2c_b73f_6f8b_3747_e22b);
 const MIDI_OUTPUT: GUID = GUID::from_u128(0x6dc2_3320_ab33_4ce4_80d4_bbb3_ebbf_2814);
 

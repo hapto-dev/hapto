@@ -12,9 +12,8 @@
 //! up only its own output, and a close waits for one piece at most.
 
 use std::fmt;
-use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Media::Audio::{
@@ -218,12 +217,13 @@ fn again_if_busy(mut send: impl FnMut() -> u32) -> u32 {
 }
 
 /// Returns whether the driver is done with the SysEx that `header` holds.
-fn done(header: *const MIDIHDR) -> bool {
-    // SAFETY: the output's own header, alive while it sends. Its flags sit on
-    // a four-byte boundary of a header aligned to eight bytes. The driver
-    // writes them when it finishes, so each check reads them again.
-    let flags = unsafe { ptr::read_volatile(&raw const (*header).dwFlags) };
-    flags & MHDR_DONE != 0
+fn done(header: *mut MIDIHDR) -> bool {
+    // SAFETY: the output's own header, alive and writable while it sends. Its
+    // flags sit on a four-byte boundary of a header aligned to eight bytes.
+    // The driver writes them from its own thread when it finishes, so they
+    // are read as an atomic.
+    let flags = unsafe { AtomicU32::from_ptr(&raw mut (*header).dwFlags) };
+    flags.load(Ordering::Relaxed) & MHDR_DONE != 0
 }
 
 /// Marks the output as left when `code` means that its device is gone.
