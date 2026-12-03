@@ -255,7 +255,7 @@ impl OpenDevices for Outputs {
 /// that the plugin sent, however late in a block the device opened.
 ///
 /// - What MIDI 1.0 has no message for is dropped and counted in
-///   [`lost`](Self::lost).
+///   [`untranslated`](Self::untranslated).
 /// - An event past an output's room, a message that its device refused, and
 ///   a SysEx that it couldn't send whole are dropped and counted in
 ///   [`dropped`](Self::dropped).
@@ -280,7 +280,7 @@ impl OpenDevices for Outputs {
 /// // 10 ms later.
 /// let sent = [Event::new(480, [0x40B0_0700, u32::MAX, 0, 0])];
 /// writer.write(Instant::now(), 48_000.0, &sent);
-/// assert_eq!((writer.dropped(), writer.lost()), (0, 0));
+/// assert_eq!((writer.dropped(), writer.untranslated()), (0, 0));
 /// ```
 pub struct OutputsWriter {
     /// Each output's ring, and the signal that wakes its thread.
@@ -291,7 +291,7 @@ impl fmt::Debug for OutputsWriter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OutputsWriter")
             .field("dropped", &self.dropped())
-            .field("lost", &self.lost())
+            .field("untranslated", &self.untranslated())
             .finish_non_exhaustive()
     }
 }
@@ -345,8 +345,11 @@ impl OutputsWriter {
     }
 
     /// Returns how many messages the outputs have dropped because MIDI 1.0
-    /// has no message for them, counted at each output that dropped one.
-    pub fn lost(&self) -> u64 {
+    /// has no message for them, counted once for each open output.
+    ///
+    /// These are not losses, which [`dropped`](Self::dropped) counts and
+    /// after which an output ends the notes that its device holds.
+    pub fn untranslated(&self) -> u64 {
         self.rings.iter().map(|(ring, _)| ring.untranslated()).sum()
     }
 }

@@ -117,5 +117,5 @@ fn writing_blocks_to_every_output_does_not_allocate() {
     });
     let taken = outputs.take(0).map(|taken| taken.len());
     assert_eq!(taken, Some(4 * 4), "each event once, as one entry");
-    assert_eq!((writer.dropped(), writer.lost()), (0, 0));
+    assert_eq!((writer.dropped(), writer.untranslated()), (0, 0));
 }

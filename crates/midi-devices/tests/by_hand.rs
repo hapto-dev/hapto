@@ -78,7 +78,7 @@ fn a_chord_and_a_sysex_go_out_each_at_its_time() {
     let started = Instant::now();
     writer.write(started, 1_000.0, &block);
     let came = read_for(&mut reader, Duration::from_millis(1300));
-    assert_eq!((writer.dropped(), writer.lost()), (0, 0));
+    assert_eq!((writer.dropped(), writer.untranslated()), (0, 0));
     if pair.is_none() {
         println!("no loopback port here, so only the speakers tell");
         return;
@@ -146,7 +146,7 @@ fn every_output_opens_takes_all_notes_off_and_closes() {
         &[Event::new(0, [0x40B0_7B00, 0, 0, 0])],
     );
     let came = read_for(&mut reader, Duration::from_millis(100));
-    assert_eq!((writer.dropped(), writer.lost()), (0, 0));
+    assert_eq!((writer.dropped(), writer.untranslated()), (0, 0));
     if pair.is_some() {
         let all_notes_off = came.iter().filter(|(_, event)| {
             matches!(
@@ -382,7 +382,7 @@ fn a_sysex_that_the_inputs_room_holds_comes_in_whole() {
     assert_eq!(came.len(), sent.len());
     assert!(came == sent, "byte for byte");
     assert_eq!(
-        (reader.dropped(), writer.dropped(), writer.lost()),
+        (reader.dropped(), writer.dropped(), writer.untranslated()),
         (0, 0, 0)
     );
 }

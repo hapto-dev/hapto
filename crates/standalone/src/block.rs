@@ -455,7 +455,9 @@ impl<R: Render> Player<R> {
         self.render.render(block.with_midi(length, midi), &mut sent);
         if let Some(writer) = &self.midi_out {
             dropped.outputs.store(writer.dropped(), Ordering::Relaxed);
-            dropped.untranslated.store(writer.lost(), Ordering::Relaxed);
+            dropped
+                .untranslated
+                .store(writer.untranslated(), Ordering::Relaxed);
         }
         let at = self.queued;
         for (queue, output) in self.queue.iter_mut().zip(&self.outputs) {

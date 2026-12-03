@@ -37,7 +37,7 @@ fn a_block_goes_to_each_open_output_each_event_due_at_its_frame() {
         "480 frames at 48 kHz are 10 ms"
     );
     assert_eq!(outputs.take(1), Some(Vec::new()), "nothing for no device");
-    assert_eq!((writer.dropped(), writer.lost()), (0, 0));
+    assert_eq!((writer.dropped(), writer.untranslated()), (0, 0));
 }
 
 #[test]

@@ -1469,7 +1469,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/winmm/input.rs`: module, `Shared::message`, `Shared::cut`, `Shared::into_producer`, `Input::shut`, `hand_back`, `callback`
 - `crates/ump/src/bytes.rs`: `ByteStream::cut`
 - test `crates/ump/tests/bytes.rs`: `a_cut_ends_a_sysex_that_began_and_drops_one_that_did_not`
-- `crates/midi-devices/src/outputs.rs`: `Outputs`, `Outputs::open`, `OutputsWriter`, `OutputsWriter::write`, `MAX_OUTPUTS`
+- `crates/midi-devices/src/outputs.rs`: `Outputs`, `Outputs::open`, `OutputsWriter`, `OutputsWriter::write`, `OutputsWriter::untranslated`, `MAX_OUTPUTS`
 - `crates/midi-devices/src/outputs/feed.rs`: module, `Sink`, `Next`, `Feed`, `Feed::step`, `Feed::close`, `Feed::send`
 - `crates/midi-devices/src/outputs/sysex.rs`: `SYSEX_BYTES`, `OutgoingSysex`, `OutgoingSysex::join`, `OutgoingSysex::cut`
 - test `crates/midi-devices/src/outputs/feed/tests.rs`: module
