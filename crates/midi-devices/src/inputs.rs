@@ -58,6 +58,7 @@ pub const MAX_INPUTS: usize = 16;
 /// midi.clear();
 /// reader.read(Instant::now(), 256, &mut midi);
 /// ```
+#[must_use]
 pub fn inputs(room: usize) -> (Inputs, InputsReader) {
     let (producers, consumers): (Vec<_>, Vec<_>) = (0..MAX_INPUTS).map(|_| ring(room)).unzip();
     let inputs = Inputs {

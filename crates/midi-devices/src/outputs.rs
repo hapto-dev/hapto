@@ -73,6 +73,7 @@ pub const MAX_OUTPUTS: usize = 16;
 /// let sent = [Event::new(0, [0x4090_3C00, 0xFFFF_0000, 0, 0])];
 /// writer.write(Instant::now(), 48_000.0, &sent);
 /// ```
+#[must_use]
 pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
     let (producers, consumers): (Vec<_>, Vec<_>) = (0..MAX_OUTPUTS).map(|_| ring(room)).unzip();
     let signals: Vec<Arc<backend::Signal>> = (0..MAX_OUTPUTS)
