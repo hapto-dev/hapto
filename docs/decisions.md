@@ -146,7 +146,7 @@ comments never cite an id: they state the reason in words, and
 | D107 | [How do keys reach the host while a page is in its window? (D104)](#d107-the-keyboard-goes-back-to-the-host) | The page gives the keyboard back whenever nothing in it needs keys: after a click, a drag or a blur, decided in the next task, the WebView transport posts one fixed text below the protocol, and the editor focuses the host's window. A field, a `select` until a pick, editable content and a control marked `data-hapto-keys` keep it. | to confirm |
 | D108 | [Is the host told when state it does not list changed? (D1, D53, D92, D96)](#d108-the-host-is-told-of-state-it-does-not-list) | Yes, once at the tick that follows, after the parts' tick and the plugin's idle: a saved section a participant reported changed, an edit to a parameter made at run time, a learned mapping of one. Never for a load, a learned controller's write or a listed parameter. VST3 calls `IComponentHandler2::setDirty`; the C interface passes `HAPTO_RESTART_STATE`. | to confirm |
 | D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm and Node and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, builds its page and module, lays out and installs its bundle, and validates it. It warns when the workspace locks another Hapto version than its own. | to confirm |
-| D110 | [How does a plugin run with no host, while its author works on it and as an app of its own? (D16, D100, D109)](#d110-the-standalone-exporter-and-app) | Through a standalone exporter over the same engine, which the app is the host of, and `hapto-standalone`, an app any plugin crate's binary runs: the editor in a window, a test signal to the audio output, the saved block kept between runs, on Windows and Linux, with macOS to come (D120). | to confirm |
+| D110 | [How does a plugin run with no host, while its author works on it and as an app of its own? (D16, D100, D109)](#d110-the-standalone-exporter-and-app) | Through a standalone exporter over the same engine, which the app is the host of, and `hapto-standalone`, an app any plugin crate's binary runs: the editor in a window, a test signal to the audio output, the saved block kept between runs, on Windows, Linux and macOS (D120). | to confirm |
 | D111 | [How does a plugin's author see it through a plugin format while working on it, with no real host? (D109, D110)](#d111-the-dev-host) | The standalone app's dev host: the plugin through Hapto's own VST3 and C interface test hosts, in process, its editor as the exporter's view below a bar that names the format, with a settings window of what the host sees, a tab each. It changes the sample rate, of those the device takes, and the most frames a block holds by reactivating the plugin as a host does, cuts blocks by a plan, and logs what the plugin tells the host. A switch of format starts the app again with the saved block, and a block the plugin refused is kept for the next run. It stands in for no real host. | to confirm |
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
 | D113 | [Where do the audio types live? (D112)](#d113-the-audio-types-crate) | In `hapto-audio`, a core crate of layer 1 beside `hapto-params` and `hapto-ump`, which `hapto-host` re-exports, so code that only writes audio, such as a voice, needs no host. | decided |
@@ -155,7 +155,7 @@ comments never cite an id: they state the reason in words, and
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
-| D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app is to play through cpal's CoreAudio host, and a VST3 bundle is to hold a universal binary signed ad hoc. The page and the VST3 editor are built, and the app, the bundle and the dev host are not yet. | to confirm |
+| D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle is to hold a universal binary signed ad hoc. The page, the VST3 editor and the app are built, and the bundle and the dev host are not yet. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -3508,7 +3508,7 @@ lockfile pins the crates it builds.
   vendor with no letter or digit asks for `--id`, since the default id is made
   from it. Its Hapto crates and `@hapto/page` come by path from a checkout,
   `--hapto` or the one the command was built from, until they are published. A
-  test, in the full CI run on Windows and Linux, writes a crate with this
+  test, in the full CI run on Windows, Linux and macOS, writes a crate with this
   checkout's crates and builds and tests it. `--instrument` writes an instrument
   from a template of its own instead: no audio in, MIDI in, a sine for each note
   at a level in dB, and no page, with a test through the VST3 exporter that
@@ -3516,37 +3516,37 @@ lockfile pins the crates it builds.
   test builds as the first.
 - **`dev`** runs the plugin while its author edits it (D110): its standalone
   binary, a `bin` target that needs the crate's `standalone` feature, in debug
-  by default. On a system where the app doesn't run yet, it refuses at once,
-  before any build. It serves the page from Vite on the loopback address, on
-  a port nothing else listens on there, writes the page's parameter map through
-  the crate's `page_params` test, with Cargo's progress shown, since a new
-  crate's first run compiles hundreds of crates there, and builds; with
-  `--release`, which reads no dev server, it builds the page into the app
-  instead. On Linux, when the app links `hapto-webview`, it then builds the
-  page's helper (D119) from the manifest of the `hapto-webview` that the app's
-  build linked, in a separate Cargo build, because Cargo refuses `--features`
-  for a package outside the workspace, and turning on the helper's feature in
-  the app's build would link GTK into the app. It hard-links the helper beside
-  the app's copies, where the app's editor looks for it, and does so again after
-  each build that rebuilt the helper. A helper that fails to build leaves the
-  app's build standing, but not the dev host's, because the dev host's bar
-  and settings window open in the helper. Open: the helper resolves its
-  dependencies against
-  `hapto-webview`'s own lockfile, not the plugin's, and for a `hapto-webview`
-  from a registry Cargo would write that lockfile into its copy of the source.
-  It runs a numbered copy of the build, since on Windows a running executable
-  cannot be replaced, clearing at start the copies a session ended by Ctrl+C
-  left, and watches each member's `src`, manifest and build script, and the
-  workspace's own manifest and Cargo configuration, not its lockfile, which a
-  build writes, each file by its path and time, but for an editor's own swap,
-  backup, autosave and safe-write files. A change rebuilds while the app plays
-  on; a build that writes a new binary, as Cargo's messages say, closes the
-  app's stdin, which asks it to quit keeping its saved block, and starts the new
-  copy. For a crate with a page map that is every build: the map's test builds
-  the plugin's library with other features in the same target folder, and a path
-  crate's `cdylib` has no hash in its name, so the app's build after it always
-  finds the features changed, and a save that changed nothing still restarts the
-  app. Open: the app writing the map itself in dev mode, one build per edit. The
+  by default. It refuses at once, before any build, on a system where the app
+  doesn't run yet, or, with `--host`, on one where the dev host doesn't. It
+  serves the page from Vite on the loopback address, on a port nothing else
+  listens on there, writes the page's parameter map through the crate's
+  `page_params` test, with Cargo's progress shown, since a new crate's first run
+  compiles hundreds of crates there, and builds; with `--release`, which reads
+  no dev server, it builds the page into the app instead. On Linux, when the app
+  links `hapto-webview`, it then builds the page's helper (D119) from the
+  manifest of the `hapto-webview` that the app's build linked, in a separate
+  Cargo build, because Cargo refuses `--features` for a package outside the
+  workspace, and turning on the helper's feature in the app's build would link
+  GTK into the app. It hard-links the helper beside the app's copies, where the
+  app's editor looks for it, and does so again after each build that rebuilt the
+  helper. A helper that fails to build leaves the app's build standing, but not
+  the dev host's, because the dev host's bar and settings window open in the
+  helper. Open: the helper resolves its dependencies against `hapto-webview`'s
+  own lockfile, not the plugin's, and for a `hapto-webview` from a registry
+  Cargo would write that lockfile into its copy of the source. It runs a
+  numbered copy of the build, since on Windows a running executable cannot be
+  replaced, clearing at start the copies a session ended by Ctrl+C left, and
+  watches each member's `src`, manifest and build script, and the workspace's
+  own manifest and Cargo configuration, not its lockfile, which a build writes,
+  each file by its path and time, but for an editor's own swap, backup, autosave
+  and safe-write files. A change rebuilds while the app plays on; a build that
+  writes a new binary, as Cargo's messages say, closes the app's stdin, which
+  asks it to quit keeping its saved block, and starts the new copy. For a crate
+  with a page map that is every build: the map's test builds the plugin's
+  library with other features in the same target folder, and a path crate's
+  `cdylib` has no hash in its name, so the app's build after it always finds the
+  features changed, and a save that changed nothing still restarts the app.
+  Open: the app writing the map itself in dev mode, one build per edit. The
   app's exit code 75 asks to be started again at once, and a close, exit code 0,
   ends the command and the dev server with it, during a build too. Any other
   exit is a crash: the command says so, goes on watching, and starts the app
@@ -3658,65 +3658,66 @@ against C++.
   PipeWire on Linux (D119), at 32-bit floats and blocks of up to 1024 frames,
   and plays into every input what `--signal` asks for: silence by default, so
   nothing sounds until its author asks, or a 440 Hz sine at -24 dBFS, or white
-  noise at -24 dBFS. `--audio` names the audio system for one run. A plugin
-  with one output plays it on every channel, and a plugin with inputs says at
-  start that they hear silence, when they do. It opens the device that is the
-  system's default output by its id, not cpal's own default device: with cpal
-  0.18.2 that one cannot be opened again once any audio device has left during
-  the run. A stream on a device taken by its id stays on it, so the app looks
-  once a second at which device is the default, the second counted from the last
-  look's end, so the window still gets a second between two tries at a default
-  that is slow to fail. A new default is followed: the stream is dropped first,
-  so no block runs, the plugin is deactivated and activated at the new device's
-  rate, and a line says where the app plays now. An error the device reports is
-  judged by its kind. A glitch, a refused rise in the audio thread's priority,
-  or a change of route the device followed itself plays on, and is said in a
-  line. Any other drops the stream and deactivates the plugin at once, and so
-  does a look that finds no default output; the next look that finds one opens
-  it. A stop is said in a line, a device that went away in plain words, and in
-  the window's title until the audio plays again. A default that does not
-  open is tried at every look and said once for each reason, so no device
-  error stops the audio for the run. On Windows the audio thread runs at
-  real-time priority, through cpal's `realtime` feature, so a build on every
-  core does not break up the tone. On Linux it runs at normal priority through
-  ALSA and at real-time priority through PipeWire (D119). A fault's line goes to
-  the terminal as well as to a debugger, and the window's title counts the
-  faults. It ticks the plugin every 16 ms from the window's event loop, woken by
-  a thread of its own, since the loop's deadline is not served while a title bar
-  is held or a window menu is open. The saved block is kept in a session folder,
-  the `Standalone` folder in the plugin's data folder (D103), or under `cargo
-  hapto dev` the one `--dev` names, where it is also kept each second it changed
-  and the app quits, keeping it, when its stdin closes. A block the plugin
+  noise at -24 dBFS. `--audio` names the audio system for one run. A plugin with
+  one output plays it on every channel, and a plugin with inputs says at start
+  that they hear silence, when they do. It opens the device that is the system's
+  default output by its id, not cpal's own default device: with cpal 0.18.2 that
+  one cannot be opened again once any audio device has left during the run. A
+  stream on a device taken by its id stays on it, so the app looks once a second
+  at which device is the default, the second counted from the last look's end,
+  so the window still gets a second between two tries at a default that is slow
+  to fail. A new default is followed: the stream is dropped first, so no block
+  runs, the plugin is deactivated and activated at the new device's rate, and a
+  line says where the app plays now. An error the device reports is judged by
+  its kind. A glitch, a refused rise in the audio thread's priority, or a change
+  of route the device followed itself plays on, and is said in a line. Any other
+  drops the stream and deactivates the plugin at once, and so does a look that
+  finds no default output; the next look that finds one opens it. A stop is said
+  in a line, a device that went away in plain words, and in the window's title
+  until the audio plays again. A default that does not open is tried at every
+  look and said once for each reason, so no device error stops the audio for the
+  run. On Windows the audio thread runs at real-time priority, through cpal's
+  `realtime` feature, so a build on every core does not break up the tone. On
+  Linux it runs at normal priority through ALSA and at real-time priority
+  through PipeWire (D119). On macOS CoreAudio runs it at real-time priority on a
+  thread of its own (D120). A fault's line goes to the terminal as well as to a
+  debugger, and the window's title counts the faults. It ticks the plugin every
+  16 ms from the window's event loop, woken by a thread of its own, since the
+  loop's deadline is not served while a title bar is held or a window menu is
+  open. The saved block is kept in a session folder, the `Standalone` folder in
+  the plugin's data folder (D103), or under `cargo hapto dev` the one `--dev`
+  names, where it is also kept each second it changed and the app quits, keeping
+  it, when its stdin closes. The block is kept as the window's event loop ends,
+  however it ends, which on macOS includes the app menu's Quit, after which
+  AppKit ends the process before `run_app` returns (D120). A block the plugin
   refuses, or one that cannot be read, is held: the session writes nothing over
   it, so the plugin's defaults never replace the author's state, and the next
   run tries it again. Its line says where the block is, and that deleting it
   starts from the plugin's defaults.
 
-On macOS the app is to open its window through winit's AppKit backend and play
-through cpal's CoreAudio host, which calls the audio callback on a real-time
-thread of its own (D120).
-
-The app runs only on the systems that its build script lists, which are Windows
-and Linux (D119). Elsewhere `main` says that the app doesn't run on that system
-and ends. Open: the app takes no audio input from a device, and the shipped app
-has no settings for its device. Past a block, which is as long as its shortest
-channel, an output keeps what it held, so an app that hands a shorter input than
-output plays its own stale samples there: whether that part should be silence,
-or the outputs set the block's length, is still to discuss. A shipped app
-carries cpal and winit, under the Apache License 2.0 alone, tracing, under MIT,
-audio_thread_priority, under MPL-2.0, and on Linux the bindings through which it
-reaches X11, ALSA and, with the `pipewire` feature, PipeWire. A plugin's module
-links none of these. THIRD-PARTY-NOTICES holds their notices apart from a
-plugin's, and nothing ships that file with an app or a bundle yet. Open: on
-Windows cpal's output stream reports none of the three kinds the app plays on
-after: a glitch only on an input, no change of route, and a refused priority as
-a backend error, which stops the audio until the next look. Open: the app can go
-back to cpal's own default device once a cpal release opens it again after a
-device has left; its stream tells of a new default at once, where a look finds
-one up to a second later. Open: with cpal 0.18.2 each look leaks the default's
-id, about 140 bytes, since cpal does not free the string the system hands it;
-cpal has fixed that and not yet released it, and the release that has it ends
-the leak.
+The app runs only on the systems that its build script lists, which are Windows,
+Linux (D119) and macOS (D120). Elsewhere `main` says that the app doesn't run on
+that system and ends. Open: the app takes no audio input from a device, and the
+shipped app has no settings for its device. Past a block, which is as long as
+its shortest channel, an output keeps what it held, so an app that hands a
+shorter input than output plays its own stale samples there: whether that part
+should be silence, or the outputs set the block's length, is still to discuss. A
+shipped app carries cpal and winit, under the Apache License 2.0 alone, and
+tracing, under MIT. On Windows and Linux it also carries audio_thread_priority,
+under MPL-2.0. On Linux it carries the bindings through which it reaches X11,
+ALSA and, with the `pipewire` feature, PipeWire, and on macOS the objc2 crates
+and `dispatch`, under MIT, which winit and cpal use to call AppKit and
+CoreAudio. A plugin's module links none of these. THIRD-PARTY-NOTICES holds
+their notices apart from a plugin's, and nothing ships that file with an app or
+a bundle yet. Open: on Windows cpal's output stream reports none of the three
+kinds the app plays on after: a glitch only on an input, no change of route, and
+a refused priority as a backend error, which stops the audio until the next
+look. Open: the app can go back to cpal's own default device once a cpal release
+opens it again after a device has left; its stream tells of a new default at
+once, where a look finds one up to a second later. Open: with cpal 0.18.2 each
+look leaks the default's id, about 140 bytes, since cpal does not free the
+string the system hands it; cpal has fixed that and not yet released it, and the
+release that has it ends the leak.
 
 **Alternatives.** The alternatives were the JUCE adapter's standalone app,
 which needs CMake and JUCE in a `cargo` loop; and a plugin hosted in a real
@@ -4777,15 +4778,20 @@ plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111) The
 C++ Seam had no app or dev host, and its VST3 editor was JUCE's, which attaches
 to an `NSView` on macOS.
 
-**Rust.** The VST3 exporter's timer (D53), its module's entry points, the
-data folder (D103), the page and the VST3 editor are built on macOS. The
-paragraphs below say what the app, the bundle and the dev host are to do.
+**Rust.** The VST3 exporter's timer (D53), its module's entry points, the data
+folder (D103), the page, the VST3 editor and the standalone app are built on
+macOS. The paragraphs below say what the bundle and the dev host are to do.
 
 Hapto supports macOS 14 and later, on Apple silicon and on Intel Macs. macOS 14
 is the first release whose WebKit gives a page a data store named by an id, so
 on every supported Mac each plugin's page keeps its storage in a store of its
-own, through one code path. `cargo hapto` is to build the app and the module
-for macOS 14 (D109).
+own, through one code path. On macOS 13 and older, wry gives the page the app's
+default store instead. `cargo hapto` is to build the module for macOS 14 (D109).
+Cargo doesn't build a crate again when `MACOSX_DEPLOYMENT_TARGET` changes, so
+the variable is to be set only for builds whose folders `cargo hapto` alone
+writes, such as the bundle's builds for each architecture with `--target`. `dev`
+builds the app as Cargo does, for Rust's default deployment target, which is
+macOS 11 on Apple silicon.
 
 Every window is an AppKit window. That covers the app's window, which winit
 opens, the dev host's windows and the VST3 editor, which attaches to the
@@ -4825,12 +4831,14 @@ either. A Hapto module is never unloaded on macOS, because dyld never unloads an
 image that has thread-local variables, and Rust's standard library gives every
 module some (D105).
 
-The app is to play through cpal's CoreAudio host, on the system's default
-output, and to follow a new default as it does on Windows (D110). CoreAudio
-calls the app's audio callback on a real-time thread of its own, so the app
-raises no thread's priority itself. The computer's MIDI devices are to come
-through a CoreMIDI backend of the device layer (D115), and until then the app
-lists none on macOS.
+The app plays through cpal's CoreAudio host, on the system's default output, and
+follows a new default as it does on Windows (D110). CoreAudio calls the app's
+audio callback on a real-time thread of its own, so the app raises no thread's
+priority itself. The window has winit's default menu. AppKit handles its Quit by
+ending the process before `run_app` returns, so the app keeps its saved block as
+its event loop ends, however it ends (D110). The computer's MIDI devices are to
+come through a CoreMIDI backend of the device layer (D115), and until then the
+app lists none on macOS.
 
 A VST3 bundle on macOS is to hold the module in `Contents/MacOS`, named after
 the plugin's file, with an `Info.plist` and a `PkgInfo`. It is to install to
@@ -4867,6 +4875,10 @@ it attached the editor, and the example gain's page had its first `ready`
 answered 138 ms after the editor opened. A test plugin with a blank editor
 ticked about 60 times a second with that editor open or closed.
 
+On the same Mac, the app followed a new default output within a second. When the
+output's rate changed, cpal reported that the stream had to be built again, so
+the app dropped it and played again at the new rate at its next look.
+
 Open: a Rust release that changes the layout of `Mutex` or `HashMap`, which
 wry's view holds, would break the classes' reuse, and the fix belongs in objc2
 or wry. A host that attaches the view before it puts the view in a window gets
@@ -4874,7 +4886,9 @@ no page, and which hosts other than AudioPluginHost do so is unchecked. The
 page on a display with a scale of 2, as on a Retina display, is unchecked,
 because the Mac it was checked on has only displays with a scale of 1.
 Whether WKWebView in a host's process loads a dev server's page over plain
-`http://127.0.0.1` (D26) is unchecked too.
+`http://127.0.0.1` (D26) is unchecked too. Under `cargo hapto dev` the app runs
+from a numbered copy (D109), so the app's menu and the Dock show the copy's
+name, such as `hapto-example-gain-standalone-1`.
 
 **Alternatives.** The alternatives were:
 

@@ -49,8 +49,11 @@ hapto-params.workspace = true
 
 # The window and the audio device. The tables below must name, between them,
 # the systems that `SYSTEMS` in build.rs lists. winit's `x11` feature builds
-# its X11 backend, the one that the app's window uses on Linux.
-[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+# its X11 backend, the one that the app's window uses on Linux. cpal's
+# `realtime` feature raises the audio thread's priority on Windows. It does
+# nothing on Linux, where cpal is built without D-Bus, or on macOS, where
+# CoreAudio's own real-time thread calls the callback.
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
 cpal = { version = "0.18.2", features = ["realtime"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 
@@ -71,6 +74,10 @@ bytemuck = { version = "1.25.2", optional = true }
 # gate.
 hapto-params.workspace = true
 hapto-testkit.workspace = true
+
+# The app's test ends the app on macOS as the app menu's Quit does.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit.workspace = true
 
 # The app itself, which the test runs on its main thread, as its own.
 [[test]]

@@ -228,29 +228,38 @@ pub(crate) struct Options {
     pub(crate) profile: Profile,
 }
 
-/// The systems that the standalone app and its dev host run on. This
-/// command links no Hapto crate, so it keeps a copy of `hapto-standalone`'s
-/// list, and a test checks the copy.
-const APP_SYSTEMS: &[&str] = &["windows", "linux"];
+/// The systems that the standalone app runs on. This command links no Hapto
+/// crate, so it keeps a copy of `hapto-standalone`'s list, and a test checks
+/// the copy.
+const APP_SYSTEMS: &[&str] = &["windows", "linux", "macos"];
+
+/// The systems that the dev host runs on, copied from `DEV_HOST_SYSTEMS` in
+/// `hapto-standalone`'s build script.
+const DEV_HOST_SYSTEMS: &[&str] = &["windows", "linux"];
 
 /// The audio systems whose clients `hapto-standalone` builds only with a
 /// feature, each with that feature. This command links no Hapto crate, so it
 /// keeps a copy of the names, and a test checks the copy.
 const FEATURED_AUDIO: &[(&str, &str)] = &[("PipeWire", "hapto-standalone/pipewire")];
 
-/// Returns an error if the standalone app doesn't run on `os` yet. [`run`]
-/// calls it first, so it fails before the page's packages are installed and
-/// the plugin is built.
+/// Returns an error if what `mode` runs, the standalone app or the dev host,
+/// doesn't run on `os` yet. [`run`] calls it first, so it fails before the
+/// page's packages are installed and the plugin is built.
 ///
 /// # Errors
 ///
 /// Returns an error that names `os`.
-fn check_system(os: &str) -> Result<()> {
-    ensure!(
-        APP_SYSTEMS.contains(&os),
-        "dev runs the plugin's standalone app and its dev host on Windows and Linux, not \
-         yet on {os}"
-    );
+fn check_system(mode: Mode, os: &str) -> Result<()> {
+    match mode {
+        Mode::Standalone => ensure!(
+            APP_SYSTEMS.contains(&os),
+            "dev doesn't run the plugin's standalone app on {os} yet"
+        ),
+        Mode::DevHost => ensure!(
+            DEV_HOST_SYSTEMS.contains(&os),
+            "dev --host doesn't run the dev host on {os} yet"
+        ),
+    }
     Ok(())
 }
 
@@ -260,7 +269,7 @@ fn check_system(os: &str) -> Result<()> {
 ///
 /// Returns the step that failed and why.
 pub(crate) fn run(options: &Options) -> Result<()> {
-    check_system(std::env::consts::OS)?;
+    check_system(options.mode, std::env::consts::OS)?;
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
     // A crate with no standalone binary is told so before the page's
     // packages and server, which take time.

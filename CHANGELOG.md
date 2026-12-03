@@ -7,8 +7,8 @@ may break the API.
 
 ## [Unreleased]
 
-Nothing is released yet. Not built: the CLAP exporter, and the standalone
-app, its dev host and the bundles on macOS.
+Nothing is released yet. Not built: the CLAP exporter, and the dev host, the
+MIDI devices and the bundles on macOS.
 
 ### Changed
 
@@ -445,30 +445,33 @@ app, its dev host and the bundles on macOS.
   plugin driven by an app of its own with no host, through the same engine.
   With the feature, a fault's line goes to stderr on Windows too, the app's
   terminal.
-- `hapto-standalone`: a plugin as an app of its own, on Windows and Linux, which
-  a plugin crate's binary runs: its editor in a window, a test signal through it
-  to the system's audio output, which it follows to a new default output, and
-  its saved block kept between runs. A plugin that takes MIDI hears every MIDI
-  input the computer has, merged as a host merges them, opened and closed as
-  devices come and go, and a line names each, and one that sends MIDI sends it
-  to the outputs its binary chooses, each message at its frame. `App` says in
-  code, before the app runs, which devices open, a filter for each direction,
-  every input and no output by default. A device that another app held is tried
-  again each second, and lines say when a direction's filter passes no device
-  and when MIDI was dropped. Its title counts the plugin's faults. On Linux its
-  window is an X11 window, it
-  plays through ALSA's default device, and its page runs in the helper beside
-  its executable, which `cargo hapto dev` builds and puts there. With the
+- `hapto-standalone`: a plugin as an app of its own, on Windows, Linux and
+  macOS, which a plugin crate's binary runs: its editor in a window, a test
+  signal through it to the system's audio output, which it follows to a new
+  default output, and its saved block kept between runs. A plugin that takes
+  MIDI hears every MIDI input the computer has, merged as a host merges them,
+  opened and closed as devices come and go, and a line names each, and one that
+  sends MIDI sends it to the outputs its binary chooses, each message at its
+  frame. `App` says in code, before the app runs, which devices open, a filter
+  for each direction, every input and no output by default. A device that
+  another app held is tried again each second, and lines say when a direction's
+  filter passes no device and when MIDI was dropped. Its title counts the
+  plugin's faults, and it keeps its saved block when its window closes, when its
+  stdin closes and, on macOS, when the app menu's Quit ends it. On Linux its
+  window is an X11 window, it plays through ALSA's default device, and its page
+  runs in the helper beside its executable, which `cargo hapto dev` builds and
+  puts there. On macOS its window is an AppKit window, it plays through
+  CoreAudio's default output, and it lists no MIDI devices yet. With the
   `pipewire` feature, it plays through PipeWire by default when PipeWire is
   running with an audio output, as a node named after the plugin, and the node
   follows the default output. `--audio`, or `App::with_audio` in code, chooses
   the audio system. `cargo hapto dev` passes `--audio` on, and with
   `--audio pipewire` it also builds the app with the feature. Its dev host
-  (`cargo hapto dev --host`) runs the plugin through the VST3 exporter or the C
-  interface in process, in a window of the plugin's own with a bar that names
-  the format, and a settings window of what the host sees, a tab each, which
-  switches between the two formats keeping the saved block. It changes the
-  audio as a host does: the sample rate, of those the device takes,
+  (`cargo hapto dev --host`), on Windows and Linux, runs the plugin through the
+  VST3 exporter or the C interface in process, in a window of the plugin's own
+  with a bar that names the format, and a settings window of what the host sees,
+  a tab each, which switches between the two formats keeping the saved block. It
+  changes the audio as a host does: the sample rate, of those the device takes,
   and the most frames a block holds, each by reactivating the plugin, blocks cut
   as the device asks, at the maximum, at random or at awkward lengths, and the
   test signal; it stops and starts processing. It lists the parameters as the

@@ -678,13 +678,14 @@ it changes. A change to Rust needs the bundle built and the host started
 again; the server goes on. The dev host stands in for none of these: a real
 host's quirks are what it cannot show.
 
-The app and its dev host (`--host`) run on Windows and Linux. On Linux the
-windows are X11 windows, which XWayland shows on a Wayland desktop, and the
-app plays through ALSA's default device, which PipeWire or PulseAudio serves
-on a desktop. With `hapto-standalone`'s `pipewire` feature, the app plays
-through PipeWire by default when PipeWire is running with an audio output, as
-a node named after the plugin. A plugin crate turns the feature on in its own
-`standalone` feature, as
+The app runs on Windows, Linux and macOS, and its dev host (`--host`) on Windows
+and Linux. On macOS the window is an AppKit window, the app plays through the
+system's default output, and it lists no MIDI devices yet. On Linux the windows
+are X11 windows, which XWayland shows on a Wayland desktop, and the app plays
+through ALSA's default device, which PipeWire or PulseAudio serves on a desktop.
+With `hapto-standalone`'s `pipewire` feature, the app plays through PipeWire by
+default when PipeWire is running with an audio output, as a node named after the
+plugin. A plugin crate turns the feature on in its own `standalone` feature, as
 `standalone = ["dep:hapto-standalone", "hapto-standalone/pipewire"]`. The build
 then also needs libclang and the headers of PipeWire 0.3.49 or newer, which
 Debian and Ubuntu package as `libclang-dev` and `libpipewire-0.3-dev`, and the

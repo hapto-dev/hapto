@@ -572,9 +572,9 @@ its `LICENSE.txt` carries:
 A standalone app built with hapto-standalone
 ===============================================================================
 
-An app a plugin crate builds with `hapto-standalone`, on Windows or Linux,
-carries what its plugin carries, above, and the works below besides: its
-window and its audio device, and what they bring with them.
+An app a plugin crate builds with `hapto-standalone`, on Windows, Linux or
+macOS, carries what its plugin carries, above, and the works below besides:
+its window and its audio device, and what they bring with them.
 
 -------------------------------------------------------------------------------
 cpal (the RustAudio project), version 0.18.2
@@ -590,10 +590,11 @@ audio_thread_priority (Paul Adenot), version 0.35.1
 -------------------------------------------------------------------------------
 
 On Windows, `cpal` raises the priority of the app's audio thread through the
-`audio_thread_priority` crate, version 0.35.1, unmodified. Its source is
-available from crates.io (https://crates.io/crates/audio_thread_priority/0.35.1)
-and from https://github.com/padenot/audio_thread_priority. Its notice, from
-Exhibit A of the licence its `LICENSE` file carries:
+`audio_thread_priority` crate, version 0.35.1, unmodified, and an app on Linux
+carries the crate too. Its source is available from crates.io
+(https://crates.io/crates/audio_thread_priority/0.35.1) and from
+https://github.com/padenot/audio_thread_priority. Its notice, from Exhibit A of
+the licence its `LICENSE` file carries:
 
   This Source Code Form is subject to the terms of the Mozilla Public
   License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -919,3 +920,83 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+===============================================================================
+A standalone app on macOS
+===============================================================================
+
+On macOS, an app built with `hapto-standalone` also carries the works below,
+which winit uses for the app's window and menu, and cpal for its calls into
+CoreAudio.
+
+-------------------------------------------------------------------------------
+objc2, objc2-encode, objc2-foundation and block2 (Mads Marquart), versions
+0.6.5, 4.1.0, 0.3.2 and 0.6.2
+-------------------------------------------------------------------------------
+
+`cpal` calls CoreAudio through these crates, so an app carries them on macOS
+whether or not its plugin has a page. Their notice is the one quoted for a
+plugin's page, above.
+
+-------------------------------------------------------------------------------
+objc2, objc-sys, objc2-foundation, objc2-app-kit and block2 (Steven Sheldon,
+Mads Marquart), versions 0.5.3, 0.3.5, 0.2.2, 0.2.2 and 0.5.1
+-------------------------------------------------------------------------------
+
+winit uses earlier releases of objc2, objc2-foundation and block2, which a
+plugin's page uses on macOS (above), and objc2-app-kit 0.2.2 and objc-sys 0.3.5
+with them. Their notice, as the repository's `LICENSE.txt` gives it at these
+releases:
+
+MIT License
+
+Copyright (c) Steven Sheldon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+dispatch (Steven Sheldon), version 0.2.0
+-------------------------------------------------------------------------------
+
+winit's release of `objc2-foundation` runs work on the main thread through
+`dispatch`, a crate that wraps Grand Central Dispatch. The crate's manifest
+names the MIT licence, but neither the crate nor its repository holds the
+licence's text, so the notice below is the MIT licence with its author's name:
+
+MIT License
+
+Copyright (c) Steven Sheldon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

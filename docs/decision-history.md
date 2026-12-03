@@ -1162,6 +1162,10 @@ left for later. The template's build script warns of a release build with no
 page, as its comment said it did; `init` quotes a folder with a space in its
 next step; and the template's test runs in the full CI run.
 
+On 2026-12-02, when the app was built for macOS, `dev` began to run there, and
+`dev --host` refuses macOS until the dev host is built for it (D120). The
+template's test runs on macOS in the full CI run too.
+
 ### D110. The standalone exporter and app
 
 [The decision](decisions.md#d110-the-standalone-exporter-and-app)
@@ -1226,6 +1230,11 @@ a default whose open takes over a second to fail is not tried again at
 once. And the record says that with cpal 0.18.2 each look leaks the
 default's id string, measured at about 140 bytes, which cpal fixed after
 0.18.2 and had not released.
+
+On 2026-12-02, when the app was built for macOS, the app began to keep its
+saved block when winit's event loop ends, instead of after `run_app` returns,
+because on macOS the app menu's Quit ends the process before `run_app` returns
+(D120).
 
 ### D111. The dev host
 
@@ -1440,6 +1449,14 @@ is in no window, and panicked there. The owner chose to refuse such an open
 with its reason, and to check real hosts later. The audit also found that the
 view applied a scale that a Mac host might give, which now it refuses, and that
 nothing reported a page whose WebKit process had ended.
+
+When the app was built for macOS, also on 2026-12-02, a check found that the
+app menu's Quit lost every change since the app started, because AppKit ends
+the process before `run_app` returns. The app now keeps the block as winit's
+event loop ends, however it ends (D110). The same work found that Cargo doesn't
+build a crate again when `MACOSX_DEPLOYMENT_TARGET` changes. So `cargo hapto
+dev` sets no deployment target, and only the bundle's builds, whose target
+folders `cargo hapto` alone writes, are to set it.
 
 ## Rules
 
