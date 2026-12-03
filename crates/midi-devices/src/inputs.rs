@@ -54,8 +54,9 @@ pub const MAX_INPUTS: usize = 16;
 ///     }
 /// }
 ///
-/// // On the audio thread, once per block of 256 frames.
 /// let mut midi = EventList::with_capacity(2048);
+/// // On the audio thread, once per block of 256 frames.
+/// midi.clear();
 /// reader.read(Instant::now(), 256, &mut midi);
 /// ```
 pub fn inputs(room: usize) -> (Inputs, InputsReader) {
@@ -392,8 +393,11 @@ impl InputsReader {
         InputsReader { lanes, last: None }
     }
 
-    /// Reads every message that came before `now` into `out`, at frames of
-    /// a block of `frames` frames.
+    /// Appends every message that came before `now` to `out`, at frames of a
+    /// block of `frames` frames.
+    ///
+    /// It doesn't clear `out`, so a caller clears it at the start of each
+    /// block.
     ///
     /// - Messages are in the order they came across every input, with ties
     ///   in input order.

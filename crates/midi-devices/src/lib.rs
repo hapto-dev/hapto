@@ -32,7 +32,7 @@
 //!
 //! # Examples
 //!
-//! Every input that the computer has, read into one block:
+//! Every input that the computer has, read into each block:
 //!
 //! ```no_run
 //! use hapto_midi_devices::{Devices, Instant, inputs};
@@ -47,7 +47,13 @@
 //!     }
 //! }
 //! let mut block = EventList::with_capacity(2048);
-//! reader.read(Instant::now(), 512, &mut block);
+//! // On the audio thread, once per block of 512 frames.
+//! loop {
+//!     // `read` appends, so each block starts from an empty list.
+//!     block.clear();
+//!     reader.read(Instant::now(), 512, &mut block);
+//!     // The plugin plays `block`.
+//! }
 //! ```
 
 // The nightly real-time sanitizer lane marks the audio thread's calls.
