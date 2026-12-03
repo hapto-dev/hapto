@@ -119,9 +119,9 @@ pub(crate) fn host<P: Plugin>(format: Format) -> Box<dyn Hosted> {
 }
 
 /// The plugin through the VST3 exporter, which the exporter's own timer
-/// ticks as in a host. The timer runs on the window's message loop, except
-/// on Linux, where it runs on the test host's run loop, which
-/// [`tick`](Hosted::tick) runs.
+/// ticks as in a host. The timer runs on the window's message loop on
+/// Windows, on the main run loop on macOS, and on Linux on the test host's
+/// run loop, which [`tick`](Hosted::tick) runs.
 struct Vst3<P: Plugin> {
     host: &'static vst3::TestHost<P>,
     params: Vec<Param>,

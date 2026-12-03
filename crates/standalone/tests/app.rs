@@ -1,9 +1,10 @@
 //! The app runs as `cargo hapto dev` runs it: its window opens, a test signal
 //! plays through the plugin to an audio device, and once its stdin closes the
-//! app quits and keeps its saved block. On Linux the window opens in the X
-//! server, and with the dev host's feature on, the dev host does the same,
-//! with its bar and settings window open in the page's helper. On macOS the
-//! app also keeps its block when the app menu's Quit ends it.
+//! app quits and keeps its saved block. With the dev host's feature on, the
+//! dev host does the same, with its bar and settings window open. On Linux
+//! the windows open in the X server, and the dev host's pages open in the
+//! page's helper. On macOS the app and the dev host also keep their block
+//! when the app menu's Quit ends them.
 //!
 //! The app's window needs the process's main thread, which libtest keeps for
 //! itself, so this test has no harness. It starts its own binary again as the
@@ -34,15 +35,14 @@ fn main() -> ExitCode {
         return hapto_standalone::App::<plugin::FirstBlock>::new().run();
     }
     #[cfg(target_os = "linux")]
-    {
-        on_linux::plays_and_keeps_its_block_once_stdin_closes(on_linux::Run::App);
-        #[cfg(hapto_dev_host)]
-        on_linux::plays_and_keeps_its_block_once_stdin_closes(on_linux::Run::DevHost);
+    for &run in runs::RUNS {
+        on_linux::plays_and_keeps_its_block_once_stdin_closes(run);
     }
     #[cfg(target_os = "macos")]
-    {
-        on_macos::plays_and_keeps_its_block(on_macos::Quit::StdinCloses);
-        on_macos::plays_and_keeps_its_block(on_macos::Quit::AppMenu);
+    for &run in runs::RUNS {
+        for quit in [on_macos::Quit::StdinCloses, on_macos::Quit::AppMenu] {
+            on_macos::plays_and_keeps_its_block(run, quit);
+        }
     }
     ExitCode::SUCCESS
 }
@@ -110,7 +110,6 @@ mod plugin {
 /// Helpers that start the app, watch one run of it and check what it did.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod runs {
-    use std::fmt::Debug;
     use std::io::{BufRead as _, BufReader};
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, ExitStatus, Stdio};
@@ -123,15 +122,35 @@ mod runs {
     /// How long the app has to play its first block, and then to quit.
     const PATIENCE: Duration = Duration::from_secs(30);
 
+    /// How the test runs the app.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum Run {
+        /// The app alone.
+        App,
+        /// The app's dev host, in VST3. The plugin has no editor, so the
+        /// settings window opens with the bar. A clean exit also means that
+        /// both pages opened, because the dev host opens its windows before it
+        /// handles a quit, and ends with an error if either doesn't open.
+        #[cfg(hapto_dev_host)]
+        DevHost,
+    }
+
+    /// Every way that this build runs the app.
+    pub(crate) const RUNS: &[Run] = &[
+        Run::App,
+        #[cfg(hapto_dev_host)]
+        Run::DevHost,
+    ];
+
     /// A home folder of the run's own, made empty, and removed when it drops,
     /// even when a check fails.
     pub(crate) struct Home(PathBuf);
 
     impl Home {
-        /// Makes an empty home folder for the run that `run` names.
-        pub(crate) fn new(run: impl Debug) -> Home {
+        /// Makes an empty home folder for the run that `label` names.
+        pub(crate) fn new(label: &str) -> Home {
             let path =
-                std::env::temp_dir().join(format!("hapto-app-test-{}-{run:?}", std::process::id()));
+                std::env::temp_dir().join(format!("hapto-app-test-{}-{label}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).expect("a home folder");
             Home(path)
@@ -148,10 +167,10 @@ mod runs {
         }
     }
 
-    /// Returns the command that starts this binary as the app, in `home`,
-    /// with a sine on its inputs and its stdin and stderr piped. Each system
-    /// adds its own arguments.
-    pub(crate) fn command(home: &Home) -> Command {
+    /// Returns the command that starts this binary as the app, run as `run`
+    /// says, in `home`, with a sine on its inputs and its stdin and stderr
+    /// piped. Each system adds its own arguments.
+    pub(crate) fn command(run: Run, home: &Home) -> Command {
         let mut command = Command::new(std::env::current_exe().expect("this test's binary"));
         command
             .args(["--signal", "sine"])
@@ -159,6 +178,13 @@ mod runs {
             .env("HOME", home.path())
             .stdin(Stdio::piped())
             .stderr(Stdio::piped());
+        match run {
+            Run::App => {}
+            #[cfg(hapto_dev_host)]
+            Run::DevHost => {
+                command.arg("--host");
+            }
+        }
         command
     }
 
@@ -191,18 +217,18 @@ mod runs {
 
     impl Seen {
         /// Checks that the run played a block, exited successfully and kept
-        /// its saved block. `run` names the run in the messages.
-        pub(crate) fn check(&self, run: impl Debug) {
+        /// its saved block. `label` names the run in the messages.
+        pub(crate) fn check(&self, label: &str) {
             assert!(
                 self.played,
-                "{run:?}: the app played no block, and its lines above say why"
+                "{label}: the app played no block, and its lines above say why"
             );
             assert!(
                 self.status.is_some_and(|status| status.success()),
-                "{run:?}: the app ended with {:?}",
+                "{label}: the app ended with {:?}",
                 self.status
             );
-            assert!(self.kept, "{run:?}: the app kept no saved block");
+            assert!(self.kept, "{label}: the app kept no saved block");
         }
     }
 
@@ -248,7 +274,7 @@ mod on_linux {
     use std::path::Path;
     use std::process::Child;
 
-    use super::runs::{self, Home};
+    use super::runs::{self, Home, Run};
 
     /// ALSA's default device as the null device, which takes any format and
     /// discards it. The hint makes ALSA list the device, because cpal finds a
@@ -268,26 +294,13 @@ mod on_linux {
     #[cfg(hapto_dev_host)]
     pub(crate) const HELPER_PATH: &str = "HAPTO_TEST_HELPER";
 
-    /// How the test runs the app.
-    #[derive(Clone, Copy, Debug)]
-    pub(crate) enum Run {
-        /// The app alone.
-        App,
-        /// The app's dev host, which runs the plugin through the VST3 test
-        /// host below its bar. The plugin has no editor, so the settings
-        /// window opens with the bar. A clean exit also means that both pages
-        /// opened, because the dev host opens its windows before it handles
-        /// the closed stdin, and ends with an error if either doesn't open.
-        #[cfg(hapto_dev_host)]
-        DevHost,
-    }
-
     pub(crate) fn plays_and_keeps_its_block_once_stdin_closes(run: Run) {
-        let home = Home::new(run);
+        let label = format!("{run:?}");
+        let home = Home::new(&label);
         std::fs::write(home.path().join(".asoundrc"), NULL_DEFAULT).expect("an .asoundrc");
         let session = home.path().join("session");
         let app = start(run, &home, &session);
-        runs::watch(app, runs::close_stdin, &session.join("saved.json")).check(run);
+        runs::watch(app, runs::close_stdin, &session.join("saved.json")).check(&label);
     }
 
     /// Starts this binary as the app, run as `run` says, in `home`, with its
@@ -297,14 +310,11 @@ mod on_linux {
         // audio system because an app built with the pipewire feature would
         // otherwise play through PipeWire whenever PipeWire is running.
         let audio = std::env::var(AUDIO).unwrap_or_else(|_| "alsa".to_owned());
-        let mut command = runs::command(home);
+        let mut command = runs::command(run, home);
         command.arg("--dev").arg(session).args(["--audio", &audio]);
-        match run {
-            Run::App => {}
-            #[cfg(hapto_dev_host)]
-            Run::DevHost => {
-                command.arg("--host").env(HELPER_PATH, helper());
-            }
+        #[cfg(hapto_dev_host)]
+        if let Run::DevHost = run {
+            command.env(HELPER_PATH, helper());
         }
         if let Some(file) = xauthority() {
             command.env("XAUTHORITY", file);
@@ -351,7 +361,7 @@ mod on_macos {
     use objc2_app_kit::NSRunningApplication;
 
     use super::plugin::FirstBlock;
-    use super::runs::{self, Home};
+    use super::runs::{self, Home, Run};
 
     /// How the test ends the app.
     #[derive(Clone, Copy, Debug)]
@@ -366,9 +376,10 @@ mod on_macos {
         AppMenu,
     }
 
-    pub(crate) fn plays_and_keeps_its_block(quit: Quit) {
-        let home = Home::new(quit);
-        let mut command = runs::command(&home);
+    pub(crate) fn plays_and_keeps_its_block(run: Run, quit: Quit) {
+        let label = format!("{run:?}-{quit:?}");
+        let home = Home::new(&label);
+        let mut command = runs::command(run, &home);
         let session = match quit {
             Quit::StdinCloses => {
                 let session = home.path().join("session");
@@ -385,7 +396,7 @@ mod on_macos {
             Quit::StdinCloses => runs::close_stdin,
             Quit::AppMenu => send_quit_event,
         };
-        runs::watch(app, end, &session.join("saved.json")).check(quit);
+        runs::watch(app, end, &session.join("saved.json")).check(&label);
     }
 
     /// Sends `app` the quit Apple event through

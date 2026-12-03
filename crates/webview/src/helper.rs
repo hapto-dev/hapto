@@ -17,6 +17,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -44,6 +45,11 @@ const LOCK: &str = "hapto-webview.lock";
 /// The start of a temporary data folder's name, which the helper's process
 /// id follows.
 const TEMPORARY: &str = "hapto-webview-";
+
+/// The number of temporary folders that this process has made. Each folder's
+/// name includes it, because two folders made in the same clock tick, as two
+/// tests can make them, would otherwise get the same name.
+static MADE: AtomicU64 = AtomicU64::new(0);
 
 /// Runs the helper. It reads what every page of the plugin shares and the
 /// page's files from the editors' socket, starts GTK, and runs GTK's main
@@ -273,7 +279,8 @@ fn temporary_folder() -> Result<(PathBuf, File), String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    let name = format!("{TEMPORARY}{}-{now}", std::process::id());
+    let count = MADE.fetch_add(1, Ordering::Relaxed);
+    let name = format!("{TEMPORARY}{}-{now}-{count}", std::process::id());
     // The folder is made and locked under a name that no helper scans for,
     // and then renamed, because a helper that is removing left-behind
     // folders meanwhile would take a new, unlocked one for one of them. The

@@ -62,8 +62,10 @@ impl<P: Plugin> TestHost<P> {
 /// frame that records the sizes the plugin asks for and, as a host does,
 /// passes each back to the view's `onSize`.
 ///
-/// A view's sizes are in the screen's pixels: an editor's logical size times
-/// the scale the host gave.
+/// A view's sizes are in a [`ChildWindow`](super::ChildWindow)'s units. On
+/// Windows and Linux those are the screen's pixels, an editor's logical size
+/// times the scale the host gave, and on macOS, where a view refuses a scale,
+/// they are points.
 ///
 /// # Examples
 ///
@@ -150,8 +152,7 @@ impl TestView {
         Refused::check(unsafe { self.view.removed() })
     }
 
-    /// Returns the view's size as `getSize` answers it, width and height in
-    /// the screen's pixels.
+    /// Returns the view's width and height as `getSize` answers them.
     pub fn size(&self) -> Option<(i32, i32)> {
         let mut rect = ViewRect {
             left: 0,
@@ -166,7 +167,7 @@ impl TestView {
     }
 
     /// Resizes the view as a host does when the user drags its window's
-    /// edge: `checkSizeConstraint`, then `onSize`, in the screen's pixels.
+    /// edge: `checkSizeConstraint`, then `onSize`.
     ///
     /// # Errors
     ///
@@ -210,7 +211,7 @@ impl TestView {
     }
 
     /// Returns the sizes the view asked its frame for since the last call,
-    /// width and height in the screen's pixels.
+    /// each its width and height.
     pub fn resizes(&self) -> Vec<(i32, i32)> {
         std::mem::take(&mut *self.frame.resizes.borrow_mut())
     }

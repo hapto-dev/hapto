@@ -27,10 +27,9 @@
 //! serves the page from its dev server. Run on its own, the app keeps the
 //! saved block in the plugin's data folder.
 //!
-//! With the `dev-host` feature, on Windows and Linux, `--host` runs the
-//! plugin in process through the VST3 exporter or the C interface instead,
-//! with Hapto's test hosts and a settings window of what the host sees
-//! (`cargo hapto dev --host`).
+//! With the `dev-host` feature, `--host` runs the plugin in process through the
+//! VST3 exporter or the C interface instead, with Hapto's test hosts and a
+//! settings window of what the host sees (`cargo hapto dev --host`).
 //!
 //! The app runs on Windows, Linux and macOS, and elsewhere [`main`] prints an
 //! error that says so and fails. On macOS its window is an AppKit window. On
@@ -309,14 +308,7 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
         #[cfg(hapto_dev_host)]
         return dev_host::run::<P>(&options);
         #[cfg(not(hapto_dev_host))]
-        anyhow::bail!(if cfg!(feature = "dev-host") {
-            format!(
-                "--host runs the dev host, which doesn't run on {} yet",
-                std::env::consts::OS
-            )
-        } else {
-            "--host needs hapto-standalone's dev-host feature".to_owned()
-        });
+        anyhow::bail!("--host needs hapto-standalone's dev-host feature");
     }
     app::run::<P>(&options, app.filters)
 }

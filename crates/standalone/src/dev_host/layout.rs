@@ -31,11 +31,19 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
-    /// Returns it in the screen's pixels at `scale`, as Win32 takes it.
-    pub(crate) fn pixels(self, scale: f64) -> (i32, i32, i32, i32) {
-        let to = |value: u32| (f64::from(value) * scale).round() as i32;
+    /// Returns it in a child window's units, `factor` of them to a logical
+    /// pixel.
+    pub(crate) fn scaled(self, factor: f64) -> (i32, i32, i32, i32) {
+        let to = |value: u32| (f64::from(value) * factor).round() as i32;
         (to(self.x), to(self.y), to(self.width), to(self.height))
     }
+}
+
+/// Returns `value`, a length in a child window's units with `factor` of them
+/// to a logical pixel, in logical pixels, as [`Rect::scaled`] would give it
+/// back.
+pub(crate) fn unscaled(value: i32, factor: f64) -> u32 {
+    (f64::from(value.max(0)) / factor).round() as u32
 }
 
 /// The parts of the dev host's window.

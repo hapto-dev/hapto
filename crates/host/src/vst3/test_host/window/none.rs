@@ -7,6 +7,9 @@ use raw_window_handle::{RawWindowHandle, WindowHandle};
 #[derive(Debug)]
 pub(super) enum Window {}
 
+/// No window is made here, so nothing reads this.
+pub(super) const IN_PIXELS: bool = true;
+
 impl Window {
     pub(super) fn hidden(_: i32, _: i32) -> Option<Window> {
         None

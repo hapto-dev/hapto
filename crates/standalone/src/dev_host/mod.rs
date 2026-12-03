@@ -147,9 +147,9 @@ pub(crate) fn run<P: Plugin>(options: &Options) -> Result<ExitCode> {
         switch: None,
         failed: None,
     };
-    let ran = event_loop.run_app(&mut app);
-    app.finish();
-    ran.context("the window's event loop")?;
+    event_loop
+        .run_app(&mut app)
+        .context("the window's event loop")?;
     if let Some(reason) = app.failed {
         return Err(reason);
     }
@@ -501,6 +501,12 @@ impl ApplicationHandler<Wake> for DevHost {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.periodic(event_loop);
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_tick.min(self.next_show)));
+    }
+
+    /// Tears down here, for the same reason as the app's `exiting` in
+    /// `app.rs`.
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.finish();
     }
 }
 
