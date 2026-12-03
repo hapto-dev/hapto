@@ -3961,7 +3961,12 @@ the ring lost packets, which may have been its note-offs, or when the next
 device takes the input before the last one's close found room, the reader
 sends a note-off for each note held and then lifts the sostenuto and the
 damper. They land at the frame of the close, of the packet after the loss, or
-of the block's end for a loss that nothing came after. Each output's thread
+of the block's end for a loss that nothing came after. A packet that the
+block's list has no room for is lost in the same way, and the table reads
+only what reached the block, so a note-off the plugin never got leaves its
+note held there. The messages that end what is held go out only as far as the
+block has room, and the rest land at the next block's first frame, before
+anything else of that input. Each output's thread
 keeps the same table of what it sent and its device took, and sends the same
 messages when the output closes or its queue lost events. A message that ends
 a channel's notes, such as All Notes Off, leaves a table as it is, because a

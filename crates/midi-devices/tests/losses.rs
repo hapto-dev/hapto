@@ -1,5 +1,6 @@
-//! Tests, through the public API, that a loss in an input's ring leaves no
-//! note on and hands the plugin no SysEx with a hole in it.
+//! Tests, through the public API, that a loss in an input's ring, or a
+//! packet that a block has no room for, leaves no note on and hands the
+//! plugin no SysEx with a hole in it.
 
 use hapto_midi_devices::{Instant, inputs};
 use hapto_ump::{ChannelMessage, Event, EventList, SysEx7, SysExForm, SysExJoin};
@@ -10,6 +11,118 @@ fn at(millis: u64) -> Instant {
 
 fn sysex(form: SysExForm, data: &[u8]) -> [u32; 4] {
     SysEx7::new(0, form, data).words()
+}
+
+/// A MIDI 1.0 note-on for middle C, key 60, on the first channel.
+const MIDDLE_C_ON: [u32; 4] = [0x2090_3C64, 0, 0, 0];
+/// The note-off for [`MIDDLE_C_ON`].
+const MIDDLE_C_OFF: [u32; 4] = [0x2080_3C40, 0, 0, 0];
+
+/// Returns a move of the mod wheel, controller 1, to `value`.
+fn wheel(value: u32) -> [u32; 4] {
+    [0x20B0_0100 | (value & 0x7F), 0, 0, 0]
+}
+
+/// Returns the frame of each note-on and note-off for middle C in `block`,
+/// with `true` for a note-on.
+fn middle_c(block: &EventList) -> Vec<(u32, bool)> {
+    block
+        .as_slice()
+        .iter()
+        .filter_map(|event: &Event| match event.channel_voice()?.message {
+            ChannelMessage::NoteOn { note: 60, .. } => Some((event.offset, true)),
+            ChannelMessage::NoteOff { note: 60, .. } => Some((event.offset, false)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Returns how many SysEx messages reach a plugin whole from `blocks`, as
+/// its join reads them.
+fn whole_sysex<'a>(blocks: impl IntoIterator<Item = &'a [Event]>) -> usize {
+    let mut join = SysExJoin::with_room(64 * 1024);
+    blocks
+        .into_iter()
+        .flatten()
+        .filter(|event| join.push(event).whole.is_some())
+        .count()
+}
+
+#[test]
+fn a_losss_note_off_that_finds_the_block_full_comes_at_the_next_blocks_start() {
+    let (mut inputs, mut reader) = inputs(1024);
+    let mut block = EventList::with_capacity(2048);
+    reader.read(at(0), 480, &mut block);
+    // The first keyboard holds middle C and moves its wheel until its ring
+    // is full, so the note-off finds no room there. The second keyboard's
+    // moves fill the rest of the block.
+    assert!(inputs.push(0, at(1), MIDDLE_C_ON));
+    for value in 0..1023 {
+        inputs.push(0, at(1), wheel(value));
+        inputs.push(1, at(1), wheel(value));
+    }
+    inputs.push(1, at(1), wheel(0));
+    inputs.push(0, at(2), MIDDLE_C_OFF);
+    block.clear();
+    reader.read(at(10), 480, &mut block);
+    assert_eq!(middle_c(&block), [(48, true)]);
+    assert_eq!(
+        (block.as_slice().len(), block.dropped()),
+        (2048, 0),
+        "the note-off waits for room, and nothing is dropped"
+    );
+    block.clear();
+    reader.read(at(20), 480, &mut block);
+    assert_eq!(middle_c(&block), [(0, false)], "first in the next block");
+    assert_eq!(reader.dropped(), 1, "the ring's");
+}
+
+#[test]
+fn a_note_off_that_the_block_has_no_room_for_ends_its_note_in_the_next() {
+    let (mut inputs, mut reader) = inputs(1024);
+    let mut block = EventList::with_capacity(2048);
+    reader.read(at(0), 480, &mut block);
+    // No ring drops anything. The key goes down on the first keyboard, two
+    // others move their wheels 1,024 times each, then the key goes up, past
+    // what the block holds.
+    assert!(inputs.push(0, at(1), MIDDLE_C_ON));
+    for value in 0..1024 {
+        inputs.push(1, at(2), wheel(value));
+        inputs.push(2, at(2), wheel(value));
+    }
+    inputs.push(0, at(3), MIDDLE_C_OFF);
+    block.clear();
+    reader.read(at(10), 480, &mut block);
+    assert_eq!(middle_c(&block), [(48, true)]);
+    assert_eq!(
+        (block.as_slice().len(), block.dropped()),
+        (2048, 2),
+        "a move and the note-off"
+    );
+    block.clear();
+    reader.read(at(20), 480, &mut block);
+    assert_eq!(middle_c(&block), [(0, false)], "first in the next block");
+    assert_eq!(reader.dropped(), 0, "no ring dropped anything");
+}
+
+#[test]
+fn a_sysex_that_lost_packets_to_a_full_block_never_reaches_a_plugin_whole() {
+    let (mut inputs, mut reader) = inputs(1024);
+    // A SysEx's start and 1,023 more packets fill the ring, which then
+    // hands them over a packet at a time, past what a block of 100 holds.
+    assert!(inputs.push(0, at(1), sysex(SysExForm::Start, &[1; 6])));
+    for _ in 1..1024 {
+        inputs.push(0, at(1), sysex(SysExForm::Continue, &[2; 6]));
+    }
+    let mut first = EventList::with_capacity(100);
+    reader.read(at(10), 480, &mut first);
+    assert!(first.dropped() > 0, "the block is full");
+    inputs.push(0, at(12), sysex(SysExForm::End, &[3]));
+    let mut second = EventList::with_capacity(2048);
+    reader.read(at(20), 480, &mut second);
+    let whole = whole_sysex([first.as_slice(), second.as_slice()]);
+    assert_eq!(whole, 0, "no SysEx reached the plugin whole");
+    assert_eq!(reader.dropped(), 0, "no ring dropped anything");
 }
 
 #[test]

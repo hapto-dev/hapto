@@ -94,7 +94,7 @@ impl Feed {
     }
 
     fn release(&mut self, ring: &Consumer, sink: &mut impl Sink) {
-        self.held.release(|words| {
+        self.held.release(usize::MAX, |words| {
             let sent = Bytes::of(words).is_some_and(|bytes| sink.short(&bytes));
             if !sent {
                 ring.count_dropped();

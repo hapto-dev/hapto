@@ -215,18 +215,21 @@ impl OpenDevices for Inputs {
 /// device on an input starts its translation over at its first packet.
 ///
 /// A device that closes, or a ring that drops packets, which may have been
-/// note-offs, leaves no note on. The reader ends every note and pedal that
-/// the input's device holds down, with a note-off for each note and the
+/// note-offs, leaves no note on. A packet that the block has no room for is
+/// lost in the same way. The reader ends every note and pedal that the
+/// input's device holds down, with a note-off for each note and the
 /// sostenuto and the damper lifted. They land at the close's frame, at the
 /// frame of the first packet after the loss, or at the block's last frame
-/// when nothing came after the loss.
+/// when nothing came after the loss. Those that the block has no room for
+/// land at the next block's first frame, before any other message of that
+/// input.
 ///
 /// A SysEx from a device that sends no faster than the reader reads reaches
 /// the block whole once all of it has come, at the frame its end came, and
 /// other devices' messages go on meanwhile without cutting into it. One
-/// longer than its input's room goes out as it comes. A loss in the ring
-/// breaks a SysEx, and the reader drops the rest of it, so it never reaches
-/// a block whole with a hole in it.
+/// longer than its input's room goes out as it comes. A loss, in the ring or
+/// past a block's room, breaks a SysEx, and the reader drops the rest of it,
+/// so it never reaches a block whole with a hole in it.
 ///
 /// Open: a SysEx that goes out as it comes is cut by a message from another
 /// input, because every input shares group 1.
@@ -268,6 +271,9 @@ struct Lane {
     /// Whether the rest of a SysEx that a loss broke is dropped, so the
     /// plugin never joins its two sides around the hole.
     skipping: bool,
+    /// Whether the table holds what a release had no room to end in its
+    /// block, which the next block ends at its first frame.
+    owed: bool,
 }
 
 impl Lane {
@@ -296,6 +302,10 @@ impl Lane {
 
     /// Reads one packet into `out` at `frame`, unless it is the rest of a
     /// SysEx that a loss broke.
+    ///
+    /// A packet that `out` has no room for is lost, as one that the ring
+    /// dropped is, and the table never reads it, so a note-off that the
+    /// plugin never got leaves its note held there for a release to end.
     fn read(&mut self, words: [u32; 4], frame: u32, out: &mut EventList) {
         match sysex_form(words) {
             Some(form @ (SysExForm::Continue | SysExForm::End)) if self.skipping => {
@@ -310,15 +320,26 @@ impl Lane {
             // Any other message ends a SysEx on its group.
             None => (self.in_sysex, self.skipping) = (false, false),
         }
-        self.held.read(words);
+        let dropped = out.dropped();
         self.upgrade.event(&Event::new(frame, words), out);
+        if out.dropped() == dropped {
+            self.held.read(words);
+        } else {
+            self.lose(frame, out);
+        }
     }
 
     /// Sends into `out`, at `frame`, the messages that end every note and
-    /// pedal that the input's device holds.
+    /// pedal that the input's device holds, as many as `out` has room for.
+    ///
+    /// The rest stay held and owed, for the next block's first frame. Each
+    /// of these messages is one event after the upgrade, so the room counts
+    /// them exactly.
     fn release(&mut self, frame: u32, out: &mut EventList) {
+        let room = out.capacity().saturating_sub(out.as_slice().len());
         let Lane { held, upgrade, .. } = self;
-        held.release(|words| upgrade.event(&Event::new(frame, words), out));
+        held.release(room, |words| upgrade.event(&Event::new(frame, words), out));
+        self.owed = !self.held.is_empty();
     }
 
     /// Ends what the device holds after the ring lost packets, which may have
@@ -357,6 +378,7 @@ impl InputsReader {
                 head: None,
                 in_sysex: false,
                 skipping: false,
+                owed: false,
                 ring,
             })
             .collect();
@@ -370,7 +392,8 @@ impl InputsReader {
     ///   in input order.
     /// - A block of no frames reads nothing, so its messages wait for the
     ///   next.
-    /// - A message past `out`'s room is dropped and counted in `out`.
+    /// - A message past `out`'s room is dropped and counted in `out`, and
+    ///   is a loss on its input, as [`InputsReader`] says.
     ///
     /// Thread: audio. Allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
@@ -380,6 +403,11 @@ impl InputsReader {
         }
         let last = self.last.replace(now).unwrap_or(now).min(now);
         for lane in &mut self.lanes {
+            // What the last block had no room to end goes first, before any
+            // other message of its input.
+            if lane.owed {
+                lane.release(0, out);
+            }
             lane.head = ready(&lane.ring, now);
         }
         // The earliest message across the inputs, or on a tie, the first

@@ -4,6 +4,8 @@
 //! - Every input's packets read into a block, merged in time order and
 //!   upgraded, with a SysEx held until whole, and the pushes that feed them.
 //! - A loss in an input's ring, which ends what the input held down.
+//! - A block whose list is full, and the next block, which ends what the
+//!   input held down at its first frame.
 //! - Each block's MIDI handed to every output that is read, an event a
 //!   slot.
 
@@ -66,6 +68,31 @@ fn a_loss_that_ends_every_held_note_does_not_allocate() {
     });
     assert_eq!(ended, 64 + 64, "each note that came, and its note-off");
     assert_eq!(reader.dropped(), 64);
+}
+
+#[test]
+fn a_full_block_and_the_offs_it_left_for_the_next_do_not_allocate() {
+    let (mut inputs, mut reader) = inputs(64);
+    let mut block = EventList::with_capacity(16);
+    let read = assert_no_allocations("a full block and the block after it", || {
+        // 32 note-ons into a block of 16, so half find no room. The 16 that
+        // came end at the next block's first frame.
+        for note in 0..32_u32 {
+            let at = Instant::from_nanos(u64::from(note));
+            inputs.push(0, at, [0x2090_0064 | note << 8, 0, 0, 0]);
+        }
+        reader.read(Instant::from_nanos(1_000), 128, &mut block);
+        let first = (block.as_slice().len(), block.dropped());
+        block.clear();
+        reader.read(Instant::from_nanos(2_000), 128, &mut block);
+        (first, block.as_slice().len())
+    });
+    assert_eq!(
+        read,
+        ((16, 16), 16),
+        "each note that came, then its note-off"
+    );
+    assert_eq!(reader.dropped(), 0);
 }
 
 #[test]

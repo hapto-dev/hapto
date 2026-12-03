@@ -116,47 +116,63 @@ impl Held {
     }
 
     /// Calls `send` with each MIDI 1.0 message, on group 1, that ends what
-    /// is held, and then holds nothing.
+    /// is held, `most` messages at most, and holds what it ended no more.
     ///
     /// The note-offs come first, by channel and key, then each sostenuto
     /// and each damper lifted, so a note that only a pedal still holds ends
-    /// as that pedal lifts.
+    /// as that pedal lifts. What is past `most` stays held, so the next
+    /// release goes on in the same order where this one stopped.
     ///
     /// Thread: any. Allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub(crate) fn release(&mut self, mut send: impl FnMut([u32; 4])) {
-        let held = std::mem::replace(self, Held::new());
-        let voice = |channel: u8, message: Midi1Message| {
-            Midi1Voice {
+    pub(crate) fn release(&mut self, most: usize, mut send: impl FnMut([u32; 4])) {
+        let mut left = most;
+        let mut ends = |channel: u8, message: Midi1Message| {
+            let Some(after) = left.checked_sub(1) else {
+                return false;
+            };
+            left = after;
+            let voice = Midi1Voice {
                 group: 0,
                 channel,
                 message,
-            }
-            .words()
+            };
+            send(voice.words());
+            true
         };
-        for (channel, mut keys) in (0..16_u8).zip(held.notes) {
-            while keys != 0 {
+        for (channel, keys) in (0..16_u8).zip(&mut self.notes) {
+            while *keys != 0 {
                 let note = keys.trailing_zeros() as u8;
+                let off = Midi1Message::NoteOff {
+                    note,
+                    velocity: RELEASE,
+                };
+                if !ends(channel, off) {
+                    return;
+                }
                 // Clears the lowest key that is set.
-                keys &= keys.wrapping_sub(1);
-                send(voice(
-                    channel,
-                    Midi1Message::NoteOff {
-                        note,
-                        velocity: RELEASE,
-                    },
-                ));
+                *keys &= keys.wrapping_sub(1);
             }
         }
-        for (controller, pedals) in [(SOSTENUTO, held.sostenuto), (DAMPER, held.damper)] {
-            for channel in (0..16_u8).filter(|&channel| pedals & bit(channel) != 0) {
+        for (controller, pedals) in [(SOSTENUTO, &mut self.sostenuto), (DAMPER, &mut self.damper)] {
+            while *pedals != 0 {
+                let channel = pedals.trailing_zeros() as u8;
                 let lift = Midi1Message::ControlChange {
                     controller,
                     value: 0,
                 };
-                send(voice(channel, lift));
+                if !ends(channel, lift) {
+                    return;
+                }
+                // Clears the lowest channel that is set.
+                *pedals &= pedals.wrapping_sub(1);
             }
         }
+    }
+
+    /// Returns whether nothing is held.
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Held::new()
     }
 }
 
@@ -194,13 +210,20 @@ mod tests {
         midi_1(channel, Midi1Message::ControlChange { controller, value })
     }
 
-    fn released(held: &mut Held) -> Vec<Midi1Message> {
+    /// Returns each channel and message that a release of `most` messages
+    /// at most sends.
+    fn released_at_most(held: &mut Held, most: usize) -> Vec<(u8, Midi1Message)> {
         let mut sent = Vec::new();
-        held.release(|words| {
+        held.release(most, |words| {
             let voice = Event::new(0, words).midi1_voice().expect("MIDI 1.0");
             assert_eq!(voice.group, 0);
             sent.push((voice.channel, voice.message));
         });
+        sent
+    }
+
+    fn released(held: &mut Held) -> Vec<Midi1Message> {
+        let sent = released_at_most(held, usize::MAX);
         sent.into_iter().map(|(_, message)| message).collect()
     }
 
@@ -240,11 +263,7 @@ mod tests {
         held.read(on(2, 48));
         held.read(cc(5, DAMPER, 100));
         held.read(cc(5, DAMPER, 63));
-        let mut sent = Vec::new();
-        held.release(|words| {
-            let voice = Event::new(0, words).midi1_voice().expect("MIDI 1.0");
-            sent.push((voice.channel, voice.message));
-        });
+        let sent = released_at_most(&mut held, usize::MAX);
         let lift = |controller| Midi1Message::ControlChange {
             controller,
             value: 0,
@@ -254,6 +273,35 @@ mod tests {
             velocity: RELEASE,
         };
         assert_eq!(sent, [(2, off), (3, lift(SOSTENUTO)), (2, lift(DAMPER))]);
+    }
+
+    #[test]
+    fn a_release_with_less_room_sends_in_order_and_keeps_the_rest_for_the_next() {
+        let mut held = Held::new();
+        held.read(on(0, 60));
+        held.read(on(0, 62));
+        held.read(on(3, 48));
+        held.read(cc(2, SOSTENUTO, 127));
+        held.read(cc(1, DAMPER, 127));
+        held.read(cc(4, DAMPER, 127));
+        let whole = released_at_most(&mut held.clone(), usize::MAX);
+        assert_eq!(whole.len(), 6);
+        let first = released_at_most(&mut held, 2);
+        let off = |note| Midi1Message::NoteOff {
+            note,
+            velocity: RELEASE,
+        };
+        assert_eq!(first, [(0, off(60)), (0, off(62))], "the notes first");
+        assert!(!held.is_empty(), "the rest stays held");
+        let mut parts = first;
+        for most in [0, 2, 5] {
+            let part = released_at_most(&mut held, most);
+            assert!(part.len() <= most, "{part:?}");
+            parts.extend(part);
+        }
+        assert_eq!(parts, whole, "the parts are one release, in its order");
+        assert!(held.is_empty());
+        assert!(released(&mut held).is_empty());
     }
 
     #[test]

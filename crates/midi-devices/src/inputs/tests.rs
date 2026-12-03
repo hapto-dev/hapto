@@ -323,6 +323,52 @@ fn a_device_that_closes_ends_its_notes_and_pedals_at_the_closes_frame() {
 }
 
 #[test]
+fn a_close_that_finds_the_block_full_ends_its_notes_at_the_next_blocks_start() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    producers[0].push(at(1), on(60));
+    producers[0].push(at(2), on(62));
+    producers[0].push(at(3), on(64));
+    producers[0].push(at(4), cc(64, 127));
+    producers[0].push(at(5), cc(66, 127));
+    producers[0].close(at(6));
+    producers[1].push(at(7), tagged(1));
+    // The five messages fill the block, so the close's offs wait.
+    let mut out = EventList::with_capacity(5);
+    reader.read(at(10), 10, &mut out);
+    let first = voices(out.as_slice());
+    assert_eq!(
+        first,
+        [
+            (1, "on", 60),
+            (2, "on", 62),
+            (3, "on", 64),
+            (4, "down", 64),
+            (5, "down", 66)
+        ]
+    );
+    assert_eq!(out.dropped(), 1, "the other input's message");
+    // The next block has room for two of the five, at its first frame, and
+    // the one after for the rest. Each off is one event, so each list holds
+    // its share exactly.
+    let mut out = EventList::with_capacity(2);
+    producers[1].push(at(12), tagged(2));
+    reader.read(at(20), 10, &mut out);
+    assert_eq!(voices(out.as_slice()), [(0, "off", 60), (0, "off", 62)]);
+    assert_eq!(out.dropped(), 1, "the other input's message");
+    let mut out = EventList::with_capacity(3);
+    reader.read(at(30), 10, &mut out);
+    assert_eq!(
+        voices(out.as_slice()),
+        [(0, "off", 64), (0, "up", 66), (0, "up", 64)]
+    );
+    assert_eq!(out.dropped(), 0);
+    let mut out = EventList::with_capacity(4);
+    reader.read(at(40), 10, &mut out);
+    assert_eq!(voices(out.as_slice()), [], "nothing more");
+}
+
+#[test]
 fn a_loss_in_an_inputs_ring_ends_its_notes_before_the_next_packet() {
     let (mut producers, mut reader) = rig(2);
     read(&mut reader, at(0), 10);
