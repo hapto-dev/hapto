@@ -3958,7 +3958,7 @@ reader drops the rest of a SysEx that the plugin has a part of, so the plugin
 never joins it whole around the hole. The reader finds each input's next
 message once a block and again only once it read that input.
 
-A device's close that the system lets happen, and a loss, leave no note on.
+A device's close and a loss leave no note on.
 The reader keeps a table of the
 notes, the damper and the sostenuto that each input's device holds down, 16
 channels by 128 keys, which allocates nothing. When the device closes, when
@@ -3977,12 +3977,10 @@ messages when the output closes or its queue lost events. A message that ends
 a channel's notes, such as All Notes Off, leaves a table as it is, because a
 plugin or a device may ignore it.
 
-Open: three cases still leave a note on. An input whose close the system keeps
-refusing gets no close, so what its device holds stays on, as an "Open:" on
-`Inputs` says. An output's thread that a close leaves behind, stuck in its
-driver, sends no note-offs. A note-off that a device refuses twice leaves its
-note on at the device until the output next ends what the device holds, at its
-close or at its queue's next loss.
+Open: two cases still leave a note on. An output's thread that a close leaves
+behind, stuck in its driver, sends no note-offs. A note-off that a device
+refuses twice leaves its note on at the device until the output next ends what
+the device holds, at its close or at its queue's next loss.
 
 On WinMM the callback only reads and pushes. A thread of the input's own hands
 SysEx buffers back to the system, since the callback may not call WinMM. A
@@ -3995,12 +3993,18 @@ SysEx that it started is held, with every real-time message that it sends
 behind it, until its ring fills as the rule above says. With only MIDI clock
 behind it, that takes many seconds, and a plugin that follows the clock gets no
 tick until then.
-A message the reset sends does nothing, and if the close fails the buffers are
-leaked rather than freed under the driver. A device that leaves while open is
-closed at the next tick. WinMM closed it as it left and said so, so its buffers
-and ring are freed whatever the close answers, and its input is free for the
-next device. A driver that answers that a buffer is still in use holds the
-close for at most ten waits of 20 ms, across all its buffers.
+A message the reset sends does nothing. If the close fails, the buffers and the
+callback's state are left to the driver rather than freed under it, but the
+ring comes back, so the reader still ends what the device held and its input is
+free for the next device. A USB keyboard unplugged while open on Windows 11 was
+seen to get this. WinMM never told the input that the device left, and every
+call on the device failed, so the app closed it when the list dropped it, half
+a second after the unplug, and left 16 KB of buffers to the driver. If WinMM
+does tell the input that its device left, the device is closed at the next
+tick, and its buffers and ring are freed whatever the close answers. A driver
+that answers that a buffer is still in use holds the close for at most ten
+waits of 20 ms, across all its buffers, and five more for the close itself,
+which that keyboard took in full.
 
 `Outputs` opens a device on the main thread and closes it there, up to 16 at
 once, and `OutputsWriter` hands each block's MIDI to every open one on the

@@ -80,16 +80,15 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 /// and a mapping learned in one works in the other. A device that leaves
 /// while open is closed at the next [`tick`](Self::tick), and every input
 /// closes when this drops. Whether a device leaves or is closed, the reader
-/// ends the notes and pedals it holds down, as [`InputsReader`] says, once
-/// the system lets the device close.
+/// ends the notes and pedals it holds down, as [`InputsReader`] says.
+///
+/// A device that the system won't close leaves its buffers to the driver for
+/// good, 16 KB on WinMM, which was seen to refuse the close of a USB keyboard
+/// unplugged while open. Its notes still end, and its input takes the next
+/// device.
 ///
 /// Open: how learn tells devices apart, because a packet doesn't name its
 /// device.
-///
-/// Open: a device that has not left, and that the system keeps refusing to
-/// close. No close reaches the reader, so the notes and pedals that the
-/// device holds stay on, and the input that it took opens no other device
-/// while this lives. No driver has been seen to do this.
 ///
 /// Thread: main.
 ///

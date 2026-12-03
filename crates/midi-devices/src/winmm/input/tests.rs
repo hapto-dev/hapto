@@ -125,6 +125,25 @@ fn while_closing_nothing_is_read_or_handed_back() {
 }
 
 #[test]
+fn a_refused_close_takes_the_ring_back_from_what_the_driver_still_holds() {
+    let (shared, mut consumer) = shared();
+    let shared = Arc::new(shared);
+    // What WinMM keeps once it refuses the close, as it does for a device
+    // that was unplugged while open.
+    let driver = Arc::clone(&shared);
+    shared.closing.store(true, Ordering::SeqCst);
+    let mut producer = shared.take_producer().expect("the ring's producer");
+    // A callback that saw no close before the producer was taken reads
+    // nothing into the ring.
+    driver.read(LATER, &[0x90, 0x3C, 0x7F]);
+    driver.cut(LATER);
+    assert_eq!(taken(&mut consumer), []);
+    // The producer still writes the close's mark, which ends the notes.
+    producer.close(LATER);
+    assert!(consumer.pop().is_some_and(|entry| entry.mark.is_close()));
+}
+
+#[test]
 fn a_close_the_input_did_not_ask_for_means_the_device_left() {
     let (shared, _consumer) = shared();
     message(&shared, MM_MIM_CLOSE, 0, 0);

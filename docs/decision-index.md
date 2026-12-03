@@ -1466,7 +1466,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/ring.rs`: module, `Mark`, `Producer::push`, `Producer::close`, `Producer::renew`, `Consumer::peek_at`, `Consumer::take_loss_at_end`, `Consumer::has_loss_at_end`, `Consumer::reading`, `Reading`
 - `crates/midi-devices/src/winmm/mod.rs`: module, `interface`, `index_of`, `retry`
 - `crates/midi-devices/src/winmm/watch.rs`: `Watch`, `changed`
-- `crates/midi-devices/src/winmm/input.rs`: module, `Shared::message`, `Shared::cut`, `Shared::into_producer`, `Input::shut`, `hand_back`, `callback`
+- `crates/midi-devices/src/winmm/input.rs`: module, `Shared::message`, `Shared::cut`, `Shared::into_producer`, `Shared::take_producer`, `Input::shut`, `hand_back`, `callback`
 - `crates/ump/src/bytes.rs`: `ByteStream::cut`
 - test `crates/ump/tests/bytes.rs`: `a_cut_ends_a_sysex_that_began_and_drops_one_that_did_not`
 - `crates/midi-devices/src/outputs.rs`: `Outputs`, `Outputs::open`, `OutputsWriter`, `OutputsWriter::write`, `OutputsWriter::untranslated`, `MAX_OUTPUTS`

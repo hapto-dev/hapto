@@ -141,8 +141,9 @@ struct Shared {
     ///
     /// WinMM stamps messages in milliseconds since then.
     started: AtomicU64,
-    /// Locked only by the callback while the device runs.
-    reading: Mutex<Reading>,
+    /// Locked by the callback while the device runs, and by a close that the
+    /// system refuses, which takes it out. `None` once taken.
+    reading: Mutex<Option<Reading>>,
     /// Which buffers came back, for the input's thread to hand back.
     returned: [AtomicBool; BUFFERS],
     /// The event that the input's thread waits on, which the close sets, and
@@ -159,11 +160,11 @@ impl Shared {
             closing: AtomicBool::new(false),
             left: AtomicBool::new(false),
             started: AtomicU64::new(Instant::now().nanos()),
-            reading: Mutex::new(Reading {
+            reading: Mutex::new(Some(Reading {
                 // Every input on group 1, merged as a host merges them.
                 bytes: ByteStream::new(0),
                 producer,
-            }),
+            })),
             returned: std::array::from_fn(|_| AtomicBool::new(false)),
             wake,
             in_callback: AtomicU32::new(0),
@@ -227,24 +228,30 @@ impl Shared {
 
     fn read(&self, at: Instant, bytes: &[u8]) {
         let mut reading = self.lock();
-        let Reading {
+        let Some(Reading {
             bytes: stream,
             producer,
-        } = &mut *reading;
+        }) = reading.as_mut()
+        else {
+            return;
+        };
         stream.read(bytes, |words| producer.push(at, words));
     }
 
     /// Ends a SysEx in progress at `at`, with the stream's `cut`.
     fn cut(&self, at: Instant) {
         let mut reading = self.lock();
-        let Reading {
+        let Some(Reading {
             bytes: stream,
             producer,
-        } = &mut *reading;
+        }) = reading.as_mut()
+        else {
+            return;
+        };
         stream.cut(|words| producer.push(at, words));
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Reading> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Reading>> {
         self.reading.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -266,8 +273,18 @@ impl Shared {
         let reading = shared
             .reading
             .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner)?;
         Some(reading.producer)
+    }
+
+    /// Takes the ring's producer out, so no callback reads into the ring
+    /// again, while the driver still holds the shared state.
+    ///
+    /// Called once the close has begun, so a callback that starts later reads
+    /// nothing. One already reading finishes first, under the lock, so what it
+    /// pushed comes before the close's mark.
+    fn take_producer(&self) -> Option<Producer> {
+        self.lock().take().map(|reading| reading.producer)
     }
 }
 
@@ -312,8 +329,7 @@ impl fmt::Debug for Input {
 impl Input {
     /// Opens `device` to read into `producer`'s ring.
     ///
-    /// On an error, the producer comes back, unless the system wouldn't close
-    /// the half-opened device.
+    /// On an error, the producer comes back.
     pub(crate) fn open(
         device: &Device,
         producer: Producer,
@@ -389,7 +405,7 @@ impl Input {
             .is_some_and(|shared| shared.left.load(Ordering::Acquire))
     }
 
-    /// Closes the device and returns its ring's producer, unless the system
+    /// Closes the device and returns its ring's producer, even if the system
     /// wouldn't close it.
     pub(crate) fn close(mut self) -> Option<Producer> {
         self.shut()
@@ -399,7 +415,9 @@ impl Input {
     /// buffers back.
     ///
     /// If the device doesn't close, the buffers and the shared state are
-    /// leaked, because the driver might still use them.
+    /// leaked, because the driver might still use them. The ring's producer
+    /// comes back all the same, so the reader still ends what the device
+    /// held, and the input can take the next device.
     fn shut(&mut self) -> Option<Producer> {
         let shared = self.shared.take()?;
         shared.closing.store(true, Ordering::SeqCst);
@@ -438,10 +456,13 @@ impl Input {
         let closed = Waits(CLOSE_TRIES).retry(|| unsafe { midiInClose(handle) }) || left;
         if !closed {
             // The driver might still write into the buffers or call back with
-            // the shared state.
+            // the shared state, so both are left to it. A USB keyboard that
+            // was unplugged while open was seen to get here, because WinMM
+            // refused every call on it and never told the input that it left.
             self.buffers = None;
+            let producer = shared.take_producer();
             std::mem::forget(shared);
-            return None;
+            return producer;
         }
         // A callback that began before it saw the close might still be
         // reading, but it ends without calling WinMM.
