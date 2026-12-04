@@ -24,10 +24,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, ensure};
 
-use crate::bundle::{Format, Profile};
+use crate::bundle::{Format, Profile, cargo_build};
 use crate::helper;
 use crate::page::{self, DEV_PORT, DevServer, PAGE_DEV_URL, write_param_map};
-use crate::tool::{self, cargo};
+use crate::tool;
 use crate::watch::Watch;
 use crate::workspace::{Plugin, Workspace};
 
@@ -496,11 +496,9 @@ fn build_app(workspace: &Workspace, plugin: &Plugin, app: &App, profile: Profile
     // and writes a new binary: a save that changed nothing still restarts
     // the app.
     let artifacts = tool::build(
-        cargo()
-            .args(["build", "-p", &plugin.package, "--bin", &app.bin])
-            .args(["--features", &app.features.join(",")])
-            .args(profile.cargo_args())
-            .current_dir(&workspace.root),
+        cargo_build(workspace, plugin, profile)
+            .args(["--bin", &app.bin])
+            .args(["--features", &app.features.join(",")]),
     )?;
     let (exe, build) = artifacts
         .iter()

@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{adapter_of, cmake, exported_type, settings_test, write_settings_test};
 use crate::tests::temp;
@@ -66,16 +66,7 @@ fn an_export_in_a_form_the_command_does_not_read_says_the_form_it_reads() {
     let dir = temp("juce-settings-forms");
     fs::create_dir_all(dir.join("src")).expect("a folder");
     let lib = dir.join("src").join("lib.rs");
-    let plugin = Plugin {
-        package: "gain".to_owned(),
-        name: "Gain".to_owned(),
-        lib: "gain".to_owned(),
-        dir: dir.clone(),
-        lib_source: lib.clone(),
-        standalone: None,
-        has_param_map_test: false,
-        has_juce_settings_test: false,
-    };
+    let plugin = Plugin::for_tests("gain", "Gain", &dir);
     let forms = [
         "hapto_host::export_cabi!(crate::Gain);",
         "hapto_host::export_cabi! { Gain }",
@@ -106,16 +97,7 @@ fn a_crate_without_the_settings_test_gets_one_for_the_plugin_it_exports() {
 ",
     )
     .expect("written");
-    let plugin = Plugin {
-        package: "my-synth".to_owned(),
-        name: "My Synth".to_owned(),
-        lib: "my_synth".to_owned(),
-        dir: dir.clone(),
-        lib_source: lib.clone(),
-        standalone: None,
-        has_param_map_test: false,
-        has_juce_settings_test: false,
-    };
+    let plugin = Plugin::for_tests("my-synth", "My Synth", &dir);
     let written = write_settings_test(&plugin).expect("written");
     assert_eq!(written, dir.join("tests").join("juce_settings.rs"));
     let test = fs::read_to_string(&written).expect("a file");
@@ -151,14 +133,8 @@ fn the_settings_test_is_run_quiet_and_writes_unless_in_ci() {
 #[test]
 fn the_cmake_names_the_package_its_settings_and_its_workspace() {
     let plugin = Plugin {
-        package: "my-synth".to_owned(),
-        name: "My Synth 2".to_owned(),
-        lib: "my_synth".to_owned(),
-        dir: PathBuf::from("/work/plugins/my-synth"),
-        lib_source: PathBuf::from("/work/plugins/my-synth/src/lib.rs"),
-        standalone: None,
-        has_param_map_test: false,
         has_juce_settings_test: true,
+        ..Plugin::for_tests("my-synth", "My Synth 2", "/work/plugins/my-synth")
     };
     let text = cmake(
         &plugin,

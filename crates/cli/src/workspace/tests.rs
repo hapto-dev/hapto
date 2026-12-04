@@ -1,13 +1,14 @@
 //! The workspace is read from `cargo metadata`, and a command finds its
 //! plugin by name, by the folder it started in, or as the only one.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{Plugin, Workspace, locked_version};
 
 fn package(name: &str, dir: &str, kinds: &[&str], hapto: Option<&str>) -> serde_json::Value {
     let mut package = serde_json::json!({
         "name": name,
+        "version": "0.1.0",
         "manifest_path": format!("{dir}/Cargo.toml"),
         "targets": [
             { "name": "guide", "kind": ["test"] },
@@ -58,17 +59,24 @@ fn a_plugin_crate_is_read_from_the_metadata() {
         .expect("a plugin");
     assert_eq!(
         found,
-        Plugin {
-            package: "hapto-example-gain".into(),
-            name: "Hapto Example Gain".into(),
-            lib: "hapto_example_gain".into(),
-            dir: PathBuf::from("/w/examples/gain"),
-            lib_source: PathBuf::from("/w/examples/gain/src/lib.rs"),
-            standalone: None,
-            has_param_map_test: false,
-            has_juce_settings_test: false,
-        }
+        Plugin::for_tests(
+            "hapto-example-gain",
+            "Hapto Example Gain",
+            "/w/examples/gain"
+        )
     );
+}
+
+#[test]
+fn the_plugin_s_id_and_version_are_read_from_the_metadata() {
+    let mut gain = gain();
+    gain["version"] = serde_json::json!("1.2.3");
+    gain["metadata"]["hapto"]["id"] = serde_json::json!("dev.hapto.example-gain");
+    let plugin = workspace(&[gain])
+        .plugin(Some("hapto-example-gain"), Path::new("/elsewhere"))
+        .expect("a plugin");
+    assert_eq!(plugin.id.as_deref(), Some("dev.hapto.example-gain"));
+    assert_eq!(plugin.version, "1.2.3");
 }
 
 #[test]

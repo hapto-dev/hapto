@@ -134,9 +134,10 @@ reading how Hapto works inside, start with
   `serve` runs that server alone, for a debug bundle in a real host
   (`serve.rs`); `build` builds a plugin crate's page and module and lays out its
   VST3 bundle, with the page's helper beside an ELF module (`helper.rs`, which
-  `dev` uses too); `validate` runs pluginval on it. `main.rs` declares the
-  command line, which clap reads. It links no Hapto crate: it runs Cargo, npm
-  and Node.
+  `dev` uses too), and on macOS joins the module's builds into one universal
+  file and signs the bundle (`bundle/mach_o.rs`); `validate` runs pluginval on
+  it. `main.rs` declares the command line, which clap reads. It links no Hapto
+  crate: it runs Cargo, npm and Node.
 - `xtask`: `cargo xtask gen` writes every generated file; each has a drift gate.
 - `bench`: the comparison against plain JUCE.
 

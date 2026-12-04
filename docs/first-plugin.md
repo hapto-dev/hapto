@@ -550,11 +550,12 @@ bundle. The bundle goes to `target/bundle/Hapto Example Gain.vst3`, named from
 `%LOCALAPPDATA%\Programs\Common\VST3`, which needs no administrator;
 `--install-system` copies it to `C:\Program Files\Common Files\VST3` instead,
 from an administrator's shell. On Linux the folders are `~/.vst3` and
-`/usr/local/lib/vst3`. The second needs root, so run the command without `sudo`,
-and when the copy is refused, run the `sudo cp` command that its error prints.
-Either warns when the other folder holds a bundle of the same name, since the
-host then picks one. Rescan in the host, and it opens the page as the plugin's
-editor.
+`/usr/local/lib/vst3`, and on macOS `~/Library/Audio/Plug-Ins/VST3` and
+`/Library/Audio/Plug-Ins/VST3`. The second needs root on both, so run the
+command without `sudo`, and when the copy is refused, run the commands that its
+error prints. Either warns when the other folder holds a bundle of the same
+name, since the host then picks one. Rescan in the host, and it opens the page
+as the plugin's editor.
 
 What the command lays out: a VST3 bundle is a folder, and on Windows the
 library goes in as the module itself, under the architecture's folder, as CI
@@ -572,6 +573,13 @@ cp target/release/hapto_example_gain.dll \
 On Linux the library keeps its `.so` suffix, under `Contents/x86_64-linux/`,
 with the page's helper, `hapto-webview-helper`, beside it. Building the helper
 needs WebKitGTK's and GTK's headers, as section 11 says.
+
+On macOS the module goes in `Contents/MacOS` with no suffix, as one universal
+file for Apple silicon and Intel Macs. An `Info.plist` and a `PkgInfo` go in
+`Contents`, and the command signs the bundle ad hoc. The `Info.plist` names the
+plugin's `id` from `[package.metadata.hapto]`. The two builds need Rust's
+standard library for both processors, which `rustup target add
+aarch64-apple-darwin x86_64-apple-darwin` installs once.
 
 The editor needs the WebView2 runtime, which Windows 11 ships; where it is
 missing, the editor does not open, the fault report says why, and the audio
@@ -592,13 +600,13 @@ runs that, with the pluginval on the `PATH`, or the one `PLUGINVAL` or
 
 On Windows, once a plugin's editor has opened, a host keeps the module's file in
 use until the host exits, so quit the host before you install the bundle again.
-Until then the command's copy fails and says so. On Linux the install replaces
-the bundle's files while a host runs, and the host loads the new build when it
-starts again.
+Until then the command's copy fails and says so. On Linux and macOS the install
+replaces the bundle's files while a host runs, and the host loads the new build
+when it starts again.
 
-Open: CI validates the EQ's and the MIDI probe's bundles on Windows and Linux
-but not the gain's, so no CI run checks a bundle that carries the page's helper.
-The command doesn't build a macOS bundle yet and refuses there.
+Open: CI validates the EQ's and the MIDI probe's bundles on Windows, Linux and
+macOS but not the gain's, so no CI run checks a bundle that carries the page's
+helper.
 
 ## 11. Run it while you edit it
 
