@@ -38,13 +38,23 @@ hapto-learn = { workspace = true, optional = true }
 # called under; and the dev host's parameters.
 hapto-params.workspace = true
 
-# The window, the audio device and the dev host's pages. This table must name
-# the systems that `SYSTEMS` in build.rs lists.
-[target.'cfg(target_os = "windows")'.dependencies]
+# The window and the audio device. The tables below must name, between them,
+# the systems that `SYSTEMS` in build.rs lists. winit's `x11` feature builds
+# its X11 backend, the one that the app's window uses on Linux.
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 cpal = { version = "0.18.2", features = ["realtime"] }
-winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
+
+# The library that winit's X11 backend reads the keyboard through, which it
+# loads when the window opens. The app checks for it first, because winit
+# panics when it is missing.
+[target.'cfg(target_os = "linux")'.dependencies]
+xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
+
 # The dev host's bar and settings window: their pages, and the JSON they
-# speak.
+# speak, on the systems that `DEV_HOST_SYSTEMS` in build.rs lists. A system in
+# that list that this table leaves out fails to build the dev host.
+[target.'cfg(target_os = "windows")'.dependencies]
 serde_json = { workspace = true, optional = true }
 wry = { workspace = true, optional = true }
 
@@ -53,6 +63,11 @@ wry = { workspace = true, optional = true }
 # gate.
 hapto-params.workspace = true
 hapto-testkit.workspace = true
+
+# The app itself, which the test runs on its main thread, as its own.
+[[test]]
+name = "app"
+harness = false
 
 [lints]
 workspace = true

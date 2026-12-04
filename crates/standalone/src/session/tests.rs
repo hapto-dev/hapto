@@ -89,7 +89,6 @@ fn a_dev_session_is_the_folder_it_is_given() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[cfg(feature = "dev-host")]
 #[test]
 fn the_dev_hosts_format_is_kept() {
     let dir = folder("format");
@@ -106,7 +105,6 @@ fn the_dev_hosts_format_is_kept() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[cfg(feature = "dev-host")]
 #[test]
 fn the_dev_hosts_audio_settings_are_kept() {
     let dir = folder("audio");

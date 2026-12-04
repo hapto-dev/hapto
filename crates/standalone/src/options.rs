@@ -18,7 +18,8 @@ pub(crate) const USAGE: &str =
   --dev      run under `cargo hapto dev`: keep the saved block in <folder>, save it
              each second it changed, and quit, saving, when stdin closes
   --host     run the plugin through the dev host: the VST3 exporter, or the C
-             interface, in process, with a settings window; needs the dev-host feature";
+             interface, in process, with a settings window; needs the dev-host
+             feature, and runs only on Windows for now";
 
 /// What the app was asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

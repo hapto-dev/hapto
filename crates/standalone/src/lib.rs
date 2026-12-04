@@ -31,17 +31,22 @@
 //! the VST3 exporter or the C interface instead, with Hapto's test hosts and
 //! a settings window of what the host sees (`cargo hapto dev --host`).
 //!
-//! The app runs only on Windows for now, because the page in a window does.
-//! Elsewhere, [`main`] prints an error that says so and fails.
+//! The app runs on Windows and Linux, and elsewhere [`main`] prints an
+//! error that says so and fails. On Linux its window is an X11 window, which
+//! XWayland shows on a Wayland desktop, and its page runs in WebKitGTK in a
+//! helper program, `hapto-webview-helper`, which must be beside the app's
+//! executable. `cargo hapto dev` puts it there. The dev host runs only on
+//! Windows for now.
 
 // Every module except the app, the device, the MIDI devices and the dev host
 // is platform-neutral and tested on every system, but only the systems that
-// the app runs on use them. build.rs sets `hapto_app` on those systems.
+// the app runs on use them. build.rs sets `hapto_app` on those systems, and
+// `hapto_dev_host` where the dev host is built.
 #[cfg(hapto_app)]
 mod app;
 #[cfg(any(hapto_app, test))]
 mod block;
-#[cfg(all(hapto_app, feature = "dev-host"))]
+#[cfg(hapto_dev_host)]
 mod dev_host;
 #[cfg(hapto_app)]
 mod device;
@@ -266,10 +271,12 @@ fn run<P: Plugin>(filters: Filters) -> anyhow::Result<ExitCode> {
     }
     let options = options::Options::parse(args)?;
     if options.host {
-        #[cfg(feature = "dev-host")]
+        #[cfg(hapto_dev_host)]
         return dev_host::run::<P>(&options);
-        #[cfg(not(feature = "dev-host"))]
-        anyhow::bail!("--host needs hapto-standalone's dev-host feature");
+        #[cfg(not(hapto_dev_host))]
+        anyhow::bail!(
+            "--host needs hapto-standalone's dev-host feature, and runs only on Windows for now"
+        );
     }
     app::run::<P>(&options, filters)
 }

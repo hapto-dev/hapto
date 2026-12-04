@@ -24,7 +24,7 @@ pub enum Signal {
 
 impl Signal {
     /// Every signal, in the order the settings window lists them.
-    #[cfg(any(feature = "dev-host", test))]
+    #[cfg(any(hapto_dev_host, test))]
     pub(crate) const ALL: [Signal; 3] = [Signal::Silence, Signal::Sine, Signal::Noise];
 
     /// Returns the signal `name` names on the command line or in a message.
@@ -39,7 +39,7 @@ impl Signal {
 
     /// Returns the name the command line and the settings window's messages
     /// use.
-    #[cfg(any(feature = "dev-host", test))]
+    #[cfg(any(hapto_dev_host, test))]
     pub(crate) fn name(self) -> &'static str {
         match self {
             Signal::Sine => "sine",
@@ -49,7 +49,7 @@ impl Signal {
     }
 
     /// Returns the name a person reads.
-    #[cfg(all(hapto_app, feature = "dev-host"))]
+    #[cfg(hapto_dev_host)]
     pub(crate) fn label(self) -> &'static str {
         match self {
             Signal::Sine => "Sine, 440 Hz",

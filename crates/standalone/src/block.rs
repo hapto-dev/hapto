@@ -106,7 +106,7 @@ impl Plan {
     }
 
     /// Cuts the next blocks as `blocks` says. Any thread.
-    #[cfg(any(feature = "dev-host", test))]
+    #[cfg(any(hapto_dev_host, test))]
     pub(crate) fn set(&self, blocks: Blocks) {
         self.blocks.store(blocks.index(), Ordering::Relaxed);
     }
@@ -117,7 +117,7 @@ impl Plan {
     }
 
     /// Plays `signal` into the next blocks. Any thread.
-    #[cfg(any(feature = "dev-host", test))]
+    #[cfg(any(hapto_dev_host, test))]
     pub(crate) fn set_signal(&self, signal: Signal) {
         self.signal.store(signal.index(), Ordering::Relaxed);
     }
@@ -128,7 +128,7 @@ impl Plan {
     }
 
     /// Returns how many blocks were played.
-    #[cfg(any(feature = "dev-host", test))]
+    #[cfg(any(hapto_dev_host, test))]
     pub(crate) fn played(&self) -> u64 {
         // Pairs with the store in `count`, so each length counted is there.
         self.played.load(Ordering::Acquire)
@@ -136,7 +136,7 @@ impl Plan {
 
     /// Returns the latest blocks' lengths, up to [`RECENT`], the last one
     /// last. Read while blocks play, the oldest may be a newer block's.
-    #[cfg(any(feature = "dev-host", test))]
+    #[cfg(any(hapto_dev_host, test))]
     pub(crate) fn recent(&self) -> Vec<u32> {
         let played = self.played();
         let kept = played.min(RECENT as u64);
@@ -211,7 +211,7 @@ impl Cut {
 /// The first `count` lengths `blocks` cuts, of at most `max` frames, from a
 /// device that asks for `buffer` frames at a time, as a player cuts them:
 /// what the settings window draws for each plan.
-#[cfg(any(feature = "dev-host", test))]
+#[cfg(any(hapto_dev_host, test))]
 pub(crate) fn preview(blocks: Blocks, max: usize, buffer: usize, count: usize) -> Vec<usize> {
     let max = max.max(1);
     let mut cut = Cut::new();

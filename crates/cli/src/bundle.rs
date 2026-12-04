@@ -293,7 +293,7 @@ pub(crate) fn module_of(artifacts: &[Artifact], plugin: &Plugin) -> Result<PathB
     );
     artifacts
         .iter()
-        .filter(|a| a.target == plugin.lib && a.kinds.iter().any(|kind| kind == "cdylib"))
+        .filter(|a| a.is(&plugin.lib, "cdylib"))
         .flat_map(|a| &a.files)
         .find(|path| path.file_name().is_some_and(|name| *name == *file))
         .cloned()

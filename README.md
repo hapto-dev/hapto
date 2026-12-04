@@ -30,13 +30,13 @@ Pre-release: 0.1.0, unpublished. Hapto follows [semantic
 versioning](https://semver.org/): before 1.0, a minor version may break the API.
 [CHANGELOG.md](CHANGELOG.md) says what each version holds.
 
-- **Built:** the core crates, the VST3 exporter (Windows and macOS; a plugin's
-  editor in the host's window on Windows), the C interface and the generic
-  JUCE adapter, the page's React hooks and protocol and the native side that
-  answers the page, MIDI in and out through the VST3 exporter, the C interface
-  and the standalone app's devices, the example gain, the example EQ, the MIDI
-  probe, the standalone app on Windows, `cargo hapto`, and the comparison
-  against plain JUCE.
+- **Built:** the core crates, the VST3 exporter (Windows, macOS and Linux, with
+  a plugin's editor in the host's window on Windows and Linux), the C
+  interface and the generic JUCE adapter, the page's React hooks and protocol
+  and the native side that answers the page, MIDI in and out through the VST3
+  exporter, the C interface and the standalone app's devices, the example
+  gain, the example EQ, the MIDI probe, the standalone app on Windows and
+  Linux, `cargo hapto`, and the comparison against plain JUCE.
 - **Not built:** the CLAP exporter, and a page in a plugin window on macOS.
   `hapto-webview` shows it on Windows and Linux. [ROADMAP.md](ROADMAP.md) says
   what comes next.

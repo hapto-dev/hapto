@@ -300,7 +300,9 @@ jobs:
 
   # Everything Hapto supports on Linux: the core, the bridge, the C interface
   # and the example EQ through it, the VST3 exporter and the examples' VST3
-  # modules, and the page in WebKitGTK.
+  # modules, the page in WebKitGTK, and the examples' standalone apps. The
+  # dev host's feature is on too, so a cfg that builds part of the dev host on
+  # Linux, where none of it runs, fails clippy as dead code.
   linux:
     name: linux
     if: ${{ !github.event.pull_request.draft }}
@@ -308,7 +310,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PACKAGES: --workspace
-      FEATURES: --features hapto-host/cabi,hapto-host/test-host,hapto-example-eq/cabi,hapto-bridge/typescript,xtask/generate,hapto-webview/helper
+      FEATURES: --features hapto-host/cabi,hapto-host/test-host,hapto-example-eq/cabi,hapto-bridge/typescript,xtask/generate,hapto-webview/helper,hapto-example-gain/standalone,hapto-example-midi-probe/standalone,hapto-standalone/dev-host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -320,12 +322,12 @@ jobs:
       # tests stand in for devices with sequencer clients of their own, but
       # the runner's Azure kernel is built with no sound, so they run in a VM
       # booted with Ubuntu's generic kernel, on the runner's KVM.
-      # WebKitGTK and GTK for the page's helper process, and Xvfb for an X
-      # server to open the page in.
+      # WebKitGTK and GTK for the page's helper process, libxkbcommon-x11 for
+      # the app's window, and Xvfb for an X server to open them in.
       - name: alsa-lib, WebKitGTK, Xvfb, and a kernel with the ALSA sequencer
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev xvfb virtme-ng qemu-system-x86 linux-image-virtual-hwe-24.04
+          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev libxkbcommon-x11-0 xvfb virtme-ng qemu-system-x86 linux-image-virtual-hwe-24.04
           sudo chmod a+r /boot/vmlinuz-*
           sudo chmod a+rw /dev/kvm
       # Here as well as in `rust`, whose Format step a pull request skips.
@@ -457,7 +459,7 @@ jobs:
       - name: alsa-lib, WebKitGTK, Xvfb, and a kernel with the ALSA sequencer
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev xvfb virtme-ng qemu-system-x86 linux-image-virtual-hwe-24.04
+          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev libxkbcommon-x11-0 xvfb virtme-ng qemu-system-x86 linux-image-virtual-hwe-24.04
           sudo chmod a+r /boot/vmlinuz-*
           sudo chmod a+rw /dev/kvm
       - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
@@ -564,14 +566,18 @@ jobs:
   # `cargo hapto init` writes a crate with this checkout's crates, and its
   # ignored test builds and tests that crate, so a change on main that breaks
   # the template fails here. It builds a whole plugin crate in a target folder
-  # of its own, minutes, so the full run alone takes it. Windows, where the
-  # crate's default features build its VST3 module; its standalone app is
-  # behind a feature the test leaves off, so it is not built here.
+  # of its own, minutes, so the full run alone takes it. On Windows and Linux,
+  # where the crate's default features build its VST3 module; its standalone
+  # app is behind a feature the test leaves off, so it is not built here.
   template:
-    name: cargo hapto init (windows)
+    name: cargo hapto init (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
     timeout-minutes: 30
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain

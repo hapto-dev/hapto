@@ -24,9 +24,16 @@ pub(crate) struct Artifact {
     pub(crate) executable: Option<PathBuf>,
     /// Whether Cargo found it up to date and wrote nothing.
     pub(crate) fresh: bool,
+    /// The manifest of the package that it belongs to.
+    pub(crate) manifest: PathBuf,
 }
 
 impl Artifact {
+    /// Whether it is the target `name` of the kind `kind`, such as `bin`.
+    pub(crate) fn is(&self, name: &str, kind: &str) -> bool {
+        self.target == name && self.kinds.iter().any(|k| k == kind)
+    }
+
     /// Reads one line of Cargo's JSON messages: the artifact it names, if
     /// it names one.
     pub(crate) fn read(line: &str) -> Option<Artifact> {
@@ -51,6 +58,7 @@ impl Artifact {
                 .collect(),
             executable: message["executable"].as_str().map(PathBuf::from),
             fresh: message["fresh"].as_bool().unwrap_or(false),
+            manifest: PathBuf::from(message["manifest_path"].as_str()?),
         })
     }
 }

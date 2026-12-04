@@ -127,6 +127,7 @@ fn the_module_is_the_one_cargo_wrote_for_the_cdylib() {
         files,
         executable: None,
         fresh: false,
+        manifest: PathBuf::from("/w/gain/Cargo.toml"),
     };
     let built = [
         artifact(

@@ -19,11 +19,15 @@ fn a_binary_s_executable_and_freshness_are_read() {
         "where Cargo wrote it, under the target's own folder"
     );
     assert!(artifact.fresh);
+    assert_eq!(artifact.manifest, PathBuf::from("/w/gain/Cargo.toml"));
+    assert!(artifact.is("gain-standalone", "bin"));
+    assert!(!artifact.is("gain-standalone", "lib"));
+    assert!(!artifact.is("gain", "bin"));
 }
 
 #[test]
 fn a_library_s_files_are_read() {
-    let line = r#"{"reason":"compiler-artifact","target":{"kind":["cdylib","rlib"],"name":"gain"},"filenames":["/w/target/release/gain.dll","/w/target/release/gain.dll.lib","/w/target/release/libgain.rlib"],"executable":null,"fresh":false}"#;
+    let line = r#"{"reason":"compiler-artifact","manifest_path":"/w/gain/Cargo.toml","target":{"kind":["cdylib","rlib"],"name":"gain"},"filenames":["/w/target/release/gain.dll","/w/target/release/gain.dll.lib","/w/target/release/libgain.rlib"],"executable":null,"fresh":false}"#;
     let artifact = Artifact::read(line).expect("an artifact");
     assert_eq!(artifact.kinds, ["cdylib", "rlib"]);
     assert_eq!(

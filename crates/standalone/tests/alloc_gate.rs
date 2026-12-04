@@ -192,7 +192,7 @@ mod where_the_app_runs {
         assert!(sent > 0, "the plugin's MIDI reached the outputs");
     }
 
-    #[cfg(feature = "dev-host")]
+    #[cfg(hapto_dev_host)]
     #[test]
     fn the_dev_hosts_callback_does_not_allocate() {
         use hapto_standalone::gate::dev::{DevHost, Format};

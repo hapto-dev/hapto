@@ -66,6 +66,8 @@ pub(crate) enum Wake {
 /// Returns an error if there is no audio device or window, or an activation
 /// is refused.
 pub(crate) fn run<P: Plugin>(options: &Options, filters: Filters) -> Result<ExitCode> {
+    #[cfg(target_os = "linux")]
+    check_xkbcommon_x11()?;
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
         .context("the window's event loop")?;
@@ -116,6 +118,22 @@ pub(crate) fn run<P: Plugin>(options: &Options, filters: Filters) -> Result<Exit
         Some(reason) => Err(reason),
         None => Ok(ExitCode::SUCCESS),
     }
+}
+
+/// Checks that libxkbcommon-x11 can be loaded. winit's X11 backend loads it
+/// when the window opens and panics if it is missing.
+///
+/// # Errors
+///
+/// Returns an error that names the package to install.
+#[cfg(target_os = "linux")]
+fn check_xkbcommon_x11() -> Result<()> {
+    anyhow::ensure!(
+        xkbcommon_dl::x11::xkbcommon_x11_option().is_some(),
+        "the window needs libxkbcommon-x11, which isn't installed, so install \
+         libxkbcommon-x11-0 on Debian or Ubuntu, or libxkbcommon-x11 on Fedora or Arch"
+    );
+    Ok(())
 }
 
 /// Opens `system`'s default output, activates `plugin` at its rate in its

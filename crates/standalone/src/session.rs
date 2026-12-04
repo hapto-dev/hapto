@@ -16,16 +16,16 @@ use anyhow::{Context as _, Result};
 /// The exit code that asks `cargo hapto dev` to start the app again at once,
 /// as a switch of the dev host's format does. `cargo-hapto` reads it as its
 /// own `RELAUNCH`, which a test of its holds to this line.
-#[cfg(all(hapto_app, feature = "dev-host"))]
+#[cfg(hapto_dev_host)]
 pub(crate) const RELAUNCH: u8 = 75;
 
 /// The saved block's file: the block is JSON.
 const SAVED: &str = "saved.json";
 /// The dev host's format's file.
-#[cfg(feature = "dev-host")]
+#[cfg(any(hapto_dev_host, test))]
 const FORMAT: &str = "format";
 /// The dev host's audio settings' file.
-#[cfg(feature = "dev-host")]
+#[cfg(any(hapto_dev_host, test))]
 const AUDIO: &str = "audio";
 
 /// The folder the app keeps its session in, and what it knows of the saved
@@ -143,13 +143,13 @@ impl Session {
     }
 
     /// Returns the path of `name` in the session's folder.
-    #[cfg(all(hapto_app, feature = "dev-host"))]
+    #[cfg(hapto_dev_host)]
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
 
     /// Returns the format the dev host last ran the plugin through, by name.
-    #[cfg(feature = "dev-host")]
+    #[cfg(any(hapto_dev_host, test))]
     pub(crate) fn format(&self) -> Option<String> {
         let name = fs::read_to_string(self.dir.join(FORMAT)).ok()?;
         Some(name.trim().to_owned())
@@ -160,13 +160,13 @@ impl Session {
     /// # Errors
     ///
     /// Returns why it could not be written.
-    #[cfg(feature = "dev-host")]
+    #[cfg(any(hapto_dev_host, test))]
     pub(crate) fn set_format(&self, name: &str) -> Result<()> {
         write_whole(&self.dir, FORMAT, name.as_bytes())
     }
 
     /// Returns the dev host's audio settings as it last kept them.
-    #[cfg(feature = "dev-host")]
+    #[cfg(any(hapto_dev_host, test))]
     pub(crate) fn audio(&self) -> Option<String> {
         fs::read_to_string(self.dir.join(AUDIO)).ok()
     }
@@ -176,7 +176,7 @@ impl Session {
     /// # Errors
     ///
     /// Returns why they could not be written.
-    #[cfg(feature = "dev-host")]
+    #[cfg(any(hapto_dev_host, test))]
     pub(crate) fn set_audio(&self, text: &str) -> Result<()> {
         write_whole(&self.dir, AUDIO, text.as_bytes())
     }

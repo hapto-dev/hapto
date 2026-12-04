@@ -23,7 +23,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gtk::gdk::EventMask;
 use gtk::glib::{self, ControlFlow, IOCondition, WeakRef};
 use gtk::prelude::{
-    EventControllerExt as _, GtkWindowExt as _, ObjectExt as _, PlugExt as _, WidgetExt as _,
+    EventControllerExt as _, GtkSettingsExt as _, GtkWindowExt as _, ObjectExt as _, PlugExt as _,
+    WidgetExt as _,
 };
 use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilderExtUnix as _};
 use x11rb::connection::Connection as _;
@@ -320,6 +321,10 @@ fn remove_left_behind(base: &Path) {
     }
 }
 
+/// GTK's font DPI at which WebKitGTK zooms no text, in GTK's units of 1/1024
+/// of a dot per inch.
+const UNSCALED_DPI: i32 = 96 * 1024;
+
 /// Starts GTK on its X11 backend.
 ///
 /// # Errors
@@ -328,6 +333,13 @@ fn remove_left_behind(base: &Path) {
 fn start_gtk() -> Result<(), String> {
     gtk::gdk::set_allowed_backends("x11");
     gtk::init().map_err(|error| format!("GTK did not start: {error}"))?;
+    // WebKitGTK scales a page's text by GTK's font DPI divided by 96, and a
+    // desktop raises that DPI with its scale. The page's zoom already applies
+    // the host's scale, so without this the text would be scaled twice. A
+    // setting made here outranks the desktop's.
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_xft_dpi(UNSCALED_DPI);
+    }
     // A host may destroy its window, and with it a page's plug, at any
     // moment, and GDK ends the process at an X error that no trap catches.
     // This trap is never popped, so it catches every X error that an inner
