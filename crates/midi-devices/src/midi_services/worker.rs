@@ -5,6 +5,7 @@ use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 
 use super::detect::Detected;
+use super::watch;
 
 /// What the backend thread found when it started the service.
 static SERVICE: Service = Service {
@@ -17,13 +18,14 @@ struct Service {
     checked: Condvar,
 }
 
-/// Whether the service is running.
+/// Whether the service is running and the backend's watchers follow it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ServiceState {
     /// The backend thread hasn't checked yet.
     Unknown,
     Running,
-    /// The service is turned off, or it didn't start.
+    /// The service is turned off or didn't start, or a watcher couldn't start
+    /// or has stopped.
     Unavailable,
     /// The backend thread panicked before it could check.
     Panicked,
@@ -44,6 +46,12 @@ pub(crate) fn start(detected: Detected) -> bool {
     })
 }
 
+/// Returns the service's state as the backend thread last found it, without
+/// waiting.
+pub(crate) fn state() -> ServiceState {
+    *SERVICE.state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Waits up to `limit` for the backend thread to check whether the service
 /// is running, and returns the state at the end of the wait.
 #[cfg(test)]
@@ -56,7 +64,8 @@ pub(crate) fn service(limit: std::time::Duration) -> ServiceState {
     *state
 }
 
-/// The backend thread's body.
+/// The backend thread's body, which holds the watchers for the rest of the
+/// process.
 fn run(detected: Detected) {
     let _on_panic = OnPanic;
     // `init_mta` keeps the multithreaded apartment alive for the rest of the
@@ -64,15 +73,18 @@ fn run(detected: Detected) {
     // runs in it, as Microsoft advises for the API, and no COM reference can
     // outlive the apartment.
     let running = windows_core::init_mta().is_ok() && detected.ensure_service_available();
-    report(if running {
-        ServiceState::Running
-    } else {
-        ServiceState::Unavailable
-    });
+    let Some(_watchers) = running.then(|| watch::start(detected)).flatten() else {
+        report(ServiceState::Unavailable);
+        return;
+    };
+    report(ServiceState::Running);
+    loop {
+        thread::park();
+    }
 }
 
 /// Sets the service's state and wakes whoever waits for it.
-fn report(state: ServiceState) {
+pub(super) fn report(state: ServiceState) {
     *SERVICE.state.lock().unwrap_or_else(PoisonError::into_inner) = state;
     SERVICE.checked.notify_all();
 }

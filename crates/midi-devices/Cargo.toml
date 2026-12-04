@@ -19,7 +19,7 @@ hapto-ump.workspace = true
 # changed, and the thread that returns SysEx buffers. The checks that choose
 # Windows MIDI Services read the Windows build and the MIDI service's
 # configuration through it too. The Windows MIDI Services bindings call
-# windows-core.
+# windows-core, windows-collections and windows-time.
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Wdk_System_SystemServices",
@@ -31,7 +31,9 @@ windows = { workspace = true, features = [
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
+windows-collections.workspace = true
 windows-core.workspace = true
+windows-time.workspace = true
 
 # The ALSA backend: the sequencer's clients, ports and events, alsa-lib's
 # MIDI event parser, and the poll and eventfd its threads wait on.

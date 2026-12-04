@@ -182,16 +182,10 @@ fn c_string(text: &str) -> CString {
     CString::new(text.replace('\0', "")).unwrap_or_default()
 }
 
-/// Returns the app's name, which its clients are named after.
-fn app_name() -> &'static CStr {
+/// Returns the name of the app's clients, which is the app's name.
+fn client_name() -> &'static CStr {
     static NAME: OnceLock<CString> = OnceLock::new();
-    NAME.get_or_init(|| {
-        let name = std::env::current_exe()
-            .ok()
-            .and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "Hapto".to_owned());
-        c_string(&name)
-    })
+    NAME.get_or_init(|| c_string(crate::app_name::app_name()))
 }
 
 /// A sequencer client of the app's own, which closes when it drops.
@@ -236,7 +230,7 @@ impl Client {
             device: None,
         };
         // SAFETY: the open handle and a name that lives as long as the app.
-        unsafe { sys::snd_seq_set_client_name(client.handle, app_name().as_ptr()) };
+        unsafe { sys::snd_seq_set_client_name(client.handle, client_name().as_ptr()) };
         if version != Version::Legacy {
             let ump = ump().ok_or(OpenError::NoBackend)?;
             // SAFETY: the open handle, and alsa-lib's own function, found by

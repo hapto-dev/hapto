@@ -25,6 +25,7 @@ use objc2_core_midi::{
 use super::endpoint::{Endpoint, Protocol};
 use super::events::Outgoing;
 use super::watch;
+use crate::app_name::app_name;
 use crate::error::OpenError;
 
 /// The app's client, once it has been made.
@@ -81,24 +82,12 @@ fn create() -> Result<MIDIClientRef, OpenError> {
     // its own copy of the block, and `client` is a place for the result.
     let status = unsafe {
         MIDIClientCreateWithBlock(
-            &CFString::from_str(&app_name()),
+            &CFString::from_str(app_name()),
             NonNull::from(&mut client),
             RcBlock::as_ptr(&notify),
         )
     };
     check(status).map(|()| client)
-}
-
-/// Returns the app's name, which is its executable's file name without the
-/// extension, or "Hapto" if that can't be read.
-fn app_name() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| "Hapto".to_owned())
 }
 
 /// Returns `Ok` for a status of 0, and otherwise the error it means.

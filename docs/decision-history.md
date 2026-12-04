@@ -1604,6 +1604,33 @@ The audit also added the sample's check of the service's configuration,
 that the detection makes, and all six of Microsoft's go-live terms in the
 record.
 
+The second pull request, the same day, made the backend list the endpoints. An
+audit by three reviewers found four problems:
+
+- A list of devices that can't open yet would be worse than WinMM's.
+- A backend that failed after the checks stayed chosen, with an empty list.
+- Frequent updates could keep a list from being read.
+- A MIDI 2.0 endpoint's directions came and went as its function blocks
+  arrived.
+
+The owner chose these changes:
+
+- `Devices::new` stays on WinMM until the backend opens devices, in place of
+  switching once the backend lists them.
+- A new list uses WinMM in Hybrid mode, in place of the first audit's choice,
+  because a class-compliant MIDI 1.0 keyboard on Windows' own class driver
+  reaches only WinMM there.
+- A device is keyed by the service's id for its endpoint, in place of the
+  plan's USB vendor, product and serial, because the service already keeps a
+  serial-numbered device's id in any socket, as the Xkey25's did on the guest.
+- A MIDI 1.0 cable takes the name of its MIDI 1.0 port, which follows the PC's
+  naming setting as WinMM's names do, in place of its block's new-style name.
+
+The audit also moved the session to the pull request that opens devices, as
+Microsoft's porting guide asks. A reader is refused once the backend has
+failed, the lists are marked only when what they read changes, only an added
+endpoint or port enters the list, and a handler drops a panic in itself.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

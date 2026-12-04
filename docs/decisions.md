@@ -160,7 +160,7 @@ comments never cite an id: they state the reason in words, and
 | D121 | [How does the app reach a Mac's MIDI devices? (D114, D115, D118)](#d121-the-computers-midi-devices-on-macos) | Through CoreMIDI. The app has one client, made on a thread of its own that runs its run loop, with an input port for each open source and an output port and a thread for each open destination. An input port receives the source's own MIDI version, so a MIDI 1.0 device goes through D114's `Upgrade` as on Windows and Linux, and a MIDI 2.0 device's packets arrive as they came. Every packet keeps the time that CoreMIDI stamped it with. An output's thread hands CoreMIDI each message once it is due, and an output's close ends only the notes and pedals that it left on. A device's endpoint is keyed by CoreMIDI's unique id and a virtual endpoint by its name. | to confirm |
 | D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come. | to confirm |
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
-| D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it and through WinMM otherwise, and an app can ask for WinMM. The bindings are generated from Microsoft's metadata, and one backend thread for the process owns the backend's objects in the service. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole, and an author chooses whether to ship Microsoft's DLL. The backend lists no devices yet. | decided |
+| D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list is to read through Windows MIDI Services where the PC can use it outside Hybrid mode, once the backend opens devices, and through WinMM otherwise, and an app can ask for either. The bindings are generated from Microsoft's metadata, and one backend thread for the process owns the backend's objects in the service. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole, and an author chooses whether to ship Microsoft's DLL. The backend lists devices but opens none yet. | decided |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -5475,10 +5475,13 @@ returns an `ApiError` that says why the computer can't reach devices through
 it. An app keeps to WinMM by passing `MidiApi::Winmm` to `Devices::with_api`,
 or to `hapto-standalone`'s `App::with_midi_api`, and the standalone app fails
 as it starts, with the reason, if the API that it asks for isn't available.
-`Devices::new` is to read through Windows MIDI Services wherever `with_api` can
-open it, and through WinMM otherwise. The choice is made on the PC that the
-app runs on, whatever system built it, because the bindings come from metadata
-in the repository and the API is loaded at run time.
+Once the backend opens devices, `Devices::new` is to read through Windows MIDI
+Services wherever `with_api` can open it, except in Hybrid mode, and through
+WinMM otherwise. In Hybrid mode a class-compliant MIDI 1.0 keyboard, on
+Windows' own MIDI 1.0 class driver, reaches only WinMM, so a new list keeps the
+common devices there. The choice is made on the PC that the app runs on,
+whatever system built it, because the bindings come from metadata in the
+repository and the API is loaded at run time.
 
 Windows MIDI Services opens when these checks pass, in this order:
 
@@ -5495,48 +5498,72 @@ Windows MIDI Services opens when these checks pass, in this order:
   manager reports without starting it.
 
 These are the checks of Microsoft's own detection sample, which also uses
-Windows MIDI Services in Hybrid mode. In that mode, devices on older MIDI 1.0
-drivers reach only WinMM, and devices on the service's own driver, MIDI 2.0
-devices among them, reach only Windows MIDI Services, so a list in Hybrid mode
-holds the second set. The answer is cached for the life of the process. The
-calls into the API's static class are methods of the value that only the
-detection makes, so no generated call runs before the API has loaded. That
-value proves that the API's first interfaces loaded, so a call through an
-interface that a later release added checks for that interface first.
+Windows MIDI Services in Hybrid mode, and `with_api` opens it in Hybrid mode
+too. In that mode, devices on MIDI 1.0 drivers, Windows' own class driver
+among them, reach only WinMM, and devices on the service's own MIDI 2.0 driver
+reach only Windows MIDI Services, so a list in Hybrid mode holds the second
+set. The answer is cached for the life of the process. The calls into the
+API's static classes are methods of the value that only the detection makes,
+so no generated call runs before the API has loaded. That value proves that
+the API's first interfaces loaded, so a call through an interface that a later
+release added checks for that interface first. Microsoft once added a method
+to a first interface instead, `IsEndpointDiscoveryComplete` after In-box Dev
+Preview 8, so a call to it would need a copy of the API from Preview 9 or
+later. The backend calls no such method.
 
 The checks run on the caller's thread, and none of them waits for the service.
-One backend thread makes every other call into the API, and owns every object
-that the backend holds in the service. It starts the first time a list needs
-it and runs for the rest of the process, as Microsoft advises for a library's
-session. It runs in the multithreaded apartment, which then stays for the
-process, so no COM reference outlives it. It starts the service when the
+One backend thread owns every object that the backend holds in the service:
+the endpoint watcher and the MIDI 1.0 port watcher. It starts the first time a
+list needs it and runs for the rest of the process, as Microsoft advises for a
+library's session. It runs in the multithreaded apartment, which then stays for
+the process, so no COM reference outlives it. It starts the service when the
 service isn't running, which can take seconds. Nothing waits for the thread or
 joins it, so neither a list that drops nor the app's exit waits for the
-service, and a panic on the thread is kept as the service's state. A list on
-the backend starts empty and fills once the thread has read the endpoints, as
-an ALSA list fills once the sequencer is ready.
+service, and a panic on the thread is kept as the service's state. Once the
+thread has found that the service didn't start, or that a watcher couldn't
+start or has stopped, `with_api` returns an `ApiError`, so a later list can
+read through WinMM.
+
+A list on the backend starts empty and fills once the watchers have found the
+endpoints, as an ALSA list fills once the sequencer is ready. The API calls the
+watchers' handlers on thread-pool threads of the app's own process. Each one
+reads the endpoint or port that came or changed, keeps what the list needs of
+it, and marks every list for its next tick if that changed. A handler drops a
+panic in itself, because a panic that reached the API's callback would abort
+the app.
 
 No version of the `windows` crate has `Windows.Devices.Midi2`. So `cargo xtask
 gen` writes the bindings with `windows-bindgen` 0.101 from the package's
 `Windows.Devices.Midi2.winmd`, which the repository carries, and the drift gate
 checks them. Older generators write bindings for this API that don't compile.
-The generated code calls `windows-core` 0.101, and the bindings for the
-endpoint list will also call its collection and time crates at that version.
+The generated code calls `windows-core` 0.101, and its collection and time
+crates at that version.
 WinMM and the checks keep the `windows` 0.62 that cpal, wry and webview2-com
 share, so the build holds two versions of `windows-core`.
 
 The endpoints become devices as D118's ports do on Linux:
 
-- A MIDI 1.0 endpoint is listed once for each cable in each direction, and its
-  input's messages move to group 1 for D114's upgrade, as a WinMM port's do.
-- A MIDI 2.0 endpoint is listed once in each direction, with all its groups.
-  Its groups are named from its function blocks where it has them, and from its
-  group terminal blocks otherwise, and the two are never merged.
-- A USB device with a serial number is keyed by its vendor, product and
-  serial, as on Linux, and any other device by its endpoint id.
-- The list follows the endpoint watcher, and a device's name can change,
-  because a MIDI 2.0 endpoint's blocks and their names arrive and change after
-  it appears.
+- A MIDI 1.0 endpoint is listed once for each cable in each direction, a cable
+  for each group terminal block, and its input's messages move to group 1 for
+  D114's upgrade, as a WinMM port's do. A MIDI 1.0 endpoint that describes no
+  cable is one cable on group 1 in each direction.
+- A cable takes the name of the MIDI 1.0 port that the service makes for it,
+  the name that WinMM shows, which follows the PC's naming setting. The ports
+  come from their own watcher, as Microsoft advises, because the service makes
+  them as separate devices whose notifications aren't ordered with the
+  endpoint's. Until a cable's port has come, the cable takes its block's name,
+  or else the endpoint's.
+- A MIDI 2.0 endpoint is listed once in each direction that it carries, with
+  all its groups and the endpoint's name. The directions come from its active
+  function blocks once every block that it declares has come, because the
+  service adds them one at a time, and from its group terminal blocks until
+  then. An endpoint with no blocks carries both.
+- A device is keyed by the service's id for its endpoint, and a MIDI 1.0 cable
+  by its group after that. The service keeps a USB device's id in any socket
+  when the device has a serial number, as the Xkey25's did on the test guest.
+- The list follows the watchers, so a MIDI 2.0 endpoint's devices can change
+  after it appears, as its name and blocks arrive, and a cable can take a new
+  name when its port comes.
 - The service's diagnostics loopback endpoints stay out of the list.
 
 Each endpoint has one connection, which its inputs and outputs share through a
@@ -5577,14 +5604,23 @@ and runs them over SSH, once with the DLL beside them and once without it.
 GitHub's Windows runners run Windows Server, which the API doesn't support, so
 CI builds the backend and checks its bindings but runs none of those tests.
 
-Open: the backend lists and opens no devices yet, so `Devices::new` reads
-through WinMM. The paragraphs on the endpoints, the connections and the DLL
-say how it will list and open them.
+Open: the backend opens no devices yet, so a device that it lists doesn't open,
+and `Devices::new` reads through WinMM. The paragraphs on the connections and
+the DLL say how it will open them. The connections need a session, which
+Microsoft asks a library to make when it first opens a device, named after the
+app with a name that the app can set.
+
+Open: a watcher that stops isn't started again, so a list on the backend keeps
+what it last held, and only a later list reads through WinMM.
+
+Open: once `Devices::new` reads through the backend, the standalone app finds
+the list empty as it starts, until the watchers have found the endpoints, and
+says that the system lists no device.
 
 Open: a list through Windows MIDI Services misses the devices that only WinMM
 reaches, such as the GS Wavetable Synth and software that installs as a WinMM
-driver, and in Hybrid mode the devices on older MIDI 1.0 drivers. A list
-through both APIs would cover them.
+driver, and in Hybrid mode the devices on MIDI 1.0 drivers. A list through
+both APIs would cover them.
 
 Open: a SysEx sent in pieces over several sends can interleave with another
 app's SysEx on the same group, and no device here has measured what a long
@@ -5610,8 +5646,9 @@ the one beside it, which the term on telling customers needs.
   Windows 11 from one build.
 - A process-wide setting that forces WinMM. A choice made for each list keeps
   the list consistent with the devices opened from it.
-- WinMM in Hybrid mode, which keeps the devices on older drivers but hides
-  MIDI 2.0 devices, the opposite of Microsoft's own detection.
+- Windows MIDI Services in Hybrid mode for `Devices::new` too, as Microsoft's
+  detection sample does, which leaves class-compliant MIDI 1.0 keyboards out of
+  a new list.
 - Starting the service as part of the choice, as Microsoft's sample does,
   which would keep the caller's thread waiting for seconds.
 - A backend thread for each set of users, joined when the last of them drops,
@@ -5627,8 +5664,15 @@ the one beside it, which the term on telling customers needs.
   interface one input.
 - Each group listed as its own device, so the list changes whenever a MIDI 2.0
   endpoint's blocks change.
-- The endpoint id as every device's key, which may not hold when a device
-  moves to another USB socket.
+- A USB device with a serial number keyed by its vendor, product and serial,
+  as on Linux. The service already keeps such a device's endpoint id in any
+  socket, and the serial comes from the parent device's information, which can
+  be missing while the device leaves.
+- A cable named after its group terminal block, which gives Microsoft's
+  new-style names whatever the PC's setting, so an app's filter written against
+  WinMM's names stops matching.
+- The MIDI 1.0 ports read inside the endpoint's handler, which races the
+  ports' own notifications.
 - The service's scheduler in place of the output thread. No other backend has
   a scheduler like it.
 

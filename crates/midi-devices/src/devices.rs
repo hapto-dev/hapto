@@ -23,7 +23,7 @@ use crate::{ApiError, MidiApi};
 /// It stays on the thread that made it, on every system.
 ///
 /// Open: only WinMM, Windows MIDI Services, ALSA and CoreMIDI are built, so
-/// elsewhere the list is empty. Windows MIDI Services lists no devices yet.
+/// elsewhere the list is empty.
 ///
 /// # Examples
 ///
@@ -94,11 +94,13 @@ impl Devices {
     /// Reads the system's list through the best API that the computer has,
     /// and starts watching it.
     ///
-    /// That is WinMM on Windows and ALSA's sequencer on Linux.
+    /// That is WinMM on Windows, ALSA's sequencer on Linux and CoreMIDI on
+    /// macOS.
     ///
-    /// Open: Windows MIDI Services lists no devices yet, so a list on Windows
-    /// reads through WinMM. Once it lists them, a list reads through Windows
-    /// MIDI Services wherever [`with_api`](Self::with_api) can open it.
+    /// Open: Windows MIDI Services opens no devices yet, so a list on Windows
+    /// reads through WinMM. Once it opens them, a list reads through Windows
+    /// MIDI Services wherever [`with_api`](Self::with_api) can open it,
+    /// except in its Hybrid mode.
     ///
     /// Thread: main.
     pub fn new() -> Devices {
@@ -118,8 +120,9 @@ impl Devices {
     ///   isn't turned off.
     ///
     /// In Windows MIDI Services' Hybrid mode, the list holds the devices on the
-    /// service's own driver and not those on older MIDI 1.0 drivers, which only
-    /// WinMM reaches.
+    /// service's own MIDI 2.0 driver, and not those on MIDI 1.0 drivers, which
+    /// only WinMM reaches. Windows' own MIDI 1.0 class driver is one of those,
+    /// so a class-compliant keyboard isn't in the list.
     ///
     /// Thread: main.
     ///

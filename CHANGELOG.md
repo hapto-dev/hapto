@@ -294,9 +294,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   `MidiApi` names the APIs, `Devices::api` returns the API that a list reads
   through, and `Devices::with_api` reads through the API that an app asks for,
   or returns an `ApiError` that says why it can't. `hapto-standalone`'s
-  `App::with_midi_api` sets it for an app, so an app can stay on WinMM. Open:
-  Windows MIDI Services lists no devices yet, so `Devices::new` stays on WinMM,
-  and a PC has the service's API only from Microsoft's DLL beside the app.
+  `App::with_midi_api` sets it for an app, so an app can stay on WinMM. A list
+  through Windows MIDI Services holds a MIDI 1.0 endpoint once for each cable
+  in each direction, named as WinMM names its ports, and a MIDI 2.0 endpoint
+  once in each direction that it carries. Open: a device that it lists doesn't
+  open yet, so `Devices::new` stays on WinMM, and a PC has the service's API
+  only from Microsoft's DLL beside the app.
 - `hapto-ump`: `Upgrade::reset` forgets what an upgrade holds, in place, for a
   new source.
 - `hapto-ump`: Universal MIDI Packets: a fixed-capacity event list per block,

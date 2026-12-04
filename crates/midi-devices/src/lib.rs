@@ -33,7 +33,8 @@
 //! where the kernel and alsa-lib support UMP. Elsewhere the list is empty and
 //! no input or output opens.
 //!
-//! Open: Windows MIDI Services lists and opens no devices yet.
+//! Open: Windows MIDI Services lists devices but opens none yet, so
+//! [`Devices::new`] reads through WinMM on Windows.
 //!
 //! # Examples
 //!
@@ -72,6 +73,9 @@
 )]
 mod alsa;
 mod api;
+// The ALSA and CoreMIDI backends name their clients after the app.
+#[cfg(all(hapto_backend, not(windows)))]
+mod app_name;
 #[cfg(all(test, hapto_backend, not(windows)))]
 mod backend_tests;
 mod clock;
@@ -86,6 +90,10 @@ mod error;
 mod held;
 mod id;
 mod inputs;
+// CoreMIDI's client and Windows MIDI Services' watchers are one for the
+// whole process, so each notification marks every list of the backend.
+#[cfg(all(hapto_backend, any(windows, target_os = "macos")))]
+mod marks;
 #[cfg(windows)]
 #[allow(
     unsafe_code,
