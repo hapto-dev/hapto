@@ -1626,6 +1626,12 @@ move its line here; when a decision gains code, add one.
 - test `crates/webview/src/platform/linux.rs`: `a_close_waits_for_its_own_answer_and_routes_the_rest_to_their_pages`, `the_helper_starts_without_the_host_s_library_paths_and_draws_in_software_by_default`
 - test `crates/webview/tests/hidden_window.rs`: `the_helper_is_built_under_the_name_that_the_editor_looks_for`
 
+### D120. The app, the dev host and the VST3 editor on macOS
+
+[Record section](decisions.md#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos)
+
+- no code site
+
 ## Parameters
 
 ### P1. One store per parameter
