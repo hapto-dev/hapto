@@ -24,12 +24,13 @@ use std::time::Duration;
 
 use super::seq::{ANNOUNCE, Address, Caps, Client, Incoming, Parser, SendError, Streams, Version};
 use super::signal::Signal;
-use super::worker::{Waiter, Worker};
+use super::worker::{self, Waiter};
 use crate::Instant;
 use crate::error::OpenError;
 use crate::id::{Device, Direction};
 use crate::outputs::{Feed, Next, Sink};
 use crate::ring::{Consumer, Reading};
+use crate::worker::Worker;
 
 /// The rate at which a port is assumed to drain, a MIDI cable's 31,250 baud
 /// at ten bits a byte, because the backend can't tell a port's own.
@@ -76,7 +77,7 @@ impl Output {
         let left = Arc::new(AtomicBool::new(false));
         let thread_left = Arc::clone(&left);
         let address = listed.address;
-        Worker::spawn("hapto midi out", waiter, move |waiter| {
+        worker::spawn("hapto midi out", waiter, move |waiter| {
             // The ring is read until the thread ends, however it ends, so
             // the writer never pushes into a ring that nobody reads.
             let _reading = reading;

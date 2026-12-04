@@ -151,12 +151,13 @@ comments never cite an id: they state the reason in words, and
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
 | D113 | [Where do the audio types live? (D112)](#d113-the-audio-types-crate) | In `hapto-audio`, a core crate of layer 1 beside `hapto-params` and `hapto-ump`, which `hapto-host` re-exports, so code that only writes audio, such as a voice, needs no host. | decided |
 | D114 | [Which MIDI does Hapto pass inside, and how does MIDI 1.0 reach it? (D10, D23, D70)](#d114-midi-20-inside) | MIDI 2.0: `ChannelVoice` reads and writes MIDI 2.0's channel voice messages alone. The engine upgrades MIDI 1.0 on the way in with `Upgrade`, for every exporter, and an exporter downgrades with `Downgrade` only for a destination that takes MIDI 1.0 alone, both by the specification's Default Translation. Each packet keeps its `Origin`, so learn reads a value upgraded from MIDI 1.0 at the width it was sent at. | to confirm |
-| D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM and ALSA's sequencer (D118) are its backends so far. | to confirm |
+| D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM, ALSA's sequencer (D118) and CoreMIDI (D121) are its backends so far. | to confirm |
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D117 | [How does an instrument give its notes voices? (D112, D116)](#d117-an-instruments-voices) | `hapto-midi`'s `Poly`, which gives each note one of the plugin's `Voice`s and plays a block with them: it cuts the block at each message, acts on it and renders the voices between. A voice renders by the note's `Expression`, its pitch, pressure, timbre, damper and pan from every source combined, into a `VoiceAudio`: the span's audio in the processor's own layout, whose frames place a mono voice by its pan. Notes are named by id, a key may sound twice, per-note controllers belong to the key as MIDI 2.0 keeps them, the pedals are continuous, and controllers 120 to 127 act as MIDI 1.0 defines them. | decided |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
 | D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. | to confirm |
+| D121 | [How does the app reach a Mac's MIDI devices? (D114, D115, D118)](#d121-the-computers-midi-devices-on-macos) | Through CoreMIDI. The app has one client, made on a thread of its own that runs its run loop, with an input port for each open source and an output port and a thread for each open destination. An input port receives the source's own MIDI version, so a MIDI 1.0 device goes through D114's `Upgrade` as on Windows and Linux, and a MIDI 2.0 device's packets arrive as they came. Every packet keeps the time that CoreMIDI stamped it with. An output's thread hands CoreMIDI each message once it is due, and an output's close ends only the notes and pedals that it left on. A device's endpoint is keyed by CoreMIDI's unique id and a virtual endpoint by its name. | to confirm |
 | D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come. | to confirm |
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
 
@@ -4071,11 +4072,12 @@ forbids.
 **Rust.** Through `hapto-midi-devices`, Hapto's own device layer: a crate of
 layer 4 that only the app links, so a plugin in a host never sees a device. It
 speaks UMP alone, whatever the system's API carries, and builds a backend for
-each system it serves: WinMM, MIDI 1.0 on Windows, and ALSA's sequencer on Linux
-(D118). Windows MIDI Services, MIDI 2.0 on Windows 11 25H2 and later, and
-CoreMIDI come when Hapto runs there; until then a platform has no backend and
-lists no devices. Its calls into the system are a boundary of their own:
-`unsafe` is allowed in the backend's module alone, under the exporters' rules.
+each system it serves. These are WinMM on Windows, which carries MIDI 1.0 alone,
+ALSA's sequencer on Linux (D118) and CoreMIDI on macOS (D121). Windows MIDI
+Services, which carries MIDI 2.0 on Windows 11 25H2 and later, is not built yet,
+and any other platform has no backend and lists no devices. Its calls into the
+system are a boundary of their own: `unsafe` is allowed in the backend's module
+alone, under the exporters' rules.
 
 A device is named by a `DeviceId` that survives the system's renumbering. On
 WinMM it is the device's interface path, or its name for one that has none,
@@ -4091,9 +4093,9 @@ notification.
 once. Every MIDI 1.0 device's messages arrive on group 1, merged, as a host
 hands a plugin its MIDI: so a plugin hears in the app what it hears in a host,
 and a mapping learned in one plays in the other, whichever device opened first.
-On Linux, a MIDI 2.0 device's messages arrive on the groups the device sends
-them on (D118). Open: learn telling two devices apart, which a packet does not
-say.
+On Linux and macOS, a MIDI 2.0 device's messages arrive on the groups the device
+sends them on (D118, D121). Open: learn telling two devices apart, which a
+packet does not say.
 
 The system's thread reads each message as it arrives with `ByteStream`, stamps
 it on one clock, and pushes its packets into a ring made when `Inputs` was. The
@@ -4198,18 +4200,18 @@ as a MIDI 1.0 device has none.
 A thread of each output's own takes each event once its time comes, at once if
 that has passed, so none goes early or is dropped for being late. It downgrades
 the event to MIDI 1.0 by the Default Translation (D114), since every backend
-sends MIDI 1.0 alone for now (D118), so a device's first message always begins
-one that the plugin sent. What MIDI 1.0 has no message for is counted, and so
-are what finds no room, a message a device refuses, and a SysEx it can't take
-whole. A message that a device refuses as busy is sent once more. Once a block
-has handed an output MIDI, the writer sets the output's signal, an event whose
-setting never blocks, and it is the one call the audio thread makes. The
-thread waits on that signal while nothing waits to be sent, and for an event
-due later on a high-resolution timer of its own as well, which ends about a
-millisecond late, the same for every event, so a block's spacing holds. A
-wait's own timeout follows the system's tick, about 15.6 ms. The thread runs
-at the top of the normal priorities, so it wakes on time, and the audio
-thread's own priority stays above it.
+sends MIDI 1.0 alone for now (D118, D121), so a device's first message always
+begins one that the plugin sent. What MIDI 1.0 has no message for is counted,
+and so are what finds no room, a message a device refuses, and a SysEx it can't
+take whole. A message that a device refuses as busy is sent once more. Once a
+block has handed an output MIDI, the writer sets the output's signal, an event
+whose setting never blocks, and it is the one call the audio thread makes. The
+thread waits on that signal while nothing waits to be sent, and for an event due
+later on a high-resolution timer of its own as well, which ends about a
+millisecond late, the same for every event, so a block's spacing holds. A wait's
+own timeout follows the system's tick, about 15.6 ms. The thread runs at the top
+of the normal priorities, so it wakes on time, and the audio thread's own
+priority stays above it.
 
 A SysEx is joined from its packets and sent whole, 256 bytes a call, which the
 thread waits on while the driver sends it, so a slow port holds up only its
@@ -5296,6 +5298,158 @@ notarization.
   crate for every system gates the line on `target_os = "macos"`.
 
 [History](decision-history.md#d123-the-audio-units-bundle)
+
+### D121. The computer's MIDI devices on macOS
+
+**Question and C++ Seam.** How does `hapto-midi-devices` reach the MIDI devices
+of a Mac? (D114, D115, D118) The C++ Seam had no app. midir and RtMidi read a
+Mac's MIDI through CoreMIDI as MIDI 1.0 bytes, and so does JUCE's device layer.
+Since macOS 11, CoreMIDI carries MIDI 1.0 and MIDI 2.0 alike, as UMP in event
+lists, and it translates between the two itself, to the protocol that each input
+port or destination was created with. On a Mac mini with macOS 26.3, its
+translation from MIDI 1.0 to MIDI 2.0 was compared with D114's. It matches for
+notes, velocities, controllers, pressure and pitch bend, and it differs in two
+ways. CoreMIDI carries a bank select only in the next program change, so it
+passes on no controllers 0 and 32, and a later program change carries no bank.
+D114 also passes controllers 0 and 32 on as controllers, and it gives the bank
+to every later program change on the channel. CoreMIDI also sends a registered
+or assignable controller once for each data entry byte, so it sends two when the
+high byte (6) and the low byte (38) arrive at the same time, where D114 joins
+them into one.
+
+**Rust.** The backend is CoreMIDI, through `objc2-core-midi`'s bindings, with
+`unsafe` in the backend's module alone, as in the WinMM and ALSA backends. The
+objc2 project's crates are already in the lockfile through cpal, so the backend
+adds one crate, `objc2-core-midi`, which the project generates from Apple's
+headers as it does the others. It is offered under the Zlib, Apache 2.0 or MIT
+licence, as they are, and the app's macOS part of THIRD-PARTY-NOTICES lists it.
+
+The app has one CoreMIDI client, named after the app. CoreMIDI delivers the
+notifications of every client in a process on the run loop of the thread that
+made the process's first client. On the Mac mini this also held for a client
+made with a block, though the documentation of `MIDIClientCreateWithBlock` says
+that CoreMIDI chooses the thread. So the backend makes its client on a thread of
+its own, which runs its run loop for the life of the process, and runs it again
+if it ever returns. The list's changes then reach the app whether or not its
+main thread runs a run loop. The client is made before the list is first read,
+in case CoreMIDI ties its notifications to its first call of any kind, and a
+client that can't be made is tried again at the next call, as the sequencer's
+list client is. Apple asks an app not to dispose of its last client, because the
+MIDI server may stop, so the client is never disposed of. Each open input is an
+input port of that client, connected to the device's source, and each open
+output is an output port with a thread of its own. CoreMIDI shares every device
+among the apps that connect to it, so no open is refused because another app
+holds the device.
+
+The list holds every source and destination that CoreMIDI lists, except those
+that are offline or private to the app that made them. A device's `DeviceId` is
+built from a key for its endpoint, which is the unique id that CoreMIDI gives
+the endpoint. A virtual endpoint, which an app makes, belongs to no device and
+may get a new id each time its app runs, so its key is its name. A device's
+shown name is CoreMIDI's display name for the endpoint. The watch is the
+client's notification block. It marks the list for the next tick at each
+notification that an object was added, removed or changed, that the setup
+changed, or that a driver had an I/O error, as WinMM's notice and the
+sequencer's announcements do. At a tick, an open device's endpoint is looked up
+in the list again only if CoreMIDI has sent a change notification since the last
+lookup, and the device closes at that tick if the endpoint has left the list. An
+output also counts as left once a send finds its destination gone.
+
+An input's port receives the source's own MIDI version, which the endpoint's
+protocol property gives, so CoreMIDI translates nothing. A MIDI 1.0 source's
+messages arrive as MIDI 1.0 packets, which the backend moves to group 1, as the
+WinMM and ALSA backends put a device's bytes on group 1, and each input's
+`Upgrade` translates them by D114. So a keyboard plays the same on a Mac as on
+Windows, on Linux and in a host. A MIDI 2.0 source's packets go into the ring as
+they came, on their own groups. CoreMIDI calls the port's block with each list
+of packets on a high-priority thread of its own. The block takes a lock that a
+close also takes, so CoreMIDI's thread can wait briefly for a close, and then
+pushes the packets into the input's ring. Each packet keeps the time that
+CoreMIDI stamped it with, converted from the system's host time to the crate's
+clock, rather than the time the block ran. A list that CoreMIDI hands a block
+may hold a packet longer than the 64 words its type declares, so the backend
+reads each packet by its own word count. A close disposes of the port and takes
+the ring back from the block, so a call that comes after it finds nothing to
+push to. A SysEx under way is left with no end, because the close's mark in the
+ring breaks it in the reader, as on Windows and Linux.
+
+An output's thread waits on a dispatch semaphore until the next event in its
+ring is due or the audio thread signals it. The audio thread signals it without
+blocking, because signalling calls into the kernel only to wake a waiting
+thread. Once an event is due, the thread sends it through the output's feed,
+which every backend shares (D115). The feed downgrades it to MIDI 1.0, joins a
+SysEx to send it whole, drops a SysEx and counts it when a message comes on the
+SysEx's group, and keeps what the device holds down. The thread hands CoreMIDI
+each message at once, in an event list of its own, and each SysEx in lists of
+its own. A list holds at most 64 KiB, the most that CoreMIDI takes, so a longer
+SysEx goes out across lists, and a SysEx's packets hold no other message, as
+CoreMIDI asks. Every message goes on group 1, as it would if sent as bytes to a
+MIDI 1.0 device, and CoreMIDI upgrades the lists by its own rules for a MIDI 2.0
+device. Unlike the ALSA backend's output, it paces nothing, and whether a slow
+device keeps up is unchecked, as an Open below says. A close stops the thread,
+which first ends the notes and pedals that the output left on, and nothing else,
+because CoreMIDI shares a device among apps, as the sequencer does on Linux. The
+close then disposes of the port. `MIDIFlushOutput` is never called, because on
+the Mac mini it sent the destination a System Reset.
+
+The backend's tests make virtual endpoints through the app's own client, which
+stand in for devices. These are MIDI 1.0 and MIDI 2.0 sources and MIDI 1.0
+destinations, so the tests need CoreMIDI's server but no hardware, and they run
+in CI's macOS lane. If a test made a client of its own first, on a thread that
+runs no run loop, CoreMIDI would deliver the backend's notifications to that
+thread, and the backend would never get them. Miri can't call into CoreMIDI, so
+macOS has no backend under Miri.
+
+Open: MIDI 2.0 out, as on Linux. A MIDI 2.0 device takes the writer's MIDI 1.0,
+which CoreMIDI upgrades by its own rules.
+
+Open: a real MIDI 2.0 device and a USB device's unplug and replug are unchecked,
+because the Mac mini had no MIDI device. So is whether CoreMIDI keeps a device's
+unique id when the device moves to another socket, and whether a USB device's
+packets carry the time its driver received them.
+
+Open: another app that sends a long SysEx at once, through a virtual port or the
+IAC bus, hands an input more packets in one list than its ring may hold, and
+what doesn't fit is dropped. So does the app's own output looped back through
+the IAC bus. An input's room must hold such a SysEx whole.
+
+Open: on the Mac mini, a process listed no virtual source that another process
+had made, both when the two ran over SSH and when they ran as launch agents, but
+a process's own sources were listed straight away. It is unchecked whether this
+also holds in a desktop session, where it would hide every other app's virtual
+ports from the app.
+
+Open: if other code in the app, such as a plugin's code in the dev host, makes a
+CoreMIDI client before Hapto does, CoreMIDI delivers the notifications on that
+code's thread, so the list follows changes only if that thread runs its run
+loop.
+
+Open: whether a slow device drops part of a long SysEx that is sent to it at
+once. No device here could check it.
+
+Open: as on Linux, a SysEx that a MIDI 2.0 device sends on two of its groups at
+once does not reach the block whole.
+
+**Alternatives.**
+
+- The `coremidi` crate, which wraps CoreMIDI safely but brings crates of its own
+  beside the objc2 project's.
+- Letting CoreMIDI translate a MIDI 1.0 source to MIDI 2.0, which plays a
+  keyboard differently than D114 does everywhere else, as measured above.
+- Reading every source as MIDI 1.0, which drops what a MIDI 2.0 device sends
+  beyond it.
+- A client for each open device, as on Linux, which adds nothing, because each
+  open device already has a port of its own, and every client's notifications
+  reach the same run loop anyway.
+- The client on the app's main thread, whose run loop runs in the app but not in
+  a tool or a test.
+- Handing CoreMIDI each message stamped with the time it is due, so CoreMIDI
+  sends it then. On the Mac mini, a message stamped 200 ms ahead reached a
+  virtual destination 200.0 ms later, and disposing of the port cancelled what
+  CoreMIDI held for later. But the feed's table of what the device holds down
+  would count a note-off as sent before CoreMIDI sent it, so a close that
+  cancelled the note-off would leave its note on.
+- A close that turns notes off, for D118's reason.
 
 ## How to read this
 

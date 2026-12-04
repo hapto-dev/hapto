@@ -41,6 +41,8 @@ impl Direction {
 ///   A USB card with a serial number is keyed by its device's vendor,
 ///   product and serial, and any other card by where it sits on its bus. A
 ///   software port has its client's name and its own.
+/// - On CoreMIDI, it is the unique id that CoreMIDI gives a device's
+///   endpoint, or the name of a virtual endpoint, which an app makes.
 ///
 /// Compare it, keep it and log it, but don't rely on its text.
 ///

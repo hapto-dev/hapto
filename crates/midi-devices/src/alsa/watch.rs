@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::seq::{ANNOUNCE, Caps, Client, Incoming, Parser, Streams, Version};
 use super::signal::Signal;
-use super::worker::{Waiter, Worker};
+use super::worker::{self, Waiter};
+use crate::worker::Worker;
 
 /// A watch that marks the device list for the next tick when a client or
 /// port comes, goes or changes.
@@ -31,7 +32,7 @@ impl Watch {
         client.connect_from(port, ANNOUNCE).ok()?;
         let parser = Parser::new()?;
         let waiter = Waiter::new(client.poll_fds(), Arc::new(Signal::new()))?;
-        Worker::spawn("hapto midi list", waiter, move |waiter| {
+        worker::spawn("hapto midi list", waiter, move |waiter| {
             watch(client, parser, &marked, waiter);
         })
         .map(|worker| Watch { _worker: worker })

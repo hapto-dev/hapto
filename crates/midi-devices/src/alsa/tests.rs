@@ -6,10 +6,11 @@
 //! test reads a sysfs tree that it writes itself.
 
 use hapto_testkit::sync::wait_until;
-use hapto_ump::{Event, EventList, SysEx7, SysExJoin};
+use hapto_ump::Event;
 
 use super::seq::{Caps, Client, Incoming, Parser, Streams, Version};
-use crate::{Device, Devices, Direction, InputsReader, Instant, inputs, outputs};
+use crate::backend_tests::{joined, listed, packets, read_until, sysex};
+use crate::{Devices, Direction, Instant, inputs, outputs};
 
 /// A test's own device, a client with one port that any app may subscribe
 /// to, which leaves when it drops.
@@ -87,53 +88,6 @@ impl Fake {
         });
         bytes
     }
-}
-
-/// Waits until the list holds the device called `name` in `direction`,
-/// and returns it.
-fn listed(name: &str, direction: Direction) -> Device {
-    let mut found = None;
-    wait_until(&format!("{name} to be listed"), || {
-        found = super::list()
-            .into_iter()
-            .find(|device| device.name() == name && device.direction() == direction);
-        found.is_some()
-    });
-    found.expect("listed")
-}
-
-/// Returns the MIDI read into blocks of 512 frames, once `done` accepts it.
-fn read_until(reader: &mut InputsReader, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
-    let mut read = Vec::new();
-    wait_until("the input to read it", || {
-        let mut block = EventList::with_capacity(4096);
-        reader.read(Instant::now(), 512, &mut block);
-        read.extend_from_slice(block.as_slice());
-        done(&read)
-    });
-    read
-}
-
-/// Returns a framed SysEx of `length` data bytes.
-fn sysex(length: usize) -> Vec<u8> {
-    let data = (0..length).map(|place| (place % 0x80) as u8);
-    [0xF0].into_iter().chain(data).chain([0xF7]).collect()
-}
-
-/// Returns the framed SysEx that `events` join into.
-fn joined(events: &[Event]) -> Option<Vec<u8>> {
-    let mut join = SysExJoin::with_room(64 * 1024);
-    events
-        .iter()
-        .find_map(|event| join.push(event).whole.map(|whole| whole.framed().to_vec()))
-}
-
-/// Returns the SysEx7 packets on group 1 that carry `framed`.
-fn packets(framed: &[u8]) -> Vec<Event> {
-    let data = framed.get(1..framed.len().saturating_sub(1)).unwrap_or(&[]);
-    let mut events = Vec::new();
-    SysEx7::packets(0, data, |words| events.push(Event::new(0, words)));
-    events
 }
 
 #[test]
@@ -316,7 +270,7 @@ fn an_output_sends_a_long_sysex_whole_and_its_close_ends_the_note_it_left_on() {
     outputs.open(&device).expect("the test's synth opens");
     let long = sysex(1000);
     let mut sent = vec![Event::new(0, [0x2090_3C64, 0, 0, 0])];
-    sent.extend(packets(&long));
+    sent.extend(packets(0, &long));
     writer.write(Instant::now(), 48_000.0, &sent);
     let expected: Vec<u8> = [0x90, 0x3C, 0x64].into_iter().chain(long).collect();
     let heard = synth.heard(|heard| heard.len() >= expected.len());
@@ -335,7 +289,7 @@ fn a_message_on_a_sysexs_group_drops_the_sysex_as_on_windows() {
     let (mut outputs, mut writer) = outputs(1024);
     outputs.open(&device).expect("the test's synth opens");
     // A SysEx's start, a note on its group, then its end.
-    let mut sent = packets(&sysex(12));
+    let mut sent = packets(0, &sysex(12));
     sent.insert(1, Event::new(0, [0x2090_3C64, 0, 0, 0]));
     writer.write(Instant::now(), 48_000.0, &sent);
     assert_eq!(synth.heard(|heard| heard.len() >= 3), [0x90, 0x3C, 0x64]);

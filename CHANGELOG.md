@@ -7,8 +7,7 @@ may break the API.
 
 ## [Unreleased]
 
-Nothing is released yet. Not built: the CLAP exporter, and the MIDI devices on
-macOS.
+Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
@@ -287,8 +286,9 @@ macOS.
   device's close, or a loss in its ring, ends the notes and pedals it held,
   in both directions, and an output's close never waits more than about a
   second on a device stuck in its driver. The public types are `Send` and
-  `Sync` alike on every system. WinMM is its backend on Windows, and ALSA's
-  sequencer on Linux, where a MIDI 2.0 device comes in as UMP.
+  `Sync` alike on every system. WinMM is its backend on Windows, ALSA's
+  sequencer on Linux, and CoreMIDI on macOS. On Linux and macOS, a MIDI 2.0
+  device's packets come in as the device sent them, on its own groups.
 - `hapto-ump`: `Upgrade::reset` forgets what an upgrade holds, in place, for a
   new source.
 - `hapto-ump`: Universal MIDI Packets: a fixed-capacity event list per block,

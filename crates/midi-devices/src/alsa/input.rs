@@ -14,11 +14,12 @@ use hapto_ump::{ByteStream, MessageType, SysEx7, SysExForm};
 use super::Listed;
 use super::seq::{ANNOUNCE, Address, Caps, Client, Incoming, Parser, Streams, Version};
 use super::signal::Signal;
-use super::worker::{Waiter, Worker};
+use super::worker::{self, Waiter};
 use crate::Instant;
 use crate::error::OpenError;
 use crate::id::{Device, Direction};
 use crate::ring::Producer;
+use crate::worker::Worker;
 
 /// An input, which reads into its ring while open and closes when it drops.
 #[derive(Debug)]
@@ -50,7 +51,7 @@ impl Input {
         let left = Arc::new(AtomicBool::new(false));
         let thread_left = Arc::clone(&left);
         let (address, reading) = (listed.address, Reading::new(producer));
-        Worker::spawn("hapto midi in", waiter, move |waiter| {
+        worker::spawn("hapto midi in", waiter, move |waiter| {
             read(client, parser, address, reading, &thread_left, waiter)
         })
         .map(|worker| Input { left, worker })

@@ -251,11 +251,12 @@ impl OpenDevices for Outputs {
 /// the order the plugin sent them. Its own thread downgrades each to MIDI
 /// 1.0 by the specification's Default Translation, because every backend
 /// sends only MIDI 1.0 for now, and on Linux the kernel upgrades it again
-/// for a MIDI 2.0 device. The thread sends each when its time comes, or at
-/// once if that has passed, so none goes early or is dropped for being late.
-/// On Linux, a burst or a long SysEx goes no faster than a MIDI cable
-/// carries one. A device's first message always begins a message that the
-/// plugin sent, however late in a block the device opened.
+/// for a MIDI 2.0 device, as CoreMIDI does on macOS. The thread sends each
+/// when its time comes, or at once if that has passed, so none goes early or
+/// is dropped for being late. On Linux, a burst or a long SysEx goes no
+/// faster than a MIDI cable carries one. A device's first message always
+/// begins a message that the plugin sent, however late in a block the device
+/// opened.
 ///
 /// - What MIDI 1.0 has no message for is dropped and counted in
 ///   [`untranslated`](Self::untranslated).
