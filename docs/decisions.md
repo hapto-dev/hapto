@@ -153,7 +153,7 @@ comments never cite an id: they state the reason in words, and
 | D114 | [Which MIDI does Hapto pass inside, and how does MIDI 1.0 reach it? (D10, D23, D70)](#d114-midi-20-inside) | MIDI 2.0: `ChannelVoice` reads and writes MIDI 2.0's channel voice messages alone. The engine upgrades MIDI 1.0 on the way in with `Upgrade`, for every exporter, and an exporter downgrades with `Downgrade` only for a destination that takes MIDI 1.0 alone, both by the specification's Default Translation. Each packet keeps its `Origin`, so learn reads a value upgraded from MIDI 1.0 at the width it was sent at. | to confirm |
 | D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM and ALSA's sequencer (D118) are its backends so far. | to confirm |
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
-| D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close sends nothing. | decided |
+| D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes that the output left on. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -4349,21 +4349,26 @@ device, so it cannot miss the news that the device's client or port went. That
 news marks the input left, and the next tick closes it. After an overrun, which
 may have dropped the news, the input asks whether the port is still there.
 
-An output's client speaks MIDI 1.0, since `OutputsWriter` downgrades every
-block, and the kernel upgrades it for a MIDI 2.0 device. The output joins every
-packet, as WinMM's does, so a message on a SysEx's group ends the SysEx under
-way there. Its thread sends each packet as it falls due. The audio thread wakes
-it with a non-blocking eventfd; for a packet due later, its wait's timeout wakes
-it, to within the system's timer slack. The kernel hands a card's port each
-event whole, and drops an event that does not fit the room left in the device's
+An output's client speaks MIDI 1.0, since the output's thread downgrades each
+event, and the kernel upgrades it for a MIDI 2.0 device. The thread sends
+through the same feed as WinMM's (D115), so each event goes at its frame's
+time, a message on a SysEx's group ends the SysEx under way there, and the
+thread keeps what the device holds down. The audio thread wakes it with a
+non-blocking eventfd; for an event due later, its wait's timeout wakes it, to
+within the system's timer slack. The kernel hands a card's port each event
+whole, and drops an event that does not fit the room left in the device's
 buffer, a page by default. So a SysEx goes out in pieces of 256 bytes, and the
 output stays no more than half a page ahead of a MIDI cable's 3,125 bytes a
-second; a device that says it is full is given time to drain. The output hears
-the System client's announcements before it connects to the device, and asks
-after an overrun, as the input does. A close sends nothing. The sequencer shares
-a device among apps, so turning its notes off would cut off another app's notes
-too; as with midir and RtMidi, ending the notes an app leaves on is the app's
-own job.
+second; a device that says it is full is given time to drain. A send waits out
+that pace itself, and a close stops a SysEx between two pieces. The output
+hears the System client's announcements before it connects to the device, and
+asks after an overrun, as the input does.
+
+A close ends the notes and pedals that the output left on, from the feed's
+table, and nothing else. The sequencer shares a device among apps, so turning
+every note off would cut off another app's notes too. The client never blocks
+in a send, the thread waits only for the pace, and a send gives up a second
+into the close, so a close ends however the device drains.
 
 The app runs on Windows alone for now, so until its audio device and window run
 on Linux, only the crate's own API reaches this backend. The backend's tests
@@ -4399,10 +4404,10 @@ only a system running PipeWire, whereas the sequencer runs under PipeWire, JACK
 and bare ALSA alike; JACK's MIDI, which carries MIDI 1.0 bytes and only while a
 JACK server runs; midir, for the reasons D115 gives; the `alsa` crate's
 sequencer wrapper, which is safe but has none of the UMP calls; keying every
-card by where it sits, which forgets a keyboard moved to another socket; and a
-close that turns off every channel's notes, as WinMM's reset does, which cuts
-off another app's notes on a device they share, or one that turns off only the
-notes the app left on, which needs a record of each.
+card by where it sits, which forgets a keyboard moved to another socket; a
+close that turns off every channel's notes, as a WinMM reset does, which cuts
+off another app's notes on a device they share; and a close that sends
+nothing, as midir and RtMidi do, which leaves on every note the app left on.
 
 ## How to read this
 

@@ -1537,7 +1537,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/alsa/seq/list.rs`: `Client::ports`, `Client::has_port`
 - `crates/midi-devices/src/alsa/seq/ump.rs`: module, `Ump`, `ump`
 - `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `UnderWay`
-- `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Sender`, `Line::send`, `Pace`, `send`
+- `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Output::close`, `Sender`, `Sender::sysex`, `Sender::send`, `Line::send`, `Pace`, `send`, `CLOSE_WAIT`
 - `crates/midi-devices/src/alsa/watch.rs`: `Watch`, `watch`
 - `crates/midi-devices/src/alsa/worker.rs`: `Waiter`, `Waiter::wait`, `Worker`
 - `crates/midi-devices/src/alsa/signal.rs`: `Signal`

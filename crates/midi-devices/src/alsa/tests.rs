@@ -298,11 +298,10 @@ fn a_device_that_leaves_is_closed_at_the_tick() {
 #[test]
 fn a_device_that_comes_is_added_at_a_tick() {
     let mut devices = Devices::new();
-    assert!(devices.is_watching());
     let _keys = Fake::keys("coming keys");
     wait_until("a tick to add the device that came", || {
         devices
-            .tick(std::time::Instant::now())
+            .tick()
             .added
             .iter()
             .any(|device| device.name() == "coming keys")
@@ -310,7 +309,7 @@ fn a_device_that_comes_is_added_at_a_tick() {
 }
 
 #[test]
-fn an_output_sends_a_long_sysex_whole_and_its_close_sends_nothing() {
+fn an_output_sends_a_long_sysex_whole_and_its_close_ends_the_note_it_left_on() {
     let mut synth = Fake::synth("played synth");
     let device = listed("played synth", Direction::Output);
     let (mut outputs, mut writer) = outputs(1024);
@@ -322,10 +321,11 @@ fn an_output_sends_a_long_sysex_whole_and_its_close_sends_nothing() {
     let expected: Vec<u8> = [0x90, 0x3C, 0x64].into_iter().chain(long).collect();
     let heard = synth.heard(|heard| heard.len() >= expected.len());
     assert_eq!(heard, expected);
-    // The close joins the thread, and the sequencer passes a direct event on
-    // as it is sent, so the synth already has anything that the close sent.
+    // The close ends key 60, which the output left on, with a note-off at
+    // half velocity, and sends nothing else.
     assert!(outputs.close(device.id()));
-    assert_eq!(synth.taken(), Vec::<u8>::new(), "a close sends nothing");
+    assert_eq!(synth.heard(|heard| heard.len() >= 3), [0x80, 0x3C, 0x40]);
+    assert_eq!(synth.taken(), Vec::<u8>::new());
 }
 
 #[test]
