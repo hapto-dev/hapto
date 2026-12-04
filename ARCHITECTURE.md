@@ -3,10 +3,10 @@
 Hapto is a Rust framework for audio plugins. A plugin declares each parameter
 once, and gets automation, undo, MIDI learn, saved state and a typed React page
 from that one declaration. Hosts see the plugin through an
-[exporter](docs/glossary.md#exporter): VST3 natively, and AU, AUv3, AAX and
-hosting through a generic JUCE adapter driven by a C interface. A UI is one
-React page in a WebView, talking to Rust through a transport the page does not
-choose.
+[exporter](docs/glossary.md#exporter). VST3 and Audio Units version 2 (on
+macOS) are native, and AUv3, AAX and hosting go through a generic JUCE adapter
+that a C interface drives. A UI is one React page in a WebView, talking to Rust
+through a transport the page does not choose.
 
 Three [tiers](docs/glossary.md#tier), dependencies pointing down only. The core
 is `params`, `undo`, `session`, `learn`, `ump` and `audio`. The projections are
@@ -62,14 +62,16 @@ reading how Hapto works inside, start with
   run time in `parts/run_time.rs`), the saved block (`SavedState`), which
   keeps those parameters by [path](docs/glossary.md#path)
   (`state/run_time.rs`), and
-  the exporters behind features: `vst3`, and `cabi` (the C interface and
-  generated `include/hapto.h`). The exporters are thin shells over one core,
+  the exporters behind features: `vst3`, `au` (Audio Units version 2, on
+  macOS, in `au/`), and `cabi` (the C interface and generated
+  `include/hapto.h`). The exporters are thin shells over one core,
   `engine`, which holds the plugin's life and builds with no feature. CLAP is
   planned, not built. A plugin's editor is an `Editor` (`editor.rs`), which
   knows no toolkit; `engine/editor.rs` drives one for each view a host asks
   for, and the VST3 exporter's view is `vst3/view.rs`, with each system's
-  window type in a file of its own in `vst3/view/`. The `standalone`
-  exporter (`standalone.rs`) drives the same engine for an app with no host.
+  window type in a file of its own in `vst3/view/`. The Audio Units
+  exporter's view is `au/view.rs`. The `standalone` exporter (`standalone.rs`)
+  drives the same engine for an app with no host.
 - `crates/bridge`: the page protocol, its native side (`Dispatcher`, which
   answers a page and tells it of every change to the parameters and to the
   values a plugin binds for it in `Values`), and the TypeScript generated from
@@ -150,9 +152,10 @@ Read these in order to change what happens to a block.
    them (`parts.rs`), and `activate`, which builds the `Processor`.
    `examples/eq/src/lib.rs` is a whole one, `examples/eq/src/params.rs` its
    parameters; `examples/gain/src/lib.rs` adds undo, a saved value and learn.
-2. An exporter (`vst3/component.rs`, `cabi/instance.rs`) turns the host's calls
-   into calls on `Engine` (`crates/host/src/engine/mod.rs`), which holds the
-   instance's life: building the plugin,
+2. An exporter (`vst3/component.rs`, `cabi/instance.rs`, `au/selectors.rs`)
+   turns the host's calls into calls on `Engine`
+   (`crates/host/src/engine/mod.rs`), which holds the instance's life: building
+   the plugin,
    [activation](docs/glossary.md#activation), the
    [tick](docs/glossary.md#tick), what the host is told, teardown. The table
    below maps each entry point to its `Engine` method.
@@ -212,30 +215,33 @@ Read these in order to change what happens to a block.
    of state it does not list][unlisted]).
 
 `HostLink` (`engine/mod.rs`) is how a shell tells the engine what its host is
-like. `QUEUES` says whether the host sends automation as queues with each block:
-VST3 does, the C interface does not. `ACTIVATION_TELLS_LATENCY` says whether the
-host reads the latency as an activation returns. The engine is generic over it,
-so one engine serves both shells.
+like. `QUEUES` says whether the host sends automation as queues with each
+block. VST3 does, and the C interface and Audio Units don't.
+`ACTIVATION_TELLS_LATENCY` says whether the host reads the latency as an
+activation returns. The engine is generic over it, so one engine serves every
+shell.
 
-| Host's call | VST3 (`vst3/component.rs`; the controller half in `vst3/component/controller.rs`) | C interface (`cabi/mod.rs`) | Standalone (`standalone.rs`) | `Engine` method |
-| --- | --- | --- | --- | --- |
-| One block, with its automation | `process` | `process` | `StandaloneAudio::process`, with no automation | `process` |
-| A write outside a block | `setParamNormalized` | `set` | none | `controller_write` (VST3), `host_write` (C) |
-| Start or stop processing | `setProcessing` | none | none | `set_processing` |
-| Reset the processor | a stop in `setProcessing` | `reset` | `reset` | `request_reset` |
-| Activate or deactivate | `setActive` | `activate`, `deactivate` | `activate`, `deactivate` | `activate`, `deactivate` |
-| A tick | the exporter's timer | `idle` | the app's `tick` | `tick`, `idle` |
-| The editor's view | `createView`, then the view's `attached`, `onSize`, `setContentScaleFactor`, `removed` (`vst3/view.rs`) | none | `editor`, then `StandaloneEditor`'s `open`, `set_size`, `set_scale`, `close` | `editor`, then the view's `EditorSlot` |
+| Host's call | VST3 (`vst3/component.rs`; the controller half in `vst3/component/controller.rs`) | C interface (`cabi/mod.rs`) | Audio Units (`au/selectors.rs`) | Standalone (`standalone.rs`) | `Engine` method |
+| --- | --- | --- | --- | --- | --- |
+| One block, with its automation | `process` | `process` | `Render`, with no automation | `StandaloneAudio::process`, with no automation | `process` |
+| A write outside a block | `setParamNormalized` | `set` | `SetParameter`, `ScheduleParameters` | none | `controller_write` (VST3), `host_write` (C, Audio Units) |
+| Start or stop processing | `setProcessing` | none | none | none | `set_processing` |
+| Reset the processor | a stop in `setProcessing` | `reset` | `Reset` | `reset` | `request_reset` |
+| Activate or deactivate | `setActive` | `activate`, `deactivate` | `Initialize`, `Uninitialize` | `activate`, `deactivate` | `activate`, `deactivate` |
+| A tick | the exporter's timer | `idle` | the exporter's timer | the app's `tick` | `tick`, `idle` |
+| The editor's view | `createView`, then the view's `attached`, `onSize`, `setContentScaleFactor`, `removed` (`vst3/view.rs`) | none | the `CocoaUI` property's view factory, then the view's `setFrameSize:` and `dealloc` (`au/view.rs`) | `editor`, then `StandaloneEditor`'s `open`, `set_size`, `set_scale`, `close` | `editor`, then the view's `EditorSlot` |
 
 To prove a change, run the tests that reach it. `engine/tests.rs` tests each of
-the engine's rules through both exporters with one body.
+the engine's rules through every exporter with one body.
 `examples/eq/tests/matrix.rs` and `overflow.rs` drive the example EQ through
-both exporters across block sizes, rates and layouts, and with automation that
-overflows the room. The allocation gates (`alloc_gate.rs` in `crates/host/tests`
-and `examples/eq/tests`) fail on an allocation in the block. The loom models
+the VST3 exporter and the C interface across block sizes, rates and layouts, and
+with automation that overflows the room. The allocation gates (`alloc_gate.rs`
+in `crates/host/tests` and `examples/eq/tests`) fail on an allocation in the
+block. The loom models
 check the hand-offs (`scripts/run-loom.py`): the parameter cell, the host event
 drain, learn's staged value and its capture staging, and in
-`boundary/loom_models.rs` the main-thread state and the processor slot.
+`boundary/loom_models.rs` the main-thread state, the processor slot and the
+Audio Units exporter's MIDI queue.
 [docs/testing.md](docs/testing.md) says what each proves and how to run it, and
 which audio-path modules deny the lints that refuse indexing, `unwrap` and
 unchecked arithmetic.
@@ -257,7 +263,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   over it ([a load and a replay][load]). A user's gesture still open when the
   load lands, a lone write included, keeps its value from before the gesture,
   and undoing it writes that value.
-- `unsafe` is denied workspace-wide. Only `host`'s `vst3`, `cabi` and
+- `unsafe` is denied workspace-wide. Only `host`'s `vst3`, `cabi`, `au` and
   `standalone` modules and the `boundary`, `engine` and `faults` modules they
   share allow it, and `midi-devices`' system backends (`winmm`, `alsa`), with a
   `// SAFETY:` comment on every block.
@@ -325,11 +331,12 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   what order. The engine reaches the parts through a `Driver`, which does not
   keep them alive, so a plugin that drops its parts is not ticked. The JUCE
   adapter ticks through JUCE on every platform, and the standalone app from its
-  window's event loop. The VST3 exporter runs its own timer, on the host's run
-  loop on Linux, and refuses to build for a platform other than Windows, macOS
-  and Linux. There nothing would tick it: no edit would reach the host, and a
-  load would never apply session sections to their participants ([what ticks a
-  plugin][tick], [when a restore applies][applies]).
+  window's event loop. The Audio Units exporter runs its own timer on the run
+  loop of the thread that opened the instance. The VST3 exporter runs its own
+  timer, on the host's run loop on Linux, and refuses to build for a platform
+  other than Windows, macOS and Linux. There nothing would tick it: no edit
+  would reach the host, and a load would never apply session sections to their
+  participants ([what ticks a plugin][tick], [when a restore applies][applies]).
 - Audio: owns the processor and learn's audio side, and never waits. A host
   write may arrive here, and so may the C interface's `get`, which the JUCE
   adapter's parameter reads call there ([the C interface][cabi]). The audio
@@ -339,9 +346,12 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   the parameter store, and the latency, tail and layout the main thread last
   read. None touches the plugin ([whether a plugin must be Send][send]).
 - Which thread is main: VST3 builds the plugin at `initialize`, on the thread
-  that calls it, which stays its main thread. The C interface keeps a plugin
-  that is not `Send` on the thread that called `create`, and lends one that is
-  `Send` to each main-thread call in turn, on any thread (a
+  that calls it, which stays its main thread, and the Audio Units exporter
+  builds it at `Open` the same way. When that thread is the process's main
+  thread, an Audio Units `Initialize` or `Uninitialize` from another thread
+  runs there, as macOS's out-of-process hosting needs. The C interface keeps a
+  plugin that is not `Send` on the thread that called `create`, and lends one
+  that is `Send` to each main-thread call in turn, on any thread (a
   [loan](docs/glossary.md#loan)). The state is `MainThread` (`boundary.rs`),
   bound to one thread or lent call by call. Lent state holds nothing that is
   not `Send`: such a plugin keeps no parts, and the engine keeps no driver and

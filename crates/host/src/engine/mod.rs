@@ -11,32 +11,32 @@
 //! [`Engine::release`] says it may.
 
 mod automation;
-#[cfg(any(feature = "vst3", feature = "standalone"))]
+#[cfg(hapto_editor)]
 mod editor;
-#[cfg(any(feature = "vst3", feature = "standalone"))]
+#[cfg(hapto_editor)]
 pub(crate) mod module;
 mod process;
-#[cfg(feature = "vst3")]
+#[cfg(hapto_native_format)]
 pub(crate) mod timer;
-#[cfg(feature = "vst3")]
+#[cfg(hapto_native_format)]
 mod timer_slot;
 
-#[cfg(all(test, any(feature = "vst3", feature = "cabi")))]
+#[cfg(all(test, hapto_hosted))]
 mod tests;
 
 use std::cell::{Cell, RefCell};
-#[cfg(any(feature = "vst3", feature = "standalone"))]
+#[cfg(hapto_editor)]
 use std::fmt::Display;
 use std::num::NonZeroUsize;
-#[cfg(any(feature = "vst3", feature = "standalone"))]
+#[cfg(hapto_editor)]
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-#[cfg(feature = "vst3")]
+#[cfg(hapto_native_format)]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
-#[cfg(any(feature = "vst3", feature = "cabi"))]
+#[cfg(hapto_hosted)]
 use hapto_params::ParamId;
 use hapto_params::{AudioParams, HostEvent, HostEventDrain, ParamSet};
 use hapto_ump::Upgrade;
@@ -47,22 +47,26 @@ pub(crate) use automation::MAX_SKIPPED_QUEUES;
 #[cfg(all(test, feature = "vst3"))]
 pub(crate) use automation::Point;
 pub(crate) use automation::Points;
-#[cfg(any(feature = "vst3", feature = "standalone"))]
+#[cfg(hapto_editor)]
 pub(crate) use editor::{EditorSlot, Opened};
-#[cfg(any(feature = "vst3", feature = "cabi"))]
+#[cfg(hapto_hosted)]
 pub(crate) use process::MidiIn;
-#[cfg(any(feature = "vst3", feature = "cabi", feature = "standalone"))]
+#[cfg(hapto_exporter)]
 pub(crate) use process::Outcome;
-#[cfg(any(feature = "vst3", feature = "cabi"))]
+#[cfg(hapto_hosted)]
 pub(crate) use process::SYSEX_BYTES;
+#[cfg(hapto_native_format)]
+pub(crate) use process::sysex_data;
 use process::{Active, PendingReset, install};
 #[cfg(feature = "vst3")]
 pub(crate) use process::{Rank, Role};
-#[cfg(feature = "vst3")]
+#[cfg(hapto_native_format)]
 use timer::{Handle, Timer};
 #[cfg(feature = "vst3")]
 use timer_slot::FrameLoops;
 
+#[cfg(hapto_editor)]
+use crate::ParentWindow;
 #[cfg(feature = "cabi")]
 use crate::boundary::Patience;
 use crate::boundary::{AudioSlot, Lent, MainThread, Refused};
@@ -285,7 +289,7 @@ struct OnThread {
     /// activations, and gives each activation learn's audio side.
     driver: Driver,
     /// The timer that ticks the instance.
-    #[cfg(feature = "vst3")]
+    #[cfg(hapto_native_format)]
     timer: RefCell<Option<Timer>>,
     /// The run loops that editors' frames offer, when they drive the timer
     /// because the host passed the instance no run loop of its own. It's
@@ -294,8 +298,12 @@ struct OnThread {
     frames: RefCell<Option<FrameLoops>>,
     /// The editors the plugin handed out, one for each view a host asked
     /// for, as long as the view keeps it; each tick ticks the open ones.
-    #[cfg(any(feature = "vst3", feature = "standalone"))]
+    #[cfg(hapto_editor)]
     editors: RefCell<Vec<Weak<EditorSlot>>>,
+    /// The editor that the plugin made when the Audio Units instance opened,
+    /// kept for the first view.
+    #[cfg(hapto_au)]
+    spare: RefCell<Option<Rc<EditorSlot>>>,
 }
 
 impl<P: Plugin, H> Main<P, H> {
@@ -405,7 +413,7 @@ pub(crate) struct Engine<P: Plugin, H> {
     /// nothing more.
     released: AtomicBool,
     /// The running timer's handle, which detaches it from any thread.
-    #[cfg(feature = "vst3")]
+    #[cfg(hapto_native_format)]
     timer_handle: Mutex<Option<Handle>>,
     /// Room for a block's automation, taken by the audio thread only.
     automation: AudioSlot<Automation>,
@@ -494,12 +502,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             ticking: Cell::new(false),
             on_thread: Some(OnThread {
                 driver,
-                #[cfg(feature = "vst3")]
+                #[cfg(hapto_native_format)]
                 timer: RefCell::new(None),
                 #[cfg(feature = "vst3")]
                 frames: RefCell::new(None),
-                #[cfg(any(feature = "vst3", feature = "standalone"))]
+                #[cfg(hapto_editor)]
                 editors: RefCell::new(Vec::new()),
+                #[cfg(hapto_au)]
+                spare: RefCell::new(None),
             }),
         };
         let automation = Automation::new(set.len(), H::QUEUES);
@@ -513,7 +523,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             processing: AtomicBool::new(false),
             reset: PendingReset::new(),
             released: AtomicBool::new(false),
-            #[cfg(feature = "vst3")]
+            #[cfg(hapto_native_format)]
             timer_handle: Mutex::new(None),
             automation: AudioSlot::new(automation),
             audio: AudioSlot::new(None),
@@ -578,9 +588,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.answers.tail.load(Ordering::Acquire)
     }
 
-    /// A host write that always lands: one the C interface's host makes, on
-    /// any thread.
-    #[cfg(feature = "cabi")]
+    /// A host write that always lands, as the C interface's host and an Audio
+    /// Units host make one, on any thread.
+    #[cfg(any(feature = "cabi", hapto_au))]
     pub(crate) fn host_write(&self, id: ParamId, normalized: f64) {
         self.host.host_write(id, normalized);
     }
@@ -642,7 +652,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 
     /// Whether the processor in the audio slot came with learn's audio side;
     /// `None` with no processor there.
-    #[cfg(all(test, any(feature = "vst3", feature = "cabi")))]
+    #[cfg(all(test, hapto_hosted))]
     pub(crate) fn holds_learn_audio(&self) -> Option<bool> {
         self.audio
             .hold()
@@ -826,7 +836,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             Err(_) => return,
         }
         self.tell_host(main);
-        #[cfg(any(feature = "vst3", feature = "standalone"))]
+        #[cfg(hapto_editor)]
         self.tick_editors(main);
     }
 
@@ -834,9 +844,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// it for the tick as long as the view keeps it. `None` when the plugin
     /// has none, and when it is busy in a call that reached the host, which
     /// counts as a fault.
-    #[cfg(any(feature = "vst3", feature = "standalone"))]
+    #[cfg(hapto_editor)]
     pub(crate) fn editor(&self, main: &Main<P, H>) -> Option<Rc<EditorSlot>> {
         let on_thread = main.on_thread.as_ref()?;
+        #[cfg(hapto_au)]
+        if let Some(spare) = on_thread.spare.borrow_mut().take() {
+            return Some(spare);
+        }
         let Ok(mut plugin) = main.plugin.try_borrow_mut() else {
             self.faults.record(Fault::Reentered);
             return None;
@@ -853,13 +867,47 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         Some(slot)
     }
 
+    /// Asks the plugin for an editor and keeps it for the next view, so a
+    /// host can learn whether there is one before it asks for a view.
+    /// Returns whether the plugin made one.
+    #[cfg(hapto_au)]
+    pub(crate) fn keep_editor(&self, main: &Main<P, H>) -> bool {
+        let Some(on_thread) = &main.on_thread else {
+            return false;
+        };
+        let made = self.editor(main);
+        let has = made.is_some();
+        *on_thread.spare.borrow_mut() = made;
+        has
+    }
+
+    /// Opens `slot`'s editor in `parent`, and counts an open that failed or
+    /// panicked as a fault with its reason. `busy` is the reason for an open
+    /// that the editor's call in progress refused, in the shell's terms.
+    #[cfg(hapto_editor)]
+    pub(crate) fn open_editor(
+        &self,
+        slot: &EditorSlot,
+        parent: &ParentWindow,
+        busy: &'static str,
+    ) -> Opened {
+        let opened = slot.open(parent);
+        match &opened {
+            Opened::Yes | Opened::Already => {}
+            Opened::Busy => self.editor_failed(&busy),
+            Opened::Failed(error) => self.editor_failed(error),
+            Opened::Panicked => self.editor_panicked(),
+        }
+        opened
+    }
+
     /// Ticks each open editor, after the plugin's idle and what it told the
     /// host. An editor's tick may reach the host, which may call back in,
     /// even to make or drop a view, so the list is borrowed for one editor at
     /// a time; and an editor still in a call of its own is passed over. An
     /// editor whose tick panics is a fault and is closed, and the editors
     /// after it still tick.
-    #[cfg(any(feature = "vst3", feature = "standalone"))]
+    #[cfg(hapto_editor)]
     fn tick_editors(&self, main: &Main<P, H>) {
         let Some(on_thread) = &main.on_thread else {
             return;
@@ -882,10 +930,32 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
+    /// Closes each editor that a view still holds open. Each close is guarded
+    /// on its own, so the editors after one that panics still close.
+    #[cfg(hapto_editor)]
+    fn close_editors(&self, main: &Main<P, H>) {
+        let Some(on_thread) = &main.on_thread else {
+            return;
+        };
+        #[cfg(hapto_au)]
+        if let Ok(mut spare) = on_thread.spare.try_borrow_mut() {
+            let spare = spare.take();
+            self.guard((), || drop(spare));
+        }
+        // Taken out, so a close that reaches the host finds the list free.
+        let editors = match on_thread.editors.try_borrow_mut() {
+            Ok(mut editors) => std::mem::take(&mut *editors),
+            Err(_) => return,
+        };
+        for slot in editors.iter().filter_map(Weak::upgrade) {
+            self.guard((), || slot.close());
+        }
+    }
+
     /// Records an editor that failed to open, with `reason`, the editor's
     /// or Hapto's, as [`faults`](crate::faults) says.
-    #[cfg(any(feature = "vst3", feature = "standalone"))]
-    pub(crate) fn editor_failed(&self, reason: &dyn Display) {
+    #[cfg(hapto_editor)]
+    fn editor_failed(&self, reason: &dyn Display) {
         self.faults.record_with_reason(
             Fault::NoEditor,
             || format!("{} (instance {})", P::INFO.name, self.number),
@@ -895,8 +965,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 
     /// Records an editor that panicked inside its `open` or its tick, which
     /// was caught there.
-    #[cfg(any(feature = "vst3", feature = "standalone"))]
-    pub(crate) fn editor_panicked(&self) {
+    #[cfg(hapto_editor)]
+    fn editor_panicked(&self) {
         self.faults.record(Fault::Panic);
     }
 
@@ -986,6 +1056,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Hapto's side stays memory-safe. A VST3 handler is held by the engine's
     /// own reference. The C interface's callbacks, though, are the host's,
     /// which `hapto.h` keeps valid only until `destroy` returns.
+    ///
+    /// A release closes each editor that is still open, because an Audio
+    /// Units host may keep the editor's view after it closes the instance.
     pub(crate) fn release(&self) -> Release {
         self.guard(Release::Leak, || {
             let main = match self.main.lend() {
@@ -1001,10 +1074,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 self.deactivate(&main);
                 return Release::Leak;
             }
-            #[cfg(feature = "vst3")]
+            #[cfg(hapto_native_format)]
             if let Some(on_thread) = &main.on_thread {
                 self.stop_timer(&mut on_thread.timer.borrow_mut());
             }
+            #[cfg(hapto_editor)]
+            self.close_editors(&main);
             self.deactivate(&main);
             self.finish_edits(&main);
             self.report_faults();
@@ -1029,7 +1104,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// detaches the timer, which leaks with it, from its tick.
     fn leave(&self) {
         self.released.store(true, Ordering::Release);
-        #[cfg(feature = "vst3")]
+        #[cfg(hapto_native_format)]
         self.detach_timer();
     }
 }

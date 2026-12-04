@@ -22,6 +22,10 @@ use std::time::{Duration, Instant};
 use crate::faults::{Fault, record_fault};
 
 mod channels;
+// The Audio Units exporter's MIDI queue, which its unit tests and loom model
+// build on every system.
+#[cfg(any(hapto_au, loom, test))]
+pub(crate) mod queue;
 mod window;
 
 pub(crate) use channels::Channels;
@@ -31,7 +35,7 @@ pub use window::ParentWindow;
 /// it panics: a panic must never unwind into the host, which would abort
 /// it. Not for the audio thread, since a fault here is reported at once.
 #[cfg_attr(
-    not(any(feature = "vst3", feature = "cabi", feature = "standalone", test)),
+    not(any(hapto_exporter, test)),
     expect(
         dead_code,
         reason = "only a format's entry points run outside an instance"
@@ -322,10 +326,10 @@ impl<T> MainThread<T> {
     /// made unbound, on any thread. The call binds nothing and lends
     /// nothing.
     #[cfg_attr(
-        not(any(feature = "vst3", test)),
+        not(any(hapto_native_format, test)),
         expect(
             dead_code,
-            reason = "only the VST3 shell starts a timer on its owner thread"
+            reason = "only the VST3 and Audio Units shells start a timer on its owner thread"
         )
     )]
     pub(crate) fn owned(&self) -> Option<&T> {

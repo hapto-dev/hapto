@@ -12,6 +12,9 @@ macOS.
 
 ### Changed
 
+- `hapto-host`: an instance's release closes each editor that a view still
+  holds open, in every exporter, because an Audio Units host may close an
+  instance while it still shows the view.
 - **Breaking for a Windows build.** The VST3 exporter lays out the class id as
   each system's VST3 reads one: in COM's order on Windows, whose first three
   fields are little-endian. A host now shows the manifest's `vst3-class-id` as
@@ -495,6 +498,17 @@ macOS.
 - `hapto-host`: `vst3::TestHost::fire_run_loop_timers` calls each timer on the
   test host's run loop once, as a host's loop does when a timer is due. On
   Linux the exporter's own timer is there.
+- `hapto-host`: the Audio Units exporter, under the `au` feature on macOS.
+  `export_au!` exports a plugin as an Audio Unit of version 2, whose type is
+  `aufx`, `aumf` or `aumu` by its category and MIDI input, and refuses an
+  effect with no layout that has inputs. It lists the parameters with their
+  ranges, units, text and display curves, takes MIDI 1.0, which the engine
+  upgrades to MIDI 2.0, and SysEx, keeps the saved block in the class info,
+  reads the state that the JUCE adapter's component saved, and offers the
+  plugin's editor as a Cocoa view. With the `test-host` feature,
+  `au::TestHost` drives a plugin through AudioToolbox. MIDI out, factory
+  presets, the context name, the CPU load and AUv3 are to come, and
+  `cargo hapto` is to build the bundle.
 - `bench`: the comparison of the example EQ against the same EQ in plain JUCE,
   with its reports in `bench/reports`.
 - Guarantees the tests keep: the audio path never allocates (allocation gates),

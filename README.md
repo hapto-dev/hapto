@@ -1,10 +1,10 @@
 # Hapto
 
 Declare a plugin parameter once, in Rust, and it is automation-correct,
-undo-clean and persisted. VST3 sees it natively; AU, AAX and hosting see it
-through a generic JUCE adapter driven by a generated C header. MIDI learn and a
-typed React page are built on the same declaration, though neither reaches a
-plugin in a host yet ([Status](#status)).
+undo-clean and persisted. VST3 and Audio Units see it natively, and AUv3, AAX
+and hosting through a generic JUCE adapter driven by a generated C header. MIDI
+learn and a typed React page are built on the same declaration, though neither
+reaches a plugin in a host yet ([Status](#status)).
 
 ## Purpose
 
@@ -31,14 +31,14 @@ versioning](https://semver.org/): before 1.0, a minor version may break the API.
 [CHANGELOG.md](CHANGELOG.md) says what each version holds.
 
 - **Built:** the core crates, the VST3 exporter (Windows, macOS and Linux, with
-  a plugin's editor in the host's window on all three), the C interface and the
-  generic JUCE adapter, the page's React hooks and protocol and the native side
-  that answers the page, MIDI in and out through the VST3 exporter, the C
-  interface and the standalone app's devices, the example gain, the example EQ,
-  the MIDI probe, the standalone app and its dev host on Windows, Linux and
-  macOS, `cargo hapto`, and the comparison against plain JUCE.
-- **Not built:** the CLAP exporter, and the MIDI devices on macOS.
-  [ROADMAP.md](ROADMAP.md) says what comes next.
+  a plugin's editor in the host's window on all three), the Audio Units exporter
+  (AUv2, macOS), the C interface and the generic JUCE adapter, the page's React
+  hooks, protocol and native side, MIDI in and out through the VST3 exporter,
+  the C interface and the standalone app's devices, the example gain, the
+  example EQ, the MIDI probe, the standalone app and its dev host on Windows,
+  Linux and macOS, `cargo hapto`, and the comparison against plain JUCE.
+- **Not built:** the CLAP exporter, the MIDI devices on macOS, and the Audio
+  Units bundle in `cargo hapto`. [ROADMAP.md](ROADMAP.md) says what comes next.
 
 ## Start here
 
@@ -87,11 +87,9 @@ cd examples/gain/page && npm ci && npm run typecheck && npm run build
 ```
 
 These are the checks a change most often trips. Run the scripts with `python3`
-(`python` on Windows), from a git checkout with `git` on the path: the comment
-check reads the files git tracks. CI runs more, the release allocation gates
-and the loom models among them: [docs/testing.md](docs/testing.md) lists every
-lane and what it proves. [CONTRIBUTING.md](CONTRIBUTING.md) says how a change
-reaches `main`.
+(`python` on Windows) in a git checkout with `git` on the path, which the
+comment check needs. [docs/testing.md](docs/testing.md) lists the rest that CI
+runs, and [CONTRIBUTING.md](CONTRIBUTING.md) says how a change reaches `main`.
 
 ## Licence
 

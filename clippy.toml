@@ -1,2 +1,2 @@
 # Words doc comments may use without backticks, on top of clippy's own list ("..").
-doc-valid-idents = ["WebView", "WebView2", "WebKitGTK", "WKWebView", "WebKit", "AppKit", "GLib", "XEmbed", "XTest", "XWayland", "CMake", "AArch64", "SysEx", "SysEx7", "SysEx8", "AUv3", "WinMM", "CoreMIDI", "PipeWire", ".."]
+doc-valid-idents = ["WebView", "WebView2", "WebKitGTK", "WKWebView", "WebKit", "AppKit", "GLib", "XEmbed", "XTest", "XWayland", "CMake", "AArch64", "SysEx", "SysEx7", "SysEx8", "AUv2", "AUv3", "AudioToolbox", "CoreFoundation", "GarageBand", "MusicDevice", "WinMM", "CoreMIDI", "PipeWire", ".."]

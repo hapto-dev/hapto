@@ -79,6 +79,10 @@ impl EditorSlot {
     /// passes any other over, since a NaN never equals the scale the editor
     /// was told last, so telling it would go on for ever; the VST3 view asks
     /// too, to answer the host that it refused one.
+    #[cfg_attr(
+        not(any(feature = "vst3", feature = "standalone", test)),
+        expect(dead_code, reason = "AppKit scales the Audio Units view itself")
+    )]
     pub(crate) fn takes_scale(scale: f64) -> bool {
         scale.is_finite() && scale > 0.0
     }
@@ -103,11 +107,19 @@ impl EditorSlot {
     }
 
     /// The scale the host gave last, 1 until it gives one.
+    #[cfg_attr(
+        not(any(feature = "vst3", feature = "standalone", test)),
+        expect(dead_code, reason = "AppKit scales the Audio Units view itself")
+    )]
     pub(crate) fn scale(&self) -> f64 {
         self.scale.get()
     }
 
     /// Whether it is open, or opening.
+    #[cfg_attr(
+        not(any(feature = "vst3", feature = "standalone")),
+        expect(dead_code, reason = "only the VST3 view and the standalone app ask")
+    )]
     pub(crate) fn is_open(&self) -> bool {
         self.phase.get() != Phase::Closed
     }
@@ -184,6 +196,10 @@ impl EditorSlot {
     /// Takes the scale the host gave, as [`set_size`](Self::set_size) takes
     /// a size. Returns whether it changed. One no editor
     /// [takes](Self::takes_scale) is passed over, whoever gives it.
+    #[cfg_attr(
+        not(any(feature = "vst3", feature = "standalone", test)),
+        expect(dead_code, reason = "AppKit scales the Audio Units view itself")
+    )]
     pub(crate) fn set_scale(&self, scale: f64) -> bool {
         if !Self::takes_scale(scale) {
             return false;

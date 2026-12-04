@@ -27,13 +27,14 @@ impl Handle {
         match self {}
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "vst3"))]
     pub(super) fn is_detached(self) -> bool {
         match self {}
     }
 }
 
 /// Does nothing, because no timer registered anything.
+#[cfg(feature = "vst3")]
 pub(super) fn unregister() {}
 
 /// Waits out `period`, because there is no loop to run.

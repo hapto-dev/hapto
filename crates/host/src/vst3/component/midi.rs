@@ -61,7 +61,7 @@ use super::super::events::{
 };
 use super::Component;
 use crate::Plugin;
-use crate::engine::{MidiIn, Rank, Role};
+use crate::engine::{MidiIn, Rank, Role, sysex_data};
 use crate::vst3::text::{copy_utf16, read_utf16};
 use hapto_ump::controller::{NRPN_LSB, RPN_MSB};
 
@@ -936,9 +936,7 @@ fn expression(value: &NoteExpressionValueEvent, offset: u32, notes: &Notes, midi
 /// room for the `after` events still to read, is dropped whole and counted
 /// once, before a packet is built, as [`MidiIn::admit_sysex`] says.
 fn sysex(bytes: &[u8], offset: u32, after: usize, midi: &mut MidiIn<'_>) {
-    let data = bytes.strip_prefix(&[0xF0]).unwrap_or(bytes);
-    let data = data.strip_suffix(&[0xF7]).unwrap_or(data);
-    midi.push_sysex(offset, data, after);
+    midi.push_sysex(offset, sysex_data(bytes), after);
 }
 
 /// Returns a note's channel and key, if both are in range.

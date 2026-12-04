@@ -339,22 +339,11 @@ impl<P: Plugin> IPlugViewTrait for View<P> {
             let Some(parent) = system::parent_window(parent) else {
                 return kInvalidArgument;
             };
-            match slot.open(&parent) {
+            let busy = "the host attached the view again while the editor was still in a \
+                        call, so it stays closed until the next attach";
+            match self.engine().open_editor(slot, &parent, busy) {
                 Opened::Yes => kResultOk,
-                Opened::Already => kResultFalse,
-                Opened::Busy => {
-                    self.engine().editor_failed(
-                        &"the host attached the view again while the editor was still \
-                          in a call, so it stays closed until the next attach",
-                    );
-                    kResultFalse
-                }
-                Opened::Failed(error) => {
-                    self.engine().editor_failed(&error);
-                    kResultFalse
-                }
-                Opened::Panicked => {
-                    self.engine().editor_panicked();
+                Opened::Already | Opened::Busy | Opened::Failed(_) | Opened::Panicked => {
                     kResultFalse
                 }
             }

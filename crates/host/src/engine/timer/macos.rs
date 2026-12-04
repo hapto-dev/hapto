@@ -71,7 +71,7 @@ impl Handle {
 
     /// Returns whether the `CFRunLoopTimer` was invalidated, as a detached
     /// one is. Only a leaked timer's `CFRunLoopTimer` is still alive to ask.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "vst3"))]
     pub(super) fn is_detached(self) -> bool {
         #[link(name = "CoreFoundation", kind = "framework")]
         unsafe extern "C" {
@@ -154,6 +154,7 @@ unsafe extern "C" fn callout(_timer: CFRunLoopTimerRef, info: *mut c_void) {
 }
 
 /// Does nothing, because the timers register no class.
+#[cfg(feature = "vst3")]
 pub(super) fn unregister() {}
 
 // The run loop's calls that only the test helpers below make.

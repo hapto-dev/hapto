@@ -225,7 +225,7 @@ impl<P: Plugin> Component<P> {
     }
 
     /// The engine, once `initialize` built it.
-    fn engine(&self) -> Option<&Engine<P, Handler>> {
+    pub(crate) fn engine(&self) -> Option<&Engine<P, Handler>> {
         // SAFETY: the box came from `Box::leak` in `initialize`, and only
         // `Drop` frees it, so it is live while `&self` is, and only ever
         // shared.
