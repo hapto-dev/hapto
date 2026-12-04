@@ -155,7 +155,7 @@ comments never cite an id: they state the reason in words, and
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
-| D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. The dev host is not built yet. | to confirm |
+| D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -3517,41 +3517,41 @@ lockfile pins the crates it builds.
 - **`dev`** runs the plugin while its author edits it (D110): its standalone
   binary, a `bin` target that needs the crate's `standalone` feature, in debug
   by default. It refuses at once, before any build, on a system where the app
-  doesn't run yet, or, with `--host`, on one where the dev host doesn't. It
-  serves the page from Vite on the loopback address, on a port nothing else
-  listens on there, writes the page's parameter map through the crate's
-  `page_params` test, with Cargo's progress shown, since a new crate's first run
-  compiles hundreds of crates there, and builds; with `--release`, which reads
-  no dev server, it builds the page into the app instead. On Linux, when the app
-  links `hapto-webview`, it then builds the page's helper (D119) from the
-  manifest of the `hapto-webview` that the app's build linked, in a separate
-  Cargo build, because Cargo refuses `--features` for a package outside the
-  workspace, and turning on the helper's feature in the app's build would link
-  GTK into the app. It hard-links the helper beside the app's copies, where the
-  app's editor looks for it, and does so again after each build that rebuilt the
-  helper. A helper that fails to build leaves the app's build standing, but not
-  the dev host's, because the dev host's bar and settings window open in the
-  helper. Open: the helper resolves its dependencies against `hapto-webview`'s
-  own lockfile, not the plugin's, and for a `hapto-webview` from a registry
-  Cargo would write that lockfile into its copy of the source. It runs a
-  numbered copy of the build, since on Windows a running executable cannot be
-  replaced, clearing at start the copies a session ended by Ctrl+C left, and
-  watches each member's `src`, manifest and build script, and the workspace's
-  own manifest and Cargo configuration, not its lockfile, which a build writes,
-  each file by its path and time, but for an editor's own swap, backup, autosave
-  and safe-write files. A change rebuilds while the app plays on; a build that
-  writes a new binary, as Cargo's messages say, closes the app's stdin, which
-  asks it to quit keeping its saved block, and starts the new copy. For a crate
-  with a page map that is every build: the map's test builds the plugin's
-  library with other features in the same target folder, and a path crate's
-  `cdylib` has no hash in its name, so the app's build after it always finds the
-  features changed, and a save that changed nothing still restarts the app.
-  Open: the app writing the map itself in dev mode, one build per edit. The
-  app's exit code 75 asks to be started again at once, and a close, exit code 0,
-  ends the command and the dev server with it, during a build too. Any other
-  exit is a crash: the command says so, goes on watching, and starts the app
-  again after the next build that succeeds. `--host` builds the binary with
-  `hapto-standalone`'s `dev-host` feature and runs it in the dev host (D111).
+  and its dev host don't run yet. It serves the page from Vite on the loopback
+  address, on a port nothing else listens on there, writes the page's parameter
+  map through the crate's `page_params` test, with Cargo's progress shown, since
+  a new crate's first run compiles hundreds of crates there, and builds; with
+  `--release`, which reads no dev server, it builds the page into the app
+  instead. On Linux, when the app links `hapto-webview`, it then builds the
+  page's helper (D119) from the manifest of the `hapto-webview` that the app's
+  build linked, in a separate Cargo build, because Cargo refuses `--features`
+  for a package outside the workspace, and turning on the helper's feature in
+  the app's build would link GTK into the app. It hard-links the helper beside
+  the app's copies, where the app's editor looks for it, and does so again after
+  each build that rebuilt the helper. A helper that fails to build leaves the
+  app's build standing, but not the dev host's, because the dev host's bar and
+  settings window open in the helper. Open: the helper resolves its dependencies
+  against `hapto-webview`'s own lockfile, not the plugin's, and for a
+  `hapto-webview` from a registry Cargo would write that lockfile into its copy
+  of the source. It runs a numbered copy of the build, since on Windows a
+  running executable cannot be replaced, clearing at start the copies a session
+  ended by Ctrl+C left, and watches each member's `src`, manifest and build
+  script, and the workspace's own manifest and Cargo configuration, not its
+  lockfile, which a build writes, each file by its path and time, but for an
+  editor's own swap, backup, autosave and safe-write files. A change rebuilds
+  while the app plays on; a build that writes a new binary, as Cargo's messages
+  say, closes the app's stdin, which asks it to quit keeping its saved block,
+  and starts the new copy. For a crate with a page map that is every build: the
+  map's test builds the plugin's library with other features in the same target
+  folder, and a path crate's `cdylib` has no hash in its name, so the app's
+  build after it always finds the features changed, and a save that changed
+  nothing still restarts the app. Open: the app writing the map itself in dev
+  mode, one build per edit. The app's exit code 75 asks to be started again at
+  once, and a close, exit code 0, ends the command and the dev server with it,
+  during a build too. Any other exit is a crash: the command says so, goes on
+  watching, and starts the app again after the next build that succeeds.
+  `--host` builds the binary with `hapto-standalone`'s `dev-host` feature and
+  runs it in the dev host (D111).
 - **`serve`** runs the page's dev server alone, as `dev` starts it, until
   Ctrl+C, for the debug bundle in a real host, which loads its page from the
   address `HAPTO_PAGE_DEV_URL` gives (D26). A host keeps the module loaded, so
@@ -3739,18 +3739,20 @@ checked against C++.
 hosts, in process, linked into the app.
 
 - **VST3.** `vst3::TestHost`, made with its timer, so the exporter ticks the
-  instance as in a host. On Windows the timer runs on the window's message
-  loop. On Linux it runs on the test host's run loop, which the dev host runs
-  at each of its ticks. Its editor is the exporter's view, attached with
-  `TestView::attach` to a `ChildWindow` below the bar, since an editor opens
-  at the top left of the window it is given. A resize the view asks of its
-  frame resizes the window. The
-  settings window's controls reach the processor as one-point queues with the
-  next block, as a host's own controls do while it processes: a slot per
-  parameter, the latest write winning, taken with no lock or allocation, up
-  to 64 a block. With processing stopped, no block runs to carry one, so a
-  control writes through the controller's `setParamNormalized`, as a host
-  writes one then.
+  instance as in a host. On Windows the timer runs on the window's message loop.
+  On Linux it runs on the test host's run loop, which the dev host runs at each
+  of its ticks, and on macOS on the main run loop, which the app's event loop
+  runs. Its editor is the exporter's view, attached with `TestView::attach` to a
+  `ChildWindow` below the bar, since an editor opens at the top left of the
+  window it is given. The dev host lays the view out in the child window's
+  units, which are the screen's pixels on Windows and Linux and points on macOS.
+  A VST3 view gives its size in the same units. A resize the view asks of its
+  frame resizes the window. The settings window's controls reach the processor
+  as one-point queues with the next block, as a host's own controls do while it
+  processes: a slot per parameter, the latest write winning, taken with no lock
+  or allocation, up to 64 a block. With processing stopped, no block runs to
+  carry one, so a control writes through the controller's `setParamNormalized`,
+  as a host writes one then.
 - **The C interface.** `cabi::TestHost`, ticked by the dev host every 16 ms
   as the JUCE adapter ticks it, with no editor. A control writes through
   `set`, which lands at once.
@@ -3841,10 +3843,11 @@ hosts, in process, linked into the app.
   the app (D109). If a page's helper exits, the run ends with the reason,
   because without its bar the dev host can't switch format or open its
   settings.
-- **On macOS** the windows are to be AppKit windows, and the bar's and the
-  settings window's pages WKWebViews in the app's process. The test host is
-  to run no run loop there, because the exporter ticks from its own timer
-  (D120).
+- **On macOS** the windows are AppKit windows, and the bar's and the settings
+  window's pages are WKWebViews in the app's process. The test host runs no run
+  loop there, because the exporter ticks from its own timer (D120). A run's
+  teardown is done as winit's event loop ends, because the app menu's Quit ends
+  the process before `run_app` returns (D110).
 
 Open: the plugin is linked in, so the module's loading and its factory are
 not the ones a host meets, and the instance is stopped and deactivated at the
@@ -4781,9 +4784,8 @@ C++ Seam had no app or dev host, and its VST3 editor was JUCE's, which attaches
 to an `NSView` on macOS.
 
 **Rust.** The VST3 exporter's timer (D53), its module's entry points, the data
-folder (D103), the page, the VST3 editor, the standalone app and the VST3 bundle
-are built on macOS. The dev host isn't built yet, and a paragraph below says
-what it is to do.
+folder (D103), the page, the VST3 editor, the standalone app and its dev host,
+and the VST3 bundle are built on macOS.
 
 Hapto supports macOS 14 and later, on Apple silicon and on Intel Macs. macOS 14
 is the first release whose WebKit gives a page a data store named by an id, so
@@ -4861,9 +4863,11 @@ loads no code without a valid signature. That is enough on the Mac that built
 it. A plugin that people download needs a signature with a Developer ID and
 Apple's notarization, which are to come later.
 
-The dev host is to show the bar's page and the settings window's page in
-WKWebViews in the app's process, and to attach the plugin's VST3 view to a
-child view below the bar (D111).
+The dev host shows the bar's page and the settings window's page in WKWebViews
+in the app's process, and attaches the plugin's VST3 view to a child view below
+the bar (D111). It lays that view out in points, because on macOS a VST3 view
+gives its size in points and an AppKit view's frame is in points too, so the
+layout doesn't depend on the display's scale.
 
 wry defines its Objective-C classes with objc2's `define_class!` and names none
 of them, so objc2 names each after its Rust path and wry's version, such as
@@ -4896,13 +4900,18 @@ validator passed them as an arm64 program and as an x86_64 one under Rosetta.
 AudioPluginHost kept running, with the gain's editor open, while the gain was
 installed again.
 
+On the same Mac, the dev host ran the gain through VST3, with the gain's page in
+its view below the bar, and through the C interface. The app's test checked that
+the app and the dev host each kept its block when its stdin closed and when the
+app menu's Quit ended it.
+
 Open: a Rust release that changes the layout of `Mutex` or `HashMap`, which
 wry's view holds, would break the classes' reuse, and the fix belongs in objc2
 or wry. A host that attaches the view before it puts the view in a window gets
-no page, and which hosts other than AudioPluginHost do so is unchecked. The
-page on a display with a scale of 2, as on a Retina display, is unchecked,
-because the Mac it was checked on has only displays with a scale of 1.
-Whether WKWebView in a host's process loads a dev server's page over plain
+no page, and which hosts other than AudioPluginHost do so is unchecked. The page
+and the dev host are unchecked on a display with a scale of 2, as on a Retina
+display, because the Mac they were checked on has only displays with a scale
+of 1. Whether WKWebView in a host's process loads a dev server's page over plain
 `http://127.0.0.1` (D26) is unchecked too. Under `cargo hapto dev` the app runs
 from a numbered copy (D109), so the app's menu and the Dock show the copy's
 name, such as `hapto-example-gain-standalone-1`.

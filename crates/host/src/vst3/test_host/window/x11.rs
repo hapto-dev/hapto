@@ -25,6 +25,9 @@ pub(super) struct Window {
     id: NonZeroU32,
 }
 
+/// An X11 window's size and position are in the screen's pixels.
+pub(super) const IN_PIXELS: bool = true;
+
 impl Window {
     /// Makes a top-level window of `width` by `height` that is never shown.
     /// `None` when there is no X server to connect to.

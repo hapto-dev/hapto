@@ -305,9 +305,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   CI ([what runs the generator][generator], [keeping the header true][header]).
 - A page in a plugin's window exists on Windows, Linux and macOS. Elsewhere
   `hapto-webview` offers no editor, and a host shows its own controls ([where
-  the WebView pieces live][webview]). The standalone app runs on Windows, Linux
-  and macOS, and its dev host on Windows and Linux. Elsewhere the app says so
-  and ends ([the standalone exporter and app][standalone]).
+  the WebView pieces live][webview]). The standalone app and its dev host run on
+  Windows, Linux and macOS. Elsewhere the app says so and ends ([the standalone
+  exporter and app][standalone]).
 
 ## Threads
 

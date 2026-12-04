@@ -1177,6 +1177,9 @@ folder didn't exist yet, and that a `$` or `!` in a plugin's name changed what
 they did. They now make the folder first, copy to the bundle's whole path, and
 put each path in single quotes.
 
+When the dev host was built for macOS, also on 2026-12-02, `dev --host` came
+to run there too (D120).
+
 ### D110. The standalone exporter and app
 
 [The decision](decisions.md#d110-the-standalone-exporter-and-app)
@@ -1301,6 +1304,11 @@ dev host now runs it at each of its ticks. The branch's audit found that a
 page whose helper exits stayed blank for the rest of the run, which took the
 format switch and the settings window with the bar. At the owner's call, a
 lost page now ends the run with the reason.
+
+When the dev host was built for macOS, on 2026-12-02, its teardown moved into
+winit's `exiting`, as the app's had (D110), because on macOS the app menu's Quit
+ends the process before `run_app` returns. A run of the app's test that quit the
+dev host from that menu failed before the move.
 
 ### D112. The block's audio and the layout as a type
 
@@ -1474,6 +1482,12 @@ identifier, as the plan said. A debug bundle became universal too, because on
 the Mac mini each build for a second processor took about ten seconds from
 cold. Its audit moved the bundle's name in the `Info.plist` to its file name,
 so a control character in a plugin's name can't make the file invalid.
+
+When the dev host was built for macOS, also on 2026-12-02, its layout of the
+plugin's view moved from the screen's pixels to the child window's own units,
+which are points on macOS, because a VST3 view on macOS gives its size in
+points. The app's build script and `cargo hapto dev` went back to one list of
+systems, because the dev host runs wherever the app does.
 
 ## Rules
 

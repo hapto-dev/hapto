@@ -45,7 +45,7 @@ impl DevHost {
             EditorShown::None
         };
         if let (Some(shown), Some(rect)) = (&view, placed.view) {
-            let (x, y, width, height) = rect.pixels(scale);
+            let (x, y, width, height) = rect.scaled(ChildWindow::units_per_logical_pixel(scale));
             let frame = ChildWindow::new(&window, x, y, width, height)
                 .context("the system refused the view's window")?;
             match shown.attach(&frame) {
@@ -138,7 +138,7 @@ impl DevHost {
             bar.place(placed.bar, scale);
         }
         if let (Some(frame), Some(rect)) = (&self.frame, placed.view) {
-            let (x, y, width, height) = rect.pixels(scale);
+            let (x, y, width, height) = rect.scaled(ChildWindow::units_per_logical_pixel(scale));
             frame.place(x, y, width, height);
             if let Some(view) = self.view.as_ref().filter(|view| view.can_resize()) {
                 let _resized = view.resize(width, height);
@@ -158,12 +158,14 @@ impl DevHost {
     }
 }
 
-/// Sizes `window` for a view of `width` by `height` in the screen's pixels,
-/// with the bar above it.
+/// Sizes `window` for a view of `width` by `height` in a child window's
+/// units, with the bar above it.
 fn fit(window: &Window, width: i32, height: i32) {
-    let scale = window.scale_factor();
-    let to_logical = |pixels: i32| (f64::from(pixels.max(0)) / scale).round() as u32;
-    let (width, height) = layout::window_for(to_logical(width), to_logical(height));
+    let factor = ChildWindow::units_per_logical_pixel(window.scale_factor());
+    let (width, height) = layout::window_for(
+        layout::unscaled(width, factor),
+        layout::unscaled(height, factor),
+    );
     let _resized = window.request_inner_size(LogicalSize::new(width, height));
 }
 

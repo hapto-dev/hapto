@@ -35,10 +35,10 @@ versioning](https://semver.org/): before 1.0, a minor version may break the API.
   generic JUCE adapter, the page's React hooks and protocol and the native side
   that answers the page, MIDI in and out through the VST3 exporter, the C
   interface and the standalone app's devices, the example gain, the example EQ,
-  the MIDI probe, the standalone app on Windows, Linux and macOS, `cargo hapto`,
-  and the comparison against plain JUCE.
-- **Not built:** the CLAP exporter, and the dev host and the MIDI devices on
-  macOS. [ROADMAP.md](ROADMAP.md) says what comes next.
+  the MIDI probe, the standalone app and its dev host on Windows, Linux and
+  macOS, `cargo hapto`, and the comparison against plain JUCE.
+- **Not built:** the CLAP exporter, and the MIDI devices on macOS.
+  [ROADMAP.md](ROADMAP.md) says what comes next.
 
 ## Start here
 

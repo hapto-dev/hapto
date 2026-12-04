@@ -7,8 +7,8 @@ may break the API.
 
 ## [Unreleased]
 
-Nothing is released yet. Not built: the CLAP exporter, and the dev host and the
-MIDI devices on macOS.
+Nothing is released yet. Not built: the CLAP exporter, and the MIDI devices on
+macOS.
 
 ### Changed
 
@@ -470,25 +470,28 @@ MIDI devices on macOS.
   follows the default output. `--audio`, or `App::with_audio` in code, chooses
   the audio system. `cargo hapto dev` passes `--audio` on, and with
   `--audio pipewire` it also builds the app with the feature. Its dev host
-  (`cargo hapto dev --host`), on Windows and Linux, runs the plugin through the
-  VST3 exporter or the C interface in process, in a window of the plugin's own
-  with a bar that names the format, and a settings window of what the host sees,
-  a tab each, which switches between the two formats keeping the saved block. It
-  changes the audio as a host does: the sample rate, of those the device takes,
-  and the most frames a block holds, each by reactivating the plugin, blocks cut
-  as the device asks, at the maximum, at random or at awkward lengths, and the
-  test signal; it stops and starts processing. It lists the parameters as the
-  host does, each with its kind and the MIDI learn mappings that name it, logs
-  what the plugin tells the host and what the dev host does to the plugin, and
-  shows the saved block and how its first load went. A block the plugin refused
-  is kept for the next run rather than saved over.
+  (`cargo hapto dev --host`) runs the plugin through the VST3 exporter or the C
+  interface in process, in a window of the plugin's own with a bar that names
+  the format, and a settings window of what the host sees, a tab each, which
+  switches between the two formats keeping the saved block. It changes the audio
+  as a host does: the sample rate, of those the device takes, and the most
+  frames a block holds, each by reactivating the plugin, blocks cut as the
+  device asks, at the maximum, at random or at awkward lengths, and the test
+  signal; it stops and starts processing. It lists the parameters as the host
+  does, each with its kind and the MIDI learn mappings that name it, logs what
+  the plugin tells the host and what the dev host does to the plugin, and shows
+  the saved block and how its first load went. A block the plugin refused is
+  kept for the next run rather than saved over.
 - `hapto-host`: `vst3::TestView::attach` attaches a test host's view to any
   window of the caller's that gives a handle, and `vst3::ChildWindow` is a
-  window inside one of the caller's for it, placed where a host wants the
-  view. `vst3::HiddenWindow` gives its window handle. Both windows build on
-  every system. They are Win32 windows on Windows and X11 windows on Linux, and
-  their `new` returns `None` on a system that the test host makes no windows
-  on, and on Linux when there is no X server.
+  window inside one of the caller's for it, placed where a host wants the view.
+  `vst3::HiddenWindow` gives its window handle. Both windows build on every
+  system. They are Win32 windows on Windows, X11 windows on Linux and AppKit
+  views on macOS. Their `new` returns `None` on a system that the test host
+  makes no windows on, and on Linux when there is no X server. A child window's
+  position and size are in the screen's pixels on Windows and Linux and in
+  points on macOS, and `ChildWindow::units_per_logical_pixel` returns how many
+  of those units make one logical pixel.
 - `hapto-host`: `vst3::TestHost::fire_run_loop_timers` calls each timer on the
   test host's run loop once, as a host's loop does when a timer is due. On
   Linux the exporter's own timer is there.

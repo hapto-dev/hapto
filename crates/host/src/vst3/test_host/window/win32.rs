@@ -19,6 +19,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 #[derive(Debug)]
 pub(super) struct Window(NonZeroIsize);
 
+/// A Win32 window's size and position are in the screen's pixels.
+pub(super) const IN_PIXELS: bool = true;
+
 impl Window {
     /// Makes a top-level window of `width` by `height` that is never shown.
     pub(super) fn hidden(width: i32, height: i32) -> Option<Window> {

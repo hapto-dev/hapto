@@ -36,18 +36,24 @@ cd examples/gain/page && npm ci && npm run typecheck && npm run build   # pull r
 cargo test -p hapto-webview --features helper --test hidden_window -- --ignored   # by hand on Windows, in the macOS leg of `rust`, and in the linux and coverage lanes under xvfb-run: the page in a real WebView2, in WKWebView on the main thread, or in WebKitGTK through the page's helper, in windows never shown, except that on Linux two tests map theirs to read the page's pixels and send it keys through XTest
 cargo test -p hapto-example-gain --test page -- --ignored              # by hand, Windows, with the gain's page built: the same, for its page
 cargo build -p hapto-webview --features helper --bin hapto-webview-helper && xvfb-run -a cargo test -p hapto-standalone --features dev-host --test app   # by hand on Linux, and in the linux lane: the app and its dev host in Xvfb, with the helper that the build puts in the target folder
-cargo test -p hapto-standalone --test app   # by hand on macOS, and in the macOS leg of `rust`: the app plays a block to the default output, and keeps its saved block when its stdin closes and when the app menu's Quit ends it
+cargo test -p hapto-standalone --features dev-host --test app   # by hand on macOS, and in the macOS leg of `rust`: the app and its dev host play a block to the default output, and each keeps its saved block when its stdin closes and when the app menu's Quit ends it
 cargo test -p hapto-midi-devices --test by_hand -- --ignored --nocapture --test-threads 1   # by hand, Windows and Linux: the computer's MIDI devices: their list, a chord on the system's synth at its times, every output, what a keyboard plays, a device replugged past every slot, and a device unplugged while notes go out to it; with a loopback port (HAPTO_LOOPBACK, HAPTO_LOOPBACK_IN), what the chord and every output sent coming back, a SysEx that an input's room holds, and the notes an output's and an input's close end. No test without a device can open an output, so only these show that `Outputs::open` marks the output's ring read at once
 cargo hapto build -p hapto-example-midi-probe --install   # by hand, Windows: the MIDI probe in a real host, its notes, expressions and controllers heard and every message echoed back out
 cmake -S .github/juce-adapter -B <folder> -DHAPTO_CHECK_PLUGIN=midi-probe -DHAPTO_CHECK_JUCE_COMMIT=<the commit bench/ pins>   # by hand, Windows: the same probe through the JUCE adapter, built with `cmake --build <folder> --config Release`
 cargo run -p hapto-example-midi-probe --features standalone   # by hand, Windows: the probe as an app on the computer's MIDI devices, its echo sent to the system's synth
 cargo hapto dev -p hapto-example-gain   # by hand, Windows, Linux and macOS: the gain standalone with its page from Vite, restarted with its saved block after a change to Rust
 cargo run -p hapto-example-gain --features standalone,hapto-standalone/pipewire -- --signal sine   # by hand, Linux with PipeWire: the app as a node named after the plugin, which follows a new default output and plays again after PipeWire restarts
-cargo hapto dev -p hapto-example-gain --host   # by hand, Windows and Linux: the same through the dev host, in VST3 and, after its switch, the C interface
+cargo hapto dev -p hapto-example-gain --host   # by hand, Windows, Linux and macOS: the same through the dev host, in VST3 and, after its switch, the C interface
 cargo test -p cargo-hapto -- --ignored   # full run, Windows, Linux and macOS: `cargo hapto init` writes a gain and an instrument with this checkout's crates, and each builds and passes its tests
 cargo hapto validate -p hapto-example-eq   # full run (the validator lane), Windows, Linux and macOS, with pluginval 1.0.4 on the PATH or in PLUGINVAL
 cargo hapto validate -p hapto-example-midi-probe   # full run (the validator lane): the same, for a plugin that takes and sends MIDI
 ```
+
+On macOS, WebKit keeps each page's data store under
+`~/Library/WebKit/<program>/WebsiteDataStore`, whatever `HOME` a test sets, so
+each run of the page tests and of the app's test leaves a few small stores
+there. The folders named after the tests' programs, such as `hidden_window-…`
+and `app-…`, are safe to delete.
 
 ## CI lanes
 
@@ -81,7 +87,7 @@ real-time sanitizer, which needs Linux.
 | --- | --- |
 | `rust` (Windows, macOS): Format | The code is formatted. |
 | `rust`: Clippy, default features and all features | No warning, including the workspace's doc and panic lints, with each feature set. |
-| `rust`: Test | Every test passes in debug, where contract assertions fire: the drift gates, the allocation gates and the example EQ's golden-file parity test included. On macOS the leg first installs BlackHole, a virtual output, so that the runner always has a default output. The app's test plays a block to it and checks that the app keeps its saved block when its stdin closes and when the app menu's Quit ends it (`crates/standalone/tests/app.rs`). |
+| `rust`: Test | Every test passes in debug, where contract assertions fire: the drift gates, the allocation gates and the example EQ's golden-file parity test included. On macOS the leg first installs BlackHole, a virtual output, so that the runner always has a default output. The app's test plays a block to it through the app and through its dev host, and checks that each keeps its saved block when its stdin closes and when the app menu's Quit ends it (`crates/standalone/tests/app.rs`). |
 | `rust` (macOS): The page in a real web engine | The page tests that run by hand on Windows pass in WKWebView, through the VST3 exporter, in windows that are never shown. The page also refuses a host's view that is in no window, and the hand-back makes the host's view the window's first responder again. The tests' own runner, `tests/hidden_window/main.rs`, runs them one at a time on the main thread, and says why. |
 | `rust`: Clippy (release) | No warning with debug assertions off, where the code under `cfg(debug_assertions)` drops out. |
 | `rust`: Test (release) | Every test and doc test passes in optimised code with no debug assertions, which is what a host runs: the audio-thread mark's release half and the doc examples that read it included. |

@@ -7,8 +7,8 @@
 //! is flipped, so a child's place, which the caller gives from the top left,
 //! is converted with the parent's height.
 //!
-//! Only the page's tests use a child window on macOS, because libtest runs
-//! this crate's own tests off the main thread.
+//! The dev host and the page's tests use a child window on macOS. This
+//! crate's own tests don't, because libtest runs them off the main thread.
 
 use std::ptr::NonNull;
 
@@ -30,6 +30,10 @@ pub(super) enum Window {
     /// A view inside a caller's view.
     Child(Retained<NSView>),
 }
+
+/// An AppKit view's frame is in points, which AppKit draws at the display's
+/// own scale.
+pub(super) const IN_PIXELS: bool = false;
 
 impl Window {
     /// Makes a window of `width` by `height` points that is never shown, and

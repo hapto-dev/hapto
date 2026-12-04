@@ -84,8 +84,10 @@ impl HasWindowHandle for HiddenWindow {
 /// A window inside one of the caller's, for an editor's view to attach to
 /// where a host wants it: below the host's own controls, say, since an
 /// editor opens at the top left of the window it is given. Its place and size
-/// are in the screen's pixels, or points on macOS, from the top left of the
-/// parent's client area.
+/// are in the screen's pixels on Windows and Linux and in points on macOS,
+/// from the top left of the parent's client area, and
+/// [`units_per_logical_pixel`](Self::units_per_logical_pixel) converts to
+/// them.
 ///
 /// It isn't `Send`, so it is destroyed on the thread that made it, when it
 /// drops, and with its parent before that. On macOS it outlives its parent,
@@ -135,6 +137,16 @@ impl ChildWindow {
     /// window resizes.
     pub fn place(&self, x: i32, y: i32, width: i32, height: i32) {
         self.window.place(x, y, width, height);
+    }
+
+    /// Returns the number of units that [`new`](Self::new) and
+    /// [`place`](Self::place) take for one logical pixel in a window at
+    /// `scale`. That is `scale` on Windows and Linux, whose windows are in the
+    /// screen's pixels, and 1 on macOS, whose views are in points. A VST3
+    /// view gives its size in the same units.
+    #[must_use]
+    pub fn units_per_logical_pixel(scale: f64) -> f64 {
+        if system::IN_PIXELS { scale } else { 1.0 }
     }
 }
 

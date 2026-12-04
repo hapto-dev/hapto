@@ -1340,7 +1340,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/juce.rs`: `Options`, `settings_test`
 - `crates/cli/src/tool.rs`: `generating_test`
 - `.github/workflows/ci.yml`: `validators:`
-- `crates/cli/src/dev.rs`: module, `Line`, `App::of`, `Copies`, `RELAUNCH`, `Ended`, `Ended::of`, `Seen`, `Build`, `Next`, `after_build`, `build_app`, `app_command`, `PageSource`, `page_source`, `in_app`, `Running::ended`, `Running::quit`, `check_system`, `APP_SYSTEMS`, `DEV_HOST_SYSTEMS`, `helper_failed`, `Built`
+- `crates/cli/src/dev.rs`: module, `Line`, `App::of`, `Copies`, `RELAUNCH`, `Ended`, `Ended::of`, `Seen`, `Build`, `Next`, `after_build`, `build_app`, `app_command`, `PageSource`, `page_source`, `in_app`, `Running::ended`, `Running::quit`, `check_system`, `APP_SYSTEMS`, `helper_failed`, `Built`
 - `crates/cli/src/helper.rs`: module, `HELPER`, `needed_by`, `webview_of`, `build_beside`, `put_beside`
 - `crates/cli/src/tool.rs`: `Artifact::is`
 - `crates/cli/src/serve.rs`: module, `Options`, `run`
@@ -1350,7 +1350,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/template/Cargo.toml.tmpl`: `[package.metadata.hapto]`
 - test `crates/cli/src/init/tests.rs`: `a_folders_name_gives_the_crate_its_type_and_its_names`, `names_the_template_cannot_take_are_refused`, `names_the_generated_code_could_not_compile_are_refused`, `a_folder_git_alone_holds_takes_the_new_crate`, `the_folder_s_name_is_read_from_a_dot_or_a_dot_dot_too`, `every_type_a_template_file_imports_is_taken`, `init_refuses_a_name_the_bundle_or_the_module_cannot_take`, `a_vendor_with_no_letters_cannot_make_the_default_id`, `the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s`, `each_init_writes_a_fresh_version_4_class_id`, `every_placeholder_of_every_file_is_filled`, `a_new_crate_is_written_only_into_a_new_or_empty_folder`, `a_new_crate_builds_and_passes_its_tests`, `the_next_step_quotes_a_folder_with_a_space_and_skips_the_one_it_ran_in`
 - test `crates/cli/src/page/tests.rs`: `a_package_the_page_links_by_file_is_found`, `the_map_is_written_on_a_machine_and_checked_in_ci`, `a_port_something_listens_on_is_refused`, `a_held_port_is_refused_before_the_page_s_packages_are_installed`, `cargo_shows_its_progress_and_the_map_s_test_is_quiet`
-- test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_its_mode_does_not_run_on_before_it_starts_anything`
+- test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_the_app_does_not_run_on_before_it_starts_anything`
 - test `crates/cli/src/dev/tests.rs`: `the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold`, `a_helper_that_fails_to_build_stops_only_the_dev_host`
 - test `crates/cli/src/helper/tests.rs`: `the_hapto_webview_that_a_build_links_is_found_by_its_manifest`, `the_helper_goes_beside_the_app_again_only_when_it_was_rebuilt`
 - test `crates/cli/src/serve/tests.rs`: `with_no_arguments_it_serves_the_found_crate_on_the_dev_port`, `the_crate_and_port_are_read_and_bad_ones_refused`
@@ -1647,9 +1647,13 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/vst3/test_host/window/appkit.rs`: module, `Window`, `Window::hidden`, `Window::child`, `Window::place`
 - test `crates/webview/tests/hidden_window/main.rs`: `main`
 - `.github/workflows/ci.yml`: `The page in a real web engine`
-- `crates/standalone/build.rs`: `DEV_HOST_SYSTEMS`
-- `crates/cli/src/dev.rs`: `APP_SYSTEMS`, `DEV_HOST_SYSTEMS`, `check_system`
-- test `crates/cli/src/dev/tests.rs`: `dev_refuses_a_system_that_its_mode_does_not_run_on_before_it_starts_anything`
+- `crates/cli/src/dev.rs`: `APP_SYSTEMS`, `check_system`
+- `crates/host/src/vst3/test_host/window.rs`: `ChildWindow::units_per_logical_pixel`
+- `crates/host/src/vst3/test_host/window/appkit.rs`: `IN_PIXELS`
+- `crates/standalone/src/dev_host/layout.rs`: `Rect::scaled`, `unscaled`
+- test `crates/standalone/src/dev_host/layout/tests.rs`: `a_rectangle_in_a_child_window_s_units_scales_each_side`, `a_length_scaled_into_a_child_window_s_units_comes_back_unchanged`
+- `crates/standalone/src/dev_host/mod.rs`: `DevHost::exiting`
+- test `crates/cli/src/dev/tests.rs`: `dev_refuses_a_system_that_the_app_does_not_run_on_before_it_starts_anything`
 - `crates/standalone/src/app.rs`: `App::exiting`
 - test `crates/standalone/tests/app.rs`: `on_macos`, `plays_and_keeps_its_block`, `Quit`, `send_quit_event`, `runs`, `Home`, `command`, `close_stdin`, `watch`, `Seen::check`
 - `crates/standalone/Cargo.toml`: `[target.'cfg(target_os = "macos")'.dev-dependencies]`
