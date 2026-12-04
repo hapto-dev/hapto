@@ -4394,6 +4394,11 @@ reach the block whole, since `InputsReader` finds the SysEx it holds by its
 packets' forms alone, whatever their group; holding a SysEx for each group would
 mend it.
 
+Open: a MIDI 2.0 device's note on a group past the first is ended on group 1
+when the device closes or its ring loses packets, since D115's table of what a
+device holds down has no groups, so a plugin that keeps its notes by group
+holds that note on.
+
 **Alternatives.** The alternatives were raw MIDI (`midiC*D*` and `umpC*D*`),
 which one app holds at a time, has no software ports and tells of devices
 through udev alone; one client for the app, letting the kernel translate, which

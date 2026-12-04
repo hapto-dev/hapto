@@ -264,6 +264,11 @@ impl OpenDevices for Inputs {
 /// far as it came, and another group's end releases it early, with that end.
 /// Holding a SysEx for each group would fix this.
 ///
+/// Open: such a device's note on a group past the first is ended on group 1
+/// when the device closes or its ring loses packets, because the table of
+/// what a device holds down has no groups. A plugin that keeps its notes by
+/// group holds that note on.
+///
 /// # Examples
 ///
 /// ```
