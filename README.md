@@ -37,7 +37,7 @@ versioning](https://semver.org/): before 1.0, a minor version may break the API.
   the C interface and the standalone app's devices, the example gain, the
   example EQ, the MIDI probe, the standalone app and its dev host on Windows,
   Linux and macOS, `cargo hapto`, and the comparison against plain JUCE.
-- **Not built:** the CLAP exporter, and the MIDI devices on macOS.
+- **Not built:** the CLAP exporter.
   [ROADMAP.md](ROADMAP.md) says what comes next.
 
 ## Start here
