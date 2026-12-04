@@ -321,10 +321,9 @@ impl Render for Sender {
 }
 
 #[test]
-fn at_frames_each_blocks_midi_is_due_where_its_frames_fall_in_the_devices_buffer() {
+fn each_blocks_midi_is_due_where_its_frames_fall_in_the_devices_buffer() {
     let plan = Plan::new(Blocks::Fixed, Signal::Silence);
     let (mut outputs, writer) = outputs(16);
-    outputs.set_timing(hapto_midi_devices::Timing::AtFrames);
     outputs.take(0);
     let mut player =
         Player::new(Sender, Width::STEREO, 2, 48_000.0, 64, plan).with_midi_out(Some(writer));
@@ -343,15 +342,14 @@ fn at_frames_each_blocks_midi_is_due_where_its_frames_fall_in_the_devices_buffer
         gaps.iter().all(|gap| gap.abs_diff(1_333_333) <= 1),
         "{gaps:?}"
     );
-    // Downgraded, as a device takes it.
-    assert_eq!(taken[0].1[0], 0x2090_3C7F);
+    // As the plugin sent it, for the output's thread to downgrade.
+    assert_eq!(taken[0].1[0], 0x4090_3C00);
 }
 
 #[test]
-fn at_frames_the_spacing_holds_across_a_buffers_parts_and_its_queue() {
+fn the_spacing_holds_across_a_buffers_parts_and_its_queue() {
     let plan = Plan::new(Blocks::Fixed, Signal::Silence);
     let (mut outputs, writer) = outputs(64);
-    outputs.set_timing(hapto_midi_devices::Timing::AtFrames);
     outputs.take(0);
     let mut player =
         Player::new(Sender, Width::STEREO, 2, 48_000.0, 64, plan).with_midi_out(Some(writer));
@@ -379,4 +377,37 @@ fn at_frames_the_spacing_holds_across_a_buffers_parts_and_its_queue() {
             "block {index}: {due} not {expected}"
         );
     }
+}
+
+#[test]
+fn the_player_counts_what_the_apps_midi_dropped_for_the_main_thread() {
+    let plan = Plan::new(Blocks::Fixed, Signal::Silence);
+    // An input of room for 4096, which brings more than a block holds, and
+    // an output of room for one event.
+    let (mut inputs, reader) = inputs(4096);
+    let (mut outputs, writer) = outputs(1);
+    outputs.take(0);
+    let player = Player::new(Sender, Width::STEREO, 2, 48_000.0, 64, plan);
+    let mut player = player.with_midi(Some(reader)).with_midi_out(Some(writer));
+    let dropped = player.dropped();
+    for note in 0..2100_u32 {
+        let at = Instant::from_nanos(u64::from(note));
+        inputs.push(0, at, [0x2090_0064 | (note % 128) << 8, 0, 0, 0]);
+    }
+    let mut buffer = vec![0.0_f32; 128 * 2];
+    player.play_at(&mut buffer, Instant::from_nanos(1_000_000_000));
+    let [ring, block, queue, untranslated] = dropped.counts();
+    assert_eq!((ring, untranslated), (0, 0));
+    assert_eq!(block, 2100 - 2048, "past the first block's room");
+    assert_eq!(queue, 1, "the second block's note, past the output's room");
+    // Past the input's room, too.
+    for _ in 0..4100 {
+        inputs.push(
+            0,
+            Instant::from_nanos(1_000_000_000),
+            [0x10F8_0000, 0, 0, 0],
+        );
+    }
+    player.play_at(&mut buffer, Instant::from_nanos(2_000_000_000));
+    assert_eq!(dropped.counts()[0], 4);
 }

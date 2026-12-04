@@ -59,6 +59,30 @@ struct MidiIn {
     block: EventList,
 }
 
+/// How many MIDI messages the app dropped since its stream started, of
+/// each kind, which the player counts on the audio thread and the main
+/// thread says.
+#[derive(Debug, Default)]
+pub(crate) struct Dropped {
+    /// Packets that found no room in an input's ring.
+    pub(crate) inputs: AtomicU64,
+    /// Messages past a block's room.
+    pub(crate) block: AtomicU64,
+    /// Events that found no room in an output's queue, and messages that a
+    /// device refused or a SysEx it couldn't take whole.
+    pub(crate) outputs: AtomicU64,
+    /// Messages that MIDI 1.0 has no message for.
+    pub(crate) untranslated: AtomicU64,
+}
+
+impl Dropped {
+    /// Returns the four counts, in the order of the fields.
+    pub(crate) fn counts(&self) -> [u64; 4] {
+        [&self.inputs, &self.block, &self.outputs, &self.untranslated]
+            .map(|count| count.load(Ordering::Relaxed))
+    }
+}
+
 /// What the main thread may change while blocks play, the cut and the test
 /// signal, and the blocks played, which it reads.
 #[derive(Debug)]
@@ -254,6 +278,8 @@ pub(crate) struct Player<R> {
     midi: Option<MidiIn>,
     /// The app's MIDI outputs, which each block's MIDI goes to, if any.
     midi_out: Option<OutputsWriter>,
+    /// What the app's MIDI dropped, which the main thread reads.
+    dropped: Arc<Dropped>,
     /// The device's rate, which places a block's MIDI in time.
     sample_rate: f64,
     /// When the device requested the buffer that it's filling now.
@@ -279,6 +305,10 @@ impl<R: Render> Player<R> {
         let max = max.max(1);
         let channels =
             |count: usize, frames: usize| vec![vec![0.0; frames]; count.min(MAX_CHANNELS)];
+        // The clock starts at its first read, which waits for any other
+        // thread's first read to finish, so it is read here, on the main
+        // thread, and never first on the audio thread.
+        let _ = Instant::now();
         Player {
             render,
             signal: Generator::new(plan.signal(), sample_rate),
@@ -295,11 +325,18 @@ impl<R: Render> Player<R> {
             queued: 0,
             midi: None,
             midi_out: None,
+            dropped: Arc::default(),
             sample_rate,
             asked: Instant::from_nanos(0),
             ahead: 0,
             buffer: 0,
         }
+    }
+
+    /// Returns what the app's MIDI drops, counted as the player plays, for
+    /// the main thread to read.
+    pub(crate) fn dropped(&self) -> Arc<Dropped> {
+        Arc::clone(&self.dropped)
     }
 
     /// Sends the plugin's MIDI to the app's outputs through `writer`, each
@@ -393,10 +430,16 @@ impl<R: Render> Player<R> {
         for (slot, channel) in outputs.iter_mut().zip(&mut self.outputs) {
             *slot = &mut channel[..length];
         }
+        let dropped = &*self.dropped;
         let midi = match &mut self.midi {
             Some(MidiIn { reader, block }) => {
                 block.clear();
                 reader.read(until, length, block);
+                dropped.inputs.store(reader.dropped(), Ordering::Relaxed);
+                let past_room = u64::from(block.dropped());
+                if past_room > 0 {
+                    dropped.block.fetch_add(past_room, Ordering::Relaxed);
+                }
                 block.as_slice()
             }
             None => &[],
@@ -410,6 +453,12 @@ impl<R: Render> Player<R> {
         };
         let block = StandaloneBlock::new(&inputs[..ins], &mut outputs[..outs]);
         self.render.render(block.with_midi(length, midi), &mut sent);
+        if let Some(writer) = &self.midi_out {
+            dropped.outputs.store(writer.dropped(), Ordering::Relaxed);
+            dropped
+                .untranslated
+                .store(writer.untranslated(), Ordering::Relaxed);
+        }
         let at = self.queued;
         for (queue, output) in self.queue.iter_mut().zip(&self.outputs) {
             queue[at..at + length].copy_from_slice(&output[..length]);

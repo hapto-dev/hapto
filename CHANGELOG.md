@@ -238,12 +238,15 @@ window anywhere but Windows.
   input open is read on the system's thread into a ring that never waits, locks
   or allocates, then into each block at the frames its messages came at. Every
   device is merged on group 1, as a host hands a plugin its MIDI, each upgraded
-  to MIDI 2.0 with a translation of its own, and a SysEx reaches a block whole.
+  to MIDI 2.0 with a translation of its own, and a SysEx from a device that
+  sends no faster than the app reads reaches a block whole.
   `Outputs` opens devices to send to, and `OutputsWriter` hands each block's
-  MIDI to them from the audio thread, downgraded to MIDI 1.0, sent by a thread
-  of its output's own as soon as the block has played or, by `Timing`, each
-  message at its frame's time. WinMM is its
-  backend, on Windows.
+  MIDI to them from the audio thread, where a thread of each output's own
+  downgrades each message to MIDI 1.0 and sends it at its frame's time. A
+  device's close, or a loss in its ring, ends the notes and pedals it held,
+  in both directions, and an output's close never waits more than about a
+  second on a device stuck in its driver. The public types are `Send` and
+  `Sync` alike on every system. WinMM is its backend, on Windows.
 - `hapto-ump`: `Upgrade::reset` forgets what an upgrade holds, in place, for a
   new source.
 - `hapto-ump`: Universal MIDI Packets: a fixed-capacity event list per block,
@@ -425,11 +428,12 @@ window anywhere but Windows.
   saved block kept between runs. A plugin that takes MIDI hears every MIDI
   input the computer has, merged as a host merges them, opened and closed as
   devices come and go, and a line names each, and one that sends MIDI sends
-  it to the outputs its binary chooses, as soon as each block has played or
-  each message at its frame. `App` says in code which devices open, a filter
-  for each direction, every input and no output by default, and when they
-  send, and its `MidiDevices` handle changes them while the app runs, from
-  any thread. Its title counts the plugin's faults. Its dev
+  it to the outputs its binary chooses, each message at its frame. `App` says
+  in code, before the app runs, which devices open, a filter for each
+  direction, every input and no output by default. A device that another app
+  held is tried again each second, and lines say when a direction's filter
+  passes no device and when MIDI was dropped. Its title counts the plugin's
+  faults. Its dev
   host, `cargo hapto dev --host`, runs the plugin through the VST3 exporter or
   the C interface in process, in a window of the plugin's own with a bar that
   names the format, and a settings window of what the host sees, a tab each,

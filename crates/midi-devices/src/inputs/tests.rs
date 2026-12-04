@@ -1,4 +1,4 @@
-use hapto_ump::{ChannelMessage, Origin, SysExForm, scale};
+use hapto_ump::{ChannelMessage, Origin, SysExForm, SysExJoin, scale};
 
 use super::*;
 
@@ -146,14 +146,14 @@ fn each_input_keeps_its_own_parameter_numbers() {
 #[test]
 fn a_new_device_on_an_input_starts_its_translation_over() {
     let (mut producers, mut reader) = rig(8);
+    // One device selects an NRPN, and before a block reads it, another
+    // device takes the input and sends only a data entry. No address of its
+    // own selects anything, so it is a controller of its own.
     producers[0].push(at(1), cc(99, 2));
     producers[0].push(at(1), cc(98, 44));
-    read(&mut reader, at(10), 10);
-    // Another device takes the input and sends only a data entry, which no
-    // address selects now, so it is a controller of its own.
     producers[0].renew();
-    producers[0].push(at(12), cc(6, 10));
-    let messages: Vec<_> = read(&mut reader, at(20), 10)
+    producers[0].push(at(2), cc(6, 10));
+    let messages: Vec<_> = read(&mut reader, at(10), 10)
         .iter()
         .filter_map(|event| event.channel_voice().map(|voice| voice.message))
         .collect();
@@ -262,6 +262,229 @@ fn a_sysex_the_device_dropped_part_way_goes_as_it_is() {
         .map(|event| sysex_form(event.words))
         .collect();
     assert_eq!(statuses, [Some(SysExForm::Start), None]);
+}
+
+/// Returns a MIDI 1.0 note-on for `note` at velocity 100.
+fn on(note: u32) -> [u32; 4] {
+    [0x2090_0064 | note << 8, 0, 0, 0]
+}
+
+/// Returns a MIDI 1.0 note-off for `note`.
+fn off(note: u32) -> [u32; 4] {
+    [0x2080_0040 | note << 8, 0, 0, 0]
+}
+
+/// Returns each channel voice message's frame and the note it turns on or
+/// off, or its controller and whether its value is above 0.
+fn voices(events: &[Event]) -> Vec<(u32, &'static str, u8)> {
+    events
+        .iter()
+        .filter_map(|event| {
+            let (kind, number) = match event.channel_voice()?.message {
+                ChannelMessage::NoteOn { note, .. } => ("on", note),
+                ChannelMessage::NoteOff { note, .. } => ("off", note),
+                ChannelMessage::ControlChange { controller, value } if value > 0 => {
+                    ("down", controller)
+                }
+                ChannelMessage::ControlChange { controller, .. } => ("up", controller),
+                _ => return None,
+            };
+            Some((event.offset, kind, number))
+        })
+        .collect()
+}
+
+#[test]
+fn a_device_that_closes_ends_its_notes_and_pedals_at_the_closes_frame() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    producers[0].push(at(1), on(60));
+    producers[0].push(at(2), cc(64, 127));
+    producers[0].push(at(3), cc(66, 127));
+    producers[0].push(at(4), on(62));
+    producers[0].push(at(4), off(62));
+    producers[0].close(at(6));
+    let read = voices(&read(&mut reader, at(10), 10));
+    assert_eq!(
+        read,
+        [
+            (1, "on", 60),
+            (2, "down", 64),
+            (3, "down", 66),
+            (4, "on", 62),
+            (4, "off", 62),
+            // The device's close: its note, then the sostenuto and the
+            // damper lifted.
+            (6, "off", 60),
+            (6, "up", 66),
+            (6, "up", 64),
+        ]
+    );
+}
+
+#[test]
+fn a_close_that_finds_the_block_full_ends_its_notes_at_the_next_blocks_start() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    producers[0].push(at(1), on(60));
+    producers[0].push(at(2), on(62));
+    producers[0].push(at(3), on(64));
+    producers[0].push(at(4), cc(64, 127));
+    producers[0].push(at(5), cc(66, 127));
+    producers[0].close(at(6));
+    producers[1].push(at(7), tagged(1));
+    // The five messages fill the block, so the close's offs wait.
+    let mut out = EventList::with_capacity(5);
+    reader.read(at(10), 10, &mut out);
+    let first = voices(out.as_slice());
+    assert_eq!(
+        first,
+        [
+            (1, "on", 60),
+            (2, "on", 62),
+            (3, "on", 64),
+            (4, "down", 64),
+            (5, "down", 66)
+        ]
+    );
+    assert_eq!(out.dropped(), 1, "the other input's message");
+    // The next block has room for two of the five, at its first frame, and
+    // the one after for the rest. Each off is one event, so each list holds
+    // its share exactly.
+    let mut out = EventList::with_capacity(2);
+    producers[1].push(at(12), tagged(2));
+    reader.read(at(20), 10, &mut out);
+    assert_eq!(voices(out.as_slice()), [(0, "off", 60), (0, "off", 62)]);
+    assert_eq!(out.dropped(), 1, "the other input's message");
+    let mut out = EventList::with_capacity(3);
+    reader.read(at(30), 10, &mut out);
+    assert_eq!(
+        voices(out.as_slice()),
+        [(0, "off", 64), (0, "up", 66), (0, "up", 64)]
+    );
+    assert_eq!(out.dropped(), 0);
+    let mut out = EventList::with_capacity(4);
+    reader.read(at(40), 10, &mut out);
+    assert_eq!(voices(out.as_slice()), [], "nothing more");
+}
+
+#[test]
+fn a_loss_in_an_inputs_ring_ends_its_notes_before_the_next_packet() {
+    let (mut producers, mut reader) = rig(2);
+    read(&mut reader, at(0), 10);
+    producers[0].push(at(1), on(60));
+    producers[0].push(at(15), on(61));
+    // The ring is full, so 60's note-off is lost.
+    producers[0].push(at(16), off(60));
+    assert_eq!(voices(&read(&mut reader, at(10), 10)), [(1, "on", 60)]);
+    producers[0].push(at(16), off(61));
+    let read = voices(&read(&mut reader, at(20), 10));
+    assert_eq!(
+        read,
+        [
+            (5, "on", 61),
+            // The loss ends both notes before the packet after it.
+            (6, "off", 60),
+            (6, "off", 61),
+            (6, "off", 61),
+        ]
+    );
+}
+
+#[test]
+fn a_loss_that_nothing_came_after_ends_its_notes_at_the_blocks_last_frame() {
+    let (mut producers, mut reader) = rig(2);
+    read(&mut reader, at(0), 10);
+    producers[0].push(at(1), on(60));
+    producers[0].push(at(2), on(61));
+    producers[0].push(at(3), off(60));
+    producers[0].push(at(4), off(61));
+    let read = voices(&read(&mut reader, at(10), 10));
+    assert_eq!(
+        read,
+        [(1, "on", 60), (2, "on", 61), (9, "off", 60), (9, "off", 61)]
+    );
+    assert_eq!(reader.dropped(), 2);
+}
+
+#[test]
+fn a_new_device_ends_the_notes_of_one_whose_close_found_no_room() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    producers[0].push(at(1), on(60));
+    producers[0].renew();
+    producers[0].push(at(3), on(64));
+    let read = voices(&read(&mut reader, at(10), 10));
+    assert_eq!(read, [(1, "on", 60), (3, "off", 60), (3, "on", 64)]);
+}
+
+#[test]
+fn the_rest_of_a_sysex_that_a_loss_broke_never_reaches_a_block() {
+    // Room for 4 packets, the SysEx's start and three more, so the packet
+    // after them is lost.
+    let (mut producers, mut reader) = rig(4);
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    for tag in 2..5 {
+        producers[0].push(at(u64::from(tag)), sysex(SysExForm::Continue, 6, tag));
+    }
+    producers[0].push(at(5), sysex(SysExForm::Continue, 6, 5));
+    let first = read(&mut reader, at(10), 10);
+    producers[0].push(at(12), sysex(SysExForm::Continue, 6, 6));
+    producers[0].push(at(13), sysex(SysExForm::End, 1, 7));
+    let second = read(&mut reader, at(20), 10);
+    assert!(second.is_empty(), "{second:?}");
+    let mut join = SysExJoin::with_room(1024);
+    for event in first.iter().chain(&second) {
+        assert!(join.push(event).whole.is_none(), "never whole");
+    }
+}
+
+#[test]
+fn a_sysex_that_its_device_closed_on_goes_as_it_is_and_never_whole() {
+    let (mut producers, mut reader) = rig(16);
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    producers[0].push(at(2), sysex(SysExForm::Continue, 6, 2));
+    producers[0].close(at(3));
+    let first = read(&mut reader, at(10), 10);
+    let forms: Vec<_> = first.iter().map(|event| sysex_form(event.words)).collect();
+    assert_eq!(
+        forms,
+        [Some(SysExForm::Start), Some(SysExForm::Continue)],
+        "what came, as it is, with no end"
+    );
+    // The next device's SysEx is whole, and cuts the last one short.
+    producers[0].renew();
+    producers[0].push(at(12), sysex(SysExForm::Complete, 2, 9));
+    let second = read(&mut reader, at(20), 10);
+    let mut join = SysExJoin::with_room(1024);
+    let whole: Vec<Vec<u8>> = first
+        .iter()
+        .chain(&second)
+        .filter_map(|event| {
+            join.push(event)
+                .whole
+                .map(|message| message.data().to_vec())
+        })
+        .collect();
+    assert_eq!(whole, [vec![9, 9]]);
+}
+
+#[test]
+fn a_filling_ring_sends_a_held_sysex_on_even_while_its_newest_packet_waits() {
+    let (mut producers, mut reader) = rig(512);
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    for tag in 2..=359 {
+        producers[0].push(at(2), sysex(SysExForm::Continue, 6, tag));
+    }
+    // Newer than the block, so it waits, but the ring is filling.
+    producers[0].push(at(15), sysex(SysExForm::Continue, 6, 0));
+    let mut out = EventList::with_capacity(512);
+    reader.read(at(10), 10, &mut out);
+    assert_eq!(
+        out.as_slice().len(),
+        359,
+        "all that is older than the block"
+    );
 }
 
 #[test]

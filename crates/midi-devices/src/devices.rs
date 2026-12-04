@@ -16,6 +16,8 @@ use crate::id::{Device, DeviceId, Direction};
 /// seconds after each read, because a system's list can lag behind its
 /// notification. Without notifications, the tick reads it every two seconds.
 ///
+/// It stays on the thread that made it, on every system.
+///
 /// Open: only WinMM is built, so elsewhere the list is empty.
 ///
 /// # Examples
@@ -28,7 +30,7 @@ use crate::id::{Device, DeviceId, Direction};
 ///     println!("{}", device.name());
 /// }
 /// // Once per tick of the app's main thread.
-/// let changes = devices.tick(std::time::Instant::now());
+/// let changes = devices.tick();
 /// for device in &changes.added {
 ///     println!("came: {}", device.name());
 /// }
@@ -39,8 +41,9 @@ pub struct Devices {
     /// Set from the system's thread when the list may have changed.
     marked: Arc<AtomicBool>,
     /// Keeps notifications coming, or `None` where the backend has none.
-    watch: Option<backend::Watch>,
+    _watch: Option<backend::Watch>,
     looks: Looks,
+    _thread: crate::OnItsThread,
 }
 
 /// The devices that came and went between two reads of the list.
@@ -51,7 +54,7 @@ pub struct Devices {
 /// use hapto_midi_devices::Devices;
 ///
 /// let mut devices = Devices::new();
-/// let changes = devices.refresh();
+/// let changes = devices.tick();
 /// for device in &changes.added {
 ///     println!("came: {}", device.name());
 /// }
@@ -92,7 +95,8 @@ impl Devices {
             list: backend::list(),
             marked,
             looks: Looks::new(watch.is_some()),
-            watch,
+            _watch: watch,
+            _thread: crate::OnItsThread::default(),
         }
     }
 
@@ -122,13 +126,14 @@ impl Devices {
         self.list.iter().find(|device| device.id() == id)
     }
 
-    /// Reads the list again if it may have changed and a read is due by
-    /// `now`, and returns what came and went.
+    /// Reads the list again if it may have changed and a read is due, and
+    /// returns what came and went.
     ///
     /// Call it once per tick.
     ///
     /// Thread: main.
-    pub fn tick(&mut self, now: std::time::Instant) -> Changes {
+    pub fn tick(&mut self) -> Changes {
+        let now = std::time::Instant::now();
         if self.marked.swap(false, Ordering::Acquire) {
             self.looks.marked(now);
         }
@@ -140,19 +145,11 @@ impl Devices {
     }
 
     /// Reads the list now, and returns what came and went since the last read.
-    ///
-    /// Thread: main.
-    pub fn refresh(&mut self) -> Changes {
+    fn refresh(&mut self) -> Changes {
         let list = backend::list();
         let changes = changed(&self.list, &list);
         self.list = list;
         changes
-    }
-
-    /// Returns whether the system notifies of changes, so a tick reads the
-    /// list only then.
-    pub fn is_watching(&self) -> bool {
-        self.watch.is_some()
     }
 }
 

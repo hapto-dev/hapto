@@ -1,5 +1,5 @@
-//! Tests that the builder's settings reach the MIDI devices' handle, and
-//! that the app fails with a reason where it doesn't run.
+//! Tests that the builder's settings reach the app's MIDI filters, and that
+//! the app fails with a reason where it doesn't run.
 
 use hapto_host::layout::Stereo;
 use hapto_host::{AuCodes, Block, Category, Parts, PluginInfo, ProcessSetup, Processor, Status};
@@ -62,24 +62,24 @@ impl Plugin for Quiet {
 }
 
 #[test]
-fn what_the_builder_says_reaches_the_handle_the_app_hands_out() {
+fn what_the_builder_says_reaches_the_apps_filters() {
     let app = App::<Quiet>::new()
         .with_midi_inputs(|device| device.name() == "Keys")
-        .with_midi_outputs(|_| true)
-        .with_midi_out_timing(Timing::AtFrames);
-    let midi = app.midi();
-    assert_eq!(midi.timing(), Timing::AtFrames);
-    let (changes, inputs, outputs) = midi.filters();
-    assert_eq!(changes, 3, "one change for each call");
+        .with_midi_outputs(|_| true);
+    let Filters { inputs, outputs } = &app.filters;
     assert!(inputs(&Device::for_tests("Keys", Direction::Input)));
     assert!(!inputs(&Device::for_tests("Pads", Direction::Input)));
     assert!(outputs(&Device::for_tests("Synth", Direction::Output)));
     // A default app opens every input and no output, and names its plugin.
     let plain = App::<Quiet>::default();
-    let (changes, inputs, outputs) = plain.midi().filters();
-    assert_eq!(changes, 0);
-    assert!(inputs(&Device::for_tests("Pads", Direction::Input)));
-    assert!(!outputs(&Device::for_tests("Synth", Direction::Output)));
+    assert!((plain.filters.inputs)(&Device::for_tests(
+        "Pads",
+        Direction::Input
+    )));
+    assert!(!(plain.filters.outputs)(&Device::for_tests(
+        "Synth",
+        Direction::Output
+    )));
     assert!(format!("{plain:?}").contains("Quiet"));
 }
 

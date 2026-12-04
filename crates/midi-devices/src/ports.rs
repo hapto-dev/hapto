@@ -13,8 +13,8 @@ pub(crate) trait Port: Sized {
     /// Returns whether the device left while open.
     fn has_left(&self) -> bool;
 
-    /// Closes the device and returns its room, or `None` if the system would
-    /// not close it and the room was lost.
+    /// Closes the device and returns its room, or `None` if the room was lost
+    /// with it, as an output's room is when its thread never ends.
     fn close(self) -> Option<Self::Room>;
 }
 
@@ -24,8 +24,8 @@ enum Slot<P: Port> {
     Free(P::Room),
     /// A device open on the room.
     Open(Device, P),
-    /// A device that the system would not close, or whose thread ended. Its
-    /// room went with it.
+    /// A device whose close did not hand its room back, such as an output
+    /// whose thread never ended. Its room went with it.
     Lost,
 }
 
@@ -146,6 +146,16 @@ impl<P: Port> Ports<P> {
         match self.slots.get_mut(place) {
             Some(Slot::Free(room)) => Some(room),
             _ => None,
+        }
+    }
+}
+
+impl<P: Port> Drop for Ports<P> {
+    /// Closes every device as [`close`](Ports::close) does, so what a close
+    /// does for its room is done as the rooms drop too.
+    fn drop(&mut self) {
+        for slot in &mut self.slots {
+            slot.shut();
         }
     }
 }

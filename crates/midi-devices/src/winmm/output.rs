@@ -1,27 +1,30 @@
 //! One open WinMM output, with the thread that sends what the audio thread
-//! hands it, each message at its time, and its close.
+//! hands it, each message at its frame's time, and its close.
 //!
-//! The audio thread never calls WinMM. It pushes packets, each stamped with
+//! The audio thread never calls WinMM. It pushes events, each stamped with
 //! its due time, into the output's ring and sets the output's signal. The
-//! output's thread sleeps until the next packet is due or the signal wakes
-//! it, then sends what is due.
+//! output's thread sleeps until the next event is due or the signal wakes
+//! it, then sends what is due through the shared [`Feed`]. It runs at a
+//! raised priority, so it wakes on time.
 //!
-//! A SysEx is joined from its packets and sent whole as one long message.
-//! The thread waits while the driver sends it, so a slow port holds up only
-//! its own output.
+//! A SysEx is joined from its packets and sent whole, a piece at a time.
+//! The thread waits while the driver sends each piece, so a slow port holds
+//! up only its own output, and a close waits for one piece at most.
 
 use std::fmt;
-use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{self, JoinHandle};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
 
-use hapto_ump::{Bytes, Event, MessageType, SysExJoin};
 use windows::Win32::Media::Audio::{
-    CALLBACK_EVENT, HMIDIOUT, MHDR_DONE, MIDIERR_NODEVICE, MIDIHDR, midiOutClose, midiOutLongMsg,
-    midiOutOpen, midiOutPrepareHeader, midiOutReset, midiOutShortMsg, midiOutUnprepareHeader,
+    CALLBACK_EVENT, HMIDIOUT, MHDR_DONE, MIDIERR_NODEVICE, MIDIERR_NOTREADY, MIDIHDR, midiOutClose,
+    midiOutLongMsg, midiOutOpen, midiOutPrepareHeader, midiOutReset, midiOutShortMsg,
+    midiOutUnprepareHeader,
 };
 use windows::Win32::Media::{MMSYSERR_NODRIVER, MMSYSERR_NOERROR};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+};
 use windows::core::PSTR;
 
 use super::signal::{EventHandle, Signal, Timer};
@@ -29,17 +32,32 @@ use super::{CLOSE_TRIES, UNPREPARE_TRIES, Waits, check};
 use crate::Instant;
 use crate::error::OpenError;
 use crate::id::{Device, Direction};
-use crate::ring::Consumer;
+use crate::outputs::{Feed, Next, Sink};
+use crate::ring::{Consumer, Reading};
+use crate::thread::{Join, Thread};
 
 /// How long the output's thread waits at a time for the driver to send a
 /// SysEx.
 const SYSEX_WAIT_MS: u32 = 10;
-/// How long a close waits after its reset for the driver to hand a SysEx
-/// back, before leaving the SysEx's buffer to the driver.
-const RESET_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
-/// The longest SysEx that an output sends whole, rather than dropping and
-/// counting it.
-pub(crate) const SYSEX_BYTES: usize = 64 * 1024;
+/// The most bytes of a SysEx that one call sends, about 80 ms on a MIDI
+/// cable, so a close never waits long for a piece under way.
+const PIECE: usize = 256;
+/// How long the thread waits, once a close has reset the device, for the
+/// driver to hand a SysEx back, before leaving the SysEx's buffer to the
+/// driver.
+///
+/// It is at most half of [`CLOSE_WAIT`], because the close starts its own
+/// wait first, and after this one the thread still sends the messages that
+/// end the device's notes. So a driver that keeps the buffer still lets the
+/// thread end in time, and the close closes the device.
+const RESET_WAIT: Duration = Duration::from_millis(500);
+/// How long a close waits for the output's thread to end, before it leaves
+/// the thread behind with the device.
+///
+/// It is at least twice [`RESET_WAIT`], so the thread's own wait after a
+/// reset, and the messages it sends after it, fit inside this one.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
+const _: () = assert!(RESET_WAIT.as_millis() * 2 <= CLOSE_WAIT.as_millis());
 
 /// A WinMM output handle, which any thread can use.
 #[derive(Clone, Copy)]
@@ -66,94 +84,87 @@ struct Shared {
 #[repr(C, align(8))]
 struct Header(MIDIHDR);
 
-/// A SysEx being joined from its packets, and the header that WinMM sends it
-/// with.
-struct Sysex {
+/// What the output's thread sends with: the device's handle, and the
+/// header that a SysEx goes out with.
+struct Sender<'a> {
+    handle: Handle,
+    shared: &'a Shared,
     header: Box<Header>,
-    /// The SysEx to send, copied from the join, where the driver reads it.
-    bytes: Vec<u8>,
-    /// Joins every packet that the ring hands over, so a message on a
-    /// SysEx's group ends it.
-    join: SysExJoin,
-    /// The ring's dropped count, less this output's own drops, when the
-    /// SysEx in progress began, so that a later drop counts as a lost packet.
-    ring_dropped_at_start: u64,
-    /// The drops that this output counted on the ring itself.
-    counted: u64,
 }
 
-/// The result of joining one packet.
-#[derive(Debug, PartialEq, Eq)]
-struct Joined {
-    /// Whether a whole SysEx is in the buffer to send.
-    whole: bool,
-    /// How many messages it dropped, for the caller to count on the ring.
-    dropped: u32,
-}
-
-impl Sysex {
-    fn new() -> Sysex {
-        Sysex {
-            header: Box::new(Header(MIDIHDR::default())),
-            bytes: Vec::with_capacity(SYSEX_BYTES),
-            join: SysExJoin::with_room(SYSEX_BYTES.saturating_sub(2)),
-            ring_dropped_at_start: 0,
-            counted: 0,
-        }
+impl Sink for Sender<'_> {
+    fn short(&mut self, bytes: &[u8]) -> bool {
+        let (handle, message) = (self.handle, pack(bytes));
+        // SAFETY: the handle is open.
+        let sent = again_if_busy(|| unsafe { midiOutShortMsg(handle.0, message) });
+        note_gone(self.shared, sent);
+        sent == MMSYSERR_NOERROR
     }
 
-    /// Reads one packet, with `ring_dropped` as the ring's dropped count.
+    /// Sends the SysEx a piece at a time, and returns whether all of it was
+    /// sent.
     ///
-    /// A whole SysEx goes into the buffer, unless the ring dropped a packet,
-    /// maybe one of its own, while it arrived.
-    fn join(&mut self, event: &Event, ring_dropped: u64) -> Joined {
-        let from_ring = ring_dropped.saturating_sub(self.counted);
-        if let Some(packet) = event.sysex7()
-            && packet.form.begins()
-            && self
-                .join
-                .under_way()
-                .is_none_or(|group| group == packet.group)
-        {
-            self.ring_dropped_at_start = from_ring;
-        }
-        let joined = self.join.push(event);
-        let mut dropped = joined.dropped;
-        let mut whole = false;
-        if let Some(message) = joined.whole {
-            let framed = message.framed();
-            // A buffer that a hung driver kept has no capacity left, so
-            // nothing fits.
-            if from_ring != self.ring_dropped_at_start || framed.len() > self.bytes.capacity() {
-                dropped = dropped.saturating_add(1);
-            } else {
-                self.bytes.clear();
-                self.bytes.extend_from_slice(framed);
-                whole = true;
+    /// A close is seen between two pieces, and what is left of the SysEx is
+    /// not sent, so the close waits for one piece at most. A device that
+    /// takes it in pieces still has one SysEx, because only its last piece
+    /// holds its end.
+    fn sysex(&mut self, bytes: &mut Vec<u8>) -> bool {
+        for range in pieces(bytes.len()) {
+            if self.shared.stop.load(Ordering::Acquire) {
+                return false;
+            }
+            let Some(piece) = bytes.get_mut(range) else {
+                return false;
+            };
+            match self.piece(piece) {
+                Piece::Sent => {}
+                Piece::Refused => return false,
+                Piece::Kept => {
+                    // A driver that never hands the header back might still
+                    // read the bytes, so they are leaked to it, and the
+                    // device is marked as left. This doesn't help for a
+                    // device unplugged during a SysEx, because the WDM driver
+                    // then never returns from the send, as the open note on
+                    // `Outputs` says.
+                    std::mem::take(bytes).leak();
+                    self.shared.left.store(true, Ordering::Release);
+                    return false;
+                }
             }
         }
-        self.counted = self.counted.saturating_add(u64::from(dropped));
-        Joined { whole, dropped }
+        true
     }
+}
 
-    /// Sends the joined SysEx, waits until the driver is done or a close
-    /// resets the device, and returns whether it was sent.
-    fn send(&mut self, handle: Handle, shared: &Shared) -> bool {
+/// What came of sending one piece of a SysEx.
+enum Piece {
+    Sent,
+    /// The driver refused it, and is done with it.
+    Refused,
+    /// The driver kept it past a close's reset, so its bytes must stay where
+    /// they are.
+    Kept,
+}
+
+impl Sender<'_> {
+    /// Sends `piece`, part of a SysEx, and waits until the driver is done
+    /// with it or a close resets the device.
+    fn piece(&mut self, piece: &mut [u8]) -> Piece {
+        let (handle, shared) = (self.handle, self.shared);
         let size = size_of::<MIDIHDR>() as u32;
-        let length = u32::try_from(self.bytes.len()).unwrap_or(u32::MAX);
+        let length = u32::try_from(piece.len()).unwrap_or(u32::MAX);
         self.header.0 = MIDIHDR {
-            lpData: PSTR(self.bytes.as_mut_ptr()),
+            lpData: PSTR(piece.as_mut_ptr()),
             dwBufferLength: length,
             dwBytesRecorded: length,
             ..MIDIHDR::default()
         };
         let header = &raw mut self.header.0;
-        // SAFETY: the handle is open, and the header points at the joined
-        // bytes. Neither moves until it is unprepared below.
+        // SAFETY: the handle is open, and the header points at the piece's
+        // bytes. Neither moves until it is unprepared below, or leaked.
         let prepared = unsafe { midiOutPrepareHeader(handle.0, header, size) };
         if prepared != MMSYSERR_NOERROR {
-            self.bytes.clear();
-            return false;
+            return Piece::Refused;
         }
         // SAFETY: as above, now prepared.
         let sent = unsafe { midiOutLongMsg(handle.0, header, size) };
@@ -167,21 +178,11 @@ impl Sysex {
                     reset = Some(Instant::now());
                 }
                 if reset.is_some_and(|at| Instant::now().since(at) > RESET_WAIT) {
-                    // A driver that never hands the header back might still
-                    // read it and its bytes, so they are leaked to it, and
-                    // the device is marked as left. This doesn't help for a
-                    // device unplugged during a SysEx, because the WDM driver
-                    // then never returns from the send, as the open note on
-                    // `Outputs` says.
                     let header =
                         std::mem::replace(&mut self.header, Box::new(Header(MIDIHDR::default())));
                     Box::leak(header);
-                    std::mem::take(&mut self.bytes).leak();
-                    shared.left.store(true, Ordering::Release);
-                    return false;
+                    return Piece::Kept;
                 }
-                // SAFETY: the shared event, which the device sets when it
-                // finishes with the header.
                 shared.done.wait(SYSEX_WAIT_MS);
             }
         } else {
@@ -190,18 +191,39 @@ impl Sysex {
         // SAFETY: the handle is open, and the driver is done with the
         // header.
         Waits(UNPREPARE_TRIES).retry(|| unsafe { midiOutUnprepareHeader(handle.0, header, size) });
-        self.bytes.clear();
-        sent == MMSYSERR_NOERROR
+        if sent == MMSYSERR_NOERROR {
+            Piece::Sent
+        } else {
+            Piece::Refused
+        }
+    }
+}
+
+/// Returns the ranges of a SysEx of `length` bytes that go out one call
+/// each.
+fn pieces(length: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+    (0..length)
+        .step_by(PIECE)
+        .map(move |from| from..from.saturating_add(PIECE).min(length))
+}
+
+/// Calls `send`, and once more if the device answers that it is busy with
+/// other data.
+fn again_if_busy(mut send: impl FnMut() -> u32) -> u32 {
+    match send() {
+        MIDIERR_NOTREADY => send(),
+        sent => sent,
     }
 }
 
 /// Returns whether the driver is done with the SysEx that `header` holds.
-fn done(header: *const MIDIHDR) -> bool {
-    // SAFETY: the output's own header, alive while it sends. Its flags sit on
-    // a four-byte boundary of a header aligned to eight bytes. The driver
-    // writes them when it finishes, so each check reads them again.
-    let flags = unsafe { ptr::read_volatile(&raw const (*header).dwFlags) };
-    flags & MHDR_DONE != 0
+fn done(header: *mut MIDIHDR) -> bool {
+    // SAFETY: the output's own header, alive and writable while it sends. Its
+    // flags sit on a four-byte boundary of a header aligned to eight bytes.
+    // The driver writes them from its own thread when it finishes, so they
+    // are read as an atomic.
+    let flags = unsafe { AtomicU32::from_ptr(&raw mut (*header).dwFlags) };
+    flags.load(Ordering::Relaxed) & MHDR_DONE != 0
 }
 
 /// Marks the output as left when `code` means that its device is gone.
@@ -216,10 +238,13 @@ pub(crate) struct Output {
     handle: Handle,
     /// `None` once closed.
     shared: Option<Arc<Shared>>,
-    thread: Option<JoinHandle<Consumer>>,
+    thread: Option<Thread<Consumer>>,
     /// The signal that wakes the thread, which the audio thread sets when it
     /// pushes.
     signal: Arc<Signal>,
+    /// A second mark that the ring is read, which the close lets go of, so
+    /// a thread that the close leaves behind is handed no more blocks.
+    reading: Option<Reading>,
 }
 
 impl fmt::Debug for Output {
@@ -231,14 +256,15 @@ impl fmt::Debug for Output {
 }
 
 impl Output {
-    /// Opens `device` to send what `consumer`'s ring holds, with `signal` to
-    /// wake its thread.
+    /// Opens `device` to send what `consumer`'s ring holds, with `reading`
+    /// marking the ring as read and `signal` waking its thread.
     ///
     /// On an error, the consumer comes back, unless the thread failed to
     /// start and took it.
     pub(crate) fn open(
         device: &Device,
         consumer: Consumer,
+        reading: Reading,
         signal: Arc<Signal>,
     ) -> Result<Output, (OpenError, Option<Consumer>)> {
         let Some(index) = super::index_of(Direction::Output, device.id()) else {
@@ -270,21 +296,26 @@ impl Output {
         }
         let handle = Handle(handle);
         let (thread_shared, thread_signal) = (Arc::clone(&shared), Arc::clone(&signal));
-        let started = thread::Builder::new()
-            .name("hapto midi out".to_owned())
-            .spawn(move || send(handle, &thread_shared, &thread_signal, consumer));
+        let until_close = consumer.reading();
+        let started = Thread::spawn("hapto midi out", move || {
+            // The ring is read until the thread ends, however it ends, so
+            // the writer never pushes into a ring that nobody reads.
+            let _reading = reading;
+            send(handle, &thread_shared, &thread_signal, consumer)
+        });
         let mut output = Output {
             handle,
             shared: Some(shared),
             thread: None,
             signal,
+            reading: Some(until_close),
         };
         match started {
-            Ok(thread) => {
+            Some(thread) => {
                 output.thread = Some(thread);
                 Ok(output)
             }
-            Err(_) => {
+            None => {
                 output.shut();
                 Err((OpenError::NoMemory, None))
             }
@@ -304,23 +335,40 @@ impl Output {
         self.shut()
     }
 
-    /// Stops the thread, then resets and closes the device.
+    /// Stops the thread, which ends the notes the device holds down, then
+    /// closes the device.
     ///
-    /// If the device doesn't close, the event that it sets is leaked, because
-    /// the driver might still set it.
+    /// - A thread that hasn't ended a second after it was told to, because
+    ///   the driver holds it in a send, is left behind, with its shared state,
+    ///   the handle and its SysEx's buffer. A call on the handle would wait
+    ///   behind the stuck send, so the device stays open and the room is
+    ///   lost.
+    /// - If the device doesn't close, the event that it sets is leaked,
+    ///   because the driver might still set it.
     fn shut(&mut self) -> Option<Consumer> {
         let shared = self.shared.take()?;
         shared.stop.store(true, Ordering::Release);
-        // Wakes the thread, waiting for a packet or on a SysEx.
+        // The writer hands the ring no more, whatever the thread does.
+        drop(self.reading.take());
+        // Wakes the thread, waiting for an event or on a SysEx.
         self.signal.set();
-        // SAFETY: the shared event, alive with `shared`.
         shared.done.set();
-        let consumer = self.thread.take().and_then(|thread| thread.join().ok());
+        // The thread ends the device's notes before it returns.
+        let consumer = match self
+            .thread
+            .take()
+            .map(|thread| thread.join_within(CLOSE_WAIT))
+        {
+            Some(Join::StillRunning) => {
+                std::mem::forget(shared);
+                return None;
+            }
+            Some(Join::Ended(consumer)) => consumer,
+            None => None,
+        };
         let handle = self.handle.0;
-        // SAFETY: the handle is open, and the stopped thread no longer uses
-        // it. The reset turns off any playing note.
-        unsafe { midiOutReset(handle) };
-        // SAFETY: the handle is open and closed once.
+        // SAFETY: the handle is open and closed once, and the stopped thread
+        // no longer uses it.
         if !Waits(CLOSE_TRIES).retry(|| unsafe { midiOutClose(handle) }) {
             std::mem::forget(shared);
         }
@@ -334,93 +382,43 @@ impl Drop for Output {
     }
 }
 
-/// Runs the output's thread, which sends each packet when it is due, and
-/// returns the ring's consumer when the output stops it.
+/// Runs the output's thread, which sends each event when it is due, ends
+/// what the device holds down when the output stops it, and returns the
+/// ring's consumer.
 ///
 /// The thread waits for `signal` while nothing is waiting to be sent, and on
-/// its own timer for a packet due later, which the signal also ends.
-fn send(handle: Handle, shared: &Shared, signal: &Signal, consumer: Consumer) -> Consumer {
-    // The ring is marked as read until the thread ends, however it ends, so
-    // the writer never pushes into a ring that nobody reads.
-    let mut consumer = Reading::new(consumer);
+/// its own timer for an event due later, which the signal also ends.
+fn send(handle: Handle, shared: &Shared, signal: &Signal, mut ring: Consumer) -> Consumer {
+    raise_priority();
     let timer = Timer::new();
-    let mut sysex = Sysex::new();
+    let mut sender = Sender {
+        handle,
+        shared,
+        header: Box::new(Header(MIDIHDR::default())),
+    };
+    let mut feed = Feed::new();
     while !shared.stop.load(Ordering::Acquire) {
-        let Some((due, words)) = consumer.peek() else {
-            timer.wait(signal, None);
-            continue;
-        };
-        let now = Instant::now();
-        if due > now {
-            timer.wait(signal, Some(due.since(now)));
-            continue;
-        }
-        consumer.pop();
-        // The writer pushes only what MIDI 1.0 bytes can carry.
-        let Some(bytes) = Bytes::of(words) else {
-            continue;
-        };
-        let event = Event::new(0, words);
-        let joined = sysex.join(&event, consumer.dropped());
-        for _ in 0..joined.dropped {
-            consumer.count_dropped();
-        }
-        if joined.whole && !sysex.send(handle, shared) {
-            consumer.count_dropped();
-        }
-        if event.message_type() != MessageType::SYSEX7 {
-            short(handle, shared, &bytes);
+        match feed.step(&mut ring, Instant::now(), &mut sender) {
+            Next::Now => {}
+            Next::Signal => timer.wait(signal, None),
+            Next::After(wait) => timer.wait(signal, Some(wait)),
         }
     }
-    consumer.into_inner()
+    // A close or a reset turns no note off on some drivers, Windows MIDI
+    // Services' among them, so the thread ends them itself.
+    feed.close(&ring, &mut sender);
+    ring
 }
 
-/// A consumer that its output's thread reads from, marked as read while it
-/// lives.
-struct Reading(Option<Consumer>);
-
-impl Reading {
-    fn new(consumer: Consumer) -> Reading {
-        consumer.set_reading(true);
-        Reading(Some(consumer))
-    }
-
-    /// Returns the consumer, marked as no longer read.
-    fn into_inner(mut self) -> Consumer {
-        let consumer = self.0.take().expect("held until here");
-        consumer.set_reading(false);
-        consumer
-    }
-}
-
-impl std::ops::Deref for Reading {
-    type Target = Consumer;
-
-    fn deref(&self) -> &Consumer {
-        self.0.as_ref().expect("held until into_inner")
-    }
-}
-
-impl std::ops::DerefMut for Reading {
-    fn deref_mut(&mut self) -> &mut Consumer {
-        self.0.as_mut().expect("held until into_inner")
-    }
-}
-
-impl Drop for Reading {
-    fn drop(&mut self) {
-        // The thread ended in a panic, so the ring is no longer read.
-        if let Some(consumer) = &self.0 {
-            consumer.set_reading(false);
-        }
-    }
-}
-
-/// Sends one message of up to three bytes, packed by `pack`.
-fn short(handle: Handle, shared: &Shared, bytes: &[u8]) {
-    // SAFETY: the handle is open.
-    let sent = unsafe { midiOutShortMsg(handle.0, pack(bytes)) };
-    note_gone(shared, sent);
+/// Raises the calling thread's priority to the top of the normal range, so
+/// it wakes when an event is due, ahead of the system's ordinary threads.
+/// The audio thread's own priority stays above it.
+///
+/// A refusal leaves the thread as it was.
+fn raise_priority() {
+    // SAFETY: the calling thread's pseudo handle, which needs no closing,
+    // and a priority that the call defines.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
 }
 
 /// Packs up to three bytes of a message as WinMM takes them, with the first,

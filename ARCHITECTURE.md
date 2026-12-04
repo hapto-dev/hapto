@@ -84,8 +84,11 @@ reading how Hapto works inside, start with
   UMP, for the app: the system's list and its changes (`devices.rs`), what names
   a device (`id.rs`), the inputs open on the main thread and read into each
   block on the audio thread (`inputs.rs`), the outputs each block's MIDI goes
-  to, sent by a thread of each output's own (`outputs.rs`), the ring between
-  the threads, either way (`ring.rs`), and the WinMM backend (`winmm/`).
+  to, sent at its frames by a thread of each output's own (`outputs.rs`,
+  `outputs/feed.rs`), the ring between the threads, either way, whose marks
+  tell a loss, a new device and a close (`ring.rs`), the table of what a port
+  holds down, which a close or a loss ends (`held.rs`), and the WinMM backend
+  (`winmm/`).
 - `crates/standalone`: `hapto-standalone`, the plugin as an app of its own, on
   Windows: the standalone exporter's instance, its editor in a winit window, and
   a test signal through it to the system's audio output through cpal (`app.rs`,
@@ -253,9 +256,12 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   ([`faults.rs`](crates/host/src/faults.rs) says when, and on which thread;
   [a panic in a host's call][panic], [making a fault visible][faults]).
 - The audio path never allocates, locks or makes a system call, except while a
-  panic unwinds (`faults.rs` says why) and where the standalone app's MIDI out
+  panic unwinds (`faults.rs` says why), where the standalone app's MIDI out
   sets each output's signal, an event whose setting never blocks, once a block
-  has handed it MIDI (`crates/midi-devices/src/outputs.rs`).
+  has handed it MIDI (`crates/midi-devices/src/outputs.rs`), and where the
+  app's player reads the MIDI clock, the system's performance counter, once a
+  device buffer (`crates/standalone/src/block.rs`). The main thread reads the
+  clock first, so the audio thread never waits on its start.
   Allocation gates, and in a debug build the exporters' audio-thread mark, check
   what the tests reach;
   [testing.md](docs/testing.md#2-the-audio-path-does-not-allocate) says what

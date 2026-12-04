@@ -26,14 +26,23 @@ pub(crate) use watch::Watch;
 use crate::error::OpenError;
 use crate::id::{Device, DeviceId, Direction, named};
 
-/// How many times, and how far apart, a close retries a driver that is still
-/// busy with a buffer, as JUCE does.
+/// How many times a buffer's unprepare is tried again while the driver says
+/// that it is still busy with the buffer, so a driver that stays busy holds
+/// a close or an output's thread up for a bounded time and not for good.
+///
+/// This number, [`CLOSE_TRIES`] and [`RETRY_WAIT`] are JUCE's, taken
+/// untested.
 const UNPREPARE_TRIES: u32 = 10;
+/// How many times a device's close is tried again while the driver says that
+/// it is still busy, bounded for the same reason.
 const CLOSE_TRIES: u32 = 5;
+/// The wait before each try again.
 const RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(20);
 
-/// The longest device interface path that is read, in UTF-16 units, as in
-/// JUCE.
+/// The longest device interface path that is read, in UTF-16 units.
+///
+/// The driver reports the path's length, and the bound keeps a wrong report
+/// from asking for a large buffer. The number is JUCE's, taken untested.
 const PATH_UNITS: usize = 512;
 
 /// Returns every device, inputs first, each in WinMM's order.

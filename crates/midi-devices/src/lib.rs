@@ -10,9 +10,11 @@
 //!   frames timed by one [`Instant`] clock.
 //! - [`outputs`] makes the app's MIDI out. [`Outputs`] opens devices on the
 //!   main thread, and [`OutputsWriter`] hands each block's MIDI to them on
-//!   the audio thread. Each device's own thread sends it as soon as the
-//!   block has played, or each message at its frame's time, as [`Timing`]
-//!   says.
+//!   the audio thread. Each device's own thread sends each message at its
+//!   frame's time.
+//! - A device that closes, or a ring that drops messages, leaves no note on,
+//!   because what an input's device held down ends in the next block, and an
+//!   output's thread ends what it turned on.
 //!
 //! A device's messages pass between the system's thread and the audio thread
 //! through a ring that never waits, locks or allocates, either way.
@@ -30,11 +32,10 @@
 //!
 //! # Examples
 //!
-//! Every input that the computer has, read into one block:
+//! Every input that the computer has, read into each block:
 //!
 //! ```no_run
-//! use hapto_midi_devices::{Devices, Instant, inputs};
-//! use hapto_ump::EventList;
+//! use hapto_midi_devices::{Devices, EventList, Instant, inputs};
 //!
 //! let devices = Devices::new();
 //! let (mut inputs, mut reader) = inputs(1024);
@@ -45,7 +46,13 @@
 //!     }
 //! }
 //! let mut block = EventList::with_capacity(2048);
-//! reader.read(Instant::now(), 512, &mut block);
+//! // On the audio thread, once per block of 512 frames.
+//! loop {
+//!     // `read` appends, so each block starts from an empty list.
+//!     block.clear();
+//!     reader.read(Instant::now(), 512, &mut block);
+//!     // The plugin plays `block`.
+//! }
 //! ```
 
 // The nightly real-time sanitizer lane marks the audio thread's calls.
@@ -54,6 +61,7 @@
 mod clock;
 mod devices;
 mod error;
+mod held;
 mod id;
 mod inputs;
 #[cfg(not(windows))]
@@ -61,6 +69,9 @@ mod none;
 mod outputs;
 mod ports;
 mod ring;
+// Only a backend's output starts a thread that a close may leave behind.
+#[cfg(any(windows, test))]
+mod thread;
 #[cfg(windows)]
 #[allow(
     unsafe_code,
@@ -73,10 +84,42 @@ use none as backend;
 #[cfg(windows)]
 use winmm as backend;
 
+// Each public type is `Send` and `Sync`, or not, alike on every system, so
+// no backend changes them. A marker field takes away what a type must not
+// have, and these fail to compile where a backend's fields take away what it
+// must have.
+const _: () = {
+    const fn send<T: Send>() {}
+    const fn send_and_sync<T: Send + Sync>() {}
+    send::<Inputs>();
+    send::<Outputs>();
+    send_and_sync::<InputsReader>();
+    send_and_sync::<OutputsWriter>();
+    send_and_sync::<Device>();
+    send_and_sync::<DeviceId>();
+    send_and_sync::<Direction>();
+    send_and_sync::<Changes>();
+    send_and_sync::<Instant>();
+    send_and_sync::<OpenError>();
+};
+
+/// A marker that keeps a type on the thread that made it, `Send` and `Sync`
+/// neither.
+type OnItsThread = std::marker::PhantomData<*const ()>;
+
+/// A marker that lets a type move to another thread but never be shared
+/// between two, `Send` and not `Sync`.
+type OneThreadAtATime = std::marker::PhantomData<std::cell::Cell<()>>;
+
 pub use clock::Instant;
 pub use devices::{Changes, Devices};
 pub use error::OpenError;
 pub use id::{Device, DeviceId, Direction};
 pub use inputs::{Inputs, InputsReader, MAX_INPUTS, inputs};
-pub use outputs::{MAX_OUTPUTS, Outputs, OutputsWriter, Timing, outputs};
+pub use outputs::{MAX_OUTPUTS, Outputs, OutputsWriter, outputs};
 pub use ports::OpenDevices;
+// Inlined: `Event` and `EventList` are `hapto_ump`'s, shown here as this
+// crate's, so an app needs no `hapto_ump` import for the MIDI it reads and
+// writes.
+#[doc(inline)]
+pub use hapto_ump::{Event, EventList};

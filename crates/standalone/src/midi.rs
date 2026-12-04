@@ -4,26 +4,44 @@
 //! inputs are merged on group 1, as a host merges them, and each output gets
 //! every message that the plugin sends. The open devices follow the system's
 //! list and the filters as they change. A line tells the author each device
-//! that opens, leaves, closes or fails to open.
+//! that opens, leaves, closes or fails to open, a direction whose filter
+//! passes no device, and MIDI that was dropped.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hapto_host::MAX_EVENTS;
 use hapto_midi_devices::{
     Device, DeviceId, Devices, Direction, Inputs, InputsReader, OpenDevices, OpenError, Outputs,
     OutputsWriter,
 };
 
-use crate::routing::{MidiDevices, plan};
+use crate::block::Dropped;
+use crate::routing::{Filters, plan};
 
-/// How many packets each input holds between two blocks, and each output
-/// holds before sending, beyond which they are dropped and counted.
+/// How many packets each input holds between two blocks, beyond which they
+/// are dropped and counted.
 const ROOM: usize = 1024;
 
-/// How long a device that left is kept from opening again.
+/// How many events each output holds before sending: two blocks of the most
+/// that a block sends, because a block's events wait for their frames' times
+/// while the next block's arrive.
+const OUT_ROOM: usize = 2 * MAX_EVENTS;
+
+/// How long a device that left is kept from opening again, while the
+/// system's list may still show it.
 ///
-/// The system's list might show it until the list's last read, four seconds
-/// after a change.
+/// It outlasts the list's reads at 0.5, 1.5 and 3.5 seconds after a change,
+/// but not its last read, at 7.5 seconds.
 const LEFT_WAIT: Duration = Duration::from_secs(5);
+
+/// How often a device that passes its filter but did not open is tried
+/// again, such as one that another app held and has let go of.
+const RETRY: Duration = Duration::from_secs(1);
+
+/// How often the app looks at what its MIDI dropped, so a line says each
+/// kind at most once in this time and not once a block.
+const DROPS_LOOK: Duration = Duration::from_secs(1);
 
 /// The app's MIDI devices, on the main thread.
 #[derive(Debug)]
@@ -40,9 +58,17 @@ pub(crate) struct Midi {
     /// The devices that left and when, kept from opening while the list might
     /// still show them.
     departed: Vec<(DeviceId, Instant)>,
-    routing: MidiDevices,
-    /// The routing's changes applied so far.
-    applied: u64,
+    /// When the devices that pass and did not open are tried again.
+    retry: Retry,
+    /// What the stream's MIDI drops, and each kind's count that a line last
+    /// said.
+    dropped: Option<(Arc<Dropped>, [u64; 4])>,
+    /// When the counts are next looked at.
+    next_drops: Instant,
+    /// The line that last said that no input passes its filter, and the
+    /// same for the outputs, until one passes.
+    none: [Option<String>; 2],
+    filters: Filters,
     takes: bool,
     sends: bool,
     /// The plugin's name, for the lines.
@@ -51,16 +77,19 @@ pub(crate) struct Midi {
 
 impl Midi {
     /// Reads the system's list, opening nothing yet, for a plugin that
-    /// `takes` MIDI or `sends` it, as `routing` selects.
-    pub(crate) fn new(name: &'static str, takes: bool, sends: bool, routing: MidiDevices) -> Midi {
+    /// `takes` MIDI or `sends` it, with the devices that `filters` pass.
+    pub(crate) fn new(name: &'static str, takes: bool, sends: bool, filters: Filters) -> Midi {
         Midi {
             devices: Devices::new(),
             inputs: None,
             outputs: None,
             said: Said::default(),
             departed: Vec::new(),
-            routing,
-            applied: 0,
+            retry: Retry::default(),
+            dropped: None,
+            next_drops: Instant::now(),
+            none: [None, None],
+            filters,
             takes,
             sends,
             name,
@@ -74,48 +103,57 @@ impl Midi {
     /// at a time hold a device.
     pub(crate) fn streams(&mut self) -> (Option<InputsReader>, Option<OutputsWriter>) {
         self.stop();
-        let (applied, takes, sends) = self.routing.filters();
-        self.applied = applied;
-        let departed = &self.departed;
-        let kept_out = |device: &Device| departed.iter().any(|(id, _)| id == device.id());
+        let Filters {
+            inputs: takes,
+            outputs: sends,
+        } = &self.filters;
+        let mut closed = false;
+        let [none_in, none_out] = &mut self.none;
         let reader = self.takes.then(|| {
             let (mut inputs, reader) = hapto_midi_devices::inputs(ROOM);
-            for device in self
-                .devices
-                .inputs()
-                .filter(|device| takes(device) && !kept_out(device))
-            {
-                self.said.open(self.name, device, inputs.open(device));
-            }
+            let listed = listed(
+                self.devices.all(),
+                &self.departed,
+                Direction::Input,
+                &**takes,
+            );
+            say_none(self.name, Direction::Input, &listed, none_in);
+            closed |= follow(self.name, &listed, &mut inputs, &mut self.said);
             self.inputs = Some(inputs);
             reader
         });
         let writer = self.sends.then(|| {
-            let (mut outputs, writer) = hapto_midi_devices::outputs(ROOM);
-            outputs.set_timing(self.routing.timing());
-            for device in self
-                .devices
-                .outputs()
-                .filter(|device| sends(device) && !kept_out(device))
-            {
-                self.said.open(self.name, device, outputs.open(device));
-            }
+            let (mut outputs, writer) = hapto_midi_devices::outputs(OUT_ROOM);
+            let listed = listed(
+                self.devices.all(),
+                &self.departed,
+                Direction::Output,
+                &**sends,
+            );
+            say_none(self.name, Direction::Output, &listed, none_out);
+            closed |= follow(self.name, &listed, &mut outputs, &mut self.said);
             self.outputs = Some(outputs);
             writer
         });
-        self.report();
+        self.retry.after(Instant::now(), closed);
         (reader, writer)
     }
 
     /// Closes every device when the audio stops.
     ///
-    /// The ports go back to other apps, and each output's reset ends its
-    /// notes. No line is printed, and the next stream opens the devices again
-    /// without one.
+    /// The ports go back to other apps, and each output's thread ends the
+    /// notes and pedals that its device holds as it closes. No line is
+    /// printed, and the next stream opens the devices again without one.
     pub(crate) fn stop(&mut self) {
         drop(self.inputs.take());
         drop(self.outputs.take());
-        self.report();
+        self.dropped = None;
+    }
+
+    /// Reads what `dropped` counts for the stream that started last, and
+    /// says each kind as its count moves.
+    pub(crate) fn watch(&mut self, dropped: Arc<Dropped>) {
+        self.dropped = Some((dropped, [0; 4]));
     }
 
     /// Opens the devices that were added or now pass, and closes the ones
@@ -123,10 +161,12 @@ impl Midi {
     ///
     /// Call it once per tick.
     pub(crate) fn tick(&mut self, now: Instant) {
-        let changes = self.devices.tick(now);
-        let (count, takes, sends) = self.routing.filters();
-        let reapply = count != self.applied;
-        let mut moved = !changes.is_empty() || reapply;
+        let dropped = self.dropped.as_mut();
+        for line in look_at_drops(self.name, now, &mut self.next_drops, dropped) {
+            eprintln!("{line}");
+        }
+        let changes = self.devices.tick();
+        let mut moved = !changes.is_empty();
         // A device that was added again, or whose wait is over, can open.
         let kept = self.departed.len();
         self.departed.retain(|(id, left)| {
@@ -146,52 +186,108 @@ impl Midi {
             self.departed.push((device.id().clone(), now));
             moved = true;
         }
+        moved |= self.retry.is_due(now);
         if !moved {
             return;
         }
-        self.applied = count;
-        let departed = &self.departed;
-        let passes = |device: &Device, filter: &dyn Fn(&Device) -> bool| {
-            filter(device) && !departed.iter().any(|(id, _)| id == device.id())
-        };
+        let Filters {
+            inputs: takes,
+            outputs: sends,
+        } = &self.filters;
+        let mut closed = false;
+        let [none_in, none_out] = &mut self.none;
         if let Some(inputs) = &mut self.inputs {
-            let listed: Vec<(&Device, bool)> = self
-                .devices
-                .inputs()
-                .map(|device| (device, passes(device, &*takes)))
-                .collect();
-            follow(self.name, &listed, inputs, &mut self.said);
+            let listed = listed(
+                self.devices.all(),
+                &self.departed,
+                Direction::Input,
+                &**takes,
+            );
+            say_none(self.name, Direction::Input, &listed, none_in);
+            closed |= follow(self.name, &listed, inputs, &mut self.said);
         }
         if let Some(outputs) = &mut self.outputs {
-            outputs.set_timing(self.routing.timing());
-            let listed: Vec<(&Device, bool)> = self
-                .devices
-                .outputs()
-                .map(|device| (device, passes(device, &*sends)))
-                .collect();
-            follow(self.name, &listed, outputs, &mut self.said);
+            let listed = listed(
+                self.devices.all(),
+                &self.departed,
+                Direction::Output,
+                &**sends,
+            );
+            say_none(self.name, Direction::Output, &listed, none_out);
+            closed |= follow(self.name, &listed, outputs, &mut self.said);
         }
-        self.report();
-    }
-
-    /// Reports to the routing which devices are listed and open now.
-    fn report(&self) {
-        let open = self
-            .inputs
-            .iter()
-            .flat_map(Inputs::devices)
-            .chain(self.outputs.iter().flat_map(Outputs::devices))
-            .cloned()
-            .collect();
-        self.routing.report(self.devices.all(), open);
+        self.retry.after(now, closed);
     }
 }
 
+/// When the devices that pass but did not open are tried again, a second
+/// after the last try, while there are some.
+#[derive(Debug, Default)]
+struct Retry(Option<Instant>);
+
+impl Retry {
+    /// Schedules the next try a second after a try at `now`, if `refused`
+    /// says that a device that passes is still not open, or no try if not.
+    fn after(&mut self, now: Instant, refused: bool) {
+        self.0 = refused.then(|| now + RETRY);
+    }
+
+    /// Returns whether a try is due by `now`.
+    fn is_due(&self, now: Instant) -> bool {
+        self.0.is_some_and(|at| now >= at)
+    }
+}
+
+/// Returns the lines of [`drop_lines`] for the stream's `dropped` counts, if
+/// the look that `next` paces is due by `now`, and paces the next look a
+/// second later.
+///
+/// Returns no line when the look isn't due, or when no stream plays.
+fn look_at_drops(
+    name: &str,
+    now: Instant,
+    next: &mut Instant,
+    dropped: Option<&mut (Arc<Dropped>, [u64; 4])>,
+) -> Vec<String> {
+    if now < *next {
+        return Vec::new();
+    }
+    *next = now + DROPS_LOOK;
+    dropped.map_or_else(Vec::new, |(dropped, said)| {
+        drop_lines(name, dropped.counts(), said)
+    })
+}
+
+/// Returns each device of `direction` in `devices`, with whether `filter`
+/// passes it.
+///
+/// A device in `departed` is left out, because it left and closed then, so
+/// it is neither opened nor named as one that the filter doesn't pass.
+fn listed<'a>(
+    devices: &'a [Device],
+    departed: &[(DeviceId, Instant)],
+    direction: Direction,
+    filter: &dyn Fn(&Device) -> bool,
+) -> Vec<(&'a Device, bool)> {
+    devices
+        .iter()
+        .filter(|device| device.direction() == direction)
+        .filter(|device| !departed.iter().any(|(id, _)| id == device.id()))
+        .map(|device| (device, filter(device)))
+        .collect()
+}
+
 /// Opens the `listed` devices that pass and aren't open, and closes the open
-/// ones that don't pass or aren't listed, with a line for each.
+/// ones that don't pass or aren't listed, with a line for each. Returns
+/// whether a device that passes is still not open.
 ///
 /// Devices match by id, whatever their names.
-fn follow(name: &str, listed: &[(&Device, bool)], ends: &mut impl OpenDevices, said: &mut Said) {
+fn follow(
+    name: &str,
+    listed: &[(&Device, bool)],
+    ends: &mut impl OpenDevices,
+    said: &mut Said,
+) -> bool {
     let keyed: Vec<(DeviceId, bool)> = listed
         .iter()
         .map(|&(device, passes)| (device.id().clone(), passes))
@@ -207,11 +303,74 @@ fn follow(name: &str, listed: &[(&Device, bool)], ends: &mut impl OpenDevices, s
             said.forget(id);
         }
     }
+    let mut closed = false;
     for id in &to_open {
         if let Some(&(device, _)) = listed.iter().find(|(device, _)| device.id() == id) {
-            said.open(name, device, ends.open(device));
+            let opened = ends.open(device);
+            closed |= opened.is_err();
+            said.open(name, device, opened);
         }
     }
+    closed
+}
+
+/// Returns the line that says no device of `direction` passes its filter,
+/// naming the `listed` ones, or `None` if one passes.
+fn none_passes(name: &str, direction: Direction, listed: &[(&Device, bool)]) -> Option<String> {
+    if listed.iter().any(|&(_, passes)| passes) {
+        return None;
+    }
+    let (way, kind) = match direction {
+        Direction::Input => ("MIDI in reads", "input"),
+        Direction::Output => ("MIDI out goes to", "output"),
+    };
+    if listed.is_empty() {
+        return Some(format!(
+            "{name}: {way} no device: the system lists no MIDI {kind}"
+        ));
+    }
+    let names: Vec<&str> = listed.iter().map(|(device, _)| device.name()).collect();
+    Some(format!(
+        "{name}: {way} no device: its filter passes none of {}",
+        names.join(", ")
+    ))
+}
+
+/// Prints the line of [`none_passes`] unless `said` holds it already, and
+/// keeps what it said.
+fn say_none(
+    name: &str,
+    direction: Direction,
+    listed: &[(&Device, bool)],
+    said: &mut Option<String>,
+) {
+    let line = none_passes(name, direction, listed);
+    if line != *said {
+        if let Some(line) = &line {
+            eprintln!("{line}");
+        }
+        *said = line;
+    }
+}
+
+/// Returns a line for each kind of drop in `counts`, in the order of
+/// [`Dropped`]'s fields, whose count passed the one in `said`, and keeps the
+/// new counts in `said`.
+fn drop_lines(name: &str, counts: [u64; 4], said: &mut [u64; 4]) -> Vec<String> {
+    const WHY: [&str; 4] = [
+        "in dropped so far: they came faster than the audio read them",
+        "in dropped so far: they were past what a block holds",
+        "out dropped so far: a device took them too slowly or refused them",
+        "out dropped so far: MIDI 1.0 has no message for them",
+    ];
+    let mut lines = Vec::new();
+    for ((count, said), why) in counts.into_iter().zip(said.iter_mut()).zip(WHY) {
+        if count > *said {
+            lines.push(format!("{name}: {count} MIDI messages {why}"));
+            *said = count;
+        }
+    }
+    lines
 }
 
 /// The last line printed for each device, saying that it opened or why it
@@ -272,9 +431,174 @@ fn say(name: &str, device: &Device, opened: Result<(), OpenError>) {
 
 #[cfg(test)]
 mod tests {
-    use hapto_midi_devices::OpenError;
+    use hapto_midi_devices::{Device, DeviceId, Direction, OpenDevices, OpenError};
 
-    use super::Said;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    use super::{RETRY, Retry, Said, drop_lines, follow, listed, look_at_drops, none_passes};
+    use crate::block::Dropped;
+
+    #[test]
+    fn a_direction_whose_filter_passes_no_device_says_so_and_names_them() {
+        let synth = Device::for_tests("Synth", Direction::Output);
+        let port = Device::for_tests("Port", Direction::Output);
+        let line = none_passes(
+            "Probe",
+            Direction::Output,
+            &[(&synth, false), (&port, false)],
+        );
+        assert_eq!(
+            line.as_deref(),
+            Some("Probe: MIDI out goes to no device: its filter passes none of Synth, Port")
+        );
+        let passes = none_passes(
+            "Probe",
+            Direction::Output,
+            &[(&synth, false), (&port, true)],
+        );
+        assert_eq!(passes, None);
+        assert_eq!(
+            none_passes("Synth", Direction::Input, &[]).as_deref(),
+            Some("Synth: MIDI in reads no device: the system lists no MIDI input")
+        );
+    }
+
+    #[test]
+    fn a_device_kept_out_after_it_left_is_neither_listed_nor_named() {
+        let keys = Device::for_tests("Keys", Direction::Input);
+        let pads = Device::for_tests("Pads", Direction::Input);
+        let departed = [(keys.id().clone(), Instant::now())];
+        // The only device just left, under a filter that passes every one.
+        let every = |_: &Device| true;
+        let only = listed(
+            std::slice::from_ref(&keys),
+            &departed,
+            Direction::Input,
+            &every,
+        );
+        assert_eq!(only, []);
+        assert_eq!(
+            none_passes("Synth", Direction::Input, &only).as_deref(),
+            Some("Synth: MIDI in reads no device: the system lists no MIDI input")
+        );
+        // Beside it, a device that the filter doesn't pass.
+        let not_pads = |device: &Device| device.name() != "Pads";
+        let both = [keys.clone(), pads.clone()];
+        let listed = listed(&both, &departed, Direction::Input, &not_pads);
+        assert_eq!(listed, [(&pads, false)]);
+        assert_eq!(
+            none_passes("Synth", Direction::Input, &listed).as_deref(),
+            Some("Synth: MIDI in reads no device: its filter passes none of Pads")
+        );
+    }
+
+    #[test]
+    fn each_kind_of_drop_is_said_once_until_its_count_moves() {
+        let mut said = [0; 4];
+        assert!(drop_lines("Synth", [0; 4], &mut said).is_empty());
+        let lines = drop_lines("Synth", [3, 0, 0, 7], &mut said);
+        assert_eq!(
+            lines,
+            [
+                "Synth: 3 MIDI messages in dropped so far: they came faster than the audio read them",
+                "Synth: 7 MIDI messages out dropped so far: MIDI 1.0 has no message for them",
+            ]
+        );
+        assert!(
+            drop_lines("Synth", [3, 0, 0, 7], &mut said).is_empty(),
+            "no move"
+        );
+        let again = drop_lines("Synth", [3, 1, 2, 7], &mut said);
+        assert_eq!(again.len(), 2, "{again:?}");
+    }
+
+    #[test]
+    fn the_drops_are_looked_at_once_a_second_at_most() {
+        let start = Instant::now();
+        let mut next = start;
+        let counts = Arc::new(Dropped::default());
+        let mut dropped = Some((Arc::clone(&counts), [0; 4]));
+        let mut look =
+            |after: Duration| look_at_drops("Synth", start + after, &mut next, dropped.as_mut());
+        assert!(look(Duration::ZERO).is_empty(), "nothing dropped yet");
+        // Half a second after the look, a block drops three messages.
+        counts.block.fetch_add(3, Ordering::Relaxed);
+        assert!(look(Duration::from_millis(500)).is_empty(), "not yet due");
+        assert!(look(Duration::from_millis(999)).is_empty(), "not yet due");
+        assert_eq!(
+            look(Duration::from_secs(1)),
+            ["Synth: 3 MIDI messages in dropped so far: they were past what a block holds"]
+        );
+        assert!(look(Duration::from_secs(3)).is_empty(), "said once");
+    }
+
+    #[test]
+    fn a_refused_device_is_tried_a_second_later_until_every_one_opens() {
+        let start = Instant::now();
+        let mut retry = Retry::default();
+        assert!(!retry.is_due(start), "nothing refused");
+        retry.after(start, true);
+        let before = start + RETRY - Duration::from_millis(1);
+        assert!(!retry.is_due(before), "before its second");
+        assert!(retry.is_due(start + RETRY), "at its second");
+        // The try at that second opened every device.
+        retry.after(start + RETRY, false);
+        let later = start + Duration::from_secs(3600);
+        assert!(!retry.is_due(later), "never, once every device is open");
+    }
+
+    /// Devices that open unless another app holds them.
+    #[derive(Default)]
+    struct Ends {
+        open: Vec<Device>,
+        held: Vec<DeviceId>,
+    }
+
+    impl OpenDevices for Ends {
+        fn devices(&self) -> impl Iterator<Item = &Device> {
+            self.open.iter()
+        }
+
+        fn open(&mut self, device: &Device) -> Result<(), OpenError> {
+            if self.held.contains(device.id()) {
+                return Err(OpenError::InUse);
+            }
+            self.open.push(device.clone());
+            Ok(())
+        }
+
+        fn close(&mut self, id: &DeviceId) -> bool {
+            let before = self.open.len();
+            self.open.retain(|device| device.id() != id);
+            self.open.len() != before
+        }
+
+        fn tick(&mut self) -> Vec<Device> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn a_device_that_another_app_holds_is_tried_until_it_opens() {
+        let keys = Device::for_tests("Keys", Direction::Input);
+        let pads = Device::for_tests("Pads", Direction::Input);
+        let drums = Device::for_tests("Drums", Direction::Input);
+        let mut ends = Ends {
+            held: vec![keys.id().clone()],
+            ..Ends::default()
+        };
+        let mut said = Said::default();
+        // The filter passes the keys and the pads, not the drums.
+        let listed = [(&keys, true), (&pads, true), (&drums, false)];
+        assert!(follow("Test", &listed, &mut ends, &mut said), "the keys");
+        assert_eq!(ends.open, std::slice::from_ref(&pads));
+        assert!(follow("Test", &listed, &mut ends, &mut said), "still held");
+        ends.held.clear();
+        assert!(!follow("Test", &listed, &mut ends, &mut said), "all open");
+        assert_eq!(ends.open, [pads, keys]);
+    }
 
     #[test]
     fn a_device_is_said_open_or_refused_once_until_it_changes() {

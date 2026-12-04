@@ -1,8 +1,8 @@
 //! The app's MIDI out, with devices opened on the main thread and each
 //! block's MIDI handed to them on the audio thread.
 //!
-//! Each device's own thread sends the MIDI as soon as the block has played,
-//! or each message at its frame's time.
+//! Each device's own thread downgrades each message to MIDI 1.0 and sends it
+//! at its frame's time.
 
 // A panic on the audio path ends the app's audio, so indexing, unwrap,
 // expect, panic and unchecked arithmetic are denied. A provably safe site
@@ -20,10 +20,9 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
-use hapto_ump::{Downgrade, Event};
+use hapto_ump::Event;
 
 use crate::Instant;
 use crate::backend;
@@ -32,73 +31,36 @@ use crate::id::{Device, DeviceId, Direction};
 use crate::ports::{OpenDevices, Port, Ports};
 use crate::ring::{Consumer, Producer, ring};
 
+// What a backend's output thread does with its ring, which only a backend
+// has.
+#[cfg(any(windows, test))]
+mod feed;
+#[cfg(any(windows, test))]
+mod sysex;
+
+#[cfg(windows)]
+pub(crate) use feed::{Feed, Next, Sink};
+
 /// How many outputs may be open at once.
 pub const MAX_OUTPUTS: usize = 16;
 
-/// When an output sends a block's MIDI.
-///
-/// A message from an input is placed in a block by the time it came, so it
-/// plays a block late but keeps its timing within the block.
-///
-/// - [`Immediate`](Self::Immediate) sends the block's MIDI as soon as the
-///   block has played, as JUCE's standalone does. It has the least latency,
-///   from none to a block after the input, but each message goes up to a
-///   block early, so the block's spacing is lost.
-/// - [`AtFrames`](Self::AtFrames) sends each message at its frame's time, so
-///   an arpeggio stays even and a clock steady, and a message from an input
-///   always goes out a block after it came.
-///
-/// # Examples
-///
-/// ```
-/// use hapto_midi_devices::{Timing, outputs};
-///
-/// let (outputs, _writer) = outputs(1024);
-/// assert_eq!(outputs.timing(), Timing::Immediate);
-/// // A sequencer's notes keep their spacing.
-/// outputs.set_timing(Timing::AtFrames);
-/// assert_eq!(outputs.timing(), Timing::AtFrames);
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum Timing {
-    /// As soon as the block has played, for the least latency.
-    #[default]
-    Immediate,
-    /// Each message at its frame's time, keeping the block's spacing.
-    AtFrames,
-}
-
-impl Timing {
-    const fn index(self) -> u8 {
-        match self {
-            Timing::Immediate => 0,
-            Timing::AtFrames => 1,
-        }
-    }
-
-    const fn from_index(index: u8) -> Timing {
-        match index {
-            1 => Timing::AtFrames,
-            _ => Timing::Immediate,
-        }
-    }
-}
-
-/// Makes the app's MIDI out, with room in each output for `room` packets
+/// Makes the app's MIDI out, with room in each output for `room` events
 /// waiting to go, and splits it into [`Outputs`] for the main thread and
 /// [`OutputsWriter`] for the audio thread.
 ///
 /// Every output's room is allocated here, so opening a device later
-/// allocates only on the main thread and the device's own thread.
+/// allocates only on the main thread and the device's own thread. The events
+/// of a block wait in an output's room until their frames' times, while the
+/// next block's arrive, so the room holds two blocks of the most MIDI a
+/// block can send.
 ///
 /// # Examples
 ///
 /// ```no_run
-/// use hapto_midi_devices::{Devices, Instant, outputs};
-/// use hapto_ump::Event;
+/// use hapto_midi_devices::{Devices, Event, Instant, outputs};
 ///
-/// let (mut outputs, mut writer) = outputs(1024);
+/// // Two blocks of up to 2,048 events.
+/// let (mut outputs, mut writer) = outputs(2 * 2048);
 /// // On the main thread, a virtual port found by name.
 /// for device in Devices::new().outputs() {
 ///     if device.name().starts_with("loopMIDI") {
@@ -111,21 +73,19 @@ impl Timing {
 /// let sent = [Event::new(0, [0x4090_3C00, 0xFFFF_0000, 0, 0])];
 /// writer.write(Instant::now(), 48_000.0, &sent);
 /// ```
+#[must_use]
 pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
     let (producers, consumers): (Vec<_>, Vec<_>) = (0..MAX_OUTPUTS).map(|_| ring(room)).unzip();
     let signals: Vec<Arc<backend::Signal>> = (0..MAX_OUTPUTS)
         .map(|_| Arc::new(backend::Signal::new()))
         .collect();
-    let timing = Arc::new(AtomicU8::new(Timing::default().index()));
     let outputs = Outputs {
         ports: Ports::new(consumers),
         signals: signals.iter().map(Arc::clone).collect(),
-        timing: Arc::clone(&timing),
+        _shared: crate::OneThreadAtATime::default(),
     };
     let writer = OutputsWriter {
         rings: producers.into_iter().zip(signals).collect(),
-        timing,
-        lost: 0,
     };
     (outputs, writer)
 }
@@ -140,11 +100,22 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 /// - One that leaves while nothing is sent closes once the system's list
 ///   drops it.
 /// - Every output closes when this drops.
+/// - However a device closes, its thread first ends every note and pedal
+///   that the device holds down of what it sent, as [`OutputsWriter`]
+///   says.
+///
+/// A close waits about a second for the device's thread to end. Past that,
+/// the thread is stuck in the driver, so the close leaves it behind with the
+/// device and the output's room, and returns.
 ///
 /// Open: with Windows 10's WDM driver, unplugging a device during a long
-/// SysEx leaves the send stuck in the driver for good, and every later read
-/// of the device list waits behind it, so a tick hangs. Short messages are
-/// safe, and JUCE hangs the same way.
+/// SysEx leaves the send stuck in the driver for good. A close goes on past
+/// it, but every later read of the device list waits behind it.
+/// [`Devices::tick`](crate::Devices::tick) reads the list half a second
+/// after the system tells of the unplug, so the thread that ticks hangs
+/// there, and an app's exit goes on only if it begins before that read.
+/// Short messages are safe, and any app that sends a long message through
+/// WinMM meets the same hang.
 ///
 /// Thread: main.
 ///
@@ -154,10 +125,10 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 /// use hapto_midi_devices::{Devices, outputs};
 ///
 /// let mut devices = Devices::new();
-/// let (mut outputs, _writer) = outputs(1024);
+/// let (mut outputs, _writer) = outputs(2 * 2048);
 ///
 /// // At each tick, follow the devices that come and go.
-/// let changes = devices.tick(std::time::Instant::now());
+/// let changes = devices.tick();
 /// for device in &changes.removed {
 ///     outputs.close(device.id());
 /// }
@@ -170,8 +141,7 @@ pub struct Outputs {
     ports: Ports<backend::Output>,
     /// The signal that wakes each output's thread, set by the writer.
     signals: Box<[Arc<backend::Signal>]>,
-    /// When the outputs send, shared with the writer.
-    timing: Arc<AtomicU8>,
+    _shared: crate::OneThreadAtATime,
 }
 
 impl Port for backend::Output {
@@ -209,7 +179,10 @@ impl Outputs {
             };
             // A device doesn't send what a block pushed before it came.
             consumer.clear();
-            backend::Output::open(device, consumer, Arc::clone(signal))
+            // The ring counts as read from now on, so the next block's MIDI
+            // reaches the device however late its thread starts.
+            let reading = consumer.reading();
+            backend::Output::open(device, consumer, reading, Arc::clone(signal))
         })
     }
 
@@ -224,16 +197,6 @@ impl Outputs {
         self.ports.is_open(id)
     }
 
-    /// Sets every output's timing to `timing`, from the next block on.
-    pub fn set_timing(&self, timing: Timing) {
-        self.timing.store(timing.index(), Ordering::Relaxed);
-    }
-
-    /// Returns when the outputs send a block's MIDI.
-    pub fn timing(&self) -> Timing {
-        Timing::from_index(self.timing.load(Ordering::Relaxed))
-    }
-
     /// Returns the open devices.
     pub fn devices(&self) -> impl Iterator<Item = &Device> {
         self.ports.devices()
@@ -246,7 +209,7 @@ impl Outputs {
         self.ports.tick()
     }
 
-    /// Takes every packet waiting in output `output`'s room, as its device
+    /// Takes every event waiting in output `output`'s room, as its device
     /// would, and marks the room read so the writer hands it the next blocks,
     /// or returns `None` if a device is open there.
     ///
@@ -256,8 +219,8 @@ impl Outputs {
         let consumer = self.ports.free_mut(output)?;
         consumer.set_reading(true);
         let mut taken = Vec::new();
-        while let Some(packet) = consumer.pop() {
-            taken.push(packet);
+        while let Some(entry) = consumer.pop() {
+            taken.push((entry.at, entry.words));
         }
         Some(taken)
     }
@@ -282,107 +245,114 @@ impl OpenDevices for Outputs {
 }
 
 /// The audio thread's side of the app's MIDI out, which hands each block's
-/// MIDI to every open output, as the outputs' [`Timing`] says.
+/// MIDI to every open output, each message due at its frame's time.
 ///
-/// The writer downgrades the plugin's MIDI 2.0 to MIDI 1.0 by the
-/// specification's Default Translation, because every device on the systems
-/// that Hapto reads now takes only MIDI 1.0. What MIDI 1.0 has no message
-/// for is dropped and counted in [`lost`](Self::lost).
+/// Each output queues the plugin's events, one in each slot of its room, in
+/// the order the plugin sent them. Its own thread downgrades each to MIDI
+/// 1.0 by the specification's Default Translation, because every device on
+/// the systems that Hapto reads now takes only MIDI 1.0, and sends it when
+/// its time comes, or at once if that has passed, so none goes early or is
+/// dropped for being late. A device's first message always begins a message
+/// that the plugin sent, however late in a block the device opened.
 ///
-/// Each output gets the packets in the order the plugin sent them, and its
-/// thread sends each when its time comes, or at once if that has passed, so
-/// never early and never dropped for being late. Once a block has handed an
-/// output its MIDI, the writer wakes the output's thread with a signal that
-/// never blocks, so the block's first message leaves the moment the block
-/// has played.
+/// - What MIDI 1.0 has no message for is dropped and counted in
+///   [`untranslated`](Self::untranslated).
+/// - An event past an output's room, a message that its device refused, and
+///   a SysEx that it couldn't send whole are dropped and counted in
+///   [`dropped`](Self::dropped).
+/// - The thread keeps what the device holds down of what it sent. When the
+///   output closes, or its room dropped events, which may have been
+///   note-offs, it sends a note-off for each note still on and lifts the
+///   sostenuto and the damper, and drops a SysEx that a loss broke.
+///
+/// Once a block has handed an output its MIDI, the writer wakes the output's
+/// thread with a signal that never blocks, so the block's first message
+/// leaves as soon as its time comes.
 ///
 /// # Examples
 ///
 /// ```
-/// use hapto_midi_devices::{Instant, outputs};
-/// use hapto_ump::Event;
+/// use hapto_midi_devices::{Event, Instant, outputs};
 ///
-/// let (_outputs, mut writer) = outputs(1024);
+/// let (_outputs, mut writer) = outputs(2 * 2048);
 /// // Each block, on the audio thread, once the plugin has played it. The
-/// // block's first frame is due now, at 48 kHz.
+/// // block's first frame is due now, at 48 kHz, so this controller is due
+/// // 10 ms later.
 /// let sent = [Event::new(480, [0x40B0_0700, u32::MAX, 0, 0])];
 /// writer.write(Instant::now(), 48_000.0, &sent);
-/// assert_eq!((writer.dropped(), writer.lost()), (0, 0));
+/// assert_eq!((writer.dropped(), writer.untranslated()), (0, 0));
 /// ```
 pub struct OutputsWriter {
     /// Each output's ring, and the signal that wakes its thread.
     rings: Box<[(Producer, Arc<backend::Signal>)]>,
-    timing: Arc<AtomicU8>,
-    lost: u64,
 }
 
 impl fmt::Debug for OutputsWriter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OutputsWriter")
             .field("dropped", &self.dropped())
-            .field("lost", &self.lost)
+            .field("untranslated", &self.untranslated())
             .finish_non_exhaustive()
     }
 }
 
 impl OutputsWriter {
-    /// Hands `sent`, a block's MIDI, to every open output.
+    /// Hands `sent`, a block's MIDI, to every open output, each event due at
+    /// `start` (the block's first frame) plus its frame at `rate` frames a
+    /// second.
     ///
-    /// Each packet is due at once, or, at [`Timing::AtFrames`], at `start`
-    /// (the block's first frame) plus its frame at `rate` frames a second. A
-    /// packet past an output's room is dropped and counted in
+    /// Each output sends the events in the order of `sent`, so an event at an
+    /// earlier frame than the one before it waits behind that one. An output
+    /// that its device starts to read while the block is handed over takes
+    /// the next block on, so it never takes a block from its middle. An event
+    /// past an output's room is dropped and counted in
     /// [`dropped`](Self::dropped).
     ///
     /// Thread: audio. Allocates nothing, and wakes each output it handed MIDI
     /// with a signal that never blocks.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn write(&mut self, start: Instant, rate: f64, sent: &[Event]) {
-        if sent.is_empty() || !self.rings.iter().any(|(ring, _)| ring.is_read()) {
+        let mut read = [false; MAX_OUTPUTS];
+        for (read, (ring, _)) in read.iter_mut().zip(self.rings.iter()) {
+            *read = ring.is_read();
+        }
+        if sent.is_empty() || !read.contains(&true) {
             return;
         }
-        let at_frames = Timing::from_index(self.timing.load(Ordering::Relaxed)) == Timing::AtFrames;
         let nanos_per_frame = if rate > 0.0 { 1e9 / rate } else { 0.0 };
-        let (mut lost, mut pushed) = (0_u64, false);
-        let rings = &mut self.rings;
         for event in sent {
-            // Due at once, because no moment is earlier than the clock's
-            // start.
-            let due = if at_frames {
-                let after = (f64::from(event.offset) * nanos_per_frame) as u64;
-                start.after(Duration::from_nanos(after))
-            } else {
-                Instant::from_nanos(0)
-            };
-            let dropped = Downgrade::translate(event, |packet| {
-                for (ring, _) in rings.iter_mut().filter(|(ring, _)| ring.is_read()) {
-                    ring.push(due, packet.words);
-                    pushed = true;
+            let after = (f64::from(event.offset) * nanos_per_frame) as u64;
+            let due = start.after(Duration::from_nanos(after));
+            for ((ring, _), &read) in self.rings.iter_mut().zip(&read) {
+                if read {
+                    ring.push(due, event.words);
                 }
-            });
-            lost = lost.saturating_add(u64::from(dropped));
+            }
         }
-        if pushed {
-            for (_, signal) in rings.iter().filter(|(ring, _)| ring.is_read()) {
+        for ((_, signal), &read) in self.rings.iter().zip(&read) {
+            if read {
                 signal.set();
             }
         }
-        self.lost = self.lost.saturating_add(lost);
     }
 
-    /// Returns how many packets have been dropped because an open output's
-    /// ring was full or they were part of a SysEx longer than its device
-    /// sends whole.
+    /// Returns how many events and messages the open outputs have dropped:
+    /// events past an output's room, messages that a device refused, and
+    /// SysEx that a device couldn't take whole.
     ///
-    /// A drop from a full ring means that the device sends too slowly for
+    /// A drop for lack of room means that the device sends too slowly for
     /// what the plugin sends.
     pub fn dropped(&self) -> u64 {
         self.rings.iter().map(|(ring, _)| ring.dropped()).sum()
     }
 
-    /// Returns how many messages have been lost because MIDI 1.0 has no
-    /// message for them.
-    pub fn lost(&self) -> u64 {
-        self.lost
+    /// Returns how many messages the outputs have dropped because MIDI 1.0
+    /// has no message for them, counted once for each open output.
+    ///
+    /// These are not losses, which [`dropped`](Self::dropped) counts and
+    /// after which an output ends the notes that its device holds.
+    pub fn untranslated(&self) -> u64 {
+        self.rings.iter().map(|(ring, _)| ring.untranslated()).sum()
     }
 }
 

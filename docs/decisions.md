@@ -151,7 +151,7 @@ comments never cite an id: they state the reason in words, and
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
 | D113 | [Where do the audio types live? (D112)](#d113-the-audio-types-crate) | In `hapto-audio`, a core crate of layer 1 beside `hapto-params` and `hapto-ump`, which `hapto-host` re-exports, so code that only writes audio, such as a voice, needs no host. | decided |
 | D114 | [Which MIDI does Hapto pass inside, and how does MIDI 1.0 reach it? (D10, D23, D70)](#d114-midi-20-inside) | MIDI 2.0: `ChannelVoice` reads and writes MIDI 2.0's channel voice messages alone. The engine upgrades MIDI 1.0 on the way in with `Upgrade`, for every exporter, and an exporter downgrades with `Downgrade` only for a destination that takes MIDI 1.0 alone, both by the specification's Default Translation. Each packet keeps its `Origin`, so learn reads a value upgraded from MIDI 1.0 at the width it was sent at. | to confirm |
-| D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx reaches a block whole. WinMM is its only backend so far. | decided |
+| D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM is its only backend so far. | to confirm |
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
@@ -3887,8 +3887,11 @@ pair, as a MIDI 1.0 receiver of the sender sees it too.
 MIDI devices? (D110, D114) The C++ Seam had no app. JUCE's standalone wrapper
 opens MIDI inputs through its own device layer and hands their messages to the
 audio thread through `MidiMessageCollector`, which takes a lock on both threads
-and may allocate. midir and RtMidi name a port by its place in the system's
-list, which moves when a device comes or goes, and say nothing when one does.
+and may allocate. RtMidi names a port by its place in the system's list, which
+moves when a device comes or goes. midir keeps a WinMM port by its interface
+id since 0.10.1, but it hands MIDI 1.0 bytes alone, says nothing when a device
+comes or goes, and its WinMM callback calls WinMM, which WinMM's documentation
+forbids.
 
 **Rust.** Through `hapto-midi-devices`, Hapto's own device layer: a crate of
 layer 4 that only the app links, so a plugin in a host never sees a device. It
@@ -3916,143 +3919,226 @@ mapping learned in one plays in the other, whichever device opened first.
 Open: learn telling two devices apart, which a packet does not say.
 
 The system's thread reads each message as it arrives with `ByteStream`, stamps
-it on one clock, and pushes its packets into a ring made when `Inputs` was:
-one producer and one consumer, its slots atomics, so it never blocks, locks or
-allocates and needs no `unsafe`. Past its room a packet is dropped and
-counted. A SysEx goes out six bytes at a time as it arrives, whatever its
-length. On the audio thread `InputsReader` drains every input once a block,
-in time order across them: a packet lands at the frame its time takes in the
-block, as the time since the last block maps onto this one, so input plays a
-block late and keeps its own timing within one.
+it on one clock, and pushes its packets into a ring made when `Inputs` was. The
+ring has one producer and one consumer and its slots are atomics, so it never
+blocks, locks or allocates and needs no `unsafe`. Past its room a packet is
+dropped and counted. A SysEx goes out six bytes at a time as it arrives,
+whatever its length. A stamp ahead of the app's clock is read as the clock's
+time in the callback, because the reader would otherwise hold that message and
+every one behind it until the clock caught up. On the audio thread
+`InputsReader` drains every input once a block, in time order across them. A
+packet lands at the frame its time takes in the block, as the time since the
+last block maps onto this one, so input plays a block late and keeps its own
+timing within one.
+
+Each entry in a ring carries a mark: the device that pushed it, how many
+entries the producer had dropped by then, and whether it is its device's close,
+which holds no packet. So the consumer reads, at its place in the stream, that
+entries were lost before an entry, that a new device took the producer, or that
+a device closed. A loss that no entry came after shows once the ring is empty.
 
 Merging keeps each device whole. The reader upgrades each input with an
 `Upgrade` of its own, as D114 upgrades an exporter's MIDI, so two devices'
 parameter numbers never mix, and a device that takes an input over starts its
-translation afresh; the engine then has MIDI 2.0 to pass on. A SysEx waits in
+translation afresh at its first packet. The engine then has MIDI 2.0 to pass
+on. From a device that sends no faster than the reader reads, a SysEx waits in
 its input's ring until its end has come, and then reaches the block whole, at
-the frame its end came, with the real-time messages that fell inside it: another
-device's message never cuts it, and goes on meanwhile. One that leaves its
-input's ring less room than a device hands over at once, 172 packets for WinMM's
-buffer of 1,024 bytes, and fills at least half of it, goes out as it comes
-instead, so the device's next buffer of it still fits. The reader starts an
-input's translation over when a new device takes it, as it reads that device's
-first packets, and finds each input's next message once a block and again only
-once it read that input.
+the frame its end came, with the real-time messages that fell inside it.
+Another device's message never cuts it, and goes on meanwhile. One that leaves
+its input's ring less room than a device hands over at once, 172 packets for
+WinMM's buffer of 1,024 bytes, and fills at least half of it, goes out as it
+comes instead, even while its newest packets are newer than the block, so the
+device's next buffer of it still fits. A loss, a new device or a close before
+its end breaks a SysEx, and what came goes out as it is. So does a loss after
+the ring's newest packet, once every packet in the ring is older than the
+block, and that loss's offs then land at the block's end. A SysEx that begins
+right after a loss goes out as it comes, so the loss's offs land before it at
+its frame and not when its end comes. After a loss the
+reader drops the rest of a SysEx that the plugin has a part of, so the plugin
+never joins it whole around the hole. The reader finds each input's next
+message once a block and again only once it read that input.
+
+A device's close and a loss leave no note on.
+The reader keeps a table of the
+notes, the damper and the sostenuto that each input's device holds down, 16
+channels by 128 keys, which allocates nothing. When the device closes, when
+the ring lost packets, which may have been its note-offs, or when the next
+device takes the input before the last one's close found room, the reader
+sends a note-off for each note held and then lifts the sostenuto and the
+damper. They land at the frame of the close, of the packet after the loss, or
+of the block's end for a loss that nothing came after. A packet that the
+block's list has no room for is lost in the same way, and the table reads
+only what reached the block, so a note-off the plugin never got leaves its
+note held there. The messages that end what is held go out only as far as the
+block has room, and the rest land at the next block's first frame, before
+anything else of that input. Each output's thread
+keeps the same table of what it sent and its device took, and sends the same
+messages when the output closes or its queue lost events. A message that ends
+a channel's notes, such as All Notes Off, leaves a table as it is, because a
+plugin or a device may ignore it.
+
+Open: two cases still leave a note on. An output's thread that a close leaves
+behind, stuck in its driver, sends no note-offs. A note-off that a device
+refuses twice leaves its note on at the device until the output next ends what
+the device holds, at its close or at its queue's next loss.
 
 On WinMM the callback only reads and pushes. A thread of the input's own hands
-SysEx buffers back to the system, since the callback may not call WinMM. A close
-stops the device, resets it, takes its buffers back and closes it, waits out a
-callback already running, and ends a SysEx it cut short, as a driver's error
-does too, so the reader never holds a start whose end will not come; a message
-the reset sends does nothing, and if the close fails the buffers are leaked
-rather than freed under the driver. A device that leaves while open is closed at
-the next tick: WinMM closed it as it left and said so, so its buffers and ring
-are freed whatever the close answers, and its input is free for the next device.
-A driver that answers that a buffer is still in use holds the close for at most
-ten waits of 20 ms, across all its buffers.
+SysEx buffers back to the system, since the callback may not call WinMM. A
+close stops the device, resets it, takes its buffers back and closes it, and
+waits out a callback already running. The close's mark then follows every
+packet that the device pushed, so the reader ends a SysEx that the close cut
+short, as it ends one that a driver's error cut short, and holds neither one's
+start for an end that will not come. A device that stays open and never ends a
+SysEx that it started is held, with every real-time message that it sends
+behind it, until its ring fills as the rule above says. With only MIDI clock
+behind it, that takes many seconds, and a plugin that follows the clock gets no
+tick until then.
+A message the reset sends does nothing. If the close fails, the buffers and the
+callback's state are left to the driver rather than freed under it, but the
+ring comes back, so the reader still ends what the device held and its input is
+free for the next device. A USB keyboard unplugged while open on Windows 11 was
+seen to get this. WinMM never told the input that the device left, and every
+call on the device failed, so the app closed it when the list dropped it, half
+a second after the unplug, and left 16 KB of buffers to the driver. If WinMM
+does tell the input that its device left, the device is closed at the next
+tick, and its buffers and ring are freed whatever the close answers. A driver
+that answers that a buffer is still in use holds the close for at most ten
+waits of 20 ms, across all its buffers, and five more for the close itself,
+which that keyboard took in full.
 
 `Outputs` opens a device on the main thread and closes it there, up to 16 at
 once, and `OutputsWriter` hands each block's MIDI to every open one on the
-audio thread. It downgrades the block to MIDI 1.0 by the Default Translation
-(D114), since every device reached now takes MIDI 1.0 alone, and stamps each
-packet with when it is due, as the outputs' `Timing` says. `Immediate`, the
-default, makes a block's MIDI due at once, so it goes out as soon as the block
-has played, as JUCE's standalone sends it. `AtFrames` makes each packet due
-when the block's first frame is, plus its frame at the block's rate. Each
-output has a ring, the inputs' ring the other way, which
-the writer fills only while a device reads it, and every group goes to every
-output, as a MIDI 1.0 device has none. What MIDI 1.0 has no message for is
-counted, and so is what finds no room.
+audio thread. Each output queues the plugin's events in a ring of its own, the
+inputs' ring the other way, an event a slot. The app gives it room for two
+blocks of the most MIDI a block can send, because a block's events wait there
+for their frames while the next block's arrive. Each event is due when the
+block's first frame is, plus its frame at the block's rate. The writer asks
+once a block which outputs a device reads, so an output that opens during a
+block takes the next one whole, and a ring counts as read from the moment its
+output opens, so MIDI written then is sent. Every group goes to every output,
+as a MIDI 1.0 device has none.
 
-A thread of each output's own sends each packet once its time comes, at once if
-that has passed: never earlier, and never dropped for being late. Once a block
+A thread of each output's own takes each event once its time comes, at once if
+that has passed, so none goes early or is dropped for being late. It downgrades
+the event to MIDI 1.0 by the Default Translation (D114), since every device
+reached now takes MIDI 1.0 alone, so a device's first message always begins
+one that the plugin sent. What MIDI 1.0 has no message for is counted, and so
+are what finds no room, a message a device refuses, and a SysEx it can't take
+whole. A message that a device refuses as busy is sent once more. Once a block
 has handed an output MIDI, the writer sets the output's signal, an event whose
-setting never blocks: the one call the audio thread makes, so a block's MIDI
-leaves the moment the block has played. The thread waits on that signal while
-nothing waits to be sent, and for a packet due later on a high-resolution timer
-of its own as well, which ends about a millisecond late, the same for every
-packet, so a block's spacing holds; a wait's own timeout follows the system's
-tick, about 15.6 ms. A SysEx is joined from its packets and sent whole as one
-long message, which that thread waits on while the driver sends it, so a slow
-port holds up only its own output. One that lost a packet to a full ring, or
-came on another group while one was under way, is dropped and counted rather
-than sent with a hole. A close resets the device, which hands a SysEx back, and
-waits a second for it: a driver that never does keeps the SysEx's room, which is
-left to it, and its device is taken as gone. The thread marks its ring read
-while it runs, however it ends. JUCE's standalone sends a block's MIDI from the
-audio thread instead, in one burst as the block ends, through calls that can
-block: a SysEx sleeps the audio thread until the driver has sent its last byte.
-Its scheduler, which the standalone does not start, takes a lock and allocates
-on the audio thread, and drops what is 200 ms late.
+setting never blocks, and it is the one call the audio thread makes. The
+thread waits on that signal while nothing waits to be sent, and for an event
+due later on a high-resolution timer of its own as well, which ends about a
+millisecond late, the same for every event, so a block's spacing holds. A
+wait's own timeout follows the system's tick, about 15.6 ms. The thread runs
+at the top of the normal priorities, so it wakes on time, and the audio
+thread's own priority stays above it.
+
+A SysEx is joined from its packets and sent whole, 256 bytes a call, which the
+thread waits on while the driver sends it, so a slow port holds up only its
+own output. One that came on another group while one was under way, or that a
+loss in the queue broke, is dropped and counted rather than sent with a hole.
+A close tells the thread to stop, which it sees between two pieces of a SysEx.
+While it waits on a piece, it resets the device, which hands the piece back,
+and waits half a second for it. A driver that never does keeps the buffer,
+which is left to it, and its device is taken as gone. The thread then ends
+what the device holds down, and the close closes the device. The close waits
+about a second for the thread and then leaves it behind, with the device and
+the output's room, so a close, the stream's stop and the app's exit never wait
+on a stuck send in the close itself. The app's tick can still hang behind one
+first, as the open question below says. The thread marks its ring read while
+it runs, however it ends.
+JUCE's standalone sends a block's MIDI from the audio thread instead, in one
+burst as the block ends, through calls that can block, so a SysEx sleeps the
+audio thread until the driver has sent its last byte. Its scheduler, which the
+standalone does not start, takes a lock and allocates on the audio thread, and
+drops what is 200 ms late.
 
 Open: a device unplugged while a long message goes out to it. Through Windows
-10's WDM driver the send never returns: `midiOutLongMsg`, and `midiStreamOut`
-alike, waits on a write the driver never finishes, holding the device's handle.
-A reset from another thread waits behind it, and so does every later WinMM call
-that reads the list of devices again, for good: the app's tick hangs in the
-list, and the process cannot end until the driver lets go, which plugging the
-device back in does not make it do. Short messages are safe: once the device is
-gone each returns an error, and the list goes on. JUCE 9 hangs the same way, its
-writer in `sendMessageNow` and its message thread once its notice of the change
-reads the list again. A fix would keep WinMM's calls off the main thread, each
-with a time limit, and leave a stuck output behind; it waits for a decision.
+10's WDM driver the send never returns, because `midiOutLongMsg`, and
+`midiStreamOut` alike, waits on a write the driver never finishes, holding the
+device's handle.
+A close goes on past it, but a reset from another thread waits behind it, and
+so does every later WinMM call that reads the list of devices again, for good.
+The app's tick reads the list half a second after the system tells of the
+unplug, so the main thread hangs there and the window can no longer be closed.
+The app's exit goes on past the stuck send only if it begins before that read.
+Short messages are safe, because once the device is gone each returns an
+error, and the list goes on.
+JUCE 9
+hangs the same way, its writer in `sendMessageNow` and its message thread once
+its notice of the change reads the list again. A fix would keep WinMM's list
+calls off the main thread, each with a time limit, and it waits for a
+decision.
+Whether Windows ends the process while the send is stuck is not known.
 
-Neither timing is better at everything, so the app's binary chooses
-(decided 23 November). A message from an input is placed in a block by when it
-came, here as in JUCE, so it plays a block late and keeps its timing within
-one. Sent at once, it reaches a device from no time to a block after it came,
-half a block on average, as in JUCE, but a block's spacing is lost: an
-arpeggio's notes and a clock's ticks land on the block grid, up to a block
-early. Sent at its frame, every message keeps its place, and one from an input
-goes out a block after it came, every time: half a block more on average, which
-live playing through a plugin could feel at large buffers. No one schedule has
-both, since keeping a block's spacing means waiting for its last frame.
+Each message goes out at its frame's time, and that is the only behaviour. A
+message from an input is placed in a block by when it came, here as in JUCE, so
+it plays a block late and keeps its timing within one, and sent at its frame it
+goes out a block after it came, every time. Sent at once as its block ends, as
+JUCE's standalone sends it, a message lands anywhere from no time to a block
+early, so its jitter is the device's whole buffer, about 10 ms at Windows'
+default. Players hear that where a steady delay of the same length goes
+unnoticed, and a drum machine that follows the app's clock would swing.
 
-Which devices the app opens is its binary's to say, in code: `App`'s
-`midi_inputs` and `midi_outputs` take a filter each, which the app asks of each
-device the system lists and of each that appears later, and `App::midi` hands
-out a `MidiDevices` handle that changes them while the app runs, from any thread
-but the audio thread, which a debug build checks, and tells which devices are
-listed and open. The plugin is made inside `App::run`, so its own code reaches
-the handle where the binary keeps it, a `static` say. A change applies at the
-app's next tick, on its main thread: the devices that now pass open and the ones
-open that no longer pass close, each with a line. Every input opens by default,
-as before, and no output, for a plugin that takes MIDI or sends it: opening
-every output would loop a plugin's MIDI back to it through a virtual port that
-is both an input and an output, drive gear no one asked it to, and hold every
-port from other apps. JUCE's standalone opens none either way until its settings
-dialog picks them, a single output among them. Hapto adds no command-line flags
-for it, as an app's command line is its author's, and no settings of its own.
-`App::with_midi_out_timing` sets the outputs' timing, and the handle changes it
-as it runs. The player stamps each block's MIDI out where its first frame falls
-in the device's stream: when the device asked for the buffer, plus the frames
-the parts of it before this one and the queue hold, so at frames, blocks
-rendered back to back keep the spacing of their audio. Each block reads MIDI in
-up to where its frames end on that timeline, a buffer back, so the blocks one
-buffer holds each read their own share of the time.
+Which devices the app opens is its binary's to say, in code, before it runs.
+`App`'s `with_midi_inputs` and `with_midi_outputs` take a filter each, which
+the app asks of each device the system lists and of each that appears later.
+Every input opens by default, as before, and no output, for a plugin that takes
+MIDI or sends it, because opening every output would loop a plugin's MIDI back
+to it through a virtual port that is both an input and an output, drive gear
+no one asked it to, and hold every port from other apps. JUCE's standalone
+opens none either way until its settings dialog picks them, a single output
+among them. Hapto adds no command-line flags for it, as an app's command line
+is its author's, and no settings of its own. The player stamps each block's
+MIDI out where its first frame falls in the device's stream, which is when the
+device asked for the buffer, plus the frames the parts of it before this one
+and the queue hold,
+so blocks rendered back to back keep the spacing of their audio. Each block
+reads MIDI in up to where its frames end on that timeline, a buffer back, so
+the blocks one buffer holds each read their own share of the time.
 
-The devices are open while a stream plays: when the audio stops, or a stream
+The devices are open while a stream plays. When the audio stops, or a stream
 does not start, they close, so their ports go back to other apps and each
-output's reset ends its notes, and the next stream opens them again. A line
+output ends what its device holds, and the next stream opens them again. A line
 says each device that opens, is refused, closes or leaves, once until that
 changes, so a stream that starts again, or keeps failing to, says nothing new.
-A device that left stays out of what opens for five seconds, while the
-system's list may still show it, and comes back sooner if the list does. The
-app matches devices by their id, whatever their names.
+A device that passes but did not open, because another app held it, is tried
+again once a second while it still passes. A device that left stays out of what
+opens for five seconds, while the system's list may still show it, and comes
+back sooner if the list does. The five seconds outlast the list's reads at 0.5,
+1.5 and 3.5 seconds after a change, but not its last, at 7.5.
+The app matches devices by their id, whatever
+their names. A line says when a direction's filter passes none of the listed
+devices, and names them. Another says when MIDI was dropped, as an input's
+ring, a block's room, an output's queue and the downgrade count it, once for
+each kind as its count moves, and once a second at most.
 
 Open: keeping a device's place in the app's settings from run to run, and MIDI
 out timed to land with the audio it goes with, which would add the output's
 latency to it.
 
+Open: a SysEx longer than an input's room goes out as it comes, so a message
+from another input cuts it, because every input shares group 1.
+
+Open: WinMM opens a device by its place in the list, which it finds by the
+device's id just before. A device that leaves between the two moves the places,
+so another device could open in its stead, and nothing checks the device that
+opened.
+
 **Alternatives.** The alternatives were midir or RtMidi, whose MIDI 1.0 byte
-callbacks and list places fight both this design and D114; JUCE's lock and
-whole-message SysEx; a group for each device, the lowest free, as Windows
-MIDI Services gives each MIDI 1.0 port of an endpoint, which tells devices
-apart but makes a learned mapping hang on which device opened first and
-differ from what a host hands a plugin; holding every other device while one
-sends a SysEx, which stalls them for a slow device's whole dump; and handing
-SysEx buffers back inside the callback, as JUCE, midir and RtMidi do against
-WinMM's documentation.
+callbacks fight both this design and D114, and RtMidi's places in the list; a
+handle that changes the filters while the app runs, which waits for its first
+caller; JUCE's lock and whole-message SysEx; sending a block's MIDI at once as
+it ends, alone or beside frame timing as a setting, which keeps the least
+latency but jitters by the device's buffer; resetting a device to end its
+notes, which through Windows MIDI Services ends nothing; a group for each
+device, the lowest free, as Windows MIDI Services gives each MIDI 1.0 port of an
+endpoint, which tells devices apart but makes a learned mapping hang on which
+device opened first and differ from what a host hands a plugin; holding every
+other device while one sends a SysEx, which stalls them for a slow device's
+whole dump; and handing SysEx buffers back inside the callback, as JUCE, midir
+and RtMidi do against WinMM's documentation.
 
 ### D116. MIDI in musicians' terms
 

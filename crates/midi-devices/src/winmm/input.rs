@@ -141,8 +141,9 @@ struct Shared {
     ///
     /// WinMM stamps messages in milliseconds since then.
     started: AtomicU64,
-    /// Locked only by the callback while the device runs.
-    reading: Mutex<Reading>,
+    /// Locked by the callback while the device runs, and by a close that the
+    /// system refuses, which takes it out. `None` once taken.
+    reading: Mutex<Option<Reading>>,
     /// Which buffers came back, for the input's thread to hand back.
     returned: [AtomicBool; BUFFERS],
     /// The event that the input's thread waits on, which the close sets, and
@@ -159,26 +160,29 @@ impl Shared {
             closing: AtomicBool::new(false),
             left: AtomicBool::new(false),
             started: AtomicU64::new(Instant::now().nanos()),
-            reading: Mutex::new(Reading {
+            reading: Mutex::new(Some(Reading {
                 // Every input on group 1, merged as a host merges them.
                 bytes: ByteStream::new(0),
                 producer,
-            }),
+            })),
             returned: std::array::from_fn(|_| AtomicBool::new(false)),
             wake,
             in_callback: AtomicU32::new(0),
         }
     }
 
-    /// Handles one WinMM message and its parameters, `first` and `second`.
-    fn message(&self, message: u32, first: usize, second: usize) {
+    /// Handles one WinMM message and its parameters, `first` and `second`,
+    /// which came by `now`.
+    fn message(&self, message: u32, first: usize, second: usize, now: Instant) {
         // Sequentially consistent with the close's store and its wait on
         // `in_callback`, so a callback either sees the close or is counted
         // before the close waits.
         if self.closing.load(Ordering::SeqCst) {
             return;
         }
-        let at = self.stamp(second);
+        // A stamp ahead of the clock would hold the message, and every one
+        // behind it on the input, until the clock caught up.
+        let at = self.stamp(second).min(now);
         match message {
             MM_MIM_DATA | MM_MIM_MOREDATA => {
                 // A whole message, with running status filled in and the
@@ -224,24 +228,30 @@ impl Shared {
 
     fn read(&self, at: Instant, bytes: &[u8]) {
         let mut reading = self.lock();
-        let Reading {
+        let Some(Reading {
             bytes: stream,
             producer,
-        } = &mut *reading;
+        }) = reading.as_mut()
+        else {
+            return;
+        };
         stream.read(bytes, |words| producer.push(at, words));
     }
 
     /// Ends a SysEx in progress at `at`, with the stream's `cut`.
     fn cut(&self, at: Instant) {
         let mut reading = self.lock();
-        let Reading {
+        let Some(Reading {
             bytes: stream,
             producer,
-        } = &mut *reading;
+        }) = reading.as_mut()
+        else {
+            return;
+        };
         stream.cut(|words| producer.push(at, words));
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Reading> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Reading>> {
         self.reading.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -255,20 +265,26 @@ impl Shared {
     }
 
     /// Returns the ring's producer, once nothing else holds the shared state.
+    ///
+    /// A SysEx that the close cut short gets no end, because the close's
+    /// own mark in the ring tells the reader where the device stopped.
     fn into_producer(this: Arc<Shared>) -> Option<Producer> {
         let shared = Arc::try_unwrap(this).ok()?;
-        let Reading {
-            bytes: mut stream,
-            mut producer,
-        } = shared
+        let reading = shared
             .reading
             .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        // A SysEx that the close cut short ends there, so the reader doesn't
-        // hold it, and the real-time messages behind it, forever.
-        let now = Instant::now();
-        stream.cut(|words| producer.push(now, words));
-        Some(producer)
+            .unwrap_or_else(PoisonError::into_inner)?;
+        Some(reading.producer)
+    }
+
+    /// Takes the ring's producer out, so no callback reads into the ring
+    /// again, while the driver still holds the shared state.
+    ///
+    /// Called once the close has begun, so a callback that starts later reads
+    /// nothing. One already reading finishes first, under the lock, so what it
+    /// pushed comes before the close's mark.
+    fn take_producer(&self) -> Option<Producer> {
+        self.lock().take().map(|reading| reading.producer)
     }
 }
 
@@ -282,10 +298,14 @@ unsafe extern "system" fn callback(
     second: usize,
 ) {
     // SAFETY: `instance` is the input's shared state, which outlives every
-    // callback of its device, as `Shared` says.
+    // callback of its device, as `Shared` says. That rests on WinMM, which
+    // starts no callback once `midiInClose` has returned.
     let shared = unsafe { &*(instance as *const Shared) };
     shared.in_callback.fetch_add(1, Ordering::SeqCst);
-    let _ = panic::catch_unwind(AssertUnwindSafe(|| shared.message(message, first, second)));
+    let now = Instant::now();
+    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+        shared.message(message, first, second, now);
+    }));
     shared.in_callback.fetch_sub(1, Ordering::SeqCst);
 }
 
@@ -309,8 +329,7 @@ impl fmt::Debug for Input {
 impl Input {
     /// Opens `device` to read into `producer`'s ring.
     ///
-    /// On an error, the producer comes back, unless the system wouldn't close
-    /// the half-opened device.
+    /// On an error, the producer comes back.
     pub(crate) fn open(
         device: &Device,
         producer: Producer,
@@ -386,7 +405,7 @@ impl Input {
             .is_some_and(|shared| shared.left.load(Ordering::Acquire))
     }
 
-    /// Closes the device and returns its ring's producer, unless the system
+    /// Closes the device and returns its ring's producer, even if the system
     /// wouldn't close it.
     pub(crate) fn close(mut self) -> Option<Producer> {
         self.shut()
@@ -396,7 +415,9 @@ impl Input {
     /// buffers back.
     ///
     /// If the device doesn't close, the buffers and the shared state are
-    /// leaked, because the driver might still use them.
+    /// leaked, because the driver might still use them. The ring's producer
+    /// comes back all the same, so the reader still ends what the device
+    /// held, and the input can take the next device.
     fn shut(&mut self) -> Option<Producer> {
         let shared = self.shared.take()?;
         shared.closing.store(true, Ordering::SeqCst);
@@ -435,10 +456,13 @@ impl Input {
         let closed = Waits(CLOSE_TRIES).retry(|| unsafe { midiInClose(handle) }) || left;
         if !closed {
             // The driver might still write into the buffers or call back with
-            // the shared state.
+            // the shared state, so both are left to it. A USB keyboard that
+            // was unplugged while open was seen to get here, because WinMM
+            // refused every call on it and never told the input that it left.
             self.buffers = None;
+            let producer = shared.take_producer();
             std::mem::forget(shared);
-            return None;
+            return producer;
         }
         // A callback that began before it saw the close might still be
         // reading, but it ends without calling WinMM.
@@ -446,8 +470,10 @@ impl Input {
             std::thread::yield_now();
         }
         if let Some(buffers) = self.buffers.take() {
-            // SAFETY: the device is closed, so WinMM has let go of them, and
-            // no callback is reading them.
+            // SAFETY: the device is closed, so WinMM has let go of them. The
+            // wait above covers only a callback that had counted itself when
+            // the wait looked, so the free also rests on WinMM, which starts
+            // no callback once `midiInClose` has returned.
             unsafe { buffers.free() };
         }
         Shared::into_producer(shared)

@@ -33,7 +33,7 @@ cd page && npm ci && npm run typecheck && npm test                   # pull requ
 cd examples/gain/page && npm ci && npm run typecheck && npm run build   # pull request: the gain's page
 cargo test -p hapto-webview --test hidden_window -- --ignored          # by hand, Windows: the page in a real WebView2, in windows never shown (one test leaves a dialog open, as its doc says)
 cargo test -p hapto-example-gain --test page -- --ignored              # by hand, Windows, with the gain's page built: the same, for its page
-cargo test -p hapto-midi-devices --test by_hand -- --ignored --nocapture --test-threads 1   # by hand, Windows: the computer's MIDI devices: their list, a chord on the system's synth at its times, every output, what a keyboard plays, a device replugged past every slot, a SysEx longer than an input's room through a loopback port, and a device unplugged while notes go out to it
+cargo test -p hapto-midi-devices --test by_hand -- --ignored --nocapture --test-threads 1   # by hand, Windows: the computer's MIDI devices: their list, a chord on the system's synth at its times, every output, what a keyboard plays, a device replugged past every slot, and a device unplugged while notes go out to it; with a loopback port (HAPTO_LOOPBACK, HAPTO_LOOPBACK_IN), what the chord and every output sent coming back, a SysEx that an input's room holds, and the notes an output's and an input's close end. No test without a device can open an output, so only these show that `Outputs::open` marks the output's ring read at once
 cargo hapto build -p hapto-example-midi-probe --install   # by hand, Windows: the MIDI probe in a real host, its notes, expressions and controllers heard and every message echoed back out
 cmake -S .github/juce-adapter -B <folder> -DHAPTO_CHECK_PLUGIN=midi-probe -DHAPTO_CHECK_JUCE_COMMIT=<the commit bench/ pins>   # by hand, Windows: the same probe through the JUCE adapter, built with `cmake --build <folder> --config Release`
 cargo run -p hapto-example-midi-probe --features standalone   # by hand, Windows: the probe as an app on the computer's MIDI devices, its echo sent to the system's synth
@@ -131,11 +131,18 @@ pass as a line in a log.
 What keeps that true:
 
 - **No detached threads.** A test runs its threads in `std::thread::scope` or
-  joins them, so their panics reach it. Library code never detaches a thread
-  either. A panic nobody joins is a failure nobody sees. One test leaves a
-  thread behind, and only when it fails: `crates/params/tests/drops.rs` runs
-  each drop on a worker it gives up on after a bound, since the regression it
-  pins is a deadlock.
+  joins them, so their panics reach it. A panic nobody joins is a failure
+  nobody sees. Library code detaches a thread in one place, the close of an
+  output in `hapto-midi-devices`. It waits about a second for the output's
+  thread and then leaves it behind, because a send stuck in a driver never
+  returns, and the close must not wait on it. Two tests leave a thread
+  behind. `crates/params/tests/drops.rs` runs each drop on a worker it gives
+  up on after a bound, and only when it fails, since the regression it pins
+  is a deadlock. And
+  `a_thread_that_never_ends_is_left_running_once_the_wait_is_over`
+  (`crates/midi-devices/src/thread.rs`) leaves the thread under test running
+  on purpose, and doesn't join the helper thread that runs the join, so a
+  join that hangs fails the test instead of hanging the run.
 - **A deliberate violation is declared.** A test that breaks a contract on
   purpose wraps the call in
   `hapto_testkit::contract::expect_contract_panic(expected, f)`. That fails when
@@ -167,11 +174,17 @@ What keeps that true:
 ## 2. The audio path does not allocate
 
 Code the audio thread runs never allocates, frees, locks or makes a system call,
-but for one: the standalone app's MIDI out sets each output's signal, an event
-whose setting never blocks, once a block has handed it MIDI, and the sanitizer
-lane cannot see it, since Linux builds no signal. Every buffer it touches has a
-fixed capacity, sized when the plugin is activated on the main thread and never
-grown.
+but for two in the standalone app:
+
+- Its MIDI out sets each output's signal, an event whose setting never
+  blocks, once a block has handed it MIDI. The sanitizer lane cannot see it,
+  since Linux builds no signal.
+- Its player reads the MIDI clock, the system's performance counter, once a
+  device buffer. The main thread reads the clock first, when it makes the
+  player, so the audio thread never waits on the clock's start.
+
+Every buffer that the audio thread touches has a fixed capacity, sized when the
+plugin is activated on the main thread and never grown.
 
 Allocation is checked by test. Each crate with audio-thread code has a test
 target named `alloc_gate` (`tests/alloc_gate.rs`): `hapto-host`, `hapto-learn`,
@@ -358,6 +371,13 @@ that something does not happen, or it runs a real timer.
   (`crates/host/src/vst3/tests.rs`) paces its audio thread's blocks 250 µs
   apart while it waits, ten seconds at most, for one to hear the main thread's
   tick.
+- `a_thread_that_never_ends_is_left_running_once_the_wait_is_over`
+  (`crates/midi-devices/src/thread.rs`) waits 100 ms for a thread that never
+  ends, to check that the wait gives up and leaves it running.
+- `the_timer_ends_a_wait_no_earlier_than_asked`
+  (`crates/midi-devices/src/winmm/signal/tests.rs`) runs an output thread's
+  high-resolution timer for 3 ms, twenty times, and checks that no wait ends
+  early.
 
 Every wait is bounded. A slow machine can only make a check that something does
 not happen pass wrongly, never fail wrongly; the one test that counts ticks
@@ -440,7 +460,15 @@ Two tools cover what real threads cannot make happen on demand:
     the length counts reads whole, in order
     (`crates/midi-devices/src/ring.rs`);
   - the same ring renewed for a new device: a packet it pushed comes with its
-    new generation (`crates/midi-devices/src/ring.rs`).
+    new generation (`crates/midi-devices/src/ring.rs`);
+  - the same ring's marks: each loss is read once, at its place, on the
+    first entry pushed after what found no room, or once the ring is empty if
+    nothing came after, and a device's close after every packet it pushed
+    (`crates/midi-devices/src/ring.rs`).
+
+  Both sides of the ring's models run on threads of their own. A model whose
+  own thread read while a spawned one pushed ran in one interleaving only, so
+  it raced nothing.
 
   A model fails when the ordering that publishes its data is weakened, with one
   exception: the queue's `dirty` flag. Its release and acquire are needed under

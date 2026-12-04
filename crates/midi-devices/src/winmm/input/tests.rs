@@ -7,6 +7,14 @@ use super::super::refusal;
 use super::*;
 use crate::ring::{Consumer, ring};
 
+/// Well after every stamp the tests use, so none is clamped.
+const LATER: Instant = Instant::from_nanos(10_000_000_000);
+
+/// Hands `shared` a WinMM message that came by [`LATER`].
+fn message(shared: &Shared, message: u32, first: usize, second: usize) {
+    shared.message(message, first, second, LATER);
+}
+
 fn shared() -> (Shared, Consumer) {
     let (producer, consumer) = ring(16);
     let wake = EventHandle::new().expect("an event");
@@ -20,8 +28,9 @@ fn shared() -> (Shared, Consumer) {
 /// two words.
 fn taken(consumer: &mut Consumer) -> Vec<(u64, [u32; 2])> {
     let mut taken = Vec::new();
-    while let Some((at, [first, second, ..])) = consumer.pop() {
-        taken.push((at.nanos() / 1_000_000, [first, second]));
+    while let Some(entry) = consumer.pop() {
+        let [first, second, ..] = entry.words;
+        taken.push((entry.at.nanos() / 1_000_000, [first, second]));
     }
     taken
 }
@@ -36,17 +45,22 @@ fn long_data(shared: &Shared, bytes: &mut [u8], index: usize, millis: usize) {
         dwUser: index,
         ..MIDIHDR::default()
     };
-    shared.message(MM_MIM_LONGDATA, (&raw const header) as usize, millis);
+    message(
+        shared,
+        MM_MIM_LONGDATA,
+        (&raw const header) as usize,
+        millis,
+    );
 }
 
 #[test]
 fn a_short_message_is_read_into_a_packet_stamped_from_the_start() {
     let (shared, mut consumer) = shared();
-    shared.message(MM_MIM_DATA, 0x007F_3C90, 5);
+    message(&shared, MM_MIM_DATA, 0x007F_3C90, 5);
     // A clock is one byte and a program change two, so the rest of the word
     // isn't read.
-    shared.message(MM_MIM_DATA, 0x00AA_BBF8, 6);
-    shared.message(MM_MIM_DATA, 0x00AA_05C1, 7);
+    message(&shared, MM_MIM_DATA, 0x00AA_BBF8, 6);
+    message(&shared, MM_MIM_DATA, 0x00AA_05C1, 7);
     assert_eq!(
         taken(&mut consumer),
         [
@@ -91,7 +105,7 @@ fn an_error_drops_what_came_of_a_sysex() {
     let (shared, mut consumer) = shared();
     let mut cut = [0xF0, 1, 2];
     long_data(&shared, &mut cut, 0, 1);
-    shared.message(MM_MIM_ERROR, 0, 2);
+    message(&shared, MM_MIM_ERROR, 0, 2);
     let mut rest = [3, 0xF7];
     long_data(&shared, &mut rest, 1, 3);
     assert_eq!(taken(&mut consumer), []);
@@ -101,20 +115,53 @@ fn an_error_drops_what_came_of_a_sysex() {
 fn while_closing_nothing_is_read_or_handed_back() {
     let (shared, mut consumer) = shared();
     shared.closing.store(true, Ordering::Release);
-    shared.message(MM_MIM_DATA, 0x007F_3C90, 1);
+    message(&shared, MM_MIM_DATA, 0x007F_3C90, 1);
     let mut identity = [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7];
     long_data(&shared, &mut identity, 0, 2);
     assert_eq!(taken(&mut consumer), []);
     assert!(!shared.returned[0].load(Ordering::Acquire));
-    shared.message(MM_MIM_CLOSE, 0, 0);
+    message(&shared, MM_MIM_CLOSE, 0, 0);
     assert!(!shared.left.load(Ordering::Acquire), "the input closed it");
+}
+
+#[test]
+fn a_refused_close_takes_the_ring_back_from_what_the_driver_still_holds() {
+    let (shared, mut consumer) = shared();
+    let shared = Arc::new(shared);
+    // What WinMM keeps once it refuses the close, as it does for a device
+    // that was unplugged while open.
+    let driver = Arc::clone(&shared);
+    shared.closing.store(true, Ordering::SeqCst);
+    let mut producer = shared.take_producer().expect("the ring's producer");
+    // A callback that saw no close before the producer was taken reads
+    // nothing into the ring.
+    driver.read(LATER, &[0x90, 0x3C, 0x7F]);
+    driver.cut(LATER);
+    assert_eq!(taken(&mut consumer), []);
+    // The producer still writes the close's mark, which ends the notes.
+    producer.close(LATER);
+    assert!(consumer.pop().is_some_and(|entry| entry.mark.is_close()));
 }
 
 #[test]
 fn a_close_the_input_did_not_ask_for_means_the_device_left() {
     let (shared, _consumer) = shared();
-    shared.message(MM_MIM_CLOSE, 0, 0);
+    message(&shared, MM_MIM_CLOSE, 0, 0);
     assert!(shared.left.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_stamp_ahead_of_the_clock_is_read_as_now() {
+    let (shared, mut consumer) = shared();
+    // Stamped 3 s after the device started, but the callback's clock read
+    // 1.5 s.
+    let now = Instant::from_nanos(1_500_000_000);
+    shared.message(MM_MIM_DATA, 0x007F_3C90, 3_000, now);
+    shared.message(MM_MIM_DATA, 0x007F_3E90, 400, now);
+    assert_eq!(
+        taken(&mut consumer),
+        [(1500, [0x2090_3C7F, 0]), (1400, [0x2090_3E7F, 0])]
+    );
 }
 
 #[test]

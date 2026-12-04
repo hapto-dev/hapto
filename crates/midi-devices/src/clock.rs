@@ -51,6 +51,7 @@ impl Instant {
 
     /// Returns the moment `by` later, or the clock's last moment if that is
     /// past it.
+    #[must_use]
     pub const fn after(self, by: Duration) -> Instant {
         let nanos = by.as_nanos();
         let nanos = if nanos > u64::MAX as u128 {
@@ -62,6 +63,7 @@ impl Instant {
     }
 
     /// Returns how long after `earlier` this is, or zero if it is not later.
+    #[must_use]
     pub const fn since(self, earlier: Instant) -> Duration {
         Duration::from_nanos(self.0.saturating_sub(earlier.0))
     }

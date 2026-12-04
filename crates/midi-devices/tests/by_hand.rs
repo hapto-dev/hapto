@@ -7,17 +7,24 @@
 //!
 //! The replug and unplug tests use the device whose name contains
 //! `HAPTO_DEVICE`, or if that is unset, the first that is not the system's
-//! synth. The long SysEx test needs a loopback port, such as loopMIDI's,
-//! whose name starts with `HAPTO_LOOPBACK`, or `loopMIDI` if that is unset.
+//! synth.
+//!
+//! The tests that read back what they sent need a loopback port, which
+//! brings what is sent to its output back in at an input. The output's name
+//! starts with `HAPTO_LOOPBACK`, or `loopMIDI` if that is unset, and the
+//! input's with `HAPTO_LOOPBACK_IN`, or the output's if that is unset. For
+//! Windows MIDI Services' own pair, they are `Default App Loopback (A)` and
+//! `Default App Loopback (B)`. These tests make no sound and need no person,
+//! so they can run on any machine that has the port.
 
 use std::thread;
 use std::time::Duration;
 
 use hapto_midi_devices::{
-    Changes, Device, Devices, Direction, Inputs, Instant, MAX_INPUTS, MAX_OUTPUTS, Outputs, Timing,
-    inputs, outputs,
+    Changes, Device, Devices, Direction, Inputs, Instant, MAX_INPUTS, MAX_OUTPUTS, Outputs, inputs,
+    outputs,
 };
-use hapto_ump::{Event, EventList, SysEx7, SysExJoin};
+use hapto_ump::{ChannelMessage, Event, EventList, SysEx7, SysExJoin};
 
 /// The system's own synth, which plays what it is sent through the
 /// speakers.
@@ -38,17 +45,25 @@ fn every_device_the_system_lists_shows_its_name_and_direction() {
 
 #[test]
 #[ignore = "by hand: plays a chord on the system's synth, through the speakers"]
-fn a_chord_and_a_sysex_play_on_the_systems_synth_each_at_its_time() {
+fn a_chord_and_a_sysex_go_out_each_at_its_time() {
     let devices = Devices::new();
-    let Some(synth) = devices.outputs().find(|device| device.name() == SYNTH) else {
-        println!("no {SYNTH} here");
+    let synth = devices.outputs().find(|device| device.name() == SYNTH);
+    let pair = loopback(&devices);
+    if synth.is_none() && pair.is_none() {
+        println!("no {SYNTH} and no loopback port here");
         return;
-    };
+    }
+    let (mut inputs, mut reader) = inputs(1024);
     let (mut outputs, mut writer) = outputs(64);
-    outputs.set_timing(Timing::AtFrames);
-    outputs.open(synth).expect("the synth opens");
+    for device in synth.into_iter().chain(pair.map(|(out, _)| out)) {
+        outputs.open(device).expect("the output opens");
+    }
+    if let Some((_, back)) = pair {
+        inputs.open(back).expect("the loopback's input opens");
+    }
     // General MIDI on, then C, E and G a quarter second apart, held until one
-    // second, in one second-long block at 1 kHz.
+    // second, in one second-long block at 1 kHz, written the moment the
+    // outputs opened.
     let on = |frame: u32, key: u32| Event::new(frame, [0x4090_0000 | key << 8, 0xC000_0000, 0, 0]);
     let off = |frame: u32, key: u32| Event::new(frame, [0x4080_0000 | key << 8, 0, 0, 0]);
     let block = [
@@ -60,10 +75,51 @@ fn a_chord_and_a_sysex_play_on_the_systems_synth_each_at_its_time() {
         off(1000, 64),
         off(1000, 67),
     ];
-    writer.write(Instant::now(), 1_000.0, &block);
-    thread::sleep(Duration::from_millis(1300));
-    assert_eq!((writer.dropped(), writer.lost()), (0, 0));
-    assert!(outputs.close(synth.id()));
+    let started = Instant::now();
+    writer.write(started, 1_000.0, &block);
+    let came = read_for(&mut reader, Duration::from_millis(1300));
+    assert_eq!((writer.dropped(), writer.untranslated()), (0, 0));
+    if pair.is_none() {
+        println!("no loopback port here, so only the speakers tell");
+        return;
+    }
+    // What came back, each note-on and note-off by when it came, the SysEx
+    // first.
+    let notes: Vec<(u64, &str, u8)> = came
+        .iter()
+        .filter_map(|(at, event)| {
+            let millis = at.since(started).as_millis() as u64;
+            match event.channel_voice()?.message {
+                ChannelMessage::NoteOn { note, .. } => Some((millis, "on", note)),
+                ChannelMessage::NoteOff { note, .. } => Some((millis, "off", note)),
+                _ => None,
+            }
+        })
+        .collect();
+    println!("came back: {notes:?}");
+    assert!(
+        came.first()
+            .is_some_and(|(_, event)| event.sysex7().is_some()),
+        "the SysEx first"
+    );
+    let expected = [
+        (0, "on", 60),
+        (250, "on", 64),
+        (500, "on", 67),
+        (1000, "off", 60),
+        (1000, "off", 64),
+        (1000, "off", 67),
+    ];
+    assert_eq!(notes.len(), expected.len(), "{notes:?}");
+    for (&(millis, kind, note), (due, want_kind, want_note)) in notes.iter().zip(expected) {
+        assert_eq!((kind, note), (want_kind, want_note));
+        // A block late on the way back in, at most.
+        assert!(
+            millis.abs_diff(due) <= 60,
+            "{kind} {note} at {millis} ms, due {due}"
+        );
+    }
+    assert!(outputs.close(pair.map(|(out, _)| out.id()).expect("a loopback")));
 }
 
 #[test]
@@ -77,14 +133,38 @@ fn every_output_opens_takes_all_notes_off_and_closes() {
             Err(why) => println!("{}: {why}", device.name()),
         }
     }
-    // All notes off (controller 123) on the first channel.
+    let (mut inputs, mut reader) = inputs(1024);
+    let pair = loopback(&devices);
+    if let Some((_, back)) = pair {
+        inputs.open(back).expect("the loopback's input opens");
+    }
+    // All notes off (controller 123) on the first channel, written the moment
+    // the outputs opened.
     writer.write(
         Instant::now(),
         48_000.0,
         &[Event::new(0, [0x40B0_7B00, 0, 0, 0])],
     );
-    thread::sleep(Duration::from_millis(50));
-    assert_eq!((writer.dropped(), writer.lost()), (0, 0));
+    let came = read_for(&mut reader, Duration::from_millis(100));
+    assert_eq!((writer.dropped(), writer.untranslated()), (0, 0));
+    if pair.is_some() {
+        let all_notes_off = came.iter().filter(|(_, event)| {
+            matches!(
+                event.channel_voice().map(|voice| voice.message),
+                Some(ChannelMessage::ControlChange {
+                    controller: 123,
+                    ..
+                })
+            )
+        });
+        assert_eq!(
+            all_notes_off.count(),
+            1,
+            "it came back through the loopback"
+        );
+    } else {
+        println!("no loopback port here, so nothing tells that it arrived");
+    }
     let open: Vec<_> = outputs
         .devices()
         .map(|device| device.id().clone())
@@ -118,6 +198,45 @@ fn what_is_played_on_every_input_reaches_a_block() {
         println!("{words:08X}");
     }
     assert_eq!(reader.dropped(), 0);
+}
+
+/// Returns the loopback port's output and its input, if the computer has
+/// them, as the file's doc names them.
+fn loopback(devices: &Devices) -> Option<(&Device, &Device)> {
+    let out_name = std::env::var("HAPTO_LOOPBACK").unwrap_or_else(|_| "loopMIDI".to_owned());
+    let in_name = std::env::var("HAPTO_LOOPBACK_IN").unwrap_or_else(|_| out_name.clone());
+    let out = devices
+        .outputs()
+        .find(|device| device.name().starts_with(&out_name))?;
+    let back = devices
+        .inputs()
+        .find(|device| device.name().starts_with(&in_name))?;
+    Some((out, back))
+}
+
+/// Reads blocks of 10 ms from `reader` for `time`, as an audio thread
+/// would, and returns each message with when its block ended.
+fn read_for(
+    reader: &mut hapto_midi_devices::InputsReader,
+    time: Duration,
+) -> Vec<(Instant, Event)> {
+    let mut came = Vec::new();
+    let mut block = EventList::with_capacity(8192);
+    for _ in 0..time.as_millis().div_ceil(10) {
+        thread::sleep(Duration::from_millis(10));
+        let now = Instant::now();
+        block.clear();
+        reader.read(now, 480, &mut block);
+        // A message at frame f of 480 came f / 48 ms before the block's end.
+        came.extend(block.as_slice().iter().map(|event| {
+            let back = Duration::from_micros(u64::from(480 - event.offset.min(480)) * 1000 / 48);
+            (
+                Instant::from_nanos(now.nanos().saturating_sub(back.as_nanos() as u64)),
+                *event,
+            )
+        }));
+    }
+    came
 }
 
 /// Returns the device in `listed` whose name contains `HAPTO_DEVICE`, or if
@@ -154,7 +273,7 @@ fn tick_until(
 ) {
     let start = std::time::Instant::now();
     loop {
-        if each(&devices.tick(std::time::Instant::now())) {
+        if each(&devices.tick()) {
             return;
         }
         assert!(start.elapsed() < limit, "no {waiting_for} within {limit:?}");
@@ -225,23 +344,21 @@ fn a_device_replugged_past_the_slots_opens_every_time_and_still_reads() {
 }
 
 #[test]
-#[ignore = "by hand: needs a loopback port, which brings a long SysEx sent to it back in"]
-fn a_sysex_longer_than_the_inputs_room_comes_in_whole() {
+#[ignore = "by hand: needs a loopback port, which brings a SysEx sent to it back in"]
+fn a_sysex_that_the_inputs_room_holds_comes_in_whole() {
     let devices = Devices::new();
-    let port = std::env::var("HAPTO_LOOPBACK").unwrap_or_else(|_| "loopMIDI".to_owned());
-    let named = |device: &&Device| device.name().starts_with(&port);
-    let (Some(out), Some(back)) = (devices.outputs().find(named), devices.inputs().find(named))
-    else {
-        println!("no loopback port named {port}* here: add one in loopMIDI");
+    let Some((out, back)) = loopback(&devices) else {
+        println!("no loopback port here: add one, or name Windows MIDI Services' pair");
         return;
     };
-    // Room for 1024 packets holds 6 KB of SysEx, and the SysEx is five times
-    // that, so it comes in a part at a time as the room fills.
+    // Room for 1024 packets, six bytes each, holds the 4 KiB SysEx whole,
+    // with room to spare for a device's next buffer of it, so it waits for
+    // its end and comes in as one message.
     let (mut inputs, mut reader) = inputs(1024);
-    let (mut outputs, mut writer) = outputs(16384);
+    let (mut outputs, mut writer) = outputs(2 * 2048);
     inputs.open(back).expect("the loopback's input opens");
     outputs.open(out).expect("the loopback's output opens");
-    let (sent, events) = long_sysex(32 * 1024);
+    let (sent, events) = long_sysex(4 * 1024);
     writer.write(Instant::now(), 48_000.0, &events);
     // Blocks of 10 ms, as an audio thread reads them, for up to 10 s.
     let mut join = SysExJoin::with_room(64 * 1024);
@@ -265,9 +382,79 @@ fn a_sysex_longer_than_the_inputs_room_comes_in_whole() {
     assert_eq!(came.len(), sent.len());
     assert!(came == sent, "byte for byte");
     assert_eq!(
-        (reader.dropped(), writer.dropped(), writer.lost()),
+        (reader.dropped(), writer.dropped(), writer.untranslated()),
         (0, 0, 0)
     );
+}
+
+#[test]
+#[ignore = "by hand: needs a loopback port, which brings what is sent to it back in"]
+fn an_outputs_close_ends_the_notes_it_held_at_its_device() {
+    let devices = Devices::new();
+    let Some((out, back)) = loopback(&devices) else {
+        println!("no loopback port here: add one, or name Windows MIDI Services' pair");
+        return;
+    };
+    let (mut inputs, mut reader) = inputs(1024);
+    let (mut outputs, mut writer) = outputs(2 * 2048);
+    inputs.open(back).expect("the loopback's input opens");
+    outputs.open(out).expect("the loopback's output opens");
+    // A note and the damper, held down as the output closes.
+    let held = [
+        Event::new(0, [0x4090_3C00, 0xC000_0000, 0, 0]),
+        Event::new(0, [0x40B0_4000, u32::MAX, 0, 0]),
+    ];
+    writer.write(Instant::now(), 48_000.0, &held);
+    let mut came = read_for(&mut reader, Duration::from_millis(100));
+    assert!(outputs.close(out.id()));
+    came.extend(read_for(&mut reader, Duration::from_millis(100)));
+    let messages: Vec<String> = came
+        .iter()
+        .filter_map(|(_, event)| match event.channel_voice()?.message {
+            ChannelMessage::NoteOn { note, .. } => Some(format!("on {note}")),
+            ChannelMessage::NoteOff { note, .. } => Some(format!("off {note}")),
+            ChannelMessage::ControlChange { controller, value } => Some(format!(
+                "cc {controller} {}",
+                if value > 0 { "down" } else { "up" }
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(messages, ["on 60", "cc 64 down", "off 60", "cc 64 up"]);
+}
+
+#[test]
+#[ignore = "by hand: needs a loopback port, which brings what is sent to it back in"]
+fn an_inputs_close_ends_the_notes_that_its_device_held() {
+    let devices = Devices::new();
+    let Some((out, back)) = loopback(&devices) else {
+        println!("no loopback port here: add one, or name Windows MIDI Services' pair");
+        return;
+    };
+    let (mut inputs, mut reader) = inputs(1024);
+    let (mut outputs, mut writer) = outputs(2 * 2048);
+    inputs.open(back).expect("the loopback's input opens");
+    outputs.open(out).expect("the loopback's output opens");
+    // A key held at the input's device as the input closes, as a keyboard
+    // unplugged with a key down.
+    writer.write(
+        Instant::now(),
+        48_000.0,
+        &[Event::new(0, [0x4090_3E00, 0xC000_0000, 0, 0])],
+    );
+    let mut came = read_for(&mut reader, Duration::from_millis(100));
+    assert!(inputs.close(back.id()));
+    came.extend(read_for(&mut reader, Duration::from_millis(50)));
+    let notes: Vec<(bool, u8)> = came
+        .iter()
+        .filter_map(|(_, event)| match event.channel_voice()?.message {
+            ChannelMessage::NoteOn { note, .. } => Some((true, note)),
+            ChannelMessage::NoteOff { note, .. } => Some((false, note)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notes, [(true, 62), (false, 62)], "the close ended the note");
+    assert!(outputs.close(out.id()));
 }
 
 /// Returns a note-on and a note-off for each of the eight keys from middle C
@@ -287,8 +474,8 @@ fn notes() -> Vec<Event> {
 /// are safe.
 ///
 /// With Windows 10's WDM driver, unplugging a device during a long SysEx
-/// leaves the send stuck in the driver, and the process can't end after
-/// that, as the open note on `Outputs` says.
+/// leaves the send stuck in the driver, and the next read of the device
+/// list hangs behind it, as the open note on `Outputs` says.
 #[test]
 #[ignore = "by hand: unplug a USB MIDI device while notes go out to it, then plug it in"]
 fn a_device_unplugged_while_notes_go_out_closes_at_once_and_opens_again() {
