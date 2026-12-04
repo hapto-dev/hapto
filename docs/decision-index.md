@@ -584,7 +584,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/parts.rs`: `Driver::tick`
 - `crates/host/src/engine/timer.rs`: module, `Source`, `Timer`, `Handle::detach`
 - `crates/host/src/engine/timer/run_loop.rs`: module, `Handler::onTimer`, `Handler::is_ticking_here`, `Timer::drop`
-- `crates/host/src/engine/timer/macos.rs`: module
+- `crates/host/src/engine/timer/macos.rs`: module, `CommonMode`, `CommonMode::new`, `CommonMode::pump`
 - `crates/host/src/engine/timer/windows.rs`: module
 - `crates/host/src/vst3/component.rs`: `Component::initialize`, `Clock`, `Clock::of_system`, `Clock::of_run_loop`, `Component::start_clock`
 - `crates/host/src/vst3/factory.rs`: `Factory`, `Factory::instance_clock`, `Factory::setHostContext`
@@ -593,7 +593,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/timer_slot.rs`: module, `FrameLoops`, `FrameLoops::set`, `Engine::start_timer`, `Engine::tick_from_frames`, `Engine::set_frame_run_loop`, `Engine::ticker`
 - `crates/host/src/vst3/test_host.rs`: `RunLoopIn`, `TestHost::on_run_loop`, `TestHost::pump_until`
 - `crates/host/src/vst3/test_host/view.rs`: `RunLoopFrame`
-- test `crates/host/src/engine/timer/tests.rs`: `a_thread_timer_ticks_through_the_threads_loop_until_dropped`, `a_detached_thread_timer_never_ticks_again`, `a_detached_timer_s_window_stops_it_at_its_next_message`, `a_run_loop_timer_dropped_inside_its_own_tick_stops_once_the_tick_returns`
+- test `crates/host/src/engine/timer/tests.rs`: `a_thread_timer_ticks_through_the_threads_loop_until_dropped`, `a_detached_thread_timer_never_ticks_again`, `a_detached_timer_s_window_stops_it_at_its_next_message`, `a_run_loop_timer_dropped_inside_its_own_tick_stops_once_the_tick_returns`, `a_thread_timer_ticks_in_another_common_mode_as_in_a_host_s_menu`
 - test `crates/host/src/vst3/tests/run_loop.rs`: `a_run_loop_in_either_context_ticks_the_plugin_with_no_editor_open`, `the_factory_keeps_the_run_loop_of_the_last_context_it_was_given`, `with_no_run_loop_anywhere_the_plugin_never_ticks`, `with_the_run_loop_only_in_frames_the_plugin_ticks_while_a_view_has_a_frame`, `the_timer_moves_to_the_next_frame_s_run_loop_when_the_one_it_runs_from_goes`, `a_view_that_sets_its_frame_again_keeps_its_place`, `a_frame_set_to_null_takes_the_timer_with_it`, `a_frame_that_goes_inside_a_tick_stops_the_timer_after_the_tick`, `a_frame_that_goes_inside_a_nested_tick_stops_the_timer_after_the_outer_tick`
 - test `crates/host/tests/plugin.rs`: `a_mapping_learned_after_the_session_ticks_waits_a_tick_for_the_save`
 
@@ -1293,7 +1293,7 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/tests/fixtures/shell.json`: module
 - `examples/gain/page/src/main.tsx`: `LabelField`
 - test `crates/webview/src/editor.rs`: `the_hand_back_reaches_no_dispatcher_and_any_other_text_does`, `a_hand_back_with_no_webview_open_does_nothing`, `a_hand_back_while_a_command_runs_is_dropped`
-- test `crates/webview/tests/hidden_window/page.rs`: `a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard`
+- test `crates/webview/tests/hidden_window/page.rs`: `a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard`, `the_hand_back_makes_the_host_s_view_the_first_responder`, `keyboard`
 - test `crates/webview/src/native.rs`: `the_hand_back_is_the_fixtures_text`, `it_is_in_a_call_while_a_command_runs_and_not_after`
 - test `page/test/keys.test.ts`: module
 - test `page/test/webviewTransport.test.ts`: `the hand-back is the shell fixture's text`, `gives the keyboard back through ipc, before the snapshot too, never held by the client`, `watches nothing outside a plugin's window, with no ipc`, `the memory transport gives nothing back`
@@ -1641,7 +1641,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/vst3/view.rs`: `View::setContentScaleFactor`
 - `crates/host/src/boundary/window.rs`: `ParentWindow::new`, `ParentWindow::drop`
 - test `crates/host/src/vst3/view/tests.rs`: `a_mac_host_s_scale_is_refused_and_the_editor_keeps_its_points`
-- test `crates/webview/tests/hidden_window/page.rs`: `a_page_opens_only_in_a_view_in_a_window`
+- test `crates/webview/tests/hidden_window/page.rs`: `a_page_opens_only_in_a_view_in_a_window`, `the_hand_back_makes_the_host_s_view_the_first_responder`, `keyboard`
 - `crates/host/src/vst3/test_host/window/appkit.rs`: module, `Window`, `Window::hidden`, `Window::child`, `Window::place`
 - test `crates/webview/tests/hidden_window/main.rs`: `main`
 - `.github/workflows/ci.yml`: `The page in a real web engine`

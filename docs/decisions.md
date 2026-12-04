@@ -3378,8 +3378,8 @@ Open: a hand-back sent as the user clicks into a field may land after the
 click and send the typing to the host, which needs the host's main thread
 held up across two quick clicks. A field inside a shadow root or an
 `iframe` reads as needing no keys; a page built of web components marks
-them `data-hapto-keys`. macOS has no editor yet, so the shell's half there
-is not built.
+them `data-hapto-keys`. On macOS the shell gives the keyboard back by making
+the host's view the window's first responder again (D120).
 
 **Alternatives.** The alternatives were keeping the focus with the page and
 forwarding the keys it does not use, rebuilt as window messages to the host,
@@ -4862,12 +4862,19 @@ data store named by a UUID kept a page's storage between runs, another app with
 the same UUID got an empty store, and a library with thread-local variables
 stayed loaded after `dlclose`, while one without them was unloaded.
 
+On the same Mac, JUCE's AudioPluginHost 9.0.6 put its view in a window before
+it attached the editor, and the example gain's page had its first `ready`
+answered 138 ms after the editor opened. A test plugin with a blank editor
+ticked about 60 times a second with that editor open or closed.
+
 Open: a Rust release that changes the layout of `Mutex` or `HashMap`, which
 wry's view holds, would break the classes' reuse, and the fix belongs in objc2
 or wry. A host that attaches the view before it puts the view in a window gets
-no page, and which hosts do so is unchecked. Whether WKWebView in a host's
-process loads a dev server's page over plain `http://127.0.0.1` (D26) is
-unchecked too.
+no page, and which hosts other than AudioPluginHost do so is unchecked. The
+page on a display with a scale of 2, as on a Retina display, is unchecked,
+because the Mac it was checked on has only displays with a scale of 1.
+Whether WKWebView in a host's process loads a dev server's page over plain
+`http://127.0.0.1` (D26) is unchecked too.
 
 **Alternatives.** The alternatives were:
 

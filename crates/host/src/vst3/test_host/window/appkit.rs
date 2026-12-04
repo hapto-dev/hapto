@@ -7,8 +7,8 @@
 //! is flipped, so a child's place, which the caller gives from the top left,
 //! is converted with the parent's height.
 //!
-//! Open: nothing tests a child window on macOS, because libtest runs each
-//! test off the main thread.
+//! Only the page's tests use a child window on macOS, because libtest runs
+//! this crate's own tests off the main thread.
 
 use std::ptr::NonNull;
 

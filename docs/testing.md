@@ -80,7 +80,7 @@ real-time sanitizer, which needs Linux.
 | `rust` (Windows, macOS): Format | The code is formatted. |
 | `rust`: Clippy, default features and all features | No warning, including the workspace's doc and panic lints, with each feature set. |
 | `rust`: Test | Every test passes in debug, where contract assertions fire: the drift gates, the allocation gates and the example EQ's golden-file parity test included. |
-| `rust` (macOS): The page in a real web engine | The page tests that run by hand on Windows pass in WKWebView, through the VST3 exporter, in windows that are never shown, and the page refuses a host's view that is in no window. The tests' own runner, `tests/hidden_window/main.rs`, runs them one at a time on the main thread, and says why. |
+| `rust` (macOS): The page in a real web engine | The page tests that run by hand on Windows pass in WKWebView, through the VST3 exporter, in windows that are never shown. The page also refuses a host's view that is in no window, and the hand-back makes the host's view the window's first responder again. The tests' own runner, `tests/hidden_window/main.rs`, runs them one at a time on the main thread, and says why. |
 | `rust`: Clippy (release) | No warning with debug assertions off, where the code under `cfg(debug_assertions)` drops out. |
 | `rust`: Test (release) | Every test and doc test passes in optimised code with no debug assertions, which is what a host runs: the audio-thread mark's release half and the doc examples that read it included. |
 | `rust`: Allocation gates (release) | The audio path still does not allocate in optimised code, which is what a host runs. |

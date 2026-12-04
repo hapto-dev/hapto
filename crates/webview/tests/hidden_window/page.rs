@@ -23,12 +23,14 @@ use libtest_mimic::Trial;
 /// label the native side sends it after the snapshot. After a click it
 /// reports whether it has the focus, and a click on its right part gives the
 /// keyboard back, as `@hapto/page`'s transport does after a click on a control
-/// that needs no keys.
+/// that needs no keys. It gives the keyboard back too when the native side
+/// sets the label to "hand back", for a test that sends no clicks.
 const PAGE: &[Asset] = &[Asset {
     path: "index.html",
     bytes: br#"<!doctype html>
 <html><body><p>page</p><script>
   const send = (message) => window.ipc.postMessage(JSON.stringify(message));
+  const handBack = () => window.ipc.postMessage('{"shell":"releaseKeys"}');
   let call = 0;
   const seen = (text) => send({ type: "invoke", call: ++call, command: "seen", args: text });
   window.__hapto = {
@@ -42,14 +44,17 @@ const PAGE: &[Asset] = &[Asset {
         location.href = "http://127.0.0.1:9/";
         setTimeout(() => seen("stayed"), 300);
       }
-      if (message.type === "value") seen(`label ${message.state.value}`);
+      if (message.type === "value") {
+        seen(`label ${message.state.value}`);
+        if (message.state.value === "hand back") handBack();
+      }
     },
   };
   const focus = (when) => setTimeout(() => seen(`${when}: focus ${document.hasFocus()}`), 200);
   addEventListener("mousedown", (event) => event.clientX <= 300 && focus("clicked"), true);
   addEventListener("mouseup", (event) => {
     if (event.clientX > 300) {
-      window.ipc.postMessage('{"shell":"releaseKeys"}');
+      handBack();
       focus("handed back");
     }
   });
@@ -332,6 +337,8 @@ pub(crate) fn trials() -> Vec<Trial> {
         page!(sixteen_editors_open_in_one_process),
         #[cfg(target_os = "macos")]
         page!(a_page_opens_only_in_a_view_in_a_window),
+        #[cfg(target_os = "macos")]
+        page!(the_hand_back_makes_the_host_s_view_the_first_responder),
         #[cfg(target_os = "linux")]
         page!(a_page_in_a_mapped_window_draws_its_pixels),
         #[cfg(target_os = "linux")]
@@ -505,6 +512,74 @@ fn a_page_opens_only_in_a_view_in_a_window() {
         "a view in no window takes no page"
     );
     expect_faults(&host, 1);
+}
+
+/// The test makes the page's view the first responder, as a click on the page
+/// does, and then sets the label that tells the page to give the keyboard
+/// back.
+#[cfg(target_os = "macos")]
+fn the_hand_back_makes_the_host_s_view_the_first_responder() {
+    let host = Host::<Probe>::new();
+    let window = HiddenWindow::new().expect("a window");
+    let view = view(&host);
+    assert_eq!(view.open(&window), Ok(()));
+    let hosts = [host];
+    let answered = until(&hosts, Duration::from_secs(30), || has_seen("stayed"));
+    assert!(answered, "the page never answered");
+    keyboard::give_to_page(&window);
+    label().set(String::from("hand back"));
+    let handed = until(&hosts, Duration::from_secs(10), || {
+        keyboard::is_with_host(&window)
+    });
+    assert!(handed, "the hand-back gives the host's view the keyboard");
+    view.close();
+}
+
+/// The first responder of a hidden window on macOS, read and set through
+/// AppKit.
+#[cfg(target_os = "macos")]
+mod keyboard {
+    use hapto_host::vst3::HiddenWindow;
+    use objc2_app_kit::NSView;
+    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+
+    /// Returns the window's content view, which the page opens in.
+    #[allow(
+        unsafe_code,
+        reason = "the test reads the host's view through the window's handle"
+    )]
+    fn host_view(window: &HiddenWindow) -> &NSView {
+        let handle = window.window_handle().expect("the window's handle");
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+            panic!("the test host's windows on macOS are AppKit views");
+        };
+        // SAFETY: an AppKit handle's pointer is an `NSView`, which `window`
+        // keeps for as long as it lives, so the reference lasts no longer than
+        // the borrow of `window`. The tests run on the main thread, where
+        // AppKit's views are used.
+        unsafe { handle.ns_view.cast::<NSView>().as_ref() }
+    }
+
+    /// Makes the page's view the window's first responder, as a click on the
+    /// page does, and checks that the page took it.
+    pub(crate) fn give_to_page(window: &HiddenWindow) {
+        let view = host_view(window);
+        let page = view.subviews().firstObject().expect("the page's view");
+        let window = view.window().expect("a window");
+        let taken = window.makeFirstResponder(Some(&page))
+            && window
+                .firstResponder()
+                .is_some_and(|responder| std::ptr::addr_eq(&*responder, &*page));
+        assert!(taken, "the page takes the keyboard");
+    }
+
+    /// Returns whether the host's view is the window's first responder.
+    pub(crate) fn is_with_host(window: &HiddenWindow) -> bool {
+        let view = host_view(window);
+        view.window()
+            .and_then(|window| window.firstResponder())
+            .is_some_and(|responder| std::ptr::addr_eq(&*responder, view))
+    }
 }
 
 /// The window that a page opens in, mapped through a connection to the X
