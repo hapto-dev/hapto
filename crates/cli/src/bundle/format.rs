@@ -17,7 +17,7 @@ use anyhow::{Context as _, Result, ensure};
 
 /// A module's file format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Format {
+pub(crate) enum Format {
     /// Windows' Portable Executable.
     Pe,
     /// The Executable and Linkable Format of Linux and most other systems.
@@ -58,7 +58,7 @@ impl Format {
     ///
     /// Any system but Windows and macOS is taken to use ELF, as Linux and the
     /// BSDs do.
-    pub(super) fn of_system(os: &str) -> Format {
+    pub(crate) fn of_system(os: &str) -> Format {
         match os {
             "windows" => Format::Pe,
             "macos" => Format::MachO,

@@ -14,7 +14,6 @@
 //! host takes the debug bundle instead, with its page from `cargo hapto
 //! serve`.
 
-mod helper;
 #[cfg(test)]
 mod tests;
 
@@ -25,7 +24,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, ensure};
 
-use crate::bundle::Profile;
+use crate::bundle::{Format, Profile};
+use crate::helper;
 use crate::page::{self, DEV_PORT, DevServer, PAGE_DEV_URL, write_param_map};
 use crate::tool::{self, cargo};
 use crate::watch::Watch;
@@ -470,14 +470,11 @@ fn build_app(workspace: &Workspace, plugin: &Plugin, app: &App, profile: Profile
             Some((a.executable.clone()?, build))
         })
         .with_context(|| format!("cargo build wrote no {}", app.bin))?;
-    // Only on Linux does the page run in a helper.
-    let webview = cfg!(target_os = "linux")
-        .then(|| helper::webview_of(&artifacts).map(Path::to_path_buf))
-        .flatten();
     Ok(Built {
         exe,
         build,
-        webview,
+        webview: helper::needed_by(Format::of_system(std::env::consts::OS), &artifacts)
+            .map(Path::to_path_buf),
     })
 }
 

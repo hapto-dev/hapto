@@ -14,7 +14,7 @@ mod automation;
 #[cfg(any(feature = "vst3", feature = "standalone"))]
 mod editor;
 #[cfg(any(feature = "vst3", feature = "standalone"))]
-mod module;
+pub(crate) mod module;
 mod process;
 #[cfg(feature = "vst3")]
 pub(crate) mod timer;

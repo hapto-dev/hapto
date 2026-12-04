@@ -1,6 +1,6 @@
-//! Builds the page's helper on Linux, the program that runs the app's page
+//! Builds the page's helper on Linux, the program that runs a plugin's page
 //! in WebKitGTK in a process of its own, and puts it beside the app's
-//! executable, where the app's editor looks for it.
+//! executable or the plugin's module, where the editor looks for it.
 
 #[cfg(test)]
 mod tests;
@@ -9,18 +9,28 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 
-use crate::bundle::Profile;
+use crate::bundle::{Format, Profile};
 use crate::tool::{self, Artifact, cargo};
 
 /// The file name of `hapto-webview`'s helper. This command links no Hapto
 /// crate, so it keeps a copy, and a test checks the copy against
 /// `hapto-webview`'s.
-pub(super) const HELPER: &str = "hapto-webview-helper";
+pub(crate) const HELPER: &str = "hapto-webview-helper";
 
-/// Returns the manifest of the `hapto-webview` that a build of the app
-/// linked, as the build's `artifacts` name it, or `None` when the app links
-/// none and so shows no page.
-pub(super) fn webview_of(artifacts: &[Artifact]) -> Option<&Path> {
+/// Returns the manifest of the `hapto-webview` that a build linked, as its
+/// `artifacts` name it, for a module or app of `format` ELF only, because
+/// Linux runs the page in the helper and elsewhere the page runs in the
+/// editor's own process. Returns `None` too when the build linked no
+/// `hapto-webview`.
+pub(crate) fn needed_by(format: Format, artifacts: &[Artifact]) -> Option<&Path> {
+    (format == Format::Elf)
+        .then(|| webview_of(artifacts))
+        .flatten()
+}
+
+/// Returns the manifest of the `hapto-webview` that a build linked, as the
+/// build's `artifacts` name it, or `None` when it linked none.
+fn webview_of(artifacts: &[Artifact]) -> Option<&Path> {
     artifacts
         .iter()
         .find(|artifact| artifact.is("hapto_webview", "lib"))
@@ -28,8 +38,8 @@ pub(super) fn webview_of(artifacts: &[Artifact]) -> Option<&Path> {
 }
 
 /// Builds the helper of the `hapto-webview` whose manifest is `manifest`,
-/// into `target` in `profile`, and puts it into `folder`, where the app's
-/// copies run from.
+/// into `target` in `profile`, and puts it into `folder`, beside the
+/// executable or module whose editor starts it.
 ///
 /// It runs a separate Cargo build from `hapto-webview`'s own manifest,
 /// because Cargo refuses `--features` for a package outside the workspace,
@@ -40,7 +50,7 @@ pub(super) fn webview_of(artifacts: &[Artifact]) -> Option<&Path> {
 ///
 /// Returns that the build failed, that it wrote no helper, or why the helper
 /// couldn't be put into `folder`.
-pub(super) fn build_beside(
+pub(crate) fn build_beside(
     manifest: &Path,
     target: &Path,
     profile: Profile,

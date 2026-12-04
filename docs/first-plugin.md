@@ -540,19 +540,21 @@ keys disagree with its generated parameter map; neither that nor a stale page
 reaches the bundle.
 `--no-page` skips the page for a Rust-only rebuild.
 
-`--debug` bundles the debug build instead, for working on the page in the
-host: run `cargo hapto serve`, and start the host with `HAPTO_PAGE_DEV_URL` set
-to the address it prints, and the page reloads as you edit it. From
-PowerShell, `$env:HAPTO_PAGE_DEV_URL = "http://127.0.0.1:5173"`, then the
-host's executable from that shell. The DSP runs unoptimised in that build, so
-listen to a release bundle. The bundle goes to
-`target/bundle/Hapto Example Gain.vst3`, named from `[package.metadata.hapto]`.
-`--install` copies it to the per-user VST3 folder,
+`--debug` bundles the debug build instead, for working on the page in the host:
+run `cargo hapto serve`, and start the host with `HAPTO_PAGE_DEV_URL` set to the
+address it prints, and the page reloads as you edit it. From PowerShell,
+`$env:HAPTO_PAGE_DEV_URL = "http://127.0.0.1:5173"`, then the host's executable
+from that shell. The DSP runs unoptimised in that build, so listen to a release
+bundle. The bundle goes to `target/bundle/Hapto Example Gain.vst3`, named from
+`[package.metadata.hapto]`. `--install` copies it to the per-user VST3 folder,
 `%LOCALAPPDATA%\Programs\Common\VST3`, which needs no administrator;
 `--install-system` copies it to `C:\Program Files\Common Files\VST3` instead,
-from an administrator's shell. Either warns when the other folder holds a
-bundle of the same name, since the host then picks one. Rescan in the host,
-and it opens the page as the plugin's editor.
+from an administrator's shell. On Linux the folders are `~/.vst3` and
+`/usr/local/lib/vst3`. The second needs root, so run the command without `sudo`,
+and when the copy is refused, run the `sudo cp` command that its error prints.
+Either warns when the other folder holds a bundle of the same name, since the
+host then picks one. Rescan in the host, and it opens the page as the plugin's
+editor.
 
 What the command lays out: a VST3 bundle is a folder, and on Windows the
 library goes in as the module itself, under the architecture's folder, as CI
@@ -566,6 +568,10 @@ mkdir -p "$bundle/Contents/x86_64-win"
 cp target/release/hapto_example_gain.dll \
   "$bundle/Contents/x86_64-win/Hapto Example Gain.vst3"
 ```
+
+On Linux the library keeps its `.so` suffix, under `Contents/x86_64-linux/`,
+with the page's helper, `hapto-webview-helper`, beside it. Building the helper
+needs WebKitGTK's and GTK's headers, as section 11 says.
 
 The editor needs the WebView2 runtime, which Windows 11 ships; where it is
 missing, the editor does not open, the fault report says why, and the audio
@@ -584,13 +590,15 @@ pluginval --strictness-level 5 --validate-in-process --skip-gui-tests \
 runs that, with the pluginval on the `PATH`, or the one `PLUGINVAL` or
 `--pluginval` names.
 
-Once a plugin's editor has opened, a host keeps the module's file in use until
-the host exits, so quit the host before installing the bundle again: the
-command's copy fails until then, and says so.
+On Windows, once a plugin's editor has opened, a host keeps the module's file in
+use until the host exits, so quit the host before you install the bundle again.
+Until then the command's copy fails and says so. On Linux the install replaces
+the bundle's files while a host runs, and the host loads the new build when it
+starts again.
 
-Open: CI lays out and validates the EQ's Windows bundle only, not the gain's.
-The macOS and Linux bundles are not built yet, and the command refuses there.
-A Linux bundle is to carry the page's helper program beside the module.
+Open: CI validates the EQ's and the MIDI probe's bundles on Windows and Linux
+but not the gain's, so no CI run checks a bundle that carries the page's helper.
+The command doesn't build a macOS bundle yet and refuses there.
 
 ## 11. Run it while you edit it
 

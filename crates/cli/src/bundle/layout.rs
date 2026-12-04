@@ -47,13 +47,16 @@ pub(super) struct Layout {
     system: Place,
 }
 
-/// A folder under the value of an environment variable.
+/// Where a VST3 folder is.
 #[derive(Debug)]
-struct Place {
-    /// The environment variable's name.
-    variable: &'static str,
-    /// The folders under it, outermost first.
-    under: &'static [&'static str],
+enum Place {
+    /// Folders under the value of an environment variable, outermost first.
+    Under {
+        variable: &'static str,
+        folders: &'static [&'static str],
+    },
+    /// A path that is the same on every computer.
+    At(&'static str),
 }
 
 /// The layout for a PE module, on Windows.
@@ -64,14 +67,30 @@ static PE: Layout = Layout {
     },
     // A Windows module is the DLL, renamed with the bundle's extension.
     suffix: ".vst3",
-    user: Place {
+    user: Place::Under {
         variable: "LOCALAPPDATA",
-        under: &["Programs", "Common", "VST3"],
+        folders: &["Programs", "Common", "VST3"],
     },
-    system: Place {
+    system: Place::Under {
         variable: "CommonProgramFiles",
-        under: &["VST3"],
+        folders: &["VST3"],
     },
+};
+
+/// The layout for an ELF module, on Linux.
+static ELF: Layout = Layout {
+    folder: |arch| match arch {
+        Arch::X86_64 => "x86_64-linux",
+        Arch::Aarch64 => "aarch64-linux",
+    },
+    // A Linux module keeps the shared library's suffix.
+    suffix: ".so",
+    user: Place::Under {
+        variable: "HOME",
+        folders: &[".vst3"],
+    },
+    // The VST3 SDK names /usr/lib/vst3 too, which the system's packages own.
+    system: Place::At("/usr/local/lib/vst3"),
 };
 
 impl Layout {
@@ -83,7 +102,8 @@ impl Layout {
     pub(super) fn of(format: Format) -> Result<&'static Layout> {
         match format {
             Format::Pe => Ok(&PE),
-            Format::Elf | Format::MachO => {
+            Format::Elf => Ok(&ELF),
+            Format::MachO => {
                 bail!("cargo hapto has no VST3 bundle layout for {format} modules yet")
             }
         }
@@ -115,10 +135,14 @@ impl Layout {
             Folder::User => &self.user,
             Folder::System => &self.system,
         };
-        let base = var(place.variable).with_context(|| format!("{} is not set", place.variable))?;
-        Ok(place
-            .under
-            .iter()
-            .fold(PathBuf::from(base), |path, part| path.join(part)))
+        match *place {
+            Place::Under { variable, folders } => {
+                let base = var(variable).with_context(|| format!("{variable} is not set"))?;
+                Ok(folders
+                    .iter()
+                    .fold(PathBuf::from(base), |path, part| path.join(part)))
+            }
+            Place::At(path) => Ok(PathBuf::from(path)),
+        }
     }
 }

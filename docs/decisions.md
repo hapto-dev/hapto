@@ -141,7 +141,7 @@ comments never cite an id: they state the reason in words, and
 | D102 | [Where do a page's files come from, and what does a build without them do? (D26)](#d102-a-pages-files-and-a-build-without-them) | From bytes the plugin is built with, served over the editor's own scheme; a debug build may load a dev server instead. A plugin built without its page offers no editor and its build warns; it never shows a placeholder, and Cargo never runs Node. | to confirm |
 | D103 | [Where does the WebView keep its data? (D16)](#d103-the-webviews-data-folder) | In the plugin's data folder, named by its id below the user's data folder, which every instance of the plugin and the standalone app's session share. | to confirm |
 | D104 | [How do the page's messages cross the WebView, and what does the WebView take from the host? (D16, B1)](#d104-the-webviews-messages-and-what-it-takes) | The page posts through the WebView's IPC and the native side answers with a script, in order; a panic in a WebView callback is caught. The WebView takes no focus as it opens, and a release build shows no browser menu or shortcut. | to confirm |
-| D105 | [What keeps valid what an editor leaves with the host, when the host unloads the module? (D59, D101)](#d105-the-module-stays-loaded-once-an-editor-has-opened) | Once any editor has opened, the module stays loaded until the process ends: one call at every open, before the editor is told its size or opened, for every editor of every plugin. The plugin's file then stays in use until the host exits. | to confirm |
+| D105 | [What keeps valid what an editor leaves with the host, when the host unloads the module? (D59, D101)](#d105-the-module-stays-loaded-once-an-editor-has-opened) | Once any editor has opened, the module stays loaded until the process ends: one call at every open, before the editor is told its size or opened, for every editor of every plugin. The plugin's file then stays in use until the host exits. On Linux it stays loaded from the host's first call, because a destructor that Rust's standard library registers on the host's threads would otherwise run after the host unloads it. | to confirm |
 | D106 | [How does a page show and write plugin state that is not a parameter? (B1, B2, D99)](#d106-page-bound-values) | As a value the plugin binds by key (`Values::value`, `Page::value`): the snapshot carries it, a `value` message brings each change at the tick whatever made it, and a `setValue` is the user's write through `Value::set`, stored when it decodes to the value's type and answered either way. | to confirm |
 | D107 | [How do keys reach the host while a page is in its window? (D104)](#d107-the-keyboard-goes-back-to-the-host) | The page gives the keyboard back whenever nothing in it needs keys: after a click, a drag or a blur, decided in the next task, the WebView transport posts one fixed text below the protocol, and the editor focuses the host's window. A field, a `select` until a pick, editable content and a control marked `data-hapto-keys` keep it. | to confirm |
 | D108 | [Is the host told when state it does not list changed? (D1, D53, D92, D96)](#d108-the-host-is-told-of-state-it-does-not-list) | Yes, once at the tick that follows, after the parts' tick and the plugin's idle: a saved section a participant reported changed, an edit to a parameter made at run time, a learned mapping of one. Never for a load, a learned controller's write or a listed parameter. VST3 calls `IComponentHandler2::setDirty`; the C interface passes `HAPTO_RESTART_STATE`. | to confirm |
@@ -3187,12 +3187,26 @@ and names no toolkit. The leaked timer's pin (D59) is the same call. No editor
 opens on macOS yet, since the exporter offers a view on Windows and Linux only
 (D101).
 
-On Linux the call is a `dlopen` of the module's own file with `RTLD_NOLOAD`
-and `RTLD_NODELETE`, which marks the loaded module never to unload. A run
-loop timer that is detached rather than unregistered needs it too, since the
-host may still hold the timer's handler. The page leaves nothing of its own,
-because GTK runs in the page's helper process, and the close of a plugin's
-last page joins the thread that reads from the helper.
+On Linux the call is a `dlopen` of the module's own file with `RTLD_NOLOAD` and
+`RTLD_NODELETE`, which marks the loaded module never to unload. A run loop timer
+that is detached rather than unregistered needs it too, since the host may still
+hold the timer's handler. The page leaves nothing of its own, because GTK runs
+in the page's helper process, and the close of a plugin's last page joins the
+thread that reads from the helper.
+
+On Linux the module also pins itself at the host's first call into it, through
+`ModuleEntry` or `GetPluginFactory`, so there it never unloads. The first time a
+thread asks Rust's standard library for its own handle (`std::thread::current`),
+the library registers a destructor for it with the C library, which calls it
+when the thread ends. Hapto asks on the host's threads, to check which thread a
+call runs on, and the library does too when one of its channels blocks. A host
+may unload the module before such a thread ends, as JUCE's hosts do after a
+scan, and the destructor then runs code that is no longer mapped. pluginval
+1.0.4 crashes that way as it exits, after it validates a module that isn't
+pinned. The destructors of thread-local values are safe, because the C library
+keeps a module loaded until they have run. Windows runs a module's thread
+destructors through the module itself, and stops when the module is unloaded, so
+there the module keeps its clean unload until an editor opens.
 
 After `ExitDll` (`ModuleExit` on Linux) the host's next load gets the same
 mapping, and `InitDll` (`ModuleEntry`) runs again with every static as it was
@@ -3201,17 +3215,22 @@ counting, the fault counts are per process, the thread-locals are valid while
 the module is mapped, and the timer's class is unregistered at `ExitDll` and
 registered again by the next timer.
 
-The cost is accepted: once an editor has opened, the plugin's file stays in
-use until the host exits, so installing a new build means restarting the
-host. A plugin whose editor never opens leaves nothing with the host and
-keeps a clean unload. The pin does not cover another plugin in the same
-process that registered a class of the same name and was then unloaded;
-only that plugin's toolkit can. It cannot be tested in-process, since a test
-binary is never unloaded.
+The cost is accepted: once an editor has opened, the plugin's file stays in use
+until the host exits, so installing a new build means restarting the host. On
+Linux the module stays loaded from the host's first call, so a host loads a new
+build only when it starts again. An install still works while the host runs,
+because it renames the new file over the old one (D109). A plugin whose editor
+never opens leaves nothing with the host and keeps a clean unload. The pin does
+not cover another plugin in the same process that registered a class of the same
+name and was then unloaded; only that plugin's toolkit can. It cannot be tested
+in-process, since a test binary is never unloaded.
 
-**Alternatives.** The alternatives were pinning at load, which keeps the file
-in use even for a host that only scans the plugin, and gives up the clean
-unload of a plugin whose editor never opens; pinning only for one toolkit's
+**Alternatives.** The alternatives were pinning at load on Windows too, which
+keeps the file in use even for a host that only scans the plugin, and gives up
+the clean unload of a plugin whose editor never opens, which is safe there;
+asking for no thread handle on the host's threads, which would keep a clean
+unload on Linux but fails again as soon as any code asks for one there, the
+standard library's own channels among them; pinning only for one toolkit's
 editor, which needs an entry point into `hapto-host` for a crate that denies
 `unsafe`, and leaves every other editor uncovered; and cleaning up what a
 toolkit registered, which Hapto cannot know.
@@ -3524,17 +3543,29 @@ lockfile pins the crates it builds.
   takes the module from where Cargo's messages say it wrote it, whatever target
   folder and target Cargo was given. It reads the module's format and processor
   from its header, and takes the bundle's layout and install folders from a
-  table with a row for each format. A format with no row is refused before the
-  build, with an error that names it. The bundle takes the plugin's name with
-  each character a Windows file name cannot hold written as `-`, so a name with
-  `/` or `:` names one file in the bundle's folder and never a path out of it. A
-  name Windows keeps for a device, whatever follows it after a dot, is refused
-  before the build, and `init` refuses it too, with a crate whose module's name
-  would be one.
+  table with a row for each format. The table has rows for PE and ELF modules.
+  Linux's folder for every user is `/usr/local/lib/vst3`, because the system's
+  packages own `/usr/lib/vst3`. When an ELF module links `hapto-webview`, the
+  page's helper goes beside it, built as `dev` builds it. An install makes the
+  installed bundle hold what the built one holds, so a file that an earlier
+  build left goes, such as a `moduleinfo.json` that a host would read in place
+  of the module. Off Windows it copies each file to a new name beside the old
+  one and renames it over the old one, because writing into a module that a host
+  has loaded crashes the host. Windows refuses to replace a loaded module either
+  way, so there the install copies in place, and its error says to quit the
+  host. On Linux the folder for every user needs root, and Cargo and npm
+  shouldn't run as root in the user's checkout, so a refused `--install-system`
+  prints the `sudo cp` command that installs the bundle that it built. A format
+  with no row is refused before the build, with an error that names it. The
+  bundle takes the plugin's name with each character a Windows file name cannot
+  hold written as `-`, so a name with `/` or `:` names one file in the bundle's
+  folder and never a path out of it. A name Windows keeps for a device, whatever
+  follows it after a dot, is refused before the build, and `init` refuses it
+  too, with a crate whose module's name would be one.
 - **`validate`** builds the release bundle and runs pluginval on it, at
   strictness level 5, in pluginval's own process and without its GUI tests,
-  keeping its logs in a folder when asked. CI's validator lane runs it, so
-  the options are written once, in the command.
+  keeping its logs in a folder when asked. CI's validator lane runs it on
+  Windows and Linux, so the options are written once, in the command.
 - **`juce`** writes the plugin's settings for the JUCE adapter (D64) through its
   `juce_settings` test, as `build` writes the page's parameter map, or in CI
   checks them, and prints the CMake that builds the plugin through the adapter:
@@ -3547,9 +3578,9 @@ lockfile pins the crates it builds.
 
 This repository runs it through an alias, `cargo hapto`, and `cargo xtask` keeps
 the repository's own tasks: its generated files and its checks of source. Open:
-the command lays out bundles only for PE modules, so `build` and `validate` run
-only on Windows, and a real host needs the bundle built and the host started
-again after a change to Rust.
+the command lays out bundles for PE and ELF modules, so `build` and `validate`
+run on Windows and Linux and not yet on macOS, and a real host needs the bundle
+built and the host started again after a change to Rust.
 
 **Alternatives.** The alternatives were a library a plugin's own xtask calls,
 which its lockfile would pin with the crates; xtask's `bundle`, as it was,
@@ -4621,19 +4652,20 @@ own.
 The app's window is winit's, through its X11 backend. winit's X11 backend loads
 libxkbcommon-x11 when the window opens and panics if the library is missing,
 which it is on some desktops. The app checks for it first and names the package
-to install. The page's helper goes beside the app's executable, where the editor
-looks for it, and `cargo hapto dev` puts it there (D109).
+to install. The page's helper goes beside the app's executable or the plugin's
+module, where the editor looks for it, and `cargo hapto dev` and `build` put it
+there (D109).
 
 Open: the dev host isn't built for Linux yet, so it runs on Windows alone
-(D111). No bundle carries the helper yet, and nothing ships an app with it, so
-the tests name it. A host that runs as a Flatpak, as Bitwig Studio, Ardour and
-REAPER can, has no WebKitGTK 4.1 in its runtime, so the helper can't start there
-and the editor fails to open with that reason. On NVIDIA's drivers the page is
-unchecked. Of the hosts, JUCE's AudioPluginHost 8.0.12 and Ardour 9.0.0 are
-checked. REAPER, Bitwig Studio and Mixbus, which is built on Ardour, are not.
-Adding PipeWire takes more than its feature. cpal's default host is PipeWire
-whenever that feature is on, so the app is to choose its host by id, and cpal's
-PipeWire host lists its devices only when it is made.
+(D111). Nothing ships an app with its helper yet, so the tests name the helper.
+A host that runs as a Flatpak, as Bitwig Studio, Ardour and REAPER can, has no
+WebKitGTK 4.1 in its runtime, so the helper can't start there and the editor
+fails to open with that reason. On NVIDIA's drivers the page is unchecked. Of
+the hosts, JUCE's AudioPluginHost 8.0.12 and Ardour 9.0.0 are checked. REAPER,
+Bitwig Studio and Mixbus, which is built on Ardour, are not. Adding PipeWire
+takes more than its feature. cpal's default host is PipeWire whenever that
+feature is on, so the app is to choose its host by id, and cpal's PipeWire host
+lists its devices only when it is made.
 
 **Alternatives.** The alternatives were native Wayland windows, for the editor
 or for the app alone, WebKitGTK in the host's process, wry's own X11

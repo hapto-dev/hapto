@@ -348,7 +348,10 @@ window on macOS.
 - `hapto-host`: on Windows and Linux, once an editor has opened, the plugin's
   module stays loaded until the process ends, so what the editor left with the
   host stays valid when the host unloads the module and loads it again. The
-  plugin's file stays in use until the host exits.
+  plugin's file stays in use until the host exits. On Linux the module stays
+  loaded from the host's first call, because a destructor that Rust's standard
+  library registers on the host's threads would otherwise run after the host
+  unloaded it.
 - `hapto-bridge`: the page protocol, versioned, with its TypeScript generated
   from the Rust types and a check that the version moves when a message's shape
   does. Decoding refuses a position outside 0 to 1, from either side.
@@ -414,24 +417,26 @@ window on macOS.
 - `xtask`: `cargo xtask gen` writes every generated file, and CI fails when one
   drifts. `cargo xtask wrap` holds comments and docs to 80 columns.
 - `cargo-hapto`: the plugin author's command, for a plugin crate in any
-  workspace. `cargo hapto init` writes a new plugin crate, a gain with its
-  page, a standalone binary and tests, with fresh ids, its Hapto crates from
-  a checkout; `--instrument` writes an instrument instead, a sine for each
-  note with no page. `cargo hapto dev` runs the plugin's standalone binary
-  with its page from Vite, and rebuilds and restarts it after each change to
-  Rust with its saved block kept; `--host` runs it in the dev host. `cargo
-  hapto serve` runs the page's dev server alone, for the debug bundle in a
-  real host.
-  `cargo hapto build` writes a plugin crate's page map, builds its page and
-  the crate in release, lays out its VST3 bundle under `target/bundle/` and
-  installs it, per user or for every user, on Windows. `cargo hapto validate`
-  runs pluginval on that bundle as CI does: CI's validator lane runs it.
-  `cargo hapto juce` writes the crate's settings for the JUCE adapter through
-  a `juce_settings` test, which it adds the first time, and prints the CMake
-  that builds it through JUCE, with the adapter beside the `hapto-host` that
-  the crate builds against. `init` writes the crate with a `cabi` feature and
-  no JUCE file. Each
-  command's `--help` says its flags.
+  workspace. `cargo hapto init` writes a new plugin crate, a gain with its page,
+  a standalone binary and tests, with fresh ids, its Hapto crates from a
+  checkout; `--instrument` writes an instrument instead, a sine for each note
+  with no page. `cargo hapto dev` runs the plugin's standalone binary with its
+  page from Vite, and rebuilds and restarts it after each change to Rust with
+  its saved block kept; `--host` runs it in the dev host. `cargo hapto serve`
+  runs the page's dev server alone, for the debug bundle in a real host. `cargo
+  hapto build` writes a plugin crate's page map, builds its page and the crate
+  in release, lays out its VST3 bundle under `target/bundle/` and installs it,
+  per user or for every user, on Windows and Linux. On Linux the bundle carries
+  the page's helper beside the module, and an install renames each new file over
+  the old one, so a host that has the module loaded keeps running. An install
+  removes what the new bundle lacks, and on Linux a refused `--install-system`
+  prints the `sudo cp` command that installs the bundle. `cargo hapto validate`
+  runs pluginval on that bundle as CI does: CI's validator lane runs it. `cargo
+  hapto juce` writes the crate's settings for the JUCE adapter through a
+  `juce_settings` test, which it adds the first time, and prints the CMake that
+  builds it through JUCE, with the adapter beside the `hapto-host` that the
+  crate builds against. `init` writes the crate with a `cabi` feature and no
+  JUCE file. Each command's `--help` says its flags.
 - `hapto-host`: the standalone exporter, behind the `standalone` feature: a
   plugin driven by an app of its own with no host, through the same engine.
   With the feature, a fault's line goes to stderr on Windows too, the app's

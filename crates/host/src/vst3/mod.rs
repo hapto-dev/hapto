@@ -78,6 +78,7 @@ use crate::layout::Width;
 #[doc(hidden)]
 pub fn plugin_factory<P: Plugin>() -> *mut c_void {
     guard(std::ptr::null_mut(), || {
+        crate::engine::module::on_entry();
         ComWrapper::new(factory::Factory::<P>::new())
             .to_com_ptr::<IPluginFactory>()
             .map_or(std::ptr::null_mut(), |factory| {
@@ -86,11 +87,12 @@ pub fn plugin_factory<P: Plugin>() -> *mut c_void {
     })
 }
 
-/// Returns whether the host may use the module, as the host loads it. It sets
-/// nothing up, so it returns `true`. The entry point that
-/// [`export_vst3!`](crate::export_vst3) writes for each system calls it.
+/// Returns `true`, so the host may use the module, as the host loads it. The
+/// entry point that [`export_vst3!`](crate::export_vst3) writes for each
+/// system calls it.
 #[doc(hidden)]
 pub fn enter_module() -> bool {
+    crate::engine::module::on_entry();
     true
 }
 
