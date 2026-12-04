@@ -41,24 +41,28 @@
 //!   folder, which is named by the plugin's
 //!   [`id`](hapto_host::PluginInfo::id). The editor sets it, because a host
 //!   below `Program Files` can't write WebView2's default folder, beside the
-//!   host's executable. Every instance of the plugin shares it.
+//!   host's executable. Every instance of the plugin shares it. On macOS the
+//!   folder's path names a WebKit data store instead, which WebKit keeps inside
+//!   the app that shows the page, so each host has its own copy of the page's
+//!   storage.
 //! - **Faults.** A WebView that does not start fails `open`, which is a fault
 //!   of the instance with the WebView's reason, and the host and the audio go
-//!   on. The WebView is made hidden and shown once it started, so a failed one
-//!   shows nothing in the host's window.
+//!   on. On Windows the WebView is made hidden and shown once it started, so a
+//!   failed one shows nothing in the host's window.
 //!   The first time a page answers its `ready` after an open, one line says
 //!   how long it took, where the fault lines go, and one line says when an
 //!   open page is gone, as when its helper process on Linux exits.
 //!
-//! The editor exists on Windows, with WebView2, and on Linux, with WebKitGTK in
-//! an X11 window. On Linux WebKitGTK runs in a helper process, one for each
-//! plugin in each host process, so the host's process loads no GTK. This crate
-//! builds the helper, `hapto-webview-helper`, with its `helper` feature, and
-//! the editor runs it from the folder that holds the plugin's module. Open: the
-//! plugin's bundle doesn't install it there yet. Elsewhere
-//! [`Page::into_editor`] gives `None`, and the host shows its own controls.
-//! This crate is a shell: `hapto-bridge` and the core crates have no window
-//! or WebView dependency.
+//! The editor exists on Windows, with WebView2, on macOS, with WKWebView in an
+//! AppKit view, and on Linux, with WebKitGTK in an X11 window. The WebView2 and
+//! WKWebView views live in the host's process. On Linux WebKitGTK runs in a
+//! helper process, one for each plugin in each host process, so the host's
+//! process loads no GTK. This crate builds the helper, `hapto-webview-helper`,
+//! with its `helper` feature, and the editor runs it from the folder that holds
+//! the plugin's module. Open: the plugin's bundle doesn't install it there yet.
+//! Elsewhere [`Page::into_editor`] gives `None`, and the host shows its own
+//! controls. This crate is a shell: `hapto-bridge` and the core crates have no
+//! window or WebView dependency.
 //!
 //! # Examples
 //!
@@ -124,10 +128,10 @@
 //!
 //! let (params, parts) = Parts::for_plugin::<Panel>()?;
 //! let mut panel = Panel::new(params, parts);
-//! // An editor on Windows and Linux, none elsewhere.
+//! // An editor on Windows, Linux and macOS, none elsewhere.
 //! assert_eq!(
 //!     panel.editor().is_some(),
-//!     cfg!(any(windows, target_os = "linux"))
+//!     cfg!(any(windows, target_os = "linux", target_os = "macos"))
 //! );
 //! # Ok::<(), hapto_params::DeclError>(())
 //! ```

@@ -1,21 +1,26 @@
 //! Windows that a test makes for an editor's view. `HiddenWindow` is never
 //! shown, and `ChildWindow` sits inside another window, as a host's does when
-//! the view doesn't fill it. Each system's code is in a file of its own, such
-//! as `window/win32.rs` and `window/x11.rs`, and a system that the test host
-//! makes no windows on uses `window/none.rs`.
+//! the view doesn't fill it. Each system's code is in a file of its own:
+//! `window/win32.rs`, `window/x11.rs` and, where a window is an AppKit view,
+//! `window/appkit.rs`. A system that the test host makes no windows on uses
+//! `window/none.rs`.
 
 use std::marker::PhantomData;
 
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod appkit;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod none;
 #[cfg(windows)]
 mod win32;
 #[cfg(target_os = "linux")]
 mod x11;
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+use appkit as system;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 use none as system;
 #[cfg(windows)]
 use win32 as system;
@@ -51,9 +56,10 @@ pub struct HiddenWindow {
 }
 
 impl HiddenWindow {
-    /// Makes the window: a top-level one of 800 by 600 pixels that is never
-    /// shown. `None` when the system refuses one, on Linux when there is no X
-    /// server, and on a system that the test host makes no windows on.
+    /// Makes the window: a top-level one that is never shown, 800 by 600
+    /// pixels, or points on macOS. `None` when the system refuses one, on Linux
+    /// when there is no X server, on macOS off the main thread, and on a system
+    /// that the test host makes no windows on.
     pub fn new() -> Option<Self> {
         let window = system::Window::hidden(800, 600)?;
         Some(HiddenWindow {
@@ -78,10 +84,12 @@ impl HasWindowHandle for HiddenWindow {
 /// A window inside one of the caller's, for an editor's view to attach to
 /// where a host wants it: below the host's own controls, say, since an
 /// editor opens at the top left of the window it is given. Its place and size
-/// are in the screen's pixels, from the top left of the parent's client area.
+/// are in the screen's pixels, or points on macOS, from the top left of the
+/// parent's client area.
 ///
 /// It isn't `Send`, so it is destroyed on the thread that made it, when it
-/// drops, and with its parent before that.
+/// drops, and with its parent before that. On macOS it outlives its parent,
+/// out of any window.
 ///
 /// # Examples
 ///
@@ -106,8 +114,8 @@ pub struct ChildWindow {
 impl ChildWindow {
     /// Makes the window inside `parent`, shown, at `x`, `y`, `width` by
     /// `height`. `None` when `parent` gives no handle for this system's window
-    /// type, when the system refuses a window, and on a system that the test
-    /// host makes no windows on.
+    /// type, when the system refuses a window, on macOS off the main thread,
+    /// and on a system that the test host makes no windows on.
     pub fn new(
         parent: &impl HasWindowHandle,
         x: i32,

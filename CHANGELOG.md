@@ -7,8 +7,8 @@ may break the API.
 
 ## [Unreleased]
 
-Nothing is released yet. Not built: the CLAP exporter, and a page in a plugin
-window on macOS.
+Nothing is released yet. Not built: the CLAP exporter, and the standalone
+app, its dev host and the bundles on macOS.
 
 ### Changed
 
@@ -337,14 +337,15 @@ window on macOS.
   parameter.
 - `hapto-host`: a plugin's editor. `Plugin::editor` hands out an `Editor`,
   `None` by default, which the VST3 exporter opens in the host's window on
-  Windows and Linux, as a resizable view that follows the screen's scale;
+  Windows, Linux and macOS, as a resizable view that follows the screen's scale;
   elsewhere it offers the host no view, and the host shows its own controls. The
   instance's timer ticks an open editor after `Plugin::idle`. An editor that
   fails to open is a fault with its reason, a panic in its `open`, its tick or
   its drop is a fault, an editor whose tick panicked is closed, and the host and
   the audio go on. `vst3::TestView` drives a view in tests, and attaches it to a
   `vst3::HiddenWindow`, which gives a real editor a window that is never shown
-  and says what the editor left in it.
+  and says what the editor left in it. On macOS the test host's windows are
+  AppKit views, which it makes only on the main thread.
 - `hapto-host`: on Windows and Linux, once an editor has opened, the plugin's
   module stays loaded until the process ends, so what the editor left with the
   host stays valid when the host unloads the module and loads it again. The
@@ -368,24 +369,26 @@ window on macOS.
   snapshot carries it, a `value` message brings each change whatever made it,
   and a page's `setValue` that decodes to `T` is stored as the user's write,
   so undo records it.
-- `hapto-webview`: a plugin's page in the host's window, on Windows and on
-  Linux. `Page` makes the editor from the page's files built into the plugin, a
+- `hapto-webview`: a plugin's page in the host's window, on Windows, Linux and
+  macOS. `Page` makes the editor from the page's files built into the plugin, a
   size, the values the page shows and writes (`Page::value`) and the commands
-  the page may call. It is a WebView2 child window on Windows. On Linux it is
-  a WebKitGTK view in a helper program, `hapto-webview-helper`, which the
-  crate's `helper` feature builds. One helper shows every open page of a
-  plugin in the host's process, each in a GTK plug inside its host window, so
-  the host's process loads no GTK. There WebKitGTK draws the page in software
-  unless `Page::with_hardware_acceleration` asks for the GPU. Both go through
-  wry 0.57.4. The editor serves the files over a scheme of its own, keeps its
-  data in the plugin's data folder, and joins the page to a `Dispatcher`. A
-  debug build loads `HAPTO_PAGE_DEV_URL` when it is set, with or without the
-  files built in; with neither, `into_editor` gives `None`. The WebView stays
-  on the page. It navigates nowhere else, opens no new window, takes no message
-  from another document and opens no file dropped on it. One that fails to
-  start leaves nothing shown in the host's window. A command may run a dialog:
-  the page's messages keep their order around it. Elsewhere `into_editor`
-  gives `None`.
+  the page may call. It is a WebView2 child window on Windows. On Linux it is a
+  WebKitGTK view in a helper program, `hapto-webview-helper`, which the crate's
+  `helper` feature builds. One helper shows every open page of a plugin in the
+  host's process, each in a GTK plug inside its host window, so the host's
+  process loads no GTK. There WebKitGTK draws the page in software unless
+  `Page::with_hardware_acceleration` asks for the GPU. On macOS it is a
+  WKWebView in the host's view and process, and each plugin's page keeps its
+  storage in a WebKit data store of its own, which WebKit keeps per host. All
+  three go through wry 0.57.4. The editor serves the files over a scheme of its
+  own, keeps its data in the plugin's data folder on Windows and Linux, and
+  joins the page to a `Dispatcher`. A debug build loads `HAPTO_PAGE_DEV_URL`
+  when it is set, with or without the files built in; with neither,
+  `into_editor` gives `None`. The WebView stays on the page. It navigates
+  nowhere else, opens no new window, takes no message from another document and
+  opens no file dropped on it. One that fails to start leaves nothing shown in
+  the host's window. A command may run a dialog: the page's messages keep their
+  order around it. Elsewhere `into_editor` gives `None`.
 - `page`: `webviewTransport`, the transport of a page in a plugin's window.
 - `page` and `hapto-webview`: the keyboard goes back to the host. After a
   click, a drag or a blur on a page in a plugin's window, the host's window

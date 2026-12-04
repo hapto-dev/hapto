@@ -42,7 +42,7 @@ standalone = []
 # The test hosts, `vst3::TestHost` and `cabi::TestHost`, which drive a plugin
 # through an exporter in tests: for a plugin crate's dev-dependencies, so a
 # shipping plugin carries none of it.
-test-host = ["dep:x11rb"]
+test-host = ["dep:x11rb", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 # `manifest_info!`, which writes a plugin's `PluginInfo` from its manifest's
 # `[package.metadata.hapto]`, checked while compiling.
 manifest = ["dep:hapto-macros", "hapto-macros/manifest"]
@@ -76,6 +76,12 @@ windows-sys = { workspace = true, optional = true, features = [
 x11rb = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
 
+# The test host's windows on macOS.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true, optional = true }
+objc2-app-kit = { workspace = true, optional = true }
+objc2-foundation = { workspace = true, optional = true }
+
 [target.'cfg(loom)'.dependencies]
 loom.workspace = true
 
@@ -86,6 +92,11 @@ proptest.workspace = true
 # The test host's windows, which the crate's own tests build too.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
 
 [lints]
 workspace = true

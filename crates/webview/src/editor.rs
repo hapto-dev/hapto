@@ -5,11 +5,11 @@
 //! On Windows, wry runs the thread's message loop until the WebView exists,
 //! so the host's messages, a tick among them, can arrive inside `open`. The
 //! exporter puts off what they ask of this editor until `open` returns. The
-//! page's messages arrive later. On Windows they come from the message loop,
-//! outside any call of the exporter's, and on Linux they come during the
-//! editor's tick. The editor catches a panic while it handles one or a
-//! hand-back, because on Windows the panic would otherwise unwind into the
-//! WebView.
+//! page's messages arrive later. On Windows and macOS they come from the
+//! host's message loop or run loop, outside any call of the exporter's, and on
+//! Linux they come during the editor's tick. The editor catches a panic while
+//! it handles one or a hand-back, because on Windows and macOS the panic would
+//! otherwise unwind into the WebView.
 //!
 //! The keyboard: the WebView takes it when the page is clicked, and the page
 //! gives it back when nothing there needs keys, with one fixed message,

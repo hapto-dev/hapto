@@ -10,6 +10,11 @@ use crate::ParentWindow;
 /// The platform type that the view attaches to, as the SDK names it.
 pub(super) const PLATFORM_TYPE: Option<&CStr> = Some(c"HWND");
 
+/// Whether the view takes the host's content scale. A Windows window's size
+/// is in the screen's pixels, so the view needs the scale to find the
+/// editor's logical size.
+pub(super) const TAKES_SCALE: bool = true;
+
 /// Returns the host's window, an `HWND`, as an editor takes it, or `None` for
 /// null.
 pub(super) fn parent_window(parent: *mut c_void) -> Option<ParentWindow> {

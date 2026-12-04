@@ -489,11 +489,11 @@ as the version the page asks for once and shows beside its title, or a write
 the plugin must check or refuse. The `learn` command is the Learn button's
 (section 6), and the `learn` value tells the page where learn is.
 
-The page writes the gain through a clone of the parts' handle, as a user
-would: one host gesture and one undo step per drag. The VST3 exporter opens
-the editor in the host's window on Windows and Linux, follows its size and
-scale, and ticks it after each idle. Elsewhere `into_editor` gives `None`, and
-the host shows its own controls. On Linux the page runs in a helper program,
+The page writes the gain through a clone of the parts' handle, as a user would:
+one host gesture and one undo step per drag. The VST3 exporter opens the editor
+in the host's window on Windows, Linux and macOS, follows its size and scale,
+and ticks it after each idle. Elsewhere `into_editor` gives `None`, and the host
+shows its own controls. On Linux the page runs in a helper program,
 `hapto-webview-helper`, which the editor looks for beside the module, so that
 the host's process loads no GTK. A debug build loads the page from Vite's dev
 server, with hot reload, when `HAPTO_PAGE_DEV_URL` holds the address `npm run

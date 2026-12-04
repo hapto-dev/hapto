@@ -10,14 +10,16 @@
 //! fault. The editor is driven through the engine's [`EditorSlot`], which
 //! puts off what a host asks from inside another of the editor's calls.
 //!
-//! A view's size is in the screen's pixels, and an editor's in logical ones,
-//! so the view converts with the scale the host last gave. A scale that
-//! changes while the editor is open asks the host's frame for the size the
-//! editor now needs.
+//! A view's size is in the screen's pixels on Windows and Linux, and an
+//! editor's in logical ones, so the view converts with the scale the host last
+//! gave. A scale that changes while the editor is open asks the host's frame
+//! for the size the editor now needs. On macOS a view's size is in points,
+//! which AppKit scales itself, so the view refuses a scale there.
 //!
-//! Each system's file, `view/win32.rs` or `view/x11.rs`, names the platform
-//! type that the view attaches to and converts the host's window to a
-//! `ParentWindow`. A system with no window type uses `view/none.rs`.
+//! Each system's file, `view/win32.rs`, `view/x11.rs` or `view/appkit.rs`,
+//! names the platform type that the view attaches to and converts the host's
+//! window to a `ParentWindow`. A system with no window type uses
+//! `view/none.rs`.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_void};
@@ -41,14 +43,18 @@ use crate::boundary::MainThread;
 use crate::engine::{EditorSlot, Engine, Opened};
 use crate::{Plugin, Size};
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod appkit;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod none;
 #[cfg(windows)]
 mod win32;
 #[cfg(target_os = "linux")]
 mod x11;
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+use appkit as system;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 use none as system;
 #[cfg(windows)]
 use win32 as system;
@@ -440,6 +446,9 @@ impl<P: Plugin> IPlugViewTrait for View<P> {
 impl<P: Plugin> IPlugViewContentScaleSupportTrait for View<P> {
     unsafe fn setContentScaleFactor(&self, factor: ScaleFactor) -> tresult {
         self.call_held(kInternalError, |state, slot| {
+            if !system::TAKES_SCALE {
+                return kResultFalse;
+            }
             let scale = f64::from(factor);
             if !EditorSlot::takes_scale(scale) {
                 return kInvalidArgument;
@@ -460,5 +469,5 @@ impl<P: Plugin> std::fmt::Debug for View<P> {
     }
 }
 
-#[cfg(all(test, any(windows, target_os = "linux")))]
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 mod tests;

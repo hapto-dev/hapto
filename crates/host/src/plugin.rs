@@ -442,8 +442,8 @@ pub trait Plugin: 'static {
     /// `None`, the default, for a plugin the host shows with its own
     /// controls.
     ///
-    /// Hapto calls it each time a host asks for a view, on Windows and Linux
-    /// for now. The editor keeps what it needs of the plugin, a clone of
+    /// Hapto calls it each time a host asks for a view, on Windows, Linux and
+    /// macOS. The editor keeps what it needs of the plugin, a clone of
     /// [`Parts::ui`] for its writes among them, since the exporter drives it
     /// apart from the plugin: [`Editor`] says how.
     ///

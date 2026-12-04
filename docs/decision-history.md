@@ -1427,6 +1427,20 @@ it, so a page's storage isn't shared between hosts on macOS, and that dyld
 never unloads a library that has thread-local variables, so a Hapto module
 stays loaded there without a pin.
 
+When the page was built, also on 2026-12-02, each page's store came to be
+named by the path of its data folder instead of by the plugin's id, so the dev
+host's own pages, which have no plugin id, get stores of their own too. The
+UUID became a version 8 UUID of 128-bit FNV-1a, so a plugin needs no SHA-1
+crate for it. The same work checked two plugins' pages in one process, which
+the record had left open, and found that the second module reuses the first
+module's classes.
+
+An audit of that work found that wry can't build a page in a host's view that
+is in no window, and panicked there. The owner chose to refuse such an open
+with its reason, and to check real hosts later. The audit also found that the
+view applied a scale that a Mac host might give, which now it refuses, and that
+nothing reported a page whose WebKit process had ended.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

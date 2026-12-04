@@ -74,18 +74,18 @@ reading how Hapto works inside, start with
   answers a page and tells it of every change to the parameters and to the
   values a plugin binds for it in `Values`), and the TypeScript generated from
   it.
-- `crates/webview`: the shell that shows a plugin's page in the host's
-  window, on Windows and Linux. `Page` makes the `Editor`, a WebView through
-  wry (WebView2 on Windows, WebKitGTK on Linux), which serves the page from
-  bytes built into the plugin and joins it to a `Dispatcher` (`editor.rs`).
-  Both engines build the WebView through `wry_page.rs`. The page's native
-  side is in `native.rs`. `platform.rs` defines the `WebEngine` trait, and
-  each system's engine implements it in `platform/`. On Linux the engine is a
-  helper program, `hapto-webview-helper` (`helper.rs` and `src/bin/`), which
-  shows every open page of a plugin in the host's process. The first editor
-  to open starts it, and the editors talk to it over a socket in `wire.rs`'s
-  frames. The dev host shows its own pages through the same engines, as a
-  `Panel` (`panel.rs`).
+- `crates/webview`: the shell that shows a plugin's page in the host's window,
+  on Windows, Linux and macOS. `Page` makes the `Editor`, a WebView through wry
+  (WebView2 on Windows, WebKitGTK on Linux, WKWebView on macOS), which serves
+  the page from bytes built into the plugin and joins it to a `Dispatcher`
+  (`editor.rs`). Every engine builds the WebView through `wry_page.rs`. The
+  page's native side is in `native.rs`. `platform.rs` defines the `WebEngine`
+  trait, and each system's engine implements it in `platform/`. On Linux the
+  engine is a helper program, `hapto-webview-helper` (`helper.rs` and
+  `src/bin/`), which shows every open page of a plugin in the host's process.
+  The first editor to open starts it, and the editors talk to it over a socket
+  in `wire.rs`'s frames. The dev host shows its own pages through the same
+  engines, as a `Panel` (`panel.rs`).
 - `crates/midi-devices`: `hapto-midi-devices`, the computer's MIDI devices as
   UMP, for the app: the system's list and its changes (`devices.rs`), what names
   a device (`id.rs`), the inputs open on the main thread and read into each
@@ -302,7 +302,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 - Generated files (the page's protocol types, its test parameter map, `hapto.h`,
   the example EQ's JUCE settings) are committed and compared byte for byte in
   CI ([what runs the generator][generator], [keeping the header true][header]).
-- A page in a plugin's window exists on Windows and Linux. Elsewhere
+- A page in a plugin's window exists on Windows, Linux and macOS. Elsewhere
   `hapto-webview` offers no editor, and a host shows its own controls ([where
   the WebView pieces live][webview]). The standalone app and its dev host run
   on Windows and Linux, and elsewhere the app says so and ends ([the
@@ -351,10 +351,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 
 ## Decided, not built
 
-- The page path beyond Windows: wry inside a plugin window on macOS, and
-  the JUCE adapter's own editor, which brings the page to AU hosts. Open: that
-  macOS WebKit inside a host process loads plain `http://127.0.0.1` is not
-  verified.
+- The JUCE adapter's own editor, which brings the page to AU hosts.
 - MIDI-CI: a VST3 host speaks it for the plugin, which states what it supports
   through VST3's interfaces. Everywhere else a core crate, `hapto-ci`, answers
   with UMP in and out, SysEx7 included, through the C interface and CLAP. Open:

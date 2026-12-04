@@ -1,22 +1,4 @@
-//! The page in a real web engine, in a window of the test's own that is never
-//! shown, through the VST3 exporter as a host drives it. On Windows that is
-//! WebView2, and on Linux WebKitGTK. The page loads from the files built into
-//! the plugin, its `ready` is answered with a snapshot, its `set` reaches the
-//! parameter and its `setValue` the value, a native change to the value
-//! reaches it at the tick, and it cannot navigate away. A tool's own page,
-//! as the dev host shows its bar, reaches its tool and stays on its page too.
-//!
-//! Ignored in a normal run, because it needs the web engine and starts its
-//! processes. Run it by hand with `cargo test -p hapto-webview --features
-//! helper --test hidden_window -- --ignored`, on Linux in an X server such as
-//! Xvfb's. The feature builds the page's helper on Linux and changes nothing
-//! on Windows.
-//!
-//! The page's script drives each test. They take no focus, show no window
-//! and send no input, except on Linux, where two tests map their window to
-//! read the page's pixels back and to send keys and a click through XTest.
-
-#![cfg(hapto_wry)]
+//! The page tests and the probes that they open, which `main.rs` runs.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -31,6 +13,7 @@ use hapto_host::{
 };
 use hapto_params::{Declarer, Float, FloatDecl, Params, Value};
 use hapto_webview::{Asset, Page, Panel};
+use libtest_mimic::Trial;
 
 /// A page that speaks the protocol by hand, as `@hapto/page`'s client does:
 /// it listens, sends `ready`, and once the snapshot arrives reports the
@@ -219,7 +202,8 @@ impl Drop for Blocker {
 /// The editor through the VST3 exporter, as a host drives it.
 mod exporter {
     use hapto_host::Plugin;
-    use hapto_host::vst3::{HiddenWindow, TestHost, TestView};
+    use hapto_host::vst3::{TestHost, TestView};
+    use raw_window_handle::HasWindowHandle;
 
     pub(crate) type Host<P> = TestHost<P>;
 
@@ -236,9 +220,17 @@ mod exporter {
 
     impl View {
         /// Attaches the view to `window`.
-        pub(crate) fn open(&self, window: &HiddenWindow) -> Result<(), String> {
+        pub(crate) fn open(&self, window: &impl HasWindowHandle) -> Result<(), String> {
             self.0
                 .attach(window)
+                .map_err(|refused| format!("{refused:?}"))
+        }
+
+        /// Resizes the view, as a host does when its window resizes.
+        #[cfg(target_os = "macos")]
+        pub(crate) fn resize(&self, width: i32, height: i32) -> Result<(), String> {
+            self.0
+                .resize(width, height)
                 .map_err(|refused| format!("{refused:?}"))
         }
 
@@ -311,8 +303,50 @@ fn label() -> Value<String> {
     LABEL.with(|label| label.borrow().clone().expect("a probe was made"))
 }
 
-#[test]
-#[ignore = "opens a real web engine in a hidden window: run it by hand"]
+/// Returns the test `name`, which runs `test`. It opens a real web engine, so
+/// it is ignored in a normal run. A runner thread may run several tests, so
+/// each starts with no report of an earlier page and no probe.
+fn page(name: &str, test: fn()) -> Trial {
+    Trial::test(name, move || {
+        SEEN.with(|seen| seen.borrow_mut().clear());
+        LABEL.with(|label| label.borrow_mut().take());
+        test();
+        Ok(())
+    })
+    .with_ignored_flag(true)
+}
+
+/// Returns the page test that runs the function `$test`, named after it.
+macro_rules! page {
+    ($test:ident) => {
+        page(stringify!($test), $test)
+    };
+}
+
+/// Returns the tests.
+pub(crate) fn trials() -> Vec<Trial> {
+    vec![
+        page!(a_page_in_a_hidden_window_is_answered_and_its_set_reaches_the_parameter),
+        page!(a_page_whose_data_folder_cant_be_made_fails_to_open_and_shows_nothing),
+        page!(a_panel_s_page_reaches_its_tool_and_stays_on_its_page),
+        page!(sixteen_editors_open_in_one_process),
+        #[cfg(target_os = "macos")]
+        page!(a_page_opens_only_in_a_view_in_a_window),
+        #[cfg(target_os = "linux")]
+        page!(a_page_in_a_mapped_window_draws_its_pixels),
+        #[cfg(target_os = "linux")]
+        page!(a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard),
+        #[cfg(target_os = "linux")]
+        Trial::test(
+            stringify!(the_helper_is_built_under_the_name_that_the_editor_looks_for),
+            || {
+                the_helper_is_built_under_the_name_that_the_editor_looks_for();
+                Ok(())
+            },
+        ),
+    ]
+}
+
 fn a_page_in_a_hidden_window_is_answered_and_its_set_reaches_the_parameter() {
     let host = Host::<Probe>::new();
     let window = HiddenWindow::new().expect("a window");
@@ -367,8 +401,6 @@ fn a_page_in_a_hidden_window_is_answered_and_its_set_reaches_the_parameter() {
     drop(view);
 }
 
-#[test]
-#[ignore = "opens a real web engine's editor in a hidden window: run it by hand"]
 fn a_page_whose_data_folder_cant_be_made_fails_to_open_and_shows_nothing() {
     let _blocker = Blocker::new(Unstartable::INFO.id);
     let host = Host::<Unstartable>::new();
@@ -396,15 +428,15 @@ const PANEL_PAGE: &[Asset] = &[Asset {
 </script></body></html>"#,
 }];
 
-#[test]
-#[ignore = "opens a real web engine in a hidden window: run it by hand"]
 fn a_panel_s_page_reaches_its_tool_and_stays_on_its_page() {
     #[cfg(target_os = "linux")]
     hapto_webview::set_helper(env!("CARGO_BIN_EXE_hapto-webview-helper").into());
     // A host's turn runs this thread's loop, which WebView2 needs.
     let host = Host::<Probe>::new();
     let window = HiddenWindow::new().expect("a window");
-    let folder = std::env::temp_dir().join(format!("hapto-panel-test-{}", std::process::id()));
+    // One folder for every run, because on macOS its path names a WebKit
+    // store, which outlives the folder.
+    let folder = std::env::temp_dir().join("hapto-panel-test");
     let size = Size {
         width: 320,
         height: 200,
@@ -421,8 +453,6 @@ fn a_panel_s_page_reaches_its_tool_and_stays_on_its_page() {
     assert_eq!(posted, ["loaded", "stayed"]);
 }
 
-#[test]
-#[ignore = "opens sixteen real web engines in hidden windows: run it by hand"]
 fn sixteen_editors_open_in_one_process() {
     let hosts: Vec<Host<Probe>> = (0..16).map(|_| Host::<Probe>::new()).collect();
     let windows: Vec<HiddenWindow> = (0..16)
@@ -447,6 +477,34 @@ fn sixteen_editors_open_in_one_process() {
     for view in &views {
         view.close();
     }
+}
+
+/// On macOS a page opens only in a host's view that is in a window, because
+/// wry reads the window as it builds and places the page. A view inside
+/// another one leaves the window with it, as a host's may before the host
+/// shows it.
+#[cfg(target_os = "macos")]
+fn a_page_opens_only_in_a_view_in_a_window() {
+    use hapto_host::vst3::ChildWindow;
+
+    let host = Host::<Probe>::new();
+    let view = view(&host);
+    let window = HiddenWindow::new().expect("a window");
+    let outer = ChildWindow::new(&window, 0, 0, 400, 300).expect("a view");
+    let inner = ChildWindow::new(&outer, 0, 0, 400, 300).expect("a view inside it");
+    assert_eq!(view.open(&inner), Ok(()));
+    drop(outer);
+    assert_eq!(
+        view.resize(500, 400),
+        Ok(()),
+        "a page whose view left its window isn't placed, and the resize goes on"
+    );
+    view.close();
+    assert!(
+        view.open(&inner).is_err(),
+        "a view in no window takes no page"
+    );
+    expect_faults(&host, 1);
 }
 
 /// The window that a page opens in, mapped through a connection to the X
@@ -606,8 +664,6 @@ fn open_mapped() -> (
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-#[ignore = "opens a real web engine in a mapped window: run it by hand"]
 fn a_page_in_a_mapped_window_draws_its_pixels() {
     let (hosts, view, mapped, _window) = open_mapped();
     // The page is a line of text on WebKit's white background, so nearly
@@ -626,8 +682,6 @@ fn a_page_in_a_mapped_window_draws_its_pixels() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-#[ignore = "opens a real web engine in a mapped window and sends it input: run it by hand"]
 fn a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard() {
     let (hosts, view, mapped, _window) = open_mapped();
     let turn = || tick_for(&hosts, Duration::from_millis(20));
@@ -662,7 +716,6 @@ fn a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
 fn the_helper_is_built_under_the_name_that_the_editor_looks_for() {
     let built = std::path::Path::new(env!("CARGO_BIN_EXE_hapto-webview-helper"));
     assert_eq!(

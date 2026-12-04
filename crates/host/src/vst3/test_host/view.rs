@@ -12,7 +12,8 @@ use ::vst3::Steinberg::Vst::IEditControllerTrait;
 use ::vst3::Steinberg::{
     FIDString, IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewContentScaleSupport,
     IPlugViewContentScaleSupportTrait, IPlugViewTrait, ViewRect, kInvalidArgument,
-    kPlatformTypeHWND, kPlatformTypeX11EmbedWindowID, kResultOk, kResultTrue, tresult,
+    kPlatformTypeHWND, kPlatformTypeNSView, kPlatformTypeX11EmbedWindowID, kResultOk, kResultTrue,
+    tresult,
 };
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -33,7 +34,7 @@ impl<P: Plugin> TestHost<P> {
 
     /// Asks for a view as [`view`](Self::view) does, with a frame that offers
     /// `run_loop`, for the exporter's own tests.
-    #[cfg(all(test, any(windows, target_os = "linux")))]
+    #[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
     pub(crate) fn view_with_run_loop(
         &self,
         run_loop: &ComWrapper<TestRunLoop>,
@@ -119,16 +120,15 @@ impl TestView {
         }
     }
 
-    /// Attaches the view to this system's window `window`. The exporter's own
-    /// tests pass a number, any but 0, for stub editors that never touch the
-    /// window.
+    /// Attaches the view to [`stub_window`]`(window)`, for stub editors that
+    /// never touch their window.
     ///
     /// # Errors
     ///
     /// As [`attach`](Self::attach).
-    #[cfg(all(test, any(windows, target_os = "linux")))]
+    #[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
     pub(crate) fn attach_raw(&self, window: isize) -> Result<(), Refused> {
-        self.attached(PLATFORM, window)
+        self.attached(PLATFORM, stub_window(window).addr().cast_signed())
     }
 
     /// Calls the view's `attached` with `platform` and `window`.
@@ -216,14 +216,14 @@ impl TestView {
     }
 
     /// The view's interface, for the exporter's own tests.
-    #[cfg(all(test, any(windows, target_os = "linux")))]
+    #[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
     pub(crate) fn interface(&self) -> &ComPtr<IPlugView> {
         &self.view
     }
 
     /// Gives the view a new frame, which offers `run_loop`, as a host may set
     /// a view's frame again, for the exporter's own tests.
-    #[cfg(all(test, any(windows, target_os = "linux")))]
+    #[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
     pub(crate) fn set_frame_again(&self, run_loop: &ComWrapper<TestRunLoop>) -> tresult {
         self.set_frame(Some(run_loop.clone()))
     }
@@ -254,6 +254,28 @@ const PLATFORM: FIDString = kPlatformTypeHWND;
 /// The platform type of this system's windows, as a host names it.
 #[cfg(all(test, target_os = "linux"))]
 const PLATFORM: FIDString = kPlatformTypeX11EmbedWindowID;
+/// The platform type of this system's windows, as a host names it.
+#[cfg(all(test, target_os = "macos"))]
+const PLATFORM: FIDString = kPlatformTypeNSView;
+
+/// Returns a window for a stub editor that never touches it, for the
+/// exporter's own tests: the number `id` on Windows and Linux, and null for 0.
+/// On macOS the view retains the host's view, so there an Objective-C object
+/// of this thread's own stands in for any `id` but 0.
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+pub(crate) fn stub_window(id: isize) -> *mut c_void {
+    #[cfg(target_os = "macos")]
+    if id != 0 {
+        use objc2::rc::Retained;
+        use objc2::runtime::NSObject;
+
+        thread_local! {
+            static STAND_IN: Retained<NSObject> = NSObject::new();
+        }
+        return STAND_IN.with(|object| Retained::as_ptr(object).cast_mut().cast());
+    }
+    std::ptr::without_provenance_mut(id.cast_unsigned())
+}
 
 /// Returns the platform type that VST3 names for `handle`'s kind of window,
 /// with the window as a view's `attached` takes it, or `None` for a kind that
@@ -264,6 +286,10 @@ fn platform_type(handle: RawWindowHandle) -> Option<(FIDString, isize)> {
         RawWindowHandle::Xlib(handle) => Some((
             kPlatformTypeX11EmbedWindowID,
             isize::try_from(handle.window).ok()?,
+        )),
+        RawWindowHandle::AppKit(handle) => Some((
+            kPlatformTypeNSView,
+            handle.ns_view.as_ptr().addr().cast_signed(),
         )),
         _ => None,
     }
