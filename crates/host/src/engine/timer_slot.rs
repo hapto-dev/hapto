@@ -1,14 +1,65 @@
 //! The engine's own timer, which a shell starts because its host gives it no
 //! tick. The timer lives in the engine's main-thread state, and its handle
 //! where any thread can detach it.
+//!
+//! A VST3 host on Linux may pass its run loop only in the frames of editors'
+//! views. The timer then runs from the run loop of the first view whose frame
+//! offers one, and moves to the next when that frame goes.
 
 use std::ptr::NonNull;
+use std::rc::{Rc, Weak};
 use std::sync::{MutexGuard, PoisonError};
 
+use ::vst3::ComPtr;
+use ::vst3::Steinberg::Linux::IRunLoop;
+
 use super::timer::{Handle, Source, Tick, Timer};
-use super::{Engine, HostLink};
+use super::{EditorSlot, Engine, HostLink, OnThread};
 use crate::Plugin;
 use crate::faults::Fault;
+
+/// The run loops that editors' frames offer, in the order that the editors
+/// first offered one.
+#[derive(Default)]
+pub(super) struct FrameLoops(Vec<FrameLoop>);
+
+/// The run loop that one editor's frame offers.
+struct FrameLoop {
+    /// The editor whose view's frame offered it.
+    editor: Weak<EditorSlot>,
+    run_loop: ComPtr<IRunLoop>,
+}
+
+impl FrameLoops {
+    /// Records the run loop that `editor`'s frame offers, or `None` when it
+    /// offers none or goes. An editor keeps its place when its frame changes,
+    /// and editors that have gone drop out.
+    fn set(&mut self, editor: &Rc<EditorSlot>, run_loop: Option<ComPtr<IRunLoop>>) {
+        let place = self
+            .0
+            .iter()
+            .position(|frame| frame.editor.as_ptr() == Rc::as_ptr(editor));
+        match (place, run_loop) {
+            (Some(place), Some(run_loop)) => {
+                if let Some(frame) = self.0.get_mut(place) {
+                    frame.run_loop = run_loop;
+                }
+            }
+            (Some(place), None) => drop(self.0.remove(place)),
+            (None, Some(run_loop)) => self.0.push(FrameLoop {
+                editor: Rc::downgrade(editor),
+                run_loop,
+            }),
+            (None, None) => {}
+        }
+        self.0.retain(|frame| frame.editor.strong_count() > 0);
+    }
+
+    /// Returns the run loop that drives the timer, the first one.
+    fn first(&self) -> Option<&ComPtr<IRunLoop>> {
+        self.0.first().map(|frame| &frame.run_loop)
+    }
+}
 
 impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Starts a timer from `source` that ticks the plugin about 60 times a
@@ -19,7 +70,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// not leave it. A call on an unbound engine, or a source that refuses a
     /// timer, counts as a fault, and the instance then never ticks.
     pub(crate) fn start_timer(&self, source: Source) {
-        let Some(on_thread) = self.main.owned().and_then(|main| main.on_thread.as_ref()) else {
+        let Some(on_thread) = self.on_thread() else {
             self.faults.record(Fault::NoTimer);
             return;
         };
@@ -32,8 +83,66 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             self.faults.record(Fault::NoTimer);
             return;
         };
+        // A call into the instance from inside `registerTimer` may have
+        // started a timer of its own, which then stays, and this one drops.
+        if on_thread.timer.borrow().is_some() {
+            return;
+        }
         *self.handle_slot() = Some(timer.handle());
         *on_thread.timer.borrow_mut() = Some(timer);
+    }
+
+    /// Lets editors' frames drive the timer, for an instance whose host
+    /// passed no run loop of its own. Thread: main.
+    pub(crate) fn tick_from_frames(&self) {
+        if let Some(on_thread) = self.on_thread() {
+            on_thread
+                .frames
+                .borrow_mut()
+                .get_or_insert_with(FrameLoops::default);
+        }
+    }
+
+    /// Records the run loop that the frame of `editor`'s view offers, or
+    /// `None` when its frame offers none or goes, and moves the timer to the
+    /// first frame's run loop. It does nothing unless frames drive the timer.
+    /// Thread: main.
+    pub(crate) fn set_frame_run_loop(
+        &self,
+        editor: &Rc<EditorSlot>,
+        run_loop: Option<ComPtr<IRunLoop>>,
+    ) {
+        let Some(on_thread) = self.on_thread() else {
+            return;
+        };
+        let first = {
+            let Ok(mut frames) = on_thread.frames.try_borrow_mut() else {
+                return;
+            };
+            let Some(frames) = frames.as_mut() else {
+                return;
+            };
+            let driving = frames.first().map(ComPtr::as_ptr);
+            frames.set(editor, run_loop);
+            if frames.first().map(ComPtr::as_ptr) == driving {
+                return;
+            }
+            frames.first().cloned()
+        };
+        // No borrow is held while the old timer goes and the new one starts,
+        // because the host's run loop may call into the instance from inside
+        // either.
+        let Ok(mut old) = on_thread
+            .timer
+            .try_borrow_mut()
+            .map(|mut timer| timer.take())
+        else {
+            return;
+        };
+        self.stop_timer(&mut old);
+        if let Some(run_loop) = first {
+            self.start_timer(Source::RunLoop(run_loop));
+        }
     }
 
     /// Drops the running timer, on the main thread.
@@ -81,6 +190,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         if !self.main.is_owner() {
             self.detach_timer();
         }
+    }
+
+    /// Returns the main-thread state that isn't `Send`, if this is the thread
+    /// that the engine is bound to.
+    fn on_thread(&self) -> Option<&OnThread> {
+        self.main.owned().and_then(|main| main.on_thread.as_ref())
     }
 
     fn handle_slot(&self) -> MutexGuard<'_, Option<Handle>> {

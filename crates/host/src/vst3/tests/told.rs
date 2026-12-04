@@ -17,7 +17,7 @@ use ::vst3::{Class, ComPtr, ComWrapper};
 use hapto_params::{ParamId, ProgramParams, Value};
 use serde_json::Value as Json;
 
-use super::super::component::Component;
+use super::super::component::{Clock, Component};
 use super::super::test_host::{Recorder, Stream};
 use super::super::{HostCall, RESTART_VALUES, TestHost};
 use super::{Probe, ShapedProcessor, Table};
@@ -331,7 +331,7 @@ fn a_host_that_saves_as_it_is_told_saves_the_new_state() {
 /// `release_in`, and answers what the handler heard and saved.
 fn released_in(release_in: &'static str) -> (Vec<HostCall>, Vec<Json>) {
     let faults = thread_faults();
-    let component = Component::<Noted>::wrap(false);
+    let component = Component::<Noted>::wrap(Clock::ByHand);
     let plugin = component.to_com_ptr::<IComponent>().expect("a component");
     let controller = component
         .to_com_ptr::<IEditController>()

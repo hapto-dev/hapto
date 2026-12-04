@@ -89,7 +89,7 @@ comments never cite an id: they state the reason in words, and
 | D50 | [How does each activation get learn's audio side? (L5)](#d50-learns-audio-side-per-activation) | `Learn::replace_audio()` makes a fresh one that reads the current mappings; the one handed out before keeps its last table and sees no later edit. Under an exporter the engine takes it (D91). | decided |
 | D51 | [Must a plugin be `Send`? (U5, S6, L7, H1)](#d51-whether-a-plugin-must-be-send) | No. The exporter calls the plugin and drops it on its main thread only. Only a plugin that is `Send` may leave that thread: the C interface binds it to no thread. | decided |
 | D52 | [Who makes the `RestoreClock`? (D19, D20, D39)](#d52-who-makes-the-restoreclock) | The `ParamSet`: `ParamSetBuilder::build` makes one, and nothing else can, so every history, value, list, session and load of one plugin shares one clock by construction. | decided |
-| D53 | [What ticks a plugin with no editor open? (U5, S6, L7, D47)](#d53-what-ticks-a-plugin-with-no-editor-open) | One main-thread timer per instance, at 60 Hz for the instance's life, editor open or not, ticks the plugin's parts and then calls `Plugin::idle`; the editor never ticks. The VST3 exporter and the JUCE adapter supply the timer; CLAP's exporter is to use the host's timer-support extension, and a CLAP host may lack timer support (still to settle). On Linux the VST3 exporter is to tick from the run loop the host passes to the factory. Where the host passes none, it is to tick only while an editor is open, from the frame's run loop, and to log a warning. | decided |
+| D53 | [What ticks a plugin with no editor open? (U5, S6, L7, D47)](#d53-what-ticks-a-plugin-with-no-editor-open) | One main-thread timer per instance, at 60 Hz for the instance's life, editor open or not, ticks the plugin's parts and then calls `Plugin::idle`; the editor never ticks. The VST3 exporter and the JUCE adapter supply the timer; CLAP's exporter is to use the host's timer-support extension, and a CLAP host may lack timer support (still to settle). On Linux the VST3 exporter ticks from the run loop that the host passes to the factory, or else in `initialize`'s context. Where the host passes neither, it ticks only while an editor is open, from the frame's run loop, and logs a warning. | decided |
 | D54 | [What does detaching a learn target do to its mapping? (L8, L9)](#d54-detaching-a-learn-target) | Holds it. `Learn::detach` ends an arm on the target, closes its open burst once and drops the target, and its mapping becomes a held entry under its key. `unmap` is what removes a mapping. | decided |
 | D55 | [What happens to a participant whose apply panics? (S7, D14)](#d55-a-participant-whose-apply-panics) | Catch and hold: the session contains the panic as it does a failed apply, and ignores the participant's captures until a later apply succeeds, so a half-built state is never saved. | decided |
 | D56 | [Which hash names a parameter to hosts, and which ids does D22 reserve? (D31, P10)](#d56-the-hash-that-names-a-parameter) | 32-bit FNV-1a over the key's UTF-8 bytes with the top bit cleared. The builder refuses a key whose id another key already has, or that falls in `0x7FFF_0000` to `0x7FFF_FFFF`, the ids D22's proxies take. | decided |
@@ -110,7 +110,7 @@ comments never cite an id: they state the reason in words, and
 | D71 | [What does learn route after a restore whose `midiLearn` section it cannot read? (L9, D14, H2)](#d71-learn-after-an-unreadable-midilearn-section) | Nothing from before it. Learn ends the arm, clears every mapping and held entry and publishes the empty table, then closes open bursts (D82) and fails the apply, so the session keeps the section. | decided |
 | D72 | [How much may a host ask of an instance? (H2, D59, D62)](#d72-how-much-a-host-may-ask) | Fixed limits: a processor is built for at most 65,536 frames a block, a setup that promises more being built for that many, a saved block is at most 64 MiB, and a block's automation has room for 8 points per parameter on average, shared by its queues. | decided |
 | D73 | [What does an activation make of what the host's setup leaves open? (D58, D59, D62)](#d73-what-an-activation-makes-of-an-open-setup) | An activation while active builds a fresh processor and hands the old one back to the plugin, in both exporters. A setup whose block size is 0, or negative in VST3, takes 1,024 frames. | decided |
-| D74 | [Which plugins and platforms does `export_vst3!` refuse to build? (D53, D58, D119)](#d74-what-export_vst3-refuses-to-build) | A main bus wider than stereo, any platform but Windows and macOS until its Linux support is built, a plugin that declares no layout, and a crate built with `panic = "abort"`. | decided |
+| D74 | [Which plugins and platforms does `export_vst3!` refuse to build? (D53, D58, D119)](#d74-what-export_vst3-refuses-to-build) | A main bus wider than stereo, any platform but Windows, macOS and Linux, a plugin that declares no layout, and a crate built with `panic = "abort"`. | decided |
 | D75 | [How does a fault the exporters catch become visible outside a test? (D60)](#d75-making-a-caught-fault-visible) | It is counted, and its kind reported once. Each instance counts its faults from every thread, wait-free, and the first fault of each kind in an instance is written as one line. | decided |
 | D76 | [What does a panic leave queued while the exporter tells the host of edits? (P9, P11)](#d76-a-panic-while-edits-are-told-to-the-host) | Everything not yet told: the parameter keeps the flags whose events it had not handed out and the queue is marked to be scanned again, so the host still hears a balanced bracket. | decided |
 | D77 | [How deep may a session section nest? (S1, S4, H2)](#d77-how-deep-a-session-section-may-nest) | 125 levels (`hapto_session::MAX_SECTION_DEPTH`). A deeper capture is refused as it is taken, so a save never writes a block the same build cannot load. A capture that would grow the block past `MAX_STATE_BYTES` is refused too, against a budget the saved state sets whenever it is made, and a load whose block would save back past it is refused whole. | decided |
@@ -137,7 +137,7 @@ comments never cite an id: they state the reason in words, and
 | D98 | [What does the native side do with a page's write that names a key the plugin does not list? (B2)](#d98-a-page-write-naming-an-unknown-key) | It drops it unanswered and counts it in `Refusals`: no parameter has a state to answer with. | to confirm |
 | D99 | [What becomes of a page's call still running when a new page session starts? (B5)](#d99-a-call-across-page-sessions) | None can be: a command runs to its end inside the call, so its reply always goes to the session that asked. | to confirm |
 | D100 | [How does a plugin hand out an editor, and what ticks it? (D53)](#d100-a-plugins-editor-and-its-tick) | `Plugin::editor` returns an `Editor`, `None` by default; the trait knows no toolkit. The exporter drives it, and the plugin's one main-thread timer ticks an open editor after `Plugin::idle`. | to confirm |
-| D101 | [What does the VST3 exporter's view of the editor keep to? (D59, D60)](#d101-the-vst3-editor-view) | A view holds its component; it is made and attaches on Windows only; its sizes are the screen's pixels at the scale the host gave; it puts off what a host asks while the editor is in a call; a failed open is a fault with its reason. | to confirm |
+| D101 | [What does the VST3 exporter's view of the editor keep to? (D59, D60)](#d101-the-vst3-editor-view) | A view holds its component; it is made and attaches on Windows and Linux only; its sizes are the screen's pixels at the scale the host gave; it puts off what a host asks while the editor is in a call; a failed open is a fault with its reason. | to confirm |
 | D102 | [Where do a page's files come from, and what does a build without them do? (D26)](#d102-a-pages-files-and-a-build-without-them) | From bytes the plugin is built with, served over the editor's own scheme; a debug build may load a dev server instead. A plugin built without its page offers no editor and its build warns; it never shows a placeholder, and Cargo never runs Node. | to confirm |
 | D103 | [Where does the WebView keep its data? (D16)](#d103-the-webviews-data-folder) | In the plugin's data folder, named by its id below the user's data folder, which every instance of the plugin and the standalone app's session share. | to confirm |
 | D104 | [How do the page's messages cross the WebView, and what does the WebView take from the host? (D16, B1)](#d104-the-webviews-messages-and-what-it-takes) | The page posts through the WebView's IPC and the native side answers with a script, in order; a panic in a WebView callback is caught. The WebView takes no focus as it opens, and a release build shows no browser menu or shortcut. | to confirm |
@@ -154,7 +154,7 @@ comments never cite an id: they state the reason in words, and
 | D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM and ALSA's sequencer (D118) are its backends so far. | to confirm |
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
-| D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app is to play through cpal's ALSA host, with JACK and PipeWire as options to add later, at real-time priority from RTKit. So far only the data folder, the audio system as a value and the page in WebKitGTK are built. | decided |
+| D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app is to play through cpal's ALSA host, with JACK and PipeWire as options to add later, at real-time priority from RTKit. So far the data folder, the audio system as a value, the page in WebKitGTK and the VST3 exporter are built. | decided |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -1082,17 +1082,20 @@ the run loop's common modes on macOS, at 60 Hz, so a host's modal loop still
 ticks it.
 
 Linux has no standard event loop for a plugin to tick from, as Windows and macOS
-have, so a VST3 host there provides one, `IRunLoop`, and the exporter is to
-register its timer on it, every 16 ms. The SDK says that a host passes the run
-loop in two places, the editor's frame and the context it gives
+have, so a VST3 host there provides one, `IRunLoop`, and the exporter registers
+its timer on it, every 16 ms. The SDK says that a host passes the run loop in
+two places, the editor's frame and the context it gives
 `IPlugFactory3::setHostContext`, so a plugin has one even with no editor open.
-The exporter is to take the context's run loop for the instance's life. In a
-host whose context has none, the instance is to tick only while an editor is
-open, from the frame's run loop, and Hapto is to log a warning. A host that
-provides neither never ticks the instance. JUCE's VST3 wrapper also takes the
-run loop from the context and from the frame, but it runs a message thread of
-its own when it has neither. Until this is built, the exporter refuses to build
-on Linux (D74).
+The factory keeps the context's run loop, and each instance it makes after
+ticks from it for the instance's life. An instance that the factory has no run
+loop for, because the host set no context or set it later, takes the one that
+the context of its `initialize` offers. When neither context has one, the
+instance writes a line saying that the plugin ticks only while its editor is
+open. It then ticks from the run loop of the first editor's frame that offers
+one, and when that frame goes, the timer moves to the next frame's. A host
+that provides none of these never ticks the instance. JUCE's VST3 wrapper also
+takes the run loop from the context and from the frame, but it runs a message
+thread of its own when it has neither.
 
 The JUCE adapter ticks from a `juce::Timer` on JUCE's message thread; CLAP's
 exporter is to use the host's timer-support extension. 60 Hz keeps learn's burst
@@ -1956,12 +1959,12 @@ or from a message thread of its own when the host provides none (D53).
 **Rust.** A main bus wider than stereo, naming the layout: the exporter arranges
 a bus of one channel as mono and of two as stereo and nothing else, so it never
 offers an arrangement it then refuses, and a wider plugin exports the C
-interface for the JUCE adapter. The exporter refuses any platform but Windows
-and macOS until its Linux support is built. On Linux it is to tick from the
-host's run loop (D53) and attach its view to an X11 window (D101, D119). The
-exporter also refuses a plugin that declares no layout, or a crate built with
-`panic = "abort"` (D60). The library itself builds everywhere, so its tests and
-models run on Linux.
+interface for the JUCE adapter. The exporter refuses any platform but Windows,
+macOS and Linux, because elsewhere it has no main-thread timer. On Linux it
+ticks from the host's run loop (D53) and attaches its view to an X11 window
+(D101, D119). The exporter also refuses a plugin that declares no layout, or a
+crate built with `panic = "abort"` (D60). The library itself builds everywhere,
+so its tests and models run on Linux.
 
 **Alternatives.** The alternatives were VST3's wider speaker arrangements built
 properly, and refusing Linux for good, which the run loop in the factory's
@@ -2986,8 +2989,8 @@ window is.
 **Question and C++ Seam.** What does the VST3 exporter's `IPlugView` keep
 to? (D59, D60) JUCE's VST3 wrapper wrote the C++ Seam's.
 
-**Rust.** `createView("editor")` asks the plugin for an editor on Windows,
-and answers null for none and on any other platform. The view
+**Rust.** `createView("editor")` asks the plugin for an editor on Windows and
+Linux, and answers null for none and on any other platform. The view
 (`vst3/view.rs`) keeps to these:
 
 - **It holds its component.** A view keeps a reference to the component, as
@@ -3000,9 +3003,11 @@ and answers null for none and on any other platform. The view
   `close` there, and then drops it inside the guard, so that a panic in the
   editor's `close`, in its drop or in both is a fault and never reaches the
   host.
-- **`HWND` only.** It attaches to a Windows window, and only there is one
-  made: on any other platform `createView` answers null without asking the
-  plugin, so a host shows its own controls.
+- **`HWND` or X11.** It attaches to a Windows window, or on Linux to an X11
+  window, and declines every other platform type, so a host that offers a
+  Wayland surface as well gives it an X11 window. On any other platform
+  `createView` answers null without asking the plugin, so a host shows its
+  own controls.
 - **Sizes.** VST3 gives a view's size in the screen's pixels on Windows, and
   the editor's is logical, so the view converts with the scale from
   `IPlugViewContentScaleSupport`, 1 until the host gives one. The view is
@@ -3030,13 +3035,13 @@ and answers null for none and on any other platform. The view
 - **Keys** are not handled through `onKeyDown`: an editor's own window takes
   its keys from the system.
 
-On Linux the view is to attach to the host's X11 window (D119). The host names
-its platform type `X11EmbedWindowID`, and passes the window's id as the
-pointer's value. X11 measures a window in pixels, as Windows does, so the sizes
-need no other conversion. Using the id of a window that the host has destroyed
-raises an X error, which can end the process, so the view is to trap that error.
-Open: how XEmbed passes the keyboard's focus between a host and the page is not
-checked yet.
+On Linux the view attaches to the host's X11 window (D119). The host names its
+platform type `X11EmbedWindowID`, and passes the window's id as the pointer's
+value. X11 measures a window in pixels, as Windows does, so the sizes need no
+other conversion. Using the id of a window that the host has destroyed raises
+an X error, which can end the process, but Hapto sends no X request in the
+host's process. Only the page's helper process sends them, and it traps the
+error (D119).
 
 **Alternatives.** The alternatives were a view that does not hold its
 component, with the engine closing views at its release, which leaves the
@@ -3169,32 +3174,32 @@ module once its last instance is gone and load it again at another address,
 and the system would then call code that is no longer mapped. The C++ Seam
 left this to JUCE's VST3 wrapper.
 
-**Rust.** Once any editor has opened, the plugin's module stays loaded until
-the process ends. On Windows every `EditorSlot::open` makes the call that
+**Rust.** Once any editor has opened, the plugin's module stays loaded until the
+process ends. On Windows and Linux every `EditorSlot::open` makes the call that
 pins it, after the checks that find the editor open already and before the
-editor is told its size and scale or opened, so an open that fails or panics
-is covered too: a toolkit may leave its window behind when its start-up
-fails. The plugin makes the editor, and its size is read, earlier, at
-`createView`, with the module not pinned, so `Editor` asks an editor to
-register nothing with the system before then. The first
-call pins the module and every later one changes nothing, so no flag records
-it. It is one call for every editor of every plugin, and names no toolkit.
-The leaked timer's pin (D59) is the same call. No editor opens on macOS yet,
-since the exporter offers a view on Windows only (D101).
+editor is told its size and scale or opened, so an open that fails or panics is
+covered too: a toolkit may leave its window behind when its start-up fails. The
+plugin makes the editor, and its size is read, earlier, at `createView`, with
+the module not pinned, so `Editor` asks an editor to register nothing with the
+system before then. The first call pins the module and every later one changes
+nothing, so no flag records it. It is one call for every editor of every plugin,
+and names no toolkit. The leaked timer's pin (D59) is the same call. No editor
+opens on macOS yet, since the exporter offers a view on Windows and Linux only
+(D101).
 
-Linux needs the pin too, once its view is built (D119), because a run loop
-timer that is detached rather than unregistered may still be called, since
-the host may still hold the timer's handler. The page needs no pin of its
-own, because GTK runs in the page's helper process, and the close of a
-plugin's last page joins the thread that reads from the helper. The Linux pin
-is not built yet.
+On Linux the call is a `dlopen` of the module's own file with `RTLD_NOLOAD`
+and `RTLD_NODELETE`, which marks the loaded module never to unload. A run
+loop timer that is detached rather than unregistered needs it too, since the
+host may still hold the timer's handler. The page leaves nothing of its own,
+because GTK runs in the page's helper process, and the close of a plugin's
+last page joins the thread that reads from the helper.
 
-After `ExitDll` the host's next load gets the same mapping, and `InitDll`
-runs again with every static as it was left. No static in Hapto assumes a
-fresh mapping: its counters only need to keep counting, the fault counts are
-per process, the thread-locals are valid while the module is mapped, and the
-timer's class is unregistered at `ExitDll` and registered again by the next
-timer.
+After `ExitDll` (`ModuleExit` on Linux) the host's next load gets the same
+mapping, and `InitDll` (`ModuleEntry`) runs again with every static as it was
+left. No static in Hapto assumes a fresh mapping: its counters only need to keep
+counting, the fault counts are per process, the thread-locals are valid while
+the module is mapped, and the timer's class is unregistered at `ExitDll` and
+registered again by the next timer.
 
 The cost is accepted: once an editor has opened, the plugin's file stays in
 use until the host exits, so installing a new build means restarting the
@@ -4490,20 +4495,21 @@ plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111) The C++ Seam had
 no app or dev host, and its VST3 editor was JUCE's, which attaches to an X11
 window on Linux.
 
-**Rust.** Every window is to be an X11 window. That covers the app's window, the
-dev host's windows and the VST3 editor, which is to attach to the host's X11
-window (D101). On a Wayland desktop they run through XWayland, which GNOME, KDE
-and most other compositors run by default. The page is a WebKitGTK view, with
-GDK limited to its X11 backend, so the page can be embedded in an X11 window on
-a Wayland desktop too.
+**Rust.** Every window is an X11 window. That covers the app's window and the
+dev host's windows, which are still to be built, and the VST3 editor, which
+attaches to the host's X11 window (D101). On a Wayland desktop they run through
+XWayland, which GNOME, KDE and most other compositors run by default. The page
+is a WebKitGTK view, with GDK limited to its X11 backend, so the page can be
+embedded in an X11 window on a Wayland desktop too.
 
 Inside a host there is no other choice, because every Linux host gives a
 plugin's editor an X11 window. VST3 3.8 added a Wayland surface
 (`WaylandSurfaceID`), but the plugin must draw on it through a connection that
 the host opens (`IWaylandHost`), and GTK draws only through a connection of its
-own. The dev host embeds the plugin's VST3 view, so its windows are X11 windows
-as well. The app could open a native Wayland window, but the page would then
-need a second way to open, which only the app would use.
+own, so the view declines it, and a host that offers both gives the view an X11
+window. The dev host embeds the plugin's VST3 view, so its windows are X11
+windows as well. The app could open a native Wayland window, but the page would
+then need a second way to open, which only the app would use.
 
 This has two costs, which every Linux host and plugin also has today. At a
 fractional scale, such as 125% or 150%, GNOME stretches an X11 window, so it
@@ -4534,7 +4540,14 @@ the host may destroy its window as soon as the close returns. The helper
 starts without the host's library paths and GTK settings, such as
 `LD_LIBRARY_PATH`, `GTK_PATH` and `GDK_BACKEND`, because a host such as Ardour
 points them at copies in its own bundle, which the system's GTK and WebKitGTK
-can't load.
+can't load. When a page has loaded, the helper sends the host's window a
+message that no host acts on, and again half a second later. A bug in JUCE's
+event loop, seen in JUCE 8.0.12's AudioPluginHost and fixed in JUCE 9.0.5, can
+leave the X events of the plug's arrival unhandled until another event
+arrives. The message makes JUCE handle them, so the editor doesn't stay blank
+until the pointer moves. The second covers a host that is still busy when the
+first arrives. Hosts keep the JUCE they were built with, so the helper still
+sends them.
 
 The page holds the keyboard from a click until the hand-back (D107) by
 selecting key events on its plug's window only then. X sends a key to the
@@ -4552,6 +4565,13 @@ hand-back. The page then knows when it has the focus
 (`document.hasFocus()`), which the page's transport needs before it hands
 the keyboard back.
 
+The page works in a GTK 2 host such as Ardour, because the host's process
+loads no GTK 3. Ardour takes its single-key shortcuts, such as the space bar
+and Return, before a plugin's window gets them, so those keys don't reach a
+field on the page until the user turns on the keyboard button in the plugin's
+window. Ardour treats every plugin editor that isn't built with GTK this way,
+so the page does nothing of its own about it.
+
 WebKitGTK draws the page in software unless the page asks for the GPU with
 `Page::with_hardware_acceleration`. Its GPU path showed a blank page on a
 VirtualBox machine's GNOME desktop and is known to on some NVIDIA drivers,
@@ -4560,7 +4580,7 @@ The editor starts the helper with `WEBKIT_DISABLE_DMABUF_RENDERER` set,
 because WebKitGTK's own setting can be set only once wry has built the view,
 and set then, it left the page unanswered.
 
-The VST3 exporter is to tick each instance from its host's run loop (D53).
+The VST3 exporter ticks each instance from its host's run loop (D53).
 
 The app is to play through cpal's ALSA host, because ALSA works on every Linux
 system. On a PipeWire desktop, ALSA's default device goes through PipeWire. The
@@ -4577,16 +4597,15 @@ cpal's `realtime-dbus` feature, as other desktop audio apps do. An ordinary
 user's process usually may not raise a thread to real-time priority itself, and
 RTKit grants it within limits that it sets.
 
-Open: apart from the audio system as a value, the data folder (D103) and the
-page in WebKitGTK, none of this is built yet. Until it is, the app and its dev
-host run on Windows alone (D110, D111), and the VST3 exporter refuses to build
-on Linux (D74), so on Linux a page opens only through the standalone exporter,
-as the WebView's tests open it. No bundle carries the helper yet, so the tests
+Open: the app and its dev host aren't built for Linux yet, so they run on
+Windows alone (D110, D111). No bundle carries the helper yet, so the tests
 name it. A host that runs as a Flatpak, as Bitwig Studio, Ardour and REAPER
 can, has no WebKitGTK 4.1 in its runtime, so the helper can't start there
 and the editor fails to open with that reason. On NVIDIA's drivers the page
-is unchecked. Adding PipeWire takes more than its feature. cpal's default
-host is PipeWire whenever that feature is on, so the app is to choose its
+is unchecked. Of the hosts, JUCE's AudioPluginHost 8.0.12 and Ardour 9.0.0
+are checked. REAPER, Bitwig Studio and Mixbus, which is built on Ardour, are
+not. Adding PipeWire takes more than its feature. cpal's default host is
+PipeWire whenever that feature is on, so the app is to choose its
 host by id, and cpal's PipeWire host lists its devices only when it is made.
 
 **Alternatives.** The alternatives were native Wayland windows, for the editor

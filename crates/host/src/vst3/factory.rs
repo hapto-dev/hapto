@@ -3,8 +3,9 @@
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
+use std::sync::{Mutex, PoisonError};
 
-use ::vst3::Class;
+use ::vst3::Steinberg::Linux::IRunLoop;
 use ::vst3::Steinberg::PClassInfo_::ClassCardinality_;
 use ::vst3::Steinberg::PFactoryInfo_::FactoryFlags_;
 use ::vst3::Steinberg::{
@@ -12,8 +13,9 @@ use ::vst3::Steinberg::{
     IPluginFactoryTrait, PClassInfo, PClassInfo2, PClassInfoW, PFactoryInfo, TUID, int32,
     kInvalidArgument, kNoInterface, kResultOk, tresult,
 };
+use ::vst3::{Class, ComPtr, ComRef};
 
-use super::component::{class_id, create};
+use super::component::{Clock, class_id, create};
 use super::text::{copy_utf8, copy_utf16};
 use crate::Plugin;
 
@@ -23,11 +25,26 @@ const SDK_VERSION: &str = "VST 3.8.0";
 const AUDIO_MODULE: &str = "Audio Module Class";
 
 /// Lists and creates `P`.
-pub(crate) struct Factory<P>(PhantomData<fn() -> P>);
+pub(crate) struct Factory<P> {
+    /// The run loop that the host passed in its context, for the instances
+    /// made after.
+    run_loop: Mutex<Option<ComPtr<IRunLoop>>>,
+    plugin: PhantomData<fn() -> P>,
+}
 
 impl<P: Plugin> Factory<P> {
     pub(crate) fn new() -> Self {
-        Factory(PhantomData)
+        Factory {
+            run_loop: Mutex::new(None),
+            plugin: PhantomData,
+        }
+    }
+
+    /// Returns the clock of an instance made now, as `pick` chooses it given
+    /// the run loop that the host passed, if it passed one.
+    pub(crate) fn instance_clock(&self, pick: fn(Option<ComPtr<IRunLoop>>) -> Clock) -> Clock {
+        let run_loop = self.run_loop.lock().unwrap_or_else(PoisonError::into_inner);
+        pick(run_loop.clone())
     }
 }
 
@@ -37,7 +54,7 @@ impl<P: Plugin> Class for Factory<P> {
 
 impl<P> std::fmt::Debug for Factory<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Factory").finish()
+        f.debug_struct("Factory").finish_non_exhaustive()
     }
 }
 
@@ -108,7 +125,7 @@ impl<P: Plugin> IPluginFactoryTrait for Factory<P> {
         // SAFETY: the SDK's contract for `createInstance` is `create`'s:
         // `interface` null or a 16-byte id, `object` null or room for one
         // pointer.
-        unsafe { create::<P>(interface, object) }
+        unsafe { create::<P>(interface, object, self.instance_clock(Clock::of_system)) }
     }
 }
 
@@ -157,7 +174,13 @@ impl<P: Plugin> IPluginFactory3Trait for Factory<P> {
         kResultOk
     }
 
-    unsafe fn setHostContext(&self, _context: *mut FUnknown) -> tresult {
+    unsafe fn setHostContext(&self, context: *mut FUnknown) -> tresult {
+        // SAFETY: the SDK's contract: `context` is null or the host's live
+        // context during the call. `cast` adds the reference that the factory
+        // keeps.
+        let run_loop =
+            unsafe { ComRef::from_raw(context) }.and_then(|context| context.cast::<IRunLoop>());
+        *self.run_loop.lock().unwrap_or_else(PoisonError::into_inner) = run_loop;
         kResultOk
     }
 }

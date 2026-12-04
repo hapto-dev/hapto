@@ -1,18 +1,23 @@
 //! Tests the engine's timer on a host's run loop, through a component: a timer
 //! that runs until release, a second start, a tick on the wrong thread, a
 //! release inside a tick or on another thread, and a run loop that refuses
-//! the timer.
+//! the timer. Then where a Linux host passes its run loop: in the factory's
+//! context, in `initialize`'s, only in views' frames, or nowhere.
 
-use ::vst3::ComWrapper;
+use std::cell::{Cell, RefCell};
+
 use ::vst3::Steinberg::Vst::{
     IComponent, IComponentHandler, IComponentTrait, IEditController, IEditControllerTrait,
 };
-use ::vst3::Steinberg::kResultOk;
+use ::vst3::Steinberg::{FUnknown, IPluginFactory3Trait, kResultOk};
+use ::vst3::{ComPtr, ComWrapper};
 
-use super::super::TestRunLoop;
-use super::super::component::Component;
-use super::{Probe, Releaser, initialized, probe};
-use crate::faults::thread_faults;
+use super::super::component::{Clock, Component};
+use super::super::factory::Factory;
+use super::super::{RunLoopIn, TestHost, TestRunLoop};
+use super::{Blank, Probe, Releaser, ShapedProcessor, initialized, probe};
+use crate::faults::{thread_faults, written};
+use crate::{Editor, Parts, Plugin, PluginInfo, ProcessSetup};
 
 /// Returns a component, initialized on this thread, whose timer runs on a
 /// run loop that the test fires, and the run loop.
@@ -150,4 +155,215 @@ fn a_run_loop_that_refuses_the_timer_counts_a_fault_and_never_ticks_it() {
         idles,
         "the kept handler reaches no tick"
     );
+}
+
+/// A plugin with an editor that does nothing, whose idles this thread counts,
+/// and whose idle runs, once, the closure that a test puts in `IN_IDLE`.
+struct Framed;
+
+thread_local! {
+    static FRAMED_IDLES: Cell<u32> = const { Cell::new(0) };
+    static IN_IDLE: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+}
+
+/// How many times this thread's `Framed` instances idled.
+fn framed_idles() -> u32 {
+    FRAMED_IDLES.with(Cell::get)
+}
+
+impl Plugin for Framed {
+    const INFO: PluginInfo = Probe::INFO;
+    type Params = ();
+    type Processor = ShapedProcessor;
+
+    fn new((): (), _: Parts) -> Self {
+        FRAMED_IDLES.with(|idles| idles.set(0));
+        Framed
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> ShapedProcessor {
+        unreachable!("never activated")
+    }
+
+    fn idle(&mut self) {
+        FRAMED_IDLES.with(|idles| idles.set(idles.get() + 1));
+        if let Some(run) = IN_IDLE.with(|run| run.borrow_mut().take()) {
+            run();
+        }
+    }
+
+    fn editor(&mut self) -> Option<Box<dyn Editor>> {
+        Some(Box::new(Blank))
+    }
+}
+
+/// The line that says the host passed the plugin no run loop.
+const NO_RUN_LOOP: &str = "hapto: Probe: the host passed the plugin no run loop, so the plugin \
+                           ticks only while its editor is open.";
+
+#[test]
+fn a_run_loop_in_either_context_ticks_the_plugin_with_no_editor_open() {
+    for place in [RunLoopIn::Factory, RunLoopIn::Initialize] {
+        written();
+        let host = TestHost::<Framed>::on_run_loop(place);
+        assert_eq!(host.run_loop().intervals(), [16], "{place:?}");
+        host.run_loop().fire();
+        host.run_loop().fire();
+        assert_eq!(framed_idles(), 2, "{place:?}");
+        assert!(written().is_empty(), "no line about a missing run loop");
+    }
+}
+
+/// A host may set the factory's context again. The instances made after take
+/// the last one's run loop, or look for one at `initialize` when it offers
+/// none.
+#[test]
+fn the_factory_keeps_the_run_loop_of_the_last_context_it_was_given() {
+    let factory = Factory::<Framed>::new();
+    let run_loop = TestRunLoop::new();
+    let with_run_loop = run_loop.to_com_ptr::<FUnknown>().expect("a context");
+    let without = ComWrapper::new(Releaser::default())
+        .to_com_ptr::<FUnknown>()
+        .expect("a context");
+    let clock_after = |context: &ComPtr<FUnknown>| {
+        // SAFETY: a live context, which the factory keeps a reference to if
+        // it takes its run loop.
+        unsafe { factory.setHostContext(context.as_ptr()) };
+        factory.instance_clock(Clock::of_run_loop)
+    };
+    assert!(matches!(clock_after(&with_run_loop), Clock::Timer(_)));
+    assert!(matches!(clock_after(&without), Clock::AtInitialize));
+    assert!(matches!(clock_after(&with_run_loop), Clock::Timer(_)));
+}
+
+/// A view, where the exporter offers one, starts no timer either.
+#[test]
+fn with_no_run_loop_anywhere_the_plugin_never_ticks() {
+    written();
+    let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Nowhere);
+    let _view = host.view();
+    assert!(host.run_loop().intervals().is_empty());
+    assert_eq!(written(), [NO_RUN_LOOP]);
+}
+
+/// The tests that give views frames, on the systems where the exporter
+/// offers a view.
+#[cfg(any(windows, target_os = "linux"))]
+mod frames {
+    use ::vst3::Steinberg::{IPlugViewTrait, kResultOk};
+
+    use super::{Framed, IN_IDLE, NO_RUN_LOOP, framed_idles};
+    use crate::faults::written;
+    use crate::vst3::{RunLoopIn, TestHost, TestRunLoop};
+
+    /// Has the next `Framed` idle on this thread run `run`.
+    fn in_idle(run: impl FnOnce() + 'static) {
+        IN_IDLE.with(|slot| *slot.borrow_mut() = Some(Box::new(run)));
+    }
+
+    #[test]
+    fn with_the_run_loop_only_in_frames_the_plugin_ticks_while_a_view_has_a_frame() {
+        written();
+        let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+        assert_eq!(written(), [NO_RUN_LOOP]);
+        assert!(
+            host.run_loop().intervals().is_empty(),
+            "no timer before a view"
+        );
+        let view = host.view().expect("a view");
+        assert_eq!(host.run_loop().intervals(), [16]);
+        host.run_loop().fire();
+        assert_eq!(framed_idles(), 1);
+        drop(view);
+        assert!(
+            host.run_loop().intervals().is_empty(),
+            "the timer went with the frame"
+        );
+        host.run_loop().fire();
+        assert_eq!(framed_idles(), 1);
+    }
+
+    #[test]
+    fn the_timer_moves_to_the_next_frame_s_run_loop_when_the_one_it_runs_from_goes() {
+        let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+        let (one, two) = (TestRunLoop::new(), TestRunLoop::new());
+        let first = host.view_with_run_loop(&one).expect("a view");
+        let second = host.view_with_run_loop(&two).expect("another view");
+        assert_eq!(
+            (one.intervals().len(), two.intervals().len()),
+            (1, 0),
+            "the first frame's run loop runs it"
+        );
+        drop(first);
+        assert_eq!(
+            (one.intervals().len(), two.intervals().len()),
+            (0, 1),
+            "the second frame's run loop runs it now"
+        );
+        two.fire();
+        assert_eq!(framed_idles(), 1);
+        drop(second);
+        assert!(two.intervals().is_empty());
+    }
+
+    #[test]
+    fn a_view_that_sets_its_frame_again_keeps_its_place() {
+        let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+        let (one, two) = (TestRunLoop::new(), TestRunLoop::new());
+        let first = host.view_with_run_loop(&one).expect("a view");
+        let _second = host.view_with_run_loop(&two).expect("another view");
+        assert_eq!(first.set_frame_again(&one), kResultOk);
+        assert_eq!(
+            (one.intervals().len(), two.intervals().len()),
+            (1, 0),
+            "the first view's new frame runs it"
+        );
+    }
+
+    #[test]
+    fn a_frame_set_to_null_takes_the_timer_with_it() {
+        let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+        let view = host.view().expect("a view");
+        // SAFETY: the view is alive while `view` holds it, and a null frame
+        // is what a host passes as it lets the frame go.
+        let answer = unsafe { view.interface().setFrame(std::ptr::null_mut()) };
+        assert_eq!(answer, kResultOk);
+        assert!(host.run_loop().intervals().is_empty());
+    }
+
+    /// A view whose frame drives the timer may go from inside a tick, as a
+    /// host that runs its loop inside one of the plugin's calls lets it. The
+    /// timer then stops once that tick has returned.
+    #[test]
+    fn a_frame_that_goes_inside_a_tick_stops_the_timer_after_the_tick() {
+        let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+        let view = host.view().expect("a view");
+        in_idle(move || drop(view));
+        host.run_loop().fire();
+        assert_eq!(framed_idles(), 1);
+        assert!(host.run_loop().intervals().is_empty());
+        host.run_loop().fire();
+        assert_eq!(framed_idles(), 1, "and never ticks again");
+    }
+
+    /// The same, with the frame going inside another instance's tick, which
+    /// the host runs inside the first instance's tick.
+    #[test]
+    fn a_frame_that_goes_inside_a_nested_tick_stops_the_timer_after_the_outer_tick() {
+        let outer = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+        let inner = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
+        let (outer_loop, inner_loop) = (TestRunLoop::new(), TestRunLoop::new());
+        let outer_view = outer.view_with_run_loop(&outer_loop).expect("a view");
+        let _inner_view = inner.view_with_run_loop(&inner_loop).expect("a view");
+        let nested = inner_loop.clone();
+        in_idle(move || {
+            in_idle(move || drop(outer_view));
+            nested.fire();
+        });
+        outer_loop.fire();
+        assert_eq!(framed_idles(), 2, "both instances ticked");
+        assert!(outer_loop.intervals().is_empty(), "the outer timer went");
+        outer_loop.fire();
+        assert_eq!(framed_idles(), 2, "and never ticks again");
+    }
 }

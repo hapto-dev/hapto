@@ -31,8 +31,8 @@ features = ["equalizer"]
 
 [features]
 # VST3, natively in Rust: parameters, automation, state, bus layouts, MIDI in
-# and out, and a main-thread timer, for Windows and macOS.
-vst3 = ["dep:vst3", "dep:windows-sys"]
+# and out, and a main-thread timer, for Windows, macOS and Linux.
+vst3 = ["dep:vst3", "dep:windows-sys", "dep:libc"]
 # The C ABI and generated header the JUCE adapter (AU, AUv3, AAX, hosting)
 # is driven by.
 cabi = []
@@ -70,9 +70,11 @@ windows-sys = { workspace = true, optional = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# The test host's windows on Linux.
+# The test host's windows on Linux, and the loader's call that keeps a VST3
+# module loaded.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
 
 [target.'cfg(loom)'.dependencies]
 loom.workspace = true

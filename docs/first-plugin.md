@@ -491,11 +491,13 @@ the plugin must check or refuse. The `learn` command is the Learn button's
 
 The page writes the gain through a clone of the parts' handle, as a user
 would: one host gesture and one undo step per drag. The VST3 exporter opens
-the editor in the host's window on Windows, follows its size and scale, and
-ticks it after each idle; elsewhere `into_editor` gives `None`, and the host
-shows its own controls. A debug build loads the page from Vite's dev server,
-with hot reload, when `HAPTO_PAGE_DEV_URL` holds the address `npm run dev`
-prints, whether or not the page was built in; with no files and no dev
+the editor in the host's window on Windows and Linux, follows its size and
+scale, and ticks it after each idle. Elsewhere `into_editor` gives `None`, and
+the host shows its own controls. On Linux the page runs in a helper program,
+`hapto-webview-helper`, which the editor looks for beside the module, so that
+the host's process loads no GTK. A debug build loads the page from Vite's dev
+server, with hot reload, when `HAPTO_PAGE_DEV_URL` holds the address `npm run
+dev` prints, whether or not the page was built in; with no files and no dev
 server, `into_editor` gives `None`.
 
 The page takes the keyboard when it is clicked, and gives it back to the host
@@ -509,6 +511,11 @@ arrow keys, says so with an attribute, on itself or on any element around it:
 ```tsx
 <canvas tabIndex={0} data-hapto-keys />
 ```
+
+In Ardour, the host's single-key shortcuts, such as the space bar and Return,
+reach Ardour before a field on the page, until the user turns on the keyboard
+button in the plugin's window. Ardour treats every plugin editor that isn't
+built with GTK this way, so the page needs nothing of its own for it.
 
 ## 10. Build and bundle the module
 
@@ -582,7 +589,8 @@ the host exits, so quit the host before installing the bundle again: the
 command's copy fails until then, and says so.
 
 Open: CI lays out and validates the EQ's Windows bundle only, not the gain's.
-The macOS bundle is not built yet, and the command refuses there.
+The macOS and Linux bundles are not built yet, and the command refuses there.
+A Linux bundle is to carry the page's helper program beside the module.
 
 ## 11. Run it while you edit it
 

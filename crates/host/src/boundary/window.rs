@@ -38,11 +38,14 @@ impl ParentWindow {
     /// The window `raw` names, which the host keeps valid until it removes
     /// the editor; the exporter lends it to the editor's `open` alone.
     #[cfg_attr(
-        not(any(all(windows, feature = "vst3"), feature = "standalone")),
+        not(any(
+            all(any(windows, target_os = "linux"), feature = "vst3"),
+            feature = "standalone"
+        )),
         expect(
             dead_code,
-            reason = "the VST3 exporter opens an editor on Windows alone, and \
-                      the standalone one in the app's window"
+            reason = "the VST3 exporter opens an editor on Windows and Linux \
+                      alone, and the standalone one in the app's window"
         )
     )]
     pub(crate) fn new(raw: RawWindowHandle) -> Self {
@@ -58,15 +61,17 @@ impl HasWindowHandle for ParentWindow {
         // from the non-null window a host handed it to attach an editor to,
         // which the host keeps until it removes the editor; a host may do so
         // from inside `open` and destroy the window, but a Win32 window handle
-        // is checked by the system at each use, so a destroyed one makes a
-        // call fail and touches no memory. The standalone exporter makes it
-        // from a window the app lends `StandaloneEditor::open` by reference,
-        // a borrow that lasts the whole call, so that window lives while
-        // `open` runs whatever the platform's handle is, a pointer into this
-        // process included. `borrow_raw` asks its users to be ready for a
-        // window deleted or replaced. The exporters' own tests make one from
-        // a number that names no window, for stub editors that never borrow
-        // it.
+        // is checked by the system at each use, and an X11 window id by the X
+        // server at each request, so a destroyed one makes a call fail and
+        // touches no memory. An X11 id is a number, not a pointer, and Hapto
+        // sends no request on it in the host's process. The standalone
+        // exporter makes it from a window the app lends
+        // `StandaloneEditor::open` by reference, a borrow that lasts the whole
+        // call, so that window lives while `open` runs whatever the
+        // platform's handle is, a pointer into this process included.
+        // `borrow_raw` asks its users to be ready for a window deleted or
+        // replaced. The exporters' own tests make one from a number that
+        // names no window, for stub editors that never borrow it.
         Ok(unsafe { WindowHandle::borrow_raw(self.raw) })
     }
 }

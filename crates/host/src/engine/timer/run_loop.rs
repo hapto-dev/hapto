@@ -5,10 +5,14 @@
 //!
 //! A host should call the handler on its UI thread, the instance's main
 //! thread. A faulty host may call it on another thread, so the tick is `Send`
-//! and runs under a lock, which the timer's drop takes to wait for it.
+//! and runs under a lock, which the timer's drop takes to wait for it. A timer
+//! dropped inside its own tick, as when the editor whose frame drives it goes
+//! from inside a tick, can't wait for that tick, so the tick ends first and is
+//! dropped as it returns.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::{self, ThreadId};
 
 use ::vst3::Steinberg::Linux::{IRunLoop, IRunLoopTrait, ITimerHandler, ITimerHandlerTrait};
 use ::vst3::Steinberg::kResultOk;
@@ -35,6 +39,8 @@ pub(crate) struct Handle(ComWrapper<Handler>);
 struct Handler {
     /// The tick, until it is taken. A tick holds the lock while it runs.
     tick: Mutex<Option<Tick>>,
+    /// The thread that runs the tick now, if one does.
+    ticking_on: Mutex<Option<ThreadId>>,
     /// Whether the timer was detached, after which no tick runs.
     detached: AtomicBool,
 }
@@ -51,16 +57,36 @@ impl ITimerHandlerTrait for Handler {
         // A tick that is already running, nested in the host's loop or on
         // another thread, holds the lock, and so does a timer being dropped.
         // This tick then does nothing.
-        let Ok(tick) = self.tick.try_lock() else {
+        let Ok(mut tick) = self.tick.try_lock() else {
             return;
         };
-        if let Some(tick) = tick.as_ref() {
-            guard((), tick);
+        if let Some(run) = tick.as_ref() {
+            *self.ticking_on() = Some(thread::current().id());
+            guard((), run);
+            *self.ticking_on() = None;
+        }
+        // Once the handler is detached inside this tick, by `Handle::detach`
+        // or by the timer's drop, the tick is dropped here.
+        if self.detached.load(Ordering::Acquire) {
+            drop(tick.take());
         }
     }
 }
 
 impl Handler {
+    /// Returns whether this handler's tick runs on the calling thread, which
+    /// then holds the tick's lock, even with other handlers' ticks nested
+    /// inside it.
+    fn is_ticking_here(&self) -> bool {
+        *self.ticking_on() == Some(thread::current().id())
+    }
+
+    fn ticking_on(&self) -> MutexGuard<'_, Option<ThreadId>> {
+        self.ticking_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Takes the tick, after waiting for one that runs on another thread, so
     /// that none runs once this returns.
     fn take_tick(&self) {
@@ -73,6 +99,7 @@ impl Timer {
     pub(super) fn start(tick: Tick, run_loop: ComPtr<IRunLoop>) -> Option<Timer> {
         let handler = ComWrapper::new(Handler {
             tick: Mutex::new(Some(tick)),
+            ticking_on: Mutex::new(None),
             detached: AtomicBool::new(false),
         });
         let pointer = handler.as_com_ref::<ITimerHandler>()?.as_ptr();
@@ -80,7 +107,9 @@ impl Timer {
         // a live handler, which the timer keeps until its drop unregisters it.
         if unsafe { run_loop.registerTimer(pointer, PERIOD_MS) } != kResultOk {
             // A faulty host may keep the handler that it refused and call it
-            // later, when the instance that the tick reaches may be freed.
+            // later, when the instance that the tick reaches may be freed and
+            // the module unloaded.
+            module::keep_loaded();
             handler.take_tick();
             return None;
         }
@@ -100,7 +129,17 @@ impl Drop for Timer {
             // main-thread state.
             unsafe { self.run_loop.unregisterTimer(handler.as_ptr()) };
         }
-        self.handler.take_tick();
+        if self.handler.is_ticking_here() {
+            // The host is calling the handler now, and may have let go of it
+            // as it unregistered the timer. So this leaks one reference, which
+            // keeps the handler allocated and its module loaded, and `onTimer`
+            // drops the tick after it returns.
+            module::keep_loaded();
+            self.handler.detached.store(true, Ordering::Release);
+            std::mem::forget(self.handler.clone());
+        } else {
+            self.handler.take_tick();
+        }
     }
 }
 

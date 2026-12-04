@@ -1,13 +1,9 @@
 //! The plugin's own module, the library that the host loaded the plugin from.
 //!
 //! Once any editor has opened, or a timer has leaked, the module stays loaded
-//! until the process ends. Only a Windows VST3 module needs the pin today.
-//! macOS opens no editor yet, Linux builds no VST3 module yet, and a test
-//! binary or an app is never unloaded.
-//!
-//! Open: a Linux VST3 module needs the pin too, for what an editor's toolkit
-//! leaves and for a detached run loop timer's handler that the host still
-//! holds.
+//! until the process ends. Only a VST3 module on Windows or Linux needs the
+//! pin, because macOS opens no editor yet, and a test binary or an app is
+//! never unloaded.
 
 #[cfg(all(windows, feature = "vst3", not(miri)))]
 use windows_sys::Win32::Foundation::HINSTANCE;
@@ -24,20 +20,30 @@ pub(crate) fn handle() -> HINSTANCE {
 /// Keeps this module loaded until the process ends, from any thread. The
 /// first call pins it, and every later call changes nothing.
 ///
-/// The pin is for what the module may have left with the host, such as an
-/// detached timer's window, or a window class, subclass or hook that an
-/// editor's toolkit made. A host may unload the module once its last
-/// instance is gone and load it again at another address, and the system
-/// would then call code that is no longer mapped. A pinned module keeps its
-/// mapping, so after `ExitDll` the host's next load gets the same one, and
-/// `InitDll` runs again with every static as it was left. No static in Hapto
-/// assumes a fresh mapping, and the timer's window class is unregistered at
-/// `ExitDll` and registered again by the next timer.
+/// The pin is for what the module may have left with the host, such as a
+/// detached timer's window or handler, or a window class, subclass or hook
+/// that an editor's toolkit made. A host may unload the module once its last
+/// instance is gone and load it again at another address, and the host or
+/// the system would then call code that is no longer mapped. A pinned module
+/// keeps its mapping, so the host's next load gets the same one, and the
+/// module's entry point (`InitDll` or `ModuleEntry`) runs again with every
+/// static as it was left. No static in Hapto assumes a fresh mapping, and the
+/// timer's window class is unregistered at `ExitDll` and registered again by
+/// the next timer.
 ///
 /// The cost is that the module's file stays in use until the host exits. The
 /// pin can't be tested in-process, because a test binary is never unloaded.
-#[cfg(all(windows, feature = "vst3", not(miri)))]
 pub(crate) fn keep_loaded() {
+    #[cfg(all(any(windows, target_os = "linux"), feature = "vst3", not(miri)))]
+    {
+        static PINNED: std::sync::Once = std::sync::Once::new();
+        PINNED.call_once(pin);
+    }
+}
+
+/// Pins the module with the loader's own flag.
+#[cfg(all(windows, feature = "vst3", not(miri)))]
+fn pin() {
     use windows_sys::Win32::System::LibraryLoader::GET_MODULE_HANDLE_EX_FLAG_PIN;
 
     // The result goes unchecked, because the address is one of the running
@@ -45,9 +51,39 @@ pub(crate) fn keep_loaded() {
     find(GET_MODULE_HANDLE_EX_FLAG_PIN);
 }
 
-/// Does nothing, because nothing here needs the module pinned.
-#[cfg(not(all(windows, feature = "vst3", not(miri))))]
-pub(crate) fn keep_loaded() {}
+/// Pins the module by calling `dlopen` on its own file with
+/// `RTLD_NOLOAD | RTLD_NODELETE`, which marks the module so that it is never
+/// unloaded. In an executable, which is never unloaded, and in a module
+/// loaded some other way, as with `dlmopen`, the call finds nothing and the
+/// module stays as it is.
+#[cfg(all(target_os = "linux", feature = "vst3", not(miri)))]
+fn pin() {
+    use std::ffi::c_void;
+    use std::mem::MaybeUninit;
+
+    let mut info = MaybeUninit::<libc::Dl_info>::uninit();
+    // SAFETY: the address is one of this module's own functions, and `info`
+    // is valid for writing one `Dl_info`.
+    let found = unsafe { libc::dladdr(pin as *const c_void, info.as_mut_ptr()) };
+    if found == 0 {
+        return;
+    }
+    // SAFETY: `dladdr` filled `info`, because it returned non-zero.
+    let file = unsafe { info.assume_init() }.dli_fname;
+    if file.is_null() {
+        return;
+    }
+    // SAFETY: `file` is the module's file name, which the loader keeps while
+    // the module is loaded, as it is. With `RTLD_NOLOAD`, `dlopen` loads
+    // nothing, so no initializer runs. It adds a reference that is never
+    // closed.
+    unsafe {
+        libc::dlopen(
+            file,
+            libc::RTLD_LAZY | libc::RTLD_NOLOAD | libc::RTLD_NODELETE,
+        )
+    };
+}
 
 /// Returns this module's handle, found from the address of one of its own
 /// functions, with `flags` added.

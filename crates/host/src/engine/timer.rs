@@ -35,17 +35,11 @@ use ::vst3::Steinberg::Linux::IRunLoop;
 pub(crate) type Tick = Box<dyn Fn() + Send>;
 
 /// What drives a timer.
+#[derive(Clone)]
 pub(crate) enum Source {
     /// The calling thread's own event loop.
     Thread,
     /// A VST3 host's run loop, which is the only source on Linux.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "only a Linux VST3 shell takes a host's run loop, and the exporter doesn't build there yet"
-        )
-    )]
     RunLoop(ComPtr<IRunLoop>),
 }
 

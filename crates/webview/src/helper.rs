@@ -18,14 +18,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gtk::gdk::EventMask;
 use gtk::glib::{self, ControlFlow, IOCondition, WeakRef};
 use gtk::prelude::{
     EventControllerExt as _, GtkWindowExt as _, ObjectExt as _, PlugExt as _, WidgetExt as _,
 };
-use wry::{WebContext, WebView, WebViewBuilderExtUnix as _};
+use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilderExtUnix as _};
 use x11rb::connection::Connection as _;
 use x11rb::cookie::VoidCookie;
 use x11rb::protocol::xproto::{self, ClientMessageEvent, ConnectionExt as _};
@@ -99,7 +99,8 @@ fn serve(to_editor: &ToEditor, mut from_editor: BufReader<UnixStream>) -> Result
     let (start, assets) = read_setup(&mut from_editor)?;
     let data = DataFolder::new(PathBuf::from(OsString::from_vec(start.folder)))?;
     start_gtk()?;
-    let keyboard = Rc::new(Keyboard::connect()?);
+    let x = Rc::new(XConnection::connect()?);
+    let keyboard = Rc::new(Keyboard::new(Rc::clone(&x)));
     // The reader thread writes a byte to `wake` after each request, so GTK's
     // main loop sleeps until there is one.
     let failed = |error: io::Error| format!("couldn't wake the helper's main loop: {error}");
@@ -117,6 +118,7 @@ fn serve(to_editor: &ToEditor, mut from_editor: BufReader<UnixStream>) -> Result
         assets,
         dev: start.dev,
         devtools: start.devtools,
+        x,
         keyboard,
         to_editor: to_editor.clone(),
         requests,
@@ -342,6 +344,7 @@ struct Pages {
     assets: &'static [Asset],
     dev: Option<String>,
     devtools: bool,
+    x: Rc<XConnection>,
     keyboard: Rc<Keyboard>,
     to_editor: ToEditor,
     requests: Receiver<Request<'static>>,
@@ -429,6 +432,7 @@ impl Pages {
             return Err("the plug has no X11 window".to_owned());
         };
         let to_editor = self.to_editor.clone();
+        let x = Rc::clone(&self.x);
         let builder = wry_page::builder(
             &mut self.context,
             ORIGIN,
@@ -437,7 +441,18 @@ impl Pages {
             move |message| to_editor.send(&FromHelper::Message(id, message)),
         )
         // wry's own default follows the helper's build, not the plugin's.
-        .with_devtools(self.devtools);
+        .with_devtools(self.devtools)
+        // The page finishes loading long after the open returns, so the host
+        // is usually back in its event loop when the first wake arrives. A
+        // host that is still busy may queue that one too, so a second follows.
+        .with_on_page_load_handler(move |event, _| {
+            if matches!(event, PageLoadEvent::Finished) {
+                let host = socket.cast_unsigned();
+                x.wake(host);
+                let x = Rc::clone(&x);
+                glib::timeout_add_local_once(SECOND_WAKE, move || x.wake(host));
+            }
+        });
         let builder = if self.devtools {
             builder
         } else {
@@ -600,10 +615,13 @@ enum XEmbed {
 /// XEmbed's detail of a focus that stays on the widget that had it.
 const XEMBED_FOCUS_CURRENT: u32 = 0;
 
+/// How long after a page loads the helper wakes the host a second time
+/// ([`XConnection::wake`]).
+const SECOND_WAKE: Duration = Duration::from_millis(500);
+
 /// The keyboard over the helper's pages: the page that holds it, from a
-/// click until the hand-back, and the helper's own connection to the X
-/// server, through which it tells each plug, as an XEmbed embedder would,
-/// whether it is active and has the keyboard.
+/// click until the hand-back. The helper tells each plug, as an XEmbed
+/// embedder would, whether it is active and has the keyboard.
 ///
 /// GTK counts a plug as active only when its embedder says so, and hosts
 /// aren't XEmbed embedders, so the page would otherwise never have the focus,
@@ -612,8 +630,7 @@ const XEMBED_FOCUS_CURRENT: u32 = 0;
 /// The helper never moves X's focus, which the host and the window manager
 /// own.
 struct Keyboard {
-    x: RustConnection,
-    xembed: xproto::Atom,
+    x: Rc<XConnection>,
     holder: RefCell<Option<Holder>>,
 }
 
@@ -624,27 +641,11 @@ struct Holder {
 }
 
 impl Keyboard {
-    /// Connects to the X server that GDK uses.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the connection failed.
-    fn connect() -> Result<Keyboard, String> {
-        fn failed(error: impl Display) -> String {
-            format!("the helper couldn't connect to the X server: {error}")
-        }
-        let (x, _) = x11rb::connect(None).map_err(failed)?;
-        let xembed = x
-            .intern_atom(false, b"_XEMBED")
-            .map_err(failed)?
-            .reply()
-            .map_err(failed)?
-            .atom;
-        Ok(Keyboard {
+    fn new(x: Rc<XConnection>) -> Keyboard {
+        Keyboard {
             x,
-            xembed,
             holder: RefCell::new(None),
-        })
+        }
     }
 
     /// Gives the keyboard to the page in `plug`, whose X11 window is
@@ -661,7 +662,8 @@ impl Keyboard {
             self.release(&previous_plug, previous.window);
         }
         select_keys(plug, true);
-        self.send(window, [XEmbed::WindowActivate, XEmbed::FocusIn]);
+        self.x
+            .xembed(window, [XEmbed::WindowActivate, XEmbed::FocusIn]);
     }
 
     /// Gives the keyboard back to the host from the page in `plug`, whose X11
@@ -686,30 +688,84 @@ impl Keyboard {
     fn release(&self, plug: &gtk::Plug, window: NonZeroU32) {
         plug.set_focus(None::<&gtk::Widget>);
         select_keys(plug, false);
-        self.send(window, [XEmbed::FocusOut, XEmbed::WindowDeactivate]);
+        self.x
+            .xembed(window, [XEmbed::FocusOut, XEmbed::WindowDeactivate]);
+    }
+}
+
+/// The helper's own connection to the X server, apart from GDK's, through
+/// which it sends messages to its plugs and to their hosts' windows.
+struct XConnection {
+    connection: RustConnection,
+    xembed: xproto::Atom,
+    wake: xproto::Atom,
+}
+
+impl XConnection {
+    /// Connects to the X server that GDK uses.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the connection failed.
+    fn connect() -> Result<XConnection, String> {
+        fn failed(error: impl Display) -> String {
+            format!("the helper couldn't connect to the X server: {error}")
+        }
+        let (connection, _) = x11rb::connect(None).map_err(failed)?;
+        let atom = |name: &[u8]| -> Result<xproto::Atom, String> {
+            let cookie = connection.intern_atom(false, name).map_err(failed)?;
+            Ok(cookie.reply().map_err(failed)?.atom)
+        };
+        let xembed = atom(b"_XEMBED")?;
+        let wake = atom(b"_HAPTO_WAKE")?;
+        Ok(XConnection {
+            connection,
+            xembed,
+            wake,
+        })
     }
 
-    /// Sends the plug in `window` each of `messages`. The X server hands a
-    /// message sent with no event mask to the client that made the window,
-    /// which is GDK. An error, as for a plug whose window is gone, is
-    /// dropped, and so is every event that the connection gets.
-    fn send(&self, window: NonZeroU32, messages: [XEmbed; 2]) {
-        for message in messages {
-            let data = [
+    /// Sends the plug in `window` each of XEmbed's `messages`.
+    fn xembed(&self, window: NonZeroU32, messages: [XEmbed; 2]) {
+        let data = |message: XEmbed| {
+            [
                 x11rb::CURRENT_TIME,
                 message as u32,
                 XEMBED_FOCUS_CURRENT,
                 0,
                 0,
-            ];
-            let event = ClientMessageEvent::new(32, window.get(), self.xembed, data);
+            ]
+        };
+        self.send(window.get(), self.xembed, &messages.map(data));
+    }
+
+    /// Sends the host's window `host` an empty client message, so that a JUCE
+    /// host handles the events that the plug's arrival left in Xlib's queue.
+    ///
+    /// JUCE before 9.0.5 handles X events only when its X socket has data.
+    /// When JUCE waits for a reply outside that handler, Xlib reads the events
+    /// that came before the reply into its queue, where they stay until more
+    /// data reaches the socket. So on an idle X server, the host doesn't learn
+    /// of the plug, never maps its window, and shows a blank editor until the
+    /// pointer moves. No host acts on this message's type.
+    fn wake(&self, host: u32) {
+        self.send(host, self.wake, &[[0; 5]]);
+    }
+
+    /// Sends `window` a client message of type `kind` for each of `messages`.
+    /// The X server hands a message sent with no event mask to the client
+    /// that made the window. An error, as for a window that is gone, is
+    /// dropped, and so is every event that the connection gets.
+    fn send(&self, window: u32, kind: xproto::Atom, messages: &[[u32; 5]]) {
+        for &data in messages {
+            let event = ClientMessageEvent::new(32, window, kind, data);
             let _ = self
-                .x
-                .send_event(false, window.get(), xproto::EventMask::NO_EVENT, event)
+                .connection
+                .send_event(false, window, xproto::EventMask::NO_EVENT, event)
                 .map(VoidCookie::ignore_error);
         }
-        let _ = self.x.flush();
-        while let Ok(Some(_)) = self.x.poll_for_event() {}
+        let _ = self.connection.flush();
+        while let Ok(Some(_)) = self.connection.poll_for_event() {}
     }
 }
 

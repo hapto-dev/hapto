@@ -1,16 +1,14 @@
 //! The editor's view through its COM interfaces, with a stub editor that
 //! records each call the exporter makes of it, and a host that calls back in
-//! from inside the editor's own `open`, `close` and tick. Windows only: the
-//! exporter offers no view elsewhere.
+//! from inside the editor's own `open`, `close` and tick. Windows and Linux
+//! only: the exporter offers no view elsewhere.
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
-use std::ffi::c_void;
+use std::ffi::{CStr, c_void};
 
 use ::vst3::Steinberg::Vst::IEditControllerTrait;
-use ::vst3::Steinberg::{
-    IPlugView, IPlugViewTrait, ViewRect, kInternalError, kPlatformTypeHWND, kResultFalse,
-};
+use ::vst3::Steinberg::{IPlugView, IPlugViewTrait, ViewRect, kInternalError, kResultFalse};
 use ::vst3::{ComPtr, ComRef};
 
 use crate::faults::written;
@@ -245,11 +243,22 @@ fn a_view_of_another_name_is_not_offered() {
     }
 }
 
+/// The platform type of this system's windows, as a host names it.
+#[cfg(windows)]
+const PLATFORM: &CStr = c"HWND";
+/// The platform type of this system's windows, as a host names it.
+#[cfg(target_os = "linux")]
+const PLATFORM: &CStr = c"X11EmbedWindowID";
+
 #[test]
-fn the_view_attaches_to_a_windows_window_only() {
+fn the_view_attaches_to_this_systems_window_only() {
     let (_host, view) = viewed();
-    assert!(view.supports(c"HWND"));
-    assert!(!view.supports(c"NSView"));
+    assert!(view.supports(PLATFORM));
+    // A host that also offers a Wayland surface, as Studio One does, then
+    // gives the view an X11 window.
+    for other in [c"HWND", c"X11EmbedWindowID", c"WaylandSurfaceID", c"NSView"] {
+        assert_eq!(view.supports(other), other == PLATFORM, "{other:?}");
+    }
     assert!(view.can_resize());
     let view = view.interface();
     // SAFETY: the view is alive while `view` borrows it, and a null type is
@@ -282,10 +291,7 @@ fn attaching_tells_the_editor_its_scale_and_size_then_opens_it() {
 }
 
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "it makes real Win32 windows, which the interpreter cannot"
-)]
+#[cfg_attr(miri, ignore = "it makes real windows, which the interpreter cannot")]
 fn the_view_opens_in_a_child_window_a_host_places_in_its_own() {
     let (_host, view) = viewed();
     let window = HiddenWindow::new().expect("a window");
@@ -510,7 +516,7 @@ fn a_view_call_from_another_thread_is_refused_and_counted() {
             assert_eq!(answer, kInternalError);
             // SAFETY: as above.
             let answer = unsafe {
-                interface.attached(std::ptr::dangling_mut::<c_void>(), kPlatformTypeHWND)
+                interface.attached(std::ptr::dangling_mut::<c_void>(), PLATFORM.as_ptr())
             };
             assert_eq!(answer, kResultFalse);
         });
@@ -648,7 +654,7 @@ fn an_attach_after_a_removal_inside_open_is_refused_and_counted() {
         unsafe {
             assert_eq!(interface.removed(), 0);
             let second = std::ptr::dangling_mut::<c_void>();
-            assert_eq!(interface.attached(second, kPlatformTypeHWND), kResultFalse);
+            assert_eq!(interface.attached(second, PLATFORM.as_ptr()), kResultFalse);
         }
     });
     assert_eq!(view.attach_raw(1), Ok(()));
@@ -684,7 +690,7 @@ fn an_attach_while_the_editor_closes_is_refused_and_counted() {
         let second = std::ptr::dangling_mut::<c_void>();
         // SAFETY: the view is alive while `view` holds it; the second window
         // is a number the stub never touches.
-        let answer = unsafe { interface.attached(second, kPlatformTypeHWND) };
+        let answer = unsafe { interface.attached(second, PLATFORM.as_ptr()) };
         assert_eq!(answer, kResultFalse);
     });
     view.remove().expect("removed");
@@ -706,7 +712,7 @@ fn an_attach_after_a_removal_inside_a_tick_is_refused_and_counted() {
         unsafe {
             assert_eq!(interface.removed(), 0);
             let second = std::ptr::dangling_mut::<c_void>();
-            assert_eq!(interface.attached(second, kPlatformTypeHWND), kResultFalse);
+            assert_eq!(interface.attached(second, PLATFORM.as_ptr()), kResultFalse);
         }
     });
     host.tick();
@@ -744,7 +750,7 @@ fn a_view_the_host_releases_from_inside_open_lets_its_editor_go_after_it() {
     let answer = unsafe {
         ComRef::from_raw(raw)
             .expect("a view")
-            .attached(std::ptr::dangling_mut::<c_void>(), kPlatformTypeHWND)
+            .attached(std::ptr::dangling_mut::<c_void>(), PLATFORM.as_ptr())
     };
     assert_eq!(answer, 0);
     // Released once the call returned: the editor closed and went.

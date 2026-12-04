@@ -10,14 +10,14 @@
 //! fault. The editor is driven through the engine's [`EditorSlot`], which
 //! puts off what a host asks from inside another of the editor's calls.
 //!
-//! On Windows a view's size is in the screen's pixels, and an editor's in
-//! logical ones, so the view converts with the scale the host last gave. A
-//! scale that changes while the editor is open asks the host's frame for the
-//! size the editor now needs.
+//! A view's size is in the screen's pixels, and an editor's in logical ones,
+//! so the view converts with the scale the host last gave. A scale that
+//! changes while the editor is open asks the host's frame for the size the
+//! editor now needs.
 //!
-//! Each system's file, such as `view/win32.rs`, names the platform type that
-//! the view attaches to and converts the host's window to a `ParentWindow`. A
-//! system with no window type uses `view/none.rs`.
+//! Each system's file, `view/win32.rs` or `view/x11.rs`, names the platform
+//! type that the view attaches to and converts the host's window to a
+//! `ParentWindow`. A system with no window type uses `view/none.rs`.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_void};
@@ -26,6 +26,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use ::vst3::Steinberg::IPlugViewContentScaleSupport_::ScaleFactor;
+use ::vst3::Steinberg::Linux::IRunLoop;
 use ::vst3::Steinberg::Vst::IEditController;
 use ::vst3::Steinberg::{
     FIDString, IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewContentScaleSupport,
@@ -40,15 +41,19 @@ use crate::boundary::MainThread;
 use crate::engine::{EditorSlot, Engine, Opened};
 use crate::{Plugin, Size};
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod none;
 #[cfg(windows)]
 mod win32;
+#[cfg(target_os = "linux")]
+mod x11;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use none as system;
 #[cfg(windows)]
 use win32 as system;
+#[cfg(target_os = "linux")]
+use x11 as system;
 
 /// Returns whether this system has a window type that the view attaches to.
 /// Where it has none, the exporter offers no view, so the host shows its own
@@ -163,7 +168,7 @@ impl<P: Plugin> View<P> {
     fn call(
         &self,
         refused: tresult,
-        body: impl FnOnce(&ViewState, &EditorSlot) -> tresult,
+        body: impl FnOnce(&ViewState, &Rc<EditorSlot>) -> tresult,
     ) -> tresult {
         let engine = self.engine();
         engine.guard(refused, || {
@@ -196,7 +201,7 @@ impl<P: Plugin> View<P> {
     fn call_held(
         &self,
         refused: tresult,
-        body: impl FnOnce(&ViewState, &EditorSlot) -> tresult,
+        body: impl FnOnce(&ViewState, &Rc<EditorSlot>) -> tresult,
     ) -> tresult {
         let mut held = None;
         let answer = self.call(refused, |state, slot| {
@@ -248,6 +253,7 @@ impl<P: Plugin> View<P> {
             // this call returns, inside its guard, and not while that panic
             // unwinds, where a panic in its drop would abort the host.
             self.engine().guard((), || slot.close());
+            self.engine().set_frame_run_loop(slot, None);
             drop(state.slot.take());
             drop(state.frame.take());
             kResultOk
@@ -399,14 +405,18 @@ impl<P: Plugin> IPlugViewTrait for View<P> {
     }
 
     unsafe fn setFrame(&self, frame: *mut IPlugFrame) -> tresult {
-        self.call(kInternalError, |state, _| {
+        // Held, because moving the timer reaches the host's run loop.
+        self.call_held(kInternalError, |state, slot| {
             // SAFETY: the SDK's contract: `frame` is null or the host's live
             // frame during the call; `to_com_ptr` adds a reference, which
             // keeps it alive until the next `setFrame` or the view's drop.
             let frame = unsafe { ComRef::from_raw(frame) }.map(|frame| frame.to_com_ptr());
+            // A Linux host may pass its run loop only in the frame.
+            let run_loop = frame.as_ref().and_then(ComPtr::cast::<IRunLoop>);
             // Taken out first, so a frame's release runs with no borrow held.
             let old = state.frame.replace(frame);
             drop(old);
+            self.engine().set_frame_run_loop(slot, run_loop);
             kResultOk
         })
     }
@@ -450,5 +460,5 @@ impl<P: Plugin> std::fmt::Debug for View<P> {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests;

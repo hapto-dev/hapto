@@ -299,9 +299,8 @@ jobs:
           test -f dist/assets/index.css
 
   # Everything Hapto supports on Linux: the core, the bridge, the C interface
-  # and the example EQ through it, and the page in WebKitGTK. The VST3
-  # exporter refuses to build here by design (it has no main-thread timer),
-  # and a check proves the refusal.
+  # and the example EQ through it, the VST3 exporter and the examples' VST3
+  # modules, and the page in WebKitGTK.
   linux:
     name: linux
     if: ${{ !github.event.pull_request.draft }}
@@ -309,7 +308,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PACKAGES: --workspace
-      FEATURES: --no-default-features --features hapto-host/cabi,hapto-host/test-host,hapto-example-eq/cabi,hapto-bridge/typescript,xtask/generate,hapto-webview/helper
+      FEATURES: --features hapto-host/cabi,hapto-host/test-host,hapto-example-eq/cabi,hapto-bridge/typescript,xtask/generate,hapto-webview/helper
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -335,8 +334,9 @@ jobs:
       - name: Clippy
         run: cargo clippy $PACKAGES $FEATURES --all-targets --locked -- -D warnings
       # The ALSA backend's sequencer tests run in the next step, in the VM.
+      # The VST3 view's tests open X11 windows, in Xvfb's X server.
       - name: Test
-        run: cargo test $PACKAGES $FEATURES --locked -- --skip alsa::tests
+        run: xvfb-run -a cargo test $PACKAGES $FEATURES --locked -- --skip alsa::tests
         env:
           PROPTEST_CASES: ${{ github.event_name == 'workflow_dispatch' && '4096' || '256' }}
       - name: The ALSA backend against the sequencer
@@ -348,20 +348,14 @@ jobs:
         run: cargo test $PACKAGES $FEATURES --release --test alloc_gate --locked
       - name: Gate matrix (release)
         run: cargo test -p hapto-example-eq --no-default-features --features cabi --release --test matrix --test overflow --locked
-      # This step tests the run loop timer, which a Linux VST3 host will drive,
-      # against the test host's run loop. The exporter's other tests need a
-      # thread timer or a window, and Linux has neither yet.
-      - name: The run loop timer
+      # A host finds a module's entry points by name.
+      - name: The VST3 module's entry points
         run: |
-          cargo test -p hapto-host --no-default-features --features vst3 --lib --locked -- engine::timer:: vst3::tests::run_loop::
-      - name: The VST3 module refuses to build
-        run: |
-          if cargo check -p hapto-example-eq --locked 2> refusal.txt; then
-            echo "the VST3 module built on Linux"
-            exit 1
-          fi
-          cat refusal.txt
-          grep -q "the VST3 exporter builds for Windows and macOS only" refusal.txt
+          cargo build -p hapto-example-eq --locked
+          nm -D --defined-only target/debug/libhapto_example_eq.so > exports.txt
+          for name in GetPluginFactory ModuleEntry ModuleExit; do
+            grep -q " T $name$" exports.txt || { echo "no $name"; exit 1; }
+          done
 
   # hapto.h compiles as C11 and C++11 for both architectures, so its size and
   # offset assertions run: they fail when the header's layout disagrees with
@@ -443,12 +437,9 @@ jobs:
       # The repository's tools are not measured: xtask, and cargo-hapto, which
       # runs Cargo, npm and Node as processes.
       PACKAGES: --workspace --exclude hapto-testkit --exclude xtask --exclude cargo-hapto
-      FEATURES: --no-default-features --features hapto-host/cabi,hapto-host/test-host,hapto-example-eq/cabi,hapto-webview/helper
-      # Tests, benchmarks and the test hosts are not measured. Nor are the
-      # VST3 editor view and the slot that drives an editor for it: Linux
-      # builds both, but the exporter offers a view on Windows alone, so
-      # only Windows runs them, in the view's own tests.
-      EXCLUDE: '(/tests/|/benches/|/testkit/|test_host\.rs|/test_host/|tests\.rs|/vst3/view(\.rs|/)|/engine/editor\.rs)'
+      FEATURES: --features hapto-host/cabi,hapto-host/test-host,hapto-example-eq/cabi,hapto-webview/helper
+      # Tests, benchmarks and the test hosts are not measured.
+      EXCLUDE: '(/tests/|/benches/|/testkit/|test_host\.rs|/test_host/|tests\.rs)'
       # Measured line coverage minus one point (docs/testing.md).
       COVERAGE_LINES: "92"
     steps:
@@ -478,7 +469,7 @@ jobs:
         run: |
           source <(cargo llvm-cov show-env --sh)
           cargo llvm-cov clean --workspace
-          cargo test $PACKAGES $FEATURES --locked -- --skip alsa::tests
+          xvfb-run -a cargo test $PACKAGES $FEATURES --locked -- --skip alsa::tests
           scripts/run-sequencer-tests.sh
           xvfb-run -a cargo test $PACKAGES $FEATURES --test hidden_window --locked -- --ignored
           cargo llvm-cov report --ignore-filename-regex "$EXCLUDE" --fail-under-lines "$COVERAGE_LINES" --lcov --output-path lcov.info

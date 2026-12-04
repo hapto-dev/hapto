@@ -315,8 +315,10 @@ window anywhere but Windows.
   fields. It checks the table while compiling, each mistake reported on its
   line in the manifest, and refuses a field written in both places. Both
   examples declare theirs this way.
-- The VST3 exporter (`export_vst3!`), for Windows and macOS, with its own
-  main-thread timer.
+- The VST3 exporter (`export_vst3!`), for Windows, macOS and Linux, with its
+  own main-thread timer. On Linux the timer runs on the run loop that the host
+  passes the factory or `initialize`, or else on the run loop of an open
+  editor's frame, and the view attaches to the host's X11 window.
 - The C interface (`export_cabi!`) and its generated header, `include/hapto.h`,
   which asserts every struct's layout as Rust laid it out.
 - One exporter core under both. The core catches every panic at the boundary,
@@ -335,19 +337,18 @@ window anywhere but Windows.
   parameter.
 - `hapto-host`: a plugin's editor. `Plugin::editor` hands out an `Editor`,
   `None` by default, which the VST3 exporter opens in the host's window on
-  Windows, as a resizable view that follows the screen's scale; elsewhere it
-  offers the host no view, and the host shows its own controls. The instance's
-  timer ticks an open editor after `Plugin::idle`. An editor that fails to open
-  is a fault with its reason, a panic in its `open`, its tick or its drop is a
-  fault, an editor whose tick panicked is closed, and the host and the audio go
-  on.
-  `vst3::TestView` drives a view in tests, and on Windows attaches it to a
+  Windows and Linux, as a resizable view that follows the screen's scale;
+  elsewhere it offers the host no view, and the host shows its own controls. The
+  instance's timer ticks an open editor after `Plugin::idle`. An editor that
+  fails to open is a fault with its reason, a panic in its `open`, its tick or
+  its drop is a fault, an editor whose tick panicked is closed, and the host and
+  the audio go on. `vst3::TestView` drives a view in tests, and attaches it to a
   `vst3::HiddenWindow`, which gives a real editor a window that is never shown
   and says what the editor left in it.
-- `hapto-host`: on Windows, once an editor has opened, the plugin's module stays
-  loaded until the process ends, so what the editor left with the host stays
-  valid when the host unloads the module and loads it again. The plugin's file
-  stays in use until the host exits.
+- `hapto-host`: on Windows and Linux, once an editor has opened, the plugin's
+  module stays loaded until the process ends, so what the editor left with the
+  host stays valid when the host unloads the module and loads it again. The
+  plugin's file stays in use until the host exits.
 - `hapto-bridge`: the page protocol, versioned, with its TypeScript generated
   from the Rust types and a check that the version moves when a message's shape
   does. Decoding refuses a position outside 0 to 1, from either side.
