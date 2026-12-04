@@ -118,8 +118,10 @@ pub(crate) fn host<P: Plugin>(format: Format) -> Box<dyn Hosted> {
     }
 }
 
-/// The plugin through the VST3 exporter, ticked by the exporter's own timer
-/// on the window's message loop, as in a host.
+/// The plugin through the VST3 exporter, which the exporter's own timer
+/// ticks as in a host. The timer runs on the window's message loop, except
+/// on Linux, where it runs on the test host's run loop, which
+/// [`tick`](Hosted::tick) runs.
 struct Vst3<P: Plugin> {
     host: &'static vst3::TestHost<P>,
     params: Vec<Param>,
@@ -199,7 +201,9 @@ impl<P: Plugin> Hosted for Vst3<P> {
         }
     }
 
-    fn tick(&self) {}
+    fn tick(&self) {
+        self.host.fire_run_loop_timers();
+    }
 
     fn calls(&self) -> Vec<Call> {
         let known = [

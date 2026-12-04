@@ -1817,6 +1817,20 @@ fn the_timer_ticks_the_plugin_and_a_host_load_reaches_its_session() {
     );
 }
 
+/// Each call of the host's run loop ticks the plugin once on Linux, where
+/// the exporter's timer is on it, and never elsewhere, where the timer is on
+/// the system's loop, which nothing here runs.
+#[test]
+#[cfg_attr(miri, ignore = "it makes a real timer")]
+fn firing_the_host_s_run_loop_ticks_the_plugin_only_on_linux() {
+    let host = TestHost::<WithSession>::with_timer();
+    for _ in 0..3 {
+        host.fire_run_loop_timers();
+    }
+    let expected = if cfg!(target_os = "linux") { 3 } else { 0 };
+    assert_eq!(TICKS.with(Cell::get), expected);
+}
+
 /// A host as impolite as real ones get, all at once: the instance created
 /// on one thread and initialized on this one, its own timer ticking it
 /// through this thread's loop, and blocks with queues of points at offsets

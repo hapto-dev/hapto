@@ -21,8 +21,8 @@ dev-host = [
     "hapto-host/cabi",
     "hapto-host/test-host",
     "dep:hapto-learn",
+    "dep:hapto-webview",
     "dep:serde_json",
-    "dep:wry",
 ]
 
 [dependencies]
@@ -34,6 +34,10 @@ hapto-midi-devices.workspace = true
 # The dev host's Parameters tab: which parameter a MIDI learn mapping in the
 # saved block names, by the host id its key hashes to.
 hapto-learn = { workspace = true, optional = true }
+# The dev host's bar and settings window, shown as a plugin's page is, and the
+# JSON that their pages speak.
+hapto-webview = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 # The audio thread's mark, which the MIDI devices' handle checks it is not
 # called under; and the dev host's parameters.
 hapto-params.workspace = true
@@ -50,13 +54,6 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "
 # panics when it is missing.
 [target.'cfg(target_os = "linux")'.dependencies]
 xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
-
-# The dev host's bar and settings window: their pages, and the JSON they
-# speak, on the systems that `DEV_HOST_SYSTEMS` in build.rs lists. A system in
-# that list that this table leaves out fails to build the dev host.
-[target.'cfg(target_os = "windows")'.dependencies]
-serde_json = { workspace = true, optional = true }
-wry = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The plugins of the doc example, the dev host's tests and the allocation

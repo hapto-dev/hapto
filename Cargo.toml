@@ -12,7 +12,7 @@ repository = "https://github.com/hapto-dev/hapto"
 readme = "README.md"
 publish = false
 
-# ARCHITECTURE.md's three tiers (core, projections, shells), as the eight layers
+# ARCHITECTURE.md's three tiers (core, projections, shells), as the nine layers
 # scripts/check-core-deps.py keeps, each crate depending only on lower ones:
 #   0  hapto-testkit (test tools), hapto-macros (the parameters' derives and
 #      `manifest_info!`)
@@ -21,10 +21,10 @@ publish = false
 #   3  hapto-learn (the core's top), hapto-bridge (the page)
 #   4  hapto-host (plugin formats), hapto-midi-devices (the computer's MIDI
 #      devices, for the app)
-#   5  hapto-webview (the page in a plugin's window, a shell), hapto-standalone
-#      (a plugin as an app of its own, a shell)
-#   6  hapto-example-eq and hapto-example-gain, plugins; 7 xtask and
-#      cargo-hapto
+#   5  hapto-webview (the page in a plugin's window, a shell)
+#   6  hapto-standalone (a plugin as an app of its own, a shell, whose dev
+#      host shows its pages through hapto-webview)
+#   7  the example plugins; 8 xtask and cargo-hapto
 # The core (layers 1 to 3) builds with no window, WebView or host dependency;
 # that script enforces both in CI.
 [workspace.dependencies]

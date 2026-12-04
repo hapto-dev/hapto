@@ -207,8 +207,8 @@ fn a_run_loop_in_either_context_ticks_the_plugin_with_no_editor_open() {
         written();
         let host = TestHost::<Framed>::on_run_loop(place);
         assert_eq!(host.run_loop().intervals(), [16], "{place:?}");
-        host.run_loop().fire();
-        host.run_loop().fire();
+        host.fire_run_loop_timers();
+        host.fire_run_loop_timers();
         assert_eq!(framed_idles(), 2, "{place:?}");
         assert!(written().is_empty(), "no line about a missing run loop");
     }
@@ -272,14 +272,14 @@ mod frames {
         );
         let view = host.view().expect("a view");
         assert_eq!(host.run_loop().intervals(), [16]);
-        host.run_loop().fire();
+        host.fire_run_loop_timers();
         assert_eq!(framed_idles(), 1);
         drop(view);
         assert!(
             host.run_loop().intervals().is_empty(),
             "the timer went with the frame"
         );
-        host.run_loop().fire();
+        host.fire_run_loop_timers();
         assert_eq!(framed_idles(), 1);
     }
 
@@ -339,10 +339,10 @@ mod frames {
         let host = TestHost::<Framed>::on_run_loop(RunLoopIn::Frames);
         let view = host.view().expect("a view");
         in_idle(move || drop(view));
-        host.run_loop().fire();
+        host.fire_run_loop_timers();
         assert_eq!(framed_idles(), 1);
         assert!(host.run_loop().intervals().is_empty());
-        host.run_loop().fire();
+        host.fire_run_loop_timers();
         assert_eq!(framed_idles(), 1, "and never ticks again");
     }
 

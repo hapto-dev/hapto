@@ -1271,6 +1271,17 @@ The review of that the same day found no test that a wait ends. Three now
 pin that Stop, Start or Reactivate ends it, that a plugin playing again
 waits no more, and that a move clears the note of an earlier refusal.
 
+On 2026-12-01, for the dev host on Linux: the bar and the settings window
+became pages that `hapto-webview` shows, as it shows a plugin's page. Until
+then each was a wry WebView of the dev host's own, which on Linux would have
+loaded GTK into the app's process beside the page's helper. The owner chose
+the page's engine over a second path for the dev host alone. On Linux the
+exporter's timer runs on the test host's run loop, which nothing ran, so the
+dev host now runs it at each of its ticks. The branch's audit found that a
+page whose helper exits stayed blank for the rest of the run, which took the
+format switch and the settings window with the bar. At the owner's call, a
+lost page now ends the run with the reason.
+
 ### D112. The block's audio and the layout as a type
 
 [The decision](decisions.md#d112-the-blocks-audio-and-the-layout-as-a-type)

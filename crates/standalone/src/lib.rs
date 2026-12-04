@@ -33,10 +33,10 @@
 //!
 //! The app runs on Windows and Linux, and elsewhere [`main`] prints an
 //! error that says so and fails. On Linux its window is an X11 window, which
-//! XWayland shows on a Wayland desktop, and its page runs in WebKitGTK in a
-//! helper program, `hapto-webview-helper`, which must be beside the app's
-//! executable. `cargo hapto dev` puts it there. The dev host runs only on
-//! Windows for now.
+//! XWayland shows on a Wayland desktop. Its page, and the dev host's bar and
+//! settings window, run in WebKitGTK in a helper program,
+//! `hapto-webview-helper`, which must be beside the app's executable.
+//! `cargo hapto dev` puts it there.
 
 // Every module except the app, the device, the MIDI devices and the dev host
 // is platform-neutral and tested on every system, but only the systems that
@@ -274,9 +274,7 @@ fn run<P: Plugin>(filters: Filters) -> anyhow::Result<ExitCode> {
         #[cfg(hapto_dev_host)]
         return dev_host::run::<P>(&options);
         #[cfg(not(hapto_dev_host))]
-        anyhow::bail!(
-            "--host needs hapto-standalone's dev-host feature, and runs only on Windows for now"
-        );
+        anyhow::bail!("--host needs hapto-standalone's dev-host feature");
     }
     app::run::<P>(&options, filters)
 }

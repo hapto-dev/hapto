@@ -1,91 +1,96 @@
-//! A panel of the dev host's: a WebView showing one of its pages, the bar
-//! or the settings window's, in a rectangle of a window, and the messages
-//! the page posts.
+//! The dev host's pages, the bar and the settings window, which
+//! `hapto-webview` shows at the top left of a window as it shows a plugin's
+//! page.
 
-#[cfg(test)]
-mod tests;
-
-use std::cell::RefCell;
-use std::path::PathBuf;
-use std::rc::Rc;
-
-use anyhow::{Context as _, Result};
+use anyhow::{Result, anyhow};
+use hapto_host::Size;
+use hapto_webview::Asset;
 use winit::window::Window;
-use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
-use super::layout::Rect;
 use super::message::Message;
+use crate::session::Session;
 
-/// A WebView of the dev host's and the messages its page posted since the
-/// last look.
+/// One of the dev host's pages: the name that its errors give it, the
+/// folder in the session for its browser data, and its files. No two pages
+/// share a folder.
+pub(super) struct Page {
+    name: &'static str,
+    folder: &'static str,
+    assets: &'static [Asset],
+}
+
+/// The bar across the top of the main window.
+pub(super) const BAR_PAGE: Page = Page {
+    name: "the dev host's bar",
+    folder: "bar",
+    assets: &[Asset {
+        path: "index.html",
+        bytes: include_bytes!("bar.html"),
+    }],
+};
+
+/// The settings window's page.
+pub(super) const SETTINGS_PAGE: Page = Page {
+    name: "the dev host's settings",
+    folder: "settings",
+    assets: &[Asset {
+        path: "index.html",
+        bytes: include_bytes!("settings.html"),
+    }],
+};
+
+/// A page of the dev host's in one of its windows.
 pub(crate) struct Panel {
-    webview: WebView,
-    inbox: Rc<RefCell<Vec<String>>>,
-    /// Its browser data's folder, kept for the WebView's life.
-    _context: WebContext,
+    page: &'static Page,
+    shown: hapto_webview::Panel,
 }
 
 impl Panel {
-    /// Opens `page` in `window` at `rect`, keeping its browser data in
-    /// `data`. The folder is the session's, not one beside the app: `cargo
-    /// hapto dev` runs a copy of the app under a new name each time.
+    /// Opens `page` in `window`, sized to `size` logical pixels, with its
+    /// browser data in the session's folder. The folder is the session's,
+    /// not one beside the app, because `cargo hapto dev` runs a copy of the
+    /// app under a new name each time.
     ///
     /// # Errors
     ///
-    /// Returns why the WebView did not open: no WebView2 runtime, say.
-    pub(crate) fn open(window: &Window, page: &str, rect: Rect, data: PathBuf) -> Result<Panel> {
-        let inbox = Rc::new(RefCell::new(Vec::new()));
-        let posted = Rc::clone(&inbox);
-        let mut context = WebContext::new(Some(data));
-        let webview = WebViewBuilder::new_with_web_context(&mut context)
-            .with_html(page)
-            .with_bounds(bounds(rect))
-            .with_focused(false)
-            .with_ipc_handler(move |request| posted.borrow_mut().push(request.into_body()))
-            // The page posts to the dev host, so no other page may take its
-            // place: not a dropped file or link, nor a page a link opens.
-            .with_navigation_handler(|url| is_own_page(&url))
-            .with_drag_drop_handler(|_| true)
-            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-            .build_as_child(window)
-            .context("the dev host's page")?;
-        Ok(Panel {
-            webview,
-            inbox,
-            _context: context,
-        })
+    /// Returns why the page didn't open, such as no WebView2 runtime on
+    /// Windows, or no helper beside the app on Linux.
+    pub(crate) fn open(
+        page: &'static Page,
+        window: &Window,
+        size: Size,
+        session: &Session,
+    ) -> Result<Panel> {
+        let folder = session.path(page.folder);
+        hapto_webview::Panel::open(window, page.assets, size, window.scale_factor(), &folder)
+            .map(|shown| Panel { page, shown })
+            .map_err(|reason| anyhow!("{}: {reason}", page.name))
     }
 
-    /// Moves it to `rect`, as its window resizes.
-    pub(crate) fn place(&self, rect: Rect) {
-        let _placed = self.webview.set_bounds(bounds(rect));
+    /// Fits it to `size` logical pixels at `scale`, as its window resizes.
+    pub(crate) fn place(&self, size: Size, scale: f64) {
+        self.shown.place(size, scale);
     }
 
-    /// Returns the messages the page posted since the last call.
-    pub(crate) fn messages(&self) -> Vec<Message> {
-        std::mem::take(&mut *self.inbox.borrow_mut())
+    /// Returns the messages that the page posted since the last call.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the page has gone, at the first call after the web
+    /// engine lost it.
+    pub(crate) fn poll(&self) -> Result<Vec<Message>> {
+        let posted = self
+            .shown
+            .poll()
+            .map_err(|gone| anyhow!("{}: the page is gone, because {gone}", self.page.name))?;
+        Ok(posted
             .iter()
             .filter_map(|text| Message::read(text))
-            .collect()
+            .collect())
     }
 
     /// Runs `script` in the page: its `update`, with what it shows.
     pub(crate) fn run(&self, script: &str) {
-        let _ran = self.webview.evaluate_script(script);
+        self.shown.run(script);
     }
-}
-
-fn bounds(rect: Rect) -> wry::Rect {
-    wry::Rect {
-        position: LogicalPosition::new(rect.x, rect.y).into(),
-        size: LogicalSize::new(rect.width, rect.height).into(),
-    }
-}
-
-/// Whether a navigation to `url` is to the panel's own page, which a panel
-/// opens from its HTML: an `about:` or `data:` address, never a file or a
-/// site.
-fn is_own_page(url: &str) -> bool {
-    url.starts_with("about:") || url.starts_with("data:")
 }

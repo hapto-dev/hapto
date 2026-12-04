@@ -37,6 +37,7 @@ required-features = ["helper"]
 # The web engines. These tables must name the systems that `SYSTEMS` in
 # build.rs lists.
 [target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle.workspace = true
 wry.workspace = true
 
 # The host's window, whose X11 id the editor sends its helper. Then what only

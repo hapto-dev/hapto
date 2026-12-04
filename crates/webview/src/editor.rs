@@ -107,25 +107,25 @@ impl PageEditor {
         }
     }
 
-    /// Creates the engine's data folder if it is missing, and returns it. The
-    /// editor creates it, rather than the engine, so a folder that can't be
-    /// created fails the open the same way with every engine.
+    /// Returns what the engine needs to open the page: the plugin's files,
+    /// or a debug build's dev server, with the data in the plugin's folder.
     ///
     /// # Errors
     ///
     /// Returns why the folder is unknown or couldn't be made.
-    fn create_folder(&self) -> Result<PathBuf, String> {
+    fn load(&self) -> Result<Load, String> {
         let folder = self
             .folder
-            .as_ref()
+            .clone()
             .map_err(|unknown| format!("the WebView has no folder for its data: {unknown}"))?;
-        std::fs::create_dir_all(folder).map_err(|error| {
-            format!(
-                "the WebView's data folder {} could not be made: {error}",
-                folder.display()
-            )
-        })?;
-        Ok(folder.clone())
+        let (name, native, target) = (self.name, Rc::clone(&self.native), Rc::clone(&self.target));
+        let receive = move |message| from_page(name, &native, &target, message);
+        Ok(Load {
+            dev: dev_url(),
+            #[cfg(target_os = "linux")]
+            accelerated: self.accelerated,
+            ..Load::new(folder, self.assets, receive)?
+        })
     }
 }
 
@@ -135,18 +135,8 @@ impl Editor for PageEditor {
     }
 
     fn open(&mut self, parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
-        let folder = self.create_folder()?;
+        let load = self.load()?;
         self.opened.set(Some(Instant::now()));
-        let (name, native, target) = (self.name, Rc::clone(&self.native), Rc::clone(&self.target));
-        let load = Load {
-            dev: dev_url(),
-            folder,
-            assets: self.assets,
-            receive: Box::new(move |message| from_page(name, &native, &target, message)),
-            devtools: cfg!(debug_assertions),
-            #[cfg(target_os = "linux")]
-            accelerated: self.accelerated,
-        };
         match Engine::open(load, parent, self.size, self.scale) {
             Ok(view) => {
                 let view = Rc::new(view);

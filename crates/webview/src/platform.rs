@@ -4,7 +4,8 @@
 
 use std::path::PathBuf;
 
-use hapto_host::{ParentWindow, Size};
+use hapto_host::Size;
+use raw_window_handle::HasWindowHandle;
 
 use crate::Asset;
 
@@ -40,7 +41,12 @@ pub(crate) trait WebEngine: Sized {
     /// Returns why the page didn't open, such as a WebView that didn't start
     /// or a `parent` that the engine can't show a page in. Nothing of the
     /// page is left in `parent` then.
-    fn open(load: Load, parent: &ParentWindow, size: Size, scale: f64) -> Result<Self, String>;
+    fn open(
+        load: Load,
+        parent: &impl HasWindowHandle,
+        size: Size,
+        scale: f64,
+    ) -> Result<Self, String>;
 
     /// Returns a folder for the engine's data when the user's data folder is
     /// unknown, or `None` when the engine has none. The folder must belong to
@@ -93,4 +99,40 @@ pub(crate) struct Load {
     /// [gpu]: crate::Page::with_hardware_acceleration
     #[cfg(target_os = "linux")]
     pub(crate) accelerated: bool,
+}
+
+impl Load {
+    /// Returns what an engine needs to open the page whose files are
+    /// `assets`, with its data in `folder`, which this creates if it is
+    /// missing. The page passes each message that it posts to `receive`. It
+    /// loads its own files, keeps the browser's menu and inspector in a debug
+    /// build, and draws in software on Linux.
+    ///
+    /// The folder is created here, rather than by the engine, so a folder
+    /// that can't be created fails the open the same way with every engine.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the folder couldn't be made.
+    pub(crate) fn new(
+        folder: PathBuf,
+        assets: &'static [Asset],
+        receive: impl Fn(String) + 'static,
+    ) -> Result<Load, String> {
+        std::fs::create_dir_all(&folder).map_err(|error| {
+            format!(
+                "the WebView's data folder {} could not be made: {error}",
+                folder.display()
+            )
+        })?;
+        Ok(Load {
+            dev: None,
+            folder,
+            assets,
+            receive: Box::new(receive),
+            devtools: cfg!(debug_assertions),
+            #[cfg(target_os = "linux")]
+            accelerated: false,
+        })
+    }
 }

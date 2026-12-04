@@ -216,31 +216,24 @@ pub(crate) struct Options {
     pub(crate) profile: Profile,
 }
 
-/// The systems that the standalone app runs on: `hapto-standalone`'s own
-/// list, which a test reads, because this command links no Hapto crate.
+/// The systems that the standalone app and its dev host run on. This
+/// command links no Hapto crate, so it keeps a copy of `hapto-standalone`'s
+/// list, and a test checks the copy.
 const APP_SYSTEMS: &[&str] = &["windows", "linux"];
 
-/// The systems that the dev host runs on, from the same place.
-const DEV_HOST_SYSTEMS: &[&str] = &["windows"];
-
-/// Returns an error if the standalone app, or the dev host for `--host`,
-/// doesn't run on `os` yet. [`run`] calls it first, so it fails before the
-/// page's packages are installed and the plugin is built.
+/// Returns an error if the standalone app doesn't run on `os` yet. [`run`]
+/// calls it first, so it fails before the page's packages are installed and
+/// the plugin is built.
 ///
 /// # Errors
 ///
 /// Returns an error that names `os`.
-fn check_system(mode: Mode, os: &str) -> Result<()> {
-    match mode {
-        Mode::Standalone => ensure!(
-            APP_SYSTEMS.contains(&os),
-            "dev runs the plugin's standalone app on Windows and Linux, not yet on {os}"
-        ),
-        Mode::DevHost => ensure!(
-            DEV_HOST_SYSTEMS.contains(&os),
-            "dev --host runs the dev host on Windows only, not yet on {os}"
-        ),
-    }
+fn check_system(os: &str) -> Result<()> {
+    ensure!(
+        APP_SYSTEMS.contains(&os),
+        "dev runs the plugin's standalone app and its dev host on Windows and Linux, not \
+         yet on {os}"
+    );
     Ok(())
 }
 
@@ -250,7 +243,7 @@ fn check_system(mode: Mode, os: &str) -> Result<()> {
 ///
 /// Returns the step that failed and why.
 pub(crate) fn run(options: &Options) -> Result<()> {
-    check_system(options.mode, std::env::consts::OS)?;
+    check_system(std::env::consts::OS)?;
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
     // A crate with no standalone binary is told so before the page's
     // packages and server, which take time.
@@ -324,6 +317,27 @@ impl App {
     }
 }
 
+/// Decides what a failed build of the page's helper does. The app's build
+/// stands without the helper, and the app's page then says that the helper
+/// is missing. The dev host's bar and settings window can't open without
+/// it, so the dev host's build fails.
+///
+/// # Errors
+///
+/// Returns `error` in `mode` [`Mode::DevHost`].
+fn helper_failed(mode: Mode, error: anyhow::Error) -> Result<()> {
+    let error = error.context("the page's helper");
+    match mode {
+        Mode::Standalone => {
+            eprintln!("{error:#}");
+            Ok(())
+        }
+        Mode::DevHost => {
+            Err(error.context("dev --host needs the page's helper for its bar and settings window"))
+        }
+    }
+}
+
 fn in_app(
     workspace: &Workspace,
     plugin: &Plugin,
@@ -340,14 +354,11 @@ fn in_app(
     let mut copies = Copies::new(folder.clone());
     let build_all = || -> Result<(PathBuf, Build)> {
         let built = build_app(workspace, plugin, app, options.profile)?;
-        if let Some(webview) = &built.webview {
-            // The app's build stands without its helper, and the app's page
-            // then says that the helper is missing.
-            if let Err(error) =
+        if let Some(webview) = &built.webview
+            && let Err(error) =
                 helper::build_beside(webview, &workspace.target, options.profile, &folder)
-            {
-                eprintln!("the page's helper: {error:#}");
-            }
+        {
+            helper_failed(options.mode, error)?;
         }
         Ok((built.exe, built.build))
     };

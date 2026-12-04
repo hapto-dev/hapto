@@ -1334,7 +1334,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/juce.rs`: `Options`, `settings_test`
 - `crates/cli/src/tool.rs`: `generating_test`
 - `.github/workflows/ci.yml`: `validators:`
-- `crates/cli/src/dev.rs`: module, `Line`, `App::of`, `Copies`, `RELAUNCH`, `Ended`, `Ended::of`, `Seen`, `Build`, `Next`, `after_build`, `build_app`, `app_command`, `PageSource`, `page_source`, `in_app`, `Running::ended`, `Running::quit`, `check_system`, `APP_SYSTEMS`, `DEV_HOST_SYSTEMS`, `Built`
+- `crates/cli/src/dev.rs`: module, `Line`, `App::of`, `Copies`, `RELAUNCH`, `Ended`, `Ended::of`, `Seen`, `Build`, `Next`, `after_build`, `build_app`, `app_command`, `PageSource`, `page_source`, `in_app`, `Running::ended`, `Running::quit`, `check_system`, `APP_SYSTEMS`, `helper_failed`, `Built`
 - `crates/cli/src/helper.rs`: module, `HELPER`, `needed_by`, `webview_of`, `build_beside`, `put_beside`
 - `crates/cli/src/tool.rs`: `Artifact::is`
 - `crates/cli/src/serve.rs`: module, `Options`, `run`
@@ -1344,8 +1344,8 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/template/Cargo.toml.tmpl`: `[package.metadata.hapto]`
 - test `crates/cli/src/init/tests.rs`: `a_folders_name_gives_the_crate_its_type_and_its_names`, `names_the_template_cannot_take_are_refused`, `names_the_generated_code_could_not_compile_are_refused`, `a_folder_git_alone_holds_takes_the_new_crate`, `the_folder_s_name_is_read_from_a_dot_or_a_dot_dot_too`, `every_type_a_template_file_imports_is_taken`, `init_refuses_a_name_the_bundle_or_the_module_cannot_take`, `a_vendor_with_no_letters_cannot_make_the_default_id`, `the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s`, `each_init_writes_a_fresh_version_4_class_id`, `every_placeholder_of_every_file_is_filled`, `a_new_crate_is_written_only_into_a_new_or_empty_folder`, `a_new_crate_builds_and_passes_its_tests`, `the_next_step_quotes_a_folder_with_a_space_and_skips_the_one_it_ran_in`
 - test `crates/cli/src/page/tests.rs`: `a_package_the_page_links_by_file_is_found`, `the_map_is_written_on_a_machine_and_checked_in_ci`, `a_port_something_listens_on_is_refused`, `a_held_port_is_refused_before_the_page_s_packages_are_installed`, `cargo_shows_its_progress_and_the_map_s_test_is_quiet`
-- test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_its_mode_does_not_run_on_before_it_starts_anything`
-- test `crates/cli/src/dev/tests.rs`: `the_systems_and_the_helper_s_name_are_the_ones_the_app_s_crates_hold`
+- test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_the_app_does_not_run_on_before_it_starts_anything`
+- test `crates/cli/src/dev/tests.rs`: `the_systems_and_the_helper_s_name_are_the_ones_the_app_s_crates_hold`, `a_helper_that_fails_to_build_stops_only_the_dev_host`
 - test `crates/cli/src/helper/tests.rs`: `the_hapto_webview_that_a_build_links_is_found_by_its_manifest`, `the_helper_goes_beside_the_app_again_only_when_it_was_rebuilt`
 - test `crates/cli/src/serve/tests.rs`: `with_no_arguments_it_serves_the_found_crate_on_the_dev_port`, `the_crate_and_port_are_read_and_bad_ones_refused`
 - test `crates/cli/src/watch/tests.rs`: `a_written_added_or_removed_source_changes_the_fingerprint`, `the_page_and_target_are_not_watched`, `an_editor_s_temporary_files_are_not_watched_but_an_included_one_is`, `a_file_swapped_for_one_as_old_changes_the_fingerprint`, `the_workspace_s_own_files_are_watched_too`
@@ -1400,8 +1400,10 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/src/block.rs`: module, `Plan`, `Plan::recent`, `RECENT`, `Cut::next`, `preview`, `Player::play_block`
 - `crates/standalone/src/device.rs`: `Output::rates`, `Output::start`
 - `crates/standalone/src/session.rs`: `Session::audio`, `Session::set_audio`
-- `crates/standalone/src/dev_host/panel.rs`: module, `Panel::open`, `Panel::place`, `is_own_page`
-- test `crates/standalone/src/dev_host/panel/tests.rs`: `only_the_panel_s_own_page_is_navigated_to`
+- `crates/standalone/src/dev_host/panel.rs`: module, `Page`, `BAR_PAGE`, `SETTINGS_PAGE`, `Panel::open`, `Panel::place`, `Panel::poll`
+- `crates/standalone/src/dev_host/mod.rs`: `DevHost::panel_messages`
+- `crates/webview/src/panel.rs`: module, `Panel`, `Panel::open`, `Panel::poll`
+- test `crates/webview/tests/hidden_window.rs`: `a_panel_s_page_reaches_its_tool_and_stays_on_its_page`
 - `crates/standalone/src/dev_host/layout.rs`: module, `lay_out`, `window_for`, `BAR`, `NO_EDITOR`, `SETTINGS`
 - `crates/standalone/src/dev_host/windows.rs`: module, `DevHost::open_window`, `DevHost::open_settings`, `DevHost::settings_event`, `DevHost::resized`, `DevHost::follow_the_view`, `fit`
 - `crates/standalone/src/dev_host/bar.html`: module
@@ -1597,15 +1599,18 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/src/lib.rs`: `Page::with_hardware_acceleration`
 - `crates/webview/src/platform/linux.rs`: module, `WebKitGtk`, `WebKitGtk::drop`, `Helper`, `Helper::start`, `Helper::open_page`, `Helper::drop`, `HELPERS`, `HOST_ONLY`, `command`, `exits_within`, `x11_window`, `Answer`, `Connection`, `Connection::new`, `Connection::send`, `Connection::answer`, `Connection::route`, `Connection::close_page`, `Connection::stopped`, `Connection::end`, `Connection::drop`, `set_helper`, `program`, `module`, `TIMEOUT`, `CLOSE_TIMEOUT`
 - `crates/webview/src/helper.rs`: module, `run`, `serve`, `connect`, `read_setup`, `start_gtk`, `Pages`, `Pages::run`, `Pages::poll`, `OpenPage`, `OpenPage::place`, `OpenPage::close`, `sync`, `plug_in`, `show`, `is_on_server`, `asset`, `DataFolder`, `lock`, `UNSCALED_DPI`
-- `crates/standalone/build.rs`: `SYSTEMS`, `DEV_HOST_SYSTEMS`
-- `crates/standalone/Cargo.toml`: `xkbcommon-dl`, `[target.'cfg(target_os = "windows")'.dependencies]`
+- `crates/standalone/build.rs`: `SYSTEMS`
+- `crates/standalone/Cargo.toml`: `xkbcommon-dl`, `dev-host`
 - `crates/standalone/src/lib.rs`: `run`
 - `crates/standalone/src/app.rs`: `check_xkbcommon_x11`
-- test `crates/standalone/tests/app.rs`: `the_app_plays_and_keeps_its_block_once_stdin_closes`
+- test `crates/standalone/tests/app.rs`: `plays_and_keeps_its_block_once_stdin_closes`, `Run`
+- `crates/host/src/vst3/test_host.rs`: `TestHost::fire_run_loop_timers`
+- test `crates/host/src/vst3/tests.rs`: `firing_the_host_s_run_loop_ticks_the_plugin_only_on_linux`
+- `crates/standalone/src/dev_host/hosted.rs`: `Vst3::tick`
 - `.github/workflows/ci.yml`: `hapto-example-gain/standalone`
 - `crates/webview/src/wire.rs`: module, `HELPER`, `PROTOCOL`, `Frame`, `Frame::decode`, `Setup`, `Start`, `PageId`, `Request`, `Request::page`, `Open`, `Place`, `FromHelper`, `read_on_a_thread`, `write_frame`, `read_frame`
-- `crates/webview/src/platform.rs`: `WebEngine::poll`, `Load`
-- `crates/webview/src/editor.rs`: `PageEditor::create_folder`
+- `crates/webview/src/platform.rs`: `WebEngine::poll`, `Load`, `Load::new`
+- `crates/webview/src/editor.rs`: `PageEditor::load`
 - `.github/workflows/ci.yml`: `hapto-webview/helper`
 - test `crates/webview/tests/hidden_window.rs`: `exporter`, `a_page_in_a_mapped_window_draws_its_pixels`
 - test `crates/webview/src/platform/linux.rs`: `this_code_s_module_is_the_running_test`, `a_frame_to_a_helper_that_has_gone_is_an_error_and_ends_the_connection`

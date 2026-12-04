@@ -381,10 +381,11 @@ window on macOS.
   data in the plugin's data folder, and joins the page to a `Dispatcher`. A
   debug build loads `HAPTO_PAGE_DEV_URL` when it is set, with or without the
   files built in; with neither, `into_editor` gives `None`. The WebView stays
-  on the page: it navigates nowhere else, takes no message from another
-  document, and opens no file dropped on it. One that fails to start leaves
-  nothing shown in the host's window. A command may run a dialog: the page's
-  messages keep their order around it. Elsewhere `into_editor` gives `None`.
+  on the page. It navigates nowhere else, opens no new window, takes no message
+  from another document and opens no file dropped on it. One that fails to
+  start leaves nothing shown in the host's window. A command may run a dialog:
+  the page's messages keep their order around it. Elsewhere `into_editor`
+  gives `None`.
 - `page`: `webviewTransport`, the transport of a page in a plugin's window.
 - `page` and `hapto-webview`: the keyboard goes back to the host. After a
   click, a drag or a blur on a page in a plugin's window, the host's window
@@ -455,11 +456,11 @@ window on macOS.
   window is an X11 window, it
   plays through ALSA's default device, and its page runs in the helper beside
   its executable, which `cargo hapto dev` builds and puts there. Its dev host
-  (`cargo hapto dev --host`, Windows only) runs the plugin through the VST3
-  exporter or the C interface in process, in a window of the plugin's own with a
-  bar that names the format, and a settings window of what the host sees, a tab
-  each, which switches between the two formats keeping the saved block. It
-  changes the audio as a host does: the sample rate, of those the device takes,
+  (`cargo hapto dev --host`) runs the plugin through the VST3 exporter or the C
+  interface in process, in a window of the plugin's own with a bar that names
+  the format, and a settings window of what the host sees, a tab each, which
+  switches between the two formats keeping the saved block. It changes the
+  audio as a host does: the sample rate, of those the device takes,
   and the most frames a block holds, each by reactivating the plugin, blocks cut
   as the device asks, at the maximum, at random or at awkward lengths, and the
   test signal; it stops and starts processing. It lists the parameters as the
@@ -474,6 +475,9 @@ window on macOS.
   every system. They are Win32 windows on Windows and X11 windows on Linux, and
   their `new` returns `None` on a system that the test host makes no windows
   on, and on Linux when there is no X server.
+- `hapto-host`: `vst3::TestHost::fire_run_loop_timers` calls each timer on the
+  test host's run loop once, as a host's loop does when a timer is due. On
+  Linux the exporter's own timer is there.
 - `bench`: the comparison of the example EQ against the same EQ in plain JUCE,
   with its reports in `bench/reports`.
 - Guarantees the tests keep: the audio path never allocates (allocation gates),

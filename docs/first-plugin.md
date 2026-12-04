@@ -678,10 +678,10 @@ it changes. A change to Rust needs the bundle built and the host started
 again; the server goes on. The dev host stands in for none of these: a real
 host's quirks are what it cannot show.
 
-The app runs on Windows and Linux, and `--host` only on Windows for now. On
-Linux the window is an X11 window, which XWayland shows on a Wayland desktop,
-and the app plays through ALSA's default device, which PipeWire or PulseAudio
-serves on a desktop. `cargo hapto dev` builds the page's helper too and puts it
+The app and its dev host (`--host`) run on Windows and Linux. On Linux the
+windows are X11 windows, which XWayland shows on a Wayland desktop, and the
+app plays through ALSA's default device, which PipeWire or PulseAudio serves
+on a desktop. `cargo hapto dev` builds the page's helper too and puts it
 beside the app. Building the app and the helper there needs the headers of
 alsa-lib, WebKitGTK 4.1 and GTK 3, which Debian and Ubuntu package as
 `libasound2-dev`, `libwebkit2gtk-4.1-dev` and `libgtk-3-dev`, and the window
