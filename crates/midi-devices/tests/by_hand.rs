@@ -369,12 +369,12 @@ fn a_sysex_that_the_inputs_room_holds_comes_in_whole() {
     outputs.open(out).expect("the loopback's output opens");
     let (sent, events) = long_sysex(4 * 1024);
     writer.write(Instant::now(), 48_000.0, &events);
-    // Reads blocks of 10 ms, as an audio thread does, for up to 20 s. On
-    // Linux the SysEx goes out at a MIDI cable's pace, which takes about
-    // 10 s for this one.
+    // Reads blocks of 10 ms, as an audio thread does, for up to 10 s. On
+    // Linux the SysEx goes out at a MIDI cable's pace, which takes under a
+    // second for this one.
     let mut join = SysExJoin::with_room(64 * 1024);
     let mut came = None;
-    for _ in 0..2000 {
+    for _ in 0..1000 {
         thread::sleep(Duration::from_millis(10));
         let mut block = EventList::with_capacity(8192);
         reader.read(Instant::now(), 480, &mut block);
@@ -389,7 +389,7 @@ fn a_sysex_that_the_inputs_room_holds_comes_in_whole() {
             break;
         }
     }
-    let came = came.expect("the SysEx came back within twenty seconds");
+    let came = came.expect("the SysEx came back within ten seconds");
     assert_eq!(came.len(), sent.len());
     assert!(came == sent, "byte for byte");
     assert_eq!(
