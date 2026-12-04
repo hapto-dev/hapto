@@ -153,6 +153,7 @@ comments never cite an id: they state the reason in words, and
 | D114 | [Which MIDI does Hapto pass inside, and how does MIDI 1.0 reach it? (D10, D23, D70)](#d114-midi-20-inside) | MIDI 2.0: `ChannelVoice` reads and writes MIDI 2.0's channel voice messages alone. The engine upgrades MIDI 1.0 on the way in with `Upgrade`, for every exporter, and an exporter downgrades with `Downgrade` only for a destination that takes MIDI 1.0 alone, both by the specification's Default Translation. Each packet keeps its `Origin`, so learn reads a value upgraded from MIDI 1.0 at the width it was sent at. | to confirm |
 | D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM and ALSA's sequencer (D118) are its backends so far. | to confirm |
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
+| D117 | [How does an instrument give its notes voices? (D112, D116)](#d117-an-instruments-voices) | `hapto-midi`'s `Poly`, which gives each note one of the plugin's `Voice`s and plays a block with them: it cuts the block at each message, acts on it and renders the voices between. A voice renders by the note's `Expression`, its pitch, pressure, timbre, damper and pan from every source combined, into a `VoiceAudio`: the span's audio in the processor's own layout, whose frames place a mono voice by its pan. Notes are named by id, a key may sound twice, per-note controllers belong to the key as MIDI 2.0 keeps them, the pedals are continuous, and controllers 120 to 127 act as MIDI 1.0 defines them. | decided |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
 | D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. | to confirm |
@@ -4439,6 +4440,110 @@ events, which leaves every plugin to read MIDI 2.0's bits and to track its
 notes. The cost of the choice is the `f32`: a 32-bit value read and sent again
 keeps 24 of its bits, so a plugin that needs it exact sends the packet it came
 in.
+
+### D117. An instrument's voices
+
+**Question and C++ Seam.** How does an instrument give its notes voices?
+(D112, D116) JUCE's `Synthesiser` hands each note to a `SynthesiserVoice` and
+renders them into the processor's buffer. It reads MIDI 1.0 alone: a note by its
+key and channel, each pedal as a switch, and a note's own expression only in
+`MPESynthesiser`, a class of its own. The C++ Seam had no voices, and the MIDI
+probe kept a table of its own, some 90 lines of the plugin.
+
+**Rust.** `hapto-midi`'s `Poly<V, L>`, holding a plugin's `Voice<L>`s, each
+told when its note starts and when nothing holds it any more, asked to render
+and asked whether it is done. `Poly::play` takes a block, through `ToPlay`,
+which `hapto-host` makes of a `Block`: it cuts the block at each message with
+`Spans`, acts on each, renders the voices between, and answers `Status::Sleep`
+once none sounds. `handle` and `render` do the two halves, for a plugin that
+loops over spans itself. `Spans` moved down to `hapto-midi` and `Status` to
+`hapto-audio` for it, and `hapto-host` re-exports both. `Poly` is generic over
+the layout as well as the voice, so `handle`, which renders nothing, knows
+which voice's methods to call. The layout is `StereoOut` unless named, on
+`Voice`, `Poly` and `VoiceAudio` alike, since most instruments are stereo:
+`impl Voice for Sine` and `Poly<Sine>`.
+
+A note-on takes an idle voice, then a released one, then one only a pedal
+holds, then one whose key is held, the oldest of each first. A second note-on
+on a key that sounds starts a second note beside the first, as MIDI 2.0 and a
+merged track send, but a note only a pedal holds is released when its key is
+struck again, as JUCE does, so repeated notes under the pedal do not pile up.
+A note-off ends the note it names by id. The sustain pedal is continuous: a
+voice is released once neither its key nor a pedal holds it, and the
+expression's damper follows half pedal. The sostenuto pedal holds the notes
+whose keys are down as it goes down. All Sound Off frees a channel's voices at
+once, Reset All Controllers resets what MIDI 1.0's recommended practice resets
+and none of MIDI 2.0's per-note controllers but pressure, and All Notes Off
+and the mode messages end the notes whose keys are held, within their group.
+
+A per-note controller belongs to its key, as MIDI 2.0's appendix on per-note
+messages reads it: a note starts from what its key's last note was left at, one
+may come before its note does, and per-note management's reset returns the key
+to the defaults, the sounding note too unless it was detached. A per-note
+message that names no note, as a MIDI 1.0 keyboard's poly aftertouch does, is
+for every note on its key that per-note management hasn't detached, releasing
+ones included, as `NoteKey` says (D116). So `Poly` keeps whether each note was
+detached, since the decoder doesn't. A table of the 256 keys last written
+keeps them, made with the `Poly`. A note its host names, as VST3's are, starts
+from the defaults and keeps its own alone, since such a host means each note's
+expression for that note.
+
+`Expression` is what a note plays at, worked out for each span. Its pitch
+starts from its key in the `Poly`'s `Tuning`, equal temperament unless the
+plugin sets one, or from its note-on's pitch attribute, or from its own pitch
+message, and adds its own bend times the per-note bend range (registered
+controller 0/7, 48 semitones until set, as MPE's notes have), the channel's
+bend times its range, and the channel's fine and coarse tuning. Pressure,
+timbre (controller 74) and pan (controller 10) are the note's own once it has
+had one, its channel's until then, and `get` reads any control change the same
+way, falling back to the controller's default. `modulated` reads a parameter;
+it is the parameter's own value until the CLAP exporter brings polyphonic
+modulation, so a voice written now needs no change then, and it is why
+`hapto-midi` depends on `hapto-params`.
+
+A voice renders into a `VoiceAudio`, the span's audio in the processor's own
+layout with a gain for each channel from the note's pan, by the balanced law
+of JUCE's default: full level on both sides at the centre, and a side fading
+as the note moves away from it. Its frames add a mono voice's sample at those
+gains through `AddSample::add_scaled`, so a voice in any layout is placed with
+no code of its own, and one that places itself, a stereo sampler say, writes
+`audio_mut`. A voice's own test makes an `Expression::at` a key and a
+`VoiceAudio` of its own, with no `Poly`.
+
+MPE is off until a plugin turns it on with `Poly::with_mpe`, a code hook on
+the `Poly` rather than a setting. With it on, each group starts with MPE's
+default layout, a lower zone of 15 member channels under channel 1, and an MPE
+Configuration Message, registered controller 0/6 on a zone's master, moves the
+zones, shrinking one the other would overlap, and returns the zone's bend
+ranges to MPE's 48 semitones for its members and 2 for its master. A note on a
+member channel reads its bend, pressure and controllers from its own channel,
+adds its master's bend to its pitch, answers its master's pedals and its notes
+off and sound off messages, and reads a controller its own channel has not set
+from its master's. With it off, a configuration message changes nothing.
+
+`Poly::new` allocates the voices and the tables. `play`, `handle` and `render`
+allocate nothing and never panic. A voice adds nothing once it is done, since
+`Poly` frees it after the span it rendered, and a sound that went on would
+change with the host's block size.
+
+`hapto-host`'s `play::Play`, under its `test-host` feature, plays a plugin in a
+test as an exporter does, through the standalone exporter's engine: MIDI 1.0's
+bytes through the same upgrade as a host's, MIDI 2.0's messages, and notes
+named as VST3 names them, with their tuning and pressure, each at a frame of
+the whole play, in blocks of any sizes, into a `Sound`. The example synth's
+tests hold a phrase to the same sound, bit for bit, in every form and at every
+block size.
+
+**Alternatives.** The alternatives were voices rendering in `AnyLayout`, whose
+frames are some 80 times slower than a typed layout's; a scratch buffer for
+each voice, mixed by `Poly`, a copy per voice per span that leaves a stereo
+voice nowhere to write; per-note controllers kept by the note alone, as VST3
+keeps them, which loses those sent before their note and the key's state
+MIDI 2.0 defines; a `render` generic in the layout, which leaves a voice
+written for one layout unable to name its channels; stealing by level, as the
+probe did, which asks every voice a question only some can answer; and MPE on
+by default, which reads a plain keyboard's channels as notes of a zone and
+gives a channel's bend 48 semitones where MIDI 1.0 gives it 2.
 
 ### D118. The computer's MIDI devices on Linux
 

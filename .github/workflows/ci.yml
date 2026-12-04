@@ -251,7 +251,7 @@ jobs:
       # example plugins), the test tools and xtask, so a new crate is
       # built here until it is excluded.
       - name: Build the core alone
-        run: cargo build --workspace --exclude hapto-host --exclude hapto-webview --exclude hapto-standalone --exclude hapto-example-eq --exclude hapto-example-gain --exclude hapto-example-midi-probe --exclude hapto-testkit --exclude xtask --locked
+        run: cargo build --workspace --exclude hapto-host --exclude hapto-webview --exclude hapto-standalone --exclude hapto-example-eq --exclude hapto-example-gain --exclude hapto-example-midi-probe --exclude hapto-example-synth --exclude hapto-testkit --exclude xtask --locked
 
   loom:
     name: loom models
@@ -454,7 +454,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libasound2-dev
           echo "PKG_CONFIG_ALLOW_CROSS=1" >> "$GITHUB_ENV"
       - name: Core and bridge
-        run: cargo check --locked --target ${{ matrix.target }} --workspace --exclude hapto-host --exclude hapto-webview --exclude hapto-standalone --exclude hapto-example-eq --exclude hapto-example-gain --exclude hapto-example-midi-probe --exclude hapto-testkit --exclude xtask
+        run: cargo check --locked --target ${{ matrix.target }} --workspace --exclude hapto-host --exclude hapto-webview --exclude hapto-standalone --exclude hapto-example-eq --exclude hapto-example-gain --exclude hapto-example-midi-probe --exclude hapto-example-synth --exclude hapto-testkit --exclude xtask
       - name: C interface and example EQ
         run: cargo check --locked --target ${{ matrix.target }} -p hapto-host -p hapto-example-eq --no-default-features --features hapto-host/cabi,hapto-example-eq/cabi
       - name: C interface alone

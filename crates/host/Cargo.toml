@@ -50,9 +50,16 @@ au = [
 # own, which `hapto-standalone` makes.
 standalone = []
 # The test hosts, `vst3::TestHost`, `cabi::TestHost` and, with `au` on macOS,
-# `au::TestHost`, which drive a plugin through an exporter in tests: for a
-# plugin crate's dev-dependencies, so a shipping plugin carries none of it.
-test-host = ["dep:x11rb", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
+# `au::TestHost`, which drive a plugin through an exporter in tests, and
+# `play::Play`, which plays one through the standalone exporter: for a plugin
+# crate's dev-dependencies, so a shipping plugin carries none of it.
+test-host = [
+    "standalone",
+    "dep:x11rb",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+]
 # `manifest_info!`, which writes a plugin's `PluginInfo` from its manifest's
 # `[package.metadata.hapto]`, checked while compiling.
 manifest = ["dep:hapto-macros", "hapto-macros/manifest"]

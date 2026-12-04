@@ -265,7 +265,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/cabi_midi.rs`: `a_note_off_in_a_block_of_no_frames_ends_its_note_at_the_next_block_s_first_frame`, `a_reset_asked_meanwhile_runs_before_the_kept_midi`, `an_activation_drops_the_midi_a_block_of_no_frames_kept`, `a_block_of_no_frames_before_an_activation_keeps_nothing`, `a_block_of_no_frames_on_one_thread_plays_in_the_next_block_on_another`, `an_activation_that_replaces_a_live_processor_drops_the_kept_midi`, `a_plugin_that_sends_midi_without_declaring_it_is_told_by_a_fault`
 - test `crates/host/tests/alloc_gate.rs`: `a_block_of_no_frames_and_the_block_after_it_through_the_c_interface_do_not_allocate`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_pedal_released_in_a_flush_reaches_the_next_block_at_its_first_frame`, `with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room`, `a_flush_lands_its_parameter_at_once_and_its_pedal_at_the_next_block`, `a_flush_with_more_than_the_room_holds_counts_the_rest_in_the_next_block`, `a_flush_before_an_activation_lands_its_parameter_and_keeps_no_midi`
-- `crates/host/src/spans.rs`: module, `Spans`, `Span`, `Block::spans`
+- `crates/midi/src/spans.rs`: module, `Spans`, `Spans::new`, `Span`
+- `crates/host/src/spans.rs`: module, `Block::spans`
 - `crates/audio/src/audio.rs`: `Audio::split_at`
 - `crates/midi/src/midi.rs`: `MidiList::read`, `MidiList::between`, `Midi`, `Midi::between`, `MidiOut`
 - test `crates/host/tests/spans.rs`: module, `spans_cover_the_block_once_with_every_message_where_it_arrived`, `a_clock_inside_a_span_is_in_its_packets_and_cuts_no_span`, `thru_sent_once_before_the_spans_keeps_each_packet_at_its_frame`
@@ -1576,6 +1577,30 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/encode.rs`: module, `encode`
 - test `crates/midi/tests/decode.rs`: module, `each_mode_message_and_all_sound_off_end_their_channel_s_notes_in_its_group`, `a_note_s_reset_alone_is_for_its_key`, `a_value_between_the_ends_and_the_centre_reads_as_its_share`, `a_note_off_ends_the_notes_its_key_has`, `a_notes_own_message_that_no_host_named_is_for_its_key_and_names_no_note`, `a_cymbal_choked_after_its_note_off_takes_its_keys_pressure`, `a_sysex_too_long_cut_short_or_begun_elsewhere_is_dropped_and_counted`, `each_message_is_one_line_in_musicians_numbers`, `a_note_past_a_full_table_takes_the_oldest_notes_place`, `all_notes_off_ends_its_channels_notes_in_the_table_and_no_others`
 - test `crates/midi/tests/alloc_gate.rs`: module
+
+### D117. An instrument's voices
+
+[Record section](decisions.md#d117-an-instruments-voices)
+
+- `crates/midi/src/voices/mod.rs`: module, `Voice`
+- `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`, `Hold`, `Sounding::rank`, `Sounding::takes`, `Poly::each_note`, `Poly::detach`, `Poly::reset_key`, `ToPlay`
+- `crates/midi/src/voices/state.rs`: module, `ChannelState`, `NoteControls`, `Keys`, `NOTE_CONTROLS`
+- `crates/midi/src/voices/expression.rs`: module, `Expression`, `Expression::get`, `Expression::modulated`
+- `crates/midi/src/voices/audio.rs`: module, `VoiceAudio`, `VoiceFrame`
+- `crates/midi/src/voices/tuning.rs`: module, `Tuning`
+- `crates/midi/src/voices/mpe.rs`: module, `Zones`, `Zones::configure`, `master_of`
+- `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`
+- test `crates/midi/src/voices/tests.rs`: `mpe_is_off_until_the_plugin_turns_it_on`, `a_configuration_message_moves_the_zones_and_resets_their_bend_ranges`
+- test `crates/midi/src/voices/tests.rs`: `a_per_note_message_that_names_no_note_reaches_every_note_on_its_key`, `a_detached_note_keeps_its_values_when_its_key_s_change`, `a_reset_that_names_no_note_resets_the_notes_on_its_key`
+- test `examples/midi-probe/tests/probe.rs`: `a_keys_pressure_that_no_host_named_reaches_the_note_on_it`
+- `crates/audio/src/frame.rs`: `AddSample`
+- `crates/audio/src/audio.rs`: `Audio::reborrow`
+- `crates/host/src/spans.rs`: module
+- `crates/host/src/play.rs`: module, `Play`, `Sound`, `Sound::difference`, `HostNote`
+- test `examples/synth/tests/synth.rs`: `the_sound_is_the_same_whatever_the_block_size`, `a_phrase_sounds_the_same_however_the_host_sends_it`
+- test `examples/synth/tests/alloc_gate.rs`: module
+- test `crates/midi/src/voices/tests.rs`: module
+- test `crates/midi/src/voices/audio.rs`: `the_centre_is_full_level_on_both_sides_and_a_side_fades_away_from_it`
 
 ### D118. The computer's MIDI devices on Linux
 
