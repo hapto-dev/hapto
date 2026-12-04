@@ -22,15 +22,55 @@ mod worker;
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub(crate) use input::Input;
 pub(crate) use output::Output;
 use seq::{Address, Caps, Client, PortEntry, Streams, Version};
 pub(crate) use signal::Signal;
-pub(crate) use watch::Watch;
+use watch::Watch;
 
 use crate::id::{Device, DeviceId, Direction, named};
+use crate::{ApiError, MidiApi};
+
+/// The sequencer's list, and the watch that marks it when it may have
+/// changed.
+#[derive(Debug)]
+pub(crate) struct Reader {
+    /// Keeps the System client's announcements coming, or `None` if the
+    /// sequencer can't be watched.
+    watch: Option<Watch>,
+}
+
+impl Reader {
+    pub(crate) fn new(marked: Arc<AtomicBool>) -> Option<Reader> {
+        Some(Reader {
+            watch: Watch::new(marked),
+        })
+    }
+
+    pub(crate) fn with_api(api: MidiApi, marked: Arc<AtomicBool>) -> Result<Reader, ApiError> {
+        match api {
+            MidiApi::Alsa => Ok(Reader {
+                watch: Watch::new(marked),
+            }),
+            _ => Err(ApiError::NotOnThisSystem),
+        }
+    }
+
+    pub(crate) fn api(&self) -> MidiApi {
+        MidiApi::Alsa
+    }
+
+    pub(crate) fn list(&self) -> Vec<Device> {
+        list()
+    }
+
+    pub(crate) fn is_watched(&self) -> bool {
+        self.watch.is_some()
+    }
+}
 
 /// A listed port, with its address, name, key and client's MIDI version.
 #[derive(Debug, Clone)]

@@ -74,7 +74,7 @@ use std::marker::PhantomData;
 use std::process::ExitCode;
 
 use hapto_host::Plugin;
-pub use hapto_midi_devices::{Device, DeviceId, Direction};
+pub use hapto_midi_devices::{Device, DeviceId, Direction, MidiApi};
 
 use crate::routing::Filters;
 
@@ -149,6 +149,8 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// filter passes, none by default. The app asks a filter of each device that
 /// the system lists, now and later, and the devices that pass open as they
 /// come and close as they go, each with a line.
+/// [`with_midi_api`](Self::with_midi_api) sets the API that the app reaches
+/// MIDI devices through.
 /// [`with_audio`](Self::with_audio) sets the audio system that the app plays
 /// through when its command line names none. [`main`] is
 /// `App::<P>::new().run()`.
@@ -200,6 +202,9 @@ pub fn main<P: Plugin>() -> ExitCode {
 ///     let app = hapto_standalone::App::<MyPlugin>::new()
 ///         .with_midi_inputs(|device| device.name().contains("Xkey"))
 ///         .with_midi_outputs(|device| device.name().starts_with("loopMIDI"));
+///     // WinMM on Windows, even where Windows MIDI Services is available.
+///     #[cfg(windows)]
+///     let app = app.with_midi_api(hapto_standalone::MidiApi::Winmm);
 ///     // ALSA on Linux, even where PipeWire is running.
 ///     #[cfg(target_os = "linux")]
 ///     let app = app.with_audio("ALSA");
@@ -209,6 +214,7 @@ pub fn main<P: Plugin>() -> ExitCode {
 pub struct App<P: Plugin> {
     filters: Filters,
     audio: Option<String>,
+    midi_api: Option<MidiApi>,
     plugin: PhantomData<fn() -> P>,
 }
 
@@ -217,6 +223,7 @@ impl<P: Plugin> std::fmt::Debug for App<P> {
         f.debug_struct("App")
             .field("plugin", &P::INFO.name)
             .field("audio", &self.audio)
+            .field("midi_api", &self.midi_api)
             .finish_non_exhaustive()
     }
 }
@@ -235,6 +242,7 @@ impl<P: Plugin> App<P> {
         App {
             filters: Filters::default(),
             audio: None,
+            midi_api: None,
             plugin: PhantomData,
         }
     }
@@ -283,6 +291,19 @@ impl<P: Plugin> App<P> {
         self
     }
 
+    /// Sets the API that the app reaches MIDI devices through, in place of the
+    /// best one that the computer has.
+    ///
+    /// With [`MidiApi::Winmm`], an app on Windows stays on WinMM even where
+    /// Windows MIDI Services is available. For a plugin that takes or sends
+    /// MIDI, the app checks the API as it starts, and fails with the reason if
+    /// the computer can't reach MIDI devices through `api`.
+    #[must_use]
+    pub fn with_midi_api(mut self, api: MidiApi) -> Self {
+        self.midi_api = Some(api);
+        self
+    }
+
     /// Reads the command line and runs the app until its window closes.
     ///
     /// Returns the exit code, which is failure, with the reason printed, if
@@ -310,7 +331,7 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
         #[cfg(not(hapto_dev_host))]
         anyhow::bail!("--host needs hapto-standalone's dev-host feature");
     }
-    app::run::<P>(&options, app.filters)
+    app::run::<P>(&options, app.filters, app.midi_api)
 }
 
 #[cfg(not(hapto_app))]

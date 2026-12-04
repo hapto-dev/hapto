@@ -1,7 +1,7 @@
 //! Sets the `hapto_backend` cfg where the crate has a backend, which is
-//! WinMM on Windows, ALSA's sequencer on Linux and CoreMIDI on macOS. Linux
-//! and macOS have none under Miri, because Miri can't call into alsa-lib or
-//! CoreMIDI.
+//! WinMM and Windows MIDI Services on Windows, ALSA's sequencer on Linux and
+//! CoreMIDI on macOS. Linux and macOS have none under Miri, because Miri
+//! can't call into alsa-lib or CoreMIDI.
 //!
 //! Code that only a backend uses is built where the cfg is set, and the
 //! `none` backend where it isn't.

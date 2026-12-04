@@ -10,10 +10,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use anyhow::Context as _;
 use hapto_host::MAX_EVENTS;
 use hapto_midi_devices::{
-    Device, DeviceId, Devices, Direction, Inputs, InputsReader, OpenDevices, OpenError, Outputs,
-    OutputsWriter,
+    Device, DeviceId, Devices, Direction, Inputs, InputsReader, MidiApi, OpenDevices, OpenError,
+    Outputs, OutputsWriter,
 };
 
 use crate::block::Dropped;
@@ -76,11 +77,34 @@ pub(crate) struct Midi {
 }
 
 impl Midi {
-    /// Reads the system's list, opening nothing yet, for a plugin that
-    /// `takes` MIDI or `sends` it, with the devices that `filters` pass.
-    pub(crate) fn new(name: &'static str, takes: bool, sends: bool, filters: Filters) -> Midi {
-        Midi {
-            devices: Devices::new(),
+    /// Reads the system's list for a plugin that `takes` MIDI or `sends` it,
+    /// and opens nothing yet.
+    ///
+    /// The list is read through `api`, or through the best API that the
+    /// computer has if `api` is `None`, and a line names the API. The devices
+    /// that `filters` pass open later.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error, with the reason, if the computer can't reach devices
+    /// through `api`.
+    pub(crate) fn new(
+        name: &'static str,
+        takes: bool,
+        sends: bool,
+        filters: Filters,
+        api: Option<MidiApi>,
+    ) -> anyhow::Result<Midi> {
+        let devices = match api {
+            None => Devices::new(),
+            Some(api) => Devices::with_api(api)
+                .with_context(|| format!("{name}: MIDI devices through {api}"))?,
+        };
+        if let Some(api) = devices.api() {
+            eprintln!("{name}: MIDI devices through {api}");
+        }
+        Ok(Midi {
+            devices,
             inputs: None,
             outputs: None,
             said: Said::default(),
@@ -93,7 +117,7 @@ impl Midi {
             takes,
             sends,
             name,
-        }
+        })
     }
 
     /// Opens the devices that the filters pass again for a new stream, and

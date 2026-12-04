@@ -14,6 +14,7 @@ use anyhow::{Context as _, Result};
 use hapto_host::layout::Width;
 use hapto_host::standalone::{Standalone, StandaloneEditor};
 use hapto_host::{Plugin, Size};
+use hapto_midi_devices::MidiApi;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
@@ -59,13 +60,17 @@ pub(crate) enum Wake {
 }
 
 /// Runs `P` standalone until its window closes, opening the MIDI devices
-/// that `filters` pass.
+/// that `filters` pass, through `api` where it names one.
 ///
 /// # Errors
 ///
-/// Returns an error if there is no audio device or window, or an activation
-/// is refused.
-pub(crate) fn run<P: Plugin>(options: &Options, filters: Filters) -> Result<ExitCode> {
+/// Returns an error if there is no audio device or window, the computer
+/// can't reach MIDI devices through `api`, or an activation is refused.
+pub(crate) fn run<P: Plugin>(
+    options: &Options,
+    filters: Filters,
+    api: Option<MidiApi>,
+) -> Result<ExitCode> {
     #[cfg(target_os = "linux")]
     check_xkbcommon_x11()?;
     let event_loop = EventLoop::<Wake>::with_user_event()
@@ -84,10 +89,12 @@ pub(crate) fn run<P: Plugin>(options: &Options, filters: Filters) -> Result<Exit
         eprintln!("{line}");
     }
     // Only a plugin that takes MIDI opens the computer's inputs, and only one
-    // that sends MIDI its outputs, because WinMM lets one app at a time hold
-    // a device.
+    // that sends MIDI its outputs, because WinMM, where Windows MIDI Services
+    // doesn't share the devices, lets one app at a time hold a device.
     let (takes, sends) = (P::INFO.midi_input, P::INFO.midi_output);
-    let mut midi = (takes || sends).then(|| Midi::new(P::INFO.name, takes, sends, filters));
+    let mut midi = (takes || sends)
+        .then(|| Midi::new(P::INFO.name, takes, sends, filters, api))
+        .transpose()?;
     let system = AudioSystem::new(options.audio.as_deref(), P::INFO.name, P::INFO.id)?;
     let audio = start_audio(&system, &plugin, options.signal, midi.as_mut())?;
     let mut app = App {

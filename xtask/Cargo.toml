@@ -14,10 +14,17 @@ publish.workspace = true
 
 [features]
 default = ["generate"]
-# `gen` and its drift gate need the crates whose files they write. The
+# `gen` and its drift gate need the crates whose files they write, and
+# windows-bindgen, which writes the Windows MIDI Services bindings. The
 # checks of Rust source (`scan`, `defs`, `wrap`) need none of them, so a lane
 # that only reads source builds xtask with `--no-default-features`.
-generate = ["dep:hapto-bridge", "dep:hapto-example-eq", "dep:hapto-host", "dep:hapto-params"]
+generate = [
+    "dep:hapto-bridge",
+    "dep:hapto-example-eq",
+    "dep:hapto-host",
+    "dep:hapto-params",
+    "dep:windows-bindgen",
+]
 
 [dependencies]
 # `span-locations` gives every token its byte range, which is how the source
@@ -29,6 +36,8 @@ hapto-bridge = { workspace = true, features = ["typescript"], optional = true }
 hapto-example-eq = { path = "../examples/eq", default-features = false, optional = true }
 hapto-host = { workspace = true, features = ["cabi"], optional = true }
 hapto-params = { workspace = true, optional = true }
+# Reads Windows metadata on any system, and runs rustfmt on what it writes.
+windows-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
 hapto-testkit.workspace = true

@@ -1557,6 +1557,53 @@ its old component, and that the SSH hint followed every failure of `auval`. The
 owner chose to fix all of them, to run `auval` out of process too, and to bind
 the two crates' copies of the record's format with a golden record.
 
+### D124. The computer's MIDI devices through Windows MIDI Services
+
+[The decision](decisions.md#d124-the-computers-midi-devices-through-windows-midi-services)
+
+On 2026-12-04 the owner asked for MIDI 2.0 on Windows. That day, Microsoft's
+In-box Preview 15 fixed the `Windows.Devices.Midi2` API for shipping in
+Windows, whose surface Preview 11 had locked. A survey of a Windows 11 26H2
+guest found that neither the Tools nor the Transports package of Previews 14
+and 15 registers the API for other programs. It also found that
+`windows-bindgen` 0.65 and 0.66 write bindings for the API that don't compile,
+which windows-rs fixed in 0.101. A Rust program built on Windows 10 listed the
+guest's endpoints with the package's DLL beside it and panicked without it.
+
+The owner chose to pick the backend at run time, with WinMM wherever Windows
+MIDI Services can't be used, and to let an author force WinMM in code. The
+plan's eleven decisions were set out on a page with a recommendation each, and
+the owner picked every recommendation. Three of them had changed in the
+discussion:
+
+- The DLL. The owner first chose to ship it with every app. Microsoft's terms
+  bind whoever ships it, so it became an author's choice that Hapto's examples
+  make.
+- The bindings. Generating WinMM's too was first recommended, until the
+  lockfile showed that cpal, wry and webview2-com share WinMM's `windows`
+  crate.
+- MIDI in. The COM extensions were first recommended, until Microsoft's client
+  code showed that both paths deliver the service's buffer with one timestamp,
+  so they differ only in cost on the service's thread.
+
+An audit of the first pull request by three reviewers, the same day, found
+that a PC with the API would list no devices, that dropping the last list
+waited for a service that was still starting, and that a disabled service
+passed the checks. The owner chose these changes:
+
+- `Devices::new` stays on WinMM until the backend lists devices.
+- The backend thread runs for the whole process and is never joined, in place
+  of one that the last list joined.
+- Hybrid mode uses Windows MIDI Services, as Microsoft's detection sample
+  does, in place of WinMM, which the plan's sixth decision had said.
+- `Devices::through` and `MidiApi::WinMm` became `Devices::with_api` and
+  `MidiApi::Winmm`, for Rust's naming guidelines.
+
+The audit also added the sample's check of the service's configuration,
+`ApiError` in place of `None`, the calls into the API as methods of the value
+that the detection makes, and all six of Microsoft's go-live terms in the
+record.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

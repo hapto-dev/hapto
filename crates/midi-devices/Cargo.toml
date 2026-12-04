@@ -15,16 +15,23 @@ publish.workspace = true
 [dependencies]
 hapto-ump.workspace = true
 
-# The WinMM backend: MIDI 1.0 devices, the system's notice that the list
-# changed, and the thread that hands SysEx buffers back.
+# The WinMM backend's MIDI 1.0 devices, the notification that the list
+# changed, and the thread that returns SysEx buffers. The checks that choose
+# Windows MIDI Services read the Windows build and the MIDI service's
+# configuration through it too. The Windows MIDI Services bindings call
+# windows-core.
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
+    "Wdk_System_SystemServices",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Media_Audio",
     "Win32_Media_Multimedia",
     "Win32_Security",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
+windows-core.workspace = true
 
 # The ALSA backend: the sequencer's clients, ports and events, alsa-lib's
 # MIDI event parser, and the poll and eventfd its threads wait on.

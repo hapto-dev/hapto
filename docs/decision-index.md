@@ -1777,6 +1777,35 @@ move its line here; when a decision gains code, add one.
 - test `crates/cli/src/bundle/tests.rs`: `refused_copies_give_one_set_of_commands_that_rescans_after_a_component`, `every_failed_install_is_reported_with_the_commands_last`, `a_bundle_moves_into_place_only_once_it_is_whole`, `a_bundle_that_a_build_no_longer_makes_is_removed`
 - test `crates/cli/src/validate/tests.rs`: `auval_runs_strictly_on_the_component_s_codes_in_process_and_out_of_process`, `the_ssh_hint_is_added_only_when_auval_did_not_find_the_component`, `the_output_of_a_validator_whose_hint_reads_it_is_kept`, `every_validator_that_failed_is_reported`
 
+### D124. The computer's MIDI devices through Windows MIDI Services
+
+[Record section](decisions.md#d124-the-computers-midi-devices-through-windows-midi-services)
+
+- `crates/midi-devices/src/lib.rs`: module
+- `crates/midi-devices/src/api.rs`: module, `MidiApi`, `ApiError`
+- `crates/midi-devices/src/devices.rs`: `Devices::new`, `Devices::with_api`, `Devices::api`, `Devices::reading`
+- `crates/midi-devices/src/windows_backend.rs`: module, `Reader`, `Reader::new`, `Reader::with_api`
+- `crates/midi-devices/src/winmm/mod.rs`: `Reader`
+- `crates/midi-devices/src/alsa/mod.rs`: `Reader`
+- `crates/midi-devices/src/coremidi/mod.rs`: `Reader`
+- `crates/midi-devices/src/none.rs`: `Reader`
+- `crates/midi-devices/src/midi_services/mod.rs`: module, `Reader`, `Reader::new`
+- `crates/midi-devices/src/midi_services/detect.rs`: module, `Detected`, `Detected::ensure_service_available`, `detect`, `check`, `FIRST_BUILD`, `supported`, `usable`, `build`, `service_enabled`, `start_type`, `Handle`
+- `crates/midi-devices/src/midi_services/worker.rs`: module, `SERVICE`, `ServiceState`, `start`, `run`, `report`, `OnPanic`
+- `crates/midi-devices/src/midi_services/bindings.rs`: `MidiApi`, `MidiApiMode`
+- `crates/midi-devices/build.rs`: module
+- `crates/midi-devices/Cargo.toml`: `windows-core`, `Wdk_System_SystemServices`, `Win32_System_Services`, `Win32_System_SystemInformation`
+- `Cargo.toml`: `windows-core`, `windows-bindgen`
+- `xtask/Cargo.toml`: `windows-bindgen`
+- `xtask/src/generate.rs`: `midi_services_bindings`, `MIDI_SERVICES_METADATA`, `MIDI_SERVICES_TYPES`, `MIDI_SERVICES_HEADER`
+- `.gitattributes`: `winmd`
+- `crates/standalone/src/lib.rs`: `App::with_midi_api`
+- `crates/standalone/src/app.rs`: `run`
+- `crates/standalone/src/midi.rs`: `Midi::new`
+- `scripts/run-midi-services-tests.sh`: `version`, `sha256`, `run`
+- test `crates/midi-devices/src/midi_services/tests.rs`: module, `with_the_api_a_list_reads_through_windows_midi_services`, `without_the_api_a_list_reads_through_winmm`
+- test `crates/midi-devices/src/midi_services/detect.rs`: `the_api_is_supported_from_build_26200`, `legacy_mode_and_a_disabled_service_rule_it_out_and_hybrid_mode_does_not`, `detection_returns_on_any_pc_without_a_panic`
+
 ## Parameters
 
 ### P1. One store per parameter

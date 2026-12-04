@@ -1,8 +1,5 @@
 //! The WinMM backend, which opens Windows' MIDI 1.0 devices through the API
 //! that every Windows has.
-//!
-//! Its system calls are the crate's only `unsafe` code, and each says why it
-//! is sound.
 
 mod input;
 mod output;
@@ -10,6 +7,8 @@ mod signal;
 mod watch;
 
 use std::ffi::c_void;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use windows::Win32::Media::Audio::{
     HMIDIIN, HMIDIOUT, MIDIINCAPSW, MIDIOUTCAPSW, midiInGetDevCapsW, midiInGetNumDevs,
@@ -21,7 +20,7 @@ use windows::Win32::Media::Multimedia::{DRV_QUERYDEVICEINTERFACE, DRV_QUERYDEVIC
 pub(crate) use input::Input;
 pub(crate) use output::Output;
 pub(crate) use signal::Signal;
-pub(crate) use watch::Watch;
+use watch::Watch;
 
 use crate::error::OpenError;
 use crate::id::{Device, DeviceId, Direction, named};
@@ -45,8 +44,32 @@ const RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(20);
 /// from asking for a large buffer. The number is JUCE's, taken untested.
 const PATH_UNITS: usize = 512;
 
+/// WinMM's list, and the watch that marks it when it may have changed.
+#[derive(Debug)]
+pub(crate) struct Reader {
+    /// Keeps the system's notifications coming, or `None` if they couldn't
+    /// be registered.
+    watch: Option<Watch>,
+}
+
+impl Reader {
+    pub(crate) fn new(marked: Arc<AtomicBool>) -> Reader {
+        Reader {
+            watch: Watch::new(marked),
+        }
+    }
+
+    pub(crate) fn list(&self) -> Vec<Device> {
+        list()
+    }
+
+    pub(crate) fn is_watched(&self) -> bool {
+        self.watch.is_some()
+    }
+}
+
 /// Returns every device, inputs first, each in WinMM's order.
-pub(crate) fn list() -> Vec<Device> {
+fn list() -> Vec<Device> {
     let mut devices: Vec<Device> = listed(Direction::Input)
         .into_iter()
         .map(|(device, _)| device)

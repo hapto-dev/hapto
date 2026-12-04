@@ -8,18 +8,31 @@ use std::sync::atomic::AtomicBool;
 use crate::error::OpenError;
 use crate::id::Device;
 use crate::ring::{Consumer, Producer, Reading};
+use crate::{ApiError, MidiApi};
 
-pub(crate) fn list() -> Vec<Device> {
-    Vec::new()
-}
-
-/// A watch that never starts, because an empty list never changes.
+/// A reader that can't exist, because no backend reads a list here.
 #[derive(Debug)]
-pub(crate) struct Watch;
+pub(crate) enum Reader {}
 
-impl Watch {
-    pub(crate) fn new(_marked: Arc<AtomicBool>) -> Option<Watch> {
+impl Reader {
+    pub(crate) fn new(_marked: Arc<AtomicBool>) -> Option<Reader> {
         None
+    }
+
+    pub(crate) fn with_api(_api: MidiApi, _marked: Arc<AtomicBool>) -> Result<Reader, ApiError> {
+        Err(ApiError::NotOnThisSystem)
+    }
+
+    pub(crate) fn api(&self) -> MidiApi {
+        match *self {}
+    }
+
+    pub(crate) fn list(&self) -> Vec<Device> {
+        match *self {}
+    }
+
+    pub(crate) fn is_watched(&self) -> bool {
+        match *self {}
     }
 }
 

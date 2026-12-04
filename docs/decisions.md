@@ -151,7 +151,7 @@ comments never cite an id: they state the reason in words, and
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
 | D113 | [Where do the audio types live? (D112)](#d113-the-audio-types-crate) | In `hapto-audio`, a core crate of layer 1 beside `hapto-params` and `hapto-ump`, which `hapto-host` re-exports, so code that only writes audio, such as a voice, needs no host. | decided |
 | D114 | [Which MIDI does Hapto pass inside, and how does MIDI 1.0 reach it? (D10, D23, D70)](#d114-midi-20-inside) | MIDI 2.0: `ChannelVoice` reads and writes MIDI 2.0's channel voice messages alone. The engine upgrades MIDI 1.0 on the way in with `Upgrade`, for every exporter, and an exporter downgrades with `Downgrade` only for a destination that takes MIDI 1.0 alone, both by the specification's Default Translation. Each packet keeps its `Origin`, so learn reads a value upgraded from MIDI 1.0 at the width it was sent at. | to confirm |
-| D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM, ALSA's sequencer (D118) and CoreMIDI (D121) are its backends so far. | to confirm |
+| D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM, Windows MIDI Services (D124), ALSA's sequencer (D118) and CoreMIDI (D121) are its backends so far. | to confirm |
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D117 | [How does an instrument give its notes voices? (D112, D116)](#d117-an-instruments-voices) | `hapto-midi`'s `Poly`, which gives each note one of the plugin's `Voice`s and plays a block with them: it cuts the block at each message, acts on it and renders the voices between. A voice renders by the note's `Expression`, its pitch, pressure, timbre, damper and pan from every source combined, into a `VoiceAudio`: the span's audio in the processor's own layout, whose frames place a mono voice by its pan. Notes are named by id, a key may sound twice, per-note controllers belong to the key as MIDI 2.0 keeps them, the pedals are continuous, and controllers 120 to 127 act as MIDI 1.0 defines them. | decided |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
@@ -160,6 +160,7 @@ comments never cite an id: they state the reason in words, and
 | D121 | [How does the app reach a Mac's MIDI devices? (D114, D115, D118)](#d121-the-computers-midi-devices-on-macos) | Through CoreMIDI. The app has one client, made on a thread of its own that runs its run loop, with an input port for each open source and an output port and a thread for each open destination. An input port receives the source's own MIDI version, so a MIDI 1.0 device goes through D114's `Upgrade` as on Windows and Linux, and a MIDI 2.0 device's packets arrive as they came. Every packet keeps the time that CoreMIDI stamped it with. An output's thread hands CoreMIDI each message once it is due, and an output's close ends only the notes and pedals that it left on. A device's endpoint is keyed by CoreMIDI's unique id and a virtual endpoint by its name. | to confirm |
 | D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come. | to confirm |
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
+| D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it and through WinMM otherwise, and an app can ask for WinMM. The bindings are generated from Microsoft's metadata, and one backend thread for the process owns the backend's objects in the service. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole, and an author chooses whether to ship Microsoft's DLL. The backend lists no devices yet. | decided |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -4072,10 +4073,14 @@ forbids.
 **Rust.** Through `hapto-midi-devices`, Hapto's own device layer: a crate of
 layer 4 that only the app links, so a plugin in a host never sees a device. It
 speaks UMP alone, whatever the system's API carries, and builds a backend for
-each system it serves. These are WinMM on Windows, which carries MIDI 1.0 alone,
-ALSA's sequencer on Linux (D118) and CoreMIDI on macOS (D121). Windows MIDI
-Services, which carries MIDI 2.0 on Windows 11 25H2 and later, is not built yet,
-and any other platform has no backend and lists no devices. Its calls into the
+each system it serves:
+
+- WinMM on Windows, which carries MIDI 1.0;
+- Windows MIDI Services beside WinMM, on Windows 11 25H2 and later (D124);
+- ALSA's sequencer on Linux (D118);
+- CoreMIDI on macOS (D121).
+
+Any other platform has no backend and lists no devices. Its calls into the
 system are a boundary of their own: `unsafe` is allowed in the backend's module
 alone, under the exporters' rules.
 
@@ -5450,6 +5455,184 @@ once does not reach the block whole.
   would count a note-off as sent before CoreMIDI sent it, so a close that
   cancelled the note-off would leave its note on.
 - A close that turns notes off, for D118's reason.
+
+### D124. The computer's MIDI devices through Windows MIDI Services
+
+**Question and C++ Seam.** How does the app reach MIDI 2.0 devices on
+Windows? (D115, D118) The C++ Seam had no app, and JUCE's device layer reaches
+Windows' devices through WinMM and the WinRT MIDI 1.0 API, which carry MIDI 1.0
+alone. Windows MIDI Services, the Windows MIDI service and its API
+`Windows.Devices.Midi2`, carries MIDI 1.0 and MIDI 2.0 devices as UMP on
+Windows 11 25H2 and later. Microsoft has locked the API and plans to make it
+part of Windows in 2027. Until then no installer makes it available to other
+programs, so an app has the API only from Microsoft's
+`Windows.Devices.Midi2.dll` and `.pri` beside its EXE.
+
+**Rust.** On Windows the device layer has two backends, WinMM and Windows MIDI
+Services, and a list reads through one of them for its whole life.
+`Devices::with_api` reads through the `MidiApi` that an app asks for, or
+returns an `ApiError` that says why the computer can't reach devices through
+it. An app keeps to WinMM by passing `MidiApi::Winmm` to `Devices::with_api`,
+or to `hapto-standalone`'s `App::with_midi_api`, and the standalone app fails
+as it starts, with the reason, if the API that it asks for isn't available.
+`Devices::new` is to read through Windows MIDI Services wherever `with_api` can
+open it, and through WinMM otherwise. The choice is made on the PC that the
+app runs on, whatever system built it, because the bindings come from metadata
+in the repository and the API is loaded at run time.
+
+Windows MIDI Services opens when these checks pass, in this order:
+
+- The Windows build, which `RtlGetVersion` returns, is 26200 (Windows 11 25H2)
+  or later. Windows 11 24H2 runs the same code but never gets the API, so only
+  the build tells them apart.
+- The API's class loads, from Windows' own copy or from one beside the app.
+  The check calls `windows_core::factory`, which returns an error, because a
+  generated call into the API panics when the API is missing.
+- Windows MIDI Services isn't set to its Legacy mode, which turns the service
+  off. The mode is a registry value, which the service and the drivers read
+  too.
+- The MIDI service, `midisrv`, exists and isn't disabled, which the service
+  manager reports without starting it.
+
+These are the checks of Microsoft's own detection sample, which also uses
+Windows MIDI Services in Hybrid mode. In that mode, devices on older MIDI 1.0
+drivers reach only WinMM, and devices on the service's own driver, MIDI 2.0
+devices among them, reach only Windows MIDI Services, so a list in Hybrid mode
+holds the second set. The answer is cached for the life of the process. The
+calls into the API's static class are methods of the value that only the
+detection makes, so no generated call runs before the API has loaded. That
+value proves that the API's first interfaces loaded, so a call through an
+interface that a later release added checks for that interface first.
+
+The checks run on the caller's thread, and none of them waits for the service.
+One backend thread makes every other call into the API, and owns every object
+that the backend holds in the service. It starts the first time a list needs
+it and runs for the rest of the process, as Microsoft advises for a library's
+session. It runs in the multithreaded apartment, which then stays for the
+process, so no COM reference outlives it. It starts the service when the
+service isn't running, which can take seconds. Nothing waits for the thread or
+joins it, so neither a list that drops nor the app's exit waits for the
+service, and a panic on the thread is kept as the service's state. A list on
+the backend starts empty and fills once the thread has read the endpoints, as
+an ALSA list fills once the sequencer is ready.
+
+No version of the `windows` crate has `Windows.Devices.Midi2`. So `cargo xtask
+gen` writes the bindings with `windows-bindgen` 0.101 from the package's
+`Windows.Devices.Midi2.winmd`, which the repository carries, and the drift gate
+checks them. Older generators write bindings for this API that don't compile.
+The generated code calls `windows-core` 0.101, and the bindings for the
+endpoint list will also call its collection and time crates at that version.
+WinMM and the checks keep the `windows` 0.62 that cpal, wry and webview2-com
+share, so the build holds two versions of `windows-core`.
+
+The endpoints become devices as D118's ports do on Linux:
+
+- A MIDI 1.0 endpoint is listed once for each cable in each direction, and its
+  input's messages move to group 1 for D114's upgrade, as a WinMM port's do.
+- A MIDI 2.0 endpoint is listed once in each direction, with all its groups.
+  Its groups are named from its function blocks where it has them, and from its
+  group terminal blocks otherwise, and the two are never merged.
+- A USB device with a serial number is keyed by its vendor, product and
+  serial, as on Linux, and any other device by its endpoint id.
+- The list follows the endpoint watcher, and a device's name can change,
+  because a MIDI 2.0 endpoint's blocks and their names arrive and change after
+  it appears.
+- The service's diagnostics loopback endpoints stay out of the list.
+
+Each endpoint has one connection, which its inputs and outputs share through a
+reference count. Its messages arrive through the connection's
+`MessageReceived` event, one at a time, in the app's process, and the handler
+copies each into its input's ring at the service's timestamp. An output's
+thread and its feed send through the connection's
+`SendMultipleMessagesWordArray`. A send is split only between packets, at the
+connection's size limit, and stops at the first send that fails. A MIDI 2.0
+endpoint gets the block's MIDI 2.0 as it is, and a MIDI 1.0 endpoint gets
+D114's downgrade.
+
+`cargo hapto` puts Microsoft's DLL and `.pri` beside an app's EXE only when the
+app's `[package.metadata.hapto]` turns that on, and Hapto's examples turn it
+on. Whoever ships the DLL takes on Microsoft's go-live terms, so the author of
+each app that ships it, and Hapto for the example builds that it hands out,
+agrees to these:
+
+- The app can be updated to remove the DLL once Windows has the API.
+- The app is updated with each further preview of the API.
+- The app's customers are told that it uses a preview API, until the DLL is
+  removed.
+- The DLL doesn't ship to Windows older than 11 25H2.
+- Bugs go to Microsoft's MIDI repository on GitHub.
+- Once the app is built against the API that ships in Windows, its customers
+  are told about the new version.
+
+Microsoft also asks that the DLL not stay on a PC whose Windows has the API.
+Once Windows has it, Windows uses its own copy and a release of Hapto stops
+shipping the DLL, but only an app's own update removes the DLL from the PCs
+that have it. The DLL also needs the Visual C++ runtime, which a Rust EXE
+alone doesn't.
+
+The backend's tests that need the service run on a PC with Windows 11 25H2 or
+later through `scripts/run-midi-services-tests.sh`. The script builds them on
+another Windows, fetches Microsoft's package at a pinned version and checksum,
+and runs them over SSH, once with the DLL beside them and once without it.
+GitHub's Windows runners run Windows Server, which the API doesn't support, so
+CI builds the backend and checks its bindings but runs none of those tests.
+
+Open: the backend lists and opens no devices yet, so `Devices::new` reads
+through WinMM. The paragraphs on the endpoints, the connections and the DLL
+say how it will list and open them.
+
+Open: a list through Windows MIDI Services misses the devices that only WinMM
+reaches, such as the GS Wavetable Synth and software that installs as a WinMM
+driver, and in Hybrid mode the devices on older MIDI 1.0 drivers. A list
+through both APIs would cover them.
+
+Open: a SysEx sent in pieces over several sends can interleave with another
+app's SysEx on the same group, and no device here has measured what a long
+SysEx does to a slow MIDI 1.0 cable through the service. So how an output
+sends a long SysEx is undecided.
+
+Open: Microsoft's terms forbid shipping the DLL to Windows older than 11 25H2,
+but an app is built once for every version of Windows.
+
+Open: where `cargo hapto` lays out an app's EXE for shipping, and where it gets
+the DLL, are undecided.
+
+Open: the app doesn't yet say which copy of the API it uses, Windows' own or
+the one beside it, which the term on telling customers needs.
+
+**Alternatives.** The alternatives were:
+
+- Waiting for Windows to have the API, with no DLL in any app, which leaves
+  MIDI 2.0 until 2027.
+- Shipping the DLL with every app, which has every author take on Microsoft's
+  terms, often without knowing it.
+- A backend chosen when Hapto compiles, which can't serve Windows 10 and
+  Windows 11 from one build.
+- A process-wide setting that forces WinMM. A choice made for each list keeps
+  the list consistent with the devices opened from it.
+- WinMM in Hybrid mode, which keeps the devices on older drivers but hides
+  MIDI 2.0 devices, the opposite of Microsoft's own detection.
+- Starting the service as part of the choice, as Microsoft's sample does,
+  which would keep the caller's thread waiting for seconds.
+- A backend thread for each set of users, joined when the last of them drops,
+  which keeps the main thread waiting for a service that is still starting and
+  opens a new session each time.
+- The COM extensions' callback for MIDI in. It hands over the same buffer with
+  the same timestamp and allocates nothing, but it needs interfaces declared by
+  hand and `unsafe` code, and a virtual device's own connection needs the
+  events anyway.
+- Generating WinMM's bindings too, or moving WinMM to `windows` 0.101, which
+  would compile a second copy of the `windows` crate beside cpal's and wry's.
+- Every endpoint listed whole, MIDI 1.0 included, which makes a four-cable
+  interface one input.
+- Each group listed as its own device, so the list changes whenever a MIDI 2.0
+  endpoint's blocks change.
+- The endpoint id as every device's key, which may not hold when a device
+  moves to another USB socket.
+- The service's scheduler in place of the output thread. No other backend has
+  a scheduler like it.
+
+[History](decision-history.md#d124-the-computers-midi-devices-through-windows-midi-services)
 
 ## How to read this
 

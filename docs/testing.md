@@ -38,6 +38,7 @@ cargo test -p hapto-example-gain --test page -- --ignored              # by hand
 cargo build -p hapto-webview --features helper --bin hapto-webview-helper && xvfb-run -a cargo test -p hapto-standalone --features dev-host --test app   # by hand on Linux, and in the linux lane: the app and its dev host in Xvfb, with the helper that the build puts in the target folder
 cargo test -p hapto-standalone --features dev-host --test app   # by hand on macOS, and in the macOS leg of `rust`: the app and its dev host play a block to the default output, and each keeps its saved block when its stdin closes and when the app menu's Quit ends it
 cargo test -p hapto-midi-devices --test by_hand -- --ignored --nocapture --test-threads 1   # by hand on Windows, Linux and macOS: the computer's MIDI devices: their list, a chord on the system's synth at its times, every output, what a keyboard plays, a device replugged past every slot, and a device unplugged while notes go out to it; with a loopback port (HAPTO_LOOPBACK, HAPTO_LOOPBACK_IN), what the chord and every output sent coming back, a SysEx that an input's room holds, and the notes an output's and an input's close end. No test without a device can open an output, so only these show that `Outputs::open` marks the output's ring read at once
+HAPTO_MIDI_SERVICES_HOST=<user@pc> scripts/run-midi-services-tests.sh   # by hand, Windows, with SSH access to a PC on Windows 11 25H2 or later: builds the Windows MIDI Services backend's tests here and runs them on the PC. They check that a list opens through Windows MIDI Services and the service runs when Microsoft's DLL is beside the tests, and that a list can't open through it without the DLL
 cargo hapto build -p hapto-example-midi-probe --install   # by hand, Windows: the MIDI probe in a real host, its notes, expressions and controllers heard and every message echoed back out
 cmake -S .github/juce-adapter -B <folder> -DHAPTO_CHECK_PLUGIN=midi-probe -DHAPTO_CHECK_JUCE_COMMIT=<the commit bench/ pins>   # by hand, Windows: the same probe through the JUCE adapter, built with `cmake --build <folder> --config Release`
 cargo run -p hapto-example-midi-probe --features standalone   # by hand, Windows: the probe as an app on the computer's MIDI devices, its echo sent to the system's synth
@@ -148,13 +149,16 @@ What keeps that true:
 
 - **No detached threads.** A test runs its threads in `std::thread::scope` or
   joins them, so their panics reach it. A panic nobody joins is a failure
-  nobody sees. Library code detaches a thread in one place, the close of an
-  output in `hapto-midi-devices`. It waits about a second for the output's
-  thread and then leaves it behind, because a send stuck in a driver never
-  returns, and the close must not wait on it. Two tests leave a thread
-  behind. `crates/params/tests/drops.rs` runs each drop on a worker it gives
-  up on after a bound, and only when it fails, since the regression it pins
-  is a deadlock. And
+  nobody sees. Library code detaches a thread in two places, both in
+  `hapto-midi-devices`. The close of an output waits about a second for the
+  output's thread and then leaves it behind, because a send stuck in a driver
+  never returns, and the close must not wait on it. The backend thread of
+  Windows MIDI Services runs for the rest of the process and is never joined,
+  because it starts the service, which can take seconds. A panic there sets the
+  service's state, which a test that waits for the service reads. Two tests
+  leave a thread behind. `crates/params/tests/drops.rs` runs each drop on a
+  worker it gives up on after a bound, and only when it fails, since the
+  regression it pins is a deadlock. And
   `a_thread_that_never_ends_is_left_running_once_the_wait_is_over`
   (`crates/midi-devices/src/thread.rs`) leaves the thread under test running
   on purpose, and doesn't join the helper thread that runs the join, so a
@@ -620,6 +624,12 @@ The generated files are:
 - the example EQ's JUCE settings (`examples/eq/hapto-juce.cmake`);
 - the MIDI probe's JUCE settings (`examples/midi-probe/hapto-juce.cmake`),
   whose drift gate is its own `tests/juce_settings.rs`, as the gain's is.
+- the MIDI device layer's bindings to Windows MIDI Services
+  (`crates/midi-devices/src/midi_services/bindings.rs`), which `windows-bindgen`
+  writes from `crates/midi-devices/metadata/Windows.Devices.Midi2.winmd`. The
+  gate needs rustfmt on the path, because windows-bindgen formats its output
+  with rustfmt and leaves it unformatted, with no warning, when rustfmt is
+  missing.
 
 ## 5. A check that finds nothing fails
 

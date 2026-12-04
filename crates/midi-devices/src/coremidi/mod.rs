@@ -21,13 +21,54 @@ mod tests;
 mod time;
 mod watch;
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use endpoint::Endpoint;
 pub(crate) use input::Input;
 pub(crate) use output::Output;
 pub(crate) use signal::Signal;
-pub(crate) use watch::Watch;
+use watch::Watch;
 
 use crate::id::{Device, DeviceId, Direction, named};
+use crate::{ApiError, MidiApi};
+
+/// CoreMIDI's list, and the watch that marks it when it may have changed.
+#[derive(Debug)]
+pub(crate) struct Reader {
+    /// Marks the list at each of CoreMIDI's change notifications, or `None`
+    /// if the app has no client.
+    watch: Option<Watch>,
+}
+
+impl Reader {
+    pub(crate) fn new(marked: Arc<AtomicBool>) -> Option<Reader> {
+        Some(Reader {
+            watch: Watch::new(marked),
+        })
+    }
+
+    pub(crate) fn with_api(api: MidiApi, marked: Arc<AtomicBool>) -> Result<Reader, ApiError> {
+        match api {
+            MidiApi::CoreMidi => Ok(Reader {
+                watch: Watch::new(marked),
+            }),
+            _ => Err(ApiError::NotOnThisSystem),
+        }
+    }
+
+    pub(crate) fn api(&self) -> MidiApi {
+        MidiApi::CoreMidi
+    }
+
+    pub(crate) fn list(&self) -> Vec<Device> {
+        list()
+    }
+
+    pub(crate) fn is_watched(&self) -> bool {
+        self.watch.is_some()
+    }
+}
 
 /// Returns every device, inputs first, each in CoreMIDI's order.
 pub(crate) fn list() -> Vec<Device> {
