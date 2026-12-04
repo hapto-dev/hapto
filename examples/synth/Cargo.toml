@@ -23,13 +23,17 @@ au-codes = { subtype = "SmSy", manufacturer = "Hapt" }
 category = "instrument"
 
 [lib]
-# The cdylib is the VST3 module; the rlib lets tests drive it in-process.
+# The cdylib is the VST3 module, and on macOS the Audio Unit's module as
+# well. The rlib lets tests drive it in-process.
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["vst3"]
+default = ["vst3", "au"]
 # The VST3 module's entry points, through Hapto's exporter.
 vst3 = ["hapto-host/vst3"]
+# The Audio Unit's entry point, through Hapto's exporter, on macOS. Elsewhere
+# it builds nothing.
+au = ["hapto-host/au"]
 # The synth as an app of its own, played from the computer's MIDI inputs;
 # the module never links it.
 standalone = ["dep:hapto-standalone"]

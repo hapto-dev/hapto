@@ -13,11 +13,14 @@
 //!   note's pan.
 //!
 //! Its `cdylib` is a VST3 module through Hapto's exporter (the `vst3`
-//! feature, on by default), and the `standalone` feature makes it an app of
-//! its own, which plays the computer's MIDI inputs.
+//! feature) and, on macOS, an Audio Unit (the `au` feature), both on by
+//! default. The `standalone` feature makes it an app of its own, which plays
+//! the computer's MIDI inputs.
 
 #[cfg(feature = "vst3")]
 hapto_host::export_vst3!(Synth);
+#[cfg(feature = "au")]
+hapto_host::export_au!(Synth);
 
 use std::f32::consts::TAU;
 
