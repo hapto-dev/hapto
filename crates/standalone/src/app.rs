@@ -111,9 +111,9 @@ pub(crate) fn run<P: Plugin>(options: &Options, filters: Filters) -> Result<Exit
         session,
         plugin,
     };
-    let ran = event_loop.run_app(&mut app);
-    app.finish();
-    ran.context("the window's event loop")?;
+    event_loop
+        .run_app(&mut app)
+        .context("the window's event loop")?;
     match app.failed {
         Some(reason) => Err(reason),
         None => Ok(ExitCode::SUCCESS),
@@ -517,10 +517,11 @@ impl<P: Plugin> App<P> {
         }
     }
 
-    /// Keeps the saved block and tears down in order.
+    /// Keeps the saved block and tears down in order: the audio and the MIDI
+    /// devices, then the editor, then the window.
     fn finish(&mut self) {
         self.keep();
-        drop(self.audio.take());
+        self.silence();
         drop(self.editor.take());
         drop(self.window.take());
     }
@@ -559,5 +560,13 @@ impl<P: Plugin> ApplicationHandler<Wake> for App<P> {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.periodic();
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_tick));
+    }
+
+    /// winit calls this however its loop ends. On macOS that includes the
+    /// app menu's Quit, after which AppKit ends the process before `run_app`
+    /// returns and before anything drops. So `finish` stops the MIDI devices
+    /// and deactivates the plugin itself.
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.finish();
     }
 }

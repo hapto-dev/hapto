@@ -82,11 +82,12 @@ wry = { version = "=0.57.4", default-features = false }
 gtk = "=0.18.2"
 # X11 from Rust: the test host's windows, and the page's helper and its tests.
 x11rb = "=0.13.2"
-# AppKit from Rust: the test host's windows on macOS (hapto-host), and the
-# check that the host's view is in a window (hapto-webview). Already in the
+# AppKit from Rust: the test host's windows on macOS (hapto-host), the check
+# that the host's view is in a window (hapto-webview), and the app's test, which
+# ends the app as the app menu's Quit does (hapto-standalone). Already in the
 # lockfile through wry.
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSGraphics", "NSResponder", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "NSGraphics", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSGeometry"] }
 # Calls that std lacks, safely: the page's helper lets WebKitGTK's own
 # processes inherit its data folder's lock. At the version that x11rb uses.

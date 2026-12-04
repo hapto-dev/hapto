@@ -41,10 +41,10 @@ jobs:
       matrix:
         # A pull request takes macOS alone, and only the steps that show its
         # code lints and passes: Clippy with all features, Clippy of the MIDI
-        # devices for Windows, the tests in debug, and the page in a real web
-        # engine. That leg is the gate's one build of the VST3 exporter; a
-        # developer's Windows machine shows the rest. The full run takes both
-        # systems and every step.
+        # devices for Windows, an audio output for the app's test, the tests in
+        # debug, and the page in a real web engine. That leg is the gate's one
+        # build of the VST3 exporter; a developer's Windows machine shows the
+        # rest. The full run takes both systems and every step.
         os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-2025", "macos-15"]' || '["macos-15"]') }}
     runs-on: ${{ matrix.os }}
     env:
@@ -81,6 +81,31 @@ jobs:
       - name: Clippy (release)
         if: env.EVERY_STEP == 'true'
         run: cargo clippy --workspace --all-targets --all-features --release --locked -- -D warnings
+      # The app's test plays to the system's default output. A hosted Mac's
+      # own Null Audio Device is not always there, so BlackHole, a virtual
+      # output, is installed, and CoreAudio's daemon is restarted to load it
+      # (actions/runner-images issues 11746 and 13668).
+      - name: An audio output for the app's test
+        if: runner.os == 'macOS'
+        env:
+          BLACKHOLE_VERSION: 0.7.1
+          BLACKHOLE_SHA256: 57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf
+        run: |
+          pkg="$RUNNER_TEMP/blackhole.pkg"
+          curl -fsSL -o "$pkg" "https://existential.audio/downloads/BlackHole2ch-${BLACKHOLE_VERSION}.pkg"
+          echo "${BLACKHOLE_SHA256}  $pkg" | shasum -a 256 -c -
+          sudo installer -pkg "$pkg" -target /
+          # The daemon may be starting again already, so a failed kill is
+          # passed over, and the wait below decides.
+          sudo killall coreaudiod || true
+          for _ in $(seq 30); do
+            if system_profiler SPAudioDataType | grep -q "Default Output Device: Yes"; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::No default audio output appeared after BlackHole was installed."
+          exit 1
       # Includes the drift gates for generated files (xtask's drift test,
       # hapto-bridge's typescript_drift) and the allocation gates in debug.
       - name: Test
@@ -427,6 +452,16 @@ jobs:
         run: cargo check --locked --target ${{ matrix.target }} -p hapto-host -p hapto-example-eq --no-default-features --features hapto-host/cabi,hapto-example-eq/cabi
       - name: C interface alone
         run: cargo check --locked --target ${{ matrix.target }} -p hapto-host --features cabi
+      # The app's crate on a system that the app doesn't run on, where it
+      # builds a `main` that says so and leaves out the app's own code. Since
+      # the app runs on Windows, Linux and macOS, no other lane builds that.
+      # Clippy would lint hapto-params too, which it refuses for Android, so
+      # this is a check with warnings as errors.
+      - name: The app's crate where the app doesn't run
+        if: matrix.target == 'aarch64-linux-android'
+        run: cargo check --locked --target ${{ matrix.target }} -p hapto-standalone --all-targets
+        env:
+          RUSTFLAGS: -D warnings
 
   # Full run only. Licences, advisories, bans and sources, by deny.toml.
   deny:
@@ -595,9 +630,10 @@ jobs:
   # `cargo hapto init` writes a crate with this checkout's crates, and its
   # ignored test builds and tests that crate, so a change on main that breaks
   # the template fails here. It builds a whole plugin crate in a target folder
-  # of its own, minutes, so the full run alone takes it. On Windows and Linux,
-  # where the crate's default features build its VST3 module; its standalone
-  # app is behind a feature the test leaves off, so it is not built here.
+  # of its own, minutes, so the full run alone takes it. It runs on Windows,
+  # Linux and macOS, where the crate's default features build its VST3 module.
+  # Its standalone app is behind a feature that the test leaves off, so it
+  # isn't built here.
   template:
     name: cargo hapto init (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
@@ -605,7 +641,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04]
+        os: [windows-2025, ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
