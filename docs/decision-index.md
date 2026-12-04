@@ -1536,13 +1536,13 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/alsa/seq/event.rs`: `Client::read`, `Client::send_sysex`, `SendError`, `Parser`, `classify`, `OVERRUN`
 - `crates/midi-devices/src/alsa/seq/list.rs`: `Client::ports`, `Client::has_port`
 - `crates/midi-devices/src/alsa/seq/ump.rs`: module, `Ump`, `ump`
-- `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `UnderWay`
+- `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `Reading::into_producer`, `UnderWay`
 - `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Output::close`, `Sender`, `Sender::sysex`, `Sender::send`, `Line::send`, `Pace`, `send`, `CLOSE_WAIT`
 - `crates/midi-devices/src/alsa/watch.rs`: `Watch`, `watch`
 - `crates/midi-devices/src/alsa/worker.rs`: `Waiter`, `Waiter::wait`, `Worker`
 - `crates/midi-devices/src/alsa/signal.rs`: `Signal`
 - test `crates/midi-devices/src/alsa/tests.rs`: module
-- test `crates/midi-devices/src/alsa/input.rs`: `a_cut_ends_a_midi_2_sysex_and_passes_over_the_rest_of_it`
+- test `crates/midi-devices/src/alsa/input.rs`: `a_cut_ends_a_midi_2_sysex_and_passes_over_the_rest_of_it`, `a_close_leaves_a_sysex_under_way_with_no_end`
 - test `crates/midi-devices/src/alsa/output.rs`: `the_pace_keeps_a_busy_port_half_a_page_ahead_of_a_cable`, `a_device_that_says_it_is_full_is_given_time_to_drain`
 
 ## Parameters

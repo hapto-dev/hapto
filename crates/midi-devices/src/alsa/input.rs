@@ -151,17 +151,18 @@ impl Reading {
     /// of it.
     ///
     /// It runs after an overrun, so the reader never holds a SysEx with a
-    /// gap, as after a WinMM driver's error. It also runs at the close, so
-    /// the reader never holds one waiting for an end that never comes.
+    /// gap, as after a WinMM driver's error.
     fn cut(&mut self, at: Instant) {
         let producer = &mut self.producer;
         self.stream.cut(|words| producer.push(at, words));
         self.under_way.cut(|words| producer.push(at, words));
     }
 
-    /// Returns the ring's producer, after cutting any SysEx under way.
-    fn into_producer(mut self) -> Producer {
-        self.cut(Instant::now());
+    /// Returns the ring's producer.
+    ///
+    /// A SysEx under way is left as it came, with no end, because the
+    /// close's mark that follows breaks it in the reader, as on WinMM.
+    fn into_producer(self) -> Producer {
         self.producer
     }
 }
@@ -245,5 +246,19 @@ mod tests {
         // With nothing under way, a cut ends nothing.
         under_way.cut(|words| ended.push(words));
         assert_eq!(ended.len(), 1);
+    }
+
+    #[test]
+    fn a_close_leaves_a_sysex_under_way_with_no_end() {
+        let (producer, mut consumer) = crate::ring::ring(8);
+        let mut reading = Reading::new(producer);
+        // Seven data bytes: a start of six goes into the ring, and the
+        // seventh waits for the SysEx's next byte.
+        reading.bytes(Instant::from_nanos(1), &[0xF0, 1, 2, 3, 4, 5, 6, 7]);
+        let _producer = reading.into_producer();
+        let forms: Vec<SysExForm> = std::iter::from_fn(|| consumer.pop())
+            .filter_map(|entry| SysEx7::decode(entry.words).map(|packet| packet.form))
+            .collect();
+        assert_eq!(forms, [SysExForm::Start], "the close's mark ends it");
     }
 }

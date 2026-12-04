@@ -4368,7 +4368,9 @@ A close ends the notes and pedals that the output left on, from the feed's
 table, and nothing else. The sequencer shares a device among apps, so turning
 every note off would cut off another app's notes too. The client never blocks
 in a send, the thread waits only for the pace, and a send gives up a second
-into the close, so a close ends however the device drains.
+into the close, so a close ends however the device drains. An input's close
+leaves a SysEx under way with no end, and its close's mark breaks the SysEx in
+the reader (D115), as on WinMM.
 
 The app runs on Windows alone for now, so until its audio device and window run
 on Linux, only the crate's own API reaches this backend. The backend's tests
