@@ -97,16 +97,19 @@ reading how Hapto works inside, start with
   WinMM (`winmm/`) and ALSA's sequencer (`alsa/`).
 - `crates/standalone`: `hapto-standalone`, the plugin as an app of its own, on
   Windows and Linux: the standalone exporter's instance, its editor in a winit
-  window, and a test signal through it to the system's audio output through cpal
-  (`app.rs`, `device.rs`, `block.rs`), with the computer's MIDI inputs and
-  outputs for a plugin that takes or sends MIDI (`midi.rs`), which its author's
-  code picks (`routing.rs`), and its saved block kept between runs
-  (`session.rs`). A plugin crate's binary calls its `main`, and its allocation
-  gate reaches the audio path through a hidden `gate` module (`gate.rs`). Its
-  dev host (`dev_host/`, the `dev-host` feature) runs the plugin through the
-  VST3 or C interface test host instead, below a bar that names the format, with
-  a settings window of what the host sees. The bar and the settings window are
-  pages that `hapto-webview` shows (`dev_host/panel.rs`).
+  window, and a test signal through it to the system's audio output (`app.rs`,
+  `device.rs`, `block.rs`). The output goes through cpal (`device/cpal.rs`)
+  or, on Linux with the `pipewire` feature, through Hapto's own PipeWire
+  client (`device/pipewire.rs`), which implement one interface. The app opens
+  the computer's MIDI inputs and outputs for a plugin that takes or sends MIDI
+  (`midi.rs`), which its author's code picks (`routing.rs`), and keeps its saved
+  block between runs (`session.rs`). A plugin crate's binary calls its `main`,
+  and its allocation gate reaches the audio path through a hidden `gate` module
+  (`gate.rs`). Its dev host (`dev_host/`, the `dev-host` feature) runs the
+  plugin through the VST3 or C interface test host instead, below a bar that
+  names the format, with a settings window of what the host sees. The bar and
+  the settings window are pages that `hapto-webview` shows
+  (`dev_host/panel.rs`).
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved

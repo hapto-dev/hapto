@@ -117,8 +117,9 @@ assert_no_alloc = { version = "1.1.2", default-features = false, features = ["wa
 [workspace.lints.rust]
 # Only the boundary code may use unsafe: hapto-host's format exporters (VST3
 # COM and the C ABI) and the modules they share (the boundary, the engine and
-# the fault reports), and hapto-midi-devices' system backends, each allowing it
-# on its own module.
+# the fault reports) and hapto-midi-devices' system backends, each allowing it
+# on its own module, and hapto-standalone's PipeWire client, which allows it on
+# the one function that checks libpipewire's version.
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"

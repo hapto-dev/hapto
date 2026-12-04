@@ -166,6 +166,15 @@ pub(crate) struct Line {
     /// What plays into the plugin's inputs; silence by default.
     #[arg(long, value_parser = ["sine", "noise", "silence"])]
     signal: Option<String>,
+    /// The audio system that the app plays through, such as ALSA or PipeWire
+    /// on Linux. The app checks the name, not this command. `pipewire` also
+    /// builds the app with hapto-standalone's pipewire feature. Without this
+    /// flag, the app plays through the system that its code names. If its
+    /// code names none, the app plays through PipeWire if the plugin crate
+    /// turns that feature on and PipeWire is running, and otherwise through
+    /// the system's default.
+    #[arg(long, value_name = "SYSTEM")]
+    audio: Option<String>,
     /// The page's dev server's port, on 127.0.0.1.
     #[arg(long, default_value_t = DEV_PORT, value_parser = clap::value_parser!(u16).range(1..))]
     port: u16,
@@ -188,6 +197,7 @@ impl From<Line> for Options {
                 Mode::Standalone
             },
             signal: line.signal,
+            audio: line.audio,
             port: line.port,
             page: !line.no_page,
             profile: if line.release {
@@ -208,6 +218,8 @@ pub(crate) struct Options {
     pub(crate) mode: Mode,
     /// The app's test signal, by name.
     pub(crate) signal: Option<String>,
+    /// The app's audio system, by name.
+    pub(crate) audio: Option<String>,
     /// The dev server's port.
     pub(crate) port: u16,
     /// Whether to serve the page from its dev server.
@@ -220,6 +232,11 @@ pub(crate) struct Options {
 /// command links no Hapto crate, so it keeps a copy of `hapto-standalone`'s
 /// list, and a test checks the copy.
 const APP_SYSTEMS: &[&str] = &["windows", "linux"];
+
+/// The audio systems whose clients `hapto-standalone` builds only with a
+/// feature, each with that feature. This command links no Hapto crate, so it
+/// keeps a copy of the names, and a test checks the copy.
+const FEATURED_AUDIO: &[(&str, &str)] = &[("PipeWire", "hapto-standalone/pipewire")];
 
 /// Returns an error if the standalone app doesn't run on `os` yet. [`run`]
 /// calls it first, so it fails before the page's packages are installed and
@@ -279,7 +296,7 @@ pub(crate) struct App {
     /// The binary's name.
     pub(crate) bin: String,
     /// The features `cargo build` takes for it.
-    pub(crate) features: String,
+    pub(crate) features: Vec<&'static str>,
     /// The arguments the binary takes.
     pub(crate) args: Vec<String>,
 }
@@ -300,14 +317,21 @@ impl App {
                 plugin.package
             )
         })?;
-        let mut features = String::from("standalone");
+        let mut features = vec!["standalone"];
         let mut args = vec!["--dev".to_owned(), session.display().to_string()];
         if options.mode == Mode::DevHost {
-            features.push_str(",hapto-standalone/dev-host");
+            features.push("hapto-standalone/dev-host");
             args.push("--host".to_owned());
         }
         if let Some(signal) = &options.signal {
             args.extend(["--signal".to_owned(), signal.clone()]);
+        }
+        if let Some(audio) = &options.audio {
+            let featured = FEATURED_AUDIO
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(audio));
+            features.extend(featured.map(|(_, feature)| *feature));
+            args.extend(["--audio".to_owned(), audio.clone()]);
         }
         Ok(App {
             bin,
@@ -465,7 +489,7 @@ fn build_app(workspace: &Workspace, plugin: &Plugin, app: &App, profile: Profile
     let artifacts = tool::build(
         cargo()
             .args(["build", "-p", &plugin.package, "--bin", &app.bin])
-            .args(["--features", &app.features])
+            .args(["--features", &app.features.join(",")])
             .args(profile.cargo_args())
             .current_dir(&workspace.root),
     )?;

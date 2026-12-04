@@ -25,11 +25,13 @@ allow = [
     # not binaries.
     "Zlib",
 ]
-# target-lexicon, which the GTK bindings' build scripts use through
-# system-deps on Linux. It runs while the page's helper builds, and nothing
-# that ships carries it.
+# target-lexicon and bindgen run only in build scripts on Linux, so nothing
+# that ships carries them. target-lexicon comes through system-deps, for the
+# GTK bindings and for PipeWire's, and bindgen generates PipeWire's bindings
+# when an app builds with hapto-standalone's pipewire feature.
 exceptions = [
     { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    { crate = "bindgen", allow = ["BSD-3-Clause"] },
 ]
 confidence-threshold = 0.93
 # Hapto's own crates are not published (they name MIT, but are not checked

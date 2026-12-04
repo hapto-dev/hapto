@@ -36,7 +36,9 @@
 //! XWayland shows on a Wayland desktop. Its page, and the dev host's bar and
 //! settings window, run in WebKitGTK in a helper program,
 //! `hapto-webview-helper`, which must be beside the app's executable.
-//! `cargo hapto dev` puts it there.
+//! `cargo hapto dev` puts it there. With the `pipewire` feature, the app
+//! plays through PipeWire by default when PipeWire is running with an audio
+//! output, as a node named after the plugin.
 
 // Every module except the app, the device, the MIDI devices and the dev host
 // is platform-neutral and tested on every system, but only the systems that
@@ -80,10 +82,15 @@ use crate::routing::Filters;
 /// its window closes. Returns the exit code: failure, with the reason
 /// written, when it could not run.
 ///
-/// The command line takes `--signal sine|noise|silence`, what plays into
-/// the plugin's inputs, silence by default; `--dev <folder>`,
-/// which `cargo hapto dev` passes; `--host`, which runs the dev host, built
-/// with the `dev-host` feature; and `--help`.
+/// The command line takes these flags:
+///
+/// - `--signal sine|noise|silence`, what plays into the plugin's inputs,
+///   which is silence by default.
+/// - `--audio <system>`, the audio system that the app plays through, such
+///   as ALSA or PipeWire on Linux.
+/// - `--dev <folder>`, which `cargo hapto dev` passes.
+/// - `--host`, which runs the dev host, built with the `dev-host` feature.
+/// - `--help`.
 ///
 /// # Examples
 ///
@@ -135,13 +142,15 @@ pub fn main<P: Plugin>() -> ExitCode {
     App::<P>::new().run()
 }
 
-/// `P` as an app, with its MIDI devices set in code.
+/// `P` as an app, with its MIDI devices and its audio system set in code.
 ///
 /// A plugin that takes MIDI reads the inputs that a filter passes, every
 /// one by default, and a plugin that sends MIDI sends to the outputs that a
 /// filter passes, none by default. The app asks a filter of each device that
 /// the system lists, now and later, and the devices that pass open as they
-/// come and close as they go, each with a line. [`main`] is
+/// come and close as they go, each with a line.
+/// [`with_audio`](Self::with_audio) sets the audio system that the app plays
+/// through when its command line names none. [`main`] is
 /// `App::<P>::new().run()`.
 ///
 /// # Examples
@@ -188,14 +197,18 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// #     }
 /// # }
 /// fn main() -> std::process::ExitCode {
-///     hapto_standalone::App::<MyPlugin>::new()
+///     let app = hapto_standalone::App::<MyPlugin>::new()
 ///         .with_midi_inputs(|device| device.name().contains("Xkey"))
-///         .with_midi_outputs(|device| device.name().starts_with("loopMIDI"))
-///         .run()
+///         .with_midi_outputs(|device| device.name().starts_with("loopMIDI"));
+///     // ALSA on Linux, even where PipeWire is running.
+///     #[cfg(target_os = "linux")]
+///     let app = app.with_audio("ALSA");
+///     app.run()
 /// }
 /// ```
 pub struct App<P: Plugin> {
     filters: Filters,
+    audio: Option<String>,
     plugin: PhantomData<fn() -> P>,
 }
 
@@ -203,6 +216,7 @@ impl<P: Plugin> std::fmt::Debug for App<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("App")
             .field("plugin", &P::INFO.name)
+            .field("audio", &self.audio)
             .finish_non_exhaustive()
     }
 }
@@ -215,12 +229,31 @@ impl<P: Plugin> Default for App<P> {
 
 impl<P: Plugin> App<P> {
     /// Returns `P` as an app that opens every MIDI input and no output, for
-    /// a plugin that takes or sends MIDI.
+    /// a plugin that takes or sends MIDI, and that plays through the default
+    /// audio system.
     pub fn new() -> Self {
         App {
             filters: Filters::default(),
+            audio: None,
             plugin: PhantomData,
         }
+    }
+
+    /// Sets the audio system that the app plays through when the command
+    /// line's `--audio` names none, as [`App`]'s example does. `system` is
+    /// matched in any case, and is one of the cpal hosts available on the
+    /// system, such as `"ALSA"` or `"WASAPI"`, or `"PipeWire"` in a Linux
+    /// build with the `pipewire` feature. Without this call, the app plays
+    /// through PipeWire if it was built with that feature and PipeWire is
+    /// running with an audio output, and through the system's default
+    /// otherwise.
+    ///
+    /// The app checks the name as it starts. If no audio system has that
+    /// name, the app fails with an error that lists the available names.
+    #[must_use]
+    pub fn with_audio(mut self, system: impl Into<String>) -> Self {
+        self.audio = Some(system.into());
+        self
     }
 
     /// Opens only the MIDI inputs that `filter` passes, for a plugin that
@@ -255,7 +288,7 @@ impl<P: Plugin> App<P> {
     /// Returns the exit code, which is failure, with the reason printed, if
     /// the app couldn't run.
     pub fn run(self) -> ExitCode {
-        run::<P>(self.filters).unwrap_or_else(|reason| {
+        run(self).unwrap_or_else(|reason| {
             eprintln!("{reason:#}");
             ExitCode::FAILURE
         })
@@ -263,24 +296,25 @@ impl<P: Plugin> App<P> {
 }
 
 #[cfg(hapto_app)]
-fn run<P: Plugin>(filters: Filters) -> anyhow::Result<ExitCode> {
+fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{}", options::USAGE);
         return Ok(ExitCode::SUCCESS);
     }
-    let options = options::Options::parse(args)?;
+    let mut options = options::Options::parse(args)?;
+    options.audio = options.audio.or(app.audio);
     if options.host {
         #[cfg(hapto_dev_host)]
         return dev_host::run::<P>(&options);
         #[cfg(not(hapto_dev_host))]
         anyhow::bail!("--host needs hapto-standalone's dev-host feature");
     }
-    app::run::<P>(&options, filters)
+    app::run::<P>(&options, app.filters)
 }
 
 #[cfg(not(hapto_app))]
-fn run<P: Plugin>(_filters: Filters) -> anyhow::Result<ExitCode> {
+fn run<P: Plugin>(_app: App<P>) -> anyhow::Result<ExitCode> {
     Err(anyhow::anyhow!(
         "{}: the standalone app doesn't run on {} yet",
         P::INFO.name,

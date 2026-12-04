@@ -19,6 +19,7 @@ fn with_no_arguments_the_inputs_hear_silence_with_no_session() {
         options,
         Options {
             signal: Signal::Silence,
+            audio: None,
             dev: None,
             host: false,
         }
@@ -26,10 +27,19 @@ fn with_no_arguments_the_inputs_hear_silence_with_no_session() {
 }
 
 #[test]
-fn the_signal_the_session_and_the_host_are_read() {
-    let options =
-        parse(&["--signal", "noise", "--dev", "target/hapto/dev", "--host"]).expect("valid");
+fn the_signal_the_audio_system_the_session_and_the_host_are_read() {
+    let options = parse(&[
+        "--signal",
+        "noise",
+        "--audio",
+        "pipewire",
+        "--dev",
+        "target/hapto/dev",
+        "--host",
+    ])
+    .expect("valid");
     assert_eq!(options.signal, Signal::Noise);
+    assert_eq!(options.audio.as_deref(), Some("pipewire"));
     assert_eq!(options.dev, Some(PathBuf::from("target/hapto/dev")));
     assert!(options.host);
     assert_eq!(
@@ -44,6 +54,7 @@ fn what_it_does_not_take_is_refused_with_the_usage() {
         &["--signal"][..],
         &["--signal", "pink"],
         &["--dev"],
+        &["--audio"],
         &["--loud"],
     ] {
         let refused = parse(args).expect_err("refused");

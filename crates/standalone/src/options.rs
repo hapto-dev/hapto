@@ -11,10 +11,15 @@ use crate::signal::Signal;
 
 /// What the app prints when its arguments are wrong.
 pub(crate) const USAGE: &str =
-    "usage: <app> [--signal sine|noise|silence] [--dev <folder>] [--host]
+    "usage: <app> [--signal sine|noise|silence] [--audio <system>] [--dev <folder>]
+             [--host]
 
   --signal   what plays into the plugin's inputs: silence (the default), a 440 Hz
              sine at -24 dBFS, or white noise at -24 dBFS
+  --audio    the audio system to play through, such as ALSA or PipeWire on
+             Linux. Without it, the app uses the one that its code names, or
+             else PipeWire if the app was built with it and PipeWire is running
+             with an audio output, or else the system's default
   --dev      run under `cargo hapto dev`: keep the saved block in <folder>, save it
              each second it changed, and quit, saving, when stdin closes
   --host     run the plugin through the dev host: the VST3 exporter, or the C
@@ -26,6 +31,9 @@ pub(crate) const USAGE: &str =
 pub(crate) struct Options {
     /// What plays into the plugin's inputs.
     pub(crate) signal: Signal,
+    /// The audio system's name from `--audio`. The app's `run` fills it in
+    /// from `App::with_audio` when `--audio` is absent.
+    pub(crate) audio: Option<String>,
     /// The dev session's folder, under `cargo hapto dev`.
     pub(crate) dev: Option<PathBuf>,
     /// Whether to run the plugin through the dev host.
@@ -41,6 +49,7 @@ impl Options {
     pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Options> {
         let mut options = Options {
             signal: Signal::Silence,
+            audio: None,
             dev: None,
             host: false,
         };
@@ -56,6 +65,7 @@ impl Options {
                     options.signal = Signal::named(&name)
                         .with_context(|| format!("no signal is named {name:?}\n\n{USAGE}"))?;
                 }
+                "--audio" => options.audio = Some(value()?),
                 "--dev" => options.dev = Some(value()?.into()),
                 "--host" => options.host = true,
                 _ => bail!("the app does not take {arg:?}\n\n{USAGE}"),
