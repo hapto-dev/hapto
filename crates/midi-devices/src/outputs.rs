@@ -33,12 +33,12 @@ use crate::ring::{Consumer, Producer, ring};
 
 // What a backend's output thread does with its ring, which only a backend
 // has.
-#[cfg(any(windows, test))]
+#[cfg(any(hapto_backend, test))]
 mod feed;
-#[cfg(any(windows, test))]
+#[cfg(any(hapto_backend, test))]
 mod sysex;
 
-#[cfg(windows)]
+#[cfg(hapto_backend)]
 pub(crate) use feed::{Feed, Next, Sink};
 
 /// How many outputs may be open at once.
@@ -249,11 +249,13 @@ impl OpenDevices for Outputs {
 ///
 /// Each output queues the plugin's events, one in each slot of its room, in
 /// the order the plugin sent them. Its own thread downgrades each to MIDI
-/// 1.0 by the specification's Default Translation, because every device on
-/// the systems that Hapto reads now takes only MIDI 1.0, and sends it when
-/// its time comes, or at once if that has passed, so none goes early or is
-/// dropped for being late. A device's first message always begins a message
-/// that the plugin sent, however late in a block the device opened.
+/// 1.0 by the specification's Default Translation, because every backend
+/// sends only MIDI 1.0 for now, and on Linux the kernel upgrades it again
+/// for a MIDI 2.0 device. The thread sends each when its time comes, or at
+/// once if that has passed, so none goes early or is dropped for being late.
+/// On Linux, a burst or a long SysEx goes no faster than a MIDI cable
+/// carries one. A device's first message always begins a message that the
+/// plugin sent, however late in a block the device opened.
 ///
 /// - What MIDI 1.0 has no message for is dropped and counted in
 ///   [`untranslated`](Self::untranslated).

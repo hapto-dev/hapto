@@ -246,7 +246,8 @@ window anywhere but Windows.
   device's close, or a loss in its ring, ends the notes and pedals it held,
   in both directions, and an output's close never waits more than about a
   second on a device stuck in its driver. The public types are `Send` and
-  `Sync` alike on every system. WinMM is its backend, on Windows.
+  `Sync` alike on every system. WinMM is its backend on Windows, and ALSA's
+  sequencer on Linux, where a MIDI 2.0 device comes in as UMP.
 - `hapto-ump`: `Upgrade::reset` forgets what an upgrade holds, in place, for a
   new source.
 - `hapto-ump`: Universal MIDI Packets: a fixed-capacity event list per block,

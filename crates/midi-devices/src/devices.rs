@@ -18,7 +18,7 @@ use crate::id::{Device, DeviceId, Direction};
 ///
 /// It stays on the thread that made it, on every system.
 ///
-/// Open: only WinMM is built, so elsewhere the list is empty.
+/// Open: only WinMM and ALSA are built, so elsewhere the list is empty.
 ///
 /// # Examples
 ///

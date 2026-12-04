@@ -299,7 +299,7 @@ impl Consumer {
     ///
     /// [`dropped`](Self::dropped) includes these.
     #[cfg_attr(
-        all(not(windows), not(test)),
+        all(not(hapto_backend), not(test)),
         expect(
             dead_code,
             reason = "only a backend's output counts what it drops, and this system has none"
@@ -312,7 +312,7 @@ impl Consumer {
     /// Counts `count` messages that the consumer dropped because MIDI 1.0
     /// has no message for them.
     #[cfg_attr(
-        all(not(windows), not(test)),
+        all(not(hapto_backend), not(test)),
         expect(
             dead_code,
             reason = "only a backend's output downgrades, and this system has none"

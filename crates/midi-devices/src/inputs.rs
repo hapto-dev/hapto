@@ -1,6 +1,8 @@
 //! The app's MIDI in, with devices opened on the main thread and read into
-//! each block on the audio thread, merged on one group as a host hands a
-//! plugin its MIDI.
+//! each block on the audio thread.
+//!
+//! Every MIDI 1.0 device is merged on one group, as a host hands a plugin its
+//! MIDI.
 
 // The reader runs on the audio thread, where a panic ends the app's audio,
 // so indexing, unwrap, expect, panic and unchecked arithmetic are denied. A
@@ -75,12 +77,14 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 
 /// The main thread's side of the app's MIDI in, with the open devices.
 ///
-/// Every device's messages arrive merged on group 1, as a host hands a
-/// plugin its MIDI, so a plugin gets the same MIDI in the app as in a host,
-/// and a mapping learned in one works in the other. A device that leaves
-/// while open is closed at the next [`tick`](Self::tick), and every input
-/// closes when this drops. Whether a device leaves or is closed, the reader
-/// ends the notes and pedals it holds down, as [`InputsReader`] says.
+/// Every MIDI 1.0 device's messages arrive merged on group 1, as a host
+/// hands a plugin its MIDI, so a plugin gets the same MIDI in the app as in
+/// a host, and a mapping learned in one works in the other. On Linux, a
+/// MIDI 2.0 device's messages arrive on the groups the device sends them
+/// on. A device that leaves while open is closed at the next
+/// [`tick`](Self::tick), and every input closes when this drops. Whether a
+/// device leaves or is closed, the reader ends the notes and pedals it holds
+/// down, as [`InputsReader`] says.
 ///
 /// A device that the system won't close leaves its buffers to the driver for
 /// good, 16 KB on WinMM, which was seen to refuse the close of a USB keyboard
@@ -252,6 +256,18 @@ impl OpenDevices for Inputs {
 /// the device's MIDI clock gets no tick until the SysEx ends, is cut short
 /// or goes out as it comes, and then gets every tick that waited at once. A
 /// patch dump of 4 KB down a MIDI cable holds the clock for over a second.
+///
+/// Open: when a MIDI 2.0 device sends SysEx on two groups at once, neither
+/// reaches the block whole. Linux reads all the device's groups on one input,
+/// and the reader matches packets to the SysEx it holds by their forms alone,
+/// whatever their group. Another group's start releases the held SysEx as
+/// far as it came, and another group's end releases it early, with that end.
+/// Holding a SysEx for each group would fix this.
+///
+/// Open: such a device's note on a group past the first is ended on group 1
+/// when the device closes or its ring loses packets, because the table of
+/// what a device holds down has no groups. A plugin that keeps its notes by
+/// group holds that note on.
 ///
 /// # Examples
 ///
@@ -494,6 +510,8 @@ fn sysex_form(words: [u32; 4]) -> Option<SysExForm> {
 /// - A start that is the first entry after a loss is ready alone, as any
 ///   other message is, so the loss is told at its frame. That SysEx then
 ///   goes out a packet at a time as it came.
+///
+/// Open: a SysEx on two groups at once, which [`InputsReader`] describes.
 fn ready(ring: &Consumer, now: Instant) -> Option<(Instant, usize)> {
     let first = ring.peek()?;
     if first.at >= now {

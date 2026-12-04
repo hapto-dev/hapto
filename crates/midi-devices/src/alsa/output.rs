@@ -1,0 +1,369 @@
+//! One open output, with its sequencer client connected to the device's port
+//! and the thread that sends what the audio thread hands it, each message at
+//! its frame's time.
+//!
+//! The audio thread never calls alsa-lib. It pushes events, each stamped with
+//! its due time, into the output's ring and sets the output's signal. The
+//! output's thread sleeps until the next event is due or the signal wakes it,
+//! then sends what is due through the shared [`Feed`], which downgrades it to
+//! the MIDI 1.0 that the client speaks.
+//!
+//! The kernel hands a card's port each event whole, and drops an event that
+//! doesn't fit the room left in the device's buffer, a page by default. So a
+//! SysEx goes out in pieces, and everything is paced to stay at most half a
+//! page ahead of what a MIDI cable would have carried by then. A send waits
+//! out the pace before it returns.
+//!
+//! A close ends the notes and pedals that the output left on, and nothing
+//! else, because the sequencer shares a device among apps, and turning every
+//! note off would also cut off another app's notes.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use super::seq::{ANNOUNCE, Address, Caps, Client, Incoming, Parser, SendError, Streams, Version};
+use super::signal::Signal;
+use super::worker::{Waiter, Worker};
+use crate::Instant;
+use crate::error::OpenError;
+use crate::id::{Device, Direction};
+use crate::outputs::{Feed, Next, Sink};
+use crate::ring::{Consumer, Reading};
+
+/// The rate at which a port is assumed to drain, a MIDI cable's 31,250 baud
+/// at ten bits a byte, because the backend can't tell a port's own.
+const BYTES_PER_SECOND: f64 = 3125.0;
+/// How far ahead of the cable an output may send, which is half the page
+/// that the kernel gives a card's port.
+const AHEAD: f64 = 2048.0;
+/// The longest piece of a SysEx sent as one event.
+const PIECE: usize = 256;
+/// How long a send waits for the pace once the output has begun to close,
+/// before it gives up, so a device that never drains can't hold the close.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
+
+/// An output, which sends from its ring while open and closes when it drops.
+#[derive(Debug)]
+pub(crate) struct Output {
+    /// Set once the device's port is gone.
+    left: Arc<AtomicBool>,
+    worker: Worker<Consumer>,
+}
+
+impl Output {
+    /// Opens `device` to send what `consumer`'s ring holds, with `reading`
+    /// marking the ring as read and `signal` waking its thread.
+    ///
+    /// On an error, the consumer comes back, unless the thread failed to
+    /// start and took it.
+    pub(crate) fn open(
+        device: &Device,
+        consumer: Consumer,
+        reading: Reading,
+        signal: Arc<Signal>,
+    ) -> Result<Output, (OpenError, Option<Consumer>)> {
+        let Some(listed) = super::find(Direction::Output, device.id()) else {
+            return Err((OpenError::Gone, Some(consumer)));
+        };
+        let line = match Line::open(listed.address, device) {
+            Ok(line) => line,
+            Err(why) => return Err((why, Some(consumer))),
+        };
+        let Some(waiter) = Waiter::new(line.client.poll_fds(), signal) else {
+            return Err((OpenError::NoMemory, Some(consumer)));
+        };
+        let left = Arc::new(AtomicBool::new(false));
+        let thread_left = Arc::clone(&left);
+        let address = listed.address;
+        Worker::spawn("hapto midi out", waiter, move |waiter| {
+            // The ring is read until the thread ends, however it ends, so
+            // the writer never pushes into a ring that nobody reads.
+            let _reading = reading;
+            let sender = Sender {
+                line,
+                address,
+                waiter,
+                left: &thread_left,
+                stopping_since: None,
+            };
+            send(sender, consumer)
+        })
+        .map(|worker| Output { left, worker })
+        .ok_or((OpenError::NoMemory, None))
+    }
+
+    /// Returns whether the device left while open.
+    pub(crate) fn has_left(&self) -> bool {
+        self.left.load(Ordering::Acquire)
+    }
+
+    /// Closes the device, dropping what it hadn't sent, and returns its
+    /// ring's consumer.
+    ///
+    /// The thread ends the notes that the device holds down before it
+    /// returns. The client never blocks in a send, the thread waits only for
+    /// the pace, and a send gives up a second into the close, so the close
+    /// ends.
+    pub(crate) fn close(mut self) -> Option<Consumer> {
+        self.worker.stop()
+    }
+}
+
+/// Runs the output's thread, which sends each event when it is due, ends
+/// what the device holds down when the output stops it, and returns the
+/// ring's consumer.
+fn send(mut sender: Sender<'_>, mut ring: Consumer) -> Consumer {
+    let mut feed = Feed::new();
+    while !sender.waiter.is_stopping() {
+        match feed.step(&mut ring, Instant::now(), &mut sender) {
+            Next::Now => {}
+            Next::Signal => sender.wait(None),
+            Next::After(wait) => sender.wait(Some(wait)),
+        }
+    }
+    feed.close(&ring, &mut sender);
+    ring
+}
+
+/// What the output's thread sends with: its client, the device's port, and
+/// what wakes the thread.
+struct Sender<'a> {
+    line: Line,
+    /// The device's port.
+    address: Address,
+    waiter: Waiter,
+    /// Set once the device's port is gone.
+    left: &'a AtomicBool,
+    /// When a send first found the output closing while it waited for the
+    /// pace.
+    stopping_since: Option<Instant>,
+}
+
+impl Sink for Sender<'_> {
+    fn short(&mut self, bytes: &[u8]) -> bool {
+        self.send(Outgoing::Message(bytes))
+    }
+
+    /// Sends the SysEx a piece at a time, each once the pace allows it, and
+    /// returns whether all of it was sent.
+    ///
+    /// A close is seen between two pieces, and what is left of the SysEx is
+    /// not sent, so the close waits for one piece at most. A device that
+    /// takes it in pieces still has one SysEx, because only its last piece
+    /// holds its end.
+    fn sysex(&mut self, bytes: &mut Vec<u8>) -> bool {
+        for piece in bytes.chunks(PIECE) {
+            if self.waiter.is_stopping() || !self.send(Outgoing::Piece(piece)) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Sender<'_> {
+    /// Sends `outgoing` once the pace allows it, and returns whether the
+    /// device took it.
+    ///
+    /// The wait gives up once the output has been closing for
+    /// [`CLOSE_WAIT`].
+    fn send(&mut self, outgoing: Outgoing<'_>) -> bool {
+        loop {
+            match self.line.send(outgoing, Instant::now()) {
+                Sent::Went => return true,
+                Sent::Refused => return false,
+                Sent::Wait(wait) => {
+                    if self.waiter.is_stopping() {
+                        let since = *self.stopping_since.get_or_insert_with(Instant::now);
+                        if Instant::now().since(since) >= CLOSE_WAIT {
+                            return false;
+                        }
+                    }
+                    self.wait(Some(wait));
+                }
+            }
+        }
+    }
+
+    /// Waits until the signal is set, the client has an event to read or
+    /// `timeout` passes, and marks the output left if the client read that
+    /// the device left.
+    fn wait(&mut self, timeout: Option<Duration>) {
+        if self.waiter.wait(timeout) && self.heard_left() {
+            self.left.store(true, Ordering::Release);
+        }
+    }
+
+    /// Returns whether the client has read, since the last call, that the
+    /// device left.
+    fn heard_left(&mut self) -> bool {
+        let address = self.address;
+        let mut left = false;
+        let Line { client, parser, .. } = &mut self.line;
+        client.read(parser, |incoming| {
+            if let Incoming::Announced(change) = incoming
+                && change.ends(address)
+            {
+                left = true;
+            }
+        });
+        left
+    }
+}
+
+/// The client an output sends with, and the pace it keeps.
+struct Line {
+    client: Client,
+    parser: Parser,
+    port: u8,
+    pace: Pace,
+}
+
+/// What one send carries.
+#[derive(Clone, Copy)]
+enum Outgoing<'a> {
+    /// A whole MIDI 1.0 message other than a SysEx.
+    Message(&'a [u8]),
+    /// A piece of a SysEx.
+    Piece(&'a [u8]),
+}
+
+/// What came of a send.
+enum Sent {
+    Went,
+    /// The device has no room yet, so the send waits this long.
+    Wait(Duration),
+    /// Refused for good.
+    Refused,
+}
+
+impl Line {
+    /// Opens a MIDI 1.0 client whose port subscribes to the System client's
+    /// announcements before it connects to the device at `address`, so it
+    /// can't miss the device leaving.
+    fn open(address: Address, device: &Device) -> Result<Line, OpenError> {
+        let client = Client::open(Streams::Duplex, Version::Legacy)?.for_device(address);
+        let caps = Caps::READ | Caps::WRITE | Caps::NO_EXPORT;
+        let port = client.port(&format!("out: {}", device.name()), caps)?;
+        client.connect_from(port, ANNOUNCE)?;
+        client.connect_to(port, address)?;
+        let parser = Parser::new().ok_or(OpenError::NoMemory)?;
+        Ok(Line {
+            client,
+            parser,
+            port,
+            pace: Pace::new(),
+        })
+    }
+
+    /// Sends `outgoing` if the pace allows it now.
+    fn send(&mut self, outgoing: Outgoing<'_>, now: Instant) -> Sent {
+        let (Outgoing::Message(bytes) | Outgoing::Piece(bytes)) = outgoing;
+        if let Some(wait) = self.pace.room_in(bytes.len(), now) {
+            return Sent::Wait(wait);
+        }
+        let sent = match outgoing {
+            Outgoing::Message(message) => self.client.send(&mut self.parser, self.port, message),
+            Outgoing::Piece(piece) => self.client.send_sysex(self.port, piece),
+        };
+        match sent {
+            Ok(()) => {
+                self.pace.sent(bytes.len());
+                Sent::Went
+            }
+            // The device's buffer is full after all, so the pace treats the
+            // port as full, and the send waits for it to drain.
+            Err(SendError::Full) => {
+                self.pace.fill(now);
+                Sent::Wait(self.pace.room_in(bytes.len(), now).unwrap_or_default())
+            }
+            Err(SendError::Refused) => Sent::Refused,
+        }
+    }
+}
+
+/// What a port has been sent and has not drained yet, as a cable would
+/// drain it.
+#[derive(Debug)]
+struct Pace {
+    held: f64,
+    at: Instant,
+}
+
+impl Pace {
+    fn new() -> Pace {
+        Pace {
+            held: 0.0,
+            at: Instant::now(),
+        }
+    }
+
+    /// Returns how long from `now` until `bytes` more fit, or `None` if they
+    /// fit now. An empty port takes anything.
+    fn room_in(&mut self, bytes: usize, now: Instant) -> Option<Duration> {
+        self.drain(now);
+        let over = self.held + bytes as f64 - AHEAD;
+        (self.held > 0.0 && over > 0.0).then(|| Duration::from_secs_f64(over / BYTES_PER_SECOND))
+    }
+
+    fn sent(&mut self, bytes: usize) {
+        self.held += bytes as f64;
+    }
+
+    /// Treats the port as full at `now`.
+    fn fill(&mut self, now: Instant) {
+        self.drain(now);
+        self.held = self.held.max(AHEAD);
+    }
+
+    fn drain(&mut self, now: Instant) {
+        let gone = now.since(self.at).as_secs_f64() * BYTES_PER_SECOND;
+        self.held = (self.held - gone).max(0.0);
+        self.at = self.at.max(now);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pace_keeps_a_busy_port_half_a_page_ahead_of_a_cable() {
+        let start = Instant::from_nanos(1_000_000_000);
+        let mut pace = Pace {
+            held: 0.0,
+            at: start,
+        };
+        assert_eq!(
+            pace.room_in(4096, start),
+            None,
+            "an empty port takes anything"
+        );
+        pace.sent(4096);
+        // 2,049 bytes over the limit, so the wait is 2,049 / 3,125 seconds.
+        assert_eq!(
+            pace.room_in(1, start),
+            Some(Duration::from_secs_f64(2049.0 / 3125.0))
+        );
+        // A second on, 971 bytes are held, and 1,077 more fit.
+        let later = start.after(Duration::from_secs(1));
+        assert_eq!(pace.room_in(1077, later), None);
+        assert!(pace.room_in(1078, later).is_some());
+    }
+
+    #[test]
+    fn a_device_that_says_it_is_full_is_given_time_to_drain() {
+        let start = Instant::from_nanos(1_000_000_000);
+        let mut pace = Pace {
+            held: 0.0,
+            at: start,
+        };
+        pace.sent(3);
+        pace.fill(start);
+        assert_eq!(
+            pace.room_in(256, start),
+            Some(Duration::from_secs_f64(256.0 / 3125.0))
+        );
+    }
+}

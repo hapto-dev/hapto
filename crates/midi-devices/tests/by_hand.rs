@@ -11,11 +11,13 @@
 //!
 //! The tests that read back what they sent need a loopback port, which
 //! brings what is sent to its output back in at an input. The output's name
-//! starts with `HAPTO_LOOPBACK`, or `loopMIDI` if that is unset, and the
-//! input's with `HAPTO_LOOPBACK_IN`, or the output's if that is unset. For
-//! Windows MIDI Services' own pair, they are `Default App Loopback (A)` and
-//! `Default App Loopback (B)`. These tests make no sound and need no person,
-//! so they can run on any machine that has the port.
+//! starts with `HAPTO_LOOPBACK`, or if that is unset, with `loopMIDI` on
+//! Windows, a port loopMIDI adds, and with `Midi Through` on Linux, the
+//! kernel's own. The input's starts with `HAPTO_LOOPBACK_IN`, or with the
+//! output's if that is unset. For Windows MIDI Services' own pair, they are
+//! `Default App Loopback (A)` and `Default App Loopback (B)`. These tests make
+//! no sound and need no person, so they can run on any machine that has the
+//! port.
 
 use std::thread;
 use std::time::Duration;
@@ -29,6 +31,13 @@ use hapto_ump::{ChannelMessage, Event, EventList, SysEx7, SysExJoin};
 /// The system's own synth, which plays what it is sent through the
 /// speakers.
 const SYNTH: &str = "Microsoft GS Wavetable Synth";
+
+/// The start of a loopback port's name, which `HAPTO_LOOPBACK` overrides.
+const LOOPBACK: &str = if cfg!(windows) {
+    "loopMIDI"
+} else {
+    "Midi Through"
+};
 
 #[test]
 #[ignore = "by hand: lists the computer's MIDI devices"]
@@ -203,7 +212,7 @@ fn what_is_played_on_every_input_reaches_a_block() {
 /// Returns the loopback port's output and its input, if the computer has
 /// them, as the file's doc names them.
 fn loopback(devices: &Devices) -> Option<(&Device, &Device)> {
-    let out_name = std::env::var("HAPTO_LOOPBACK").unwrap_or_else(|_| "loopMIDI".to_owned());
+    let out_name = std::env::var("HAPTO_LOOPBACK").unwrap_or_else(|_| LOOPBACK.to_owned());
     let in_name = std::env::var("HAPTO_LOOPBACK_IN").unwrap_or_else(|_| out_name.clone());
     let out = devices
         .outputs()
@@ -360,7 +369,9 @@ fn a_sysex_that_the_inputs_room_holds_comes_in_whole() {
     outputs.open(out).expect("the loopback's output opens");
     let (sent, events) = long_sysex(4 * 1024);
     writer.write(Instant::now(), 48_000.0, &events);
-    // Blocks of 10 ms, as an audio thread reads them, for up to 10 s.
+    // Reads blocks of 10 ms, as an audio thread does, for up to 10 s. On
+    // Linux the SysEx goes out at a MIDI cable's pace, which takes under a
+    // second for this one.
     let mut join = SysExJoin::with_room(64 * 1024);
     let mut came = None;
     for _ in 0..1000 {

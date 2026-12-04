@@ -87,8 +87,8 @@ reading how Hapto works inside, start with
   to, sent at its frames by a thread of each output's own (`outputs.rs`,
   `outputs/feed.rs`), the ring between the threads, either way, whose marks
   tell a loss, a new device and a close (`ring.rs`), the table of what a port
-  holds down, which a close or a loss ends (`held.rs`), and the WinMM backend
-  (`winmm/`).
+  holds down, which a close or a loss ends (`held.rs`), and the backends:
+  WinMM (`winmm/`) and ALSA's sequencer (`alsa/`).
 - `crates/standalone`: `hapto-standalone`, the plugin as an app of its own, on
   Windows: the standalone exporter's instance, its editor in a winit window, and
   a test signal through it to the system's audio output through cpal (`app.rs`,
@@ -247,7 +247,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   and undoing it writes that value.
 - `unsafe` is denied workspace-wide. Only `host`'s `vst3`, `cabi` and
   `standalone` modules and the `boundary`, `engine` and `faults` modules they
-  share allow it, and `midi-devices`' system backend (`winmm`), with a
+  share allow it, and `midi-devices`' system backends (`winmm`, `alsa`), with a
   `// SAFETY:` comment on every block.
 - A panic never unwinds into a host. An exporter catches it at the entry point,
   counts it as a fault, and a processor that panicked plays silence until the
