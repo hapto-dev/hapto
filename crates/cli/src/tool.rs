@@ -161,6 +161,26 @@ pub(crate) fn run(command: &mut Command, what: &str) -> Result<()> {
     Ok(())
 }
 
+/// Returns `Ok` when each of `results` is, else one error that holds each
+/// failure on lines of its own, so that steps that run whether or not an
+/// earlier one failed report every failure.
+///
+/// # Errors
+///
+/// Returns the failures, in their order.
+pub(crate) fn joined(results: impl IntoIterator<Item = Result<()>>) -> Result<()> {
+    let failures: Vec<String> = results
+        .into_iter()
+        .filter_map(Result::err)
+        .map(|error| format!("{error:#}"))
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        bail!("{}", failures.join("\n"))
+    }
+}
+
 /// Runs `command` and returns what it wrote to stdout.
 ///
 /// # Errors

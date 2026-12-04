@@ -18,6 +18,8 @@
 //!
 //! - With the `vst3` feature, on by default, its `cdylib` is a VST3 module
 //!   through Hapto's exporter.
+//! - With the `au` feature, also on by default, its `cdylib` is an Audio Unit
+//!   on macOS as well.
 //! - With only `cabi`, it exports the C interface that the JUCE adapter
 //!   builds on.
 //! - With `standalone`, it is an app of its own, which plays the computer's
@@ -25,6 +27,8 @@
 
 #[cfg(feature = "vst3")]
 hapto_host::export_vst3!(MidiProbe);
+#[cfg(feature = "au")]
+hapto_host::export_au!(MidiProbe);
 #[cfg(feature = "cabi")]
 hapto_host::export_cabi!(MidiProbe);
 

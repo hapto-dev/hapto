@@ -1330,14 +1330,15 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/main.rs`: module, `Cli`, `Command`, `command_line`, `main`, `parse_as`
 - test `crates/cli/src/tests.rs`: `the_declarations_are_sound`, `each_command_is_read_by_its_name_and_says_its_help`
 - `crates/cli/src/workspace.rs`: `Workspace::find`, `Workspace::plugin`, `Package::plugin`, `Workspace::warn_of_another_version`, `locked_version`
-- `crates/cli/src/bundle.rs`: module, `Line`, `build`, `Built`, `build_native`, `cargo_build`, `quoted`, `Bundle`, `file_name`, `module_of`, `install`, `copy_error`, `mirror`, `copy_file`
+- `crates/cli/src/bundle.rs`: module, `Line`, `build`, `build_native`, `cargo_build`, `quoted`, `Bundle`, `file_name`, `module_of`, `Bundle::install`, `Bundle::installed`, `copy_error`, `mirror`, `copy_file`
 - `crates/cli/src/bundle/layout.rs`: module, `Folder`, `Layout`, `PE`, `ELF`, `MACH_O`, `Place`, `Layout::of`, `Layout::paths`, `Layout::install_folder`
-- `crates/cli/src/bundle/mach_o.rs`: module, `MINIMUM_MACOS`, `TARGETS`, `PACKAGE_TYPE`, `CREATOR`, `Universal`, `Universal::new`, `Universal::of`, `Universal::build`, `Universal::write_info_and_sign`, `Universal::plist`, `check_targets`, `escape_xml`
-- test `crates/cli/src/bundle/mach_o/tests.rs`: `the_bundle_takes_the_plugin_s_id_and_a_version_of_numbers`, `a_plugin_with_no_id_has_no_macos_bundle`, `the_plist_names_the_bundle_and_escapes_its_text`, `plutil_accepts_the_plist`
+- `crates/cli/src/bundle/mach_o.rs`: module, `MINIMUM_MACOS`, `TARGETS`, `PACKAGE_TYPE`, `CREATOR`, `Universal`, `Universal::new`, `Universal::of`, `Universal::build`, `Universal::build_module`, `Universal::write_info_and_sign`, `Universal::plist`, `check_targets`
+- test `crates/cli/src/bundle/mach_o/tests.rs`: `the_bundle_takes_the_plugin_s_id_and_a_version_of_numbers`, `a_plugin_with_no_id_has_no_macos_bundle`, `the_plist_names_the_bundle_and_escapes_its_text`, `plutil_accepts_the_plists`
+- `crates/cli/src/bundle/plist.rs`: module, `Value`, `Value::write`, `document`, `escape_xml`
 - `crates/cli/src/bundle/format.rs`: module, `Format`, `Arch`, `Format::of_system`, `Format::read_file`, `Format::read`
 - `crates/cli/src/tool.rs`: `Artifact`, `Artifact::read`, `build`
 - `crates/cli/src/page.rs`: `build`, `install`, `packages`, `scripts`
-- `crates/cli/src/validate.rs`: module, `Options`, `PLUGINVAL_ARGS`, `pluginval_command`, `run_pluginval`, `program`
+- `crates/cli/src/validate.rs`: module, `Options`, `PLUGINVAL_ARGS`, `pluginval_command`, `Validator`, `run_validator`, `program`
 - `crates/cli/src/juce.rs`: `Options`, `settings_test`
 - `crates/cli/src/tool.rs`: `generating_test`
 - `.github/workflows/ci.yml`: `validators:`
@@ -1359,7 +1360,7 @@ move its line here; when a decision gains code, add one.
 - `.cargo/config.toml`: `hapto = "run --quiet --package cargo-hapto --"`
 - test `crates/cli/src/workspace/tests.rs`: `with_no_name_the_plugin_is_the_one_the_folder_is_in_or_the_only_one`, `a_crate_that_is_no_plugin_is_refused_by_name`, `the_locked_version_is_the_one_line_after_the_name`
 - test `crates/cli/src/page/tests.rs`: `packages_are_installed_only_when_missing_or_stale`, `a_page_with_no_lockfile_resolves_its_packages`, `a_page_is_type_checked_before_it_is_built`
-- test `crates/cli/src/bundle/tests.rs`: `build_checks_what_the_bundle_needs_before_it_starts_anything`, `the_module_is_the_one_cargo_wrote_for_the_cdylib`, `a_held_module_says_to_quit_the_host_on_windows`, `a_name_no_file_can_hold_still_lays_the_bundle_out_in_its_folder`, `a_name_is_written_as_a_file_name_or_refused`, `an_install_leaves_the_file_that_a_host_holds_as_it_was`, `an_install_removes_what_the_new_bundle_lacks`, `a_refused_system_copy_says_how_to_install_with_more_rights`, `a_path_in_the_root_commands_means_nothing_to_the_shell`
+- test `crates/cli/src/bundle/tests.rs`: `build_checks_what_the_bundle_needs_before_it_starts_anything`, `the_module_is_the_one_cargo_wrote_for_the_cdylib`, `a_held_module_says_to_quit_the_host_on_windows`, `a_name_no_file_can_hold_still_lays_the_bundle_out_in_its_folder`, `a_name_is_written_as_a_file_name_or_refused`, `an_install_leaves_the_file_that_a_host_holds_as_it_was`, `an_install_removes_what_the_new_bundle_lacks`, `a_refused_system_copy_needs_root_off_windows_and_an_administrator_on_it`, `a_path_in_the_root_commands_means_nothing_to_the_shell`
 - test `crates/cli/src/bundle/layout/tests.rs`: `the_bundle_holds_the_module_under_its_architecture`, `each_format_has_its_own_bundle_layout`, `each_install_folder_is_under_its_variable_or_at_its_path`
 - test `crates/cli/src/bundle/format/tests.rs`: `each_format_s_machine_number_reads_as_its_processor`, `a_module_for_another_processor_is_refused_with_its_machine`, `a_32_bit_or_big_endian_elf_module_is_refused`, `unknown_or_truncated_headers_are_refused`, `each_system_builds_modules_of_its_own_format`, `a_module_built_here_reads_as_this_system_s`
 - test `crates/cli/src/tool/tests.rs`: `a_binary_s_executable_and_freshness_are_read`, `a_library_s_files_are_read`, `a_message_that_names_no_artifact_is_passed_over`
@@ -1704,6 +1705,29 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/engine/tests.rs`: `through_every_shell`, `Editing`, `a_release_closes_each_editor_that_a_view_still_holds_open`
 - test `crates/host/src/boundary/loom_models.rs`: `loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order`
 - test `crates/host/tests/alloc_gate.rs`: `a_render_through_the_audio_units_exporter_does_not_allocate`
+
+### D123. The Audio Units bundle
+
+[Record section](decisions.md#d123-the-audio-units-bundle)
+
+- `crates/host/src/au_export.rs`: `export_au`
+- `crates/host/src/au/record.rs`: module, `record`, `record_len`, `tag`
+- `crates/cli/src/bundle.rs`: `build`, `Bundles`, `ComponentBundle`, `Bundles::install`, `ComponentBundle::install`, `REGISTRAR`, `rescan`, `InstallError`, `RootCopy`, `joined`, `needs_root`, `root_commands`, `Bundle::warn_if_installed`, `Site`, `Site::lay_out`, `Site::remove`, `remove_dir`
+- `crates/cli/src/bundle/component.rs`: module, `SEGMENT`, `SECTION`, `FORMAT`, `FACTORY`, `Component`, `Component::read`, `Component::parse`, `Component::entry`, `Component::codes`, `version_number`
+- `crates/cli/src/bundle/format/section.rs`: module, `mach_o_section`, `section_of`, `name`
+- `crates/cli/src/bundle/layout.rs`: `COMPONENT`, `Layout::bundle`
+- `crates/cli/src/bundle/mach_o.rs`: `Universal::au_version`, `Universal::lay_out`, `Universal::entry`, `Universal::write_info_and_sign`, `Universal::plist`
+- `crates/cli/src/tool.rs`: `joined`
+- `crates/cli/src/validate.rs`: `run`, `AUVAL_ARGS`, `AUVAL_NOT_FOUND`, `Load`, `Validator::hint`, `Validator::reads_output`, `run_auval`, `auval_command`, `run_keeping_output`, `Tee`
+- `examples/gain/Cargo.toml`: `au`
+- `crates/cli/template/Cargo.toml.tmpl`: `au`
+- test `crates/host/src/au/tests/record.rs`: `the_record_names_the_component_s_type_and_codes_and_the_plugin`, `each_feature_with_a_standard_tag_adds_it_after_the_category_s`, `a_record_matches_the_golden_record_that_cargo_hapto_reads`
+- test `crates/cli/src/bundle/component/tests.rs`: `the_golden_record_reads_as_the_component_that_it_describes`, `the_section_and_the_factory_are_the_ones_that_export_au_names`, `a_record_of_another_format_or_cut_short_is_refused`, `a_module_s_record_is_read_from_its_section_and_one_without_has_none`, `the_entry_holds_apple_s_keys_in_order_with_the_codes_hosts_look_up`, `a_version_packs_into_the_number_that_audio_units_take`
+- test `crates/cli/src/bundle/format/section/tests.rs`: module, `module`, `a_section_is_found_by_its_segment_and_its_name`, `a_section_is_found_past_a_command_of_another_kind_and_another_segment`, `a_section_past_the_file_s_end_or_a_file_of_another_kind_is_refused`, `a_module_built_here_has_code_in_its_text_section`
+- test `crates/cli/src/bundle/layout/tests.rs`: `the_bundle_holds_the_module_under_its_architecture`, `each_install_folder_is_under_its_variable_or_at_its_path`
+- test `crates/cli/src/bundle/mach_o/tests.rs`: `a_component_s_plist_ends_with_its_audio_components_entry`, `a_version_that_can_t_number_the_component_fails_before_either_bundle_is_laid_out`, `plutil_accepts_the_plists`, `both_bundles_hold_the_module_and_are_signed`
+- test `crates/cli/src/bundle/tests.rs`: `refused_copies_give_one_set_of_commands_that_rescans_after_a_component`, `every_failed_install_is_reported_with_the_commands_last`, `a_bundle_moves_into_place_only_once_it_is_whole`, `a_bundle_that_a_build_no_longer_makes_is_removed`
+- test `crates/cli/src/validate/tests.rs`: `auval_runs_strictly_on_the_component_s_codes_in_process_and_out_of_process`, `the_ssh_hint_is_added_only_when_auval_did_not_find_the_component`, `the_output_of_a_validator_whose_hint_reads_it_is_kept`, `every_validator_that_failed_is_reported`
 
 ## Parameters
 

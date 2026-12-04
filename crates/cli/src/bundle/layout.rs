@@ -1,5 +1,6 @@
-//! The layout of a VST3 bundle and the folders that it installs to, for each
-//! module format.
+//! The layout of a plugin's bundle and the folders that it installs to: a
+//! VST3 bundle for each module format, and an Audio Units component on
+//! macOS.
 
 #[cfg(test)]
 mod tests;
@@ -11,7 +12,7 @@ use anyhow::{Context as _, Result};
 
 use super::format::{Arch, Format};
 
-/// A VST3 folder that hosts scan, whose path [`Layout::install_folder`]
+/// A plugin folder that hosts scan, whose path [`Layout::install_folder`]
 /// returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Folder {
@@ -31,23 +32,24 @@ impl Folder {
     }
 }
 
-/// How a VST3 bundle holds a module of one format, and where the bundle is
-/// installed.
+/// How a bundle holds its module, and where the bundle is installed.
 #[derive(Debug)]
 pub(super) struct Layout {
+    /// The bundle's extension, such as `vst3`.
+    extension: &'static str,
     /// The folder under `Contents` for a module built for a given processor,
     /// such as `x86_64-win`.
     folder: fn(Arch) -> &'static str,
     /// The suffix that follows the plugin's file name in the module's name,
     /// such as `.vst3`.
     suffix: &'static str,
-    /// The user's VST3 folder.
+    /// The user's folder.
     user: Place,
-    /// The VST3 folder for everyone.
+    /// The folder for everyone.
     system: Place,
 }
 
-/// Where a VST3 folder is.
+/// Where a plugin folder is.
 #[derive(Debug)]
 enum Place {
     /// Folders under the value of an environment variable, outermost first.
@@ -61,6 +63,7 @@ enum Place {
 
 /// The layout for a PE module, on Windows.
 static PE: Layout = Layout {
+    extension: "vst3",
     folder: |arch| match arch {
         Arch::X86_64 => "x86_64-win",
         Arch::Aarch64 => "arm64-win",
@@ -79,6 +82,7 @@ static PE: Layout = Layout {
 
 /// The layout for an ELF module, on Linux.
 static ELF: Layout = Layout {
+    extension: "vst3",
     folder: |arch| match arch {
         Arch::X86_64 => "x86_64-linux",
         Arch::Aarch64 => "aarch64-linux",
@@ -96,7 +100,8 @@ static ELF: Layout = Layout {
 /// The layout for a Mach-O module, on macOS. The module is one universal
 /// file, so it goes in `Contents/MacOS` for every processor, where every
 /// macOS bundle keeps its executable.
-static MACH_O: Layout = Layout {
+pub(super) static MACH_O: Layout = Layout {
+    extension: "vst3",
     folder: |_| "MacOS",
     // A bundle's executable has no suffix.
     suffix: "",
@@ -107,8 +112,20 @@ static MACH_O: Layout = Layout {
     system: Place::At("/Library/Audio/Plug-Ins/VST3"),
 };
 
+/// The layout of an Audio Units component, on macOS.
+pub(super) static COMPONENT: Layout = Layout {
+    extension: "component",
+    folder: |_| "MacOS",
+    suffix: "",
+    user: Place::Under {
+        variable: "HOME",
+        folders: &["Library", "Audio", "Plug-Ins", "Components"],
+    },
+    system: Place::At("/Library/Audio/Plug-Ins/Components"),
+};
+
 impl Layout {
-    /// Returns the layout for modules of `format`.
+    /// Returns the VST3 bundle's layout for modules of `format`.
     pub(super) fn of(format: Format) -> &'static Layout {
         match format {
             Format::Pe => &PE,
@@ -121,12 +138,18 @@ impl Layout {
     /// `arch`, both named by `file`, the plugin's
     /// [`file_name`](super::file_name).
     pub(super) fn paths(&self, root: &Path, file: &str, arch: Arch) -> (PathBuf, PathBuf) {
-        let bundle = root.join(format!("{file}.vst3"));
+        let bundle = self.bundle(root, file);
         let module = bundle
             .join("Contents")
             .join((self.folder)(arch))
             .join(format!("{file}{}", self.suffix));
         (bundle, module)
+    }
+
+    /// Returns the bundle's folder under `root`, named by `file`, the
+    /// plugin's [`file_name`](super::file_name).
+    pub(super) fn bundle(&self, root: &Path, file: &str) -> PathBuf {
+        root.join(format!("{file}.{}", self.extension))
     }
 
     /// Returns the path of `folder`, with `var` reading the environment.

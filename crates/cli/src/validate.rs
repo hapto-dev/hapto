@@ -1,5 +1,6 @@
-//! `cargo hapto validate`: pluginval on a plugin's release bundle, with the
-//! options CI runs it with.
+//! `cargo hapto validate`: pluginval on a plugin's release VST3 bundle and,
+//! on macOS, `auval` on its Audio Units component, with the options CI runs
+//! them with.
 
 #[cfg(test)]
 mod tests;
@@ -7,12 +8,13 @@ mod tests;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus, Stdio};
 
 use anyhow::{Result, bail};
 use clap::ArgAction;
 
-use crate::bundle::{self, Profile};
+use crate::bundle::{self, Component, ComponentBundle, Folder, Profile};
+use crate::tool;
 use crate::workspace::Workspace;
 
 /// The options pluginval runs with, here and in CI, which runs this command:
@@ -24,6 +26,12 @@ pub(crate) const PLUGINVAL_ARGS: [&str; 4] = [
     "--validate-in-process",
     "--skip-gui-tests",
 ];
+
+/// The options `auval` runs with, here and in CI: its strict checks.
+const AUVAL_ARGS: [&str; 1] = ["-strict"];
+
+/// What `auval` writes when no component has the codes that it was given.
+const AUVAL_NOT_FOUND: &str = "didn't find the component";
 
 /// What `cargo hapto validate` was asked to do.
 #[derive(Clone, Debug, PartialEq, Eq, clap::Args)]
@@ -44,42 +52,165 @@ pub(crate) struct Options {
     pub(crate) logs: Option<OsString>,
 }
 
-/// Runs `cargo hapto validate` with `options`.
+/// A validator that `cargo hapto validate` runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Validator {
+    /// pluginval, on the VST3 bundle.
+    Pluginval,
+    /// `auval`, on the Audio Units component, which it loads as the
+    /// [`Load`] says.
+    Auval(Load),
+}
+
+/// Where `auval` loads the component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Load {
+    /// In `auval`'s own process.
+    InProcess,
+    /// In a process of its own (`-oop`), as macOS loads some components for
+    /// a host.
+    OutOfProcess,
+}
+
+impl Validator {
+    /// Returns the validator's name in messages.
+    fn name(self) -> &'static str {
+        match self {
+            Validator::Pluginval => "pluginval",
+            Validator::Auval(Load::InProcess) => "auval",
+            Validator::Auval(Load::OutOfProcess) => "auval -oop",
+        }
+    }
+
+    /// Returns what to tell the user when the validator's program isn't
+    /// found.
+    fn where_to_find(self) -> Option<&'static str> {
+        match self {
+            Validator::Pluginval => Some(
+                "pluginval is at https://github.com/Tracktion/pluginval: pass --pluginval, set \
+                 PLUGINVAL, or put it on the PATH",
+            ),
+            // `auval` comes with macOS.
+            Validator::Auval(_) => None,
+        }
+    }
+
+    /// Returns what to tell the user when the validator failed after writing
+    /// `output`, if its output tells why.
+    fn hint(self, output: &str) -> Option<&'static str> {
+        match self {
+            Validator::Auval(_) if output.contains(AUVAL_NOT_FOUND) => Some(
+                "auval finds only the components that the desktop session's registrar lists, so \
+                 over SSH it reports even an installed component as missing",
+            ),
+            Validator::Pluginval | Validator::Auval(_) => None,
+        }
+    }
+
+    /// Returns whether [`hint`](Validator::hint) reads the validator's
+    /// output, which [`run_validator`] then keeps as well as passing it on.
+    fn reads_output(self) -> bool {
+        matches!(self, Validator::Auval(_))
+    }
+}
+
+/// Runs `cargo hapto validate` with `options`. Each validator runs whether
+/// or not the one before it passed.
 ///
 /// # Errors
 ///
-/// Returns the step that failed: the build, or pluginval, which fails when
-/// the bundle does not pass.
+/// Returns the step that failed: the build, or the validators that fail
+/// when a bundle does not pass.
 pub(crate) fn run(options: Options) -> Result<()> {
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
-    let bundle = bundle::build(&workspace, &plugin, options.page, Profile::Release)?.path;
+    let bundles = bundle::build(&workspace, &plugin, options.page, Profile::Release)?;
     let pluginval = options
         .pluginval
         .or_else(|| std::env::var_os("PLUGINVAL"))
         .unwrap_or_else(|| "pluginval".into());
-    run_pluginval(&mut pluginval_command(
-        &pluginval,
-        &bundle,
-        options.logs.as_deref(),
-    ))
+    let vst3 = run_validator(
+        Validator::Pluginval,
+        &mut pluginval_command(&pluginval, &bundles.vst3.path, options.logs.as_deref()),
+    );
+    let au = bundles.component.as_ref().map_or(Ok(()), run_auval);
+    tool::joined([vst3, au])
 }
 
-/// Runs `command`, a pluginval, and says where to find pluginval when it
-/// cannot be found; one that runs and fails needs no such word.
+/// Installs `component`'s bundle for the user, because `auval` finds only
+/// the components that macOS lists, and runs `auval` on it in its own
+/// process and then out of process, each whether or not the other passed.
 ///
 /// # Errors
 ///
-/// Returns that pluginval failed, or could not start, and why.
-fn run_pluginval(command: &mut Command) -> Result<()> {
-    println!("running pluginval");
-    match command.status() {
-        Ok(status) if status.success() => Ok(()),
-        Ok(status) => bail!("pluginval failed: {status}"),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => bail!(
-            "pluginval: {e}\npluginval is at https://github.com/Tracktion/pluginval: pass \
-             --pluginval, set PLUGINVAL, or put it on the PATH"
-        ),
-        Err(e) => Err(anyhow::Error::new(e).context("pluginval")),
+/// Returns that the install failed, or each run of `auval` that failed.
+fn run_auval(component: &ComponentBundle) -> Result<()> {
+    component.install(Folder::User)?;
+    tool::joined([Load::InProcess, Load::OutOfProcess].map(|load| {
+        run_validator(
+            Validator::Auval(load),
+            &mut auval_command(&component.component, load),
+        )
+    }))
+}
+
+/// Runs `command`, which is `validator`, with its output shown, and when the
+/// validator reads its output, keeps a copy of it too.
+///
+/// # Errors
+///
+/// Returns that the validator failed, with what its output tells about why,
+/// or that it couldn't start, with where to find it when it isn't found.
+fn run_validator(validator: Validator, command: &mut Command) -> Result<()> {
+    let name = validator.name();
+    println!("running {name}");
+    let run = if validator.reads_output() {
+        run_keeping_output(command)
+    } else {
+        command.status().map(|status| (status, String::new()))
+    };
+    match run {
+        Ok((status, _)) if status.success() => Ok(()),
+        Ok((status, output)) => match validator.hint(&output) {
+            Some(hint) => bail!("{name} failed: {status}\n{hint}"),
+            None => bail!("{name} failed: {status}"),
+        },
+        Err(e) => match validator.where_to_find() {
+            Some(hint) if e.kind() == io::ErrorKind::NotFound => bail!("{name}: {e}\n{hint}"),
+            _ => Err(anyhow::Error::new(e).context(name)),
+        },
+    }
+}
+
+/// Runs `command`, writes what it writes to stdout to this process's stdout
+/// as it comes, and returns its exit status and that output.
+///
+/// # Errors
+///
+/// Returns why the command couldn't start, or its output couldn't be read.
+fn run_keeping_output(command: &mut Command) -> io::Result<(ExitStatus, String)> {
+    let mut child = command.stdout(Stdio::piped()).spawn()?;
+    let mut tee = Tee(Vec::new());
+    if let Some(mut stdout) = child.stdout.take() {
+        io::copy(&mut stdout, &mut tee)?;
+    }
+    let status = child.wait()?;
+    Ok((status, String::from_utf8_lossy(&tee.0).into_owned()))
+}
+
+/// A writer that writes to this process's stdout and keeps a copy.
+struct Tee(Vec<u8>);
+
+impl io::Write for Tee {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(bytes)?;
+        stdout.flush()?;
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        io::stdout().flush()
     }
 }
 
@@ -92,6 +223,17 @@ fn pluginval_command(pluginval: &OsStr, bundle: &Path, logs: Option<&OsStr>) -> 
         command.arg("--output-dir").arg(logs);
     }
     command.arg(bundle);
+    command
+}
+
+/// `auval` with [`AUVAL_ARGS`] on `component`, which it names by its codes,
+/// loading it as `load` says.
+fn auval_command(component: &Component, load: Load) -> Command {
+    let mut command = Command::new("auval");
+    command.args(AUVAL_ARGS).arg("-v").args(component.codes());
+    if load == Load::OutOfProcess {
+        command.arg("-oop");
+    }
     command
 }
 

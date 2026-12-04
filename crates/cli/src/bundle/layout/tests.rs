@@ -1,10 +1,10 @@
-//! A format's layout places the module in the bundle and finds the install
-//! folders.
+//! A format's layout, and the Audio Units component's, places the module in
+//! the bundle and finds the install folders.
 
 use std::ffi::OsString;
 use std::path::Path;
 
-use super::{Arch, ELF, Folder, Format, Layout, MACH_O, PE};
+use super::{Arch, COMPONENT, ELF, Folder, Format, Layout, MACH_O, PE};
 
 #[test]
 fn the_bundle_holds_the_module_under_its_architecture() {
@@ -21,6 +21,15 @@ fn the_bundle_holds_the_module_under_its_architecture() {
         let (bundle, path) = layout.paths(root, "Gain", arch);
         assert_eq!(bundle, Path::new("target/bundle/Gain.vst3"));
         assert_eq!(path, contents.join(module), "{module}");
+    }
+    for arch in [Arch::X86_64, Arch::Aarch64] {
+        let (bundle, module) = COMPONENT.paths(root, "Gain", arch);
+        assert_eq!(bundle, Path::new("target/bundle/Gain.component"));
+        assert_eq!(
+            module,
+            Path::new("target/bundle/Gain.component/Contents/MacOS/Gain")
+        );
+        assert_eq!(COMPONENT.bundle(root, "Gain"), bundle);
     }
 }
 
@@ -65,6 +74,14 @@ fn each_install_folder_is_under_its_variable_or_at_its_path() {
     assert_eq!(
         MACH_O.install_folder(Folder::System, |_| None).unwrap(),
         Path::new("/Library/Audio/Plug-Ins/VST3")
+    );
+    assert_eq!(
+        COMPONENT.install_folder(Folder::User, var).unwrap(),
+        Path::new("/HOME/Library/Audio/Plug-Ins/Components")
+    );
+    assert_eq!(
+        COMPONENT.install_folder(Folder::System, |_| None).unwrap(),
+        Path::new("/Library/Audio/Plug-Ins/Components")
     );
 }
 

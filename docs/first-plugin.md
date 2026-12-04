@@ -28,13 +28,17 @@ example's [manifest](../examples/gain/Cargo.toml) that a plugin needs:
 
 ```toml
 [lib]
-# The cdylib is the VST3 module; the rlib lets tests drive it in-process.
+# The cdylib is the VST3 module, and on macOS the Audio Unit's module as
+# well. The rlib lets tests drive it in-process.
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["vst3"]
+default = ["vst3", "au"]
 # The VST3 module's entry points, through Hapto's exporter.
 vst3 = ["hapto-host/vst3"]
+# The Audio Unit's entry point, through Hapto's exporter, on macOS. Elsewhere
+# it builds nothing.
+au = ["hapto-host/au"]
 # The gain as an app of its own, which `cargo hapto dev` runs; the module
 # never links it.
 standalone = ["dep:hapto-standalone"]
@@ -53,7 +57,8 @@ hapto-ump.workspace = true
 ```
 
 `hapto-host` builds no exporter by default, so the crate's own `vst3` feature
-turns the VST3 one on, and the tests add the test host. Its `manifest` feature
+turns the VST3 one on, its `au` feature the Audio Units one, which builds only
+on macOS, and the tests add the test host. Its `manifest` feature
 gives `manifest_info!`, which [section 3](#3-the-plugin-and-its-parts) uses.
 `hapto-params`'s `derive` feature gives `#[derive(Params)]` and
 `#[derive(Choices)]`. `hapto-webview` shows the plugin's page in the host's
@@ -581,6 +586,24 @@ plugin's `id` from `[package.metadata.hapto]`. The two builds need Rust's
 standard library for both processors, which `rustup target add
 aarch64-apple-darwin x86_64-apple-darwin` installs once.
 
+`export_au!(Gain)`, under the crate's `au` feature, makes the same module an
+Audio Unit as well, on macOS. There the command lays out `target/bundle/Hapto
+Example Gain.component` beside the VST3 bundle, with the same universal module
+in it. Its `Info.plist` describes the component from a record that `export_au!`
+puts in the module: its type, `aufx` for an effect, `aumf` for an effect that
+takes MIDI or `aumu` for an instrument, the plugin's `au-codes`, its vendor and
+name, and tags from its category and features. `--install` copies it to
+`~/Library/Audio/Plug-Ins/Components`, and `--install-system` to
+`/Library/Audio/Plug-Ins/Components`, and then has macOS read its components
+again, so a host started after the install finds the new build. A host that
+already has the component loaded keeps the old code until you quit it. On
+Windows and Linux `export_au!` exports nothing.
+
+Logic, GarageBand and MainStage keep their own validation results, which the
+command's rescan doesn't reset. While a component's version stays the same, one
+that failed their validation stays disabled there until you select it in
+Logic's Plug-in Manager and choose Reset & Rescan Selection.
+
 The editor needs the WebView2 runtime, which Windows 11 ships; where it is
 missing, the editor does not open, the fault report says why, and the audio
 goes on. The page keeps its browser data in
@@ -594,9 +617,13 @@ pluginval --strictness-level 5 --validate-in-process --skip-gui-tests \
   "target/bundle/Hapto Example Gain.vst3"
 ```
 
-`cargo hapto validate -p hapto-example-gain` builds the release bundle and
-runs that, with the pluginval on the `PATH`, or the one `PLUGINVAL` or
-`--pluginval` names.
+`cargo hapto validate -p hapto-example-gain` builds the release bundle and runs
+that, with the pluginval on the `PATH`, or the one `PLUGINVAL` or `--pluginval`
+names. On macOS it also installs the component for you and runs `auval -strict`
+on it twice, in `auval`'s own process and out of process, because macOS loads
+some components for a host in a process of their own. `auval` finds only the
+components that the desktop session lists, so run it in a Terminal on the Mac,
+not over SSH.
 
 On Windows, once a plugin's editor has opened, a host keeps the module's file in
 use until the host exits, so quit the host before you install the bundle again.

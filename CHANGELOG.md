@@ -436,13 +436,19 @@ macOS.
   per user or for every user, on Windows, Linux and macOS. On Linux the bundle
   carries the page's helper beside the module. On macOS the module is one
   universal file for Apple silicon and Intel Macs, built for macOS 14, and the
-  bundle is signed ad hoc. Off Windows an install renames each new file over the
-  old one, so a host that has the module loaded keeps running. An install
-  removes what the new bundle lacks, and on Linux and macOS a refused
+  bundle is signed ad hoc. There `build` also lays out the plugin's Audio Units
+  component beside the VST3 bundle, from the same module, with the
+  `AudioComponents` entry read from a record in the module, and an install has
+  macOS read its components again. Off Windows an install renames each new file
+  over the old one, so a host that has the module loaded keeps running. An
+  install removes what the new bundle lacks, and on Linux and macOS a refused
   `--install-system` prints the commands, run with `sudo`, that install the
-  bundle. `cargo hapto validate` runs pluginval on that bundle as CI's validator
-  lane does, and on macOS `--pluginval` takes pluginval's app. `cargo hapto
-  juce` writes the crate's settings for the JUCE adapter through a
+  bundles. `cargo hapto validate` runs pluginval on the VST3 bundle as CI's
+  validator lane does, with `--pluginval` taking pluginval's app on macOS,
+  where `auval -strict` also checks the component, in process and out of
+  process. The examples and the crates that `init` writes export Audio Units by
+  default.
+  `cargo hapto juce` writes the crate's settings for the JUCE adapter through a
   `juce_settings` test, which it adds the first time, and prints the CMake that
   builds it through JUCE, with the adapter beside the `hapto-host` that the
   crate builds against. `init` writes the crate with a `cabi` feature and no
@@ -507,8 +513,9 @@ macOS.
   reads the state that the JUCE adapter's component saved, and offers the
   plugin's editor as a Cocoa view. With the `test-host` feature,
   `au::TestHost` drives a plugin through AudioToolbox. MIDI out, factory
-  presets, the context name, the CPU load and AUv3 are to come, and
-  `cargo hapto` is to build the bundle.
+  presets, the context name, the CPU load and AUv3 are to come. On any other
+  system `export_au!` exports nothing, so a crate writes it as it writes
+  `export_vst3!`.
 - `bench`: the comparison of the example EQ against the same EQ in plain JUCE,
   with its reports in `bench/reports`.
 - Guarantees the tests keep: the audio path never allocates (allocation gates),

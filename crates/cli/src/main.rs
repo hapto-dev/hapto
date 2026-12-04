@@ -7,8 +7,9 @@
 //! - `serve` runs the page's dev server alone, for a debug bundle in a real
 //!   host.
 //! - `build` builds a plugin's page and module and lays out its VST3 bundle,
-//!   and installs it when asked.
-//! - `validate` runs pluginval on that bundle as CI does.
+//!   and on macOS its Audio Units component, and installs them when asked.
+//! - `validate` runs pluginval on the VST3 bundle, and on macOS `auval` on
+//!   the component, as CI does.
 //!
 //! Each command's flags are declared once, for clap, which reads them, writes
 //! the help and refuses what does not fit. Cargo runs it as `cargo-hapto
@@ -69,18 +70,22 @@ enum Command {
     /// prints: the page reloads as you edit it.
     Serve(serve::Options),
     /// Check and build the crate's page, build the crate in release, and lay
-    /// out its VST3 bundle under `target/bundle/`.
+    /// out its VST3 bundle under `target/bundle/`, with its Audio Units
+    /// component beside it on macOS when the crate exports one.
     Build(bundle::Line),
-    /// Build the crate's release bundle and run pluginval on it as CI does: at
-    /// strictness level 5, in pluginval's own process, without its GUI tests.
+    /// Build the crate's release bundles and run pluginval on the VST3 bundle
+    /// as CI does: at strictness level 5, in pluginval's own process, without
+    /// its GUI tests.
     ///
     /// Pluginval is `--pluginval`, else `PLUGINVAL`, else the one on the
-    /// PATH.
+    /// PATH. On macOS it also installs the crate's Audio Units component for
+    /// the user and runs `auval -strict` on it, in auval's own process and
+    /// out of process.
     Validate(validate::Options),
     /// Write the crate's JUCE adapter settings, `hapto-juce.cmake`, through
     /// its `juce_settings` test, which it adds first to a crate that has
     /// none, and print the CMake that builds the crate through the adapter
-    /// as AU, AAX or a JUCE VST3.
+    /// as AUv3 or AAX, or as a JUCE VST3 or AU.
     ///
     /// In CI it checks the settings instead, and fails if they are out of
     /// date with the plugin's `INFO`.
