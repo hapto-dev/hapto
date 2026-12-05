@@ -35,7 +35,9 @@ jobs:
   rust:
     name: rust (${{ matrix.os }})
     if: ${{ !github.event.pull_request.draft }}
-    timeout-minutes: 30
+    # The full run's Windows leg has taken up to 30 minutes, most of it
+    # compiling the release tests, so the limit leaves room above that.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
