@@ -81,7 +81,7 @@ impl Processor for {{type}}Processor {
     fn process(&mut self, block: Block<'_, StereoOut>) -> Status {
         // Cuts the block at each message, so each note starts on its own
         // frame, and sleeps once every voice is silent.
-        self.voices.play(block)
+        self.voices.play(block.audio, block.midi)
     }
 
     fn reset(&mut self) {

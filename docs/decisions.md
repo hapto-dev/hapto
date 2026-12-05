@@ -4471,10 +4471,12 @@ probe kept a table of its own, some 90 lines of the plugin.
 
 **Rust.** `hapto-midi`'s `Poly<V, L>`, holding a plugin's `Voice<L>`s, each
 told when its note starts and when nothing holds it any more, asked to render
-and asked whether it is done. `Poly::play` takes a block, through `ToPlay`,
-which `hapto-host` makes of a `Block`: it cuts the block at each message with
-`Spans`, acts on each, renders the voices between, and answers `Status::Sleep`
-once none sounds. `handle` and `render` do the two halves, for a plugin that
+and asked whether it is done. `Poly::play` takes a block's audio and its
+MIDI, as `self.voices.play(block.audio, block.midi)`, so a processor that
+sends MIDI keeps its block's `midi_out` in sight and every processor writes
+the same one line: it cuts the audio at each message with `Spans`, acts on
+each, renders the voices between, and answers `Status::Sleep` once none
+sounds. `handle` and `render` do the two halves, for a plugin that
 loops over spans itself. `Spans` moved down to `hapto-midi` and `Status` to
 `hapto-audio` for it, and `hapto-host` re-exports both. `Poly` is generic over
 the layout as well as the voice, so `handle`, which renders nothing, knows

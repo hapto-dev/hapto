@@ -1,9 +1,7 @@
-//! Cutting a block into spans, and playing it with voices.
+//! Cutting a block into spans.
 //!
 //! `Spans` and `Poly` are in hapto-midi, because each needs only audio and
 //! MIDI.
-
-use hapto_midi::ToPlay;
 
 use crate::layout::Layout;
 use crate::{Block, Spans};
@@ -90,16 +88,5 @@ impl<'a, L: Layout> Block<'a, L> {
     /// ```
     pub fn spans(self) -> Spans<'a, L> {
         Spans::new(self.audio, self.midi)
-    }
-}
-
-/// A block's audio and MIDI for [`Poly::play`](hapto_midi::Poly::play), as
-/// in `self.voices.play(block)`.
-///
-/// The block's `midi_out` is dropped, so a plugin that sends MIDI passes
-/// `(block.audio, block.midi)` instead and keeps `block.midi_out`.
-impl<'a, L: Layout> From<Block<'a, L>> for ToPlay<'a, L> {
-    fn from(block: Block<'a, L>) -> Self {
-        ToPlay::new(block.audio, block.midi)
     }
 }

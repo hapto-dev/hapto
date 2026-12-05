@@ -93,7 +93,7 @@ impl Processor for Probe {
         // Every packet goes back out at its frame, as it came.
         let mut midi_out = block.midi_out;
         midi_out.thru(block.midi);
-        self.voices.play((block.audio, block.midi))
+        self.voices.play(block.audio, block.midi)
     }
 
     fn reset(&mut self) {

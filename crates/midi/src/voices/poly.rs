@@ -527,10 +527,12 @@ fn reset_bend_ranges(channels: &mut Channels, group: Group, zones: Zones, master
 }
 
 impl<V: Voice<L>, L: Layout> Poly<V, L> {
-    /// Plays a block by splitting it at each message, acting on each, and
-    /// rendering the voices between into its audio.
+    /// Plays a block's `audio` and `midi` by splitting the audio at each
+    /// message, acting on each, and rendering the voices between into it.
     ///
-    /// It returns [`Status::Sleep`] once no voice sounds. It reads only the
+    /// A processor passes its block's two, as `self.voices.play(block.audio,
+    /// block.midi)`, and keeps the block's `midi_out` to send with. It
+    /// returns [`Status::Sleep`] once no voice sounds. It reads only the
     /// MIDI that falls on the audio it is given:
     ///
     /// - Audio of no frames gets none of its MIDI read. The engine never
@@ -559,9 +561,10 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     /// }
     ///
     /// impl Synth {
-    ///     // In `Processor::process`, the call is `self.voices.play(block)`.
+    ///     // In `Processor::process`, the call is
+    ///     // `self.voices.play(block.audio, block.midi)`.
     ///     fn process(&mut self, audio: Audio<'_, StereoOut>, midi: Midi<'_>) -> Status {
-    ///         self.voices.play((audio, midi))
+    ///         self.voices.play(audio, midi)
     ///     }
     /// }
     /// # struct Click;
@@ -576,8 +579,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     /// # assert_eq!(synth.process(buffer.audio(), Midi::default()), Status::Sleep);
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn play<'a>(&mut self, block: impl Into<ToPlay<'a, L>>) -> Status {
-        let ToPlay { audio, midi } = block.into();
+    pub fn play(&mut self, audio: Audio<'_, L>, midi: Midi<'_>) -> Status {
         for mut span in Spans::new(audio, midi) {
             for message in span.midi.messages() {
                 self.handle(&message);
@@ -994,43 +996,5 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
         }
         self.let_go(group, channel);
         self.pedal_up(group, channel);
-    }
-}
-
-/// A block's audio and its MIDI, for [`Poly::play`].
-///
-/// A processor's block converts into one, and so does an `(Audio, Midi)`
-/// pair.
-///
-/// # Examples
-///
-/// ```
-/// use hapto_audio::AudioBuf;
-/// use hapto_audio::layout::Mono;
-/// use hapto_midi::{Midi, ToPlay};
-///
-/// let mut buffer = AudioBuf::<Mono>::new(16);
-/// let to_play: ToPlay<'_, Mono> = (buffer.audio(), Midi::default()).into();
-/// assert_eq!(to_play.audio.frames(), 16);
-/// ```
-#[derive(Debug)]
-#[non_exhaustive]
-pub struct ToPlay<'a, L: Layout> {
-    /// The audio the voices are added into.
-    pub audio: Audio<'a, L>,
-    /// The messages to act on, each at its frame.
-    pub midi: Midi<'a>,
-}
-
-impl<'a, L: Layout> ToPlay<'a, L> {
-    /// Returns `audio` with `midi`.
-    pub fn new(audio: Audio<'a, L>, midi: Midi<'a>) -> Self {
-        ToPlay { audio, midi }
-    }
-}
-
-impl<'a, L: Layout> From<(Audio<'a, L>, Midi<'a>)> for ToPlay<'a, L> {
-    fn from((audio, midi): (Audio<'a, L>, Midi<'a>)) -> Self {
-        ToPlay { audio, midi }
     }
 }

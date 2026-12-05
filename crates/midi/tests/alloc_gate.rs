@@ -371,7 +371,7 @@ fn playing_voices_does_not_allocate() {
                 heard = heard.max(buffer.audio().peak());
             }
             list.read(&packets, 16);
-            voices.play((buffer.audio(), list.midi()));
+            voices.play(buffer.audio(), list.midi());
             voices.reset();
         }
         heard

@@ -256,7 +256,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   `NoteOff`, which keeps a note-off's attribute, and `NoteKey::new` makes a
   key's.
 - `hapto-midi`: an instrument's voices. `Poly` gives each note one of a
-  plugin's `Voice`s, and `self.voices.play(block)` plays a block with them,
+  plugin's `Voice`s, and `self.voices.play(block.audio, block.midi)` plays a
+  block's audio and MIDI with them, so the block's `midi_out` stays in hand,
   cut at each message, answering `Status::Sleep` once none sounds; `handle`
   and `render` do the two halves inside a loop over spans. `Spans` and `Span`
   are hapto-midi's now, and `Status` hapto-audio's, both re-exported where
