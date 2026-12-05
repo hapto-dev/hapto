@@ -21,6 +21,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   on macOS and Linux. Before, a Windows build showed it with those fields
   swapped, and a host treats a Windows build made before this as a different
   plugin.
+- `hapto-midi-devices`: a SysEx that an input holds until its end keeps the
+  utility and stream messages that come inside it, as the UMP specification
+  allows, where one of them used to cut it short.
 - The project was named Seam until this release, and is now Hapto: every
   crate, Rust path, C interface name, CMake function and variable, environment
   variable, the manifest's `[package.metadata.hapto]` table and the page
@@ -297,9 +300,22 @@ Nothing is released yet. Not built: the CLAP exporter.
   `App::with_midi_api` sets it for an app, so an app can stay on WinMM. A list
   through Windows MIDI Services holds a MIDI 1.0 endpoint once for each cable
   in each direction, named as WinMM names its ports, and a MIDI 2.0 endpoint
-  once in each direction that it carries. Open: a device that it lists doesn't
-  open yet, so `Devices::new` stays on WinMM, and a PC has the service's API
-  only from Microsoft's DLL beside the app.
+  once in each direction that it carries. Open: an output that it lists
+  doesn't open yet, so `Devices::new` stays on WinMM, and a PC has the
+  service's API only from Microsoft's DLL beside the app.
+- `hapto-midi-devices`: on Windows, an input that a list through Windows MIDI
+  Services holds opens through it. An endpoint's inputs share one connection
+  to it, and each message is placed at the service's timestamp. A MIDI 1.0
+  cable's messages arrive on group 1, and a MIDI 2.0 endpoint's as they came.
+  The ids of that list's devices start with `wms:`, so none is a WinMM
+  device's. A refused open returns `OpenError::Gone` once the device has left,
+  `InUse` when another app holds a device that takes one, and the new
+  `Refused` otherwise. `set_app_name` names the app's session in the service,
+  and the ALSA and CoreMIDI clients, and returns a `SetAppNameError` once the
+  name is set or read. `hapto-standalone` sets it to the plugin's name, or to
+  the one that `App::with_midi_name` gives.
+- `hapto-ump`: `MessageType::has_group` tells whether a packet of a type is on
+  a group.
 - `hapto-ump`: `Upgrade::reset` forgets what an upgrade holds, in place, for a
   new source.
 - `hapto-ump`: Universal MIDI Packets: a fixed-capacity event list per block,

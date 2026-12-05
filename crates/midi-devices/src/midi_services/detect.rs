@@ -11,13 +11,15 @@ use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::core::{PCWSTR, w};
 
 use super::bindings::{
-    IMidiApiStatics, MidiApi as ServiceApi, MidiApiMode, MidiEndpointDeviceInformationFilters,
-    MidiEndpointDeviceWatcher, MidiLegacyPortDeviceWatcher,
+    IMidiApiStatics, MidiApi as ServiceApi, MidiApiMode, MidiClock,
+    MidiEndpointDeviceInformationFilters, MidiEndpointDeviceWatcher, MidiLegacyPortDeviceWatcher,
+    MidiSession,
 };
 #[cfg(test)]
 use super::bindings::{
     IMidiApiStatics2, MidiLoopbackCreationConfig, MidiLoopbackEndpointDefinition,
-    MidiLoopbackManager, MidiLoopbackRemovalConfig,
+    MidiLoopbackManager, MidiLoopbackRemovalConfig, MidiVirtualDevice,
+    MidiVirtualDeviceCreationConfig, MidiVirtualDeviceManager,
 };
 use crate::ApiError;
 
@@ -42,6 +44,22 @@ impl Detected {
     /// returns whether it runs.
     pub(crate) fn ensure_service_available(self) -> bool {
         ServiceApi::EnsureServiceAvailable()
+    }
+
+    /// Opens a session named `name`, which the service shows beside the
+    /// connections that the app opens.
+    pub(crate) fn session(self, name: &str) -> Option<MidiSession> {
+        MidiSession::Create(name)
+    }
+
+    /// Returns the service's clock now, in its ticks.
+    pub(crate) fn clock_now(self) -> u64 {
+        MidiClock::Now()
+    }
+
+    /// Returns how many ticks the service's clock counts in a second.
+    pub(crate) fn clock_frequency(self) -> u64 {
+        MidiClock::TimestampFrequency()
     }
 
     /// Returns a watcher of the endpoints that an app can open, not started.
@@ -98,6 +116,17 @@ impl Detected {
             .ok()
             .and_then(|config| MidiLoopbackManager::RemoveTransientLoopback(&config))
             .is_some_and(|response| response.Success())
+    }
+
+    /// Makes a virtual device from `config`, or returns `None` if the service
+    /// refuses it. The device lasts while a connection to its own side is
+    /// open.
+    #[cfg(test)]
+    pub(crate) fn create_virtual_device(
+        self,
+        config: &MidiVirtualDeviceCreationConfig,
+    ) -> Option<MidiVirtualDevice> {
+        MidiVirtualDeviceManager::CreateVirtualDevice(config)
     }
 
     /// Returns the mode that Windows MIDI Services is set to, a registry

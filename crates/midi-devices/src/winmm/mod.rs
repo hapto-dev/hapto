@@ -91,7 +91,6 @@ fn listed(direction: Direction) -> Vec<(Device, u32)> {
         Direction::Output => unsafe { midiOutGetNumDevs() },
     };
     let mut entries = Vec::new();
-    let mut indices = Vec::new();
     for index in 0..count {
         let Some(name) = name(direction, index) else {
             continue;
@@ -101,10 +100,9 @@ fn listed(direction: Direction) -> Vec<(Device, u32)> {
         let key = interface(direction, index)
             .filter(|path| !path.is_empty())
             .unwrap_or_else(|| name.clone());
-        entries.push((name, key));
-        indices.push(index);
+        entries.push((name, key, index));
     }
-    named(direction, entries).into_iter().zip(indices).collect()
+    named(direction, entries)
 }
 
 /// Returns the current WinMM index of the device of `direction` that `id`

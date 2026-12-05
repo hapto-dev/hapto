@@ -54,6 +54,10 @@ const MIDI_SERVICES_METADATA: &str = "crates/midi-devices/metadata/Windows.Devic
 const MIDI_SERVICES_TYPES: &[&str] = &[
     "Windows.Devices.Midi2.MidiApi",
     "Windows.Devices.Midi2.MidiGroup",
+    "Windows.Devices.Midi2.MidiSession",
+    "Windows.Devices.Midi2.MidiEndpointConnection",
+    "Windows.Devices.Midi2.MidiMessageReceivedEventArgs",
+    "Windows.Devices.Midi2.MidiClock",
     "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceWatcher",
     "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceInformation",
     "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceInformationAddedEventArgs",
@@ -68,13 +72,22 @@ const MIDI_SERVICES_TYPES: &[&str] = &[
     "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceInformationAddedEventArgs",
     "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceInformationRemovedEventArgs",
     "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceInformationUpdatedEventArgs",
-    // The backend's tests make MIDI 2.0 loopback pairs through these.
+];
+
+/// The types that only the backend's tests call, to make MIDI 2.0 loopback
+/// pairs and a virtual MIDI 2.0 device with function blocks. They are in the
+/// same bindings, because a second output of windows-bindgen can't refer to
+/// the first's types, which these use.
+const MIDI_SERVICES_TEST_TYPES: &[&str] = &[
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackManager",
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackCreationConfig",
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackCreationResponse",
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackEndpointDefinition",
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackRemovalConfig",
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackRemovalResponse",
+    "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDeviceManager",
+    "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDeviceCreationConfig",
+    "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDevice",
 ];
 
 /// Returns the MIDI device layer's bindings to Windows MIDI Services.
@@ -92,6 +105,7 @@ fn midi_services_bindings() -> String {
         .input_default()
         .input(crate::root().join(MIDI_SERVICES_METADATA))
         .filters(MIDI_SERVICES_TYPES)
+        .filters(MIDI_SERVICES_TEST_TYPES)
         .output(&out)
         .write();
     let text = std::fs::read_to_string(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));

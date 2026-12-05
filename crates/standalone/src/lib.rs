@@ -150,7 +150,8 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// the system lists, now and later, and the devices that pass open as they
 /// come and close as they go, each with a line.
 /// [`with_midi_api`](Self::with_midi_api) sets the API that the app reaches
-/// MIDI devices through.
+/// MIDI devices through, and [`with_midi_name`](Self::with_midi_name) the
+/// name that the system's MIDI tools show for the app.
 /// [`with_audio`](Self::with_audio) sets the audio system that the app plays
 /// through when its command line names none. [`main`] is
 /// `App::<P>::new().run()`.
@@ -215,6 +216,7 @@ pub struct App<P: Plugin> {
     filters: Filters,
     audio: Option<String>,
     midi_api: Option<MidiApi>,
+    midi_name: Option<String>,
     plugin: PhantomData<fn() -> P>,
 }
 
@@ -224,6 +226,7 @@ impl<P: Plugin> std::fmt::Debug for App<P> {
             .field("plugin", &P::INFO.name)
             .field("audio", &self.audio)
             .field("midi_api", &self.midi_api)
+            .field("midi_name", &self.midi_name)
             .finish_non_exhaustive()
     }
 }
@@ -243,6 +246,7 @@ impl<P: Plugin> App<P> {
             filters: Filters::default(),
             audio: None,
             midi_api: None,
+            midi_name: None,
             plugin: PhantomData,
         }
     }
@@ -304,6 +308,15 @@ impl<P: Plugin> App<P> {
         self
     }
 
+    /// Sets the name that the system's MIDI tools show for the app, in place
+    /// of the plugin's name, through [`hapto_midi_devices::set_app_name`]. A
+    /// name that the app has set through that call itself stays.
+    #[must_use]
+    pub fn with_midi_name(mut self, name: impl Into<String>) -> Self {
+        self.midi_name = Some(name.into());
+        self
+    }
+
     /// Reads the command line and runs the app until its window closes.
     ///
     /// Returns the exit code, which is failure, with the reason printed, if
@@ -331,6 +344,10 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
         #[cfg(not(hapto_dev_host))]
         anyhow::bail!("--host needs hapto-standalone's dev-host feature");
     }
+    // The call returns an error if the app has set a name itself, and that
+    // name stays.
+    let name = app.midi_name.as_deref().unwrap_or(P::INFO.name);
+    let _ = hapto_midi_devices::set_app_name(name);
     app::run::<P>(&options, app.filters, app.midi_api)
 }
 

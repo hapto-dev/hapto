@@ -21,6 +21,7 @@ use super::client::InputPort;
 use super::endpoint::{Presence, Protocol};
 use super::{events, time};
 use crate::error::OpenError;
+use crate::group::on_group_1;
 use crate::id::{Device, Direction};
 use crate::ring::Producer;
 
@@ -119,7 +120,7 @@ impl Reading {
         // A message that the packet's end cuts short is dropped.
         for event in Packets::new(words, 0).flatten() {
             let words = match self.protocol {
-                Protocol::Midi1 => events::on_group_1(event.words),
+                Protocol::Midi1 => on_group_1(event.words),
                 Protocol::Midi2 => event.words,
             };
             self.producer.push(at, words);

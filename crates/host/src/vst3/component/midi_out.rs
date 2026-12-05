@@ -170,11 +170,7 @@ pub(super) unsafe fn write_events(events: ComRef<'_, IEventList>, sent: &[Event]
 /// Returns whether `packet` is on a group other than the first. Utility and
 /// stream packets have no group.
 fn off_the_first_group(packet: &Event) -> bool {
-    let groupless = matches!(
-        packet.message_type(),
-        MessageType::UTILITY | MessageType::STREAM
-    );
-    !groupless && packet.group() != 0
+    packet.message_type().has_group() && packet.group() != 0
 }
 
 /// Returns the host's id for the packet's note, or -1 for none, as in VST3.

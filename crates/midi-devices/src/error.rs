@@ -36,6 +36,8 @@ pub enum OpenError {
     NoMemory,
     /// No backend is built for this system.
     NoBackend,
+    /// The system refused the device and gave no reason.
+    Refused,
     /// The system refused, with this error code.
     System(u32),
 }
@@ -50,6 +52,7 @@ impl fmt::Display for OpenError {
             OpenError::NoRoom => f.write_str("as many devices as may open are open already"),
             OpenError::NoMemory => f.write_str("the system had no memory for the device"),
             OpenError::NoBackend => f.write_str("Hapto reads no MIDI devices on this system yet"),
+            OpenError::Refused => f.write_str("the system refused the device"),
             OpenError::System(code) => write!(f, "the system refused the device (error {code})"),
         }
     }

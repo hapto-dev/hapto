@@ -13,6 +13,8 @@ fn endpoint(id: &str, name: &str, kind: Kind) -> Endpoint {
         id: id.to_owned(),
         name: name.to_owned(),
         kind,
+        multi_client: true,
+        arrival: 0,
     }
 }
 
@@ -55,12 +57,12 @@ fn a_midi_1_endpoint_is_a_device_for_each_cable_named_after_its_port() {
     assert_eq!(
         listed(&found),
         [
-            "in:four:0#0 Four Port",
+            "in:wms:four:0#0 Four Port",
             // No port yet, so the block's name.
-            "in:four:1#0 Port B",
-            "out:four:0#0 Port A",
+            "in:wms:four:1#0 Port B",
+            "out:wms:four:0#0 Port A",
             // No port and no block name, so the endpoint's.
-            "out:four:1#0 Four Port",
+            "out:wms:four:1#0 Four Port",
         ]
     );
 }
@@ -71,7 +73,10 @@ fn a_midi_1_endpoint_that_describes_no_cable_is_one_device_each_way() {
     found
         .endpoints
         .add(endpoint("bare", "Bare", Kind::Midi1(Vec::new())));
-    assert_eq!(listed(&found), ["in:bare:0#0 Bare", "out:bare:0#0 Bare"]);
+    assert_eq!(
+        listed(&found),
+        ["in:wms:bare:0#0 Bare", "out:wms:bare:0#0 Bare"]
+    );
 }
 
 #[test]
@@ -89,10 +94,10 @@ fn a_midi_2_endpoint_is_one_device_in_each_direction_that_it_carries() {
     assert_eq!(
         listed(&found),
         [
-            "in:synth#0 Synth",
-            "in:pad#0 Pad",
-            "out:synth#0 Synth",
-            "out:lights#0 Lights",
+            "in:wms:synth#0 Synth",
+            "in:wms:pad#0 Pad",
+            "out:wms:synth#0 Synth",
+            "out:wms:lights#0 Lights",
         ]
     );
 }
@@ -120,4 +125,66 @@ fn a_table_keeps_each_place_and_says_whether_it_changed() {
     assert!(!table.update(synth("Late")));
     assert!(!table.remove("synth"));
     assert!(table.get("synth").is_none());
+}
+
+#[test]
+fn a_cable_takes_its_groups_messages_on_group_1_and_a_midi_2_device_takes_every_message() {
+    // A MIDI 1.0 note-on on group 4.
+    let note = [0x2391_3C64, 0, 0, 0];
+    assert_eq!(Route::Cable(3).pass(note), Some([0x2091_3C64, 0, 0, 0]));
+    assert_eq!(Route::Cable(2).pass(note), None);
+    assert_eq!(Route::All.pass(note), Some(note));
+    // An endpoint discovery message has no group, so it reaches a MIDI 2.0
+    // device as it came, and no cable.
+    let discovery = [0xF000_0101, 0x0000_001F, 0, 0];
+    assert_eq!(Route::All.pass(discovery), Some(discovery));
+    assert_eq!(Route::Cable(0).pass(discovery), None);
+}
+
+#[test]
+fn a_device_is_found_at_its_endpoint_on_its_route() {
+    let mut found = Found::new();
+    let cables = vec![cable("A", 0, Flow::In), cable("B", 1, Flow::Both)];
+    found
+        .endpoints
+        .add(endpoint("four", "Four Port", Kind::Midi1(cables)));
+    found.endpoints.add(Endpoint {
+        arrival: 7,
+        ..endpoint("synth", "Synth", Kind::Midi2(Flow::Both))
+    });
+    let place = |direction, key| found.place(&DeviceId::new(direction, key, 0));
+    let at = |endpoint: &str, route, arrival| Place {
+        endpoint: endpoint.to_owned(),
+        route,
+        arrival,
+    };
+    assert_eq!(
+        place(Direction::Input, "wms:four:1"),
+        Some(at("four", Route::Cable(1), 0))
+    );
+    assert_eq!(
+        place(Direction::Output, "wms:four:1"),
+        Some(at("four", Route::Cable(1), 0))
+    );
+    assert_eq!(
+        place(Direction::Input, "wms:synth"),
+        Some(at("synth", Route::All, 7))
+    );
+    // Cable A takes no MIDI, and the bare endpoint's id isn't a key.
+    assert_eq!(place(Direction::Output, "wms:four:0"), None);
+    assert_eq!(place(Direction::Input, "synth"), None);
+}
+
+#[test]
+fn only_this_backends_keys_are_its_own() {
+    let id = |direction, key: &str| DeviceId::new(direction, key, 0);
+    assert!(is_key_of(&id(Direction::Input, "wms:synth")));
+    assert!(is_key_of(&id(Direction::Output, "wms:four:1")));
+    // WinMM's keys for the same synth and for a device without a path.
+    let path = r"\\?\swd#midisrv#midiu_gmsynth_gm1#{e7cce071-3c03-423f-88d3-f1045d02552b}";
+    assert!(!is_key_of(&id(Direction::Output, path)));
+    assert!(!is_key_of(&id(
+        Direction::Output,
+        "Microsoft GS Wavetable Synth"
+    )));
 }

@@ -160,7 +160,7 @@ comments never cite an id: they state the reason in words, and
 | D121 | [How does the app reach a Mac's MIDI devices? (D114, D115, D118)](#d121-the-computers-midi-devices-on-macos) | Through CoreMIDI. The app has one client, made on a thread of its own that runs its run loop, with an input port for each open source and an output port and a thread for each open destination. An input port receives the source's own MIDI version, so a MIDI 1.0 device goes through D114's `Upgrade` as on Windows and Linux, and a MIDI 2.0 device's packets arrive as they came. Every packet keeps the time that CoreMIDI stamped it with. An output's thread hands CoreMIDI each message once it is due, and an output's close ends only the notes and pedals that it left on. A device's endpoint is keyed by CoreMIDI's unique id and a virtual endpoint by its name. | to confirm |
 | D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come. | to confirm |
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
-| D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list is to read through Windows MIDI Services where the PC can use it outside Hybrid mode, once the backend opens devices, and through WinMM otherwise, and an app can ask for either. The bindings are generated from Microsoft's metadata, and one backend thread for the process owns the backend's objects in the service. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole, and an author chooses whether to ship Microsoft's DLL. The backend lists devices but opens none yet. | decided |
+| D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list is to read through Windows MIDI Services where the PC can use it outside Hybrid mode, once the backend opens devices, and through WinMM otherwise, and an app can ask for either. The bindings are generated from Microsoft's metadata. One backend thread for the process owns the watchers, and the session and each endpoint's connection open on the thread that opens an input. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole, and an author chooses whether to ship Microsoft's DLL. The backend opens inputs but no outputs yet. | decided |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -4098,9 +4098,9 @@ notification.
 once. Every MIDI 1.0 device's messages arrive on group 1, merged, as a host
 hands a plugin its MIDI: so a plugin hears in the app what it hears in a host,
 and a mapping learned in one plays in the other, whichever device opened first.
-On Linux and macOS, a MIDI 2.0 device's messages arrive on the groups the device
-sends them on (D118, D121). Open: learn telling two devices apart, which a
-packet does not say.
+On Linux, on macOS and through Windows MIDI Services, a MIDI 2.0 device's
+messages arrive on the groups the device sends them on (D118, D121, D124).
+Open: learn telling two devices apart, which a packet does not say.
 
 The system's thread reads each message as it arrives with `ByteStream`, stamps
 it on one clock, and pushes its packets into a ring made when `Inputs` was. The
@@ -4127,7 +4127,9 @@ parameter numbers never mix, and a device that takes an input over starts its
 translation afresh at its first packet. The engine then has MIDI 2.0 to pass
 on. From a device that sends no faster than the reader reads, a SysEx waits in
 its input's ring until its end has come, and then reaches the block whole, at
-the frame its end came, with the real-time messages that fell inside it.
+the frame its end came. The real-time, utility and stream messages that fell
+inside it come with it, because the UMP specification lets them come inside a
+SysEx.
 Another device's message never cuts it, and goes on meanwhile. One that leaves
 its input's ring less room than a device hands over at once, 172 packets for
 WinMM's buffer of 1,024 bytes, and fills at least half of it, goes out as it
@@ -5512,11 +5514,10 @@ Preview 8, so a call to it would need a copy of the API from Preview 9 or
 later. The backend calls no such method.
 
 The checks run on the caller's thread, and none of them waits for the service.
-One backend thread owns every object that the backend holds in the service:
-the endpoint watcher and the MIDI 1.0 port watcher. It starts the first time a
-list needs it and runs for the rest of the process, as Microsoft advises for a
-library's session. It runs in the multithreaded apartment, which then stays for
-the process, so no COM reference outlives it. It starts the service when the
+One backend thread owns the endpoint watcher and the MIDI 1.0 port watcher. It
+starts the first time a list needs it and runs for the rest of the process. It
+runs in the multithreaded apartment, which then stays for the process, so no
+COM reference outlives it. It starts the service when the
 service isn't running, which can take seconds. Nothing waits for the thread or
 joins it, so neither a list that drops nor the app's exit waits for the
 service, and a panic on the thread is kept as the service's state. Once the
@@ -5558,19 +5559,63 @@ The endpoints become devices as D118's ports do on Linux:
   function blocks once every block that it declares has come, because the
   service adds them one at a time, and from its group terminal blocks until
   then. An endpoint with no blocks carries both.
-- A device is keyed by the service's id for its endpoint, and a MIDI 1.0 cable
-  by its group after that. The service keeps a USB device's id in any socket
-  when the device has a serial number, as the Xkey25's did on the test guest.
+- A device is keyed by `wms:` and the service's id for its endpoint, and a
+  MIDI 1.0 cable by its group after that. WinMM keys the MIDI 1.0 port that the
+  service makes for an endpoint with no driver of its own, such as the General
+  MIDI Synth's, by the endpoint's id, so without the prefix a WinMM device and
+  one of these would have the same id. With it, a device's id says which API
+  opens it. The service keeps a USB device's id in any socket when the device
+  has a serial number, as the Xkey25's did on the test guest.
 - The list follows the watchers, so a MIDI 2.0 endpoint's devices can change
   after it appears, as its name and blocks arrive, and a cable can take a new
   name when its port comes.
 - The service's diagnostics loopback endpoints stay out of the list.
 
-Each endpoint has one connection, which its inputs and outputs share through a
-reference count. Its messages arrive through the connection's
-`MessageReceived` event, one at a time, in the app's process, and the handler
-copies each into its input's ring at the service's timestamp. An output's
-thread and its feed send through the connection's
+The app has one session in the service, which opens with its first
+connection and lasts for the process, as Microsoft asks of a library. The
+session takes the app's name, which `set_app_name` sets once for the process,
+before the device layer first reads it. Without a call, the name is the EXE's
+file name without its extension. `hapto-standalone` sets the plugin's name, or
+the one that `App::with_midi_name` gives. ALSA's and CoreMIDI's clients take
+the same name. A service that restarts forgets the session and refuses every
+connection in it. So a connection that the service refuses in an older
+session, to an endpoint that is still listed, is tried once more in a new
+session.
+
+An endpoint has one connection while any of its inputs is open, which those
+inputs share. The connection opens with the endpoint's first input, on the
+thread that opens it, and closes with the last, so no backend thread holds it,
+because the API's objects can be used from any thread. The first input is on
+the connection before it opens, because messages come as soon as it does. The
+service gives no reason when it refuses a connection, so an open that it
+refuses returns `OpenError::Gone` if the endpoint has left the list,
+`OpenError::InUse` if the endpoint takes only one app at a time, and
+`OpenError::Refused` otherwise. The messages arrive through the connection's
+`MessageReceived` event, one at a time, on a thread of the API's in the app's
+process. The handler copies each one into the ring of each input that it
+reaches, at the service's timestamp:
+
+- A MIDI 1.0 cable's input takes the messages on the cable's group, moved to
+  group 1 for D114's upgrade, as a WinMM port's are.
+- A MIDI 2.0 endpoint's input takes every message as it came, on its own
+  group, as on ALSA and CoreMIDI.
+
+The service stamps a message with the performance counter, which the device
+layer's clock reads too, from a start of its own, so the message is placed by
+how long before now its stamp was. The service keeps a stamp from the past,
+and holds a message stamped in the future until then. An input closes at the
+next tick once the list no longer holds its device, or once its endpoint has
+gone and come back, which ended the connection that it was open on.
+
+Unless the PC sets `UseMMCSS` in Windows MIDI Services' registry key, which is
+off by default, Microsoft's thread that receives a connection's messages sets
+the whole app's priority class to realtime, or to high without an
+administrator's rights, and never puts it back. WinMM on a PC with the service
+runs the same code, so an app gets it from either API, as the test guest
+showed. Hapto leaves it as it is.
+
+An endpoint's outputs are to share its inputs' connection. An output's thread
+and its feed are to send through the connection's
 `SendMultipleMessagesWordArray`. A send is split only between packets, at the
 connection's size limit, and stops at the first send that fails. A MIDI 2.0
 endpoint gets the block's MIDI 2.0 as it is, and a MIDI 1.0 endpoint gets
@@ -5604,11 +5649,9 @@ and runs them over SSH, once with the DLL beside them and once without it.
 GitHub's Windows runners run Windows Server, which the API doesn't support, so
 CI builds the backend and checks its bindings but runs none of those tests.
 
-Open: the backend opens no devices yet, so a device that it lists doesn't open,
-and `Devices::new` reads through WinMM. The paragraphs on the connections and
-the DLL say how it will open them. The connections need a session, which
-Microsoft asks a library to make when it first opens a device, named after the
-app with a name that the app can set.
+Open: the backend opens inputs but no outputs yet, so an output that it lists
+doesn't open, and `Devices::new` reads through WinMM. The paragraphs on the
+connections and the DLL say how it will open them.
 
 Open: a watcher that stops isn't started again, so a list on the backend keeps
 what it last held, and only a later list reads through WinMM.
@@ -5626,6 +5669,10 @@ Open: a SysEx sent in pieces over several sends can interleave with another
 app's SysEx on the same group, and no device here has measured what a long
 SysEx does to a slow MIDI 1.0 cable through the service. So how an output
 sends a long SysEx is undecided.
+
+Open: an open or a close holds the backend's lock while it calls into the
+service, so a service that stalls stalls the thread that opens or closes a
+device, and every other open and close through the backend.
 
 Open: Microsoft's terms forbid shipping the DLL to Windows older than 11 25H2,
 but an app is built once for every version of Windows.
@@ -5675,6 +5722,17 @@ the one beside it, which the term on telling customers needs.
   ports' own notifications.
 - The service's scheduler in place of the output thread. No other backend has
   a scheduler like it.
+- A name for Windows MIDI Services' session alone, which leaves the ALSA and
+  CoreMIDI clients named after the EXE.
+- The connections held by the backend thread, which would make each open and
+  close wait on another thread, when the API's objects can be used from any.
+- Each `Device` tagged with the API that listed it, in place of the prefix,
+  which leaves a WinMM device and a Windows MIDI Services one with one id, so
+  `Inputs::close` can't tell them apart.
+- `OpenError::Gone` for every refusal, which tells the user that a listed
+  device has left.
+- A session that closes with the last connection, which Microsoft advises
+  against and which still leaves an open connection in a forgotten session.
 
 [History](decision-history.md#d124-the-computers-midi-devices-through-windows-midi-services)
 

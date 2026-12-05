@@ -59,6 +59,21 @@ impl MessageType {
         self.0
     }
 
+    /// Returns whether a packet of this type is on a group. Utility and stream
+    /// messages aren't.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_ump::MessageType;
+    ///
+    /// assert!(MessageType::MIDI2.has_group());
+    /// assert!(!MessageType::STREAM.has_group());
+    /// ```
+    pub const fn has_group(self) -> bool {
+        !matches!(self, MessageType::UTILITY | MessageType::STREAM)
+    }
+
     /// Returns the packet length in 32-bit words, 1 to 4, from the UMP 1.1
     /// table.
     pub const fn words(self) -> usize {

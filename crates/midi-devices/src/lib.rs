@@ -33,7 +33,7 @@
 //! where the kernel and alsa-lib support UMP. Elsewhere the list is empty and
 //! no input or output opens.
 //!
-//! Open: Windows MIDI Services lists devices but opens none yet, so
+//! Open: Windows MIDI Services opens inputs but no outputs yet, so
 //! [`Devices::new`] reads through WinMM on Windows.
 //!
 //! # Examples
@@ -73,10 +73,8 @@
 )]
 mod alsa;
 mod api;
-// The ALSA and CoreMIDI backends name their clients after the app.
-#[cfg(all(hapto_backend, not(windows)))]
 mod app_name;
-#[cfg(all(test, hapto_backend, not(windows)))]
+#[cfg(all(test, hapto_backend))]
 mod backend_tests;
 mod clock;
 #[cfg(all(target_os = "macos", hapto_backend))]
@@ -87,6 +85,8 @@ mod clock;
 mod coremidi;
 mod devices;
 mod error;
+#[cfg(all(hapto_backend, any(windows, target_os = "macos")))]
+mod group;
 mod held;
 mod id;
 mod inputs;
@@ -160,6 +160,7 @@ type OnItsThread = std::marker::PhantomData<*const ()>;
 type OneThreadAtATime = std::marker::PhantomData<std::cell::Cell<()>>;
 
 pub use api::{ApiError, MidiApi};
+pub use app_name::{SetAppNameError, set_app_name};
 pub use clock::Instant;
 pub use devices::{Changes, Devices};
 pub use error::OpenError;

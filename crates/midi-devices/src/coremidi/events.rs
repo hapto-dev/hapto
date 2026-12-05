@@ -10,7 +10,6 @@
 
 use std::ptr::NonNull;
 
-use hapto_ump::MessageType;
 use objc2_core_midi::{MIDIEventList, MIDIEventPacket, MIDITimeStamp};
 
 use super::endpoint::Protocol;
@@ -56,16 +55,6 @@ pub(super) unsafe fn for_each_packet(
             packet = words.add(length).cast();
         }
     }
-}
-
-/// Returns the packet `words` moved to group 1 if its message type has a
-/// group, as a host merges MIDI 1.0 devices.
-pub(super) fn on_group_1(mut words: [u32; 4]) -> [u32; 4] {
-    let kind = MessageType::of(words[0]);
-    if kind != MessageType::UTILITY && kind != MessageType::STREAM {
-        words[0] &= !0x0F00_0000;
-    }
-    words
 }
 
 /// An event list that an output builds and sends, in a buffer of the most
@@ -226,14 +215,5 @@ mod tests {
                 .sum::<usize>();
         assert!(used <= LIST_WORDS, "{used}");
         assert!(used > LIST_WORDS - PACKET_HEAD - 2, "{used}");
-    }
-
-    #[test]
-    fn a_message_of_a_type_with_a_group_moves_to_group_1() {
-        assert_eq!(on_group_1([0x2391_3C64, 0, 0, 0])[0], 0x2091_3C64);
-        assert_eq!(on_group_1([0x4F90_3C00, 1, 0, 0]), [0x4090_3C00, 1, 0, 0]);
-        // A utility message and a stream message have no group.
-        assert_eq!(on_group_1([0x0020_1234, 0, 0, 0])[0], 0x0020_1234);
-        assert_eq!(on_group_1([0xF001_0000, 0, 0, 0])[0], 0xF001_0000);
     }
 }

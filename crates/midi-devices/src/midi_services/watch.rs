@@ -6,8 +6,7 @@
 //! MIDI 1.0 ports from their own watcher, because the service makes them as
 //! separate devices whose notifications aren't ordered with the endpoint's.
 
-use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use windows_core::EventRevoker;
@@ -18,9 +17,10 @@ use super::bindings::{
     MidiGroupTerminalBlockDirection, MidiLegacyPortDeviceInformation, MidiLegacyPortDeviceWatcher,
 };
 use super::detect::Detected;
-use super::endpoints::{Cable, Endpoint, Flow, Found, Kind, Port};
+use super::endpoints::{Cable, Endpoint, Flow, Found, Kind, Place, Port};
+use super::guarded;
 use super::worker::{self, ServiceState};
-use crate::id::{Device, Direction};
+use crate::id::{Device, DeviceId, Direction};
 use crate::marks::{Mark, Marks};
 
 /// What the watchers have found.
@@ -32,6 +32,20 @@ static LISTS: Marks = Marks::new();
 /// Returns the devices that the endpoints give.
 pub(super) fn devices() -> Vec<Device> {
     found().devices()
+}
+
+/// Returns where the device `id` is in the service, if the list holds it.
+pub(super) fn place(id: &DeviceId) -> Option<Place> {
+    found().place(id)
+}
+
+/// Returns whether more than one app can have the endpoint `id` open at once,
+/// or `None` if the list no longer holds it.
+pub(super) fn is_multi_client(id: &str) -> Option<bool> {
+    found()
+        .endpoints
+        .get(id)
+        .map(|endpoint| endpoint.multi_client)
 }
 
 /// Returns a mark that sets `marked` whenever what the list reads changes,
@@ -58,7 +72,9 @@ pub(super) fn start(detected: Detected) -> Option<Watchers> {
             .Added(|_, args| {
                 guarded(|| {
                     if let Some(info) = args.as_ref().and_then(|args| args.AddedDevice()) {
-                        let endpoint = read(&info, format(&info));
+                        static ARRIVALS: AtomicU64 = AtomicU64::new(0);
+                        let arrival = ARRIVALS.fetch_add(1, Ordering::Relaxed);
+                        let endpoint = read(&info, format(&info), arrival);
                         change(|found| found.endpoints.add(endpoint));
                     }
                 });
@@ -125,12 +141,6 @@ fn found() -> MutexGuard<'static, Found> {
     FOUND.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Runs a handler's body, and drops a panic in it, because a panic that
-/// reached the API's callback would abort the app.
-fn guarded(body: impl FnOnce()) {
-    let _ = panic::catch_unwind(AssertUnwindSafe(body));
-}
-
 /// Applies `edit` to what the watchers found, and marks every list if it
 /// changed what the list reads.
 fn change(edit: impl FnOnce(&mut Found) -> bool) {
@@ -141,18 +151,18 @@ fn change(edit: impl FnOnce(&mut Found) -> bool) {
 }
 
 /// Keeps what the service now says of the endpoint `info`, if it is still
-/// kept. Its format is kept from when it was found, because the transport
-/// that sets it doesn't change.
+/// kept. Its format and arrival are kept from when it was found, because the
+/// transport that sets the format doesn't change.
 fn update(info: &MidiEndpointDeviceInformation) {
     let id = info.EndpointDeviceId();
-    let Some(format) = found()
+    let Some((format, arrival)) = found()
         .endpoints
         .get(&id)
-        .map(|kept| Format::of(&kept.kind))
+        .map(|kept| (Format::of(&kept.kind), kept.arrival))
     else {
         return;
     };
-    let endpoint = read(info, format);
+    let endpoint = read(info, format, arrival);
     change(|found| found.endpoints.update(endpoint));
 }
 
@@ -192,8 +202,9 @@ fn format(info: &MidiEndpointDeviceInformation) -> Format {
 }
 
 /// Returns what the list needs to know of the endpoint `info`, read as
-/// `format`.
-fn read(info: &MidiEndpointDeviceInformation, format: Format) -> Endpoint {
+/// `format`, which the watcher added as `arrival`. An endpoint without the
+/// transport's information is taken to allow more than one app.
+fn read(info: &MidiEndpointDeviceInformation, format: Format, arrival: u64) -> Endpoint {
     Endpoint {
         id: info.EndpointDeviceId(),
         name: info.Name(),
@@ -201,6 +212,10 @@ fn read(info: &MidiEndpointDeviceInformation, format: Format) -> Endpoint {
             Format::Midi1 => Kind::Midi1(cables(info)),
             Format::Midi2 => Kind::Midi2(flow(info)),
         },
+        multi_client: info
+            .GetTransportSuppliedInfo()
+            .is_none_or(|transport| transport.SupportsMultiClient()),
+        arrival,
     }
 }
 

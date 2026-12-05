@@ -220,6 +220,35 @@ fn a_real_time_message_inside_a_sysex_goes_with_it() {
 }
 
 #[test]
+fn utility_and_stream_messages_inside_a_sysex_go_with_it() {
+    let (mut producers, mut reader) = rig(16);
+    // A jitter-reduction timestamp and an endpoint discovery message, which
+    // have no group.
+    let stamp = [0x0020_1234, 0, 0, 0];
+    let discovery = [0xF000_0101, 0x0000_001F, 0, 0];
+    read(&mut reader, at(0), 10);
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    producers[0].push(at(2), stamp);
+    producers[0].push(at(3), discovery);
+    producers[0].push(at(4), sysex(SysExForm::End, 1, 2));
+    // The SysEx waits for its end and goes out whole at the end's frame,
+    // the two messages inside it included.
+    let read: Vec<(u32, u32)> = read(&mut reader, at(10), 10)
+        .iter()
+        .map(|event| (event.offset, event.words[0]))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (4, sysex(SysExForm::Start, 6, 1)[0]),
+            (4, stamp[0]),
+            (4, discovery[0]),
+            (4, sysex(SysExForm::End, 1, 2)[0])
+        ]
+    );
+}
+
+#[test]
 fn a_sysex_longer_than_the_room_goes_out_as_it_comes() {
     // Room for 4 packets, all filled by the unfinished SysEx.
     let (mut producers, mut reader) = rig(4);

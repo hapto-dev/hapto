@@ -1509,7 +1509,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/lib.rs`: module, `OnItsThread`, `OneThreadAtATime`
 - `crates/midi-devices/src/id.rs`: `DeviceId`, `named`
 - `crates/midi-devices/src/devices.rs`: `Devices`, `Devices::tick`, `Looks`
-- `crates/midi-devices/src/inputs.rs`: `Inputs`, `Inputs::open`, `InputsReader::read`, `ready`, `frame`, `MAX_INPUTS`, `BURST`, `Lane::take`, `Lane::read`, `Lane::lose`
+- `crates/midi-devices/src/inputs.rs`: `Inputs`, `Inputs::open`, `InputsReader::read`, `ready`, `inside_sysex`, `frame`, `MAX_INPUTS`, `BURST`, `Lane::take`, `Lane::read`, `Lane::lose`
 - `crates/midi-devices/src/held.rs`: module, `Held`, `Held::read`, `Held::release`
 - test `crates/midi-devices/src/held.rs`: module
 - `crates/midi-devices/src/ports.rs`: `Ports`
@@ -1703,7 +1703,8 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/coremidi/client.rs`: module, `get`, `start`, `create`, `check`, `InputPort::connect`, `OutputPort`
 - `crates/midi-devices/src/coremidi/watch.rs`: module, `notified`, `changes_list`, `Watch`
 - `crates/midi-devices/src/coremidi/endpoint.rs`: `Endpoint::listed`, `Endpoint::key`, `Endpoint::protocol`, `Presence::find`, `Presence::has_left`
-- `crates/midi-devices/src/coremidi/events.rs`: module, `for_each_packet`, `on_group_1`, `Outgoing`, `LIST_WORDS`
+- `crates/midi-devices/src/coremidi/events.rs`: module, `for_each_packet`, `Outgoing`, `LIST_WORDS`
+- `crates/midi-devices/src/group.rs`: `on_group_1`
 - `crates/midi-devices/src/coremidi/input.rs`: module, `Input`, `Reading::read`, `Reading::into_producer`
 - `crates/midi-devices/src/coremidi/output.rs`: module, `Output`, `run`, `Sender::send`, `Line::add`, `Line::flush`
 - `crates/midi-devices/src/coremidi/signal.rs`: `Signal`, `Signal::wait`
@@ -1711,7 +1712,8 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/worker.rs`: module, `Worker`, `Stop`
 - test `crates/midi-devices/src/coremidi/tests.rs`: module
 - test `crates/midi-devices/src/backend_tests.rs`: module
-- test `crates/midi-devices/src/coremidi/events.rs`: `messages_at_one_stamp_share_a_packet_and_a_later_stamp_starts_one`, `a_packet_holds_at_most_64_words_and_a_list_at_most_64_kib`, `a_message_of_a_type_with_a_group_moves_to_group_1`
+- test `crates/midi-devices/src/coremidi/events.rs`: `messages_at_one_stamp_share_a_packet_and_a_later_stamp_starts_one`, `a_packet_holds_at_most_64_words_and_a_list_at_most_64_kib`
+- test `crates/midi-devices/src/group.rs`: `a_message_of_a_type_with_a_group_moves_to_group_1`
 - test `crates/midi-devices/src/coremidi/time.rs`: `ticks_and_nanoseconds_convert_at_the_hosts_rate`, `a_packet_with_no_stamp_or_a_later_one_came_now`
 
 ### D122. The Audio Units exporter
@@ -1784,31 +1786,40 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/lib.rs`: module
 - `crates/midi-devices/src/api.rs`: module, `MidiApi`, `ApiError`
 - `crates/midi-devices/src/devices.rs`: `Devices::new`, `Devices::with_api`, `Devices::api`, `Devices::reading`
-- `crates/midi-devices/src/windows_backend.rs`: module, `Reader`, `Reader::new`, `Reader::with_api`
+- `crates/midi-devices/src/windows_backend.rs`: module, `Reader`, `Reader::new`, `Reader::with_api`, `Input`, `Input::open`, `Input::has_left`, `Input::close`
 - `crates/midi-devices/src/winmm/mod.rs`: `Reader`
 - `crates/midi-devices/src/alsa/mod.rs`: `Reader`
 - `crates/midi-devices/src/coremidi/mod.rs`: `Reader`
 - `crates/midi-devices/src/none.rs`: `Reader`
-- `crates/midi-devices/src/midi_services/mod.rs`: module, `Reader`, `Reader::new`, `Reader::list`, `Reader::is_watched`
-- `crates/midi-devices/src/midi_services/endpoints.rs`: module, `Found`, `Found::devices`, `Found::entries`, `Found::cable_entry`, `Table`, `Table::add`, `Table::update`, `Table::remove`, `Endpoint`, `Kind`, `Cable`, `Cable::only`, `Port`, `Flow`, `Flow::of`
-- `crates/midi-devices/src/midi_services/watch.rs`: module, `FOUND`, `LISTS`, `devices`, `mark`, `Watchers`, `start`, `guarded`, `change`, `update`, `stopped`, `format`, `read`, `cables`, `flow`, `port`, `function_flow`
+- `crates/midi-devices/src/midi_services/mod.rs`: module, `gave`, `guarded`, `Reader`, `Reader::new`, `Reader::list`, `Reader::is_watched`
+- `crates/midi-devices/src/midi_services/endpoints.rs`: module, `KEY_PREFIX`, `is_key_of`, `Found`, `Found::devices`, `Found::place`, `Found::listed`, `Found::entries`, `Found::cable_entry`, `Place`, `Route`, `Route::pass`, `Table`, `Table::add`, `Table::update`, `Table::remove`, `Endpoint`, `Endpoint::place`, `Kind`, `Cable`, `Cable::only`, `Port`, `Flow`, `Flow::of`
+- `crates/midi-devices/src/midi_services/watch.rs`: module, `FOUND`, `LISTS`, `devices`, `place`, `is_multi_client`, `mark`, `Watchers`, `start`, `change`, `update`, `stopped`, `format`, `read`, `cables`, `flow`, `port`, `function_flow`
+- `crates/midi-devices/src/midi_services/connections.rs`: module, `CONNECTIONS`, `Connections`, `Connection`, `Reading`, `attach`, `detach`, `connect`, `open`, `refusal`, `deliver`
+- `crates/midi-devices/src/midi_services/input.rs`: module, `Input`, `Input::open`, `Input::has_left`, `Input::close`
+- `crates/midi-devices/src/midi_services/time.rs`: module, `instant`, `frequency`, `nanos`
+- `crates/midi-devices/src/group.rs`: module, `group_of`, `on_group_1`
+- `crates/midi-devices/src/clock.rs`: `Instant::nanos_ago`
 - `crates/midi-devices/src/marks.rs`: module, `Marks`, `Mark`
-- `crates/midi-devices/src/app_name.rs`: module, `app_name`
-- `crates/midi-devices/src/midi_services/detect.rs`: module, `Detected`, `Detected::ensure_service_available`, `Detected::endpoint_watcher`, `Detected::port_watcher`, `Detected::create_loopback`, `Detected::remove_loopback`, `detect`, `check`, `FIRST_BUILD`, `supported`, `usable`, `build`, `service_enabled`, `start_type`, `Handle`
+- `crates/midi-devices/src/app_name.rs`: module, `set_app_name`, `SetAppNameError`, `app_name`
+- `crates/midi-devices/src/error.rs`: `OpenError::Refused`
+- `crates/midi-devices/src/midi_services/detect.rs`: module, `Detected`, `Detected::ensure_service_available`, `Detected::session`, `Detected::clock_now`, `Detected::clock_frequency`, `Detected::endpoint_watcher`, `Detected::port_watcher`, `Detected::create_loopback`, `Detected::remove_loopback`, `Detected::create_virtual_device`, `detect`, `check`, `FIRST_BUILD`, `supported`, `usable`, `build`, `service_enabled`, `start_type`, `Handle`
 - `crates/midi-devices/src/midi_services/worker.rs`: module, `SERVICE`, `ServiceState`, `start`, `state`, `run`, `report`, `OnPanic`
-- `crates/midi-devices/src/midi_services/bindings.rs`: `MidiApi`, `MidiApiMode`, `MidiEndpointDeviceWatcher`, `MidiEndpointDeviceInformation`, `MidiLegacyPortDeviceWatcher`, `MidiLegacyPortDeviceInformation`
+- `crates/midi-devices/src/midi_services/bindings.rs`: `MidiApi`, `MidiApiMode`, `MidiEndpointDeviceWatcher`, `MidiEndpointDeviceInformation`, `MidiLegacyPortDeviceWatcher`, `MidiLegacyPortDeviceInformation`, `MidiSession`, `MidiEndpointConnection`, `MidiClock`
 - `crates/midi-devices/build.rs`: module
 - `crates/midi-devices/Cargo.toml`: `windows-core`, `windows-collections`, `windows-time`, `Wdk_System_SystemServices`, `Win32_System_Services`, `Win32_System_SystemInformation`
 - `Cargo.toml`: `windows-core`, `windows-collections`, `windows-time`, `windows-bindgen`
 - `xtask/Cargo.toml`: `windows-bindgen`
-- `xtask/src/generate.rs`: `midi_services_bindings`, `MIDI_SERVICES_METADATA`, `MIDI_SERVICES_TYPES`, `MIDI_SERVICES_HEADER`
+- `xtask/src/generate.rs`: `midi_services_bindings`, `MIDI_SERVICES_METADATA`, `MIDI_SERVICES_TYPES`, `MIDI_SERVICES_TEST_TYPES`, `MIDI_SERVICES_HEADER`
 - `.gitattributes`: `winmd`
-- `crates/standalone/src/lib.rs`: `App::with_midi_api`
+- `crates/standalone/src/lib.rs`: `App::with_midi_api`, `App::with_midi_name`
 - `crates/standalone/src/app.rs`: `run`
 - `crates/standalone/src/midi.rs`: `Midi::new`
 - `scripts/run-midi-services-tests.sh`: `version`, `sha256`, `run`
-- test `crates/midi-devices/src/midi_services/tests.rs`: module, `with_the_api_a_list_reads_through_windows_midi_services`, `without_the_api_a_list_reads_through_winmm`, `a_device_that_goes_and_comes_back_keeps_its_id`, `Loopback`, `a_midi_2_loopback_pair_is_listed_whole_once_in_each_direction`
-- test `crates/midi-devices/src/midi_services/endpoints/tests.rs`: module, `a_midi_1_endpoint_is_a_device_for_each_cable_named_after_its_port`, `a_midi_1_endpoint_that_describes_no_cable_is_one_device_each_way`, `a_midi_2_endpoint_is_one_device_in_each_direction_that_it_carries`, `blocks_that_flow_both_ways_together_carry_both_and_no_blocks_carry_both`, `a_table_keeps_each_place_and_says_whether_it_changed`
+- test `crates/midi-devices/src/midi_services/tests.rs`: module, `with_the_api_a_list_reads_through_windows_midi_services`, `without_the_api_a_list_reads_through_winmm`, `a_device_that_goes_and_comes_back_keeps_its_id`, `Loopback`, `a_midi_2_loopback_pair_is_listed_whole_once_in_each_direction`, `Virtual`, `a_virtual_midi_2_device_is_listed_by_its_active_blocks_and_follows_its_changes`, `Sender`, `Pair`, `a_note_sent_into_a_loopback_reaches_an_input_on_the_other_side_on_its_group`, `a_long_sysex_sent_into_a_loopback_reaches_an_input_whole`, `a_message_lands_at_the_frame_of_its_stamp`, `an_input_closes_and_opens_again_while_messages_flow_into_it`, `inputs_of_one_device_share_its_connection_until_the_last_closes`, `an_input_whose_device_leaves_is_closed_at_the_tick`, `an_input_opens_and_reads_again_after_the_service_restarts`
+- test `crates/midi-devices/src/backend_tests.rs`: module, `frame`
+- test `crates/midi-devices/src/midi_services/endpoints/tests.rs`: module, `a_midi_1_endpoint_is_a_device_for_each_cable_named_after_its_port`, `a_midi_1_endpoint_that_describes_no_cable_is_one_device_each_way`, `a_midi_2_endpoint_is_one_device_in_each_direction_that_it_carries`, `blocks_that_flow_both_ways_together_carry_both_and_no_blocks_carry_both`, `a_table_keeps_each_place_and_says_whether_it_changed`, `a_cable_takes_its_groups_messages_on_group_1_and_a_midi_2_device_takes_every_message`, `a_device_is_found_at_its_endpoint_on_its_route`, `only_this_backends_keys_are_its_own`
+- test `crates/midi-devices/src/midi_services/time.rs`: `ticks_in`, `ticks_become_nanoseconds_at_the_clocks_frequency`
+- test `crates/midi-devices/src/group.rs`: `only_utility_and_stream_messages_have_no_group`, `a_message_of_a_type_with_a_group_moves_to_group_1`
 - test `crates/midi-devices/src/marks.rs`: `a_list_is_marked_until_its_mark_drops`
 - test `crates/midi-devices/src/midi_services/detect.rs`: `the_api_is_supported_from_build_26200`, `legacy_mode_and_a_disabled_service_rule_it_out_and_hybrid_mode_does_not`, `detection_returns_on_any_pc_without_a_panic`
 

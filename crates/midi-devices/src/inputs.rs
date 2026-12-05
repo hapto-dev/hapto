@@ -79,12 +79,12 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 ///
 /// Every MIDI 1.0 device's messages arrive merged on group 1, as a host
 /// hands a plugin its MIDI, so a plugin gets the same MIDI in the app as in
-/// a host, and a mapping learned in one works in the other. On Linux, a
-/// MIDI 2.0 device's messages arrive on the groups the device sends them
-/// on. A device that leaves while open is closed at the next
-/// [`tick`](Self::tick), and every input closes when this drops. Whether a
-/// device leaves or is closed, the reader ends the notes and pedals it holds
-/// down, as [`InputsReader`] says.
+/// a host, and a mapping learned in one works in the other. On Linux, on
+/// macOS and through Windows MIDI Services, a MIDI 2.0 device's messages
+/// arrive on the groups the device sends them on. A device that leaves while
+/// open is closed at the next [`tick`](Self::tick), and every input closes
+/// when this drops. Whether a device leaves or is closed, the reader ends the
+/// notes and pedals it holds down, as [`InputsReader`] says.
 ///
 /// A device that the system won't close leaves its buffers to the driver for
 /// good, 16 KB on WinMM, which was seen to refuse the close of a USB keyboard
@@ -258,7 +258,7 @@ impl OpenDevices for Inputs {
 /// patch dump of 4 KB down a MIDI cable holds the clock for over a second.
 ///
 /// Open: when a MIDI 2.0 device sends SysEx on two groups at once, neither
-/// reaches the block whole. Linux reads all the device's groups on one input,
+/// reaches the block whole. A MIDI 2.0 device's input reads all its groups,
 /// and the reader matches packets to the SysEx it holds by their forms alone,
 /// whatever their group. Another group's start releases the held SysEx as
 /// far as it came, and another group's end releases it early, with that end.
@@ -354,7 +354,7 @@ impl Lane {
                 self.skipping = false;
                 self.in_sysex = matches!(form, SysExForm::Start | SysExForm::Continue);
             }
-            None if Event::new(0, words).is_real_time() => {}
+            None if inside_sysex(words) => {}
             // Any other message ends a SysEx on its group.
             None => (self.in_sysex, self.skipping) = (false, false),
         }
@@ -491,11 +491,21 @@ fn sysex_form(words: [u32; 4]) -> Option<SysExForm> {
     SysEx7::decode(words).map(|packet| packet.form)
 }
 
+/// Returns whether the packet `words` may come inside a SysEx without ending
+/// it: a real-time message, or a utility or stream message, which has no
+/// group.
+fn inside_sysex(words: [u32; 4]) -> bool {
+    let event = Event::new(0, words);
+    event.is_real_time() || !event.message_type().has_group()
+}
+
 /// Returns the time and entry count of the next message that `ring` has
 /// ready for a block that starts at `now`.
 ///
-/// - A SysEx is ready once its end has come, as every packet to its end, the
-///   real-time messages among them included, at its end's time.
+/// - A SysEx is ready once its end has come, as every packet to its end, at
+///   its end's time. That includes the real-time, utility and stream
+///   messages among them, which the UMP specification lets come inside a
+///   SysEx.
 /// - A loss, a new device or a close before its end breaks it there, and
 ///   what came is ready as it is.
 /// - Until then it waits, unless the ring has less room left than [`BURST`]
@@ -541,7 +551,7 @@ fn ready(ring: &Consumer, now: Instant) -> Option<(Instant, usize)> {
         match sysex_form(entry.words) {
             Some(SysExForm::End) => return Some((entry.at, index.saturating_add(1))),
             Some(SysExForm::Continue) => latest = entry.at,
-            _ if Event::new(0, entry.words).is_real_time() => {}
+            _ if inside_sysex(entry.words) => {}
             // The device cut the SysEx short with another message, so what
             // came goes out as it is.
             _ => return Some((latest, index)),
