@@ -115,7 +115,7 @@ real-time sanitizer, which needs Linux.
 | `core builds alone`: The decision index matches the record and the code | Every file and item `docs/decision-index.md` lists exists, and it has a heading for every id in the decision record. |
 | `core builds alone`: The check scripts' own tests | Each check script refuses the bad input it exists for (see [Repository checks](#repository-checks)). |
 | `core builds alone`: The fuzz crate's lockfile is current | `fuzz/Cargo.lock`, the lockfile of the fuzz crate outside the workspace, needs no change, as the nightly fuzz lane reads it `--locked`: a new dependency of a crate it fuzzes updates it in the same pull request. |
-| `core builds alone`: Build the core alone | Every workspace crate but the host, the WebView shell, the standalone app, the two example plugins, the test tools and xtask builds on a runner with no WebView or GTK libraries; a new crate is built there until it is excluded. |
+| `core builds alone`: Build the core alone | Every workspace crate but the host, the WebView shell, the standalone app, the example plugins, the test tools and xtask builds on a runner with no WebView or GTK libraries; a new crate is built there until it is excluded. |
 | `protocol shape history` (pull requests) | `crates/bridge/protocol-shape.txt` only gains lines against the base revision (see [Repository checks](#repository-checks)). |
 | `loom models` | The lock-free hand-offs are correct under every interleaving their atomics allow, and `scripts/run-loom.py` fails unless every model ran (section 3). |
 | `page`: Typecheck, Test | The page compiles against the committed generated types, and its tests pass. |
@@ -222,9 +222,9 @@ plugin is activated on the main thread and never grown.
 Allocation is checked by test. Each crate with audio-thread code has a test
 target named `alloc_gate` (`tests/alloc_gate.rs`): `hapto-host`, `hapto-learn`,
 `hapto-params`, `hapto-ump`, `hapto-midi`, `hapto-midi-devices`, `hapto-audio`,
-`hapto-standalone`, and the example EQ and gain. `hapto-testkit` has one too,
-which checks the gate itself, and so does `hapto-bridge`, whose tick runs on
-every main-thread tick of an open editor and allocates nothing while nothing
+`hapto-standalone`, and the example EQ, gain and synth. `hapto-testkit` has one
+too, which checks the gate itself, and so does `hapto-bridge`, whose tick runs
+on every main-thread tick of an open editor and allocates nothing while nothing
 moved. `hapto-standalone`'s audio path is private to the crate, so its gate
 reaches it through `hapto_standalone::gate`, a hidden module open to the gate
 alone. On macOS, `hapto-host`'s gate also renders through the Audio Units
@@ -365,7 +365,8 @@ The parameter store's audio-side reads and writes (`crates/params/src/set.rs`,
 `host_events.rs`), learn's audio side (`crates/learn/src/audio.rs`), the UMP
 crate's event list and readers (`crates/ump/src/lib.rs`, `packets.rs`,
 `voice.rs`), the MIDI crate's decoder and block lists
-(`crates/midi/src/decoder.rs`, `midi.rs`) and the devices crate's clock, rings,
+(`crates/midi/src/decoder.rs`, `midi.rs`), its spans and voices
+(`spans.rs`, `voices/poly.rs`) and the devices crate's clock, rings,
 reader, writer and output signal (`crates/midi-devices/src/clock.rs`, `ring.rs`,
 `inputs.rs`, `outputs.rs`, `windows_backend/signal.rs`, `alsa/signal.rs`,
 `none.rs`) carry marks of their own. The lane runs every crate's allocation
@@ -837,13 +838,14 @@ the report. It says nothing about Windows- and macOS-only code.
 ## Benchmarks
 
 `scripts/run-benches.sh` runs the `iai` benchmarks of `hapto-ump`,
-`hapto-audio`, `hapto-params`, `hapto-learn` and `hapto-example-eq` under
-valgrind with iai-callgrind and prints instruction counts, which do not vary
-with the machine's load. Given a base revision it records the base's counts,
-then fails if any count at the current revision is more than 2 % higher. A
-benchmark function is what is counted, so each hands back the state its setup
-made, and freeing it falls outside the count. A base without the benchmarks is
-run alone. On a pull request they cover the EQ's block, a host write, learn's
-dispatch, UMP decoding and walking audio by frame and by channel. Instruction
-counts say nothing about time or cache behaviour. The runner's version must
-equal the `iai-callgrind` dependency's.
+`hapto-audio`, `hapto-params`, `hapto-learn`, `hapto-midi` and
+`hapto-example-eq` under valgrind with iai-callgrind and prints instruction
+counts, which do not vary with the machine's load. Given a base revision it
+records the base's counts, then fails if any count at the current revision is
+more than 2 % higher. A benchmark function is what is counted, so each hands
+back the state its setup made, and freeing it falls outside the count. A base
+without the benchmarks is run alone. On a pull request they cover the EQ's
+block, a host write, learn's dispatch, UMP decoding, walking audio by frame and
+by channel, and a voice placed by its pan. Instruction counts say nothing about
+time or cache behaviour. The runner's version must equal the `iai-callgrind`
+dependency's.
