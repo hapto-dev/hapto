@@ -1054,7 +1054,8 @@ fn a_bend_range_on_one_member_channel_sets_its_whole_zone() {
 }
 
 /// A reset ends every note at once and lets go of what a performance leaves
-/// down or bent, but keeps what a sender sets once and doesn't send again,
+/// down or bent, a key's per-note bend among it. It keeps what a sender sets
+/// once and doesn't send again, a key's other per-note controllers among it,
 /// and the modulation wheel and expression, which a player leaves where they
 /// are.
 #[test]
@@ -1088,7 +1089,17 @@ fn a_reset_ends_every_note_and_keeps_what_a_sender_sets_once() {
             },
             pressure_at(1, 0.5),
             control(number::SUSTAIN, 1.0),
+            // Key 60 tuned a quarter tone up and given a brightness, as a
+            // sender sets them once, and bent by a performance.
+            Message::NotePitch {
+                note: key(60, None),
+                pitch: Pitch::new(60.5),
+            },
             brightness(key(60, None), 1.0),
+            Message::NoteBend {
+                note: key(60, None),
+                value: Centred::new(0.25),
+            },
             on(60, 1),
             on(62, 2),
             control(number::SOSTENUTO, 1.0),
@@ -1105,7 +1116,7 @@ fn a_reset_ends_every_note_and_keeps_what_a_sender_sets_once() {
     assert!(voice.released.is_some(), "no pedal holds it");
     assert_eq!(
         (voice.pitch, voice.pressure, voice.timbre),
-        (62.0, 0.0, 0.0)
+        (60.5 + 2.0, 0.0, 1.0)
     );
     assert_eq!(
         (voice.volume, voice.wheel, voice.expression),
@@ -1124,6 +1135,6 @@ fn a_reset_ends_every_note_and_keeps_what_a_sender_sets_once() {
             on_at(9, 60, 4),
         ],
     );
-    assert_eq!(playing(&mut voices, 3).pitch, 60.0 + 6.0 + 2.0);
+    assert_eq!(playing(&mut voices, 3).pitch, 60.5 + 6.0 + 2.0);
     assert_eq!(playing(&mut voices, 4).pitch, 60.0, "not a member");
 }

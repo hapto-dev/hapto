@@ -261,9 +261,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   and `render` do the two halves inside a loop over spans. `Spans` and `Span`
   are hapto-midi's now, and `Status` hapto-audio's, both re-exported where
   they were. `reset`, for a processor's reset, frees every voice and lets go
-  of the bends, pressures, pedals and per-note controllers a performance
-  left, and keeps the ranges, tunings, zones and other controllers a sender
-  set once. Notes are named by id on their key, a host's id used again names
+  of the bends, a key's per-note bend among them, the pressures and pedals a
+  performance left, and keeps the ranges, tunings, zones and other
+  controllers a sender set once, a key's other per-note controllers among
+  them. Notes are named by id on their key, a host's id used again names
   its newest note, a key may sound twice, a voice is taken idle first, then
   released, then held by a pedal alone, then the oldest, a key the sostenuto
   pedal holds rings on when struck again, and controllers 120 to 127 act as

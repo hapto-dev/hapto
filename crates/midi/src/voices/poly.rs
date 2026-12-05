@@ -451,10 +451,12 @@ impl<V, L> Poly<V, L> {
     /// stops processing.
     ///
     /// - **It clears** each channel's bend, its pressure and its four pedals
-    ///   (64 to 67), and every key's per-note controllers.
+    ///   (64 to 67), and every key's per-note bend.
     /// - **It keeps** what a sender sets once and doesn't send again: the
     ///   bend ranges, fine and coarse tuning, volume, pan, the sound
-    ///   controllers, the MPE zones and the [`Tuning`].
+    ///   controllers, the MPE zones and the [`Tuning`], and each key's other
+    ///   per-note controllers, such as a tuning sent as per-note pitch or a
+    ///   drum kit's pan for each key.
     /// - **It also keeps** the modulation wheel and expression, which a
     ///   player leaves where they are and a keyboard sends again only once
     ///   they move, so a vibrato doesn't vanish and the level doesn't jump to
@@ -507,7 +509,7 @@ impl<V, L> Poly<V, L> {
         for channel in self.channels.iter_mut() {
             channel.rest();
         }
-        self.keys.clear_all();
+        self.keys.centre_bends();
     }
 }
 

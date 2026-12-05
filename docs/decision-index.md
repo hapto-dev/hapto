@@ -1592,7 +1592,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`, `Sounding::key_up`, `Poly::bend_range`, `Poly::end_changed_zone`
 - `crates/midi/src/voices/state.rs`: `Kept`
 - `crates/midi/src/voices/poly.rs`: `Poly::reset`
-- `crates/midi/src/voices/state.rs`: `ChannelState::rest`, `Keys::clear_all`
+- `crates/midi/src/voices/state.rs`: `ChannelState::rest`, `Keys::centre_bends`
 - `examples/synth/src/lib.rs`: `SynthProcessor`
 - `examples/midi-probe/src/lib.rs`: `Probe`
 - `crates/cli/template/instrument/src/lib.rs.tmpl`: `self.voices.reset()`

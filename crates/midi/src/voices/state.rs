@@ -314,10 +314,11 @@ impl Keys {
         }
     }
 
-    /// Forgets every key's controllers.
-    pub(super) fn clear_all(&mut self) {
+    /// Returns every key's per-note bend to the centre, and keeps the rest of
+    /// what each key was set to.
+    pub(super) fn centre_bends(&mut self) {
         for entry in self.entries.iter_mut() {
-            entry.place = None;
+            entry.controls.bend = Centred::CENTRE;
         }
     }
 }
