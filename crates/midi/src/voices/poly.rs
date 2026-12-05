@@ -154,7 +154,7 @@ struct Sounding {
     started: u64,
     own: NoteControls,
     /// What a note on an MPE member channel kept of its channel at its
-    /// note-off, or `None` while its key is held.
+    /// note-off, or `None` before then and for a note on any other channel.
     kept: Option<Kept>,
 }
 
