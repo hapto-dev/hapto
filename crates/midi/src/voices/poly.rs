@@ -822,8 +822,9 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
             let old = *zones;
             if zones.configure(channel, members) {
                 let new = *zones;
-                // The ranges reset after the notes end, so a note that the
-                // change releases keeps its bend at the range it sounded at.
+                // The ranges reset after the notes end, so a note on a member
+                // channel that the change releases keeps its bend at the range
+                // it sounded at.
                 self.end_changed_zone(group, old, new);
                 reset_bend_ranges(&mut self.channels, group, new, channel);
             }
