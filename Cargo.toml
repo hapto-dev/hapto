@@ -15,7 +15,8 @@ publish = false
 # ARCHITECTURE.md's three tiers (core, projections, shells), as the nine layers
 # scripts/check-core-deps.py keeps, each crate depending only on lower ones:
 #   0  hapto-testkit (test tools), hapto-macros (the parameters' derives and
-#      `manifest_info!`)
+#      `manifest_info!`), hapto-build (a plugin's build script, which builds
+#      its page in)
 #   1  hapto-params, hapto-ump, hapto-audio
 #   2  hapto-undo, hapto-session, hapto-midi (MIDI in musicians' terms)
 #   3  hapto-learn (the core's top), hapto-bridge (the page)
@@ -38,6 +39,7 @@ hapto-audio = { path = "crates/audio" }
 hapto-host = { path = "crates/host" }
 hapto-bridge = { path = "crates/bridge" }
 hapto-macros = { path = "crates/macros" }
+hapto-build = { path = "crates/build" }
 hapto-webview = { path = "crates/webview" }
 hapto-standalone = { path = "crates/standalone" }
 hapto-midi-devices = { path = "crates/midi-devices" }
@@ -47,6 +49,9 @@ hapto-testkit = { path = "crates/testkit" }
 # The command's and the app's errors, each with the step that failed.
 anyhow = "1.0.104"
 serde = { version = "1.0.229", features = ["derive"] }
+# The page's request paths, which keep a file name's escapes. Already in the
+# lockfile through wry.
+percent-encoding = "2.3.2"
 # `float_roundtrip` parses every f64 to the nearest value, so a save, a load
 # and a save write the same digits; without it about one in ten drifts a bit.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }

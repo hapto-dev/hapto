@@ -4,10 +4,11 @@
 //!
 //! A plugin describes its page with [`Page`]: the files built into it, its
 //! size, the values the page shows and writes, and the commands it may call.
-//! [`Page::into_editor`] gives the
-//! [`Editor`] that [`Plugin::editor`](hapto_host::Plugin::editor) hands out,
-//! and the exporter does the rest: it opens the editor in the host's window,
-//! sizes it, ticks it after the plugin's idle, and closes it.
+//! [`include_page!`](crate::include_page!) includes the files that the plugin's
+//! build script lists. [`Page::into_editor`] gives the [`Editor`] that
+//! [`Plugin::editor`](hapto_host::Plugin::editor) hands out, and the exporter
+//! does the rest: it opens the editor in the host's window, sizes it, ticks it
+//! after the plugin's idle, and closes it.
 //!
 //! What the editor does:
 //!
@@ -71,7 +72,7 @@
 //! ```
 //! use hapto_host::{Editor, Plugin, Size};
 //! use hapto_params::Value;
-//! use hapto_webview::{Asset, Page};
+//! use hapto_webview::Page;
 //! # use hapto_host::layout::Stereo;
 //! # use hapto_host::{AuCodes, Block, Category, Parts, PluginInfo, ProcessSetup, Processor, Status};
 //! # struct Through;
@@ -79,9 +80,6 @@
 //! #     type Layout = Stereo;
 //! #     fn process(&mut self, _block: Block<'_, Stereo>) -> Status { Status::Continue }
 //! # }
-//!
-//! /// The page's built files: `include_bytes!` of each in a real plugin.
-//! const PAGE: &[Asset] = &[Asset { path: "index.html", bytes: b"<!doctype html>" }];
 //!
 //! struct Panel {
 //!     parts: Parts,
@@ -118,7 +116,7 @@
 //!     }
 //!
 //!     fn editor(&mut self) -> Option<Box<dyn Editor>> {
-//!         Page::new(&Self::INFO, self.parts.ui().clone(), PAGE)
+//!         Page::new(&Self::INFO, self.parts.ui().clone(), hapto_webview::include_page!())
 //!             .with_size(Size { width: 480, height: 320 })
 //!             .value("title", &self.title)
 //!             .command("version", |()| Ok(Self::INFO.version))

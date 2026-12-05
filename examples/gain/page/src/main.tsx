@@ -9,13 +9,13 @@ import { createClient, createHooks, webviewTransport } from "@hapto/page";
 import type { Params } from "./generated/params";
 import "./styles.css";
 
-/** The commands `examples/gain/src/page.rs` adds. */
+/** The commands that `Gain::editor` in `examples/gain/src/lib.rs` adds. */
 interface Commands {
   version: { args: void; returns: string };
   learn: { args: void; returns: null };
 }
 
-/** The values `examples/gain/src/page.rs` binds. */
+/** The values that `Gain::editor` in `examples/gain/src/lib.rs` binds. */
 interface Values {
   label: string;
   learn: "off" | "armed" | "learned";

@@ -11,7 +11,7 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use hapto_example_gain::{GainParams, PAGE};
+use hapto_example_gain::GainParams;
 use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::vst3::{HiddenWindow, TestHost};
 use hapto_host::{
@@ -71,7 +71,11 @@ impl Plugin for Probe {
     }
 
     fn editor(&mut self) -> Option<Box<dyn Editor>> {
-        let page = PAGE.expect("the page built in: run `npm run build` in examples/gain/page");
+        let page = hapto_webview::include_page!();
+        assert!(
+            !page.is_empty(),
+            "the page built in: run `npm run build` in examples/gain/page"
+        );
         Page::new(&Self::INFO, self.parts.ui().clone(), page)
             .command("version", |()| {
                 ASKED.with(|asked| asked.set(asked.get() + 1));

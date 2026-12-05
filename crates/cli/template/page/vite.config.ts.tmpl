@@ -1,6 +1,5 @@
-// The page, built into the plugin. The plugin embeds the built files by name
-// (`src/page.rs`), so they keep fixed names: index.html, assets/index.js and
-// assets/index.css.
+// The page, which `build.rs` builds into the plugin under the names that Vite
+// gives its files.
 
 import { defineConfig } from "vite";
 
@@ -14,12 +13,5 @@ export default defineConfig({
   build: {
     // WebView2 is a current Chromium.
     target: "chrome120",
-    rolldownOptions: {
-      output: {
-        entryFileNames: "assets/index.js",
-        chunkFileNames: "assets/[name].js",
-        assetFileNames: "assets/index[extname]",
-      },
-    },
   },
 });

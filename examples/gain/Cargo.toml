@@ -50,6 +50,10 @@ hapto-standalone = { workspace = true, optional = true }
 hapto-undo.workspace = true
 hapto-webview.workspace = true
 
+# Embeds the page (`build.rs`).
+[build-dependencies]
+hapto-build.workspace = true
+
 [dev-dependencies]
 hapto-host = { workspace = true, features = ["vst3", "test-host"] }
 hapto-ump.workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "hapto-build"
+description = "A plugin's build script: builds the plugin's page into it, whatever its files are named"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["audio", "plugin", "build", "webview"]
+categories = ["multimedia::audio", "development-tools::build-utils"]
+publish.workspace = true
+
+[lints]
+workspace = true

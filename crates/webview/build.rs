@@ -14,11 +14,15 @@
 //! The web engines' dependency tables in Cargo.toml must name the systems in
 //! `SYSTEMS`. The script passes the list to the crate as
 //! `HAPTO_WEBVIEW_SYSTEMS`, and a test checks the tables against it.
+//!
+//! It also lists `page/dist`, a page of two files, through
+//! `hapto_build::embed_page`, as a plugin's build script does, for
+//! `include_page!`'s doc example.
 
 /// The systems that have a web engine, as `CARGO_CFG_TARGET_OS` names them.
 const SYSTEMS: &[&str] = &["windows", "linux", "macos"];
 
-fn main() {
+fn main() -> Result<(), hapto_build::Error> {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rustc-check-cfg=cfg(hapto_webview, hapto_helper, hapto_wry, hapto_webkitgtk)");
     println!(
@@ -40,4 +44,5 @@ fn main() {
     if webview && os == "linux" {
         println!("cargo::rustc-cfg=hapto_webkitgtk");
     }
+    hapto_build::embed_page()
 }
