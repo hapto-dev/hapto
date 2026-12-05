@@ -3925,8 +3925,9 @@ way with a macro.
 takes `AnyLayout` until that set is designed. A `Frame` in `AnyLayout` is
 built and walked a slot at a time: the instruction-count benchmarks put a
 mono source added through 512 stereo frames at about 80 times a gain walked
-by channel. It is to be made cheaper before voices are built on it. A loop
-that does the same to every sample of a wide bus falls behind by frame: to
+by channel. Voices are built on typed layouts instead (D117), so it stays as
+slow until a plugin needs it faster. A loop that does the same to every
+sample of a wide bus falls behind by frame: to
 vectorise it, LLVM checks at run time that no two channels overlap, and at
 16 channels it needs more checks than it makes, so the loop runs a sample at
 a time, about 6 times a walk by channel. Walked inside a function that takes
@@ -4547,9 +4548,9 @@ layout with a gain for each channel from the note's pan, by the balanced law
 of JUCE's default: full level on both sides at the centre, and a side fading
 as the note moves away from it. Its frames add a mono voice's sample at those
 gains through `AddSample::add_scaled`, so a voice in any layout is placed with
-no code of its own, and one that places itself, a stereo sampler say, writes
-`audio_mut`. A voice's own test makes an `Expression::at` a key and a
-`VoiceAudio` of its own, with no `Poly`.
+no code of its own, and one that places itself, such as a voice that plays a
+stereo recording, writes `audio_mut`. A voice's own test makes an
+`Expression::at` a key and a `VoiceAudio` of its own, with no `Poly`.
 
 MPE is off until a plugin turns it on with `Poly::with_mpe`, a code hook on
 the `Poly` rather than a setting. With it on, each group starts with MPE's
@@ -4586,6 +4587,12 @@ named as VST3 names them, with their tuning and pressure, each at a frame of
 the whole play, in blocks of any sizes, into a `Sound`. The example synth's
 tests hold a phrase to the same sound, bit for bit, in every form and at every
 block size.
+
+**Open.** A voice written for any layout, `impl<L: Layout> Voice<L>`, needs
+its layout named to call its methods in a test of its own. `Poly::play` does
+not read the block's count of lost messages, so a note-off among them leaves
+its note sounding until All Notes Off, All Sound Off, a reset or a steal ends
+it.
 
 **Alternatives.** The alternatives were voices rendering in `AnyLayout`, whose
 frames are some 80 times slower than a typed layout's; a scratch buffer for

@@ -30,6 +30,12 @@ use crate::message::{NoteOff, NoteOn};
 /// `impl<L: Layout> Voice<L> for Sine`. One written for a layout reaches its
 /// channels by name, such as `[left, right]` in a stereo bus.
 ///
+/// Open: a voice written for any layout needs its layout named to call its
+/// methods in a test of its own, as `Voice::<Mono>::start(&mut sine, &note)`.
+///
+/// Thread: audio. `Poly` calls a voice's methods from its own, so a voice
+/// allocates nothing, takes no lock and doesn't panic.
+///
 /// # Examples
 ///
 /// ```

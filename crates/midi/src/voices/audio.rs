@@ -19,7 +19,7 @@ use crate::values::Centred;
 /// The pan law is balanced, as JUCE's default is. At the centre both sides
 /// are at full level, and a side fades as the note moves away from it. A mono
 /// layout, and every channel past the first two, plays at full level. A voice
-/// that places itself, such as a stereo sampler, writes
+/// that places itself, such as one that plays a stereo recording, writes
 /// [`audio_mut`](Self::audio_mut) instead.
 ///
 /// # Examples

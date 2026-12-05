@@ -526,7 +526,20 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     /// Plays a block by splitting it at each message, acting on each, and
     /// rendering the voices between into its audio.
     ///
-    /// It returns [`Status::Sleep`] once no voice sounds.
+    /// It returns [`Status::Sleep`] once no voice sounds. It reads only the
+    /// MIDI that falls on the audio it is given:
+    ///
+    /// - Audio of no frames gets none of its MIDI read. The engine never
+    ///   hands a processor such a block, so this concerns a plugin that cuts
+    ///   its own pieces.
+    /// - A message at a frame past the audio's end is never read.
+    ///
+    /// Open: it doesn't read [`Midi::dropped`], so a note-off among the
+    /// messages that a block lost leaves its note sounding until All Notes
+    /// Off, All Sound Off, a [`reset`](Self::reset) or another note taking
+    /// its voice ends it.
+    ///
+    /// Thread: audio. It allocates nothing.
     ///
     /// # Examples
     ///
@@ -576,6 +589,8 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
 
     /// Acts on a message that starts, releases or takes a voice, or changes
     /// what voices read from their [`Expression`], and ignores others.
+    ///
+    /// Thread: audio. It allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn handle(&mut self, message: &Message<'_>) {
         match *message {
@@ -649,6 +664,8 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
 
     /// Adds every sounding voice's next `out.frames()` frames into `out`,
     /// and frees the voices that are done.
+    ///
+    /// Thread: audio. It allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn render(&mut self, out: &mut Audio<'_, L>) {
         for slot in self.slots.iter_mut() {
