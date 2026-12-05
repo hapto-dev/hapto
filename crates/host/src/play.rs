@@ -25,6 +25,22 @@ const SILENT: f32 = 1e-4;
 /// [`with_blocks`](Self::with_blocks) sets other sizes, and a plugin's sound
 /// should not depend on them.
 ///
+/// It is not a host, and three things it does differ from one:
+///
+/// - Packets at one frame reach the plugin in the order they were sent. The
+///   VST3 exporter hands over a frame's controllers before its notes,
+///   whatever their order. So a note-off sent before the sustain pedal goes
+///   down at the same frame releases the note here and is held through VST3,
+///   and an MPE note keeps a bend sent after its note-off at the same frame
+///   through VST3 alone. A test of that order plays through
+///   `vst3::TestHost`.
+/// - It never cuts a block into pieces, because it activates the plugin for
+///   its largest block, where a host's block longer than the activation's
+///   most frames plays in pieces.
+/// - It builds the notes it names by hand, to match what the VST3 exporter
+///   makes of a host's, and a test of the example synth holds the two to the
+///   same sound.
+///
 /// Thread: the one that creates it, which is both the plugin's main thread
 /// and its audio thread.
 ///

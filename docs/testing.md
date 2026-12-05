@@ -199,9 +199,21 @@ What keeps that true:
   host, through the standalone exporter: MIDI 1.0's bytes, MIDI 2.0's
   messages and notes named as VST3 names them, each at a frame of the whole
   play, in blocks of any sizes, rendered into a `Sound`. An instrument's tests
-  check that a phrase sounds the same, bit for bit, in every form a host may
-  send it and at every block size (`examples/synth/tests/synth.rs`). A
-  render panics when the plugin did.
+  check that a phrase sounds the same, bit for bit, in every form that `Play`
+  sends and at every block size (`examples/synth/tests/synth.rs`). A render
+  panics when the plugin did.
+
+  `Play` is not a host, in three ways:
+
+  - Packets at one frame reach the plugin in the order they were sent, where
+    the VST3 exporter hands over a frame's controllers before its notes. A
+    note-off and a pedal going down at one frame, or an MPE note's note-off
+    and a bend on its channel, act in another order through VST3, so a test
+    of that order goes through `vst3::TestHost`.
+  - A block is never cut into pieces, since `Play` activates the plugin for
+    its largest block.
+  - Its named notes are built by hand to match the VST3 exporter's, and
+    `examples/synth/tests/host.rs` holds the two to the same sound.
 
 ## 2. The audio path does not allocate
 
