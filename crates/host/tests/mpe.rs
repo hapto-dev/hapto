@@ -97,11 +97,14 @@ fn each_note_follows_the_member_channel_it_was_played_on() {
     // An MPE Configuration Message on channel 1, registered parameter 6: a
     // lower zone of three member channels, 2 to 4.
     play.midi1(0, &[0xB0, 101, 0, 100, 6, 6, 3, 38, 0]);
-    // A note on each of channels 2 and 3.
-    play.midi1(10, &[0x91, 60, 100, 0x92, 64, 100]);
+    // A note on each of channels 2 and 3, and one on channel 5, which is in
+    // no zone.
+    play.midi1(10, &[0x91, 60, 100, 0x92, 64, 100, 0x94, 67, 100]);
     // Full pressure, a full bend up and full brightness on channel 2.
     play.midi1(20, &[0xD1, 127, 0xE1, 0x7F, 0x7F, 0xB1, 74, 127]);
-    let sound = play.render(40);
+    // A full bend up on channel 5.
+    play.midi1(40, &[0xE4, 0x7F, 0x7F]);
+    let sound = play.render(50);
     let at = |frame: usize| -> Vec<f32> {
         let readings = sound.channels().iter();
         readings.map(|reading| reading[frame]).collect()
@@ -110,4 +113,6 @@ fn each_note_follows_the_member_channel_it_was_played_on() {
     // Channel 2's note bends by a member channel's 48 semitones, and channel
     // 3's stays where it was.
     assert_eq!(at(30), [48.0, 1.0, 1.0]);
+    // Channel 5's note adds MIDI 1.0's 2 semitones, not a member's 48.
+    assert_eq!(at(45), [48.0 + 2.0, 1.0, 1.0]);
 }
