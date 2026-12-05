@@ -1582,7 +1582,7 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d117-an-instruments-voices)
 
-- `crates/midi/src/voices/mod.rs`: module, `Voice`
+- `crates/midi/src/voices/mod.rs`: module, `Voice`, `Voice::start`
 - `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`, `Hold`, `Sounding::rank`, `Sounding::takes`, `Poly::each_note`, `Poly::each_note_and_key`, `Poly::detach`, `Poly::reset_key`, `ToPlay`
 - `crates/midi/src/voices/state.rs`: module, `ChannelState`, `NoteControls`, `Keys`, `NOTE_CONTROLS`
 - `crates/midi/src/voices/expression.rs`: module, `Expression`, `Expression::get`, `Expression::modulated`

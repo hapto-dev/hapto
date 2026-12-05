@@ -9,6 +9,8 @@ use hapto_ump::{Attribute, ChannelMessage, scale};
 const RATE: f64 = 48_000.0;
 /// A4's number, for MIDI written as bytes and as MIDI 2.0's messages.
 const A4: u8 = Key::A4.wire();
+/// C5's number, for MIDI written as bytes.
+const C5: u8 = Key::C4.wire() + 12;
 
 #[test]
 fn a_key_sounds_until_its_release_has_faded() {
@@ -28,11 +30,15 @@ fn the_sound_is_the_same_whatever_the_block_size() {
     let render = |blocks: &[usize]| {
         let mut play = Play::<Synth>::new(RATE).with_blocks(blocks);
         in_midi1(&mut play);
-        play.render(19_200)
+        // C5 on the voice that A4 left once it faded.
+        play.midi1(24_000, &[0x90, C5, 127]);
+        play.render(48_000)
     };
-    let whole = render(&[19_200]);
-    assert_eq!(render(&[64]), whole);
-    assert_eq!(render(&[1, 999, 13, 1024]), whole);
+    let whole = render(&[48_000]);
+    assert!(whole.peak(24_000..48_000) > 0.1, "the second note sounds");
+    for blocks in [&[64][..], &[1, 999, 13, 1024]] {
+        assert_eq!(render(blocks), whole, "in blocks of {blocks:?}");
+    }
 }
 
 #[test]

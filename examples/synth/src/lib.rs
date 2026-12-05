@@ -110,6 +110,7 @@ impl Sine {
 
 impl Voice for Sine {
     fn start(&mut self, note: &NoteOn) {
+        self.phase = 0.0;
         self.level = LEVEL * note.velocity;
         self.released = false;
     }

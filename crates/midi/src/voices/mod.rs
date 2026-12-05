@@ -75,6 +75,10 @@ use crate::message::{NoteOff, NoteOn};
 pub trait Voice<L: Layout = StereoOut> {
     /// Starts a note, on a voice that was idle or that `Poly` took from
     /// another note.
+    ///
+    /// The voice resets here everything that its sound depends on, such as
+    /// an oscillator's phase. A voice that went quiet still renders to the
+    /// end of its span, so what it left depends on the host's block size.
     fn start(&mut self, note: &NoteOn);
 
     /// Releases the note, which neither its key nor a pedal holds any more.

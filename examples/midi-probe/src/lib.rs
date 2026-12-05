@@ -135,6 +135,7 @@ impl Tone {
 impl Voice for Tone {
     fn start(&mut self, note: &NoteOn) {
         (self.velocity, self.level, self.released) = (note.velocity, 0.0, false);
+        self.phase = 0.0;
     }
 
     fn release(&mut self, _: &NoteOff) {

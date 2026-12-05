@@ -4569,7 +4569,9 @@ message changes nothing.
 `Poly::new` allocates the voices and the tables. `play`, `handle` and `render`
 allocate nothing and never panic. A voice adds nothing once it is done, since
 `Poly` frees it after the span it rendered, and a sound that went on would
-change with the host's block size.
+change with the host's block size. For the same reason a voice resets in
+`start` everything its sound depends on, such as its phase, because a voice
+that went quiet still renders to the end of its span.
 
 `hapto-host`'s `play::Play`, under its `test-host` feature, plays a plugin in a
 test as an exporter does, through the standalone exporter's engine: MIDI 1.0's

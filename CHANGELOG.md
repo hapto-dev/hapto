@@ -274,7 +274,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   `VoiceAudio`, the span's audio in the processor's layout, whose frames place
   a mono voice by its pan.
   `Voice`, `Poly` and `VoiceAudio` are for `StereoOut` unless they name
-  another layout, so a stereo voice is `impl Voice for Sine`.
+  another layout, so a stereo voice is `impl Voice for Sine`. A voice resets
+  in `start` everything its sound depends on, since one that went quiet still
+  renders to the end of its span.
   `Poly::with_mpe` turns MPE on: a lower zone of 15 member channels, moved by
   an MPE Configuration Message, which releases the notes on the zones it
   changes, each member's note bent by its own channel until its note-off and
