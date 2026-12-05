@@ -51,7 +51,31 @@ pub fn generated() -> Vec<Generated> {
 const MIDI_SERVICES_METADATA: &str = "crates/midi-devices/metadata/Windows.Devices.Midi2.winmd";
 
 /// The types of Windows MIDI Services' API that the MIDI device layer calls.
-const MIDI_SERVICES_TYPES: &[&str] = &["Windows.Devices.Midi2.MidiApi"];
+const MIDI_SERVICES_TYPES: &[&str] = &[
+    "Windows.Devices.Midi2.MidiApi",
+    "Windows.Devices.Midi2.MidiGroup",
+    "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceWatcher",
+    "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceInformation",
+    "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceInformationAddedEventArgs",
+    "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceInformationRemovedEventArgs",
+    "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceInformationUpdatedEventArgs",
+    "Windows.Devices.Midi2.Enumeration.MidiEndpointTransportSuppliedInfo",
+    "Windows.Devices.Midi2.Enumeration.MidiDeclaredEndpointInfo",
+    "Windows.Devices.Midi2.Enumeration.MidiFunctionBlock",
+    "Windows.Devices.Midi2.Enumeration.MidiGroupTerminalBlock",
+    "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceWatcher",
+    "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceInformation",
+    "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceInformationAddedEventArgs",
+    "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceInformationRemovedEventArgs",
+    "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceInformationUpdatedEventArgs",
+    // The backend's tests make MIDI 2.0 loopback pairs through these.
+    "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackManager",
+    "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackCreationConfig",
+    "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackCreationResponse",
+    "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackEndpointDefinition",
+    "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackRemovalConfig",
+    "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackRemovalResponse",
+];
 
 /// Returns the MIDI device layer's bindings to Windows MIDI Services.
 ///

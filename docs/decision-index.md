@@ -1789,13 +1789,17 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/alsa/mod.rs`: `Reader`
 - `crates/midi-devices/src/coremidi/mod.rs`: `Reader`
 - `crates/midi-devices/src/none.rs`: `Reader`
-- `crates/midi-devices/src/midi_services/mod.rs`: module, `Reader`, `Reader::new`
-- `crates/midi-devices/src/midi_services/detect.rs`: module, `Detected`, `Detected::ensure_service_available`, `detect`, `check`, `FIRST_BUILD`, `supported`, `usable`, `build`, `service_enabled`, `start_type`, `Handle`
-- `crates/midi-devices/src/midi_services/worker.rs`: module, `SERVICE`, `ServiceState`, `start`, `run`, `report`, `OnPanic`
-- `crates/midi-devices/src/midi_services/bindings.rs`: `MidiApi`, `MidiApiMode`
+- `crates/midi-devices/src/midi_services/mod.rs`: module, `Reader`, `Reader::new`, `Reader::list`, `Reader::is_watched`
+- `crates/midi-devices/src/midi_services/endpoints.rs`: module, `Found`, `Found::devices`, `Found::entries`, `Found::cable_entry`, `Table`, `Table::add`, `Table::update`, `Table::remove`, `Endpoint`, `Kind`, `Cable`, `Cable::only`, `Port`, `Flow`, `Flow::of`
+- `crates/midi-devices/src/midi_services/watch.rs`: module, `FOUND`, `LISTS`, `devices`, `mark`, `Watchers`, `start`, `guarded`, `change`, `update`, `stopped`, `format`, `read`, `cables`, `flow`, `port`, `function_flow`
+- `crates/midi-devices/src/marks.rs`: module, `Marks`, `Mark`
+- `crates/midi-devices/src/app_name.rs`: module, `app_name`
+- `crates/midi-devices/src/midi_services/detect.rs`: module, `Detected`, `Detected::ensure_service_available`, `Detected::endpoint_watcher`, `Detected::port_watcher`, `Detected::create_loopback`, `Detected::remove_loopback`, `detect`, `check`, `FIRST_BUILD`, `supported`, `usable`, `build`, `service_enabled`, `start_type`, `Handle`
+- `crates/midi-devices/src/midi_services/worker.rs`: module, `SERVICE`, `ServiceState`, `start`, `state`, `run`, `report`, `OnPanic`
+- `crates/midi-devices/src/midi_services/bindings.rs`: `MidiApi`, `MidiApiMode`, `MidiEndpointDeviceWatcher`, `MidiEndpointDeviceInformation`, `MidiLegacyPortDeviceWatcher`, `MidiLegacyPortDeviceInformation`
 - `crates/midi-devices/build.rs`: module
-- `crates/midi-devices/Cargo.toml`: `windows-core`, `Wdk_System_SystemServices`, `Win32_System_Services`, `Win32_System_SystemInformation`
-- `Cargo.toml`: `windows-core`, `windows-bindgen`
+- `crates/midi-devices/Cargo.toml`: `windows-core`, `windows-collections`, `windows-time`, `Wdk_System_SystemServices`, `Win32_System_Services`, `Win32_System_SystemInformation`
+- `Cargo.toml`: `windows-core`, `windows-collections`, `windows-time`, `windows-bindgen`
 - `xtask/Cargo.toml`: `windows-bindgen`
 - `xtask/src/generate.rs`: `midi_services_bindings`, `MIDI_SERVICES_METADATA`, `MIDI_SERVICES_TYPES`, `MIDI_SERVICES_HEADER`
 - `.gitattributes`: `winmd`
@@ -1803,7 +1807,9 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/src/app.rs`: `run`
 - `crates/standalone/src/midi.rs`: `Midi::new`
 - `scripts/run-midi-services-tests.sh`: `version`, `sha256`, `run`
-- test `crates/midi-devices/src/midi_services/tests.rs`: module, `with_the_api_a_list_reads_through_windows_midi_services`, `without_the_api_a_list_reads_through_winmm`
+- test `crates/midi-devices/src/midi_services/tests.rs`: module, `with_the_api_a_list_reads_through_windows_midi_services`, `without_the_api_a_list_reads_through_winmm`, `a_device_that_goes_and_comes_back_keeps_its_id`, `Loopback`, `a_midi_2_loopback_pair_is_listed_whole_once_in_each_direction`
+- test `crates/midi-devices/src/midi_services/endpoints/tests.rs`: module, `a_midi_1_endpoint_is_a_device_for_each_cable_named_after_its_port`, `a_midi_1_endpoint_that_describes_no_cable_is_one_device_each_way`, `a_midi_2_endpoint_is_one_device_in_each_direction_that_it_carries`, `blocks_that_flow_both_ways_together_carry_both_and_no_blocks_carry_both`, `a_table_keeps_each_place_and_says_whether_it_changed`
+- test `crates/midi-devices/src/marks.rs`: `a_list_is_marked_until_its_mark_drops`
 - test `crates/midi-devices/src/midi_services/detect.rs`: `the_api_is_supported_from_build_26200`, `legacy_mode_and_a_disabled_service_rule_it_out_and_hybrid_mode_does_not`, `detection_returns_on_any_pc_without_a_panic`
 
 ## Parameters

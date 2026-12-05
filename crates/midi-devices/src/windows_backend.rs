@@ -2,8 +2,9 @@
 //! [`Devices::new`](crate::Devices::new) describes, and opens devices through
 //! WinMM.
 //!
-//! Open: inputs and outputs open through WinMM alone, because Windows MIDI
-//! Services lists no devices yet.
+//! Open: inputs and outputs open through WinMM alone, so a device that
+//! Windows MIDI Services lists doesn't open yet, and a new list reads through
+//! WinMM until it does.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -20,7 +21,6 @@ pub(crate) enum Reader {
 }
 
 impl Reader {
-    // Open: this stays on WinMM until Windows MIDI Services lists devices.
     pub(crate) fn new(marked: Arc<AtomicBool>) -> Option<Reader> {
         Some(Reader::Winmm(winmm::Reader::new(marked)))
     }
@@ -28,7 +28,9 @@ impl Reader {
     pub(crate) fn with_api(api: MidiApi, marked: Arc<AtomicBool>) -> Result<Reader, ApiError> {
         match api {
             MidiApi::Winmm => Ok(Reader::Winmm(winmm::Reader::new(marked))),
-            MidiApi::WindowsMidiServices => midi_services::Reader::new().map(Reader::MidiServices),
+            MidiApi::WindowsMidiServices => {
+                midi_services::Reader::new(marked).map(Reader::MidiServices)
+            }
             MidiApi::Alsa | MidiApi::CoreMidi => Err(ApiError::NotOnThisSystem),
         }
     }

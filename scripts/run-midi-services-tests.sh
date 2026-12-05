@@ -66,6 +66,7 @@ run() {
         failed=$((failed + 1))
 }
 run api with_the_api_a_list_reads_through_windows_midi_services
+run api a_midi_2_loopback_pair_is_listed_whole_once_in_each_direction
 run no-api without_the_api_a_list_reads_through_winmm
 if ((failed > 0)); then
     echo "$failed of the tests failed" >&2

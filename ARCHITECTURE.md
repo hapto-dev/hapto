@@ -104,11 +104,15 @@ reading how Hapto works inside, start with
   tell a loss, a new device and a close (`ring.rs`), the table of what a port
   holds down, which a close or a loss ends (`held.rs`), and the backends. On
   Windows they are WinMM (`winmm/`) and Windows MIDI Services
-  (`midi_services/`, whose bindings `cargo xtask gen` writes), and
+  (`midi_services/`, whose bindings `cargo xtask gen` writes, and whose
+  endpoint and MIDI 1.0 port watchers keep what its list reads), and
   `windows_backend.rs` chooses between them when a list is made, through the
   API that `api.rs` names. On Linux the backend is ALSA's sequencer (`alsa/`),
   and on macOS it is CoreMIDI (`coremidi/`). The ALSA and CoreMIDI backends
-  start and stop a device's thread with one worker (`worker.rs`).
+  start and stop a device's thread with one worker (`worker.rs`), and name
+  their clients after the app (`app_name.rs`). CoreMIDI and Windows MIDI
+  Services hear of a change once for the whole process, so each marks every
+  list of its own (`marks.rs`).
 - `crates/standalone`: `hapto-standalone`, the plugin as an app of its own, on
   Windows, Linux and macOS: the standalone exporter's instance, its editor in a
   winit window, and a test signal through it to the system's audio output
@@ -377,10 +381,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 ## Decided, not built
 
 - The JUCE adapter's own editor, which brings the page to AU hosts.
-- Windows MIDI Services' devices: the backend lists and opens none yet. Its
-  endpoints become devices as ALSA's ports do, one connection serves each
-  endpoint, and `cargo hapto` puts Microsoft's DLL beside an app's EXE when the
-  app turns that on.
+- Windows MIDI Services' devices: the backend lists them but opens none yet.
+  One connection serves each endpoint, and `cargo hapto` puts Microsoft's DLL
+  beside an app's EXE when the app turns that on.
 - MIDI-CI: a VST3 host speaks it for the plugin, which states what it supports
   through VST3's interfaces. Everywhere else a core crate, `hapto-ci`, answers
   with UMP in and out, SysEx7 included, through the C interface and CLAP. Open:

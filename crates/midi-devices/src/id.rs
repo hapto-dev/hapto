@@ -43,6 +43,9 @@ impl Direction {
 ///   software port has its client's name and its own.
 /// - On CoreMIDI, it is the unique id that CoreMIDI gives a device's
 ///   endpoint, or the name of a virtual endpoint, which an app makes.
+/// - On Windows MIDI Services, it is the service's id for the endpoint, and
+///   for a MIDI 1.0 endpoint the cable's group after it. The service keeps a
+///   USB device's id in any socket when the device has a serial number.
 ///
 /// Compare it, keep it and log it, but don't rely on its text.
 ///

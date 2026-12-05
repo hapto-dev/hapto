@@ -10,9 +10,15 @@ use windows::Win32::System::Services::{
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::core::{PCWSTR, w};
 
+use super::bindings::{
+    IMidiApiStatics, MidiApi as ServiceApi, MidiApiMode, MidiEndpointDeviceInformationFilters,
+    MidiEndpointDeviceWatcher, MidiLegacyPortDeviceWatcher,
+};
 #[cfg(test)]
-use super::bindings::IMidiApiStatics2;
-use super::bindings::{IMidiApiStatics, MidiApi as ServiceApi, MidiApiMode};
+use super::bindings::{
+    IMidiApiStatics2, MidiLoopbackCreationConfig, MidiLoopbackEndpointDefinition,
+    MidiLoopbackManager, MidiLoopbackRemovalConfig,
+};
 use crate::ApiError;
 
 /// Windows 11 25H2's build, the first that Microsoft supports the API on.
@@ -38,12 +44,60 @@ impl Detected {
         ServiceApi::EnsureServiceAvailable()
     }
 
+    /// Returns a watcher of the endpoints that an app can open, not started.
+    /// It leaves out the service's diagnostics loopbacks.
+    pub(crate) fn endpoint_watcher(self) -> Option<MidiEndpointDeviceWatcher> {
+        MidiEndpointDeviceWatcher::Create2(
+            MidiEndpointDeviceInformationFilters::AllStandardEndpoints,
+        )
+    }
+
+    /// Returns a watcher of the MIDI 1.0 ports that the service makes for
+    /// the endpoints, not started.
+    pub(crate) fn port_watcher(self) -> Option<MidiLegacyPortDeviceWatcher> {
+        MidiLegacyPortDeviceWatcher::Create()
+    }
+
     /// Returns whether the API is Windows' own copy, and not one beside the
     /// app.
     #[cfg(test)]
     pub(crate) fn is_system_copy(self) -> bool {
         windows_core::factory::<ServiceApi, IMidiApiStatics2>().is_ok()
             && ServiceApi::IsSystemProvided()
+    }
+
+    /// Makes a MIDI 2.0 loopback pair whose endpoints are named `a` and `b`,
+    /// and returns the pair's association id, which removes it, or the
+    /// service's reason for refusing it.
+    #[cfg(test)]
+    pub(crate) fn create_loopback(self, a: &str, b: &str) -> Result<windows_core::GUID, String> {
+        // The service keeps a loopback's unique id across its sides, and this
+        // one is the test's own.
+        let unique = format!("hapto{}", std::process::id());
+        let side =
+            |name: &str| MidiLoopbackEndpointDefinition::CreateInstance3(name, name, &unique);
+        let config = MidiLoopbackCreationConfig::CreateInstance(
+            &side(a).map_err(|e| e.to_string())?,
+            &side(b).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let response = MidiLoopbackManager::CreateTransientLoopback(&config)
+            .ok_or("the service gave no response")?;
+        if response.Success() {
+            Ok(config.AssociationId())
+        } else {
+            Err(response.ErrorMessage())
+        }
+    }
+
+    /// Removes the loopback pair whose association id is `association`, and
+    /// returns whether the service removed it.
+    #[cfg(test)]
+    pub(crate) fn remove_loopback(self, association: windows_core::GUID) -> bool {
+        MidiLoopbackRemovalConfig::CreateInstance(association)
+            .ok()
+            .and_then(|config| MidiLoopbackManager::RemoveTransientLoopback(&config))
+            .is_some_and(|response| response.Success())
     }
 
     /// Returns the mode that Windows MIDI Services is set to, a registry

@@ -73,9 +73,11 @@ pub enum ApiError {
     /// Windows MIDI Services is set to its Legacy mode, which turns the
     /// service off.
     LegacyMode,
-    /// The Windows MIDI service is missing or turned off.
+    /// The Windows MIDI service is missing, turned off or didn't start, or
+    /// the backend can't follow its devices.
     ServiceOff,
-    /// The thread that Windows MIDI Services needs couldn't start.
+    /// The thread that Windows MIDI Services needs couldn't start, or it
+    /// stopped.
     NoThread,
 }
 
@@ -90,8 +92,10 @@ impl fmt::Display for ApiError {
                  or can't load"
             }
             ApiError::LegacyMode => "Windows MIDI Services is set to its Legacy mode",
-            ApiError::ServiceOff => "the Windows MIDI service is missing or turned off",
-            ApiError::NoThread => "the thread for Windows MIDI Services couldn't start",
+            ApiError::ServiceOff => {
+                "the Windows MIDI service is missing, turned off or didn't start"
+            }
+            ApiError::NoThread => "the thread for Windows MIDI Services couldn't start or stopped",
         })
     }
 }
