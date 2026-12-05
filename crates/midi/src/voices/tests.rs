@@ -3,7 +3,8 @@ use hapto_audio::Status;
 use hapto_audio::layout::Mono;
 use hapto_ump::{Event, EventList};
 
-use super::{Expression, Poly, Tuning, Voice, VoiceAudio};
+use super::tuning::Tuning;
+use super::{Expression, Poly, Voice, VoiceAudio};
 use crate::controller::{self, number};
 use crate::{
     Centred, Channel, Group, Key, Message, MidiList, NoteId, NoteKey, NoteOff, NoteOn, Pitch,

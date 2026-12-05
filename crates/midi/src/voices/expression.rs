@@ -36,7 +36,7 @@ pub struct Expression<'a> {
     /// - the pitch that a per-note pitch message set while it sounds
     /// - the pitch that its note-on carries
     /// - the pitch that its key was left at
-    /// - the key's pitch in [`Poly`](super::Poly)'s [`Tuning`]
+    /// - the key's pitch in equal temperament
     ///
     /// It adds:
     ///

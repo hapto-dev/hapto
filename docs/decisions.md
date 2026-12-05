@@ -4536,17 +4536,16 @@ with that id on its key, a releasing one included when it is the newest,
 because a host may give a new note the id of one still in its release.
 
 `Expression` is what a note plays at, worked out for each span. Its pitch
-starts from its key in the `Poly`'s `Tuning`, equal temperament unless the
-plugin sets one, or from its note-on's pitch attribute, or from its own pitch
-message, and adds its own bend times the per-note bend range (registered
-controller 0/7, 48 semitones until set, as MPE's notes have), the channel's
-bend times its range, and the channel's fine and coarse tuning. Pressure,
-timbre (controller 74) and pan (controller 10) are the note's own once it has
-had one, its channel's until then, and `get` reads any control change the same
-way, falling back to the controller's default. A voice reads a parameter with
-the parameter's own `get`, so `hapto-midi` depends on no parameter crate.
-Polyphonic modulation, which CLAP sends and Hapto's other formats don't,
-waits for the CLAP exporter.
+starts from its key in equal temperament, or from its note-on's pitch
+attribute, or from its own pitch message, and adds its own bend times the
+per-note bend range (registered controller 0/7, 48 semitones until set, as
+MPE's notes have), the channel's bend times its range, and the channel's fine
+and coarse tuning. Pressure, timbre (controller 74) and pan (controller 10)
+are the note's own once it has had one, its channel's until then, and `get`
+reads any control change the same way, falling back to the controller's
+default. A voice reads a parameter with the parameter's own `get`, so
+`hapto-midi` depends on no parameter crate. Polyphonic modulation, which CLAP
+sends and Hapto's other formats don't, waits for the CLAP exporter.
 
 A voice renders into a `VoiceAudio`, the span's audio in the processor's own
 layout with a gain for each channel from the note's pan, at constant power:
@@ -4607,7 +4606,10 @@ block size.
 its layout named to call its methods in a test of its own. `Poly::play` does
 not read the block's count of lost messages, so a note-off among them leaves
 its note sounding until All Notes Off, All Sound Off, a reset or a steal ends
-it.
+it. A tuning of the plugin's own, a pitch for each key, is kept inside
+`hapto-midi` and set by no plugin yet. A VST3 host's tuning expression of zero
+would move a note off it, because the exporter makes VST3's tuning, which is
+relative to the note, an absolute pitch from the key number.
 
 **Alternatives.** The alternatives were voices rendering in `AnyLayout`, whose
 frames are some 80 times slower than a typed layout's; a scratch buffer for

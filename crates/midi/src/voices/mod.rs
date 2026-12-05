@@ -16,7 +16,6 @@ use hapto_audio::layout::{Layout, StereoOut};
 pub use audio::{VoiceAudio, VoiceFrame};
 pub use expression::Expression;
 pub use poly::Poly;
-pub use tuning::Tuning;
 
 use crate::message::{NoteOff, NoteOn};
 

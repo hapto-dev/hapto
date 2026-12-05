@@ -58,8 +58,7 @@ const KEYS: usize = 256;
 ///   - All Notes Off and the mode messages release the notes whose keys are
 ///     held.
 /// - **Groups.** `Poly` plays every group, each with 16 channels of its own.
-/// - **Tuning.** Every note's pitch starts from the [`Tuning`], which is
-///   equal temperament unless the plugin sets one.
+/// - **Tuning** is equal temperament, with A4 at 440 Hz.
 /// - **MPE** is off unless the plugin turns it on with
 ///   [`with_mpe`](Self::with_mpe).
 ///
@@ -313,15 +312,20 @@ impl<V, L> Poly<V, L> {
     }
 
     /// Returns the same voices, playing in `tuning`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "waits for a tuning that a plugin can set")
+    )]
     #[must_use]
-    pub fn with_tuning(mut self, tuning: Tuning) -> Self {
+    pub(crate) fn with_tuning(mut self, tuning: Tuning) -> Self {
         self.tuning = tuning;
         self
     }
 
     /// Sets the tuning that every note's pitch starts from, including the
     /// sounding notes'.
-    pub fn set_tuning(&mut self, tuning: Tuning) {
+    #[expect(dead_code, reason = "waits for a tuning that a plugin can set")]
+    pub(crate) fn set_tuning(&mut self, tuning: Tuning) {
         self.tuning = tuning;
     }
 
@@ -460,9 +464,9 @@ impl<V, L> Poly<V, L> {
     ///   (64 to 67), and every key's per-note bend.
     /// - **It keeps** what a sender sets once and doesn't send again: the
     ///   bend ranges, fine and coarse tuning, volume, pan, the sound
-    ///   controllers, the MPE zones and the [`Tuning`], and each key's other
-    ///   per-note controllers, such as a tuning sent as per-note pitch or a
-    ///   drum kit's pan for each key.
+    ///   controllers, the MPE zones, and each key's other per-note
+    ///   controllers, such as a tuning sent as per-note pitch or a drum kit's
+    ///   pan for each key.
     /// - **It also keeps** the modulation wheel and expression, which a
     ///   player leaves where they are and a keyboard sends again only once
     ///   they move, so a vibrato doesn't vanish and the level doesn't jump to

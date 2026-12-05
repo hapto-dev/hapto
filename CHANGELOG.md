@@ -270,8 +270,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   released, then held by a pedal alone, then the oldest, a key the sostenuto
   pedal holds rings on when struck again, and controllers 120 to 127 act as
   MIDI 1.0 defines them. A voice renders by its note's `Expression`: its
-  pitch from its key in a `Tuning`, or its own, with every bend, range and
-  tuning added, its pressure, timbre, pan and damper, which follows half
+  pitch from its key in equal temperament, or its own, with every bend, range
+  and tuning added, its pressure, timbre, pan and damper, which follows half
   pedal, and any controller with `get`, the note's own before its channel's.
   Per-note controllers belong to the key, as MIDI 2.0 keeps them, but for a
   note its host names, and one that names no note reaches every note on its

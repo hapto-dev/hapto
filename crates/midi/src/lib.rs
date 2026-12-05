@@ -92,4 +92,4 @@ pub use midi::{
 };
 pub use spans::{Span, Spans};
 pub use values::{Centred, Channel, Group, Key, NoteId, Pedal, Pitch, Program};
-pub use voices::{Expression, Poly, Tuning, Voice, VoiceAudio, VoiceFrame};
+pub use voices::{Expression, Poly, Voice, VoiceAudio, VoiceFrame};
