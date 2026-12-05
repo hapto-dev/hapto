@@ -1,8 +1,9 @@
 //! The backend thread, which starts the first time a reader needs it and runs
 //! for the rest of the process.
 
-use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use super::detect::Detected;
 use super::watch;
@@ -23,19 +24,31 @@ struct Service {
 pub(crate) enum ServiceState {
     /// The backend thread hasn't checked yet.
     Unknown,
+    /// The service is running, and the watchers are finding what is there.
     Running,
+    /// The service is running, and the watchers have found what was there
+    /// when they started.
+    Listed,
     /// The service is turned off or didn't start, or a watcher couldn't start
     /// or has stopped.
     Unavailable,
-    /// The backend thread panicked before it could check.
+    /// The backend thread panicked.
     Panicked,
+}
+
+impl ServiceState {
+    /// Returns whether the backend can no longer list devices, which no
+    /// later state changes.
+    fn is_final(self) -> bool {
+        matches!(self, ServiceState::Unavailable | ServiceState::Panicked)
+    }
 }
 
 /// Starts the backend thread the first time, and returns whether it started.
 ///
 /// The thread starts the service if it isn't running, which can take several
-/// seconds. Nothing waits for the thread, and it is never joined, so neither
-/// a list that drops nor the app's exit waits for the service.
+/// seconds. A new list waits for it only as [`listed`] says. Nothing joins the
+/// thread, so neither a list that drops nor the app's exit waits for it.
 pub(crate) fn start(detected: Detected) -> bool {
     static STARTED: OnceLock<bool> = OnceLock::new();
     *STARTED.get_or_init(|| {
@@ -46,22 +59,20 @@ pub(crate) fn start(detected: Detected) -> bool {
     })
 }
 
-/// Returns the service's state as the backend thread last found it, without
-/// waiting.
-pub(crate) fn state() -> ServiceState {
-    *SERVICE.state.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Waits up to `limit` for the backend thread to check whether the service
-/// is running, and returns the state at the end of the wait.
-#[cfg(test)]
-pub(crate) fn service(limit: std::time::Duration) -> ServiceState {
-    let state = SERVICE.state.lock().unwrap_or_else(PoisonError::into_inner);
+/// Waits up to `limit` for the watchers to find what is there, or for the
+/// backend to fail, and returns the state at the end of the wait.
+pub(crate) fn listed(limit: Duration) -> ServiceState {
     let (state, _) = SERVICE
         .checked
-        .wait_timeout_while(state, limit, |state| *state == ServiceState::Unknown)
+        .wait_timeout_while(lock(), limit, |state| {
+            matches!(state, ServiceState::Unknown | ServiceState::Running)
+        })
         .unwrap_or_else(PoisonError::into_inner);
     *state
+}
+
+fn lock() -> MutexGuard<'static, ServiceState> {
+    SERVICE.state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The backend thread's body, which holds the watchers for the rest of the
@@ -72,20 +83,30 @@ fn run(detected: Detected) {
     // process, so this thread, which initializes no apartment of its own,
     // runs in it, as Microsoft advises for the API, and no COM reference can
     // outlive the apartment.
-    let running = windows_core::init_mta().is_ok() && detected.ensure_service_available();
-    let Some(_watchers) = running.then(|| watch::start(detected)).flatten() else {
+    if !(windows_core::init_mta().is_ok() && detected.ensure_service_available()) {
+        report(ServiceState::Unavailable);
+        return;
+    }
+    // Running is reported before the watchers start, because they report
+    // Listed once they have found what is there, and Running mustn't come
+    // after that.
+    report(ServiceState::Running);
+    let Some(_watchers) = watch::start(detected) else {
         report(ServiceState::Unavailable);
         return;
     };
-    report(ServiceState::Running);
     loop {
         thread::park();
     }
 }
 
-/// Sets the service's state and wakes whoever waits for it.
+/// Sets the service's state, unless it is already final, and wakes whoever
+/// waits for it.
 pub(super) fn report(state: ServiceState) {
-    *SERVICE.state.lock().unwrap_or_else(PoisonError::into_inner) = state;
+    let mut current = lock();
+    if !current.is_final() {
+        *current = state;
+    }
     SERVICE.checked.notify_all();
 }
 

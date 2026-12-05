@@ -4,6 +4,13 @@
 
 fn main() -> std::process::ExitCode {
     hapto_standalone::App::<hapto_example_midi_probe::MidiProbe>::new()
-        .with_midi_outputs(|device| device.name() == "Microsoft GS Wavetable Synth")
+        .with_midi_outputs(|device| {
+            // Windows' synth, by its WinMM name and by its Windows MIDI
+            // Services name.
+            matches!(
+                device.name(),
+                "Microsoft GS Wavetable Synth" | "General MIDI Synth"
+            )
+        })
         .run()
 }

@@ -18,7 +18,7 @@ struct Device {
     refuses: bool,
 }
 
-impl Sink for Device {
+impl ByteSink for Device {
     fn short(&mut self, bytes: &[u8]) -> bool {
         if self.refuses {
             return false;
@@ -33,8 +33,28 @@ impl Sink for Device {
     }
 }
 
+/// A UMP device that takes every packet, and records each, and each SysEx
+/// with its group.
+#[derive(Default)]
+struct Packets {
+    sent: Vec<[u32; 4]>,
+    sysex: Vec<(u8, Vec<u8>)>,
+}
+
+impl Sink for Packets {
+    fn packet(&mut self, words: [u32; 4]) -> bool {
+        self.sent.push(words);
+        true
+    }
+
+    fn sysex(&mut self, group: u8, bytes: &mut Vec<u8>) -> bool {
+        self.sysex.push((group, bytes.clone()));
+        true
+    }
+}
+
 /// Runs the feed until it waits, as its thread does once a block wakes it.
-fn run(feed: &mut Feed, ring: &mut Consumer, now: Instant, device: &mut Device) -> Next {
+fn run(feed: &mut Feed, ring: &mut Consumer, now: Instant, device: &mut impl Sink) -> Next {
     loop {
         match feed.step(ring, now, device) {
             Next::Now => {}
@@ -61,7 +81,12 @@ fn sysex(form: SysExForm, data: &[u8]) -> [u32; 4] {
 
 fn rig(room: usize) -> (Producer, Consumer, Feed, Device) {
     let (producer, consumer) = ring(room);
-    (producer, consumer, Feed::new(), Device::default())
+    (
+        producer,
+        consumer,
+        Feed::new(Takes::Midi1),
+        Device::default(),
+    )
 }
 
 #[test]
@@ -207,4 +232,86 @@ fn a_message_on_its_group_ends_a_sysex_under_way_which_is_counted_once() {
     run(&mut feed, &mut ring, START, &mut device);
     assert_eq!(device.sent, [vec![0x90, 60, 0x7F]]);
     assert_eq!(ring.dropped(), 1, "the cut SysEx, and not its stray end");
+}
+
+/// A MIDI 2.0 note-on on group 4, at full velocity.
+const NOTE_ON_GROUP_4: [u32; 4] = [0x4390_3C00, 0xFFFF_0000, 0, 0];
+
+#[test]
+fn a_byte_device_counts_every_groups_notes_on_one_set_of_channels() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    // A note on group 4, and a note-off for its key on group 1, which are
+    // the same channel and key once they are bytes.
+    producer.push(START, NOTE_ON_GROUP_4);
+    producer.push(START, note_off(60));
+    run(&mut feed, &mut ring, START, &mut device);
+    feed.close(&ring, &mut device);
+    // The note-off ended the note, so the close sends nothing more.
+    assert_eq!(device.sent, [vec![0x90, 60, 127], vec![0x80, 60, 0]]);
+}
+
+#[test]
+fn a_midi_2_device_gets_each_packet_as_it_came_and_its_notes_end_on_their_group() {
+    let (mut producer, mut ring) = ring(8);
+    let (mut feed, mut device) = (Feed::new(Takes::Midi2), Packets::default());
+    producer.push(START, NOTE_ON_GROUP_4);
+    // A per-note pitch bend, which MIDI 1.0 has no message for.
+    let bend = [0x4360_3C00, 0x8000_0000, 0, 0];
+    producer.push(START, bend);
+    run(&mut feed, &mut ring, START, &mut device);
+    feed.close(&ring, &mut device);
+    // The close's note-off is MIDI 2.0's, on the note's group.
+    let note_off = [0x4380_3C00, 0x8000_0000, 0, 0];
+    assert_eq!(device.sent, [NOTE_ON_GROUP_4, bend, note_off]);
+    assert_eq!(producer.untranslated(), 0);
+}
+
+#[test]
+fn a_midi_1_packet_device_gets_the_downgrade_on_each_messages_group() {
+    let (mut producer, mut ring) = ring(8);
+    let (mut feed, mut device) = (Feed::new(Takes::Midi1Packets), Packets::default());
+    producer.push(START, NOTE_ON_GROUP_4);
+    run(&mut feed, &mut ring, START, &mut device);
+    feed.close(&ring, &mut device);
+    assert_eq!(
+        device.sent,
+        [[0x2390_3C7F, 0, 0, 0], [0x2380_3C40, 0, 0, 0]],
+        "MIDI 1.0's note-on and note-off, on group 4"
+    );
+}
+
+#[test]
+fn a_packet_device_gets_a_sysex_whole_with_its_group() {
+    let (mut producer, mut ring) = ring(8);
+    let (mut feed, mut device) = (Feed::new(Takes::Midi2), Packets::default());
+    producer.push(
+        START,
+        SysEx7::new(2, SysExForm::Start, &[1, 2, 3, 4, 5, 6]).words(),
+    );
+    producer.push(START, SysEx7::new(2, SysExForm::End, &[7]).words());
+    run(&mut feed, &mut ring, START, &mut device);
+    assert!(device.sent.is_empty());
+    assert_eq!(device.sysex, [(2, vec![0xF0, 1, 2, 3, 4, 5, 6, 7, 0xF7])]);
+}
+
+#[test]
+fn a_feed_set_to_other_midi_sends_the_next_event_and_its_endings_in_it() {
+    let (mut producer, mut ring) = ring(8);
+    let (mut feed, mut device) = (Feed::new(Takes::Midi2), Packets::default());
+    producer.push(START, NOTE_ON_GROUP_4);
+    run(&mut feed, &mut ring, START, &mut device);
+    feed.set_takes(Takes::Midi1Packets);
+    producer.push(START, NOTE_ON_GROUP_4);
+    run(&mut feed, &mut ring, START, &mut device);
+    feed.close(&ring, &mut device);
+    // The note that the device still holds ends on its group, in the MIDI
+    // that the device now takes.
+    assert_eq!(
+        device.sent,
+        [
+            NOTE_ON_GROUP_4,
+            [0x2390_3C7F, 0, 0, 0],
+            [0x2380_3C40, 0, 0, 0]
+        ]
+    );
 }

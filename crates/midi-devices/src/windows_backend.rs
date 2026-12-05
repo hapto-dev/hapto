@@ -1,18 +1,21 @@
 //! The backend on Windows, which reads the list through one of two APIs, as
-//! [`Devices::new`](crate::Devices::new) describes, and opens each input
-//! through the API whose list holds it.
-//!
-//! Open: outputs open through WinMM alone, so an output that Windows MIDI
-//! Services lists doesn't open yet, and a new list reads through WinMM until
-//! it does.
+//! [`Devices::new`](crate::Devices::new) describes, and opens each device
+//! through the API whose list gave it, which its id says.
+
+#[allow(
+    unsafe_code,
+    reason = "a system boundary: every block says why it holds"
+)]
+mod signal;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+pub(crate) use signal::{EventHandle, Signal, Timer, raise_priority};
+
 use crate::error::OpenError;
 use crate::id::Device;
-use crate::ring::Producer;
-pub(crate) use crate::winmm::{Output, Signal};
+use crate::ring::{Consumer, Producer, Reading};
 use crate::{ApiError, MidiApi, midi_services, winmm};
 
 /// The system's list, read through one of Windows' two APIs.
@@ -24,7 +27,11 @@ pub(crate) enum Reader {
 
 impl Reader {
     pub(crate) fn new(marked: Arc<AtomicBool>) -> Option<Reader> {
-        Some(Reader::Winmm(winmm::Reader::new(marked)))
+        let reader = match midi_services::Reader::for_any_api(Arc::clone(&marked)) {
+            Some(reader) => Reader::MidiServices(reader),
+            None => Reader::Winmm(winmm::Reader::new(marked)),
+        };
+        Some(reader)
     }
 
     pub(crate) fn with_api(api: MidiApi, marked: Arc<AtomicBool>) -> Result<Reader, ApiError> {
@@ -89,6 +96,42 @@ impl Input {
         match self {
             Input::Winmm(input) => input.close(),
             Input::MidiServices(input) => input.close(),
+        }
+    }
+}
+
+/// An open output, through the API whose list gave its device.
+#[derive(Debug)]
+pub(crate) enum Output {
+    Winmm(winmm::Output),
+    MidiServices(midi_services::Output),
+}
+
+impl Output {
+    pub(crate) fn open(
+        device: &Device,
+        consumer: Consumer,
+        reading: Reading,
+        signal: Arc<Signal>,
+    ) -> Result<Output, (OpenError, Option<Consumer>)> {
+        if midi_services::gave(device) {
+            midi_services::Output::open(device, consumer, reading, signal).map(Output::MidiServices)
+        } else {
+            winmm::Output::open(device, consumer, reading, signal).map(Output::Winmm)
+        }
+    }
+
+    pub(crate) fn has_left(&self) -> bool {
+        match self {
+            Output::Winmm(output) => output.has_left(),
+            Output::MidiServices(output) => output.has_left(),
+        }
+    }
+
+    pub(crate) fn close(self) -> Option<Consumer> {
+        match self {
+            Output::Winmm(output) => output.close(),
+            Output::MidiServices(output) => output.close(),
         }
     }
 }

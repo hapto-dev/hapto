@@ -30,11 +30,8 @@
 //! that a list reads through, and [`Devices::with_api`] reads through the one
 //! that an app asks for. WinMM carries only MIDI 1.0. ALSA's sequencer and
 //! CoreMIDI send MIDI 1.0 and read both MIDI 1.0 and MIDI 2.0, on Linux only
-//! where the kernel and alsa-lib support UMP. Elsewhere the list is empty and
-//! no input or output opens.
-//!
-//! Open: Windows MIDI Services opens inputs but no outputs yet, so
-//! [`Devices::new`] reads through WinMM on Windows.
+//! where the kernel and alsa-lib support UMP. Windows MIDI Services reads and
+//! sends both. Elsewhere the list is empty and no input or output opens.
 //!
 //! # Examples
 //!
@@ -85,7 +82,7 @@ mod clock;
 mod coremidi;
 mod devices;
 mod error;
-#[cfg(all(hapto_backend, any(windows, target_os = "macos")))]
+#[cfg(any(hapto_backend, test))]
 mod group;
 mod held;
 mod id;

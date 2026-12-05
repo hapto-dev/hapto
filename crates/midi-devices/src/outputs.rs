@@ -1,8 +1,8 @@
 //! The app's MIDI out, with devices opened on the main thread and each
 //! block's MIDI handed to them on the audio thread.
 //!
-//! Each device's own thread downgrades each message to MIDI 1.0 and sends it
-//! at its frame's time.
+//! Each device's own thread sends each message at its frame's time, in the
+//! MIDI that the device takes.
 
 // A panic on the audio path ends the app's audio, so indexing, unwrap,
 // expect, panic and unchecked arithmetic are denied. A provably safe site
@@ -39,7 +39,14 @@ mod feed;
 mod sysex;
 
 #[cfg(hapto_backend)]
-pub(crate) use feed::{Feed, Next, Sink};
+pub(crate) use feed::{Feed, Next, Takes};
+// WinMM and ALSA send bytes, and CoreMIDI and Windows MIDI Services packets.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) use feed::ByteSink;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use feed::Sink;
+#[cfg(windows)]
+pub(crate) use sysex::SYSEX_BYTES;
 
 /// How many outputs may be open at once.
 pub const MAX_OUTPUTS: usize = 16;
@@ -69,7 +76,7 @@ pub const MAX_OUTPUTS: usize = 16;
 /// }
 ///
 /// // On the audio thread, once per block, a MIDI 2.0 note-on at frame 0,
-/// // which goes out as MIDI 1.0 when its time comes.
+/// // which goes out when its time comes, in the MIDI that the device takes.
 /// let sent = [Event::new(0, [0x4090_3C00, 0xFFFF_0000, 0, 0])];
 /// writer.write(Instant::now(), 48_000.0, &sent);
 /// ```
@@ -92,8 +99,9 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 
 /// The main thread's side of the app's MIDI out, with the open devices.
 ///
-/// Each device gets every message the plugin sends, whatever its group,
-/// because a MIDI 1.0 device has no groups.
+/// Each device gets every message the plugin sends, whatever its group. A
+/// MIDI 1.0 device has no groups, and a MIDI 2.0 device through Windows MIDI
+/// Services takes each message on its own group.
 ///
 /// - A device found gone when the output sends to it closes at the next
 ///   [`tick`](Self::tick).
@@ -248,15 +256,20 @@ impl OpenDevices for Outputs {
 /// MIDI to every open output, each message due at its frame's time.
 ///
 /// Each output queues the plugin's events, one in each slot of its room, in
-/// the order the plugin sent them. Its own thread downgrades each to MIDI
-/// 1.0 by the specification's Default Translation, because every backend
-/// sends only MIDI 1.0 for now, and on Linux the kernel upgrades it again
-/// for a MIDI 2.0 device, as CoreMIDI does on macOS. The thread sends each
-/// when its time comes, or at once if that has passed, so none goes early or
-/// is dropped for being late. On Linux, a burst or a long SysEx goes no
-/// faster than a MIDI cable carries one. A device's first message always
-/// begins a message that the plugin sent, however late in a block the device
-/// opened.
+/// the order the plugin sent them. Its own thread sends each in the MIDI
+/// that the device takes:
+///
+/// - MIDI 1.0, by the specification's Default Translation, to a MIDI 1.0
+///   device, and on Linux and macOS to every device, which the kernel or
+///   CoreMIDI upgrades again for a MIDI 2.0 one.
+/// - The plugin's MIDI 2.0 as it is, through Windows MIDI Services, to a
+///   MIDI 2.0 device that takes MIDI 2.0.
+///
+/// The thread sends each when its time comes, or at once if that has passed,
+/// so none goes early or is dropped for being late. On Linux, a burst or a
+/// long SysEx goes no faster than a MIDI cable carries one. A device's first
+/// message always begins a message that the plugin sent, however late in a
+/// block the device opened.
 ///
 /// - What MIDI 1.0 has no message for is dropped and counted in
 ///   [`untranslated`](Self::untranslated).

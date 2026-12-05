@@ -22,19 +22,16 @@ use windows::Win32::Media::Audio::{
     midiOutUnprepareHeader,
 };
 use windows::Win32::Media::{MMSYSERR_NODRIVER, MMSYSERR_NOERROR};
-use windows::Win32::System::Threading::{
-    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
-};
 use windows::core::PSTR;
 
-use super::signal::{EventHandle, Signal, Timer};
 use super::{CLOSE_TRIES, UNPREPARE_TRIES, Waits, check};
 use crate::Instant;
 use crate::error::OpenError;
 use crate::id::{Device, Direction};
-use crate::outputs::{Feed, Next, Sink};
+use crate::outputs::{ByteSink, Feed, Next, Takes};
 use crate::ring::{Consumer, Reading};
 use crate::thread::{Join, Thread};
+use crate::windows_backend::{EventHandle, Signal, Timer, raise_priority};
 
 /// How long the output's thread waits at a time for the driver to send a
 /// SysEx.
@@ -92,7 +89,7 @@ struct Sender<'a> {
     header: Box<Header>,
 }
 
-impl Sink for Sender<'_> {
+impl ByteSink for Sender<'_> {
     fn short(&mut self, bytes: &[u8]) -> bool {
         let (handle, message) = (self.handle, pack(bytes));
         // SAFETY: the handle is open.
@@ -396,7 +393,7 @@ fn send(handle: Handle, shared: &Shared, signal: &Signal, mut ring: Consumer) ->
         shared,
         header: Box::new(Header(MIDIHDR::default())),
     };
-    let mut feed = Feed::new();
+    let mut feed = Feed::new(Takes::Midi1);
     while !shared.stop.load(Ordering::Acquire) {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => {}
@@ -408,17 +405,6 @@ fn send(handle: Handle, shared: &Shared, signal: &Signal, mut ring: Consumer) ->
     // Services' among them, so the thread ends them itself.
     feed.close(&ring, &mut sender);
     ring
-}
-
-/// Raises the calling thread's priority to the top of the normal range, so
-/// it wakes when an event is due, ahead of the system's ordinary threads.
-/// The audio thread's own priority stays above it.
-///
-/// A refusal leaves the thread as it was.
-fn raise_priority() {
-    // SAFETY: the calling thread's pseudo handle, which needs no closing,
-    // and a priority that the call defines.
-    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
 }
 
 /// Packs up to three bytes of a message as WinMM takes them, with the first,

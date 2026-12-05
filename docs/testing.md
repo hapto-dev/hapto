@@ -38,7 +38,7 @@ cargo test -p hapto-example-gain --test page -- --ignored              # by hand
 cargo build -p hapto-webview --features helper --bin hapto-webview-helper && xvfb-run -a cargo test -p hapto-standalone --features dev-host --test app   # by hand on Linux, and in the linux lane: the app and its dev host in Xvfb, with the helper that the build puts in the target folder
 cargo test -p hapto-standalone --features dev-host --test app   # by hand on macOS, and in the macOS leg of `rust`: the app and its dev host play a block to the default output, and each keeps its saved block when its stdin closes and when the app menu's Quit ends it
 cargo test -p hapto-midi-devices --test by_hand -- --ignored --nocapture --test-threads 1   # by hand on Windows, Linux and macOS: the computer's MIDI devices: their list, a chord on the system's synth at its times, every output, what a keyboard plays, a device replugged past every slot, and a device unplugged while notes go out to it; with a loopback port (HAPTO_LOOPBACK, HAPTO_LOOPBACK_IN), what the chord and every output sent coming back, a SysEx that an input's room holds, and the notes an output's and an input's close end. No test without a device can open an output, so only these show that `Outputs::open` marks the output's ring read at once
-HAPTO_MIDI_SERVICES_HOST=<user@pc> scripts/run-midi-services-tests.sh   # by hand, Windows, with SSH access as an administrator to a PC on Windows 11 25H2 or later: builds the Windows MIDI Services backend's tests here and runs them on the PC, each for at most five minutes. With Microsoft's DLL beside the tests, they check that a list opens through Windows MIDI Services, the service runs, and the list holds the service's General MIDI Synth. A MIDI 2.0 loopback pair that a test makes is listed whole in each direction and leaves the list when it is removed. A virtual MIDI 2.0 device that a test makes is listed in the directions of its active function blocks, and its list follows a block that it turns on and a new name. A note sent into a loopback pair reaches an input on the other side on its group, and a long SysEx arrives whole. A message stamped in the past lands at its stamp's frame. An input closes and opens again while messages flow, two inputs of one device share its connection until the last closes, and an input whose device leaves closes at the tick. Last, the test restarts the MIDI service and checks that an input opens and reads again. Without the DLL, they check that a list can't open through it
+HAPTO_MIDI_SERVICES_HOST=<user@pc> scripts/run-midi-services-tests.sh   # by hand, Windows, with SSH access as an administrator to a PC on Windows 11 25H2 or later: builds the Windows MIDI Services backend's tests here and runs them on the PC, each for at most five minutes. With Microsoft's DLL beside the tests, they check that a list opens through Windows MIDI Services, the service runs, and the list holds the service's General MIDI Synth. A MIDI 2.0 loopback pair that a test makes is listed whole in each direction and leaves the list when it is removed. A virtual MIDI 2.0 device that a test makes is listed in the directions of its active function blocks, and its list follows a block that it turns on and a new name. A note sent into a loopback pair reaches an input on the other side on its group, and a long SysEx arrives whole. A message stamped in the past lands at its stamp's frame. An input closes and opens again while messages flow, two inputs of one device share its connection until the last closes, and an input whose device leaves closes at the tick. What an output sends into a loopback pair reaches the other side as MIDI 2.0 on its group, a SysEx longer than one send holds arrives whole, and closing the output ends its notes and pedals on their group. Last, the test restarts the MIDI service and checks that an input opens and reads again. Without the DLL, they check that a list can't open through it
 cargo hapto build -p hapto-example-midi-probe --install   # by hand, Windows: the MIDI probe in a real host, its notes, expressions and controllers heard and every message echoed back out
 cmake -S .github/juce-adapter -B <folder> -DHAPTO_CHECK_PLUGIN=midi-probe -DHAPTO_CHECK_JUCE_COMMIT=<the commit bench/ pins>   # by hand, Windows: the same probe through the JUCE adapter, built with `cmake --build <folder> --config Release`
 cargo run -p hapto-example-midi-probe --features standalone   # by hand, Windows: the probe as an app on the computer's MIDI devices, its echo sent to the system's synth
@@ -367,13 +367,13 @@ crate's event list and readers (`crates/ump/src/lib.rs`, `packets.rs`,
 `voice.rs`), the MIDI crate's decoder and block lists
 (`crates/midi/src/decoder.rs`, `midi.rs`) and the devices crate's clock, rings,
 reader, writer and output signal (`crates/midi-devices/src/clock.rs`, `ring.rs`,
-`inputs.rs`, `outputs.rs`, `winmm/signal.rs`, `alsa/signal.rs`, `none.rs`) carry
-marks of their own. The lane runs every crate's allocation gate, so the gates of
-the parameters, learn, UMP, MIDI and devices crates check those marks under the
-sanitizer too, as well as through the exporters. The plugin's processor runs
-below the exporters' marks in the lane's tests. A processor's `process` is a
-trait method, so a plugin would mark its own impl, as the example EQ's block
-could.
+`inputs.rs`, `outputs.rs`, `windows_backend/signal.rs`, `alsa/signal.rs`,
+`none.rs`) carry marks of their own. The lane runs every crate's allocation
+gate, so the gates of the parameters, learn, UMP, MIDI and devices crates check
+those marks under the sanitizer too, as well as through the exporters. The
+plugin's processor runs below the exporters' marks in the lane's tests. A
+processor's `process` is a trait method, so a plugin would mark its own impl,
+as the example EQ's block could.
 
 A panic on the audio path allocates its payload, and std's hook writes it to
 stderr, inside a marked call, so the sanitizer reports it. It happens only
@@ -417,9 +417,9 @@ that something does not happen, or it runs a real timer.
   (`crates/midi-devices/src/thread.rs`) waits 100 ms for a thread that never
   ends, to check that the wait gives up and leaves it running.
 - `the_timer_ends_a_wait_no_earlier_than_asked`
-  (`crates/midi-devices/src/winmm/signal/tests.rs`) runs an output thread's
-  high-resolution timer for 3 ms, twenty times, and checks that no wait ends
-  early.
+  (`crates/midi-devices/src/windows_backend/signal/tests.rs`) runs an output
+  thread's high-resolution timer for 3 ms, twenty times, and checks that no
+  wait ends early.
 
 Every wait is bounded. A slow machine can only make a check that something does
 not happen pass wrongly, never fail wrongly; the one test that counts ticks

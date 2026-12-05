@@ -10,8 +10,9 @@
 //! A device's key is the service's id for its endpoint, and a cable's adds
 //! its group, both after [`KEY_PREFIX`].
 
-use crate::group::{group_of, on_group_1};
+use crate::group::{group_of, on_group, on_group_1};
 use crate::id::{Device, DeviceId, Direction, named};
+use crate::outputs::Takes;
 
 /// The start of every device's key. WinMM keys the MIDI 1.0 port that the
 /// service makes for an endpoint by the endpoint's id when the port has no
@@ -88,11 +89,11 @@ impl Found {
                 .filter(|cable| cable.flow.carries(direction))
                 .map(|cable| self.cable_entry(endpoint, cable, direction))
                 .collect(),
-            Kind::Midi2(flow) if flow.carries(direction) => {
+            Kind::Midi2(flow, _) if flow.carries(direction) => {
                 let key = format!("{KEY_PREFIX}{}", endpoint.id);
                 vec![(endpoint.name.clone(), key, endpoint.place(Route::All))]
             }
-            Kind::Midi2(_) => Vec::new(),
+            Kind::Midi2(..) => Vec::new(),
         }
     }
 
@@ -153,6 +154,15 @@ impl Route {
             Route::All => Some(words),
             Route::Cable(cable) if group_of(first) == Some(cable) => Some(on_group_1(words)),
             Route::Cable(_) => None,
+        }
+    }
+
+    /// Returns the packet `words` as it goes out to the device on this route:
+    /// as it is to a MIDI 2.0 endpoint's device, and on its group to a cable.
+    pub(super) fn onto(self, words: [u32; 4]) -> [u32; 4] {
+        match self {
+            Route::All => words,
+            Route::Cable(cable) => on_group(cable, words),
         }
     }
 }
@@ -236,6 +246,14 @@ pub(super) struct Endpoint {
 }
 
 impl Endpoint {
+    /// Returns the MIDI that the endpoint takes.
+    pub(super) fn takes(&self) -> Takes {
+        match self.kind {
+            Kind::Midi1(_) => Takes::Midi1,
+            Kind::Midi2(_, takes) => takes,
+        }
+    }
+
     /// Returns the place of the endpoint's device on `route`.
     fn place(&self, route: Route) -> Place {
         Place {
@@ -257,8 +275,9 @@ impl Identified for Endpoint {
 pub(super) enum Kind {
     /// MIDI 1.0 bytes, on a cable for each group terminal block.
     Midi1(Vec<Cable>),
-    /// Universal MIDI Packets, which flow as the endpoint's blocks say.
-    Midi2(Flow),
+    /// Universal MIDI Packets, which flow as the endpoint's blocks say, in
+    /// the protocol that the endpoint takes.
+    Midi2(Flow, Takes),
 }
 
 /// One cable of a MIDI 1.0 endpoint.

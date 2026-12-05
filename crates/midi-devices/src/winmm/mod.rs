@@ -3,7 +3,6 @@
 
 mod input;
 mod output;
-mod signal;
 mod watch;
 
 use std::ffi::c_void;
@@ -19,7 +18,6 @@ use windows::Win32::Media::Multimedia::{DRV_QUERYDEVICEINTERFACE, DRV_QUERYDEVIC
 
 pub(crate) use input::Input;
 pub(crate) use output::Output;
-pub(crate) use signal::Signal;
 use watch::Watch;
 
 use crate::error::OpenError;

@@ -76,6 +76,9 @@ pub enum ApiError {
     /// The Windows MIDI service is missing, turned off or didn't start, or
     /// the backend can't follow its devices.
     ServiceOff,
+    /// The Windows MIDI service hadn't listed its devices after three
+    /// seconds. A later list can still read through it once it has.
+    TimedOut,
     /// The thread that Windows MIDI Services needs couldn't start, or it
     /// stopped.
     NoThread,
@@ -94,6 +97,9 @@ impl fmt::Display for ApiError {
             ApiError::LegacyMode => "Windows MIDI Services is set to its Legacy mode",
             ApiError::ServiceOff => {
                 "the Windows MIDI service is missing, turned off or didn't start"
+            }
+            ApiError::TimedOut => {
+                "the Windows MIDI service hadn't listed its devices after three seconds"
             }
             ApiError::NoThread => "the thread for Windows MIDI Services couldn't start or stopped",
         })

@@ -94,13 +94,17 @@ impl Devices {
     /// Reads the system's list through the best API that the computer has,
     /// and starts watching it.
     ///
-    /// That is WinMM on Windows, ALSA's sequencer on Linux and CoreMIDI on
-    /// macOS.
+    /// - On Windows, that is Windows MIDI Services where
+    ///   [`with_api`](Self::with_api) can read through it, outside its Hybrid
+    ///   mode, and WinMM otherwise.
+    /// - On Linux, it is ALSA's sequencer.
+    /// - On macOS, it is CoreMIDI.
     ///
-    /// Open: Windows MIDI Services opens inputs but no outputs yet, so a list
-    /// on Windows reads through WinMM. Once it opens both, a list reads
-    /// through Windows MIDI Services wherever [`with_api`](Self::with_api) can
-    /// open it, except in its Hybrid mode.
+    /// The first list in a process that reads through Windows MIDI Services
+    /// waits for the service to list its devices, which takes about a third
+    /// of a second, or about a second if the service has to start. If the
+    /// service fails, or hasn't listed them after three seconds, the list
+    /// reads through WinMM instead.
     ///
     /// Thread: main.
     pub fn new() -> Devices {
@@ -123,6 +127,9 @@ impl Devices {
     /// service's own MIDI 2.0 driver, and not those on MIDI 1.0 drivers, which
     /// only WinMM reaches. Windows' own MIDI 1.0 class driver is one of those,
     /// so a class-compliant keyboard isn't in the list.
+    ///
+    /// The first list in a process through Windows MIDI Services waits for the
+    /// service to list its devices, as [`new`](Self::new) describes.
     ///
     /// Thread: main.
     ///

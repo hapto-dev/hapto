@@ -6,7 +6,7 @@
 //! MIDI 1.0 ports from their own watcher, because the service makes them as
 //! separate devices whose notifications aren't ordered with the endpoint's.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use windows_core::EventRevoker;
@@ -14,7 +14,8 @@ use windows_core::EventRevoker;
 use super::bindings::{
     Midi1PortFlow, MidiEndpointDeviceInformation, MidiEndpointDeviceWatcher,
     MidiEndpointNativeDataFormat, MidiFunctionBlockDirection, MidiGroup,
-    MidiGroupTerminalBlockDirection, MidiLegacyPortDeviceInformation, MidiLegacyPortDeviceWatcher,
+    MidiGroupTerminalBlockDirection, MidiGroupTerminalBlockProtocol,
+    MidiLegacyPortDeviceInformation, MidiLegacyPortDeviceWatcher, MidiProtocol,
 };
 use super::detect::Detected;
 use super::endpoints::{Cable, Endpoint, Flow, Found, Kind, Place, Port};
@@ -22,12 +23,20 @@ use super::guarded;
 use super::worker::{self, ServiceState};
 use crate::id::{Device, DeviceId, Direction};
 use crate::marks::{Mark, Marks};
+use crate::outputs::Takes;
 
 /// What the watchers have found.
 static FOUND: Mutex<Found> = Mutex::new(Found::new());
 
 /// The lists that read what the watchers found.
 static LISTS: Marks = Marks::new();
+
+/// How many of the two watchers have found everything that was there when
+/// they started.
+static ENUMERATED: AtomicU8 = AtomicU8::new(0);
+
+/// How many times what the list reads has changed.
+static CHANGES: AtomicU64 = AtomicU64::new(0);
 
 /// Returns the devices that the endpoints give.
 pub(super) fn devices() -> Vec<Device> {
@@ -37,6 +46,25 @@ pub(super) fn devices() -> Vec<Device> {
 /// Returns where the device `id` is in the service, if the list holds it.
 pub(super) fn place(id: &DeviceId) -> Option<Place> {
     found().place(id)
+}
+
+/// Returns whether the list still holds the device `id` at `place`. It
+/// doesn't if the device has gone, or if its endpoint went and came back,
+/// which ended the connection that `place` was open on.
+pub(super) fn holds(id: &DeviceId, place: &Place) -> bool {
+    found().place(id).as_ref() == Some(place)
+}
+
+/// Returns the MIDI that the endpoint `id` takes, or `None` if the list no
+/// longer holds it.
+pub(super) fn takes(id: &str) -> Option<Takes> {
+    found().endpoints.get(id).map(Endpoint::takes)
+}
+
+/// Returns how many times what the list reads has changed, without taking
+/// the list's lock.
+pub(super) fn changes() -> u64 {
+    CHANGES.load(Ordering::Acquire)
 }
 
 /// Returns whether more than one app can have the endpoint `id` open at once,
@@ -59,7 +87,7 @@ pub(super) fn mark(marked: Arc<AtomicBool>) -> Mark {
 pub(super) struct Watchers {
     _endpoints: MidiEndpointDeviceWatcher,
     _ports: MidiLegacyPortDeviceWatcher,
-    _handlers: [EventRevoker; 8],
+    _handlers: [EventRevoker; 10],
 }
 
 /// Starts both watchers, which find everything that is there now and then
@@ -99,6 +127,7 @@ pub(super) fn start(detected: Detected) -> Option<Watchers> {
             })
             .ok()?,
         endpoints.Stopped(|_, _| stopped()).ok()?,
+        endpoints.EnumerationCompleted(|_, _| enumerated()).ok()?,
         ports
             .Added(|_, args| {
                 guarded(|| {
@@ -127,6 +156,7 @@ pub(super) fn start(detected: Detected) -> Option<Watchers> {
             })
             .ok()?,
         ports.Stopped(|_, _| stopped()).ok()?,
+        ports.EnumerationCompleted(|_, _| enumerated()).ok()?,
     ];
     endpoints.Start();
     ports.Start();
@@ -141,11 +171,12 @@ fn found() -> MutexGuard<'static, Found> {
     FOUND.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Applies `edit` to what the watchers found, and marks every list if it
-/// changed what the list reads.
+/// Applies `edit` to what the watchers found, and counts the change and
+/// marks every list if it changed what the list reads.
 fn change(edit: impl FnOnce(&mut Found) -> bool) {
     let changed = edit(&mut found());
     if changed {
+        CHANGES.fetch_add(1, Ordering::Release);
         LISTS.mark_all();
     }
 }
@@ -166,6 +197,16 @@ fn update(info: &MidiEndpointDeviceInformation) {
     change(|found| found.endpoints.update(endpoint));
 }
 
+/// Counts a watcher that has found everything that was there when it
+/// started, and reports the service listed once both have.
+fn enumerated() {
+    guarded(|| {
+        if ENUMERATED.fetch_add(1, Ordering::AcqRel) == 1 {
+            worker::report(ServiceState::Listed);
+        }
+    });
+}
+
 /// Marks the backend unavailable when a watcher stops, which it does only if
 /// Windows' device enumeration fails, so a later list reads through WinMM.
 fn stopped() {
@@ -183,7 +224,7 @@ impl Format {
     fn of(kind: &Kind) -> Format {
         match kind {
             Kind::Midi1(_) => Format::Midi1,
-            Kind::Midi2(_) => Format::Midi2,
+            Kind::Midi2(..) => Format::Midi2,
         }
     }
 }
@@ -210,12 +251,54 @@ fn read(info: &MidiEndpointDeviceInformation, format: Format, arrival: u64) -> E
         name: info.Name(),
         kind: match format {
             Format::Midi1 => Kind::Midi1(cables(info)),
-            Format::Midi2 => Kind::Midi2(flow(info)),
+            Format::Midi2 => Kind::Midi2(flow(info), takes_of(info)),
         },
         multi_client: info
             .GetTransportSuppliedInfo()
             .is_none_or(|transport| transport.SupportsMultiClient()),
         arrival,
+    }
+}
+
+/// Returns what the UMP endpoint `info` takes. That is the protocol that it
+/// negotiated with the service, or until it has, the protocol that its group
+/// terminal blocks declare. The service sends a UMP endpoint what it is
+/// given, so an endpoint that takes MIDI 1.0 drops a MIDI 2.0 message.
+fn takes_of(info: &MidiEndpointDeviceInformation) -> Takes {
+    let negotiated = info
+        .GetDeclaredStreamConfiguration()
+        .map(|configuration| configuration.Protocol());
+    match negotiated {
+        Some(MidiProtocol::Midi1) => Takes::Midi1Packets,
+        Some(MidiProtocol::Midi2) => Takes::Midi2,
+        _ => declared(info),
+    }
+}
+
+/// Returns MIDI 1.0 packets for a UMP endpoint whose group terminal blocks
+/// declare only MIDI 1.0, and MIDI 2.0 for any other, which most likely
+/// takes it.
+fn declared(info: &MidiEndpointDeviceInformation) -> Takes {
+    let protocols: Vec<_> = info
+        .GetGroupTerminalBlocks()
+        .iter()
+        .flatten()
+        .map(|block| block.Protocol())
+        .filter(|protocol| *protocol != MidiGroupTerminalBlockProtocol::Unknown)
+        .collect();
+    let midi_1 = |protocol: &MidiGroupTerminalBlockProtocol| {
+        matches!(
+            *protocol,
+            MidiGroupTerminalBlockProtocol::Midi1Message64
+                | MidiGroupTerminalBlockProtocol::Midi1Message64WithJitterReduction
+                | MidiGroupTerminalBlockProtocol::Midi1Message128
+                | MidiGroupTerminalBlockProtocol::Midi1Message128WithJitterReduction
+        )
+    };
+    if !protocols.is_empty() && protocols.iter().all(midi_1) {
+        Takes::Midi1Packets
+    } else {
+        Takes::Midi2
     }
 }
 

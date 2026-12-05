@@ -24,6 +24,15 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto-midi-devices`: a SysEx that an input holds until its end keeps the
   utility and stream messages that come inside it, as the UMP specification
   allows, where one of them used to cut it short.
+- `hapto-midi-devices`: a MIDI 2.0 device's note on a group past the first
+  now ends on its own group when the device closes or its ring loses packets,
+  where it used to end on group 1.
+- `hapto-midi-devices`: on Windows, `Devices::new` reads through Windows MIDI
+  Services wherever `Devices::with_api` can open it, except in its Hybrid
+  mode, and through WinMM otherwise. The first list in a process waits for
+  the service to list its devices, at most three seconds, and reads through
+  WinMM if it hasn't by then. The MIDI probe's app sends to Windows' synth by
+  either API's name for it.
 - The project was named Seam until this release, and is now Hapto: every
   crate, Rust path, C interface name, CMake function and variable, environment
   variable, the manifest's `[package.metadata.hapto]` table and the page
@@ -300,9 +309,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   `App::with_midi_api` sets it for an app, so an app can stay on WinMM. A list
   through Windows MIDI Services holds a MIDI 1.0 endpoint once for each cable
   in each direction, named as WinMM names its ports, and a MIDI 2.0 endpoint
-  once in each direction that it carries. Open: an output that it lists
-  doesn't open yet, so `Devices::new` stays on WinMM, and a PC has the
-  service's API only from Microsoft's DLL beside the app.
+  once in each direction that it carries. Open: a PC has the service's API
+  only from Microsoft's DLL beside the app.
 - `hapto-midi-devices`: on Windows, an input that a list through Windows MIDI
   Services holds opens through it. An endpoint's inputs share one connection
   to it, and each message is placed at the service's timestamp. A MIDI 1.0
@@ -314,6 +322,13 @@ Nothing is released yet. Not built: the CLAP exporter.
   and the ALSA and CoreMIDI clients, and returns a `SetAppNameError` once the
   name is set or read. `hapto-standalone` sets it to the plugin's name, or to
   the one that `App::with_midi_name` gives.
+- `hapto-midi-devices`: on Windows, an output that a list through Windows
+  MIDI Services gave opens through it and shares its endpoint's connection. A
+  MIDI 2.0 endpoint gets the plugin's MIDI 2.0 as it is, on each message's
+  group, unless it negotiated the MIDI 1.0 protocol or its group terminal
+  blocks declare it, and a MIDI 1.0 cable gets MIDI 1.0 on its own group. A
+  close ends the output's notes on their groups. `ApiError::TimedOut` says
+  that the service hadn't listed its devices after three seconds.
 - `hapto-ump`: `MessageType::has_group` tells whether a packet of a type is on
   a group.
 - `hapto-ump`: `Upgrade::reset` forgets what an upgrade holds, in place, for a

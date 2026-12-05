@@ -43,18 +43,18 @@ impl Input {
     /// longer holds it, or if its endpoint went and came back, which ended
     /// the connection that it was open on.
     pub(crate) fn has_left(&self) -> bool {
-        watch::place(&self.device).as_ref() != Some(&self.place)
+        !watch::holds(&self.device, &self.place)
     }
 
     /// Closes the device and returns its ring's producer.
     pub(crate) fn close(self) -> Option<Producer> {
-        connections::detach(&self.place.endpoint, self.reading)
+        connections::detach(&self.place, self.reading)
     }
 }
 
 impl Drop for Input {
     fn drop(&mut self) {
         // After a close this finds nothing to take off.
-        connections::detach(&self.place.endpoint, self.reading);
+        connections::detach(&self.place, self.reading);
     }
 }

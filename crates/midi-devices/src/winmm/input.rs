@@ -25,12 +25,12 @@ use windows::Win32::Media::{
 use windows::Win32::System::Threading::INFINITE;
 use windows::core::PSTR;
 
-use super::signal::EventHandle;
 use super::{CLOSE_TRIES, UNPREPARE_TRIES, Waits, check};
 use crate::Instant;
 use crate::error::OpenError;
 use crate::id::{Device, Direction};
 use crate::ring::Producer;
+use crate::windows_backend::EventHandle;
 
 /// How many SysEx buffers an input keeps with the driver, and how long each
 /// is.

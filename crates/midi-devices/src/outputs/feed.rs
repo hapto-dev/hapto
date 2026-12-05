@@ -1,7 +1,7 @@
-//! What an output's thread does with its ring, whatever the system. It
-//! downgrades each event to MIDI 1.0 once it is due, joins a SysEx to send it
-//! whole, and keeps what the device holds down, so that a loss or a close
-//! ends it.
+//! What an output's thread does with its ring, whatever the system. It sends
+//! each event once it is due, in the MIDI that the device takes, joins a
+//! SysEx to send it whole, and keeps what the device holds down, so that a
+//! loss or a close ends it.
 
 use std::time::Duration;
 
@@ -9,12 +9,47 @@ use hapto_ump::{Bytes, Downgrade, Event, MessageType};
 
 use super::sysex::OutgoingSysex;
 use crate::Instant;
+use crate::group::on_group_1;
 use crate::held::Held;
 use crate::ring::Consumer;
+
+/// The MIDI that a device takes, which decides what the feed sends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only Windows MIDI Services sends packets")
+)]
+pub(crate) enum Takes {
+    /// MIDI 1.0 with no groups, as a device that takes bytes does. Each
+    /// message is downgraded, and every group's messages count on one set of
+    /// channels.
+    Midi1,
+    /// MIDI 1.0 packets, each on its own group, as a UMP device whose
+    /// protocol is MIDI 1.0 takes them. Each message is downgraded.
+    Midi1Packets,
+    /// MIDI 2.0 packets, as they came.
+    Midi2,
+}
 
 /// What an output's thread sends with: its device, as the system reaches
 /// it.
 pub(crate) trait Sink {
+    /// Sends `words`, one packet that is no part of a 7-bit SysEx, and
+    /// returns whether the device took it.
+    fn packet(&mut self, words: [u32; 4]) -> bool;
+
+    /// Sends `bytes`, a whole SysEx from its start (0xF0) to its end (0xF7)
+    /// that came on `group`, and returns whether the device took all of it.
+    ///
+    /// A sink whose driver keeps the buffer takes its memory out of `bytes`.
+    fn sysex(&mut self, group: u8, bytes: &mut Vec<u8>) -> bool;
+}
+
+/// A sink that sends MIDI 1.0 bytes, which carry no group.
+///
+/// Its feed takes [`Takes::Midi1`], so the feed hands it only messages that
+/// bytes carry. It counts any other packet as refused.
+pub(crate) trait ByteSink {
     /// Sends `bytes`, one MIDI 1.0 message other than a SysEx, its status
     /// first, and returns whether the device took it.
     fn short(&mut self, bytes: &[u8]) -> bool;
@@ -24,6 +59,16 @@ pub(crate) trait Sink {
     ///
     /// A sink whose driver keeps the buffer takes its memory out of `bytes`.
     fn sysex(&mut self, bytes: &mut Vec<u8>) -> bool;
+}
+
+impl<S: ByteSink> Sink for S {
+    fn packet(&mut self, words: [u32; 4]) -> bool {
+        Bytes::of(words).is_some_and(|bytes| self.short(&bytes))
+    }
+
+    fn sysex(&mut self, _group: u8, bytes: &mut Vec<u8>) -> bool {
+        ByteSink::sysex(self, bytes)
+    }
 }
 
 /// What an output's thread does next.
@@ -39,23 +84,26 @@ pub(crate) enum Next {
 
 /// An output's thread's side of its ring.
 pub(crate) struct Feed {
+    takes: Takes,
     /// What the device holds down of what the output sent it.
     held: Held,
     sysex: OutgoingSysex,
 }
 
 impl Feed {
-    /// Returns a feed that has sent nothing, with the room of a SysEx
-    /// allocated, on the output's thread.
-    pub(crate) fn new() -> Feed {
+    /// Returns a feed that has sent nothing, for a device that takes `takes`,
+    /// with the room of a SysEx allocated, on the output's thread.
+    pub(crate) fn new(takes: Takes) -> Feed {
         Feed {
+            takes,
             held: Held::new(),
             sysex: OutgoingSysex::new(),
         }
     }
 
     /// Sends through `sink` what the event at the head of `ring` becomes in
-    /// MIDI 1.0, once it is due by `now`, and returns what to do next.
+    /// the MIDI that the device takes, once it is due by `now`, and returns
+    /// what to do next.
     ///
     /// An event whose time has passed goes at once, and none is dropped for
     /// being late. A loss in the ring before the event, or after the last one
@@ -80,6 +128,14 @@ impl Feed {
         Next::Now
     }
 
+    /// Sets the MIDI that the device takes to `takes`, for the events that
+    /// come next, as when the device settles its protocol after it opened.
+    /// The notes and pedals that it holds down still end on their groups.
+    #[cfg(any(windows, test))]
+    pub(crate) fn set_takes(&mut self, takes: Takes) {
+        self.takes = takes;
+    }
+
     /// Sends through `sink` the messages that end every note and pedal that
     /// the device holds down, as the output closes.
     pub(crate) fn close(&mut self, ring: &Consumer, sink: &mut impl Sink) {
@@ -94,38 +150,52 @@ impl Feed {
     }
 
     fn release(&mut self, ring: &Consumer, sink: &mut impl Sink) {
-        self.held.release(usize::MAX, |words| {
-            let sent = Bytes::of(words).is_some_and(|bytes| sink.short(&bytes));
-            if !sent {
+        let takes = self.takes;
+        self.held.release(usize::MAX, |ending| {
+            let words = match takes {
+                Takes::Midi1 | Takes::Midi1Packets => ending.midi1(),
+                Takes::Midi2 => ending.midi2(),
+            };
+            if !sink.packet(words) {
                 ring.count_dropped();
             }
         });
     }
 
-    /// Downgrades the event `words` and sends each message it becomes, and
-    /// counts on `ring` what MIDI 1.0 has no message for.
+    /// Sends what the event `words` becomes in the MIDI that the device
+    /// takes, and counts on `ring` what MIDI 1.0 has no message for.
     fn send(&mut self, words: [u32; 4], ring: &Consumer, sink: &mut impl Sink) {
-        let Feed { held, sysex } = self;
-        let untranslated = Downgrade::translate(&Event::new(0, words), |packet| {
-            if sysex.join(&packet, ring) && !sink.sysex(&mut sysex.bytes) {
-                ring.count_dropped();
+        let event = Event::new(0, words);
+        match self.takes {
+            Takes::Midi1 | Takes::Midi1Packets => {
+                let untranslated =
+                    Downgrade::translate(&event, |packet| self.pass(packet, ring, sink));
+                ring.count_untranslated(untranslated);
             }
-            if packet.message_type() == MessageType::SYSEX7 {
-                return;
-            }
-            // The downgrade sends only what MIDI 1.0 bytes can carry.
-            let Some(bytes) = Bytes::of(packet.words) else {
-                return;
-            };
-            // Only what the device took holds anything down, so a refused
-            // note-off still ends its note at a close.
-            if sink.short(&bytes) {
-                held.read(packet.words);
-            } else {
-                ring.count_dropped();
-            }
-        });
-        ring.count_untranslated(untranslated);
+            Takes::Midi2 => self.pass(event, ring, sink),
+        }
+    }
+
+    /// Sends `packet`, or the SysEx that it ends once it is whole, and keeps
+    /// what it holds down.
+    fn pass(&mut self, packet: Event, ring: &Consumer, sink: &mut impl Sink) {
+        let Feed { takes, held, sysex } = self;
+        if sysex.join(&packet, ring) && !sink.sysex(packet.group(), &mut sysex.bytes) {
+            ring.count_dropped();
+        }
+        if packet.message_type() == MessageType::SYSEX7 {
+            return;
+        }
+        // Only what the device took holds anything down, so a refused
+        // note-off still ends its note at a close.
+        if sink.packet(packet.words) {
+            held.read(match takes {
+                Takes::Midi1 => on_group_1(packet.words),
+                Takes::Midi1Packets | Takes::Midi2 => packet.words,
+            });
+        } else {
+            ring.count_dropped();
+        }
     }
 }
 
