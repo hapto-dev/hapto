@@ -344,6 +344,8 @@ impl<V, L> Poly<V, L> {
     ///   or from a zone change that releases it, because MPE gives the
     ///   channel to the next note then, even while a pedal still holds this
     ///   one
+    /// - keeps that bend in semitones, so a bend range sent while it rings
+    ///   doesn't move it
     /// - adds its master's bend to its pitch, after its note-off too
     /// - follows its master's pedals, All Notes Off and All Sound Off
     /// - reads a controller that its own channel hasn't set from its master.

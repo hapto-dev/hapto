@@ -92,8 +92,10 @@ impl Sources<'_> {
             .or_else(|| self.master?.control(address))
     }
 
-    fn bend(&self) -> Centred {
-        self.kept.map_or(self.channel.bend, |kept| kept.bend)
+    /// Returns the channel's bend in semitones, or the one the note kept.
+    fn bend(&self) -> f32 {
+        let channel = self.channel.bend.get() * self.channel.bend_range;
+        self.kept.map_or(channel, |kept| kept.bend)
     }
 
     fn pressure(&self) -> f32 {
@@ -133,7 +135,7 @@ impl<'a> Expression<'a> {
         let base = own.pitch.map_or(start, Pitch::semitones);
         let pitch = base
             + own.bend.get() * channel.note_bend_range
-            + sources.bend().get() * channel.bend_range
+            + sources.bend()
             + channel.fine
             + channel.coarse
             + master.map_or(0.0, |master| master.bend.get() * master.bend_range);

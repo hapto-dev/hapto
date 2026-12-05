@@ -861,6 +861,35 @@ fn an_mpe_note_keeps_its_channel_s_expression_from_its_note_off() {
     );
 }
 
+/// A note keeps its channel's bend in semitones from its note-off, so a bend
+/// range sent while it rings doesn't move it.
+#[test]
+fn a_kept_bend_stays_where_it_was_when_the_zone_s_range_changes() {
+    let mut voices = poly(4).with_mpe();
+    send(
+        &mut voices,
+        &[
+            control_at(1, number::SUSTAIN, 1.0),
+            on_at(2, 60, 1),
+            bend_at(2, 0.5),
+            off_at(2, 60, 1),
+        ],
+    );
+    assert_eq!(playing(&mut voices, 1).pitch, 60.0 + 24.0);
+    // A range of 12 on another member sets the whole zone.
+    send(
+        &mut voices,
+        &[Message::BendRange {
+            group: Group::FIRST,
+            channel: Channel::number(3),
+            semitones: 12.0,
+        }],
+    );
+    let note = playing(&mut voices, 1);
+    assert!(note.released.is_none(), "the master's pedal holds it");
+    assert_eq!(note.pitch, 60.0 + 24.0);
+}
+
 /// A configuration message that changes the zones leaves no note where its
 /// old master's pedal can't reach it.
 #[test]

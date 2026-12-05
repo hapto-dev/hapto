@@ -1604,7 +1604,7 @@ move its line here; when a decision gains code, add one.
 - test `examples/synth/tests/host.rs`: module, `a_note_held_as_the_host_stops_is_silent_when_it_starts_again`, `a_pedal_down_as_the_host_stops_is_up_when_it_starts_again`
 - `crates/midi/src/voices/expression.rs`: `Sources`
 - test `crates/midi/src/voices/tests.rs`: `mpe_is_off_until_the_plugin_turns_it_on`, `a_configuration_message_moves_the_zones_and_resets_their_bend_ranges`
-- test `crates/midi/src/voices/tests.rs`: `an_mpe_note_keeps_its_channel_s_expression_from_its_note_off`, `a_zone_change_ends_the_notes_that_a_master_s_pedal_holds`, `a_zone_change_ends_the_notes_that_a_master_s_sostenuto_holds`, `a_zone_change_ends_the_notes_on_the_zone_it_changes`, `a_bend_range_on_one_member_channel_sets_its_whole_zone`, `a_note_that_a_zone_change_ends_keeps_its_channel_s_expression`
+- test `crates/midi/src/voices/tests.rs`: `an_mpe_note_keeps_its_channel_s_expression_from_its_note_off`, `a_zone_change_ends_the_notes_that_a_master_s_pedal_holds`, `a_zone_change_ends_the_notes_that_a_master_s_sostenuto_holds`, `a_zone_change_ends_the_notes_on_the_zone_it_changes`, `a_bend_range_on_one_member_channel_sets_its_whole_zone`, `a_note_that_a_zone_change_ends_keeps_its_channel_s_expression`, `a_kept_bend_stays_where_it_was_when_the_zone_s_range_changes`
 - test `crates/midi/src/voices/mpe.rs`: `a_change_touches_the_channels_of_the_zone_it_changes_before_and_after`
 - test `crates/host/tests/mpe.rs`: module, `each_note_follows_the_member_channel_it_was_played_on`
 - test `crates/midi/src/voices/tests.rs`: `a_per_note_message_that_names_no_note_reaches_every_note_on_its_key`, `a_detached_note_keeps_its_values_when_its_key_s_change`, `a_reset_that_names_no_note_resets_the_notes_on_its_key`

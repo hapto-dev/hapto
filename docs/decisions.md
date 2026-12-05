@@ -4570,8 +4570,9 @@ sound off messages, and reads a controller its own channel has not set from its
 master's. From its note-off, or from a zone change that releases it, it keeps
 the bend, pressure and timbre that its channel had then, as MPE says a
 released note must, because the controller gives the channel to its next note
-while a pedal or a long release still sounds this one. Its master's bend still
-reaches it. With MPE off, a configuration message changes nothing.
+while a pedal or a long release still sounds this one. It keeps that bend in
+semitones, so a bend range sent while it rings doesn't move it. Its master's
+bend still reaches it. With MPE off, a configuration message changes nothing.
 
 `Poly::new` allocates the voices and the tables. `play`, `handle` and `render`
 allocate nothing and never panic. A voice adds nothing once it is done, since

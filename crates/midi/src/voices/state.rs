@@ -127,7 +127,9 @@ impl ChannelState {
 /// note-off, when MPE gives the channel to the next note.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Kept {
-    pub(super) bend: Centred,
+    /// The bend in semitones, at the bend range of the moment, so a range
+    /// sent later doesn't move the note.
+    pub(super) bend: f32,
     pub(super) pressure: f32,
     /// The brightness (74), if the channel had one.
     pub(super) timbre: Option<f32>,
@@ -137,7 +139,7 @@ impl Kept {
     /// Returns what `channel` holds now.
     pub(super) fn of(channel: &ChannelState) -> Self {
         Kept {
-            bend: channel.bend,
+            bend: channel.bend.get() * channel.bend_range,
             pressure: channel.pressure,
             timbre: channel.controls.get(usize::from(number::BRIGHTNESS)),
         }
