@@ -1619,6 +1619,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/spans.rs`: module
 - `crates/host/src/play.rs`: module, `Play`, `Sound`, `HostNote`
 - test `examples/synth/tests/synth.rs`: `the_sound_is_the_same_whatever_the_block_size`, `a_phrase_sounds_the_same_however_the_host_sends_it`
+- test `examples/synth/tests/host.rs`: `a_named_phrase_sounds_the_same_through_vst3_and_through_play`
 - test `examples/synth/tests/alloc_gate.rs`: module
 - test `crates/midi/src/voices/tests.rs`: module
 - test `crates/midi/src/voices/audio.rs`: `a_note_has_the_same_power_wherever_it_is_panned`
