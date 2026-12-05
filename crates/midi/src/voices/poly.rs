@@ -329,7 +329,10 @@ impl<V, L> Poly<V, L> {
     /// changes a group's zones. A configuration message that changes a zone
     /// releases at once the notes on its channels, as they were and as they
     /// become, whatever holds them, so that none is left where its old
-    /// master can't reach it.
+    /// master can't reach it. Each channel that joins or leaves a zone's
+    /// members also returns its bend, pressure and pedals to rest, at MIDI
+    /// 1.0's bend range of 2 once it is in no zone, so that a plain keyboard
+    /// on it plays as one.
     ///
     /// A member channel's bend range starts at MPE's 48 semitones and its
     /// master's at 2, and a configuration message resets a zone's ranges. A
@@ -864,13 +867,18 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
         }
     }
 
-    /// Releases at once, whatever holds them, the notes on the channels of
-    /// each zone that the change from `old` to `new` changes, the channels it
-    /// had and those it has now.
+    /// Acts on the change of `group`'s zones from `old` to `new`, because MPE
+    /// asks a receiver to stop the notes and reset the controls of each
+    /// channel that enters or leaves its control.
     ///
-    /// MPE asks a receiver to stop the notes on each channel that enters or
-    /// leaves its control, so that none hangs where its old master's pedals
-    /// and notes off no longer reach it.
+    /// - It releases at once, whatever holds them, the notes on the channels
+    ///   of each zone that the change changes, the channels it had and those
+    ///   it has now, so that none hangs where its old master's pedals and
+    ///   notes off no longer reach it.
+    /// - It returns the bend, pressure and pedals of each channel that joins,
+    ///   leaves or changes zone as a member to rest, and gives one that is in
+    ///   no zone now MIDI 1.0's bend range of 2, so that a plain keyboard on a
+    ///   channel that left plays as one.
     fn end_changed_zone(&mut self, group: Group, old: Zones, new: Zones) {
         for slot in self.slots.iter_mut() {
             if let Some(note) = &mut slot.note
@@ -893,6 +901,16 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
                 };
                 (note.hold, note.sostenuto) = (Hold::Released, false);
                 slot.voice.release(&off);
+            }
+        }
+        for channel in (0..16).map(Channel::from_wire) {
+            let master = new.master(channel);
+            if old.master(channel) != master {
+                let state = self.channels.of_mut(group, channel);
+                state.rest();
+                if master.is_none() {
+                    state.bend_range = 2.0;
+                }
             }
         }
     }

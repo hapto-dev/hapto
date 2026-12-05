@@ -802,7 +802,8 @@ fn a_configuration_message_moves_the_zones_and_resets_their_bend_ranges() {
         semitones,
     };
     send(&mut voices, &[range(2, 12.0), range(9, 12.0)]);
-    // A lower zone of 7 leaves channel 9 out and puts channel 2 back at 48.
+    // A lower zone of 7 puts channel 2 back at 48, and leaves channel 9 out
+    // at MIDI 1.0's 2.
     send(&mut voices, &[configuration(1, 7)]);
     send(
         &mut voices,
@@ -810,7 +811,7 @@ fn a_configuration_message_moves_the_zones_and_resets_their_bend_ranges() {
     );
     send(&mut voices, &[bend_at(2, 0.25), bend_at(9, 0.25)]);
     assert_eq!(playing(&mut voices, 1).pitch, 60.0 + 12.0 + 2.0);
-    assert_eq!(playing(&mut voices, 2).pitch, 60.0 + 3.0);
+    assert_eq!(playing(&mut voices, 2).pitch, 60.0 + 0.5);
     // An upper zone of 3 under channel 16 takes channels 13 to 15.
     send(
         &mut voices,
@@ -984,6 +985,48 @@ fn a_note_that_a_zone_change_ends_keeps_its_channel_s_expression() {
         (old.pitch, old.pressure, old.timbre),
         (60.0 + 24.0, 0.5, 1.0)
     );
+}
+
+/// A channel that leaves a zone returns its bend, pressure and pedals to rest,
+/// at MIDI 1.0's bend range of 2, so a plain keyboard on it plays as one. A
+/// channel that stays keeps its bend.
+#[test]
+fn a_channel_that_leaves_a_zone_returns_to_rest_with_a_range_of_2() {
+    let mut voices = poly(4).with_mpe();
+    send(
+        &mut voices,
+        &[
+            bend_at(2, 0.25),
+            bend_at(9, 0.5),
+            pressure_at(9, 0.5),
+            control_at(9, number::SUSTAIN, 1.0),
+            // A lower zone of 7 leaves channel 9 out.
+            configuration(1, 7),
+            on_at(2, 60, 1),
+            on_at(9, 60, 2),
+        ],
+    );
+    assert_eq!(playing(&mut voices, 1).pitch, 60.0 + 12.0, "still a member");
+    let left = playing(&mut voices, 2);
+    assert_eq!((left.pitch, left.pressure), (60.0, 0.0));
+    send(&mut voices, &[bend_at(9, 1.0), off_at(9, 60, 2)]);
+    let left = playing(&mut voices, 2);
+    assert_eq!(left.pitch, 62.0);
+    assert!(left.released.is_some(), "no pedal holds it");
+}
+
+/// A configuration message of no members turns its zone off, so each of its
+/// member channels returns to rest at a bend range of 2.
+#[test]
+fn mpe_turned_off_returns_each_member_channel_to_rest_with_a_range_of_2() {
+    let mut voices = poly(4).with_mpe();
+    send(
+        &mut voices,
+        &[bend_at(2, 0.5), configuration(1, 0), on_at(2, 60, 1)],
+    );
+    assert_eq!(playing(&mut voices, 1).pitch, 60.0);
+    send(&mut voices, &[bend_at(2, 1.0)]);
+    assert_eq!(playing(&mut voices, 1).pitch, 62.0);
 }
 
 /// MPE keeps one bend range for a zone's members, so a range sent on one of

@@ -4559,15 +4559,19 @@ Configuration Message, registered controller 0/6 on a zone's master, moves the
 zones, shrinking one the other would overlap, and returns the zone's bend
 ranges to MPE's 48 semitones for its members and 2 for its master. A
 configuration message that changes a zone releases at once the notes on that
-zone's channels, as they were and as they become, whatever holds them, because
-MPE asks a receiver to stop the notes of a channel that enters or leaves its
-control, and a note that its old master's pedal held would otherwise hang. A
-bend range sent on any member channel sets every member of its zone, since MPE
-allows a zone's members no range of their own. A note on a member channel
-reads its bend, pressure and controllers from its own channel, adds its
-master's bend to its pitch, answers its master's pedals and its notes off and
-sound off messages, and reads a controller its own channel has not set from its
-master's. From its note-off, or from a zone change that releases it, it keeps
+zone's channels, as they were and as they become, whatever holds them, and
+returns the bend, pressure and pedals of each channel that joins or leaves a
+zone's members to rest, at MIDI 1.0's bend range of 2 once it is in no zone.
+It does both because MPE asks a receiver to stop the notes and reset the
+controls of a channel that enters or leaves its control. Otherwise a note that
+its old master's pedal held would hang, and a plain keyboard on a channel that
+left would bend by a member's 48 semitones. A bend range sent on any member
+channel sets every member of its zone, since MPE allows a zone's members no
+range of their own. A note on a member channel reads its bend, pressure and
+controllers from its own channel, adds its master's bend to its pitch, answers
+its master's pedals and its notes off and sound off messages, and reads a
+controller its own channel has not set from its master's. From its note-off,
+or from a zone change that releases it, it keeps
 the bend, pressure and timbre that its channel had then, as MPE says a
 released note must, because the controller gives the channel to its next note
 while a pedal or a long release still sounds this one. It keeps that bend in
