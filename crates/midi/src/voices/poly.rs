@@ -343,7 +343,7 @@ impl<V, L> Poly<V, L> {
     /// - keeps its channel's bend, pressure and timbre from its note-off on,
     ///   because MPE gives the channel to the next note then, even while a
     ///   pedal still holds this one
-    /// - adds its master's bend to its pitch, its note-off notwithstanding
+    /// - adds its master's bend to its pitch, after its note-off too
     /// - follows its master's pedals, All Notes Off and All Sound Off
     /// - reads a controller that its own channel hasn't set from its master.
     ///
