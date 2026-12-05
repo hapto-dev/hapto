@@ -160,7 +160,7 @@ comments never cite an id: they state the reason in words, and
 | D121 | [How does the app reach a Mac's MIDI devices? (D114, D115, D118)](#d121-the-computers-midi-devices-on-macos) | Through CoreMIDI. The app has one client, made on a thread of its own that runs its run loop, with an input port for each open source and an output port and a thread for each open destination. An input port receives the source's own MIDI version, so a MIDI 1.0 device goes through D114's `Upgrade` as on Windows and Linux, and a MIDI 2.0 device's packets arrive as they came. Every packet keeps the time that CoreMIDI stamped it with. An output's thread hands CoreMIDI each message once it is due, and an output's close ends only the notes and pedals that it left on. A device's endpoint is keyed by CoreMIDI's unique id and a virtual endpoint by its name. | to confirm |
 | D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come. | to confirm |
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
-| D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it outside Hybrid mode, and through WinMM otherwise, and an app can ask for either. The first list waits for the service to list its devices. The bindings are generated from Microsoft's metadata. One backend thread for the process owns the watchers, and the session and each endpoint's connection open on the thread that opens a device. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole. A MIDI 2.0 endpoint gets the block's MIDI 2.0 as it is, unless it takes MIDI 1.0, and an author chooses whether to ship Microsoft's DLL. | decided |
+| D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it outside Hybrid mode, and through WinMM otherwise, and an app can ask for either. The first list waits for the service to list its devices. The bindings are generated from Microsoft's metadata. One backend thread for the process owns the watchers, and the session and each endpoint's connection open on the thread that opens a device. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole. A MIDI 2.0 endpoint gets the block's MIDI 2.0 as it is, unless it takes MIDI 1.0. Hapto ships no copy of Microsoft's DLL, so an app uses Windows' own copy, which Microsoft plans for 2027, or one that its author puts beside it. | decided |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -5659,11 +5659,18 @@ second for the thread. A thread that is still in a send then is left behind,
 the writer hands it nothing more, and it gives up its share of the
 connection when it ends.
 
-`cargo hapto` puts Microsoft's DLL and `.pri` beside an app's EXE only when the
-app's `[package.metadata.hapto]` turns that on, and Hapto's examples turn it
-on. Whoever ships the DLL takes on Microsoft's go-live terms, so the author of
-each app that ships it, and Hapto for the example builds that it hands out,
-agrees to these:
+Hapto ships no copy of Microsoft's DLL, and `cargo hapto` puts none beside an
+app. An app reads through Windows MIDI Services wherever Windows has the API,
+which Microsoft plans for Windows 11 25H2 and later in 2027, and through WinMM
+until then, as an app on JUCE's backend for the service does. On the test
+guest, Windows 11 26H2 with the service and Microsoft's MIDI tools installed,
+Windows registered no class of the API, and Microsoft's own tools carried a
+copy of the DLL beside them.
+
+An author who wants Windows MIDI Services before Windows has the API can put
+Microsoft's `Windows.Devices.Midi2.dll` and `.pri` beside the app's EXE, and
+the backend loads that copy. Whoever ships the DLL takes on Microsoft's go-live
+terms:
 
 - The app can be updated to remove the DLL once Windows has the API.
 - The app is updated with each further preview of the API.
@@ -5675,10 +5682,9 @@ agrees to these:
   are told about the new version.
 
 Microsoft also asks that the DLL not stay on a PC whose Windows has the API.
-Once Windows has it, Windows uses its own copy and a release of Hapto stops
-shipping the DLL, but only an app's own update removes the DLL from the PCs
-that have it. The DLL also needs the Visual C++ runtime, which a Rust EXE
-alone doesn't.
+Once Windows has it, Windows uses its own copy, but only the app's own update
+removes the DLL from the PCs that have it. The DLL also needs the Visual C++
+runtime, which a Rust EXE alone doesn't.
 
 The backend's tests that need the service run on a PC with Windows 11 25H2 or
 later through `scripts/run-midi-services-tests.sh`. The script builds them on
@@ -5708,21 +5714,15 @@ Open: an open or a close holds the backend's lock while it calls into the
 service, so a service that stalls stalls the thread that opens or closes a
 device, and every other open and close through the backend.
 
-Open: Microsoft's terms forbid shipping the DLL to Windows older than 11 25H2,
-but an app is built once for every version of Windows.
-
-Open: where `cargo hapto` lays out an app's EXE for shipping, and where it gets
-the DLL, are undecided.
-
-Open: the app doesn't yet say which copy of the API it uses, Windows' own or
-the one beside it, which the term on telling customers needs.
-
 **Alternatives.** The alternatives were:
 
-- Waiting for Windows to have the API, with no DLL in any app, which leaves
-  MIDI 2.0 until 2027.
 - Shipping the DLL with every app, which has every author take on Microsoft's
   terms, often without knowing it.
+- `cargo hapto` putting the DLL beside an app that opts in, fetched from
+  Microsoft's release at a pinned version. It brings MIDI 2.0 before 2027 to
+  the apps whose authors take on Microsoft's terms, but it needs a layout for
+  an app that `cargo hapto` doesn't have yet, a download, and Hapto's own
+  examples under the terms.
 - A backend chosen when Hapto compiles, which can't serve Windows 10 and
   Windows 11 from one build.
 - A process-wide setting that forces WinMM. A choice made for each list keeps

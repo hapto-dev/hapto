@@ -389,8 +389,6 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 ## Decided, not built
 
 - The JUCE adapter's own editor, which brings the page to AU hosts.
-- Microsoft's DLL for Windows MIDI Services beside an app: `cargo hapto` puts
-  it beside an app's EXE when the app turns that on.
 - MIDI-CI: a VST3 host speaks it for the plugin, which states what it supports
   through VST3's interfaces. Everywhere else a core crate, `hapto-ci`, answers
   with UMP in and out, SysEx7 included, through the C interface and CLAP. Open:

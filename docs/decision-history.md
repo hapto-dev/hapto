@@ -1707,6 +1707,14 @@ brought these changes:
 - CoreMIDI's output takes the feed's packets as they are, in place of reading
   them into bytes and back.
 
+The fifth pull request was to have `cargo hapto` put the DLL beside an app that
+opts in, as the plan's first decision said. The owner dropped it, so Hapto
+ships no copy of the DLL. An app on JUCE's backend for the service ships none
+either, and reads through the service only where Windows has the API, which
+Hapto does already with no change. That leaves one way, keeps Hapto's examples
+clear of Microsoft's preview terms, and leaves the copy beside an app to an
+author who wants the service before Windows has it.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

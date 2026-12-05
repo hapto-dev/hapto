@@ -309,8 +309,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   `App::with_midi_api` sets it for an app, so an app can stay on WinMM. A list
   through Windows MIDI Services holds a MIDI 1.0 endpoint once for each cable
   in each direction, named as WinMM names its ports, and a MIDI 2.0 endpoint
-  once in each direction that it carries. Open: a PC has the service's API
-  only from Microsoft's DLL beside the app.
+  once in each direction that it carries. Hapto ships no copy of Microsoft's
+  DLL, so until Windows has the API, which Microsoft plans for 2027, an app
+  reads through WinMM unless its author puts the DLL beside it.
 - `hapto-midi-devices`: on Windows, an input that a list through Windows MIDI
   Services holds opens through it. An endpoint's inputs share one connection
   to it, and each message is placed at the service's timestamp. A MIDI 1.0
