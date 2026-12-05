@@ -20,7 +20,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hapto_ump::{ByteStream, MessageType};
+use hapto_ump::{MessageType, SysEx7};
 use objc2_core_midi::MIDITimeStamp;
 
 use super::client::OutputPort;
@@ -29,8 +29,9 @@ use super::events::Outgoing;
 use super::signal::Signal;
 use crate::Instant;
 use crate::error::OpenError;
+use crate::group::on_group_1;
 use crate::id::{Device, Direction};
-use crate::outputs::{Feed, Next, Sink};
+use crate::outputs::{Feed, Next, Sink, Takes};
 use crate::ring::{Consumer, Reading};
 use crate::worker::{Stop, Worker};
 
@@ -101,7 +102,7 @@ impl Output {
 /// what the device holds down when `stop` is set, and returns the ring's
 /// consumer.
 fn run(mut sender: Sender, mut ring: Consumer, signal: &Signal, stop: &Stop) -> Consumer {
-    let mut feed = Feed::new();
+    let mut feed = Feed::new(Takes::Midi1);
     while !stop.is_set() {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => {}
@@ -113,52 +114,48 @@ fn run(mut sender: Sender, mut ring: Consumer, signal: &Signal, stop: &Stop) -> 
     ring
 }
 
-/// What the output's thread sends with: the line to its destination, and the
-/// stream that reads what the feed sends into packets.
+/// What the output's thread sends with.
 struct Sender {
     line: Line,
-    /// Reads the feed's MIDI 1.0 bytes into packets on group 1.
-    stream: ByteStream,
     /// Set once a send found the destination gone.
     left: Arc<AtomicBool>,
 }
 
 impl Sink for Sender {
-    fn short(&mut self, bytes: &[u8]) -> bool {
-        self.send(bytes)
+    /// Sends the MIDI 1.0 packet `words` on group 1.
+    fn packet(&mut self, words: [u32; 4]) -> bool {
+        self.send(|line| line.add(on_group_1(words)))
     }
 
-    fn sysex(&mut self, bytes: &mut Vec<u8>) -> bool {
-        self.send(bytes)
+    /// Sends the SysEx in 7-bit packets on group 1. A SysEx longer than one
+    /// list goes out across lists, and the first list that CoreMIDI refuses
+    /// drops the rest.
+    fn sysex(&mut self, _group: u8, bytes: &mut Vec<u8>) -> bool {
+        let data = bytes.get(1..bytes.len().saturating_sub(1)).unwrap_or(&[]);
+        self.send(|line| {
+            let mut sent = Ok(());
+            SysEx7::packets(0, data, |packet| {
+                if sent.is_ok() {
+                    sent = line.add(packet);
+                }
+            });
+            sent
+        })
     }
 }
 
 impl Sender {
     fn new(line: Line, left: Arc<AtomicBool>) -> Sender {
-        Sender {
-            line,
-            stream: ByteStream::new(0),
-            left,
-        }
+        Sender { line, left }
     }
 
-    /// Sends `bytes`, one message or one whole SysEx, and returns whether
-    /// CoreMIDI took all of it.
-    ///
-    /// A SysEx longer than one list goes out across lists, and the first
-    /// list that CoreMIDI refuses drops the rest. An error that says the
-    /// destination is gone marks the output left.
-    fn send(&mut self, bytes: &[u8]) -> bool {
-        let Sender { line, stream, left } = self;
-        let mut sent = Ok(());
-        stream.read(bytes, |words| {
-            if sent.is_ok() {
-                sent = line.add(words);
-            }
-        });
-        let sent = sent.and_then(|()| line.flush());
+    /// Adds one message or one whole SysEx to the list with `fill`, sends
+    /// the list, and returns whether CoreMIDI took all of it. An error that
+    /// says the destination is gone marks the output left.
+    fn send(&mut self, fill: impl FnOnce(&mut Line) -> Result<(), OpenError>) -> bool {
+        let sent = fill(&mut self.line).and_then(|()| self.line.flush());
         if sent == Err(OpenError::Gone) {
-            left.store(true, Ordering::Release);
+            self.left.store(true, Ordering::Release);
         }
         sent.is_ok()
     }

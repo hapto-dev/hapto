@@ -264,11 +264,6 @@ impl OpenDevices for Inputs {
 /// far as it came, and another group's end releases it early, with that end.
 /// Holding a SysEx for each group would fix this.
 ///
-/// Open: such a device's note on a group past the first is ended on group 1
-/// when the device closes or its ring loses packets, because the table of
-/// what a device holds down has no groups. A plugin that keeps its notes by
-/// group holds that note on.
-///
 /// # Examples
 ///
 /// ```
@@ -376,7 +371,9 @@ impl Lane {
     fn release(&mut self, frame: u32, out: &mut EventList) {
         let room = out.capacity().saturating_sub(out.as_slice().len());
         let Lane { held, upgrade, .. } = self;
-        held.release(room, |words| upgrade.event(&Event::new(frame, words), out));
+        held.release(room, |ending| {
+            upgrade.event(&Event::new(frame, ending.midi1()), out);
+        });
         self.owed = !self.held.is_empty();
     }
 

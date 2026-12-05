@@ -8,7 +8,7 @@ use crate::ring::Consumer;
 /// and counted.
 pub(crate) const SYSEX_BYTES: usize = 64 * 1024;
 
-/// A SysEx being joined from the MIDI 1.0 packets that an output sends.
+/// A SysEx being joined from the packets that an output sends.
 ///
 /// Every packet is joined, not only a SysEx's, so a message on a SysEx's
 /// group ends that SysEx, as [`SysExJoin`] describes.

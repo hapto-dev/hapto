@@ -105,18 +105,21 @@ reading how Hapto works inside, start with
   holds down, which a close or a loss ends (`held.rs`), and the backends. On
   Windows they are WinMM (`winmm/`) and Windows MIDI Services
   (`midi_services/`, whose bindings `cargo xtask gen` writes, whose endpoint
-  and MIDI 1.0 port watchers keep what its list reads, and whose inputs share
-  one connection to each endpoint, in `connections.rs`), and
+  and MIDI 1.0 port watchers keep what its list reads, and whose inputs and
+  outputs share one connection to each endpoint, in `connections.rs`), and
   `windows_backend.rs` chooses between them when a list is made, through the
-  API that `api.rs` names, and opens each input through the API whose list
-  gave it, which its id says. On Linux the backend is ALSA's sequencer
-  (`alsa/`), and on macOS it is CoreMIDI (`coremidi/`). The ALSA and CoreMIDI
-  backends start and stop a device's thread with one worker (`worker.rs`).
+  API that `api.rs` names, and opens each device through the API whose list
+  gave it, which its id says. Both of Windows' backends wake an output's
+  thread with one event and timer (`windows_backend/signal.rs`). On Linux the
+  backend is ALSA's sequencer (`alsa/`), and on macOS it is CoreMIDI
+  (`coremidi/`). The ALSA and CoreMIDI backends start and stop a device's
+  thread with one worker (`worker.rs`).
   Windows MIDI Services' session and the ALSA and CoreMIDI clients take the
   app's name, which `set_app_name` sets (`app_name.rs`). CoreMIDI and Windows
   MIDI Services hear of a change once for the whole process, so each marks
-  every list of its own (`marks.rs`), and both move a MIDI 1.0 device's
-  packets from its own groups to group 1 (`group.rs`).
+  every list of its own (`marks.rs`). A packet's group is read and changed in
+  one place (`group.rs`), which moves a MIDI 1.0 device's packets to group 1
+  and the packets that go out to a cable to the cable's group.
 - `crates/standalone`: `hapto-standalone`, the plugin as an app of its own, on
   Windows, Linux and macOS: the standalone exporter's instance, its editor in a
   winit window, and a test signal through it to the system's audio output
@@ -288,7 +291,8 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 - `unsafe` is denied workspace-wide. Only `host`'s `vst3`, `cabi`, `au` and
   `standalone` modules and the `boundary`, `engine` and `faults` modules they
   share allow it, and `midi-devices`' system backends (`winmm`, `midi_services`,
-  `alsa`, `coremidi`), with a `// SAFETY:` comment on every hand-written block.
+  `windows_backend`'s `signal`, `alsa`, `coremidi`), with a `// SAFETY:`
+  comment on every hand-written block.
 - A panic never unwinds into a host. An exporter catches it at the entry point,
   counts it as a fault, and a processor that panicked plays silence until the
   next activation. The first fault of each kind in an instance is reported as a
@@ -385,10 +389,6 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 ## Decided, not built
 
 - The JUCE adapter's own editor, which brings the page to AU hosts.
-- Windows MIDI Services' outputs: the backend lists them and opens inputs,
-  but opens no outputs yet. An endpoint's outputs are to share its inputs'
-  connection, and `cargo hapto` puts Microsoft's DLL beside an app's EXE when
-  the app turns that on.
 - MIDI-CI: a VST3 host speaks it for the plugin, which states what it supports
   through VST3's interfaces. Everywhere else a core crate, `hapto-ci`, answers
   with UMP in and out, SysEx7 included, through the C interface and CLAP. Open:

@@ -18,6 +18,12 @@ fn endpoint(id: &str, name: &str, kind: Kind) -> Endpoint {
     }
 }
 
+/// Returns the kind of a UMP endpoint that flows as `flow` and takes
+/// MIDI 2.0.
+fn ump(flow: Flow) -> Kind {
+    Kind::Midi2(flow, Takes::Midi2)
+}
+
 fn port(endpoint: &str, group: u8, direction: Direction, name: &str) -> Port {
     Port {
         id: format!("{endpoint}/{group}/{direction:?}"),
@@ -84,13 +90,11 @@ fn a_midi_2_endpoint_is_one_device_in_each_direction_that_it_carries() {
     let mut found = Found::new();
     found
         .endpoints
-        .add(endpoint("synth", "Synth", Kind::Midi2(Flow::Both)));
+        .add(endpoint("synth", "Synth", ump(Flow::Both)));
+    found.endpoints.add(endpoint("pad", "Pad", ump(Flow::In)));
     found
         .endpoints
-        .add(endpoint("pad", "Pad", Kind::Midi2(Flow::In)));
-    found
-        .endpoints
-        .add(endpoint("lights", "Lights", Kind::Midi2(Flow::Out)));
+        .add(endpoint("lights", "Lights", ump(Flow::Out)));
     assert_eq!(
         listed(&found),
         [
@@ -112,9 +116,9 @@ fn blocks_that_flow_both_ways_together_carry_both_and_no_blocks_carry_both() {
 #[test]
 fn a_table_keeps_each_place_and_says_whether_it_changed() {
     let mut table = Table::new();
-    let synth = |name: &str| endpoint("synth", name, Kind::Midi2(Flow::Both));
+    let synth = |name: &str| endpoint("synth", name, ump(Flow::Both));
     assert!(table.add(synth("Synth")));
-    assert!(table.add(endpoint("pad", "Pad", Kind::Midi2(Flow::In))));
+    assert!(table.add(endpoint("pad", "Pad", ump(Flow::In))));
     // The same again changes nothing, and a new name keeps its place.
     assert!(!table.update(synth("Synth")));
     assert!(table.update(synth("Renamed")));
@@ -142,6 +146,24 @@ fn a_cable_takes_its_groups_messages_on_group_1_and_a_midi_2_device_takes_every_
 }
 
 #[test]
+fn a_packet_goes_out_to_a_cable_on_its_group_and_to_a_midi_2_device_as_it_is() {
+    // A MIDI 1.0 note-on on group 1, which goes out on a cable's group 4.
+    let note = [0x2090_3C64, 0, 0, 0];
+    assert_eq!(Route::Cable(3).onto(note), [0x2390_3C64, 0, 0, 0]);
+    // A MIDI 2.0 note-on on group 5.
+    let note = [0x4490_3C00, 0xFFFF_0000, 0, 0];
+    assert_eq!(Route::All.onto(note), note);
+}
+
+#[test]
+fn a_midi_1_endpoint_takes_bytes_and_a_ump_endpoint_takes_its_protocol() {
+    let bytes = endpoint("four", "Four Port", Kind::Midi1(Vec::new()));
+    assert_eq!(bytes.takes(), Takes::Midi1);
+    let ump = endpoint("pad", "Pad", Kind::Midi2(Flow::In, Takes::Midi1Packets));
+    assert_eq!(ump.takes(), Takes::Midi1Packets);
+}
+
+#[test]
 fn a_device_is_found_at_its_endpoint_on_its_route() {
     let mut found = Found::new();
     let cables = vec![cable("A", 0, Flow::In), cable("B", 1, Flow::Both)];
@@ -150,7 +172,7 @@ fn a_device_is_found_at_its_endpoint_on_its_route() {
         .add(endpoint("four", "Four Port", Kind::Midi1(cables)));
     found.endpoints.add(Endpoint {
         arrival: 7,
-        ..endpoint("synth", "Synth", Kind::Midi2(Flow::Both))
+        ..endpoint("synth", "Synth", ump(Flow::Both))
     });
     let place = |direction, key| found.place(&DeviceId::new(direction, key, 0));
     let at = |endpoint: &str, route, arrival| Place {

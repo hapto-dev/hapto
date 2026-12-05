@@ -28,7 +28,7 @@ use super::worker::{self, Waiter};
 use crate::Instant;
 use crate::error::OpenError;
 use crate::id::{Device, Direction};
-use crate::outputs::{Feed, Next, Sink};
+use crate::outputs::{ByteSink, Feed, Next, Takes};
 use crate::ring::{Consumer, Reading};
 use crate::worker::Worker;
 
@@ -115,7 +115,7 @@ impl Output {
 /// what the device holds down when the output stops it, and returns the
 /// ring's consumer.
 fn send(mut sender: Sender<'_>, mut ring: Consumer) -> Consumer {
-    let mut feed = Feed::new();
+    let mut feed = Feed::new(Takes::Midi1);
     while !sender.waiter.is_stopping() {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => {}
@@ -141,7 +141,7 @@ struct Sender<'a> {
     stopping_since: Option<Instant>,
 }
 
-impl Sink for Sender<'_> {
+impl ByteSink for Sender<'_> {
     fn short(&mut self, bytes: &[u8]) -> bool {
         self.send(Outgoing::Message(bytes))
     }

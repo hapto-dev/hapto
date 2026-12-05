@@ -352,6 +352,19 @@ fn a_device_that_closes_ends_its_notes_and_pedals_at_the_closes_frame() {
 }
 
 #[test]
+fn a_midi_2_devices_note_on_a_later_group_ends_on_its_group() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    // A MIDI 2.0 note-on on group 5.
+    producers[0].push(at(1), [0x4490_3C00, 0xFFFF_0000, 0, 0]);
+    producers[0].close(at(6));
+    let read = read(&mut reader, at(10), 10);
+    assert_eq!(voices(&read), [(1, "on", 60), (6, "off", 60)]);
+    let groups: Vec<u8> = read.iter().map(Event::group).collect();
+    assert_eq!(groups, [4, 4], "the note and its ending, both on group 5");
+}
+
+#[test]
 fn a_close_that_finds_the_block_full_ends_its_notes_at_the_next_blocks_start() {
     let (mut producers, mut reader) = rig(8);
     read(&mut reader, at(0), 10);

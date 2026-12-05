@@ -1,4 +1,5 @@
-//! The event and timer that an output's thread waits on.
+//! The event and timer that an output's thread waits on, and the priority
+//! that it runs at, which both of Windows' backends share.
 //!
 //! The audio thread sets the event when a block hands the output MIDI, and
 //! the thread's timer fires when the next packet is due. So the thread
@@ -15,8 +16,9 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Threading::{
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, INFINITE,
-    SetEvent, SetWaitableTimer, TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, GetCurrentThread,
+    INFINITE, SetEvent, SetThreadPriority, SetWaitableTimer, THREAD_PRIORITY_TIME_CRITICAL,
+    TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::core::PCWSTR;
 
@@ -139,6 +141,17 @@ impl Timer {
             (_, _, after) => thread::sleep(after.map_or(POLL, |after| after.min(POLL))),
         }
     }
+}
+
+/// Raises the calling thread's priority to the top of the normal range, so
+/// it wakes when an event is due, ahead of the system's ordinary threads.
+/// The audio thread's own priority stays above it.
+///
+/// A refusal leaves the thread as it was.
+pub(crate) fn raise_priority() {
+    // SAFETY: the calling thread's pseudo handle, which needs no closing,
+    // and a priority that the call defines.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
 }
 
 #[cfg(test)]

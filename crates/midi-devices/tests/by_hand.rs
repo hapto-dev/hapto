@@ -29,9 +29,15 @@ use hapto_midi_devices::{
 };
 use hapto_ump::{ChannelMessage, Event, EventList, SysEx7, SysExJoin};
 
-/// The system's own synth, which plays what it is sent through the
-/// speakers.
-const SYNTH: &str = "Microsoft GS Wavetable Synth";
+/// Returns whether `device` is Windows' own synth, which plays what it is
+/// sent through the speakers. WinMM and Windows MIDI Services name it
+/// differently.
+fn is_synth(device: &Device) -> bool {
+    matches!(
+        device.name(),
+        "Microsoft GS Wavetable Synth" | "General MIDI Synth"
+    )
+}
 
 /// The start of a loopback port's name, which `HAPTO_LOOPBACK` overrides.
 const LOOPBACK: &str = if cfg!(windows) {
@@ -59,10 +65,10 @@ fn every_device_the_system_lists_shows_its_name_and_direction() {
 #[ignore = "by hand: plays a chord on the system's synth, through the speakers"]
 fn a_chord_and_a_sysex_go_out_each_at_its_time() {
     let devices = Devices::new();
-    let synth = devices.outputs().find(|device| device.name() == SYNTH);
+    let synth = devices.outputs().find(|device| is_synth(device));
     let pair = loopback(&devices);
     if synth.is_none() && pair.is_none() {
-        println!("no {SYNTH} and no loopback port here");
+        println!("no synth and no loopback port here");
         return;
     }
     let (mut inputs, mut reader) = inputs(1024);
@@ -256,7 +262,7 @@ fn read_for(
 fn chosen<'a>(mut listed: impl Iterator<Item = &'a Device>) -> Option<&'a Device> {
     match std::env::var("HAPTO_DEVICE") {
         Ok(part) => listed.find(|device| device.name().contains(&part)),
-        Err(_) => listed.find(|device| device.name() != SYNTH),
+        Err(_) => listed.find(|device| !is_synth(device)),
     }
 }
 

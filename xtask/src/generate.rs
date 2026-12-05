@@ -65,6 +65,8 @@ const MIDI_SERVICES_TYPES: &[&str] = &[
     "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceInformationUpdatedEventArgs",
     "Windows.Devices.Midi2.Enumeration.MidiEndpointTransportSuppliedInfo",
     "Windows.Devices.Midi2.Enumeration.MidiDeclaredEndpointInfo",
+    "Windows.Devices.Midi2.Enumeration.MidiDeclaredStreamConfiguration",
+    "Windows.Devices.Midi2.Enumeration.MidiProtocol",
     "Windows.Devices.Midi2.Enumeration.MidiFunctionBlock",
     "Windows.Devices.Midi2.Enumeration.MidiGroupTerminalBlock",
     "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceWatcher",

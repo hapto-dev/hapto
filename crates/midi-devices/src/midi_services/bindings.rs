@@ -558,9 +558,115 @@ windows_core::imp::define_winrt_interface!(
     IMidiDeclaredStreamConfiguration_Vtbl,
     0x8087b303_0519_c0de_31d1_dd0040013000
 );
+impl IMidiDeclaredStreamConfiguration {
+    pub fn IsReadOnly(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).IsReadOnly)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn Protocol(&self) -> MidiProtocol {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).Protocol)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SetProtocol(&self, value: MidiProtocol) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetProtocol)(
+                windows_core::Interface::as_raw(self),
+                value,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn ReceiveJitterReductionTimestamps(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self)
+                .ReceiveJitterReductionTimestamps)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SetReceiveJitterReductionTimestamps(&self, value: bool) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self)
+                .SetReceiveJitterReductionTimestamps)(
+                windows_core::Interface::as_raw(self), value
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn SendJitterReductionTimestamps(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendJitterReductionTimestamps)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SetSendJitterReductionTimestamps(&self, value: bool) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self)
+                .SetSendJitterReductionTimestamps)(
+                windows_core::Interface::as_raw(self), value
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+}
 #[repr(C)]
 pub struct IMidiDeclaredStreamConfiguration_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
+    pub IsReadOnly:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub Protocol: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut MidiProtocol,
+    ) -> windows_core::HRESULT,
+    pub SetProtocol:
+        unsafe extern "system" fn(*mut core::ffi::c_void, MidiProtocol) -> windows_core::HRESULT,
+    pub ReceiveJitterReductionTimestamps:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub SetReceiveJitterReductionTimestamps:
+        unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
+    pub SendJitterReductionTimestamps:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub SetSendJitterReductionTimestamps:
+        unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiDeclaredStreamConfigurationFactory,
+    IMidiDeclaredStreamConfigurationFactory_Vtbl,
+    0x8087b303_0519_c0de_31d1_ff0040013000
+);
+#[repr(C)]
+pub struct IMidiDeclaredStreamConfigurationFactory_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub CreateInstance: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        MidiProtocol,
+        bool,
+        bool,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
 }
 windows_core::imp::define_winrt_interface!(
     IMidiEndpointConnection,
@@ -7107,6 +7213,52 @@ windows_core::imp::interface_hierarchy!(
     windows_core::IUnknown,
     windows_core::IInspectable
 );
+impl MidiDeclaredStreamConfiguration {
+    pub fn new() -> windows_core::Result<Self> {
+        Self::IActivationFactory(|f| f.ActivateInstance::<Self>())
+    }
+    fn IActivationFactory<
+        R,
+        F: FnOnce(&windows_core::imp::IGenericFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            MidiDeclaredStreamConfiguration,
+            windows_core::imp::IGenericFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    pub fn CreateInstance(
+        protocol: MidiProtocol,
+        receivejitterreductiontimestamps: bool,
+        sendjitterreductiontimestamps: bool,
+    ) -> windows_core::Result<Self> {
+        Self::IMidiDeclaredStreamConfigurationFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateInstance)(
+                windows_core::Interface::as_raw(this),
+                protocol,
+                receivejitterreductiontimestamps,
+                sendjitterreductiontimestamps,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        })
+    }
+    fn IMidiDeclaredStreamConfigurationFactory<
+        R,
+        F: FnOnce(&IMidiDeclaredStreamConfigurationFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            MidiDeclaredStreamConfiguration,
+            IMidiDeclaredStreamConfigurationFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
 impl windows_core::RuntimeType for MidiDeclaredStreamConfiguration {
     const SIGNATURE: windows_core::imp::ConstBuffer =
         windows_core::imp::ConstBuffer::for_class::<Self, IMidiDeclaredStreamConfiguration>();
@@ -9705,6 +9857,25 @@ impl windows_core::RuntimeName for MidiParentDeviceInformation {
 }
 unsafe impl Send for MidiParentDeviceInformation {}
 unsafe impl Sync for MidiParentDeviceInformation {}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MidiProtocol(pub i32);
+impl MidiProtocol {
+    pub const Default: Self = Self(0);
+    pub const Midi1: Self = Self(1);
+    pub const Midi2: Self = Self(2);
+}
+impl windows_core::imp::TypeKind for MidiProtocol {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for MidiProtocol {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.Devices.Midi2.Enumeration.MidiProtocol;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Devices.Midi2.Enumeration.MidiProtocol",
+    );
+}
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MidiSendMessageResults(pub u32);

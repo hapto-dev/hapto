@@ -13,10 +13,8 @@
 //! One backend thread, which runs for the rest of the process once it starts,
 //! owns the endpoint watcher and the MIDI 1.0 port watcher, which keep what
 //! the list reads. The app's session and the endpoints' connections, which
-//! inputs open on their own threads, are kept apart from it, in
+//! inputs and outputs open on their own threads, are kept apart from it, in
 //! `connections`.
-//!
-//! Open: the backend opens inputs but no outputs yet.
 
 #[allow(
     dead_code,
@@ -36,6 +34,7 @@ mod connections;
 mod detect;
 mod endpoints;
 mod input;
+mod output;
 #[cfg(test)]
 mod tests;
 mod time;
@@ -45,11 +44,13 @@ mod worker;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use detect::detect;
 use worker::ServiceState;
 
 pub(crate) use input::Input;
+pub(crate) use output::Output;
 
 use crate::ApiError;
 use crate::id::Device;
@@ -68,6 +69,10 @@ fn guarded(body: impl FnOnce()) {
     let _ = panic::catch_unwind(AssertUnwindSafe(body));
 }
 
+/// How long a new list waits for the service to list its devices. That takes
+/// about a second on a PC whose service has to start.
+const LISTING: Duration = Duration::from_secs(3);
+
 /// Windows MIDI Services' list of devices, which the endpoint watcher marks
 /// when it changes.
 #[derive(Debug)]
@@ -76,26 +81,36 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    /// Returns a reader that sets `marked` when what it lists changes, and
-    /// starts the backend thread the first time.
+    /// Returns a reader that sets `marked` when what it lists changes, once
+    /// the watchers have found the devices that are there.
     ///
-    /// The list is empty until the thread has started the service and the
-    /// watchers have found the endpoints. Once the thread has found that it
-    /// can't, a reader is refused, so a list made after that can read
-    /// through WinMM.
+    /// The first reader starts the backend thread and waits up to
+    /// [`LISTING`] for it to start the service and for the watchers to find
+    /// the devices. It is refused if the service fails, and if it hasn't
+    /// listed them by then, so a list can read through WinMM instead.
     pub(crate) fn new(marked: Arc<AtomicBool>) -> Result<Reader, ApiError> {
         let detected = detect()?;
         if !worker::start(detected) {
             return Err(ApiError::NoThread);
         }
-        match worker::state() {
-            ServiceState::Unavailable => return Err(ApiError::ServiceOff),
-            ServiceState::Panicked => return Err(ApiError::NoThread),
-            ServiceState::Unknown | ServiceState::Running => {}
+        match worker::listed(LISTING) {
+            ServiceState::Listed => Ok(Reader {
+                _mark: watch::mark(marked),
+            }),
+            ServiceState::Unavailable => Err(ApiError::ServiceOff),
+            ServiceState::Panicked => Err(ApiError::NoThread),
+            ServiceState::Unknown | ServiceState::Running => Err(ApiError::TimedOut),
         }
-        Ok(Reader {
-            _mark: watch::mark(marked),
-        })
+    }
+
+    /// Returns a reader for a list that names no API, or `None` where the PC
+    /// can't use Windows MIDI Services or it is in Hybrid mode, as
+    /// [`Devices::new`](crate::Devices::new) describes.
+    pub(crate) fn for_any_api(marked: Arc<AtomicBool>) -> Option<Reader> {
+        if detect().ok()?.is_hybrid() {
+            return None;
+        }
+        Reader::new(marked).ok()
     }
 
     pub(crate) fn list(&self) -> Vec<Device> {

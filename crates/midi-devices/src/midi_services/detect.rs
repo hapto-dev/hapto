@@ -62,6 +62,11 @@ impl Detected {
         MidiClock::TimestampFrequency()
     }
 
+    /// Returns the timestamp that has the service send a message at once.
+    pub(crate) fn send_now(self) -> u64 {
+        MidiClock::TimestampConstantSendImmediately()
+    }
+
     /// Returns a watcher of the endpoints that an app can open, not started.
     /// It leaves out the service's diagnostics loopbacks.
     pub(crate) fn endpoint_watcher(self) -> Option<MidiEndpointDeviceWatcher> {
@@ -127,6 +132,12 @@ impl Detected {
         config: &MidiVirtualDeviceCreationConfig,
     ) -> Option<MidiVirtualDevice> {
         MidiVirtualDeviceManager::CreateVirtualDevice(config)
+    }
+
+    /// Returns whether Windows MIDI Services is set to its Hybrid mode, in
+    /// which devices on MIDI 1.0 drivers reach only WinMM.
+    pub(crate) fn is_hybrid(self) -> bool {
+        self.mode() == MidiApiMode::HybridLegacyMode
     }
 
     /// Returns the mode that Windows MIDI Services is set to, a registry

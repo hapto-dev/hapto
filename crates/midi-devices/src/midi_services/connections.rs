@@ -1,13 +1,18 @@
 //! The app's session in the service, and one connection for each endpoint
-//! that an input has open, which the endpoint's inputs share.
+//! that an input or an output has open, which they share.
 //!
 //! The session opens with the first connection and lasts for the process,
 //! as Microsoft asks of a library, unless the service restarts and forgets
-//! it. Each connection opens on the thread of the input that opens it, with
-//! no backend thread, because the API's objects can be used from any thread.
-//! A connection's handler runs on one of the API's threads in the app's
-//! process, and copies each message into the ring of each input that the
-//! message reaches.
+//! it. Each connection opens on the thread of the input or output that opens
+//! it, with no backend thread, because the API's objects can be used from any
+//! thread. A connection's handler runs on one of the API's threads in the
+//! app's process, and copies each message into the ring of each input that
+//! the message reaches.
+//!
+//! A connection is kept by its endpoint's arrival, which is new each time the
+//! endpoint comes. So the connection of an endpoint that went is never used
+//! for the endpoint that came back, and it closes when the last input or
+//! output on it closes.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -35,8 +40,8 @@ static CONNECTIONS: Mutex<Connections> = Mutex::new(Connections {
 
 struct Connections {
     session: Option<MidiSession>,
-    /// The open connections, by the service's id for their endpoint.
-    open: BTreeMap<String, Connection>,
+    /// The open connections, by their endpoint's arrival.
+    open: BTreeMap<u64, Connection>,
 }
 
 /// One endpoint's open connection, which closes when it drops.
@@ -45,10 +50,12 @@ struct Connection {
     session: MidiSession,
     /// The connection's id, which `DisconnectEndpointConnection` takes.
     id: GUID,
-    /// The API's object for the connection.
+    /// The API's object for the connection, which outputs send through.
     handle: MidiEndpointConnection,
     /// The inputs open on the connection, which its handler reads into.
     readings: Arc<Mutex<Vec<Reading>>>,
+    /// How many outputs send through the connection.
+    outputs: usize,
 }
 
 impl Drop for Connection {
@@ -69,7 +76,7 @@ struct Reading {
 
 /// Puts an input on the connection to `place`'s endpoint, to read into
 /// `producer`'s ring, and returns the input's number. The connection opens
-/// first if no input has it open.
+/// first if nothing has it open.
 ///
 /// On an error, the producer comes back.
 pub(super) fn attach(
@@ -86,29 +93,90 @@ pub(super) fn attach(
     };
     let mut connections = connections();
     let Connections { session, open } = &mut *connections;
-    match open.entry(place.endpoint.clone()) {
+    match open.entry(place.arrival) {
         Entry::Occupied(entry) => lock(&entry.get().readings).push(reading),
         Entry::Vacant(entry) => {
-            entry.insert(connect(session, detected, &place.endpoint, reading)?);
+            // The reading is in place before the connection opens, because
+            // messages can come as soon as it does.
+            let readings = Arc::new(Mutex::new(vec![reading]));
+            match connect(session, detected, &place.endpoint, &readings) {
+                Ok(connection) => {
+                    entry.insert(connection);
+                }
+                Err(why) => {
+                    let producer = lock(&readings).pop().map(|reading| reading.producer);
+                    return Err((why, producer));
+                }
+            }
         }
     }
     Ok(id)
 }
 
-/// Takes the input `id` off the connection to `endpoint` and returns its
-/// producer, and closes the connection if no input is left on it.
-pub(super) fn detach(endpoint: &str, id: u64) -> Option<Producer> {
+/// Takes the input `id` off the connection to `place`'s endpoint and returns
+/// its producer, and closes the connection if nothing is left on it.
+pub(super) fn detach(place: &Place, id: u64) -> Option<Producer> {
     let mut connections = connections();
-    let connection = connections.open.get(endpoint)?;
+    let connection = connections.open.get(&place.arrival)?;
     let (producer, unused) = {
         let mut readings = lock(&connection.readings);
         let reading = readings.iter().position(|reading| reading.id == id)?;
-        (readings.swap_remove(reading).producer, readings.is_empty())
+        let producer = readings.swap_remove(reading).producer;
+        (producer, readings.is_empty() && connection.outputs == 0)
     };
     if unused {
-        connections.open.remove(endpoint);
+        connections.open.remove(&place.arrival);
     }
     Some(producer)
+}
+
+/// An output's share of its endpoint's connection, which it gives up when
+/// it drops. The connection closes then if nothing else is on it.
+pub(super) struct Share {
+    arrival: u64,
+    handle: MidiEndpointConnection,
+}
+
+impl Share {
+    /// Adds an output to the connection to `place`'s endpoint, which opens
+    /// first if nothing has it open.
+    pub(super) fn new(detected: Detected, place: &Place) -> Result<Share, OpenError> {
+        let mut connections = connections();
+        let Connections { session, open } = &mut *connections;
+        let connection = match open.entry(place.arrival) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(connect(
+                session,
+                detected,
+                &place.endpoint,
+                &Arc::default(),
+            )?),
+        };
+        connection.outputs = connection.outputs.saturating_add(1);
+        Ok(Share {
+            arrival: place.arrival,
+            handle: connection.handle.clone(),
+        })
+    }
+
+    /// Returns the API's object for the connection, which the output sends
+    /// through.
+    pub(super) fn connection(&self) -> &MidiEndpointConnection {
+        &self.handle
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        let mut connections = connections();
+        let Some(connection) = connections.open.get_mut(&self.arrival) else {
+            return;
+        };
+        connection.outputs = connection.outputs.saturating_sub(1);
+        if connection.outputs == 0 && lock(&connection.readings).is_empty() {
+            connections.open.remove(&self.arrival);
+        }
+    }
 }
 
 fn connections() -> MutexGuard<'static, Connections> {
@@ -119,31 +187,25 @@ fn lock(readings: &Mutex<Vec<Reading>>) -> MutexGuard<'_, Vec<Reading>> {
     readings.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Opens a connection to `endpoint` with `reading` on it, in the app's
-/// session, which opens first if it isn't open.
+/// Opens a connection to `endpoint` whose handler reads into `readings`, in
+/// the app's session, which opens first if it isn't open.
 ///
-/// The reading is in place before the connection opens, because messages can
-/// come as soon as it does. A session that the service has forgotten, as it
-/// does when it restarts, has every connection refused. So a refusal in an
-/// older session, of an endpoint that is still listed, is tried once more in
-/// a new session.
+/// A session that the service has forgotten, as it does when it restarts,
+/// has every connection refused. So a refusal in an older session, of an
+/// endpoint that is still listed, is tried once more in a new session.
 fn connect(
     session: &mut Option<MidiSession>,
     detected: Detected,
     endpoint: &str,
-    reading: Reading,
-) -> Result<Connection, (OpenError, Option<Producer>)> {
-    let readings = Arc::new(Mutex::new(vec![reading]));
+    readings: &Arc<Mutex<Vec<Reading>>>,
+) -> Result<Connection, OpenError> {
     let older = session.is_some();
-    let mut opened = open(session, detected, endpoint, &readings);
+    let mut opened = open(session, detected, endpoint, readings);
     if opened.is_none() && older && watch::is_multi_client(endpoint).is_some() {
         *session = None;
-        opened = open(session, detected, endpoint, &readings);
+        opened = open(session, detected, endpoint, readings);
     }
-    opened.ok_or_else(|| {
-        let producer = lock(&readings).pop().map(|reading| reading.producer);
-        (refusal(endpoint), producer)
-    })
+    opened.ok_or_else(|| refusal(endpoint))
 }
 
 /// Opens a connection to `endpoint` in `session`, which opens first if it
@@ -170,6 +232,7 @@ fn open(
         id,
         handle,
         readings: Arc::clone(readings),
+        outputs: 0,
     };
     // From here, a failure drops the connection, which disconnects it.
     let handler = Arc::clone(readings);

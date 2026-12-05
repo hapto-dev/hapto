@@ -1,6 +1,6 @@
-//! A packet's group, for the backends that read a MIDI 1.0 device's packets
-//! on the device's own groups and move them to group 1, as a host merges
-//! MIDI 1.0 devices.
+//! A packet's group, which the device layer reads and changes. A MIDI 1.0
+//! device's packets move to group 1, as a host merges MIDI 1.0 devices, and
+//! a packet that goes out to a MIDI 1.0 cable moves to the cable's group.
 
 use hapto_ump::MessageType;
 
@@ -14,13 +14,19 @@ pub(crate) fn group_of(first: u32) -> Option<u8> {
     MessageType::of(first).has_group().then_some(head & 0x0F)
 }
 
-/// Returns the packet `words` moved to group 1 if it is on a group.
-pub(crate) fn on_group_1(mut words: [u32; 4]) -> [u32; 4] {
+/// Returns the packet `words` moved to `group`, counted from 0, if it is on
+/// a group.
+pub(crate) fn on_group(group: u8, mut words: [u32; 4]) -> [u32; 4] {
     let [first, ..] = &mut words;
     if group_of(*first).is_some() {
-        *first &= !GROUP;
+        *first = *first & !GROUP | u32::from(group & 0x0F) << 24;
     }
     words
+}
+
+/// Returns the packet `words` moved to group 1 if it is on a group.
+pub(crate) fn on_group_1(words: [u32; 4]) -> [u32; 4] {
+    on_group(0, words)
 }
 
 #[cfg(test)]
@@ -41,5 +47,12 @@ mod tests {
         assert_eq!(on_group_1([0x4F90_3C00, 1, 0, 0]), [0x4090_3C00, 1, 0, 0]);
         assert_eq!(on_group_1([0x0020_1234, 0, 0, 0])[0], 0x0020_1234);
         assert_eq!(on_group_1([0xF001_0000, 0, 0, 0])[0], 0xF001_0000);
+    }
+
+    #[test]
+    fn a_message_moves_to_any_group() {
+        assert_eq!(on_group(9, [0x2391_3C64, 0, 0, 0])[0], 0x2991_3C64);
+        assert_eq!(on_group(15, [0x4090_3C00, 1, 0, 0]), [0x4F90_3C00, 1, 0, 0]);
+        assert_eq!(on_group(9, [0xF001_0000, 0, 0, 0])[0], 0xF001_0000);
     }
 }

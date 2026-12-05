@@ -1669,6 +1669,52 @@ one, the first input on a connection before it opens, an input that closes
 when its device leaves or its endpoint comes back, `MessageType::has_group`
 in place of five copies of the check, and `set_app_name` returning a `Result`.
 
+The fourth pull request, the same day, opened outputs, and moved
+`Devices::new` to the backend outside Hybrid mode. D115's table of held notes
+merged every group onto one set of channels and ended notes on group 1, which
+would have missed a MIDI 2.0 endpoint's notes on other groups, and which
+already did for MIDI 2.0 inputs on ALSA, CoreMIDI and Windows MIDI Services.
+The owner chose these changes:
+
+- The table counts each group apart, for inputs and outputs alike, in place
+  of a fix for outputs alone.
+- An output follows the protocol that its endpoint negotiated, in place of the
+  plan's MIDI 2.0 to every UMP endpoint.
+- D115's feed hands every backend packets, and the backends that send bytes
+  read them from the packets, in place of a second feed for packets.
+
+Its audit found that the first list on the backend was empty when
+`Devices::new` returned, so code that read a new list once found no device,
+and that `Devices::is_ready`, which the pull request added to say when a list
+was full, turned true half a second before the list was. The owner chose one
+way to make a list, whose list is full when it returns, in place of a list
+that fills later or a second constructor that doesn't wait. So the first list
+waits for the service to list its devices, at most three seconds, and reads
+through WinMM if it doesn't, and `Devices::is_ready` went. The audit also
+brought these changes:
+
+- A connection is kept by its endpoint's arrival, because an output whose
+  thread a close left behind held the connection of an endpoint that had
+  gone, and the endpoint that came back was opened on it.
+- An output's share of a connection is a guard that its thread drops, and
+  the output holds a second mark on its ring, as a WinMM output does.
+- A SysEx stops between sends at a close, and a send that finds the queue
+  full is made once more.
+- An endpoint that hasn't negotiated takes the protocol that its group
+  terminal blocks declare.
+- An output's thread reads the endpoint's protocol only after the list
+  changes, without taking the list's lock on every wake.
+- CoreMIDI's output takes the feed's packets as they are, in place of reading
+  them into bytes and back.
+
+The fifth pull request was to have `cargo hapto` put the DLL beside an app that
+opts in, as the plan's first decision said. The owner dropped it, so Hapto
+ships no copy of the DLL. An app on JUCE's backend for the service ships none
+either, and reads through the service only where Windows has the API, which
+Hapto does already with no change. That leaves one way, keeps Hapto's examples
+clear of Microsoft's preview terms, and leaves the copy beside an app to an
+author who wants the service before Windows has it.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

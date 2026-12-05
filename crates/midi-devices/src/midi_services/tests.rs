@@ -18,9 +18,10 @@ use super::bindings::{
 use super::detect::{Detected, detect};
 use super::time::ticks_in;
 use super::watch;
-use super::worker::{self, ServiceState};
 use crate::backend_tests::{frame, joined, packets, read_until, sysex};
-use crate::{ApiError, Device, Devices, Direction, Inputs, InputsReader, Instant, MidiApi, inputs};
+use crate::{
+    ApiError, Device, Devices, Direction, Inputs, InputsReader, Instant, MidiApi, inputs, outputs,
+};
 
 /// How long the service may take to start.
 const SERVICE_START: Duration = Duration::from_secs(30);
@@ -78,20 +79,34 @@ fn with_the_api_a_list_reads_through_windows_midi_services() {
         "Windows' own copy of the API: {}",
         detected.is_system_copy()
     );
-    let mut services = Devices::with_api(MidiApi::WindowsMidiServices).expect("the backend opens");
+    println!("Hybrid mode: {}", detected.is_hybrid());
+    let services = Devices::with_api(MidiApi::WindowsMidiServices).expect("the backend opens");
     assert_eq!(services.api(), Some(MidiApi::WindowsMidiServices));
-    assert_eq!(worker::service(SERVICE_START), ServiceState::Running);
-    // A new list stays on WinMM until the backend opens devices.
-    assert_eq!(Devices::new().api(), Some(MidiApi::Winmm));
+    // Every PC with the service has its General MIDI Synth, which takes MIDI.
+    // The first list waits for the service to list its devices, so it holds
+    // the synth as an output as soon as it is made.
+    assert!(
+        services
+            .outputs()
+            .any(|device| device.name() == "General MIDI Synth"),
+        "the new list holds the General MIDI Synth"
+    );
+    // A list that names no API reads through Windows MIDI Services too,
+    // except in its Hybrid mode.
+    let new = if detected.is_hybrid() {
+        MidiApi::Winmm
+    } else {
+        MidiApi::WindowsMidiServices
+    };
+    assert_eq!(Devices::new().api(), Some(new));
     let winmm = Devices::with_api(MidiApi::Winmm).expect("every Windows has WinMM");
     assert_eq!(winmm.api(), Some(MidiApi::Winmm));
-    // Every PC with the service has its General MIDI Synth, which takes MIDI,
-    // so the list holds it as an output.
-    listed(&mut services, "General MIDI Synth", Direction::Output);
     // For the person who runs the test, who can check the rest by eye.
     for device in services.all() {
+        let place = watch::place(device.id());
+        let takes = place.and_then(|place| watch::takes(&place.endpoint));
         println!(
-            "{:?}: {} ({})",
+            "{:?}: {} ({}), takes {takes:?}",
             device.direction(),
             device.name(),
             device.id()
@@ -182,7 +197,6 @@ impl Drop for Loopback {
 fn a_midi_2_loopback_pair_is_listed_whole_once_in_each_direction() {
     let detected = detect().expect("this PC can use Windows MIDI Services");
     let mut devices = Devices::with_api(MidiApi::WindowsMidiServices).expect("the backend opens");
-    assert_eq!(worker::service(SERVICE_START), ServiceState::Running);
     let names = ["Hapto Loop A", "Hapto Loop B"];
     let loopback = Loopback::new(detected, names[0], names[1]);
     let both = [Direction::Input, Direction::Output];
@@ -296,7 +310,6 @@ fn function_block(
 fn a_virtual_midi_2_device_is_listed_by_its_active_blocks_and_follows_its_changes() {
     let detected = detect().expect("this PC can use Windows MIDI Services");
     let mut devices = Devices::with_api(MidiApi::WindowsMidiServices).expect("the backend opens");
-    assert_eq!(worker::service(SERVICE_START), ServiceState::Running);
     let name = "Hapto Virtual";
     let virtual_device = Virtual::new(detected, name);
     // Only the first block is active, and it sends, so once the blocks have
@@ -399,6 +412,8 @@ struct Pair {
     inputs: Inputs,
     reader: InputsReader,
     input: Device,
+    /// Side A, which an output can open.
+    output: Device,
     sender: Sender,
     /// The loopback, which drops after the input and the sender have closed.
     loopback: Loopback,
@@ -409,7 +424,6 @@ impl Pair {
         let detected = detect().expect("this PC can use Windows MIDI Services");
         let mut devices =
             Devices::with_api(MidiApi::WindowsMidiServices).expect("the backend opens");
-        assert_eq!(worker::service(SERVICE_START), ServiceState::Running);
         let loopback = Loopback::new(detected, a, b);
         let output = listed(&mut devices, a, Direction::Output);
         let input = listed(&mut devices, b, Direction::Input);
@@ -420,6 +434,7 @@ impl Pair {
             inputs,
             reader,
             input,
+            output,
             sender: Sender::new(detected, &endpoint),
             loopback,
         }
@@ -551,6 +566,143 @@ fn an_input_whose_device_leaves_is_closed_at_the_tick() {
         !closed.is_empty()
     });
     assert_eq!(closed, [pair.input]);
+}
+
+/// Hands `sent` to the outputs that `writer` writes to, due now.
+fn write_now(writer: &mut crate::OutputsWriter, sent: &[Event]) {
+    writer.write(Instant::now(), 48_000.0, sent);
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn what_an_output_sends_into_a_loopback_reaches_the_other_side_as_midi_2_on_its_group() {
+    let mut pair = Pair::new("Hapto Out A", "Hapto Out B");
+    let (mut outputs, mut writer) = outputs(8192);
+    outputs
+        .open(&pair.output)
+        .expect("side A opens as an output");
+    // A MIDI 2.0 note-on on group 4, which the loopback takes as it is.
+    let note = [0x4390_3C00, 0xC800_0000, 0, 0];
+    write_now(&mut writer, &[Event::new(0, note)]);
+    let read = read_until(&mut pair.reader, |read| !read.is_empty());
+    let [event] = read.as_slice() else {
+        panic!("one note: {read:?}")
+    };
+    assert_eq!(event.words, note);
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn a_sysex_longer_than_one_send_holds_reaches_the_other_side_whole() {
+    let mut pair = Pair::new("Hapto Long A", "Hapto Long B");
+    let limit = pair
+        .sender
+        .connection
+        .GetSupportedMaxMidiWordsPerTransmission() as usize;
+    // Twice the bytes that one send's packets hold, two words for each six
+    // bytes.
+    let long = sysex(limit / 2 * 6 * 2);
+    println!(
+        "a send holds {limit} words, and the SysEx is {} bytes",
+        long.len()
+    );
+    let (mut outputs, mut writer) = outputs(16_384);
+    outputs
+        .open(&pair.output)
+        .expect("side A opens as an output");
+    write_now(&mut writer, &packets(2, &long));
+    let read = read_until(&mut pair.reader, |read| joined(read).is_some());
+    assert_eq!(joined(&read), Some(long));
+    assert!(
+        read.iter().all(|event| event.group() == 2),
+        "every packet on group 3"
+    );
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn closing_an_output_ends_its_notes_and_pedals_on_their_group() {
+    let mut pair = Pair::new("Hapto Close A", "Hapto Close B");
+    let (mut outputs, mut writer) = outputs(8192);
+    outputs
+        .open(&pair.output)
+        .expect("side A opens as an output");
+    // On group 4: a note-on and the damper pressed.
+    let note = [0x4390_3C00, 0xC800_0000, 0, 0];
+    let damper = [0x43B0_4000, u32::MAX, 0, 0];
+    write_now(&mut writer, &[Event::new(0, note), Event::new(0, damper)]);
+    read_until(&mut pair.reader, |read| read.len() >= 2);
+    assert!(outputs.close(pair.output.id()), "the output closes");
+    let read = read_until(&mut pair.reader, |read| read.len() >= 2);
+    let words: Vec<[u32; 4]> = read.iter().map(|event| event.words).collect();
+    // MIDI 2.0's note-off and the damper lifted, both on group 4.
+    assert_eq!(
+        words,
+        [[0x4380_3C00, 0x8000_0000, 0, 0], [0x43B0_4000, 0, 0, 0]]
+    );
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn an_input_and_an_output_of_one_endpoint_share_its_connection_until_both_close() {
+    let mut pair = Pair::new("Hapto Share A", "Hapto Share B");
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let mut devices = Devices::with_api(MidiApi::WindowsMidiServices).expect("the backend opens");
+    let side_a = listed(&mut devices, "Hapto Share A", Direction::Input);
+    let (mut outputs, mut writer) = outputs(8192);
+    outputs
+        .open(&pair.output)
+        .expect("side A opens as an output");
+    let (mut a_inputs, mut a_reader) = inputs(1024);
+    // Side A's input closes while its output stays open, and the output
+    // still sends through the connection.
+    a_inputs.open(&side_a).expect("side A opens as an input");
+    assert!(a_inputs.close(side_a.id()), "side A's input closes");
+    write_now(&mut writer, &[Event::new(0, volume(1))]);
+    read_until(&mut pair.reader, |read| has_volume(read, 1));
+    // Side A's output closes while its input is open, and the input still
+    // reads through the connection.
+    a_inputs
+        .open(&side_a)
+        .expect("side A opens as an input again");
+    assert!(outputs.close(pair.output.id()), "side A's output closes");
+    let side_b = watch::place(pair.input.id()).expect("side B's place");
+    Sender::new(detected, &side_b.endpoint).send(&volume(2)[..2]);
+    read_until(&mut a_reader, |read| has_volume(read, 2));
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn an_endpoint_that_comes_back_opens_on_a_new_connection_while_an_old_one_is_held() {
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let mut devices = Devices::with_api(MidiApi::WindowsMidiServices).expect("the backend opens");
+    let (a, b) = ("Hapto Back A", "Hapto Back B");
+    let loopback = Loopback::new(detected, a, b);
+    let went = listed(&mut devices, a, Direction::Output);
+    // The output holds side A's connection, and isn't ticked, so it stays
+    // open after side A goes.
+    let (mut outputs, _writer) = outputs(64);
+    outputs.open(&went).expect("side A opens as an output");
+    drop(loopback);
+    wait_until("side A to go", || {
+        devices.tick();
+        devices.get(went.id()).is_none()
+    });
+    let _loopback = Loopback::new(detected, a, b);
+    let side_a = listed(&mut devices, a, Direction::Input);
+    let side_b = listed(&mut devices, b, Direction::Output);
+    assert_eq!(
+        watch::place(side_a.id()).map(|place| place.endpoint),
+        watch::place(went.id()).map(|place| place.endpoint),
+        "side A came back with the id it went with"
+    );
+    // Side A's input reads on a new connection, and not on the one that
+    // went, which would read nothing.
+    let (mut inputs, mut reader) = inputs(1024);
+    inputs.open(&side_a).expect("side A opens as an input");
+    let side_b = watch::place(side_b.id()).expect("side B's place");
+    Sender::new(detected, &side_b.endpoint).send(&volume(3)[..2]);
+    read_until(&mut reader, |read| has_volume(read, 3));
 }
 
 #[test]
