@@ -36,6 +36,10 @@ const KEYS: usize = 256;
 ///   its key that per-note management hasn't detached, releasing ones
 ///   included. A note that its host names, as in VST3, starts from the
 ///   defaults and keeps its own. Only the 256 keys written last are kept.
+/// - **What stays with a note.** Its pressure is its own, so a note starts
+///   unpressed whatever its key's last note was pressed to, as MIDI 2.0
+///   assumes and a drum module's choke, which never sends a 0, needs. A pitch
+///   that its note-on carries beats the one its key was left at.
 /// - **Pedals.** A voice is released when nothing holds its note. The
 ///   sustain pedal is continuous, and [`Expression::damper`] follows half
 ///   pedal. The sostenuto pedal holds the notes whose keys are down as it
@@ -453,9 +457,13 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
             Message::NoteOn(note) => self.start(note),
             Message::NoteOff(off) => self.end(off),
             Message::NotePitch { note, pitch } => {
-                self.each_note(note, |own| own.pitch = Some(pitch))
+                self.each_note_and_key(note, |own| own.pitch = Some(pitch));
             }
-            Message::NoteBend { note, value } => self.each_note(note, |own| own.bend = value),
+            Message::NoteBend { note, value } => {
+                self.each_note_and_key(note, |own| own.bend = value);
+            }
+            // A note's pressure is its own and stays off its key, so the key's
+            // next note starts unpressed.
             Message::NotePressure { note, value } => {
                 self.each_note(note, |own| own.pressure = Some(value));
             }
@@ -465,7 +473,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
                 value,
             } => {
                 if let Some(slot) = note_slot(controller) {
-                    self.each_note(note, |own| own.controls.put(slot, value));
+                    self.each_note_and_key(note, |own| own.controls.put(slot, value));
                 }
             }
             Message::NoteManagement {
@@ -552,10 +560,14 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
                 slot.voice.release(&off);
             }
         }
-        let own = match on.id.is_hosts() {
+        let mut own = match on.id.is_hosts() {
             true => NoteControls::NEW,
             false => self.keys.get(place).copied().unwrap_or(NoteControls::NEW),
         };
+        // A pitch that the note-on carries is newer than its key's.
+        if on.attribute.semitones().is_some() {
+            own.pitch = None;
+        }
         let rank = |slot: &&mut Slot<V>| slot.note.as_ref().map_or((0, 0), Sounding::rank);
         let Some(slot) = self.slots.iter_mut().min_by_key(rank) else {
             return;
@@ -590,13 +602,19 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     }
 
     /// Changes the controllers of the notes that a message for `key` is for,
-    /// as [`Sounding::takes`] says, and of the key as MIDI 2.0 keeps them.
-    ///
-    /// For a note that its host names, only the note's change.
+    /// as [`Sounding::takes`] says.
     fn each_note(&mut self, key: NoteKey, change: impl Fn(&mut NoteControls)) {
         for note in notes_mut(&mut self.slots).filter(|note| note.takes(&key)) {
             change(&mut note.own);
         }
+    }
+
+    /// Changes the controllers of the notes that a message for `key` is for,
+    /// and of the key for its next note, as MIDI 2.0 keeps them.
+    ///
+    /// For a note that its host names, only the note's change.
+    fn each_note_and_key(&mut self, key: NoteKey, change: impl Fn(&mut NoteControls)) {
+        self.each_note(key, &change);
         let named = key.id.is_some_and(NoteId::is_hosts);
         if !named && let Some(own) = self.keys.write(Place::from(key)) {
             change(own);
@@ -752,9 +770,6 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
             number::SOFT,
         ] {
             state.controls.clear(usize::from(number));
-        }
-        for own in self.keys.on_channel(group, channel) {
-            own.pressure = None;
         }
         for note in notes_mut(&mut self.slots) {
             if note.is_on(group, channel) {

@@ -4497,7 +4497,12 @@ and the mode messages end the notes whose keys are held, within their group.
 A per-note controller belongs to its key, as MIDI 2.0's appendix on per-note
 messages reads it: a note starts from what its key's last note was left at, one
 may come before its note does, and per-note management's reset returns the key
-to the defaults, the sounding note too unless it was detached. A per-note
+to the defaults, the sounding note too unless it was detached. Two things stay
+with a note. Its pressure is its own, so the key's next note starts unpressed:
+the specification assumes pressure back at 0 when a note ends, and a drum
+module that chokes a cymbal at full pressure never sends that 0, which would
+otherwise mute the cymbal's next hit. A pitch that its note-on carries beats
+the one its key was left at, since it is the newer. A per-note
 message that names no note, as a MIDI 1.0 keyboard's poly aftertouch does, is
 for every note on its key that per-note management hasn't detached, releasing
 ones included, as `NoteKey` says (D116). So `Poly` keeps whether each note was

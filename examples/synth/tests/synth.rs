@@ -3,7 +3,7 @@
 
 use hapto_example_synth::Synth;
 use hapto_host::midi::Key;
-use hapto_host::play::Play;
+use hapto_host::play::{Play, Sound};
 use hapto_ump::{Attribute, ChannelMessage, scale};
 
 const RATE: f64 = 48_000.0;
@@ -67,6 +67,36 @@ fn notes_a_host_names_by_id_stay_apart_on_one_key() {
     play.note_off(4_800, first);
     let sound = play.render(19_200);
     assert!(sound.peak(16_000..19_200) > 0.1, "the second still sounds");
+}
+
+/// A keyboard's poly aftertouch on a note, and the key played again a second
+/// later: the second note sounds as it would after a note never pressed.
+#[test]
+fn a_key_s_next_note_starts_unpressed() {
+    let render = |pressed: bool| {
+        let mut play = Play::<Synth>::new(RATE);
+        play.midi1(0, &[0x90, A4, 127]);
+        if pressed {
+            play.midi1(1_000, &[0xA0, A4, 100]);
+        }
+        play.midi1(2_400, &[0x80, A4, 0]);
+        play.midi1(48_000, &[0x90, A4, 127]);
+        play.render(52_800)
+    };
+    let (pressed, plain) = (render(true), render(false));
+    assert!(
+        pressed.peak(1_000..2_400) > plain.peak(1_000..2_400),
+        "the first note is pressed"
+    );
+    let second = |sound: &Sound| -> Vec<Vec<f32>> {
+        let channels = sound.channels().iter();
+        channels.map(|channel| channel[48_000..].to_vec()).collect()
+    };
+    let peaks = [&pressed, &plain].map(|sound| sound.peak(48_000..52_800));
+    assert!(
+        second(&pressed) == second(&plain),
+        "the second note's peak after a pressed note and after a plain one: {peaks:?}"
+    );
 }
 
 #[test]

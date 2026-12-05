@@ -241,13 +241,13 @@ fn reset_all_controllers_resets_the_bend_pressure_and_pedals_but_not_the_volume(
                 channel: channel.1,
                 value: 0.5,
             },
+            control(number::VOLUME, 0.25),
+            control(number::SUSTAIN, 1.0),
+            on(60, 1),
             Message::NotePressure {
                 note: key(60, None),
                 value: 0.75,
             },
-            control(number::VOLUME, 0.25),
-            control(number::SUSTAIN, 1.0),
-            on(60, 1),
             off(60, 1),
         ],
     );
@@ -272,19 +272,15 @@ fn a_key_s_per_note_controllers_carry_to_its_next_note_until_it_is_reset() {
     let note = key(60, Some(NoteId::own(1)));
     send(
         &mut voices,
-        &[
-            Message::NotePressure { note, value: 0.5 },
-            Message::NoteControl {
-                note,
-                controller: number::BRIGHTNESS,
-                value: 1.0,
-            },
-        ],
+        &[Message::NoteControl {
+            note,
+            controller: number::BRIGHTNESS,
+            value: 1.0,
+        }],
     );
-    assert_eq!(playing(&mut voices, 1).pressure, 0.5);
+    assert_eq!(playing(&mut voices, 1).timbre, 1.0);
     send(&mut voices, &[off(60, 1), on(60, 2)]);
-    let voice = playing(&mut voices, 2);
-    assert_eq!((voice.pressure, voice.timbre), (0.5, 1.0));
+    assert_eq!(playing(&mut voices, 2).timbre, 1.0);
     // A reset with a detach keeps the sounding note's values but not the
     // next note's.
     send(
@@ -295,9 +291,48 @@ fn a_key_s_per_note_controllers_carry_to_its_next_note_until_it_is_reset() {
             reset: true,
         }],
     );
-    assert_eq!(playing(&mut voices, 2).pressure, 0.5);
+    assert_eq!(playing(&mut voices, 2).timbre, 1.0);
     send(&mut voices, &[on(60, 3)]);
-    assert_eq!(playing(&mut voices, 3).pressure, 0.0);
+    assert_eq!(playing(&mut voices, 3).timbre, 0.0);
+}
+
+/// Pressure is the one per-note value that a key doesn't keep, because a
+/// drum module chokes a cymbal at full pressure and never sends a 0 after it.
+#[test]
+fn a_key_s_next_note_starts_unpressed() {
+    let mut voices = poly(4);
+    let note = key(60, None);
+    send(
+        &mut voices,
+        &[on(60, 1), Message::NotePressure { note, value: 1.0 }],
+    );
+    assert_eq!(playing(&mut voices, 1).pressure, 1.0);
+    send(&mut voices, &[off(60, 1), on(60, 2)]);
+    assert_eq!(playing(&mut voices, 2).pressure, 0.0);
+}
+
+#[test]
+fn a_note_on_s_own_pitch_beats_the_one_its_key_was_left_at() {
+    let mut voices = poly(4);
+    send(
+        &mut voices,
+        &[
+            on(60, 1),
+            Message::NotePitch {
+                note: key(60, Some(NoteId::own(1))),
+                pitch: Pitch::new(60.5),
+            },
+            off(60, 1),
+        ],
+    );
+    let own_pitch = NoteOn::new(Key::C4, 1.0)
+        .with_id(NoteId::own(2))
+        .with_pitch(Pitch::new(59.75));
+    send(&mut voices, &[Message::NoteOn(own_pitch)]);
+    assert_eq!(playing(&mut voices, 2).pitch, 59.75);
+    // A note-on with no pitch of its own starts from its key's.
+    send(&mut voices, &[on(60, 3)]);
+    assert_eq!(playing(&mut voices, 3).pitch, 60.5);
 }
 
 #[test]
@@ -355,10 +390,7 @@ fn a_per_note_message_that_names_no_note_reaches_every_note_on_its_key() {
 fn a_detached_note_keeps_its_values_when_its_key_s_change() {
     let mut voices = poly(4);
     let note = key(60, None);
-    send(
-        &mut voices,
-        &[on(60, 1), Message::NotePressure { note, value: 0.25 }],
-    );
+    send(&mut voices, &[on(60, 1), brightness(note, 0.75)]);
     send(
         &mut voices,
         &[
@@ -367,12 +399,12 @@ fn a_detached_note_keeps_its_values_when_its_key_s_change() {
                 detach: true,
                 reset: false,
             },
-            Message::NotePressure { note, value: 0.5 },
+            brightness(note, 1.0),
         ],
     );
-    assert_eq!(playing(&mut voices, 1).pressure, 0.25);
+    assert_eq!(playing(&mut voices, 1).timbre, 0.5);
     send(&mut voices, &[on(60, 2)]);
-    assert_eq!(playing(&mut voices, 2).pressure, 0.5);
+    assert_eq!(playing(&mut voices, 2).timbre, 1.0);
 }
 
 /// A reset that names no note resets its key and every note on it, but not a
@@ -386,19 +418,23 @@ fn a_reset_that_names_no_note_resets_the_notes_on_its_key() {
         detach,
         reset: true,
     };
-    send(
-        &mut voices,
-        &[on(60, 1), Message::NotePressure { note, value: 0.5 }],
-    );
+    send(&mut voices, &[on(60, 1), brightness(note, 1.0)]);
     send(&mut voices, &[reset(false)]);
-    assert_eq!(playing(&mut voices, 1).pressure, 0.0);
-    send(
-        &mut voices,
-        &[Message::NotePressure { note, value: 0.5 }, reset(true)],
-    );
-    assert_eq!(playing(&mut voices, 1).pressure, 0.5, "detached first");
+    assert_eq!(playing(&mut voices, 1).timbre, 0.0);
+    send(&mut voices, &[brightness(note, 1.0), reset(true)]);
+    assert_eq!(playing(&mut voices, 1).timbre, 1.0, "detached first");
     send(&mut voices, &[on(60, 2)]);
-    assert_eq!(playing(&mut voices, 2).pressure, 0.0, "the key was reset");
+    assert_eq!(playing(&mut voices, 2).timbre, 0.0, "the key was reset");
+}
+
+/// Returns a note's own brightness (74), which its key keeps for its next
+/// note.
+fn brightness(note: NoteKey, value: f32) -> Message<'static> {
+    Message::NoteControl {
+        note,
+        controller: number::BRIGHTNESS,
+        value,
+    }
 }
 
 #[test]

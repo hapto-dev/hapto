@@ -198,7 +198,8 @@ impl From<NoteKey> for Place {
 /// The per-note controllers of the keys that have any.
 ///
 /// MIDI 2.0 keeps them for the key, so a note starts from the values its key
-/// was left at, and a controller may come before its note.
+/// was left at, and a controller may come before its note. A note's pressure
+/// is its own and never kept here, so each note starts unpressed.
 #[derive(Debug)]
 pub(super) struct Keys {
     entries: Box<[KeyEntry]>,
@@ -270,22 +271,6 @@ impl Keys {
                 entry.place = None;
             }
         }
-    }
-
-    /// Returns the controllers of every key on `channel` of `group`.
-    pub(super) fn on_channel(
-        &mut self,
-        group: Group,
-        channel: Channel,
-    ) -> impl Iterator<Item = &mut NoteControls> {
-        self.entries
-            .iter_mut()
-            .filter(move |entry| {
-                entry
-                    .place
-                    .is_some_and(|place| place.group == group && place.channel == channel)
-            })
-            .map(|entry| &mut entry.controls)
     }
 }
 

@@ -1583,7 +1583,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d117-an-instruments-voices)
 
 - `crates/midi/src/voices/mod.rs`: module, `Voice`
-- `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`, `Hold`, `Sounding::rank`, `Sounding::takes`, `Poly::each_note`, `Poly::detach`, `Poly::reset_key`, `ToPlay`
+- `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`, `Hold`, `Sounding::rank`, `Sounding::takes`, `Poly::each_note`, `Poly::each_note_and_key`, `Poly::detach`, `Poly::reset_key`, `ToPlay`
 - `crates/midi/src/voices/state.rs`: module, `ChannelState`, `NoteControls`, `Keys`, `NOTE_CONTROLS`
 - `crates/midi/src/voices/expression.rs`: module, `Expression`, `Expression::get`, `Expression::modulated`
 - `crates/midi/src/voices/audio.rs`: module, `VoiceAudio`, `VoiceFrame`
@@ -1592,6 +1592,8 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`
 - test `crates/midi/src/voices/tests.rs`: `mpe_is_off_until_the_plugin_turns_it_on`, `a_configuration_message_moves_the_zones_and_resets_their_bend_ranges`
 - test `crates/midi/src/voices/tests.rs`: `a_per_note_message_that_names_no_note_reaches_every_note_on_its_key`, `a_detached_note_keeps_its_values_when_its_key_s_change`, `a_reset_that_names_no_note_resets_the_notes_on_its_key`
+- test `crates/midi/src/voices/tests.rs`: `a_key_s_per_note_controllers_carry_to_its_next_note_until_it_is_reset`, `a_key_s_next_note_starts_unpressed`, `a_note_on_s_own_pitch_beats_the_one_its_key_was_left_at`
+- test `examples/synth/tests/synth.rs`: `a_key_s_next_note_starts_unpressed`
 - test `examples/midi-probe/tests/probe.rs`: `a_keys_pressure_that_no_host_named_reaches_the_note_on_it`
 - `crates/audio/src/frame.rs`: `AddSample`
 - `crates/audio/src/audio.rs`: `Audio::reborrow`

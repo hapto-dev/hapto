@@ -265,7 +265,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   pedal, and any controller with `get`, the note's own before its channel's.
   Per-note controllers belong to the key, as MIDI 2.0 keeps them, but for a
   note its host names, and one that names no note reaches every note on its
-  key that per-note management hasn't detached. It renders into a
+  key that per-note management hasn't detached. A note's pressure stays with
+  it, so the key's next note starts unpressed, and a pitch its note-on
+  carries beats its key's. It renders into a
   `VoiceAudio`, the span's audio in the processor's layout, whose frames place
   a mono voice by its pan.
   `Voice`, `Poly` and `VoiceAudio` are for `StereoOut` unless they name

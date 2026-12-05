@@ -33,17 +33,22 @@ use crate::values::{Centred, Key, Pitch};
 pub struct Expression<'a> {
     /// The pitch to sound.
     ///
-    /// It starts at the key's pitch in [`Poly`](super::Poly)'s [`Tuning`],
-    /// or at the pitch that its note-on or a per-note pitch message set, and
-    /// adds:
+    /// It starts at the first of these that the note has:
+    ///
+    /// - the pitch that a per-note pitch message set while it sounds
+    /// - the pitch that its note-on carries
+    /// - the pitch that its key was left at
+    /// - the key's pitch in [`Poly`](super::Poly)'s [`Tuning`]
+    ///
+    /// It adds:
     ///
     /// - the note's own bend times its channel's per-note bend range
     /// - the channel's bend times its bend range
     /// - the channel's fine and coarse tuning
     /// - with MPE on, the master channel's bend times its bend range
     pub pitch: Pitch,
-    /// The note's own pressure from 0 to 1, or its channel's until the note
-    /// has one.
+    /// The note's own pressure from 0 to 1, which it starts without, or its
+    /// channel's until it has one.
     pub pressure: f32,
     /// The note's own brightness (74), or its channel's until the note has
     /// one.
