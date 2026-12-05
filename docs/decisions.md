@@ -4515,10 +4515,11 @@ instrument template call it from their processor's reset.
 
 A per-note controller belongs to its key, as MIDI 2.0's appendix on per-note
 messages reads it: a note starts from what its key's last note was left at, one
-may come before its note does, and per-note management's reset returns the key
-to the defaults, the sounding note too unless it was detached. Two things stay
-with a note. Its pressure is its own, so the key's next note starts unpressed,
-because the specification assumes pressure back at 0 when a note ends, and a
+other than pressure may come before its note does, and per-note management's
+reset returns the key to the defaults, the sounding note too unless it was
+detached. Two things stay with a note. Its pressure is its own, so the key's
+next note starts with none of its own and reads its channel's, because the
+specification assumes pressure back at 0 when a note ends, and a
 drum module that chokes a cymbal at full pressure never sends that 0, which
 would otherwise mute the cymbal's next hit. A pitch that its note-on carries
 beats the one its key was left at, since it is the newer. A per-note

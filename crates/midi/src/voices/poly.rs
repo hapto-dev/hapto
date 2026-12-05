@@ -31,18 +31,19 @@ const KEYS: usize = 256;
 ///   pedal don't pile up.
 /// - **Per-note controllers** belong to the key in MIDI 2.0, so a note
 ///   starts from the values its key was left at, until per-note management
-///   resets the key. A controller may come before its note. One that names no
-///   note, as a MIDI 1.0 keyboard's poly aftertouch does, is for every note on
-///   its key that per-note management hasn't detached, releasing ones
-///   included. A note that its host names, as in VST3, starts from the
-///   defaults and keeps its own. A message with a host's id is for the
-///   newest note with that id on its key, because a host may name a new note
-///   with the id of one still in its release. Only the 256 keys written last
-///   are kept.
+///   resets the key. A controller other than pressure may come before its
+///   note. One that names no note, as a MIDI 1.0 keyboard's poly aftertouch
+///   does, is for every note on its key that per-note management hasn't
+///   detached, releasing ones included. A note that its host names, as in
+///   VST3, starts from the defaults and keeps its own. A message with a
+///   host's id is for the newest note with that id on its key, because a
+///   host may name a new note with the id of one still in its release. Only
+///   the 256 keys written last are kept.
 /// - **What stays with a note.** Its pressure is its own, so a note starts
-///   unpressed whatever its key's last note was pressed to, as MIDI 2.0
-///   assumes and a drum module's choke, which never sends a 0, needs. A pitch
-///   that its note-on carries beats the one its key was left at.
+///   with none of its own and reads its channel's, whatever its key's last
+///   note was pressed to, as MIDI 2.0 assumes and a drum module's choke,
+///   which never sends a 0, needs. A pitch that its note-on carries beats the
+///   one its key was left at.
 /// - **Pedals.** A voice is released when nothing holds its note. The
 ///   sustain pedal is continuous, and [`Expression::damper`] follows half
 ///   pedal. The sostenuto pedal holds the notes whose keys are down as it
