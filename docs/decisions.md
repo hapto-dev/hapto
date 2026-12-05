@@ -4489,7 +4489,9 @@ struck again, as JUCE does, so repeated notes under the pedal do not pile up.
 A note-off ends the note it names by id. The sustain pedal is continuous: a
 voice is released once neither its key nor a pedal holds it, and the
 expression's damper follows half pedal. The sostenuto pedal holds the notes
-whose keys are down as it goes down. All Sound Off frees a channel's voices at
+whose keys are down as it goes down, and a key it holds, struck again, rings on
+while the pedal stays down, as a piano's does, because the new note takes the
+pedal's hold from the note it lets go. All Sound Off frees a channel's voices at
 once, Reset All Controllers resets what MIDI 1.0's recommended practice resets
 and none of MIDI 2.0's per-note controllers but pressure, and All Notes Off
 and the mode messages end the notes whose keys are held, within their group.

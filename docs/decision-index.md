@@ -1597,6 +1597,7 @@ move its line here; when a decision gains code, add one.
 - `examples/midi-probe/src/lib.rs`: `Probe`
 - `crates/cli/template/instrument/src/lib.rs.tmpl`: `self.voices.reset()`
 - test `crates/midi/src/voices/tests.rs`: `a_reset_ends_every_note_and_keeps_what_a_sender_sets_once`
+- test `crates/midi/src/voices/tests.rs`: `a_key_the_sostenuto_holds_rings_on_when_struck_again`
 - test `examples/synth/tests/host.rs`: module, `a_note_held_as_the_host_stops_is_silent_when_it_starts_again`, `a_pedal_down_as_the_host_stops_is_up_when_it_starts_again`
 - `crates/midi/src/voices/expression.rs`: `Sources`
 - test `crates/midi/src/voices/tests.rs`: `mpe_is_off_until_the_plugin_turns_it_on`, `a_configuration_message_moves_the_zones_and_resets_their_bend_ranges`

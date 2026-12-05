@@ -207,6 +207,27 @@ fn the_sostenuto_pedal_holds_only_the_notes_whose_keys_were_down_as_it_went_down
     assert!(playing(&mut voices, 1).released.is_some());
 }
 
+/// A key that the sostenuto pedal holds, struck again, rings on while the
+/// pedal stays down, as a piano's does.
+#[test]
+fn a_key_the_sostenuto_holds_rings_on_when_struck_again() {
+    let mut voices = poly(4);
+    send(
+        &mut voices,
+        &[
+            on(60, 1),
+            control(number::SOSTENUTO, 1.0),
+            off(60, 1),
+            on(60, 2),
+            off(60, 2),
+        ],
+    );
+    assert!(playing(&mut voices, 1).released.is_some(), "let go of");
+    assert!(playing(&mut voices, 2).released.is_none());
+    send(&mut voices, &[control(number::SOSTENUTO, 0.0)]);
+    assert!(playing(&mut voices, 2).released.is_some());
+}
+
 #[test]
 fn all_sound_off_frees_the_channel_at_once_and_all_notes_off_leaves_the_pedal_its_notes() {
     let mut voices = poly(4);

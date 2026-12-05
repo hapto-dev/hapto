@@ -43,7 +43,8 @@ const KEYS: usize = 256;
 /// - **Pedals.** A voice is released when nothing holds its note. The
 ///   sustain pedal is continuous, and [`Expression::damper`] follows half
 ///   pedal. The sostenuto pedal holds the notes whose keys are down as it
-///   goes down.
+///   goes down, and a key that it holds rings on when it is struck again, as
+///   a piano's does.
 /// - **Resets and modes** follow MIDI 1.0's controllers 120 to 127:
 ///   - All Sound Off frees the channel's voices at once.
 ///   - Reset All Controllers resets the bend, the pressures, the modulation
@@ -659,13 +660,17 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
             channel: on.channel,
             key: on.key,
         };
-        // A key struck again lets go of a note on it that only a pedal holds.
+        // A key struck again lets go of a note on it that only a pedal holds,
+        // and the new note takes the sostenuto pedal's hold from it, so the
+        // key rings on while the pedal stays down.
+        let mut sostenuto = false;
         for slot in self.slots.iter_mut() {
             if let Some(note) = &mut slot.note
                 && let Hold::Pedal(off) = note.hold
                 && note.on.key == on.key
                 && note.is_on(on.group, on.channel)
             {
+                sostenuto |= note.sostenuto;
                 note.hold = Hold::Released;
                 slot.voice.release(&off);
             }
@@ -686,7 +691,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
         slot.note = Some(Sounding {
             on,
             hold: Hold::Key,
-            sostenuto: false,
+            sostenuto,
             detached: false,
             started: self.clock,
             own,

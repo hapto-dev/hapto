@@ -261,8 +261,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   pedals and per-note controllers a performance left, and keeps the ranges,
   tunings, zones and other controllers a sender set once. Notes are named by
   id, a key may sound twice, a voice is taken idle first, then released,
-  then held by a pedal alone, then the oldest, and controllers 120 to 127 act
-  as MIDI 1.0 defines them. A voice renders by its note's `Expression`: its
+  then held by a pedal alone, then the oldest, a key the sostenuto pedal holds
+  rings on when struck again, and controllers 120 to 127 act as MIDI 1.0
+  defines them. A voice renders by its note's `Expression`: its
   pitch from its key in a `Tuning`, or its own, with every bend, range and
   tuning added, its pressure, timbre, pan and damper, which follows half
   pedal, and any controller with `get`, the note's own before its channel's.
