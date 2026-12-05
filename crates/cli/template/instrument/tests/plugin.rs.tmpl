@@ -1,19 +1,64 @@
-//! {{name}} through the VST3 exporter, as a host drives it: the level it
-//! lists, a note it plays until it is released, and its saved block. It is
-//! also played with no host, at any block size.
+//! {{name}} through the VST3 exporter, as a host drives it: the level and
+//! the bypass it lists, a note it plays until it is released, a note-off
+//! that comes while it is bypassed, and its saved block. It is also played
+//! with no host, at any block size.
 
 use hapto_host::play::Play;
 use hapto_host::vst3::{BusEvent, Refused, TestHost};
 use {{lib}}::{{type}};
 
 #[test]
-fn the_host_shows_the_level() {
+fn the_host_shows_the_level_and_the_bypass() {
     let host = TestHost::<{{type}}>::new();
-    // The level alone: the hidden parameters a plugin that takes MIDI lists
-    // for each controller are left out.
+    // The hidden parameters a plugin that takes MIDI lists for each
+    // controller are left out.
     let shown = host.parameters();
-    assert_eq!(shown.len(), 1);
+    assert_eq!(shown.len(), 2);
     assert_eq!((shown[0].title.as_str(), shown[0].units.as_str()), ("Level", "dB"));
+    assert!(shown[1].is_bypass);
+}
+
+#[test]
+fn a_note_let_go_while_bypassed_is_silent_once_the_bypass_ends() -> Result<(), Refused> {
+    let mut host = TestHost::<{{type}}>::new();
+    let shown = host.parameters();
+    let bypass = shown.iter().find(|shown| shown.is_bypass).expect("a bypass").id;
+    host.setup(48_000.0, 256)?;
+    host.activate()?;
+    host.start()?;
+    // Plays a block of `events` with the bypass on or off, and returns its
+    // peak.
+    let mut block = |events: &[BusEvent<'_>], bypassed: f64| {
+        let (mut left, mut right) = ([0.0_f32; 256], [0.0_f32; 256]);
+        let point = [(0, bypassed)];
+        let queues = [(bypass, &point[..])];
+        host.process_events(&mut [&mut left[..], &mut right[..]], 256, events, &queues)?;
+        Ok::<f32, Refused>(left.iter().chain(&right).fold(0.0, |peak, s| s.abs().max(peak)))
+    };
+    let on = BusEvent::NoteOn {
+        offset: 0,
+        channel: 0,
+        pitch: 69,
+        velocity: 1.0,
+        tuning: 0.0,
+        id: 1,
+    };
+    let off = BusEvent::NoteOff {
+        offset: 0,
+        channel: 0,
+        pitch: 69,
+        velocity: 0.5,
+        id: 1,
+    };
+    assert!(block(&[on], 0.0)? > 0.05, "the note sounds");
+    assert_eq!(block(&[off], 1.0)?, 0.0, "silent while bypassed");
+    // The note-off still reached the note, so once the bypass ends its
+    // release has gone on: 60 dB in 0.3 s, under 60 blocks of 256 frames.
+    for _ in 0..60 {
+        block(&[], 0.0)?;
+    }
+    assert!(block(&[], 0.0)? < 1e-3, "the note was let go");
+    Ok(())
 }
 
 #[test]

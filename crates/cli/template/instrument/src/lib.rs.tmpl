@@ -1,4 +1,5 @@
-//! {{name}}: an instrument, a sine for each note a MIDI keyboard plays.
+//! {{name}}: an instrument, a sine for each note a MIDI keyboard plays, at
+//! a level in dB, and a bypass.
 //!
 //! `cargo hapto dev` runs it as an app of its own, which every MIDI input the
 //! computer has plays, while you edit it, and `cargo hapto build` lays out its
@@ -16,7 +17,7 @@ use std::f32::consts::TAU;
 use hapto_host::layout::StereoOut;
 use hapto_host::midi::{Expression, NoteOff, NoteOn, Poly, Voice, VoiceAudio};
 use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
-use hapto_params::{Float, Params};
+use hapto_params::{Bool, Float, Params};
 
 /// How many notes sound at once. A further note takes the voice of a
 /// released note, or else of the oldest note.
@@ -36,6 +37,8 @@ pub struct {{type}}Params {
         step = 0.1, unit = "dB",
     )]
     level: Float,
+    #[param("bypass", "Bypass", false, bypass)]
+    bypass: Bool,
 }
 
 /// The plugin, on the main thread.
@@ -63,6 +66,7 @@ impl Plugin for {{type}} {
         let level = self.params.level.clone();
         {{type}}Processor {
             voices: Poly::new(VOICES, || Sine::new(level.clone(), sample_rate)),
+            bypass: self.params.bypass.clone(),
         }
     }
 }
@@ -72,16 +76,23 @@ impl Plugin for {{type}} {
 #[derive(Debug)]
 pub struct {{type}}Processor {
     voices: Poly<Sine>,
+    bypass: Bool,
 }
 
 impl Processor for {{type}}Processor {
     // No audio in, two channels out: an instrument's layout.
     type Layout = StereoOut;
 
-    fn process(&mut self, block: Block<'_, StereoOut>) -> Status {
+    fn process(&mut self, mut block: Block<'_, StereoOut>) -> Status {
         // Cuts the block at each message, so each note starts on its own
-        // frame, and sleeps once every voice is silent.
-        self.voices.play(block.audio, block.midi)
+        // frame, and sleeps once every voice is silent. The voices play
+        // while bypassed too, so a note-off or a pedal that comes then still
+        // ends its note, and the bypass only clears what they rendered.
+        let status = self.voices.play(block.audio.reborrow(), block.midi);
+        if self.bypass.get() {
+            block.audio.clear();
+        }
+        status
     }
 
     fn reset(&mut self) {

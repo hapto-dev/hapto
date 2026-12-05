@@ -4515,6 +4515,12 @@ and jump the level to full at each stop. So it is not Reset All Controllers,
 which a sender chooses to send. The example synth, the MIDI probe and the
 instrument template call it from their processor's reset.
 
+The instrument template declares a bypass, because a host that bypasses a
+plugin with none stops calling its `process` and so hands it no note-off then.
+While bypassed its voices go on playing and reading every message, and the
+block is cleared after, so a key or a pedal let go during a bypass is let go
+when the bypass ends.
+
 A per-note controller belongs to its key, as MIDI 2.0's appendix on per-note
 messages reads it: a note starts from what its key's last note was left at, one
 other than pressure may come before its note does, and per-note management's

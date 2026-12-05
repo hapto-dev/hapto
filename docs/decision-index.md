@@ -1597,6 +1597,8 @@ move its line here; when a decision gains code, add one.
 - `examples/synth/src/lib.rs`: `SynthProcessor`
 - `examples/midi-probe/src/lib.rs`: `Probe`
 - `crates/cli/template/instrument/src/lib.rs.tmpl`: `self.voices.reset()`
+- `crates/cli/template/instrument/src/lib.rs.tmpl`: `bypass`, `block.audio.clear()`
+- test `crates/cli/template/instrument/tests/plugin.rs.tmpl`: `a_note_let_go_while_bypassed_is_silent_once_the_bypass_ends`
 - test `crates/midi/src/voices/tests.rs`: `a_reset_ends_every_note_and_keeps_what_a_sender_sets_once`
 - test `crates/midi/src/voices/tests.rs`: `a_key_the_sostenuto_holds_rings_on_when_struck_again`
 - `crates/midi/src/voices/poly.rs`: `notes_for`

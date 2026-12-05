@@ -1,9 +1,11 @@
 # {{name}}
 
 A Hapto instrument: a sine for each note a MIDI keyboard plays, at a level
-in dB. `Poly` gives each note one of its voices, and each voice renders by
-its note's `Expression`, in which every bend and tuning a host sends is
-already in the pitch.
+in dB, and a bypass. `Poly` gives each note one of its voices, and each voice
+renders by its note's `Expression`, in which every bend and tuning a host
+sends is already in the pitch. While bypassed the voices go on playing and
+are cleared from the output, so a key let go during a bypass is let go when
+it ends.
 
 - `cargo hapto dev` runs it as an app of its own while you edit it, played
   by every MIDI input the computer has. `cargo hapto dev --host` runs it

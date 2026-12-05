@@ -516,9 +516,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   workspace. `cargo hapto init` writes a new plugin crate, a gain with its page,
   a standalone binary and tests, with fresh ids, its Hapto crates from a
   checkout; `--instrument` writes an instrument instead, a sine for each note
-  on `Poly` with no page, whose tests play it at several block sizes. `cargo
-  hapto dev` runs the plugin's standalone binary with its page from Vite, and
-  rebuilds and restarts it after each change to Rust with its saved block kept;
+  on `Poly` with a level, a bypass and no page, whose tests play it at several
+  block sizes. While bypassed its voices go on reading every message and the
+  block is cleared, so a note-off or a pedal that comes then is not missed.
+  `cargo hapto dev` runs the plugin's standalone binary with its page from
+  Vite, and rebuilds and restarts it after each change to Rust with its saved
+  block kept;
   `--host` runs it in the dev host. `cargo hapto serve` runs the page's dev
   server alone, for the debug bundle in a real host. `cargo hapto build` writes
   a plugin crate's page map, builds its page and the crate in release, lays out
