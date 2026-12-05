@@ -756,9 +756,11 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
                 && note.hold == Hold::Key
                 && (note.on.id, note.on.key) == (off.id, off.key)
                 && note.is_on(off.group, off.channel)
-                && note.key_up(off, &self.channels, mpe)
             {
-                slot.voice.release(&off);
+                let release = note.key_up(off, &self.channels, mpe);
+                if release {
+                    slot.voice.release(&off);
+                }
             }
         }
     }
