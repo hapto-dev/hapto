@@ -30,6 +30,12 @@ use crate::message::{NoteOff, NoteOn};
 /// `impl<L: Layout> Voice<L> for Sine`. One written for a layout reaches its
 /// channels by name, such as `[left, right]` in a stereo bus.
 ///
+/// Open: a voice written for any layout needs its layout named to call its
+/// methods in a test of its own, as `Voice::<Mono>::start(&mut sine, &note)`.
+///
+/// Thread: audio. `Poly` calls a voice's methods from its own, so a voice
+/// allocates nothing, takes no lock and doesn't panic.
+///
 /// # Examples
 ///
 /// ```
@@ -75,6 +81,10 @@ use crate::message::{NoteOff, NoteOn};
 pub trait Voice<L: Layout = StereoOut> {
     /// Starts a note, on a voice that was idle or that `Poly` took from
     /// another note.
+    ///
+    /// The voice resets here everything that its sound depends on, such as
+    /// an oscillator's phase. A voice that went quiet still renders to the
+    /// end of its span, so what it left depends on the host's block size.
     fn start(&mut self, note: &NoteOn);
 
     /// Releases the note, which neither its key nor a pedal holds any more.

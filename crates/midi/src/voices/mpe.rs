@@ -33,35 +33,53 @@ impl Zones {
         }
     }
 
+    /// Returns the member channels of the zone whose master is `master`, or
+    /// none if it is no zone's master.
+    pub(super) fn members(self, master: Channel) -> impl Iterator<Item = Channel> {
+        let indices = if master == Channel::FIRST {
+            1..self.lower.saturating_add(1)
+        } else if master == LAST {
+            15_u8.saturating_sub(self.upper)..15
+        } else {
+            0..0
+        };
+        indices.map(Channel::from_wire)
+    }
+
     /// Sets the zone whose master is `channel` to `members` member channels,
     /// as an MPE Configuration Message does, and shrinks the other zone if
     /// the two would overlap.
     ///
-    /// Returns the zone's member channels, whose bend ranges go back to MPE's
-    /// default, or `None` if `channel` is no zone's master.
-    pub(super) fn configure(
-        &mut self,
-        channel: Channel,
-        members: u8,
-    ) -> Option<impl Iterator<Item = Channel>> {
+    /// Returns whether `channel` is a zone's master.
+    pub(super) fn configure(&mut self, channel: Channel, members: u8) -> bool {
         let members = members.min(15);
         let room = 14_u8.saturating_sub(members);
-        let indices = if channel == Channel::FIRST {
+        if channel == Channel::FIRST {
             self.lower = members;
             if members > 0 {
                 self.upper = self.upper.min(room);
             }
-            1..members.saturating_add(1)
         } else if channel == LAST {
             self.upper = members;
             if members > 0 {
                 self.lower = self.lower.min(room);
             }
-            15_u8.saturating_sub(members)..15
         } else {
-            return None;
+            return false;
+        }
+        true
+    }
+
+    /// Returns whether going from these zones to `new` changes a zone that
+    /// holds `channel`, as its master or a member, before or after.
+    pub(super) fn changes(self, new: Zones, channel: Channel) -> bool {
+        let index = channel.index();
+        let lower = |zones: Zones| zones.lower > 0 && index <= usize::from(zones.lower);
+        let upper = |zones: Zones| {
+            zones.upper > 0 && index >= 15_usize.saturating_sub(usize::from(zones.upper))
         };
-        Some(indices.map(Channel::from_wire))
+        (self.lower != new.lower && (lower(self) || lower(new)))
+            || (self.upper != new.upper && (upper(self) || upper(new)))
     }
 }
 
@@ -102,12 +120,12 @@ mod tests {
     #[test]
     fn a_configuration_message_shrinks_the_zone_it_would_overlap() {
         let mut zones = Zones::LOWER_15;
-        let reset: Vec<u8> = zones
-            .configure(Channel::number(16), 3)
-            .expect("16 is the upper zone's master")
+        assert!(zones.configure(Channel::number(16), 3), "the upper master");
+        let members: Vec<u8> = zones
+            .members(Channel::number(16))
             .map(Channel::wire)
             .collect();
-        assert_eq!(reset, [12, 13, 14], "channels 13 to 15");
+        assert_eq!(members, [12, 13, 14], "channels 13 to 15");
         assert_eq!(zones.master(Channel::number(13)), Some(Channel::number(16)));
         assert_eq!(zones.master(Channel::number(12)), Some(Channel::FIRST));
         assert_eq!(zones.master(Channel::number(14)), Some(Channel::number(16)));
@@ -121,6 +139,27 @@ mod tests {
         // A zone of no members is off.
         zones.configure(Channel::FIRST, 0);
         assert_eq!(zones.master(Channel::number(2)), None);
-        assert!(zones.configure(Channel::number(5), 4).is_none());
+        assert_eq!(zones.members(Channel::FIRST).count(), 0);
+        assert!(!zones.configure(Channel::number(5), 4));
+        assert_eq!(zones.members(Channel::number(5)).count(), 0);
+    }
+
+    #[test]
+    fn a_change_touches_the_channels_of_the_zone_it_changes_before_and_after() {
+        let old = Zones { lower: 7, upper: 0 };
+        let touched = |new: Zones| -> Vec<u8> {
+            let channels = (1..=16).filter(|&n| old.changes(new, Channel::number(n)));
+            channels.collect()
+        };
+        assert_eq!(touched(old), [] as [u8; 0]);
+        assert_eq!(touched(Zones { lower: 7, upper: 3 }), [13, 14, 15, 16]);
+        assert_eq!(
+            touched(Zones { lower: 3, upper: 0 }),
+            [1, 2, 3, 4, 5, 6, 7, 8]
+        );
+        assert_eq!(
+            touched(Zones { lower: 0, upper: 0 }),
+            [1, 2, 3, 4, 5, 6, 7, 8]
+        );
     }
 }

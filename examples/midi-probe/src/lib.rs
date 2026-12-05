@@ -95,6 +95,12 @@ impl Processor for Probe {
         midi_out.thru(block.midi);
         self.voices.play((block.audio, block.midi))
     }
+
+    fn reset(&mut self) {
+        // A note or pedal held when the host stopped processing doesn't
+        // sound on when it starts again.
+        self.voices.reset();
+    }
 }
 
 /// One sine and its envelope.
@@ -129,6 +135,7 @@ impl Tone {
 impl Voice for Tone {
     fn start(&mut self, note: &NoteOn) {
         (self.velocity, self.level, self.released) = (note.velocity, 0.0, false);
+        self.phase = 0.0;
     }
 
     fn release(&mut self, _: &NoteOff) {

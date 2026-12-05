@@ -52,9 +52,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   processor in `AnyLayout`. The audio types are in a new core crate,
   `hapto-audio`, which `hapto-host` re-exports, with `AudioBuf`, audio of its
   own for tests. Every layout's frame takes a mono voice's sample into each
-  of its channels with `AddSample::add`. `Width` names the layouts' widths,
-  `STEREO_OUT` beside `MONO` and `STEREO`, and the C interface's test host's
-  `activate` takes its frames as a `usize`, as a block counts them.
+  of its channels with `AddSample::add`, or at a gain per channel with
+  `AddSample::add_scaled`, and `Audio::reborrow` lends audio again. `Width`
+  names the layouts' widths, `STEREO_OUT` beside `MONO` and `STEREO`, and the
+  C interface's test host's `activate` takes its frames as a `usize`, as a
+  block counts them.
 - **Breaking.** `ProcessSetup` is made with `ProcessSetup::new`, with room for
   no MIDI until a test sets `max_events` or `max_out_events`, so the buses
   beyond the main one can join it later without breaking a caller.
@@ -256,23 +258,37 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto-midi`: an instrument's voices. `Poly` gives each note one of a
   plugin's `Voice`s, and `self.voices.play(block)` plays a block with them,
   cut at each message, answering `Status::Sleep` once none sounds; `handle`
-  and `render` do the two halves inside a loop over spans. Notes are named by
-  id, a key may sound twice, a voice is taken idle first, then released,
-  then held by a pedal alone, then the oldest, and controllers 120 to 127 act
-  as MIDI 1.0 defines them. A voice renders by its note's `Expression`: its
+  and `render` do the two halves inside a loop over spans. `Spans` and `Span`
+  are hapto-midi's now, and `Status` hapto-audio's, both re-exported where
+  they were. `reset`, for a processor's reset, frees every voice and lets go
+  of the bends, a key's per-note bend among them, the pressures and pedals a
+  performance left, and keeps the ranges, tunings, zones and other
+  controllers a sender set once, a key's other per-note controllers among
+  them. Notes are named by id on their key, a host's id used again names
+  its newest note, a key may sound twice, a voice is taken idle first, then
+  released, then held by a pedal alone, then the oldest, a key the sostenuto
+  pedal holds rings on when struck again, and controllers 120 to 127 act as
+  MIDI 1.0 defines them. A voice renders by its note's `Expression`: its
   pitch from its key in a `Tuning`, or its own, with every bend, range and
   tuning added, its pressure, timbre, pan and damper, which follows half
   pedal, and any controller with `get`, the note's own before its channel's.
   Per-note controllers belong to the key, as MIDI 2.0 keeps them, but for a
   note its host names, and one that names no note reaches every note on its
-  key that per-note management hasn't detached. It renders into a
-  `VoiceAudio`, the span's audio in the processor's layout, whose frames place
-  a mono voice by its pan.
+  key that per-note management hasn't detached. A note's pressure stays with
+  it, so the key's next note starts unpressed, and a pitch its note-on
+  carries beats its key's. It renders into a `VoiceAudio`, the span's audio
+  in the processor's layout, whose frames place a mono voice by its pan.
   `Voice`, `Poly` and `VoiceAudio` are for `StereoOut` unless they name
-  another layout, so a stereo voice is `impl Voice for Sine`.
+  another layout, so a stereo voice is `impl Voice for Sine`. A voice resets
+  in `start` everything its sound depends on, since one that went quiet still
+  renders to the end of its span.
   `Poly::with_mpe` turns MPE on: a lower zone of 15 member channels, moved by
-  an MPE Configuration Message, each member's note bent by its own channel
-  and its master's and held by its master's pedals.
+  an MPE Configuration Message, which releases the notes on the zones it
+  changes and returns a channel that joins or leaves a zone to rest, at a
+  bend range of 2 once it is in none. A member's note is bent by its
+  master's channel and by its own until its note-off or a zone change ends
+  it, and held by its master's pedals, and a bend range sent on one member is
+  set for its whole zone.
 - `hapto-host`: `play::Play`, under `test-host`, plays an instrument in a test
   with no host: MIDI 1.0's bytes through a host's upgrade, MIDI 2.0's
   messages and notes named as VST3 names them, at any block sizes, into a
@@ -280,10 +296,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   turns on `standalone`, which `Play` plays through.
 - `examples/synth`: a polyphonic synth on `Poly`, as a VST3 module and an app
   of its own, whose tests hold a phrase to one sound in every form a host
-  sends it and at every block size.
-  `AddSample::add_scaled` adds a sample at a gain per channel, and
-  `Audio::reborrow` lends audio again. `Spans` and `Span` are hapto-midi's,
-  and `Status` hapto-audio's, both re-exported where they were.
+  sends it and at every block size. It, the MIDI probe and the instrument
+  template end every note in their processor's reset.
 - `hapto-midi-devices`: the computer's MIDI devices as UMP, for an app that runs
   a plugin with no host. A device is named by an id that survives the system's
   renumbering, the list's changes are told at the main thread's tick, and each

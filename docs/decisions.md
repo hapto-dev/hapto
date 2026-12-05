@@ -3925,8 +3925,9 @@ way with a macro.
 takes `AnyLayout` until that set is designed. A `Frame` in `AnyLayout` is
 built and walked a slot at a time: the instruction-count benchmarks put a
 mono source added through 512 stereo frames at about 80 times a gain walked
-by channel. It is to be made cheaper before voices are built on it. A loop
-that does the same to every sample of a wide bus falls behind by frame: to
+by channel. Voices are built on typed layouts instead (D117), so it stays as
+slow until a plugin needs it faster. A loop that does the same to every
+sample of a wide bus falls behind by frame: to
 vectorise it, LLVM checks at run time that no two channels overlap, and at
 16 channels it needs more checks than it makes, so the loop runs a sample at
 a time, about 6 times a walk by channel. Walked inside a function that takes
@@ -4486,25 +4487,51 @@ holds, then one whose key is held, the oldest of each first. A second note-on
 on a key that sounds starts a second note beside the first, as MIDI 2.0 and a
 merged track send, but a note only a pedal holds is released when its key is
 struck again, as JUCE does, so repeated notes under the pedal do not pile up.
-A note-off ends the note it names by id. The sustain pedal is continuous: a
-voice is released once neither its key nor a pedal holds it, and the
-expression's damper follows half pedal. The sostenuto pedal holds the notes
-whose keys are down as it goes down. All Sound Off frees a channel's voices at
-once, Reset All Controllers resets what MIDI 1.0's recommended practice resets
-and none of MIDI 2.0's per-note controllers but pressure, and All Notes Off
-and the mode messages end the notes whose keys are held, within their group.
+A note-off ends the note that its id names on its key, so notes that share an
+id, as `NoteOn::new` makes them, end one key at a time. The sustain pedal is
+continuous: a voice is released once neither its key nor a pedal holds it, and
+the expression's damper follows half pedal. The sostenuto pedal holds the
+notes whose keys are down as it goes down, and a key it holds, struck again,
+rings on while the pedal stays down, as a piano's does, because the new note
+takes the pedal's hold from the note it lets go. All Sound Off frees a
+channel's voices at once, Reset All Controllers resets what MIDI 1.0's
+recommended practice resets and none of MIDI 2.0's per-note controllers but
+pressure, and All Notes Off and the mode messages end the notes whose keys are
+held, within their group.
+
+`Poly::reset` is for a processor's reset, after a host stops processing. It
+frees every voice with no release and returns each channel's bend, pressure
+and pedals and every key's per-note bend to rest, so nothing that sounded
+before the stop sounds on after it. It keeps what a sender sets once and
+doesn't send again: the ranges, the tunings, volume, pan, the sound
+controllers, the MPE zones and each key's other per-note controllers,
+such as a tuning table that a MIDI 2.0 sender sends once as a per-note pitch
+for each key, or a drum kit's pan for each key. It keeps the modulation wheel
+and expression too, because a player leaves them where they are and a
+keyboard sends neither until it moves, so clearing them would stop a vibrato
+and jump the level to full at each stop. So it is not Reset All Controllers,
+which a sender chooses to send. The example synth, the MIDI probe and the
+instrument template call it from their processor's reset.
 
 A per-note controller belongs to its key, as MIDI 2.0's appendix on per-note
 messages reads it: a note starts from what its key's last note was left at, one
-may come before its note does, and per-note management's reset returns the key
-to the defaults, the sounding note too unless it was detached. A per-note
+other than pressure may come before its note does, and per-note management's
+reset returns the key to the defaults, the sounding note too unless it was
+detached. Two things stay with a note. Its pressure is its own, so the key's
+next note starts with none of its own and reads its channel's, because the
+specification assumes pressure back at 0 when a note ends, and a
+drum module that chokes a cymbal at full pressure never sends that 0, which
+would otherwise mute the cymbal's next hit. A pitch that its note-on carries
+beats the one its key was left at, since it is the newer. A per-note
 message that names no note, as a MIDI 1.0 keyboard's poly aftertouch does, is
 for every note on its key that per-note management hasn't detached, releasing
 ones included, as `NoteKey` says (D116). So `Poly` keeps whether each note was
 detached, since the decoder doesn't. A table of the 256 keys last written
 keeps them, made with the `Poly`. A note its host names, as VST3's are, starts
 from the defaults and keeps its own alone, since such a host means each note's
-expression for that note.
+expression for that note. A message with a host's id is for the newest note
+with that id on its key, a releasing one included when it is the newest,
+because a host may give a new note the id of one still in its release.
 
 `Expression` is what a note plays at, worked out for each span. Its pitch
 starts from its key in the `Poly`'s `Tuning`, equal temperament unless the
@@ -4524,25 +4551,42 @@ layout with a gain for each channel from the note's pan, by the balanced law
 of JUCE's default: full level on both sides at the centre, and a side fading
 as the note moves away from it. Its frames add a mono voice's sample at those
 gains through `AddSample::add_scaled`, so a voice in any layout is placed with
-no code of its own, and one that places itself, a stereo sampler say, writes
-`audio_mut`. A voice's own test makes an `Expression::at` a key and a
-`VoiceAudio` of its own, with no `Poly`.
+no code of its own, and one that places itself, such as a voice that plays a
+stereo recording, writes `audio_mut`. A voice's own test makes an
+`Expression::at` a key and a `VoiceAudio` of its own, with no `Poly`.
 
 MPE is off until a plugin turns it on with `Poly::with_mpe`, a code hook on
 the `Poly` rather than a setting. With it on, each group starts with MPE's
 default layout, a lower zone of 15 member channels under channel 1, and an MPE
 Configuration Message, registered controller 0/6 on a zone's master, moves the
 zones, shrinking one the other would overlap, and returns the zone's bend
-ranges to MPE's 48 semitones for its members and 2 for its master. A note on a
-member channel reads its bend, pressure and controllers from its own channel,
-adds its master's bend to its pitch, answers its master's pedals and its notes
-off and sound off messages, and reads a controller its own channel has not set
-from its master's. With it off, a configuration message changes nothing.
+ranges to MPE's 48 semitones for its members and 2 for its master. A
+configuration message that changes a zone releases at once the notes on that
+zone's channels, as they were and as they become, whatever holds them, and
+returns the bend, pressure and pedals of each channel that joins or leaves a
+zone's members to rest, at MIDI 1.0's bend range of 2 once it is in no zone.
+It does both because MPE asks a receiver to stop the notes and reset the
+controls of a channel that enters or leaves its control. Otherwise a note that
+its old master's pedal held would hang, and a plain keyboard on a channel that
+left would bend by a member's 48 semitones. A bend range sent on any member
+channel sets every member of its zone, since MPE allows a zone's members no
+range of their own. A note on a member channel reads its bend, pressure and
+controllers from its own channel, adds its master's bend to its pitch, answers
+its master's pedals and its notes off and sound off messages, and reads a
+controller its own channel has not set from its master's. From its note-off,
+or from a zone change that releases it, it keeps
+the bend, pressure and timbre that its channel had then, as MPE says a
+released note must, because the controller gives the channel to its next note
+while a pedal or a long release still sounds this one. It keeps that bend in
+semitones, so a bend range sent while it rings doesn't move it. Its master's
+bend still reaches it. With MPE off, a configuration message changes nothing.
 
 `Poly::new` allocates the voices and the tables. `play`, `handle` and `render`
 allocate nothing and never panic. A voice adds nothing once it is done, since
 `Poly` frees it after the span it rendered, and a sound that went on would
-change with the host's block size.
+change with the host's block size. For the same reason a voice resets in
+`start` everything its sound depends on, such as its phase, because a voice
+that went quiet still renders to the end of its span.
 
 `hapto-host`'s `play::Play`, under its `test-host` feature, plays a plugin in a
 test as an exporter does, through the standalone exporter's engine: MIDI 1.0's
@@ -4551,6 +4595,12 @@ named as VST3 names them, with their tuning and pressure, each at a frame of
 the whole play, in blocks of any sizes, into a `Sound`. The example synth's
 tests hold a phrase to the same sound, bit for bit, in every form and at every
 block size.
+
+**Open.** A voice written for any layout, `impl<L: Layout> Voice<L>`, needs
+its layout named to call its methods in a test of its own. `Poly::play` does
+not read the block's count of lost messages, so a note-off among them leaves
+its note sounding until All Notes Off, All Sound Off, a reset or a steal ends
+it.
 
 **Alternatives.** The alternatives were voices rendering in `AnyLayout`, whose
 frames are some 80 times slower than a typed layout's; a scratch buffer for

@@ -107,6 +107,43 @@ impl ChannelState {
             self.controls.put(usize::from(controller), value);
         }
     }
+
+    /// Returns the bend, the pressure and the four pedals to rest.
+    pub(super) fn rest(&mut self) {
+        self.bend = Centred::CENTRE;
+        self.pressure = 0.0;
+        for pedal in [
+            number::SUSTAIN,
+            number::PORTAMENTO,
+            number::SOSTENUTO,
+            number::SOFT,
+        ] {
+            self.controls.clear(usize::from(pedal));
+        }
+    }
+}
+
+/// What a note on an MPE member channel keeps of its channel from its
+/// note-off, when MPE gives the channel to the next note.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Kept {
+    /// The bend in semitones, at the bend range of the moment, so a range
+    /// sent later doesn't move the note.
+    pub(super) bend: f32,
+    pub(super) pressure: f32,
+    /// The brightness (74), if the channel had one.
+    pub(super) timbre: Option<f32>,
+}
+
+impl Kept {
+    /// Returns what `channel` holds now.
+    pub(super) fn of(channel: &ChannelState) -> Self {
+        Kept {
+            bend: channel.bend.get() * channel.bend_range,
+            pressure: channel.pressure,
+            timbre: channel.controls.get(usize::from(number::BRIGHTNESS)),
+        }
+    }
 }
 
 /// Every group's channels, boxed because they are too large for a stack.
@@ -138,6 +175,10 @@ impl Channels {
     )]
     pub(super) fn of_mut(&mut self, group: Group, channel: Channel) -> &mut ChannelState {
         &mut self.0[slot(group, channel)]
+    }
+
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = &mut ChannelState> {
+        self.0.iter_mut()
     }
 }
 
@@ -198,7 +239,8 @@ impl From<NoteKey> for Place {
 /// The per-note controllers of the keys that have any.
 ///
 /// MIDI 2.0 keeps them for the key, so a note starts from the values its key
-/// was left at, and a controller may come before its note.
+/// was left at, and a controller may come before its note. A note's pressure
+/// is its own and never kept here, so each note starts unpressed.
 #[derive(Debug)]
 pub(super) struct Keys {
     entries: Box<[KeyEntry]>,
@@ -272,20 +314,12 @@ impl Keys {
         }
     }
 
-    /// Returns the controllers of every key on `channel` of `group`.
-    pub(super) fn on_channel(
-        &mut self,
-        group: Group,
-        channel: Channel,
-    ) -> impl Iterator<Item = &mut NoteControls> {
-        self.entries
-            .iter_mut()
-            .filter(move |entry| {
-                entry
-                    .place
-                    .is_some_and(|place| place.group == group && place.channel == channel)
-            })
-            .map(|entry| &mut entry.controls)
+    /// Returns every key's per-note bend to the centre, and keeps the rest of
+    /// what each key was set to.
+    pub(super) fn centre_bends(&mut self) {
+        for entry in self.entries.iter_mut() {
+            entry.controls.bend = Centred::CENTRE;
+        }
     }
 }
 

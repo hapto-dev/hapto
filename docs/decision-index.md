@@ -1582,16 +1582,34 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d117-an-instruments-voices)
 
-- `crates/midi/src/voices/mod.rs`: module, `Voice`
-- `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`, `Hold`, `Sounding::rank`, `Sounding::takes`, `Poly::each_note`, `Poly::detach`, `Poly::reset_key`, `ToPlay`
+- `crates/midi/src/voices/mod.rs`: module, `Voice`, `Voice::start`
+- `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`, `Hold`, `Sounding::rank`, `Sounding::takes`, `Poly::each_note`, `Poly::each_note_and_key`, `Poly::detach`, `Poly::reset_key`, `ToPlay`
 - `crates/midi/src/voices/state.rs`: module, `ChannelState`, `NoteControls`, `Keys`, `NOTE_CONTROLS`
 - `crates/midi/src/voices/expression.rs`: module, `Expression`, `Expression::get`, `Expression::modulated`
 - `crates/midi/src/voices/audio.rs`: module, `VoiceAudio`, `VoiceFrame`
 - `crates/midi/src/voices/tuning.rs`: module, `Tuning`
-- `crates/midi/src/voices/mpe.rs`: module, `Zones`, `Zones::configure`, `master_of`
-- `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`
-- test `crates/midi/src/voices/tests.rs`: `mpe_is_off_until_the_plugin_turns_it_on`, `a_configuration_message_moves_the_zones_and_resets_their_bend_ranges`
+- `crates/midi/src/voices/mpe.rs`: module, `Zones`, `Zones::configure`, `Zones::members`, `Zones::changes`, `master_of`
+- `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`, `Sounding::key_up`, `Poly::bend_range`, `Poly::end_changed_zone`
+- `crates/midi/src/voices/state.rs`: `Kept`
+- `crates/midi/src/voices/poly.rs`: `Poly::reset`
+- `crates/midi/src/voices/state.rs`: `ChannelState::rest`, `Keys::centre_bends`
+- `examples/synth/src/lib.rs`: `SynthProcessor`
+- `examples/midi-probe/src/lib.rs`: `Probe`
+- `crates/cli/template/instrument/src/lib.rs.tmpl`: `self.voices.reset()`
+- test `crates/midi/src/voices/tests.rs`: `a_reset_ends_every_note_and_keeps_what_a_sender_sets_once`
+- test `crates/midi/src/voices/tests.rs`: `a_key_the_sostenuto_holds_rings_on_when_struck_again`
+- `crates/midi/src/voices/poly.rs`: `notes_for`
+- test `crates/midi/src/voices/tests.rs`: `a_host_s_id_used_again_names_its_newest_note`, `a_note_off_ends_the_note_its_id_names_on_its_key`
+- test `crates/midi/tests/alloc_gate.rs`: `playing_voices_does_not_allocate`
+- test `examples/synth/tests/host.rs`: module, `a_note_held_as_the_host_stops_is_silent_when_it_starts_again`, `a_pedal_down_as_the_host_stops_is_up_when_it_starts_again`
+- `crates/midi/src/voices/expression.rs`: `Sources`
+- test `crates/midi/src/voices/tests.rs`: `mpe_is_off_until_the_plugin_turns_it_on`, `a_configuration_message_moves_the_zones_and_resets_their_bend_ranges`, `a_channel_that_leaves_a_zone_returns_to_rest_with_a_range_of_2`, `mpe_turned_off_returns_each_member_channel_to_rest_with_a_range_of_2`
+- test `crates/midi/src/voices/tests.rs`: `an_mpe_note_keeps_its_channel_s_expression_from_its_note_off`, `a_zone_change_ends_the_notes_that_a_master_s_pedal_holds`, `a_zone_change_ends_the_notes_that_a_master_s_sostenuto_holds`, `a_zone_change_ends_the_notes_on_the_zone_it_changes`, `a_bend_range_on_one_member_channel_sets_its_whole_zone`, `a_note_that_a_zone_change_ends_keeps_its_channel_s_expression`, `a_kept_bend_stays_where_it_was_when_the_zone_s_range_changes`
+- test `crates/midi/src/voices/mpe.rs`: `a_change_touches_the_channels_of_the_zone_it_changes_before_and_after`
+- test `crates/host/tests/mpe.rs`: module, `each_note_follows_the_member_channel_it_was_played_on`
 - test `crates/midi/src/voices/tests.rs`: `a_per_note_message_that_names_no_note_reaches_every_note_on_its_key`, `a_detached_note_keeps_its_values_when_its_key_s_change`, `a_reset_that_names_no_note_resets_the_notes_on_its_key`
+- test `crates/midi/src/voices/tests.rs`: `a_key_s_per_note_controllers_carry_to_its_next_note_until_it_is_reset`, `a_key_s_next_note_starts_unpressed`, `a_note_on_s_own_pitch_beats_the_one_its_key_was_left_at`
+- test `examples/synth/tests/synth.rs`: `a_key_s_next_note_starts_unpressed`
 - test `examples/midi-probe/tests/probe.rs`: `a_keys_pressure_that_no_host_named_reaches_the_note_on_it`
 - `crates/audio/src/frame.rs`: `AddSample`
 - `crates/audio/src/audio.rs`: `Audio::reborrow`

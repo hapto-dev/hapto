@@ -6,7 +6,8 @@ use crate::values::{Key, Pitch};
 /// sets a scale of its own.
 ///
 /// A note-on with MIDI 2.0's pitch attribute plays that pitch instead, and a
-/// per-note pitch message overrides both.
+/// per-note pitch message for the sounding note overrides both, as
+/// [`Expression::pitch`](super::Expression::pitch) says.
 ///
 /// Open: the MIDI Tuning Standard over SysEx, and the Piano Profile's
 /// temperament, are to come.

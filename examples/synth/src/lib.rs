@@ -76,6 +76,12 @@ impl Processor for SynthProcessor {
         // Sleeps once every voice is silent.
         self.voices.play(block)
     }
+
+    fn reset(&mut self) {
+        // A note or pedal held when the host stopped processing doesn't
+        // sound on when it starts again.
+        self.voices.reset();
+    }
 }
 
 /// One voice, a sine that fades out once nothing holds its note, with the
@@ -104,6 +110,7 @@ impl Sine {
 
 impl Voice for Sine {
     fn start(&mut self, note: &NoteOn) {
+        self.phase = 0.0;
         self.level = LEVEL * note.velocity;
         self.released = false;
     }
