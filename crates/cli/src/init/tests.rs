@@ -168,6 +168,28 @@ fn every_type_a_template_file_imports_is_taken() {
     assert!(read > 20, "the imports were read: {read}");
 }
 
+/// A name that no template uses any more refuses a plugin's name for no
+/// reason.
+#[test]
+fn every_taken_name_is_one_a_template_file_uses() {
+    let rust: Vec<&str> = FILES
+        .iter()
+        .chain(INSTRUMENT_FILES)
+        .filter(|(path, _)| path.ends_with(".rs"))
+        .map(|(_, text)| *text)
+        .collect();
+    let words = |text: &'static str| {
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|word| !word.is_empty())
+    };
+    for name in TAKEN {
+        let used = rust
+            .iter()
+            .any(|text| words(text).any(|word| word == *name));
+        assert!(used, "no template file uses {name}");
+    }
+}
+
 #[test]
 fn the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s() {
     let one = Identity::new("compressor", None, None, None, [1; 16]).expect("an identity");

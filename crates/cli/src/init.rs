@@ -110,7 +110,6 @@ const MADE: [&str; 3] = ["", "Params", "Processor"];
 /// - The names from Rust's prelude that it uses, which the type would shadow.
 /// - `Self`.
 const TAKEN: &[&str] = &[
-    "AddSample",
     "Asset",
     "Block",
     "Bool",
@@ -120,12 +119,9 @@ const TAKEN: &[&str] = &[
     "Clone",
     "Debug",
     "Editor",
-    "Err",
     "Expression",
     "Float",
-    "Message",
     "None",
-    "NoteId",
     "NoteOff",
     "NoteOn",
     "Ok",
