@@ -289,6 +289,14 @@ Nothing is released yet. Not built: the CLAP exporter.
   `Sync` alike on every system. WinMM is its backend on Windows, ALSA's
   sequencer on Linux, and CoreMIDI on macOS. On Linux and macOS, a MIDI 2.0
   device's packets come in as the device sent them, on its own groups.
+- `hapto-midi-devices`: on Windows, a list can read through Windows MIDI
+  Services on Windows 11 25H2 and later, where the PC has the service's API.
+  `MidiApi` names the APIs, `Devices::api` returns the API that a list reads
+  through, and `Devices::with_api` reads through the API that an app asks for,
+  or returns an `ApiError` that says why it can't. `hapto-standalone`'s
+  `App::with_midi_api` sets it for an app, so an app can stay on WinMM. Open:
+  Windows MIDI Services lists no devices yet, so `Devices::new` stays on WinMM,
+  and a PC has the service's API only from Microsoft's DLL beside the app.
 - `hapto-ump`: `Upgrade::reset` forgets what an upgrade holds, in place, for a
   new source.
 - `hapto-ump`: Universal MIDI Packets: a fixed-capacity event list per block,

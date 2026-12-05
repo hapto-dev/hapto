@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::backend;
 use crate::id::{Device, DeviceId, Direction};
+use crate::{ApiError, MidiApi};
 
 /// The list of the computer's MIDI devices, on the main thread.
 ///
@@ -16,10 +17,13 @@ use crate::id::{Device, DeviceId, Direction};
 /// seconds after each read, because a system's list can lag behind its
 /// notification. Without notifications, the tick reads it every two seconds.
 ///
+/// A list is read through one [`MidiApi`] for its whole life, and
+/// [`api`](Self::api) returns that API.
+///
 /// It stays on the thread that made it, on every system.
 ///
-/// Open: only WinMM, ALSA and CoreMIDI are built, so elsewhere the list is
-/// empty.
+/// Open: only WinMM, Windows MIDI Services, ALSA and CoreMIDI are built, so
+/// elsewhere the list is empty. Windows MIDI Services lists no devices yet.
 ///
 /// # Examples
 ///
@@ -41,8 +45,9 @@ pub struct Devices {
     list: Vec<Device>,
     /// Set from the system's thread when the list may have changed.
     marked: Arc<AtomicBool>,
-    /// Keeps notifications coming, or `None` where the backend has none.
-    _watch: Option<backend::Watch>,
+    /// Reads the list, and keeps the notifications that set `marked`
+    /// coming, or `None` where the crate has no backend for this system.
+    reader: Option<backend::Reader>,
     looks: Looks,
     _thread: crate::OnItsThread,
 }
@@ -86,19 +91,73 @@ impl Default for Devices {
 }
 
 impl Devices {
-    /// Reads the system's list and starts watching it.
+    /// Reads the system's list through the best API that the computer has,
+    /// and starts watching it.
+    ///
+    /// That is WinMM on Windows and ALSA's sequencer on Linux.
+    ///
+    /// Open: Windows MIDI Services lists no devices yet, so a list on Windows
+    /// reads through WinMM. Once it lists them, a list reads through Windows
+    /// MIDI Services wherever [`with_api`](Self::with_api) can open it.
     ///
     /// Thread: main.
     pub fn new() -> Devices {
         let marked = Arc::new(AtomicBool::new(false));
-        let watch = backend::Watch::new(Arc::clone(&marked));
+        let reader = backend::Reader::new(Arc::clone(&marked));
+        Devices::reading(reader, marked)
+    }
+
+    /// Reads the system's list through `api` and starts watching it.
+    ///
+    /// Windows MIDI Services opens when all of these hold:
+    ///
+    /// - Windows is Windows 11 25H2 or later.
+    /// - Windows has the service's API, or Microsoft's
+    ///   `Windows.Devices.Midi2.dll` is beside the app's EXE.
+    /// - Windows MIDI Services isn't set to its Legacy mode, and the service
+    ///   isn't turned off.
+    ///
+    /// In Windows MIDI Services' Hybrid mode, the list holds the devices on the
+    /// service's own driver and not those on older MIDI 1.0 drivers, which only
+    /// WinMM reaches.
+    ///
+    /// Thread: main.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the computer can't reach devices through `api`, such as
+    /// [`ApiError::NotOnThisSystem`] for another system's API.
+    ///
+    /// # Examples
+    ///
+    /// An app that keeps to WinMM where Windows MIDI Services is available,
+    /// and reads through the best API on other systems:
+    ///
+    /// ```
+    /// use hapto_midi_devices::{Devices, MidiApi};
+    ///
+    /// let devices = Devices::with_api(MidiApi::Winmm).unwrap_or_default();
+    /// ```
+    pub fn with_api(api: MidiApi) -> Result<Devices, ApiError> {
+        let marked = Arc::new(AtomicBool::new(false));
+        let reader = backend::Reader::with_api(api, Arc::clone(&marked))?;
+        Ok(Devices::reading(Some(reader), marked))
+    }
+
+    fn reading(reader: Option<backend::Reader>, marked: Arc<AtomicBool>) -> Devices {
         Devices {
-            list: backend::list(),
+            list: reader.as_ref().map_or_else(Vec::new, backend::Reader::list),
             marked,
-            looks: Looks::new(watch.is_some()),
-            _watch: watch,
+            looks: Looks::new(reader.as_ref().is_some_and(backend::Reader::is_watched)),
+            reader,
             _thread: crate::OnItsThread::default(),
         }
+    }
+
+    /// Returns the API that the list is read through, or `None` where the
+    /// crate has no backend for this system.
+    pub fn api(&self) -> Option<MidiApi> {
+        self.reader.as_ref().map(backend::Reader::api)
     }
 
     /// Returns every device, inputs then outputs, each in the system's order.
@@ -147,7 +206,10 @@ impl Devices {
 
     /// Reads the list now, and returns what came and went since the last read.
     fn refresh(&mut self) -> Changes {
-        let list = backend::list();
+        let list = self
+            .reader
+            .as_ref()
+            .map_or_else(Vec::new, backend::Reader::list);
         let changes = changed(&self.list, &list);
         self.list = list;
         changes

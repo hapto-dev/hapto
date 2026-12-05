@@ -25,13 +25,15 @@
 //! 1.0. Only an app links this crate, so a plugin in a host never sees a
 //! device.
 //!
-//! The backends are WinMM on Windows, ALSA's sequencer on Linux and CoreMIDI on
-//! macOS. The WinMM backend carries only MIDI 1.0. The other two send MIDI 1.0
-//! and read both MIDI 1.0 and MIDI 2.0, on Linux only where the kernel and
-//! alsa-lib support UMP. Elsewhere the list is empty and no input or output
-//! opens.
+//! The backends are WinMM and Windows MIDI Services on Windows, ALSA's
+//! sequencer on Linux and CoreMIDI on macOS. [`Devices::new`] picks the API
+//! that a list reads through, and [`Devices::with_api`] reads through the one
+//! that an app asks for. WinMM carries only MIDI 1.0. ALSA's sequencer and
+//! CoreMIDI send MIDI 1.0 and read both MIDI 1.0 and MIDI 2.0, on Linux only
+//! where the kernel and alsa-lib support UMP. Elsewhere the list is empty and
+//! no input or output opens.
 //!
-//! Open: a backend for Windows MIDI Services.
+//! Open: Windows MIDI Services lists and opens no devices yet.
 //!
 //! # Examples
 //!
@@ -69,6 +71,7 @@
     reason = "a system boundary: every block says why it holds"
 )]
 mod alsa;
+mod api;
 #[cfg(all(test, hapto_backend, not(windows)))]
 mod backend_tests;
 mod clock;
@@ -83,6 +86,12 @@ mod error;
 mod held;
 mod id;
 mod inputs;
+#[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "a system boundary: every hand-written block says why it holds, and the generated bindings are windows-bindgen's"
+)]
+mod midi_services;
 #[cfg(not(hapto_backend))]
 mod none;
 mod outputs;
@@ -91,6 +100,8 @@ mod ring;
 // Only a backend's output starts a thread that a close may leave behind.
 #[cfg(any(windows, test))]
 mod thread;
+#[cfg(windows)]
+mod windows_backend;
 #[cfg(windows)]
 #[allow(
     unsafe_code,
@@ -109,7 +120,7 @@ use coremidi as backend;
 #[cfg(not(hapto_backend))]
 use none as backend;
 #[cfg(windows)]
-use winmm as backend;
+use windows_backend as backend;
 
 // Each public type is `Send` and `Sync`, or not, alike on every system, so
 // no backend changes them. A marker field takes away what a type must not
@@ -127,6 +138,8 @@ const _: () = {
     send_and_sync::<Direction>();
     send_and_sync::<Changes>();
     send_and_sync::<Instant>();
+    send_and_sync::<MidiApi>();
+    send_and_sync::<ApiError>();
     send_and_sync::<OpenError>();
 };
 
@@ -138,6 +151,7 @@ type OnItsThread = std::marker::PhantomData<*const ()>;
 /// between two, `Send` and not `Sync`.
 type OneThreadAtATime = std::marker::PhantomData<std::cell::Cell<()>>;
 
+pub use api::{ApiError, MidiApi};
 pub use clock::Instant;
 pub use devices::{Changes, Devices};
 pub use error::OpenError;

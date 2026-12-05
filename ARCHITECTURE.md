@@ -102,10 +102,13 @@ reading how Hapto works inside, start with
   to, sent at its frames by a thread of each output's own (`outputs.rs`,
   `outputs/feed.rs`), the ring between the threads, either way, whose marks
   tell a loss, a new device and a close (`ring.rs`), the table of what a port
-  holds down, which a close or a loss ends (`held.rs`), and the backends:
-  WinMM (`winmm/`), ALSA's sequencer (`alsa/`) and CoreMIDI (`coremidi/`). The
-  ALSA and CoreMIDI backends start and stop a device's thread with one worker
-  (`worker.rs`).
+  holds down, which a close or a loss ends (`held.rs`), and the backends. On
+  Windows they are WinMM (`winmm/`) and Windows MIDI Services
+  (`midi_services/`, whose bindings `cargo xtask gen` writes), and
+  `windows_backend.rs` chooses between them when a list is made, through the
+  API that `api.rs` names. On Linux the backend is ALSA's sequencer (`alsa/`),
+  and on macOS it is CoreMIDI (`coremidi/`). The ALSA and CoreMIDI backends
+  start and stop a device's thread with one worker (`worker.rs`).
 - `crates/standalone`: `hapto-standalone`, the plugin as an app of its own, on
   Windows, Linux and macOS: the standalone exporter's instance, its editor in a
   winit window, and a test signal through it to the system's audio output
@@ -276,8 +279,8 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   and undoing it writes that value.
 - `unsafe` is denied workspace-wide. Only `host`'s `vst3`, `cabi`, `au` and
   `standalone` modules and the `boundary`, `engine` and `faults` modules they
-  share allow it, and `midi-devices`' system backends (`winmm`, `alsa`,
-  `coremidi`), with a `// SAFETY:` comment on every block.
+  share allow it, and `midi-devices`' system backends (`winmm`, `midi_services`,
+  `alsa`, `coremidi`), with a `// SAFETY:` comment on every hand-written block.
 - A panic never unwinds into a host. An exporter catches it at the entry point,
   counts it as a fault, and a processor that panicked plays silence until the
   next activation. The first fault of each kind in an instance is reported as a
@@ -374,6 +377,10 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 ## Decided, not built
 
 - The JUCE adapter's own editor, which brings the page to AU hosts.
+- Windows MIDI Services' devices: the backend lists and opens none yet. Its
+  endpoints become devices as ALSA's ports do, one connection serves each
+  endpoint, and `cargo hapto` puts Microsoft's DLL beside an app's EXE when the
+  app turns that on.
 - MIDI-CI: a VST3 host speaks it for the plugin, which states what it supports
   through VST3's interfaces. Everywhere else a core crate, `hapto-ci`, answers
   with UMP in and out, SysEx7 included, through the C interface and CLAP. Open:
