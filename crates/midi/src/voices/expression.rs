@@ -2,7 +2,7 @@
 
 use hapto_params::Float;
 
-use super::state::{ChannelState, NoteControls};
+use super::state::{ChannelState, Kept, NoteControls};
 use super::tuning::Tuning;
 use crate::controller::{self, Address, Controller, ControllerValue};
 use crate::message::NoteOn;
@@ -67,10 +67,14 @@ pub struct Expression<'a> {
 /// A note's controller sources: its own, its channel's and its MPE zone
 /// master's.
 #[derive(Debug, Clone, Copy)]
-struct Sources<'a> {
-    own: &'a NoteControls,
-    channel: &'a ChannelState,
-    master: Option<&'a ChannelState>,
+pub(super) struct Sources<'a> {
+    pub(super) own: &'a NoteControls,
+    pub(super) channel: &'a ChannelState,
+    /// What a note on an MPE member channel kept of its channel at its
+    /// note-off, which stands in for the channel's bend, pressure and
+    /// timbre.
+    pub(super) kept: Option<&'a Kept>,
+    pub(super) master: Option<&'a ChannelState>,
 }
 
 impl Sources<'_> {
@@ -78,10 +82,23 @@ impl Sources<'_> {
     /// that has one.
     fn control(&self, number: u8) -> Option<f32> {
         let address = Address::Control(number);
+        let channel = match self.kept {
+            Some(kept) if number == controller::number::BRIGHTNESS => kept.timbre,
+            _ => self.channel.control(address),
+        };
         self.own
             .control(number)
-            .or_else(|| self.channel.control(address))
+            .or(channel)
             .or_else(|| self.master?.control(address))
+    }
+
+    fn bend(&self) -> Centred {
+        self.kept.map_or(self.channel.bend, |kept| kept.bend)
+    }
+
+    fn pressure(&self) -> f32 {
+        self.kept
+            .map_or(self.channel.pressure, |kept| kept.pressure)
     }
 }
 
@@ -101,15 +118,14 @@ impl Expression<'static> {
 }
 
 impl<'a> Expression<'a> {
-    /// Returns what `note` plays at, from its own controllers, its channel's
-    /// and its zone master's.
-    pub(super) fn of(
-        note: &NoteOn,
-        own: &'a NoteControls,
-        (channel, master): (&'a ChannelState, Option<&'a ChannelState>),
-        tuning: &Tuning,
-        damper: f32,
-    ) -> Self {
+    /// Returns what `note` plays at, from its `sources`.
+    pub(super) fn of(note: &NoteOn, sources: Sources<'a>, tuning: &Tuning, damper: f32) -> Self {
+        let Sources {
+            own,
+            channel,
+            master,
+            ..
+        } = sources;
         let start = match note.attribute.semitones() {
             Some(semitones) => semitones as f32,
             None => tuning.pitch(note.key).semitones(),
@@ -117,15 +133,10 @@ impl<'a> Expression<'a> {
         let base = own.pitch.map_or(start, Pitch::semitones);
         let pitch = base
             + own.bend.get() * channel.note_bend_range
-            + channel.bend.get() * channel.bend_range
+            + sources.bend().get() * channel.bend_range
             + channel.fine
             + channel.coarse
             + master.map_or(0.0, |master| master.bend.get() * master.bend_range);
-        let sources = Sources {
-            own,
-            channel,
-            master,
-        };
         let centred = |number: u8| {
             sources
                 .control(number)
@@ -133,7 +144,7 @@ impl<'a> Expression<'a> {
         };
         Expression {
             pitch: Pitch::new(pitch),
-            pressure: own.pressure.unwrap_or(channel.pressure),
+            pressure: own.pressure.unwrap_or(sources.pressure()),
             timbre: centred(controller::number::BRIGHTNESS),
             damper,
             pan: centred(controller::number::PAN),

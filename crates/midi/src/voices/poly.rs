@@ -7,9 +7,9 @@ use hapto_audio::{Audio, Status};
 
 use super::Voice;
 use super::audio::VoiceAudio;
-use super::expression::Expression;
+use super::expression::{Expression, Sources};
 use super::mpe::{Mpe, Zones, master_of};
-use super::state::{ChannelState, Channels, Keys, NoteControls, Place, note_slot};
+use super::state::{ChannelState, Channels, Kept, Keys, NoteControls, Place, note_slot};
 use super::tuning::Tuning;
 use crate::controller::{self, ControllerValue, number};
 use crate::message::{Message, NoteKey, NoteOff, NoteOn};
@@ -142,6 +142,9 @@ struct Sounding {
     detached: bool,
     started: u64,
     own: NoteControls,
+    /// What a note on an MPE member channel kept of its channel at its
+    /// note-off, or `None` while its key is held.
+    kept: Option<Kept>,
 }
 
 /// What still holds a note.
@@ -197,6 +200,27 @@ impl Sounding {
     /// `sustain` pedal.
     fn pedal_holds(&self, sustain: Pedal) -> bool {
         self.sostenuto || sustain.is_down()
+    }
+
+    /// Lets go of the note's key with `off` as its note-off, so that a pedal
+    /// holds it or it is released, and returns whether its voice is to be
+    /// released.
+    ///
+    /// A note on an MPE member channel keeps its channel's bend, pressure and
+    /// timbre from here on, because MPE gives the channel to the next note
+    /// once a note-off has come, while a pedal may still hold this one.
+    fn key_up(&mut self, off: NoteOff, channels: &Channels, mpe: Option<&Mpe>) -> bool {
+        let (group, channel) = (self.on.group, self.on.channel);
+        if master_of(mpe, group, channel).is_some() {
+            self.kept = Some(Kept::of(channels.of(group, channel)));
+        }
+        if self.pedal_holds(sustain(channels, mpe, &self.on)) {
+            self.hold = Hold::Pedal(off);
+            false
+        } else {
+            self.hold = Hold::Released;
+            true
+        }
     }
 }
 
@@ -276,13 +300,24 @@ impl<V, L> Poly<V, L> {
     ///
     /// Each group starts with MPE's default layout, a lower zone of 15
     /// member channels under channel 1, and an MPE Configuration Message
-    /// changes a group's zones. A member channel's bend range starts at
-    /// MPE's 48 semitones and its master's at 2, and a configuration message
-    /// resets a zone's ranges. A note on a member channel:
+    /// changes a group's zones. A configuration message that changes a zone
+    /// releases at once the notes on its channels, as they were and as they
+    /// become, whatever holds them, so that none is left where its old
+    /// master can't reach it.
+    ///
+    /// A member channel's bend range starts at MPE's 48 semitones and its
+    /// master's at 2, and a configuration message resets a zone's ranges. A
+    /// range sent on any member sets every member of its zone, because MPE
+    /// keeps one for them.
+    ///
+    /// A note on a member channel:
     ///
     /// - takes its bend, pressure and controllers from its own channel,
     ///   because MPE sends them for each note
-    /// - adds its master's bend to its pitch
+    /// - keeps its channel's bend, pressure and timbre from its note-off on,
+    ///   because MPE gives the channel to the next note then, even while a
+    ///   pedal still holds this one
+    /// - adds its master's bend to its pitch, its note-off notwithstanding
     /// - follows its master's pedals, All Notes Off and All Sound Off
     /// - reads a controller that its own channel hasn't set from its master.
     ///
@@ -389,9 +424,9 @@ fn configure(
     channel: Channel,
     members: u8,
 ) {
-    if let Some(members) = zones.configure(channel, members) {
+    if zones.configure(channel, members) {
         channels.of_mut(group, channel).bend_range = 2.0;
-        for member in members {
+        for member in zones.members(channel) {
             channels.of_mut(group, member).bend_range = 48.0;
         }
     }
@@ -499,7 +534,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
                 group,
                 channel,
                 semitones,
-            } => self.channels.of_mut(group, channel).bend_range = semitones,
+            } => self.bend_range(group, channel, semitones),
             Message::Pressure {
                 group,
                 channel,
@@ -533,8 +568,13 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
             let mpe = self.mpe.as_ref();
             let (channel, master) = sources(&self.channels, mpe, &note.on);
             let damper = note.damper(sustain(&self.channels, mpe, &note.on));
-            let expression =
-                Expression::of(&note.on, &note.own, (channel, master), &self.tuning, damper);
+            let sources = Sources {
+                own: &note.own,
+                channel,
+                kept: note.kept.as_ref(),
+                master,
+            };
+            let expression = Expression::of(&note.on, sources, &self.tuning, damper);
             let mut audio = VoiceAudio::new(out.reborrow(), expression.pan);
             slot.voice.render(&expression, &mut audio);
             if slot.voice.is_done() {
@@ -580,23 +620,21 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
             detached: false,
             started: self.clock,
             own,
+            kept: None,
         });
         slot.voice.start(&on);
     }
 
     fn end(&mut self, off: NoteOff) {
+        let mpe = self.mpe.as_ref();
         for slot in self.slots.iter_mut() {
             if let Some(note) = &mut slot.note
                 && note.hold == Hold::Key
                 && note.on.id == off.id
                 && note.is_on(off.group, off.channel)
+                && note.key_up(off, &self.channels, mpe)
             {
-                if note.pedal_holds(sustain(&self.channels, self.mpe.as_ref(), &note.on)) {
-                    note.hold = Hold::Pedal(off);
-                } else {
-                    note.hold = Hold::Released;
-                    slot.voice.release(&off);
-                }
+                slot.voice.release(&off);
             }
         }
     }
@@ -641,6 +679,22 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
         }
     }
 
+    /// Sets the bend range of `channel` or, on an MPE member channel, of
+    /// every member of its zone, since MPE keeps one range for a zone's
+    /// members.
+    fn bend_range(&mut self, group: Group, channel: Channel, semitones: f32) {
+        let zones = self.mpe.as_ref().and_then(|mpe| mpe.get(group.index()));
+        if let Some(&zones) = zones
+            && let Some(master) = zones.master(channel)
+        {
+            for member in zones.members(master) {
+                self.channels.of_mut(group, member).bend_range = semitones;
+            }
+        } else {
+            self.channels.of_mut(group, channel).bend_range = semitones;
+        }
+    }
+
     fn registered(&mut self, group: Group, channel: Channel, index: u8, value: f32) {
         // The MPE Configuration Message, whose top 7 data bits are the count
         // of member channels.
@@ -648,7 +702,10 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
             && let Some(zones) = self.mpe.as_mut().and_then(|mpe| mpe.get_mut(group.index()))
         {
             let members = (value * 128.0).floor().clamp(0.0, 15.0) as u8;
+            let old = *zones;
             configure(&mut self.channels, group, zones, channel, members);
+            let new = *zones;
+            self.end_changed_zone(group, old, new);
             return;
         }
         let state = self.channels.of_mut(group, channel);
@@ -690,6 +747,30 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
             // All Notes Off, and the mode messages, which end notes too.
             number::ALL_NOTES_OFF..=127 => self.all_notes_off(group, channel),
             _ => {}
+        }
+    }
+
+    /// Releases at once, whatever holds them, the notes on the channels of
+    /// each zone that the change from `old` to `new` changes, the channels it
+    /// had and those it has now.
+    ///
+    /// MPE asks a receiver to stop the notes on each channel that enters or
+    /// leaves its control, so that none hangs where its old master's pedals
+    /// and notes off no longer reach it.
+    fn end_changed_zone(&mut self, group: Group, old: Zones, new: Zones) {
+        for slot in self.slots.iter_mut() {
+            if let Some(note) = &mut slot.note
+                && note.on.group == group
+                && old.changes(new, note.on.channel)
+            {
+                let off = match note.hold {
+                    Hold::Key => note.on.off(0.5),
+                    Hold::Pedal(off) => off,
+                    Hold::Released => continue,
+                };
+                (note.hold, note.sostenuto) = (Hold::Released, false);
+                slot.voice.release(&off);
+            }
         }
     }
 
@@ -741,10 +822,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
                 && reaches(mpe, group, channel, note)
             {
                 let off = note.on.off(0.5);
-                if note.pedal_holds(sustain(&self.channels, mpe, &note.on)) {
-                    note.hold = Hold::Pedal(off);
-                } else {
-                    note.hold = Hold::Released;
+                if note.key_up(off, &self.channels, mpe) {
                     slot.voice.release(&off);
                 }
             }

@@ -4498,11 +4498,11 @@ A per-note controller belongs to its key, as MIDI 2.0's appendix on per-note
 messages reads it: a note starts from what its key's last note was left at, one
 may come before its note does, and per-note management's reset returns the key
 to the defaults, the sounding note too unless it was detached. Two things stay
-with a note. Its pressure is its own, so the key's next note starts unpressed:
-the specification assumes pressure back at 0 when a note ends, and a drum
-module that chokes a cymbal at full pressure never sends that 0, which would
-otherwise mute the cymbal's next hit. A pitch that its note-on carries beats
-the one its key was left at, since it is the newer. A per-note
+with a note. Its pressure is its own, so the key's next note starts unpressed,
+because the specification assumes pressure back at 0 when a note ends, and a
+drum module that chokes a cymbal at full pressure never sends that 0, which
+would otherwise mute the cymbal's next hit. A pitch that its note-on carries
+beats the one its key was left at, since it is the newer. A per-note
 message that names no note, as a MIDI 1.0 keyboard's poly aftertouch does, is
 for every note on its key that per-note management hasn't detached, releasing
 ones included, as `NoteKey` says (D116). So `Poly` keeps whether each note was
@@ -4538,11 +4538,21 @@ the `Poly` rather than a setting. With it on, each group starts with MPE's
 default layout, a lower zone of 15 member channels under channel 1, and an MPE
 Configuration Message, registered controller 0/6 on a zone's master, moves the
 zones, shrinking one the other would overlap, and returns the zone's bend
-ranges to MPE's 48 semitones for its members and 2 for its master. A note on a
-member channel reads its bend, pressure and controllers from its own channel,
-adds its master's bend to its pitch, answers its master's pedals and its notes
-off and sound off messages, and reads a controller its own channel has not set
-from its master's. With it off, a configuration message changes nothing.
+ranges to MPE's 48 semitones for its members and 2 for its master. A
+configuration message that changes a zone releases at once the notes on that
+zone's channels, as they were and as they become, whatever holds them, because
+MPE asks a receiver to stop the notes of a channel that enters or leaves its
+control, and a note that its old master's pedal held would otherwise hang. A
+bend range sent on any member channel sets every member of its zone, since MPE
+allows a zone's members no range of their own. A note on a member channel
+reads its bend, pressure and controllers from its own channel, adds its
+master's bend to its pitch, answers its master's pedals and its notes off and
+sound off messages, and reads a controller its own channel has not set from its
+master's. From its note-off it keeps the bend, pressure and timbre that its
+channel had then, as MPE says a released note must, because the controller
+gives the channel to its next note while a pedal or a long release still sounds
+this one. Its master's bend still reaches it. With MPE off, a configuration
+message changes nothing.
 
 `Poly::new` allocates the voices and the tables. `play`, `handle` and `render`
 allocate nothing and never panic. A voice adds nothing once it is done, since

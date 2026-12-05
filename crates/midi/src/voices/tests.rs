@@ -614,6 +614,20 @@ fn on_at(channel: u8, key: u8, id: u32) -> Message<'static> {
     Message::NoteOn(note)
 }
 
+fn off_at(channel: u8, key: u8, id: u32) -> Message<'static> {
+    let mut note = NoteOn::new(Key::from_wire(key), 1.0).with_id(NoteId::own(id));
+    note.channel = Channel::number(channel);
+    Message::NoteOff(note.off(0.5))
+}
+
+fn pressure_at(channel: u8, value: f32) -> Message<'static> {
+    Message::Pressure {
+        group: Group::FIRST,
+        channel: Channel::number(channel),
+        value,
+    }
+}
+
 fn bend_at(channel: u8, value: f32) -> Message<'static> {
     Message::Bend {
         group: Group::FIRST,
@@ -729,4 +743,132 @@ fn a_configuration_message_moves_the_zones_and_resets_their_bend_ranges() {
         &[configuration(16, 3), on_at(14, 60, 3), bend_at(16, 1.0)],
     );
     assert_eq!(playing(&mut voices, 3).pitch, 62.0);
+}
+
+/// MPE gives a member channel to the next note once a note's note-off has
+/// come, even while a pedal still holds the note, so the note keeps the
+/// channel's bend, pressure and timbre that it had then. Its master still
+/// reaches it.
+#[test]
+fn an_mpe_note_keeps_its_channel_s_expression_from_its_note_off() {
+    let mut voices = poly(4).with_mpe();
+    send(
+        &mut voices,
+        &[
+            control_at(1, number::SUSTAIN, 1.0),
+            on_at(2, 60, 1),
+            bend_at(2, 0.5),
+            pressure_at(2, 0.5),
+            control_at(2, number::BRIGHTNESS, 1.0),
+            off_at(2, 60, 1),
+        ],
+    );
+    // The controller sets the channel up for its next note.
+    send(
+        &mut voices,
+        &[
+            bend_at(2, 0.0),
+            pressure_at(2, 0.0),
+            control_at(2, number::BRIGHTNESS, 0.5),
+            on_at(2, 64, 2),
+            bend_at(1, 1.0),
+        ],
+    );
+    let old = playing(&mut voices, 1);
+    assert!(old.released.is_none(), "the master's pedal holds it");
+    assert_eq!(
+        (old.pitch, old.pressure, old.timbre),
+        (60.0 + 24.0 + 2.0, 0.5, 1.0)
+    );
+    let new = playing(&mut voices, 2);
+    assert_eq!(
+        (new.pitch, new.pressure, new.timbre),
+        (64.0 + 2.0, 0.0, 0.0)
+    );
+}
+
+/// A configuration message that changes the zones leaves no note where its
+/// old master's pedal can't reach it.
+#[test]
+fn a_zone_change_ends_the_notes_that_a_master_s_pedal_holds() {
+    let mut voices = poly(4).with_mpe();
+    send(
+        &mut voices,
+        &[
+            on_at(5, 60, 1),
+            control_at(1, number::SUSTAIN, 1.0),
+            off_at(5, 60, 1),
+        ],
+    );
+    assert!(playing(&mut voices, 1).released.is_none());
+    send(&mut voices, &[configuration(1, 3)]);
+    assert!(playing(&mut voices, 1).released.is_some());
+}
+
+#[test]
+fn a_zone_change_ends_the_notes_that_a_master_s_sostenuto_holds() {
+    let mut voices = poly(4).with_mpe();
+    send(
+        &mut voices,
+        &[on_at(5, 60, 1), control_at(1, number::SOSTENUTO, 1.0)],
+    );
+    send(&mut voices, &[configuration(1, 3)]);
+    assert!(playing(&mut voices, 1).released.is_some());
+    // What would have freed it before the change can't release it twice.
+    send(
+        &mut voices,
+        &[
+            control_at(1, number::SOSTENUTO, 0.0),
+            off_at(5, 60, 1),
+            control_at(5, number::SUSTAIN, 1.0),
+            control_at(5, number::SUSTAIN, 0.0),
+        ],
+    );
+}
+
+/// A zone change ends the notes on the channels of the zone that it changes,
+/// as they were and as they become, and leaves the others.
+#[test]
+fn a_zone_change_ends_the_notes_on_the_zone_it_changes() {
+    let mut voices = poly(4).with_mpe();
+    // A lower zone of channels 1 to 8.
+    send(&mut voices, &[configuration(1, 7)]);
+    send(
+        &mut voices,
+        &[on_at(3, 60, 1), on_at(12, 62, 2), on_at(14, 64, 3)],
+    );
+    // An upper zone of channels 13 to 16 takes channel 14 in.
+    send(&mut voices, &[configuration(16, 3)]);
+    assert!(playing(&mut voices, 3).released.is_some());
+    assert!(playing(&mut voices, 1).released.is_none());
+    // The same zones again change nothing.
+    send(&mut voices, &[configuration(16, 3), configuration(1, 7)]);
+    assert!(playing(&mut voices, 1).released.is_none());
+    send(&mut voices, &[configuration(1, 3)]);
+    assert!(playing(&mut voices, 1).released.is_some());
+    assert!(playing(&mut voices, 2).released.is_none(), "in no zone");
+}
+
+/// MPE keeps one bend range for a zone's members, so a range sent on one of
+/// them sets them all, and not the master's.
+#[test]
+fn a_bend_range_on_one_member_channel_sets_its_whole_zone() {
+    let mut voices = poly(4).with_mpe();
+    send(
+        &mut voices,
+        &[
+            Message::BendRange {
+                group: Group::FIRST,
+                channel: Channel::number(2),
+                semitones: 12.0,
+            },
+            on_at(2, 60, 1),
+            on_at(3, 60, 2),
+            bend_at(2, 1.0),
+            bend_at(3, 1.0),
+            bend_at(1, 1.0),
+        ],
+    );
+    assert_eq!(playing(&mut voices, 1).pitch, 60.0 + 12.0 + 2.0);
+    assert_eq!(playing(&mut voices, 2).pitch, 60.0 + 12.0 + 2.0);
 }
