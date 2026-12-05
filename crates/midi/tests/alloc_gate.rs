@@ -4,10 +4,20 @@
 //! - Reading a block's list whole and in parts.
 //! - Sending.
 //! - A list and decoder run past each of their rooms.
+//! - Voices playing every message that they act on, with MPE on, a note's
+//!   own messages on more keys than they keep, and a reset.
 
 hapto_testkit::install_alloc_gate!();
 
-use hapto_midi::{Decoder, Key, Message, MidiList, MidiOut, NoteOn};
+use std::f32::consts::TAU;
+
+use hapto_audio::AudioBuf;
+use hapto_audio::layout::Mono;
+use hapto_midi::controller::{self, number};
+use hapto_midi::{
+    Centred, Channel, Decoder, Expression, Group, Key, Message, MidiList, MidiOut, NoteId, NoteKey,
+    NoteOff, NoteOn, Pitch, Poly, Voice, VoiceAudio,
+};
 use hapto_testkit::alloc::assert_no_allocations;
 use hapto_ump::{Event, EventList};
 
@@ -171,4 +181,194 @@ fn a_small_list_and_decoder_run_past_every_room_without_allocating() {
             [3, 3, 0, 0, 0],
         ]
     );
+}
+
+/// A sine that reads every part of its note's expression.
+#[derive(Debug, Default)]
+struct Tone {
+    phase: f32,
+    held: bool,
+}
+
+impl Voice<Mono> for Tone {
+    fn start(&mut self, _: &NoteOn) {
+        (self.phase, self.held) = (0.0, true);
+    }
+
+    fn release(&mut self, _: &NoteOff) {
+        self.held = false;
+    }
+
+    fn render(&mut self, expression: &Expression<'_>, out: &mut VoiceAudio<'_, Mono>) {
+        let step = expression.pitch.hz() / 48_000.0;
+        let level = expression.get(controller::VOLUME) * (1.0 - expression.damper)
+            + expression.pressure
+            + expression.timbre.get()
+            + expression.pan.get();
+        for frame in out.frames_mut() {
+            frame.add(0.01 * level * (self.phase * TAU).sin());
+            self.phase = (self.phase + step).fract();
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        !self.held
+    }
+}
+
+/// Returns every kind of message that voices act on: notes past the voices'
+/// count on member channels and the master, named and not, each kind of a
+/// note's own message, the channel's messages, the pedals, controllers 120
+/// to 127, the registered controllers they read and two zone changes.
+fn every_message() -> Vec<Message<'static>> {
+    let group = Group::FIRST;
+    let at = |channel: u8| Channel::number(channel);
+    let note = |channel: u8, key: u8, id: NoteId| {
+        let mut note = NoteOn::new(Key::from_wire(key), 1.0).with_id(id);
+        note.channel = at(channel);
+        note
+    };
+    let place = |channel: u8, key: u8, id: Option<NoteId>| {
+        let mut place = NoteKey::new(Key::from_wire(key));
+        (place.channel, place.id) = (at(channel), id);
+        place
+    };
+    let control = |channel: u8, controller: u8, value: f32| Message::Control {
+        group,
+        channel: at(channel),
+        controller,
+        value,
+    };
+    let registered = |channel: u8, index: u8, value: f32| Message::Registered {
+        group,
+        channel: at(channel),
+        bank: 0,
+        index,
+        value,
+    };
+    let mut messages = vec![
+        registered(1, 6, 7.0 / 128.0),
+        registered(1, 1, 0.75),
+        registered(1, 2, 0.5),
+        registered(2, 7, 0.25),
+        Message::BendRange {
+            group,
+            channel: at(2),
+            semitones: 12.0,
+        },
+        Message::BendRange {
+            group,
+            channel: at(1),
+            semitones: 2.0,
+        },
+        control(1, number::SUSTAIN, 1.0),
+    ];
+    for key in 0..12 {
+        let channel = 2 + key % 6;
+        let id = match key % 3 {
+            0 => NoteId::hosts(u32::from(key)),
+            _ => NoteId::own(u32::from(key)),
+        };
+        let on = note(channel, 60 + key, id);
+        let on = match key % 4 {
+            0 => on.with_pitch(Pitch::new(f32::from(60 + key) + 0.5)),
+            _ => on,
+        };
+        let named = place(channel, 60 + key, Some(id));
+        let unnamed = place(channel, 60 + key, None);
+        messages.extend([
+            Message::NoteOn(on),
+            Message::NotePitch {
+                note: unnamed,
+                pitch: Pitch::new(61.0),
+            },
+            Message::NoteBend {
+                note: named,
+                value: Centred::new(0.25),
+            },
+            Message::NotePressure {
+                note: unnamed,
+                value: 0.5,
+            },
+            Message::NoteControl {
+                note: named,
+                controller: number::BRIGHTNESS,
+                value: 0.75,
+            },
+            Message::NoteManagement {
+                note: unnamed,
+                detach: key % 2 == 0,
+                reset: key % 3 == 0,
+            },
+            Message::Bend {
+                group,
+                channel: at(channel),
+                value: Centred::new(-0.5),
+            },
+            Message::Pressure {
+                group,
+                channel: at(channel),
+                value: 0.25,
+            },
+            control(channel, number::BRIGHTNESS, 0.5),
+            control(channel, number::PAN, 0.25),
+            Message::NoteOff(on.off(0.5)),
+        ]);
+    }
+    // A note's own messages on more keys than the voices keep.
+    for channel in 9..=11 {
+        for key in 0..=127 {
+            messages.push(Message::NoteBend {
+                note: place(channel, key, None),
+                value: Centred::new(0.5),
+            });
+        }
+    }
+    messages.extend([
+        Message::NoteOn(note(1, 48, NoteId::own(100))),
+        control(1, number::SOSTENUTO, 1.0),
+        control(1, number::SOSTENUTO, 0.0),
+        control(1, number::SUSTAIN, 0.0),
+        Message::NoteOn(note(3, 50, NoteId::own(101))),
+        Message::NoteOn(note(16, 52, NoteId::own(102))),
+        // An upper zone takes channels 13 to 16 from the lower one.
+        registered(16, 6, 3.0 / 128.0),
+        control(3, number::RESET_ALL_CONTROLLERS, 0.0),
+        control(3, number::ALL_NOTES_OFF, 0.0),
+        control(1, number::ALL_SOUND_OFF, 0.0),
+    ]);
+    messages.extend((124..=127).map(|mode| control(4, mode, 0.0)));
+    messages
+}
+
+#[test]
+fn playing_voices_does_not_allocate() {
+    let mut voices: Poly<Tone, Mono> = Poly::new(8, Tone::default).with_mpe();
+    let messages = every_message();
+    let mut buffer = AudioBuf::<Mono>::new(16);
+    let mut packets = EventList::with_capacity(4);
+    for (offset, words) in [
+        (0, [0x4091_4000, 0xFFFF_0000]),
+        (4, [0x40E1_0000, 0xA000_0000]),
+        (8, [0x4081_4000, 0x8000_0000]),
+    ] {
+        packets.push(Event::new(offset, [words[0], words[1], 0, 0]));
+    }
+    let mut list = MidiList::new();
+    let heard = assert_no_allocations("voices played and reset", || {
+        let mut heard = 0.0_f32;
+        for _ in 0..4 {
+            for message in &messages {
+                voices.handle(message);
+                buffer.audio().clear();
+                voices.render(&mut buffer.audio());
+                heard = heard.max(buffer.audio().peak());
+            }
+            list.read(&packets, 16);
+            voices.play((buffer.audio(), list.midi()));
+            voices.reset();
+        }
+        heard
+    });
+    assert!(heard > 0.0, "the voices played");
 }
