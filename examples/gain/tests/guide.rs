@@ -1,5 +1,5 @@
 //! The guide `docs/first-plugin.md` quotes this crate: each of its Rust and
-//! TOML blocks is a run of lines of `src/lib.rs`, `src/page.rs`,
+//! TOML blocks is a run of lines of `src/lib.rs`, `build.rs`,
 //! `src/bin/standalone.rs`, `tests/gain.rs` or `Cargo.toml`, indentation and
 //! blank lines aside, so a change to quoted code fails here until the guide
 //! follows it.
@@ -44,7 +44,7 @@ impl Language {
         match self {
             Language::Rust => &[
                 "src/lib.rs",
-                "src/page.rs",
+                "build.rs",
                 "src/bin/standalone.rs",
                 "tests/gain.rs",
             ],

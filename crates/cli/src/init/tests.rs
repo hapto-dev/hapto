@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    FILES, INSTRUMENT_FILES, Identity, Options, TAKEN, au_code, cd_line, class_id, crate_name,
-    folder_name, render, write,
+    CRATES, FILES, INSTRUMENT_FILES, Identity, Options, TAKEN, au_code, cd_line, class_id,
+    crate_name, folder_name, render, write,
 };
 use crate::tests::temp;
 
@@ -99,6 +99,7 @@ fn names_the_generated_code_could_not_compile_are_refused() {
         "std",
         "core",
         "hapto-host",
+        "hapto-build",
     ] {
         assert!(
             Identity::new(folder, None, None, None, [0; 16]).is_err(),
@@ -166,6 +167,28 @@ fn every_type_a_template_file_imports_is_taken() {
         }
     }
     assert!(read > 20, "the imports were read: {read}");
+}
+
+/// A new crate named as one of Hapto's that the template depends on would
+/// collide with it in the lockfile, so each one must be a refused name.
+#[test]
+fn every_hapto_crate_a_template_depends_on_is_a_refused_name() {
+    let manifests = FILES
+        .iter()
+        .chain(INSTRUMENT_FILES)
+        .filter(|(path, _)| *path == "Cargo.toml");
+    let mut read = 0;
+    for (_, manifest) in manifests {
+        for line in manifest.lines() {
+            if line.contains("{{hapto}}/crates/")
+                && let Some((name, _)) = line.split_once(" = ")
+            {
+                assert!(CRATES.contains(&name), "{name} is not in CRATES");
+                read += 1;
+            }
+        }
+    }
+    assert!(read > 8, "the dependencies were read: {read}");
 }
 
 /// A name that no template uses any more refuses a plugin's name for no

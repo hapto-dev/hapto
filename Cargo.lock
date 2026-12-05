@@ -1241,6 +1241,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hapto-build"
+version = "0.1.0"
+
+[[package]]
 name = "hapto-example-eq"
 version = "0.1.0"
 dependencies = [
@@ -1256,6 +1260,7 @@ name = "hapto-example-gain"
 version = "0.1.0"
 dependencies = [
  "hapto-bridge",
+ "hapto-build",
  "hapto-host",
  "hapto-learn",
  "hapto-params",
@@ -1443,11 +1448,13 @@ version = "0.1.0"
 dependencies = [
  "gtk",
  "hapto-bridge",
+ "hapto-build",
  "hapto-host",
  "hapto-params",
  "hapto-testkit",
  "libtest-mimic",
  "objc2-app-kit 0.3.2",
+ "percent-encoding",
  "raw-window-handle",
  "rustix 1.1.6",
  "serde",

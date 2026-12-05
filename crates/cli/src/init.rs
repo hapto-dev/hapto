@@ -30,7 +30,6 @@ pub(crate) const FILES: &[(&str, &str)] = &[
     (".gitignore", include_str!("../template/gitignore.tmpl")),
     ("build.rs", include_str!("../template/build.rs.tmpl")),
     ("src/lib.rs", include_str!("../template/src/lib.rs.tmpl")),
-    ("src/page.rs", include_str!("../template/src/page.rs.tmpl")),
     (
         "src/bin/standalone.rs",
         include_str!("../template/src/bin/standalone.rs.tmpl"),
@@ -110,7 +109,6 @@ const MADE: [&str; 3] = ["", "Params", "Processor"];
 /// - The names from Rust's prelude that it uses, which the type would shadow.
 /// - `Self`.
 const TAKEN: &[&str] = &[
-    "Asset",
     "Block",
     "Bool",
     "Box",
@@ -121,7 +119,6 @@ const TAKEN: &[&str] = &[
     "Editor",
     "Expression",
     "Float",
-    "None",
     "NoteOff",
     "NoteOn",
     "Ok",
@@ -142,7 +139,6 @@ const TAKEN: &[&str] = &[
     "Self",
     "Sine",
     "Size",
-    "Some",
     "Status",
     "Stereo",
     "StereoOut",
@@ -173,6 +169,7 @@ const CRATES: &[&str] = &[
     "std",
     "test",
     "hapto-bridge",
+    "hapto-build",
     "hapto-host",
     "hapto-params",
     "hapto-standalone",

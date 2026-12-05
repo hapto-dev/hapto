@@ -32,6 +32,10 @@ reading how Hapto works inside, start with
   `host` re-exports under its `manifest` feature and which reads a plugin's
   identity from its manifest: a proc-macro crate below the core, on `syn`, and
   for the manifest on `toml`'s parser.
+- `crates/build`: `hapto-build`, for a plugin's build script. `page()` lists
+  every file of the crate's built page for `hapto_webview::include_page!` and
+  tells Cargo to watch them, whatever the page names them. It depends on no
+  Hapto crate.
 - `crates/undo`: undo history over parameters, plain values and lists.
 - `crates/session`: saved state: who contributes to it,
   [restore](docs/glossary.md#restore), late
@@ -86,9 +90,10 @@ reading how Hapto works inside, start with
 - `crates/webview`: the shell that shows a plugin's page in the host's window,
   on Windows, Linux and macOS. `Page` makes the `Editor`, a WebView through wry
   (WebView2 on Windows, WebKitGTK on Linux, WKWebView on macOS), which serves
-  the page from bytes built into the plugin and joins it to a `Dispatcher`
-  (`editor.rs`). Every engine builds the WebView through `wry_page.rs`. The
-  page's native side is in `native.rs`. `platform.rs` defines the `WebEngine`
+  the page from bytes built into the plugin, which `include_page!` includes
+  (`assets.rs`), and joins it to a `Dispatcher` (`editor.rs`). Every engine
+  builds the WebView through `wry_page.rs`. The page's native side is in
+  `native.rs`. `platform.rs` defines the `WebEngine`
   trait, and each system's engine implements it in `platform/`. On Linux the
   engine is a helper program, `hapto-webview-helper` (`helper.rs` and
   `src/bin/`), which shows every open page of a plugin in the host's process.
@@ -138,7 +143,7 @@ reading how Hapto works inside, start with
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved
-  value, MIDI learn, a page in the host's window (`page/`, `src/page.rs`) and
+  value, MIDI learn, a page in the host's window (`page/`, `build.rs`) and
   the VST3 export in one plugin; [docs/first-plugin.md](docs/first-plugin.md)
   walks through it.
 - `examples/eq`: the example EQ, the reference for performance and parity, as a

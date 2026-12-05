@@ -138,7 +138,7 @@ comments never cite an id: they state the reason in words, and
 | D99 | [What becomes of a page's call still running when a new page session starts? (B5)](#d99-a-call-across-page-sessions) | None can be: a command runs to its end inside the call, so its reply always goes to the session that asked. | to confirm |
 | D100 | [How does a plugin hand out an editor, and what ticks it? (D53)](#d100-a-plugins-editor-and-its-tick) | `Plugin::editor` returns an `Editor`, `None` by default; the trait knows no toolkit. The exporter drives it, and the plugin's one main-thread timer ticks an open editor after `Plugin::idle`. | to confirm |
 | D101 | [What does the VST3 exporter's view of the editor keep to? (D59, D60)](#d101-the-vst3-editor-view) | A view holds its component. It is made and attaches on Windows, Linux and macOS (D120). Its sizes are the screen's pixels at the scale the host gave, or points on macOS. It puts off what a host asks while the editor is in a call, and a failed open is a fault with its reason. | to confirm |
-| D102 | [Where do a page's files come from, and what does a build without them do? (D26)](#d102-a-pages-files-and-a-build-without-them) | From bytes the plugin is built with, served over the editor's own scheme; a debug build may load a dev server instead. A plugin built without its page offers no editor and its build warns; it never shows a placeholder, and Cargo never runs Node. | to confirm |
+| D102 | [Where do a page's files come from, and what does a build without them do? (D26)](#d102-a-pages-files-and-a-build-without-them) | From the page's built files, which the plugin's build script lists with `hapto_build::embed_page()` and `include_page!` includes. The editor serves them over its own scheme, and a debug build may load a dev server instead. A plugin built without its page offers no editor, and a release build warns. It never shows a placeholder, and Cargo never runs Node. | to confirm |
 | D103 | [Where does the WebView keep its data? (D16)](#d103-the-webviews-data-folder) | In the plugin's data folder, named by its id below the user's data folder, which every instance of the plugin and the standalone app's session share. On macOS that folder's path names a WebKit data store of the plugin's own, which WebKit keeps per host (D120). | to confirm |
 | D104 | [How do the page's messages cross the WebView, and what does the WebView take from the host? (D16, B1)](#d104-the-webviews-messages-and-what-it-takes) | The page posts through the WebView's IPC and the native side answers with a script, in order; a panic in a WebView callback is caught. The WebView takes no focus as it opens, and a release build shows no browser menu or shortcut. | to confirm |
 | D105 | [What keeps valid what an editor leaves with the host, when the host unloads the module? (D59, D101)](#d105-the-module-stays-loaded-once-an-editor-has-opened) | Once any editor has opened, the module stays loaded until the process ends: one call at every open, before the editor is told its size or opened, for every editor of every plugin. The plugin's file then stays in use until the host exits. On Linux it stays loaded from the host's first call, because a destructor that Rust's standard library registers on the host's threads would otherwise run after the host unloads it. On macOS no module is unloaded, because each has thread-local variables (D120). | to confirm |
@@ -3081,17 +3081,32 @@ editor's own (`hapto://localhost/`, which WebView2 reaches as
 `http://hapto.localhost/`) with their content types, and 404 for any other
 path. A debug build loads `HAPTO_PAGE_DEV_URL` instead when it is set (D26),
 with or without the files built in, so a page is worked on before its first
-build; a page with no files and no dev server makes no editor. The example
-gain's page builds with Vite to fixed names, and the gain's `build.rs`
-sets a cfg when the three files are there. It watches those files, or, while
-they are missing, the `page` folder: a missing file that is watched reruns
-the script and rebuilds the gain on every command, and Cargo looks through a
-watched folder for anything newer, so a page built later is built in with no
-clean. Without them, and with no dev server, the plugin offers no editor, so
-a host shows its own controls, and the build warns; it never shows a
-placeholder page. Cargo never runs Node. CI builds the page in the page lane
-and checks that the three files are there by those names, so it cannot rot
-unseen. Open: no lane compiles the gain with its page built in.
+build. A page with no files and no dev server makes no editor.
+
+A plugin's build script calls `hapto_build::embed_page()`, which lists every
+file in the crate's `page/dist` in a file in `OUT_DIR` and gives that file's
+path to the compiler in a variable. `hapto_webview::include_page!()` includes
+the list as the `Asset`s. So the page's build names its files as it likes, such
+as Vite's names, which carry a hash of each file's content. The editor's scheme
+decodes a request's escapes before it looks a file up, so a name with a space or
+a letter outside ASCII is served too. Files and folders whose names start with a
+dot, such as `.DS_Store`, are left out, and so is a built page with no
+`index.html`, which every build then warns of.
+
+The script tells Cargo to watch `page/dist` and each folder below it, or the
+`page` folder while `page/dist` is missing. Cargo looks through a watched folder
+for any file newer than the last run, a new one included, so a file that the
+page adds or changes is embedded with no clean, and so is a page built later. On
+Windows, Cargo can miss a file deleted in a folder below the watched one, which
+is why each folder is watched by its own path. A watched path that doesn't exist
+would rerun the script and rebuild the crate on every command, which is why the
+script watches `page` until the page is built. Without the page, and with no dev
+server, the plugin offers no editor, so a host shows its own controls, and a
+release build warns. It never shows a placeholder page, and Cargo never runs
+Node. CI builds the gain's page in the page lane, so it can't rot unseen, and
+`hapto-webview`'s own build script lists a page of two files, which
+`include_page!`'s doc example embeds on every pull request. Open: no lane
+compiles the gain with its own page embedded.
 
 **Alternatives.** The alternatives were a placeholder page when the build
 lacks one, which a user could ship by mistake, and a build script that runs
