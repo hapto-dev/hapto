@@ -353,6 +353,10 @@ impl<V, L> Poly<V, L> {
     /// - follows its master's pedals, All Notes Off and All Sound Off
     /// - reads a controller that its own channel hasn't set from its master.
     ///
+    /// Through a host that hands a plugin its controllers and its notes in
+    /// two lists, as VST3 does, a bend at a note-off's own frame arrives
+    /// before the note-off, so the note keeps that bend.
+    ///
     /// # Examples
     ///
     /// ```
