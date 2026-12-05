@@ -11,13 +11,10 @@ hapto_host::export_au!({{type}});
 #[cfg(feature = "cabi")]
 hapto_host::export_cabi!({{type}});
 
-mod page;
-
-pub use page::PAGE;
-
 use hapto_host::layout::Stereo;
-use hapto_host::{Block, Editor, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+use hapto_host::{Block, Editor, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size, Status};
 use hapto_params::{Bool, Changes, Float, Params, UiParams};
+use hapto_webview::Page;
 
 /// The parameters, in the order hosts list them, each declared where it is
 /// held. A parameter's key is its identity for good: rename the display name,
@@ -65,8 +62,16 @@ impl Plugin for {{type}} {
         {{type}}Processor::new(self.params.clone())
     }
 
+    /// The page: a slider on the gain. Its source is `page/`, a Vite and React
+    /// app, and `build.rs` embeds it.
     fn editor(&mut self) -> Option<Box<dyn Editor>> {
-        page::editor(self)
+        let files = hapto_webview::include_page!();
+        Page::new(&Self::INFO, self.ui().clone(), files)
+            .with_size(Size {
+                width: 420,
+                height: 160,
+            })
+            .into_editor()
     }
 }
 

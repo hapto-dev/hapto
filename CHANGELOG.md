@@ -483,6 +483,15 @@ Nothing is released yet. Not built: the CLAP exporter.
   opens no file dropped on it. One that fails to start leaves nothing shown in
   the host's window. A command may run a dialog: the page's messages keep their
   order around it. Elsewhere `into_editor` gives `None`.
+- `hapto-build` and `hapto_webview::include_page!`: a plugin's build script
+  calls `hapto_build::embed_page()`, which lists every file of the crate's built
+  page in `page/dist`, and `include_page!()` gives them to `Page::new`. The
+  page's build names its files as it likes, and the next build embeds what
+  `page/dist` holds then, after a file there is added, changed or removed. The
+  editor serves a file whose name has a space or a letter outside ASCII, and
+  images, fonts and WebAssembly with their content types. A plugin that `cargo
+  hapto init` writes embeds its page in this way, so it has no `src/page.rs`,
+  and its page keeps Vite's file names.
 - `page`: `webviewTransport`, the transport of a page in a plugin's window.
 - `page` and `hapto-webview`: the keyboard goes back to the host. After a
   click, a drag or a blur on a page in a plugin's window, the host's window

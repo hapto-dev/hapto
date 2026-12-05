@@ -1006,6 +1006,23 @@ built. A debug build given a dev server now makes the editor with no files
 built in, as the guide already said it did. The page lane now checks that
 the three files are there by name.
 
+Changed on 2026-12-05, so that a page's files can have any names. Each plugin
+had carried a build script and a `src/page.rs` that named the page's three
+files, and a Vite config that kept those names. `hapto-build` now lists whatever
+`page/dist` holds, and `include_page!()` includes the list, so the cfg and
+`src/page.rs` are gone, the page keeps Vite's names, and the page lane no longer
+checks names. A file added to `page/dist` on its own is now embedded too,
+because the script watches the folder and not three files. The gain's debug
+build no longer warns while its page isn't built, as the template's never did.
+
+An audit before the change merged found three more problems, which it fixed.
+A name with a space or a letter outside ASCII was listed but answered 404, so
+the scheme now decodes a request's escapes. On Windows, Cargo missed a file
+deleted in a folder below `page/dist`, and the next build failed, so each
+folder is now watched by its own path. A built page with no `index.html` gave
+an editor that showed only "not found", so such a page is now left out, and
+every build warns.
+
 ### D103. The WebView's data folder
 
 [The decision](decisions.md#d103-the-webviews-data-folder)

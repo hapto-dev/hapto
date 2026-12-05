@@ -14,18 +14,15 @@ hapto_host::export_vst3!(Gain);
 #[cfg(feature = "au")]
 hapto_host::export_au!(Gain);
 
-mod page;
-
-pub use page::PAGE;
-
 use std::cell::Cell;
 use std::rc::Rc;
 
 use hapto_host::layout::Stereo;
-use hapto_host::{Block, Editor, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+use hapto_host::{Block, Editor, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size, Status};
 use hapto_learn::{Config, LearnError, Takes};
 use hapto_params::{Bool, Changes, Choice, Choices, Float, Params, UiParams, Value};
 use hapto_undo::{Bound, History};
+use hapto_webview::Page;
 
 const LABEL_KEY: &str = "label";
 const DEFAULT_LABEL: &str = "Untitled";
@@ -160,8 +157,31 @@ impl Plugin for Gain {
         GainProcessor::new(self.params.clone())
     }
 
+    /// The page: a slider on the gain, a field for the label, a button that
+    /// arms MIDI learn on the gain, and the plugin's version. Its source is
+    /// `page/`, a Vite and React app, and `build.rs` embeds it.
+    ///
+    /// The page binds the value the plugin saves, so it shows the label a load
+    /// or an undo brings, and a rename from the page is the user's write, which
+    /// undo records and the plugin saves.
     fn editor(&mut self) -> Option<Box<dyn Editor>> {
-        page::editor(self)
+        let files = hapto_webview::include_page!();
+        Page::new(&Self::INFO, self.ui().clone(), files)
+            .with_size(Size {
+                width: 420,
+                height: 260,
+            })
+            .value("label", &self.label)
+            .value("learn", &self.learn_state)
+            .command("version", |()| Ok(Self::INFO.version))
+            .command("learn", {
+                let asked = Rc::clone(&self.learn_asked);
+                move |()| {
+                    asked.set(true);
+                    Ok(())
+                }
+            })
+            .into_editor()
     }
 
     /// Arms learn if the page requested it, and writes learn's state for the
