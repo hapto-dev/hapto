@@ -1591,6 +1591,13 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/voices/mpe.rs`: module, `Zones`, `Zones::configure`, `Zones::members`, `Zones::changes`, `master_of`
 - `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`, `Sounding::key_up`, `Poly::bend_range`, `Poly::end_changed_zone`
 - `crates/midi/src/voices/state.rs`: `Kept`
+- `crates/midi/src/voices/poly.rs`: `Poly::reset`
+- `crates/midi/src/voices/state.rs`: `ChannelState::rest`, `Keys::clear_all`
+- `examples/synth/src/lib.rs`: `SynthProcessor`
+- `examples/midi-probe/src/lib.rs`: `Probe`
+- `crates/cli/template/instrument/src/lib.rs.tmpl`: `self.voices.reset()`
+- test `crates/midi/src/voices/tests.rs`: `a_reset_ends_every_note_and_keeps_what_a_sender_sets_once`
+- test `examples/synth/tests/host.rs`: module, `a_note_held_as_the_host_stops_is_silent_when_it_starts_again`, `a_pedal_down_as_the_host_stops_is_up_when_it_starts_again`
 - `crates/midi/src/voices/expression.rs`: `Sources`
 - test `crates/midi/src/voices/tests.rs`: `mpe_is_off_until_the_plugin_turns_it_on`, `a_configuration_message_moves_the_zones_and_resets_their_bend_ranges`
 - test `crates/midi/src/voices/tests.rs`: `an_mpe_note_keeps_its_channel_s_expression_from_its_note_off`, `a_zone_change_ends_the_notes_that_a_master_s_pedal_holds`, `a_zone_change_ends_the_notes_that_a_master_s_sostenuto_holds`, `a_zone_change_ends_the_notes_on_the_zone_it_changes`, `a_bend_range_on_one_member_channel_sets_its_whole_zone`

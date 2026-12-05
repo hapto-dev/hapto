@@ -4494,6 +4494,18 @@ once, Reset All Controllers resets what MIDI 1.0's recommended practice resets
 and none of MIDI 2.0's per-note controllers but pressure, and All Notes Off
 and the mode messages end the notes whose keys are held, within their group.
 
+`Poly::reset` is for a processor's reset, after a host stops processing. It
+frees every voice with no release and returns each channel's bend, pressure
+and pedals and every key's per-note controllers to rest, so nothing that
+sounded before the stop sounds on after it. It keeps what a sender sets once
+and doesn't send again: the ranges, the tunings, volume, pan, the sound
+controllers and the MPE zones. It keeps the modulation wheel and expression
+too, because a player leaves them where they are and a keyboard sends neither
+until it moves, so clearing them would stop a vibrato and jump the level to
+full at each stop. So it is not Reset All Controllers, which a sender chooses
+to send. The example synth, the MIDI probe and the instrument template call it
+from their processor's reset.
+
 A per-note controller belongs to its key, as MIDI 2.0's appendix on per-note
 messages reads it: a note starts from what its key's last note was left at, one
 may come before its note does, and per-note management's reset returns the key

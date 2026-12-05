@@ -256,7 +256,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto-midi`: an instrument's voices. `Poly` gives each note one of a
   plugin's `Voice`s, and `self.voices.play(block)` plays a block with them,
   cut at each message, answering `Status::Sleep` once none sounds; `handle`
-  and `render` do the two halves inside a loop over spans. Notes are named by
+  and `render` do the two halves inside a loop over spans. `reset`, for a
+  processor's reset, frees every voice and lets go of the bends, pressures,
+  pedals and per-note controllers a performance left, and keeps the ranges,
+  tunings, zones and other controllers a sender set once. Notes are named by
   id, a key may sound twice, a voice is taken idle first, then released,
   then held by a pedal alone, then the oldest, and controllers 120 to 127 act
   as MIDI 1.0 defines them. A voice renders by its note's `Expression`: its
@@ -284,7 +287,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   turns on `standalone`, which `Play` plays through.
 - `examples/synth`: a polyphonic synth on `Poly`, as a VST3 module and an app
   of its own, whose tests hold a phrase to one sound in every form a host
-  sends it and at every block size.
+  sends it and at every block size. It, the MIDI probe and the instrument
+  template end every note in their processor's reset.
   `AddSample::add_scaled` adds a sample at a gain per channel, and
   `Audio::reborrow` lends audio again. `Spans` and `Span` are hapto-midi's,
   and `Status` hapto-audio's, both re-exported where they were.

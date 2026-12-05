@@ -107,6 +107,20 @@ impl ChannelState {
             self.controls.put(usize::from(controller), value);
         }
     }
+
+    /// Returns the bend, the pressure and the four pedals to rest.
+    pub(super) fn rest(&mut self) {
+        self.bend = Centred::CENTRE;
+        self.pressure = 0.0;
+        for pedal in [
+            number::SUSTAIN,
+            number::PORTAMENTO,
+            number::SOSTENUTO,
+            number::SOFT,
+        ] {
+            self.controls.clear(usize::from(pedal));
+        }
+    }
 }
 
 /// What a note on an MPE member channel keeps of its channel from its
@@ -159,6 +173,10 @@ impl Channels {
     )]
     pub(super) fn of_mut(&mut self, group: Group, channel: Channel) -> &mut ChannelState {
         &mut self.0[slot(group, channel)]
+    }
+
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = &mut ChannelState> {
+        self.0.iter_mut()
     }
 }
 
@@ -291,6 +309,13 @@ impl Keys {
             if entry.place == Some(place) {
                 entry.place = None;
             }
+        }
+    }
+
+    /// Forgets every key's controllers.
+    pub(super) fn clear_all(&mut self) {
+        for entry in self.entries.iter_mut() {
+            entry.place = None;
         }
     }
 }

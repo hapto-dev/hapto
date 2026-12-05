@@ -64,6 +64,12 @@ const KEYS: usize = 256;
 /// [`render`](Self::render) its audio, so a plugin can process the voices'
 /// sound or route messages between several `Poly`s.
 ///
+/// A processor's reset calls [`reset`](Self::reset), so that what sounded
+/// when a host stopped processing doesn't sound on when it starts again. A
+/// `Poly` made in a plugin's activation, as most are, starts again at each
+/// one with nothing that MIDI set before, as `Plugin::activate` in
+/// `hapto-host` says.
+///
 /// # Examples
 ///
 /// ```
@@ -412,6 +418,70 @@ impl<V, L> Poly<V, L> {
     /// Returns whether no voice sounds.
     pub fn is_silent(&self) -> bool {
         self.slots.iter().all(|slot| slot.note.is_none())
+    }
+
+    /// Frees every voice at once, with no release, and lets go of what a
+    /// performance leaves held or bent, for a processor's reset after a host
+    /// stops processing.
+    ///
+    /// - **It clears** each channel's bend, its pressure and its four pedals
+    ///   (64 to 67), and every key's per-note controllers.
+    /// - **It keeps** what a sender sets once and doesn't send again: the
+    ///   bend ranges, fine and coarse tuning, volume, pan, the sound
+    ///   controllers, the MPE zones and the [`Tuning`].
+    /// - **It also keeps** the modulation wheel and expression, which a
+    ///   player leaves where they are and a keyboard sends again only once
+    ///   they move, so a vibrato doesn't vanish and the level doesn't jump to
+    ///   full at each stop. Reset All Controllers, which a sender chooses to
+    ///   send, still clears both.
+    ///
+    /// Thread: audio. It allocates nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_audio::AudioBuf;
+    /// use hapto_audio::layout::Mono;
+    /// use hapto_midi::{Expression, Key, Message, NoteOff, NoteOn, Poly, Voice, VoiceAudio};
+    ///
+    /// /// A voice that sounds until its note is released.
+    /// #[derive(Default)]
+    /// struct Hum {
+    ///     held: bool,
+    /// }
+    ///
+    /// impl Voice<Mono> for Hum {
+    ///     fn start(&mut self, _: &NoteOn) {
+    ///         self.held = true;
+    ///     }
+    ///     fn release(&mut self, _: &NoteOff) {
+    ///         self.held = false;
+    ///     }
+    ///     fn render(&mut self, _: &Expression<'_>, out: &mut VoiceAudio<'_, Mono>) {
+    ///         out.frames_mut().for_each(|frame| frame.add(0.1));
+    ///     }
+    ///     fn is_done(&self) -> bool {
+    ///         !self.held
+    ///     }
+    /// }
+    ///
+    /// let mut voices: Poly<Hum, Mono> = Poly::new(4, Hum::default);
+    /// voices.handle(&Message::NoteOn(NoteOn::new(Key::A4, 1.0)));
+    /// // The host stops processing with the key still down.
+    /// voices.reset();
+    /// let mut buffer = AudioBuf::<Mono>::new(16);
+    /// voices.render(&mut buffer.audio());
+    /// assert_eq!(buffer.audio().peak(), 0.0);
+    /// ```
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn reset(&mut self) {
+        for slot in self.slots.iter_mut() {
+            slot.note = None;
+        }
+        for channel in self.channels.iter_mut() {
+            channel.rest();
+        }
+        self.keys.clear_all();
     }
 }
 
@@ -837,16 +907,8 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     /// MIDI 2.0's per-note controllers other than pressure.
     fn reset_controllers(&mut self, group: Group, channel: Channel) {
         let state = self.channels.of_mut(group, channel);
-        state.bend = Centred::CENTRE;
-        state.pressure = 0.0;
-        for number in [
-            number::MOD_WHEEL,
-            number::EXPRESSION,
-            number::SUSTAIN,
-            number::PORTAMENTO,
-            number::SOSTENUTO,
-            number::SOFT,
-        ] {
+        state.rest();
+        for number in [number::MOD_WHEEL, number::EXPRESSION] {
             state.controls.clear(usize::from(number));
         }
         for note in notes_mut(&mut self.slots) {
