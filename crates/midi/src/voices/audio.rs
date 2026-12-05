@@ -95,7 +95,10 @@ impl<'a, L: Layout> VoiceAudio<'a, L> {
     }
 
     /// Returns the audio itself, without the note's gains, for a voice that
-    /// places itself.
+    /// places itself and adds into it.
+    ///
+    /// The audio holds the voices rendered before this one, so a voice adds
+    /// its samples and never assigns them.
     ///
     /// # Examples
     ///
@@ -108,7 +111,8 @@ impl<'a, L: Layout> VoiceAudio<'a, L> {
     /// let mut buffer = AudioBuf::<StereoOut>::new(1);
     /// let mut out = VoiceAudio::new(buffer.audio(), Centred::new(-1.0));
     /// for [left, right] in out.audio_mut().frames_mut() {
-    ///     (*left, *right) = (0.25, -0.25);
+    ///     *left += 0.25;
+    ///     *right -= 0.25;
     /// }
     /// assert_eq!(buffer.channels(), [[0.25], [-0.25]]);
     /// ```
@@ -118,7 +122,7 @@ impl<'a, L: Layout> VoiceAudio<'a, L> {
 }
 
 /// One frame of a [`VoiceAudio`], which adds a mono voice's sample at its
-/// note's place or returns the layout's own frame.
+/// note's place.
 ///
 /// # Examples
 ///
@@ -127,16 +131,15 @@ impl<'a, L: Layout> VoiceAudio<'a, L> {
 /// use hapto_audio::layout::StereoOut;
 /// use hapto_midi::{Centred, VoiceAudio};
 ///
+/// // Two voices, one hard left and one hard right, add into the same frames.
 /// let mut buffer = AudioBuf::<StereoOut>::new(2);
-/// {
-///     let mut out = VoiceAudio::new(buffer.audio(), Centred::new(1.0));
-///     let mut frames = out.frames_mut();
-///     // The first frame placed hard right, and the second written as it is.
-///     frames.next().expect("two frames").add(1.0);
-///     let [left, right] = frames.next().expect("two frames").into_frame();
-///     (*left, *right) = (0.5, 0.5);
+/// for pan in [-1.0, 1.0] {
+///     let mut out = VoiceAudio::new(buffer.audio(), Centred::new(pan));
+///     for frame in out.frames_mut() {
+///         frame.add(0.5);
+///     }
 /// }
-/// assert_eq!(buffer.channels(), [[0.0, 0.5], [1.0, 0.5]]);
+/// assert_eq!(buffer.channels(), [[0.5, 0.5], [0.5, 0.5]]);
 /// ```
 pub struct VoiceFrame<'a, L: Layout = StereoOut> {
     frame: L::Frame<'a>,
@@ -147,12 +150,6 @@ impl<'a, L: Layout> VoiceFrame<'a, L> {
     /// Adds `sample` into each channel at its gain, which places a mono voice.
     pub fn add(self, sample: f32) {
         self.frame.add_scaled(sample, self.gains);
-    }
-
-    /// Returns the layout's own frame without the note's gains, such as
-    /// `[left, right]` in a stereo bus.
-    pub fn into_frame(self) -> L::Frame<'a> {
-        self.frame
     }
 }
 
