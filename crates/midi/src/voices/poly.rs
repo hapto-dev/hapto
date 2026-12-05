@@ -341,8 +341,9 @@ impl<V, L> Poly<V, L> {
     /// - takes its bend, pressure and controllers from its own channel,
     ///   because MPE sends them for each note
     /// - keeps its channel's bend, pressure and timbre from its note-off on,
-    ///   because MPE gives the channel to the next note then, even while a
-    ///   pedal still holds this one
+    ///   or from a zone change that releases it, because MPE gives the
+    ///   channel to the next note then, even while a pedal still holds this
+    ///   one
     /// - adds its master's bend to its pitch, after its note-off too
     /// - follows its master's pedals, All Notes Off and All Sound Off
     /// - reads a controller that its own channel hasn't set from its master.
@@ -875,7 +876,16 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
                 && old.changes(new, note.on.channel)
             {
                 let off = match note.hold {
-                    Hold::Key => note.on.off(0.5),
+                    Hold::Key => {
+                        // A note on a member channel keeps what the channel
+                        // had, as at its note-off, so the channel's next note
+                        // doesn't move its tail.
+                        if old.master(note.on.channel).is_some() {
+                            let channel = self.channels.of(group, note.on.channel);
+                            note.kept = Some(Kept::of(channel));
+                        }
+                        note.on.off(0.5)
+                    }
                     Hold::Pedal(off) => off,
                     Hold::Released => continue,
                 };

@@ -4567,11 +4567,11 @@ allows a zone's members no range of their own. A note on a member channel
 reads its bend, pressure and controllers from its own channel, adds its
 master's bend to its pitch, answers its master's pedals and its notes off and
 sound off messages, and reads a controller its own channel has not set from its
-master's. From its note-off it keeps the bend, pressure and timbre that its
-channel had then, as MPE says a released note must, because the controller
-gives the channel to its next note while a pedal or a long release still sounds
-this one. Its master's bend still reaches it. With MPE off, a configuration
-message changes nothing.
+master's. From its note-off, or from a zone change that releases it, it keeps
+the bend, pressure and timbre that its channel had then, as MPE says a
+released note must, because the controller gives the channel to its next note
+while a pedal or a long release still sounds this one. Its master's bend still
+reaches it. With MPE off, a configuration message changes nothing.
 
 `Poly::new` allocates the voices and the tables. `play`, `handle` and `render`
 allocate nothing and never panic. A voice adds nothing once it is done, since

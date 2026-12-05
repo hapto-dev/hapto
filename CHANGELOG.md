@@ -283,9 +283,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   renders to the end of its span.
   `Poly::with_mpe` turns MPE on: a lower zone of 15 member channels, moved by
   an MPE Configuration Message, which releases the notes on the zones it
-  changes, each member's note bent by its own channel until its note-off and
-  by its master's, and held by its master's pedals, and a bend range sent on
-  one member set for its whole zone.
+  changes, each member's note bent by its master's channel and by its own
+  until its note-off or a zone change ends it, and held by its master's
+  pedals, and a bend range sent on one member set for its whole zone.
 - `hapto-host`: `play::Play`, under `test-host`, plays an instrument in a test
   with no host: MIDI 1.0's bytes through a host's upgrade, MIDI 2.0's
   messages and notes named as VST3 names them, at any block sizes, into a

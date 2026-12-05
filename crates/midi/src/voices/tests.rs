@@ -923,6 +923,40 @@ fn a_zone_change_ends_the_notes_on_the_zone_it_changes() {
     assert!(playing(&mut voices, 2).released.is_none(), "in no zone");
 }
 
+/// A note on a member channel that a zone change ends keeps its channel's
+/// bend, pressure and timbre, as at a note-off, so the channel's next note
+/// doesn't move its tail.
+#[test]
+fn a_note_that_a_zone_change_ends_keeps_its_channel_s_expression() {
+    let mut voices = poly(4).with_mpe();
+    send(
+        &mut voices,
+        &[
+            on_at(3, 60, 1),
+            bend_at(3, 0.5),
+            pressure_at(3, 0.5),
+            control_at(3, number::BRIGHTNESS, 1.0),
+            // Channel 3 stays a member of the smaller zone.
+            configuration(1, 3),
+        ],
+    );
+    // The controller sets the channel up for its next note.
+    send(
+        &mut voices,
+        &[
+            bend_at(3, 0.0),
+            pressure_at(3, 1.0),
+            control_at(3, number::BRIGHTNESS, 0.5),
+        ],
+    );
+    let old = playing(&mut voices, 1);
+    assert!(old.released.is_some());
+    assert_eq!(
+        (old.pitch, old.pressure, old.timbre),
+        (60.0 + 24.0, 0.5, 1.0)
+    );
+}
+
 /// MPE keeps one bend range for a zone's members, so a range sent on one of
 /// them sets them all, and not the master's.
 #[test]
