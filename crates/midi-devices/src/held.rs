@@ -142,6 +142,13 @@ impl Ending {
 
     /// Returns the ending as a MIDI 2.0 channel voice message, the one that the
     /// Default Translation upgrades [`midi1`](Self::midi1)'s message to.
+    #[cfg_attr(
+        not(any(hapto_backend, test)),
+        expect(
+            dead_code,
+            reason = "only a backend's output feed ends notes in MIDI 2.0"
+        )
+    )]
     pub(crate) fn midi2(self) -> [u32; 4] {
         let message = match self.what {
             Ended::Note(note) => ChannelMessage::NoteOff {
