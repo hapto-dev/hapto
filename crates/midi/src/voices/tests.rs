@@ -987,6 +987,47 @@ fn a_note_that_a_zone_change_ends_keeps_its_channel_s_expression() {
     );
 }
 
+/// A configuration message resets its zone's bend ranges to 48. A note that
+/// it ends keeps its bend at the range it sounded at.
+#[test]
+fn a_note_that_a_zone_change_ends_keeps_its_bend_at_the_range_it_had() {
+    let mut voices = poly(4).with_mpe();
+    send(
+        &mut voices,
+        &[
+            Message::BendRange {
+                group: Group::FIRST,
+                channel: Channel::number(2),
+                semitones: 12.0,
+            },
+            on_at(3, 60, 1),
+            bend_at(3, 0.5),
+        ],
+    );
+    assert_eq!(playing(&mut voices, 1).pitch, 60.0 + 6.0);
+    // Channel 3 stays a member of the smaller zone.
+    send(&mut voices, &[configuration(1, 3)]);
+    let note = playing(&mut voices, 1);
+    assert!(note.released.is_some());
+    assert_eq!(note.pitch, 60.0 + 6.0);
+}
+
+/// A note on a channel that leaves its zone keeps the bend that the channel
+/// had before the change returned it to rest, and a plain keyboard's bend on
+/// the channel doesn't move it.
+#[test]
+fn a_note_on_a_channel_that_leaves_a_zone_keeps_its_bend() {
+    let mut voices = poly(4).with_mpe();
+    send(&mut voices, &[on_at(9, 60, 1), bend_at(9, 0.5)]);
+    // A lower zone of 7 leaves channel 9 out.
+    send(&mut voices, &[configuration(1, 7)]);
+    let note = playing(&mut voices, 1);
+    assert!(note.released.is_some());
+    assert_eq!(note.pitch, 60.0 + 24.0);
+    send(&mut voices, &[bend_at(9, 1.0)]);
+    assert_eq!(playing(&mut voices, 1).pitch, 60.0 + 24.0);
+}
+
 /// A channel that leaves a zone returns its bend, pressure and pedals to rest,
 /// at MIDI 1.0's bend range of 2, so a plain keyboard on it plays as one. A
 /// channel that stays keeps its bend.

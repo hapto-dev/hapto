@@ -402,11 +402,10 @@ impl<V, L> Poly<V, L> {
     /// ```
     #[must_use]
     pub fn with_mpe(mut self) -> Self {
-        let mut mpe = [Zones::LOWER_15; 16];
-        for (group, zones) in (0..16).map(Group::from_wire).zip(&mut mpe) {
-            configure(&mut self.channels, group, zones, Channel::FIRST, 15);
+        for group in (0..16).map(Group::from_wire) {
+            reset_bend_ranges(&mut self.channels, group, Zones::LOWER_15, Channel::FIRST);
         }
-        self.mpe = Some(mpe);
+        self.mpe = Some([Zones::LOWER_15; 16]);
         self
     }
 
@@ -518,20 +517,12 @@ impl<V, L> Poly<V, L> {
     }
 }
 
-/// Sets the zone of `group` whose master is `channel` to `members` member
-/// channels, and resets its channels' bend ranges to MPE's.
-fn configure(
-    channels: &mut Channels,
-    group: Group,
-    zones: &mut Zones,
-    channel: Channel,
-    members: u8,
-) {
-    if zones.configure(channel, members) {
-        channels.of_mut(group, channel).bend_range = 2.0;
-        for member in zones.members(channel) {
-            channels.of_mut(group, member).bend_range = 48.0;
-        }
+/// Resets the bend ranges of the zone of `group` whose master is `master` to
+/// MPE's, 2 for the master and 48 for each member that `zones` gives it.
+fn reset_bend_ranges(channels: &mut Channels, group: Group, zones: Zones, master: Channel) {
+    channels.of_mut(group, master).bend_range = 2.0;
+    for member in zones.members(master) {
+        channels.of_mut(group, member).bend_range = 48.0;
     }
 }
 
@@ -829,9 +820,13 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
         {
             let members = (value * 128.0).floor().clamp(0.0, 15.0) as u8;
             let old = *zones;
-            configure(&mut self.channels, group, zones, channel, members);
-            let new = *zones;
-            self.end_changed_zone(group, old, new);
+            if zones.configure(channel, members) {
+                let new = *zones;
+                // The ranges reset after the notes end, so a note that the
+                // change releases keeps its bend at the range it sounded at.
+                self.end_changed_zone(group, old, new);
+                reset_bend_ranges(&mut self.channels, group, new, channel);
+            }
             return;
         }
         let state = self.channels.of_mut(group, channel);
