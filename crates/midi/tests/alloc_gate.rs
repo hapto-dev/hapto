@@ -216,113 +216,119 @@ impl Voice<Mono> for Tone {
     }
 }
 
-/// Returns every kind of message that voices act on: notes past the voices'
-/// count on member channels and the master, named and not, each kind of a
-/// note's own message, the channel's messages, the pedals, controllers 120
-/// to 127, the registered controllers they read and two zone changes.
-fn every_message() -> Vec<Message<'static>> {
-    let group = Group::FIRST;
-    let at = |channel: u8| Channel::number(channel);
-    let note = |channel: u8, key: u8, id: NoteId| {
-        let mut note = NoteOn::new(Key::from_wire(key), 1.0).with_id(id);
-        note.channel = at(channel);
-        note
-    };
-    let place = |channel: u8, key: u8, id: Option<NoteId>| {
-        let mut place = NoteKey::new(Key::from_wire(key));
-        (place.channel, place.id) = (at(channel), id);
-        place
-    };
-    let control = |channel: u8, controller: u8, value: f32| Message::Control {
-        group,
-        channel: at(channel),
+fn note(channel: u8, key: u8, id: NoteId) -> NoteOn {
+    let mut note = NoteOn::new(Key::from_wire(key), 1.0).with_id(id);
+    note.channel = Channel::number(channel);
+    note
+}
+
+fn place(channel: u8, key: u8, id: Option<NoteId>) -> NoteKey {
+    let mut place = NoteKey::new(Key::from_wire(key));
+    (place.channel, place.id) = (Channel::number(channel), id);
+    place
+}
+
+fn control(channel: u8, controller: u8, value: f32) -> Message<'static> {
+    Message::Control {
+        group: Group::FIRST,
+        channel: Channel::number(channel),
         controller,
         value,
-    };
-    let registered = |channel: u8, index: u8, value: f32| Message::Registered {
-        group,
-        channel: at(channel),
+    }
+}
+
+fn registered(channel: u8, index: u8, value: f32) -> Message<'static> {
+    Message::Registered {
+        group: Group::FIRST,
+        channel: Channel::number(channel),
         bank: 0,
         index,
         value,
+    }
+}
+
+fn bend_range(channel: u8, semitones: f32) -> Message<'static> {
+    Message::BendRange {
+        group: Group::FIRST,
+        channel: Channel::number(channel),
+        semitones,
+    }
+}
+
+/// Returns note `n` on a member channel, named by its host or not, with a
+/// pitch of its own or not, each kind of a note's own message, its channel's
+/// messages and its note-off.
+fn a_note_and_its_messages(n: u8) -> [Message<'static>; 11] {
+    let (channel, key) = (2 + n % 6, 60 + n);
+    let id = match n % 3 {
+        0 => NoteId::hosts(u32::from(n)),
+        _ => NoteId::own(u32::from(n)),
     };
+    let on = match n % 4 {
+        0 => note(channel, key, id).with_pitch(Pitch::new(f32::from(key) + 0.5)),
+        _ => note(channel, key, id),
+    };
+    let (named, unnamed) = (place(channel, key, Some(id)), place(channel, key, None));
+    [
+        Message::NoteOn(on),
+        Message::NotePitch {
+            note: unnamed,
+            pitch: Pitch::new(61.0),
+        },
+        Message::NoteBend {
+            note: named,
+            value: Centred::new(0.25),
+        },
+        Message::NotePressure {
+            note: unnamed,
+            value: 0.5,
+        },
+        Message::NoteControl {
+            note: named,
+            controller: number::BRIGHTNESS,
+            value: 0.75,
+        },
+        Message::NoteManagement {
+            note: unnamed,
+            detach: n.is_multiple_of(2),
+            reset: n.is_multiple_of(3),
+        },
+        Message::Bend {
+            group: Group::FIRST,
+            channel: Channel::number(channel),
+            value: Centred::new(-0.5),
+        },
+        Message::Pressure {
+            group: Group::FIRST,
+            channel: Channel::number(channel),
+            value: 0.25,
+        },
+        control(channel, number::BRIGHTNESS, 0.5),
+        control(channel, number::PAN, 0.25),
+        Message::NoteOff(on.off(0.5)),
+    ]
+}
+
+/// Returns every kind of message that voices act on: notes past the voices'
+/// count on member channels and the master, a note's own messages on more
+/// keys than the voices keep, the channel's messages, the pedals, controllers
+/// 120 to 127, the registered controllers they read and two zone changes.
+fn every_message() -> Vec<Message<'static>> {
     let mut messages = vec![
         registered(1, 6, 7.0 / 128.0),
         registered(1, 1, 0.75),
         registered(1, 2, 0.5),
         registered(2, 7, 0.25),
-        Message::BendRange {
-            group,
-            channel: at(2),
-            semitones: 12.0,
-        },
-        Message::BendRange {
-            group,
-            channel: at(1),
-            semitones: 2.0,
-        },
+        bend_range(2, 12.0),
+        bend_range(1, 2.0),
         control(1, number::SUSTAIN, 1.0),
     ];
-    for key in 0..12 {
-        let channel = 2 + key % 6;
-        let id = match key % 3 {
-            0 => NoteId::hosts(u32::from(key)),
-            _ => NoteId::own(u32::from(key)),
-        };
-        let on = note(channel, 60 + key, id);
-        let on = match key % 4 {
-            0 => on.with_pitch(Pitch::new(f32::from(60 + key) + 0.5)),
-            _ => on,
-        };
-        let named = place(channel, 60 + key, Some(id));
-        let unnamed = place(channel, 60 + key, None);
-        messages.extend([
-            Message::NoteOn(on),
-            Message::NotePitch {
-                note: unnamed,
-                pitch: Pitch::new(61.0),
-            },
-            Message::NoteBend {
-                note: named,
-                value: Centred::new(0.25),
-            },
-            Message::NotePressure {
-                note: unnamed,
-                value: 0.5,
-            },
-            Message::NoteControl {
-                note: named,
-                controller: number::BRIGHTNESS,
-                value: 0.75,
-            },
-            Message::NoteManagement {
-                note: unnamed,
-                detach: key % 2 == 0,
-                reset: key % 3 == 0,
-            },
-            Message::Bend {
-                group,
-                channel: at(channel),
-                value: Centred::new(-0.5),
-            },
-            Message::Pressure {
-                group,
-                channel: at(channel),
-                value: 0.25,
-            },
-            control(channel, number::BRIGHTNESS, 0.5),
-            control(channel, number::PAN, 0.25),
-            Message::NoteOff(on.off(0.5)),
-        ]);
-    }
-    // A note's own messages on more keys than the voices keep.
+    messages.extend((0..12).flat_map(a_note_and_its_messages));
     for channel in 9..=11 {
-        for key in 0..=127 {
-            messages.push(Message::NoteBend {
-                note: place(channel, key, None),
-                value: Centred::new(0.5),
-            });
-        }
+        messages.extend((0..=127).map(|key| Message::NoteBend {
+            note: place(channel, key, None),
+            value: Centred::new(0.5),
+        }));
     }
     messages.extend([
         Message::NoteOn(note(1, 48, NoteId::own(100))),
