@@ -11,10 +11,13 @@
 # it, in `no-api`. Both folders stay on the PC, in hapto-midi-services-tests
 # in the SSH user's home folder, and the next run replaces them.
 #
-# Needs Git for Windows' bash, curl, unzip and sha256sum here, and on the PC:
+# Needs Git for Windows' bash, curl, unzip, sha256sum and timeout here, and on
+# the PC:
 # - the Visual C++ runtime, which Microsoft's DLL needs;
 # - an SSH server, whose shell may be cmd or PowerShell;
-# - Windows MIDI Services in its default or Hybrid mode, with its service on.
+# - Windows MIDI Services in its default or Hybrid mode, with its service on;
+# - an SSH user who is an administrator, because one test restarts the MIDI
+#   service.
 #
 #   HAPTO_MIDI_SERVICES_HOST=user@pc scripts/run-midi-services-tests.sh
 set -euo pipefail
@@ -58,15 +61,24 @@ cp "$exe" "$stage/$remote/no-api/tests.exe"
 cp "$store/Windows.Devices.Midi2.dll" "$store/Windows.Devices.Midi2.pri" "$stage/$remote/api/"
 scp -q -r "$stage/$remote" "$host:"
 
-# Runs one test from one folder, and counts it if it fails, so that every
-# test runs.
+# Runs one test from one folder, and counts it if it fails or takes more
+# than five minutes, so that every test runs and a test that hangs ends.
 failed=0
 run() {
-    ssh "$host" "$remote\\$1\\tests.exe --ignored --exact --nocapture --test-threads 1 midi_services::tests::$2" ||
+    timeout 300 ssh "$host" "$remote\\$1\\tests.exe --ignored --exact --nocapture --test-threads 1 midi_services::tests::$2" ||
         failed=$((failed + 1))
 }
 run api with_the_api_a_list_reads_through_windows_midi_services
 run api a_midi_2_loopback_pair_is_listed_whole_once_in_each_direction
+run api a_virtual_midi_2_device_is_listed_by_its_active_blocks_and_follows_its_changes
+run api a_note_sent_into_a_loopback_reaches_an_input_on_the_other_side_on_its_group
+run api a_long_sysex_sent_into_a_loopback_reaches_an_input_whole
+run api a_message_lands_at_the_frame_of_its_stamp
+run api an_input_closes_and_opens_again_while_messages_flow_into_it
+run api inputs_of_one_device_share_its_connection_until_the_last_closes
+run api an_input_whose_device_leaves_is_closed_at_the_tick
+# Last, because it restarts the MIDI service.
+run api an_input_opens_and_reads_again_after_the_service_restarts
 run no-api without_the_api_a_list_reads_through_winmm
 if ((failed > 0)); then
     echo "$failed of the tests failed" >&2

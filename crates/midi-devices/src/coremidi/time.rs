@@ -48,12 +48,10 @@ pub(super) fn host_now() -> MIDITimeStamp {
 /// Returns when a packet stamped `stamp` came, on the crate's clock. A stamp
 /// of 0, which means no stamp, and a stamp later than now both return now.
 pub(super) fn instant(stamp: MIDITimeStamp) -> Instant {
-    let now = Instant::now();
-    let ago = match stamp {
+    Instant::nanos_ago(match stamp {
         0 => 0,
         stamp => nanos(host_now().saturating_sub(stamp), timebase()),
-    };
-    Instant::from_nanos(now.nanos().saturating_sub(ago))
+    })
 }
 
 /// Returns how many of the host clock's ticks `wait` lasts.

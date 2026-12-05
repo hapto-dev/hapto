@@ -44,6 +44,16 @@ impl Instant {
         Instant(nanos)
     }
 
+    /// Returns the moment `nanos` nanoseconds before now, or the clock's start
+    /// if that is earlier. A backend uses it to place a message that the
+    /// system stamped on a clock of its own.
+    ///
+    /// Thread: any. Allocates nothing.
+    #[cfg(all(hapto_backend, any(windows, target_os = "macos")))]
+    pub(crate) fn nanos_ago(nanos: u64) -> Instant {
+        Instant(Instant::now().0.saturating_sub(nanos))
+    }
+
     /// Returns the nanoseconds since the clock started.
     pub const fn nanos(self) -> u64 {
         self.0

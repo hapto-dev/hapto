@@ -106,15 +106,11 @@ pub(crate) fn find(direction: Direction, id: &DeviceId) -> Option<Listed> {
 
 /// Returns the devices of `direction`, each with its port.
 fn devices_of(listed: &[Listed], direction: Direction) -> Vec<(Device, &Listed)> {
-    let ports: Vec<&Listed> = listed
+    let ports = listed
         .iter()
         .filter(|port| port.caps.allows(direction))
-        .collect();
-    let entries = ports
-        .iter()
-        .map(|port| (port.name.clone(), port.key.clone()))
-        .collect();
-    named(direction, entries).into_iter().zip(ports).collect()
+        .map(|port| (port.name.clone(), port.key.clone(), port));
+    named(direction, ports)
 }
 
 /// Returns every port that the list holds, in the sequencer's order.

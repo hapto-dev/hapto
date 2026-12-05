@@ -1,16 +1,18 @@
 //! The backend on Windows, which reads the list through one of two APIs, as
-//! [`Devices::new`](crate::Devices::new) describes, and opens devices through
-//! WinMM.
+//! [`Devices::new`](crate::Devices::new) describes, and opens each input
+//! through the API whose list holds it.
 //!
-//! Open: inputs and outputs open through WinMM alone, so a device that
-//! Windows MIDI Services lists doesn't open yet, and a new list reads through
-//! WinMM until it does.
+//! Open: outputs open through WinMM alone, so an output that Windows MIDI
+//! Services lists doesn't open yet, and a new list reads through WinMM until
+//! it does.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use crate::error::OpenError;
 use crate::id::Device;
-pub(crate) use crate::winmm::{Input, Output, Signal};
+use crate::ring::Producer;
+pub(crate) use crate::winmm::{Output, Signal};
 use crate::{ApiError, MidiApi, midi_services, winmm};
 
 /// The system's list, read through one of Windows' two APIs.
@@ -53,6 +55,40 @@ impl Reader {
         match self {
             Reader::Winmm(reader) => reader.is_watched(),
             Reader::MidiServices(reader) => reader.is_watched(),
+        }
+    }
+}
+
+/// An open input, through the API whose list holds its device.
+#[derive(Debug)]
+pub(crate) enum Input {
+    Winmm(winmm::Input),
+    MidiServices(midi_services::Input),
+}
+
+impl Input {
+    pub(crate) fn open(
+        device: &Device,
+        producer: Producer,
+    ) -> Result<Input, (OpenError, Option<Producer>)> {
+        if midi_services::gave(device) {
+            midi_services::Input::open(device, producer).map(Input::MidiServices)
+        } else {
+            winmm::Input::open(device, producer).map(Input::Winmm)
+        }
+    }
+
+    pub(crate) fn has_left(&self) -> bool {
+        match self {
+            Input::Winmm(input) => input.has_left(),
+            Input::MidiServices(input) => input.has_left(),
+        }
+    }
+
+    pub(crate) fn close(self) -> Option<Producer> {
+        match self {
+            Input::Winmm(input) => input.close(),
+            Input::MidiServices(input) => input.close(),
         }
     }
 }

@@ -80,6 +80,29 @@ impl windows_core::RuntimeType for DeviceWatcherStatus {
     );
 }
 windows_core::imp::define_winrt_interface!(
+    IClosable,
+    IClosable_Vtbl,
+    0x30d5a829_7fa4_4026_83bb_d75bae4ea99e
+);
+windows_core::imp::interface_hierarchy!(
+    IClosable,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl IClosable {
+    pub fn Close(&self) -> windows_core::Result<()> {
+        unsafe {
+            (windows_core::Interface::vtable(self).Close)(windows_core::Interface::as_raw(self))
+                .ok()
+        }
+    }
+}
+#[repr(C)]
+pub struct IClosable_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub Close: unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
     IDeviceInformation,
     IDeviceInformation_Vtbl,
     0xaba0fb95_4398_489d_8e44_e6130927011f
@@ -104,6 +127,20 @@ windows_core::imp::define_winrt_interface!(
 );
 #[repr(C)]
 pub struct IJsonObject_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMemoryBuffer,
+    IMemoryBuffer_Vtbl,
+    0xfbc4dd2a_245b_11e4_af98_689423260cf8
+);
+windows_core::imp::interface_hierarchy!(
+    IMemoryBuffer,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+#[repr(C)]
+pub struct IMemoryBuffer_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
 }
 windows_core::imp::define_winrt_interface!(
@@ -139,6 +176,71 @@ windows_core::imp::define_winrt_interface!(
 pub struct IMidiApiStatics2_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
     pub IsSystemProvided:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiCapabilityInquiryDeviceResponder,
+    IMidiCapabilityInquiryDeviceResponder_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd0070018000
+);
+#[repr(C)]
+pub struct IMidiCapabilityInquiryDeviceResponder_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiClockStatics,
+    IMidiClockStatics_Vtbl,
+    0x8087b303_0519_c0de_31d1_ee0010004000
+);
+#[repr(C)]
+pub struct IMidiClockStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub Now: unsafe extern "system" fn(*mut core::ffi::c_void, *mut u64) -> windows_core::HRESULT,
+    pub TimestampConstantSendImmediately:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u64) -> windows_core::HRESULT,
+    pub TimestampConstantMessageQueueMaximumFutureTicks:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u64) -> windows_core::HRESULT,
+    pub TimestampFrequency:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u64) -> windows_core::HRESULT,
+    pub ConvertTimestampTicksToNanoseconds:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u64, *mut f64) -> windows_core::HRESULT,
+    pub ConvertTimestampTicksToMicroseconds:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u64, *mut f64) -> windows_core::HRESULT,
+    pub ConvertTimestampTicksToMilliseconds:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u64, *mut f64) -> windows_core::HRESULT,
+    pub ConvertTimestampTicksToSeconds:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u64, *mut f64) -> windows_core::HRESULT,
+    pub OffsetTimestampByTicks: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        i64,
+        *mut u64,
+    ) -> windows_core::HRESULT,
+    pub OffsetTimestampByMicroseconds: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        i64,
+        *mut u64,
+    ) -> windows_core::HRESULT,
+    pub OffsetTimestampByMilliseconds: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        i64,
+        *mut u64,
+    ) -> windows_core::HRESULT,
+    pub OffsetTimestampBySeconds: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        i64,
+        *mut u64,
+    ) -> windows_core::HRESULT,
+    pub GetCurrentSystemTimerInfo: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut MidiSystemTimerSettings,
+    ) -> windows_core::HRESULT,
+    pub BeginLowLatencySystemTimerPeriod:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub EndLowLatencySystemTimerPeriod:
         unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
 }
 windows_core::imp::define_winrt_interface!(
@@ -459,6 +561,729 @@ windows_core::imp::define_winrt_interface!(
 #[repr(C)]
 pub struct IMidiDeclaredStreamConfiguration_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiEndpointConnection,
+    IMidiEndpointConnection_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd0010006000
+);
+impl IMidiEndpointConnection {
+    pub fn LogMessageDataValidationErrorDetails(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self)
+                .LogMessageDataValidationErrorDetails)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SetLogMessageDataValidationErrorDetails(&self, value: bool) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self)
+                .SetLogMessageDataValidationErrorDetails)(
+                windows_core::Interface::as_raw(self),
+                value,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn Open(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).Open)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn MessageProcessingPlugins(
+        &self,
+    ) -> Option<windows_collections::IVectorView<IMidiEndpointMessageProcessingPlugin>> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).MessageProcessingPlugins)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<
+                *mut core::ffi::c_void,
+                Option<windows_collections::IVectorView<IMidiEndpointMessageProcessingPlugin>>,
+            >(result__)
+        }
+    }
+    pub fn AddMessageProcessingPlugin<P0>(&self, plugin: P0) -> MidiMessageProcessingPluginAddResult
+    where
+        P0: windows_core::Param<IMidiEndpointMessageProcessingPlugin>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).AddMessageProcessingPlugin)(
+                windows_core::Interface::as_raw(self),
+                plugin.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn RemoveMessageProcessingPlugin(&self, id: windows_core::GUID) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).RemoveMessageProcessingPlugin)(
+                windows_core::Interface::as_raw(self),
+                id,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn SendSingleMessagePacket<P0>(&self, message: P0) -> MidiSendMessageResults
+    where
+        P0: windows_core::Param<IMidiUniversalPacket>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendSingleMessagePacket)(
+                windows_core::Interface::as_raw(self),
+                message.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendSingleMessageStruct(
+        &self,
+        timestamp: u64,
+        wordcount: u8,
+        message: MidiMessageStruct,
+    ) -> MidiSendMessageResults {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendSingleMessageStruct)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                wordcount,
+                &message,
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendSingleMessageWordArray(
+        &self,
+        timestamp: u64,
+        startindex: u32,
+        wordcount: u8,
+        words: &[u32],
+    ) -> MidiSendMessageResults {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendSingleMessageWordArray)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                startindex,
+                wordcount,
+                words.len().try_into().unwrap(),
+                words.as_ptr(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendSingleMessageWords(&self, timestamp: u64, word0: u32) -> MidiSendMessageResults {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendSingleMessageWords)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                word0,
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendSingleMessageWords2(
+        &self,
+        timestamp: u64,
+        word0: u32,
+        word1: u32,
+    ) -> MidiSendMessageResults {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendSingleMessageWords2)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                word0,
+                word1,
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendSingleMessageWords3(
+        &self,
+        timestamp: u64,
+        word0: u32,
+        word1: u32,
+        word2: u32,
+    ) -> MidiSendMessageResults {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendSingleMessageWords3)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                word0,
+                word1,
+                word2,
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendSingleMessageWords4(
+        &self,
+        timestamp: u64,
+        word0: u32,
+        word1: u32,
+        word2: u32,
+        word3: u32,
+    ) -> MidiSendMessageResults {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendSingleMessageWords4)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                word0,
+                word1,
+                word2,
+                word3,
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendSingleMessageBuffer<P3>(
+        &self,
+        timestamp: u64,
+        byteoffset: u32,
+        bytecount: u8,
+        buffer: P3,
+    ) -> MidiSendMessageResults
+    where
+        P3: windows_core::Param<IMemoryBuffer>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendSingleMessageBuffer)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                byteoffset,
+                bytecount,
+                buffer.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendMultipleMessagesWordList<P1>(
+        &self,
+        timestamp: u64,
+        words: P1,
+    ) -> MidiSendMessageResults
+    where
+        P1: windows_core::Param<windows_collections::IIterable<u32>>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendMultipleMessagesWordList)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                words.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendMultipleMessagesWordArray(
+        &self,
+        timestamp: u64,
+        startindex: u32,
+        wordcount: u32,
+        words: &[u32],
+    ) -> MidiSendMessageResults {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendMultipleMessagesWordArray)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                startindex,
+                wordcount,
+                words.len().try_into().unwrap(),
+                words.as_ptr(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendMultipleMessagesPacketList<P0>(&self, messages: P0) -> MidiSendMessageResults
+    where
+        P0: windows_core::Param<windows_collections::IIterable<IMidiUniversalPacket>>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendMultipleMessagesPacketList)(
+                windows_core::Interface::as_raw(self),
+                messages.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendMultipleMessagesStructList<P1>(
+        &self,
+        timestamp: u64,
+        messages: P1,
+    ) -> MidiSendMessageResults
+    where
+        P1: windows_core::Param<windows_collections::IIterable<MidiMessageStruct>>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendMultipleMessagesStructList)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                messages.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendMultipleMessagesStructArray(
+        &self,
+        timestamp: u64,
+        startindex: u32,
+        messagecount: u32,
+        messages: &[MidiMessageStruct],
+    ) -> MidiSendMessageResults {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendMultipleMessagesStructArray)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                startindex,
+                messagecount,
+                messages.len().try_into().unwrap(),
+                messages.as_ptr(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SendMultipleMessagesBuffer<P3>(
+        &self,
+        timestamp: u64,
+        byteoffset: u32,
+        bytecount: u32,
+        buffer: P3,
+    ) -> MidiSendMessageResults
+    where
+        P3: windows_core::Param<IMemoryBuffer>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SendMultipleMessagesBuffer)(
+                windows_core::Interface::as_raw(self),
+                timestamp,
+                byteoffset,
+                bytecount,
+                buffer.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn GetSupportedMaxMidiWordsPerTransmission(&self) -> u32 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self)
+                .GetSupportedMaxMidiWordsPerTransmission)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+}
+#[repr(C)]
+pub struct IMidiEndpointConnection_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub LogMessageDataValidationErrorDetails:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub SetLogMessageDataValidationErrorDetails:
+        unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
+    pub Open: unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub MessageProcessingPlugins: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub AddMessageProcessingPlugin: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut MidiMessageProcessingPluginAddResult,
+    ) -> windows_core::HRESULT,
+    pub RemoveMessageProcessingPlugin: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::GUID,
+    ) -> windows_core::HRESULT,
+    pub SendSingleMessagePacket: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendSingleMessageStruct: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        u8,
+        &MidiMessageStruct,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendSingleMessageWordArray: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        u32,
+        u8,
+        u32,
+        *const u32,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendSingleMessageWords: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        u32,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendSingleMessageWords2: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        u32,
+        u32,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendSingleMessageWords3: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        u32,
+        u32,
+        u32,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendSingleMessageWords4: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        u32,
+        u32,
+        u32,
+        u32,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendSingleMessageBuffer: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        u32,
+        u8,
+        *mut core::ffi::c_void,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendMultipleMessagesWordList: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        *mut core::ffi::c_void,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendMultipleMessagesWordArray: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        u32,
+        u32,
+        u32,
+        *const u32,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendMultipleMessagesPacketList: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendMultipleMessagesStructList: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        *mut core::ffi::c_void,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendMultipleMessagesStructArray: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        u32,
+        u32,
+        u32,
+        *const MidiMessageStruct,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub SendMultipleMessagesBuffer: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u64,
+        u32,
+        u32,
+        *mut core::ffi::c_void,
+        *mut MidiSendMessageResults,
+    ) -> windows_core::HRESULT,
+    pub GetSupportedMaxMidiWordsPerTransmission:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiEndpointConnectionSettings,
+    IMidiEndpointConnectionSettings_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd0010007000
+);
+#[repr(C)]
+pub struct IMidiEndpointConnectionSettings_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiEndpointConnectionSource,
+    IMidiEndpointConnectionSource_Vtbl,
+    0x8087b303_0519_c0de_31d1_cc001000f030
+);
+windows_core::imp::interface_hierarchy!(
+    IMidiEndpointConnectionSource,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl IMidiEndpointConnectionSource {
+    pub fn EndpointDeviceDisconnected<F>(
+        &self,
+        handler: F,
+    ) -> windows_core::Result<windows_core::EventRevoker>
+    where
+        F: Fn(windows_core::Ref<Self>, windows_core::Ref<windows_core::IInspectable>)
+            + Send
+            + Sync
+            + 'static,
+    {
+        let handler: TypedEventHandler<Self, windows_core::IInspectable> = {
+            let com = windows_core::imp::DelegateBox::<
+                TypedEventHandler<Self, windows_core::IInspectable>,
+                F,
+            >::new(
+                &TypedEventHandlerBox::<Self, windows_core::IInspectable, F>::VTABLE,
+                handler,
+            );
+            unsafe { core::mem::transmute(windows_core::imp::box_new(com)) }
+        };
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let token__ = (windows_core::Interface::vtable(self).EndpointDeviceDisconnected)(
+                windows_core::Interface::as_raw(self),
+                windows_core::Interface::as_raw(&handler),
+                &mut result__,
+            )
+            .map(|| result__)?;
+            Ok(windows_core::EventRevoker::new(
+                self.clone(),
+                token__,
+                windows_core::Interface::vtable(self).RemoveEndpointDeviceDisconnected,
+            ))
+        }
+    }
+    pub fn EndpointDeviceReconnected<F>(
+        &self,
+        handler: F,
+    ) -> windows_core::Result<windows_core::EventRevoker>
+    where
+        F: Fn(windows_core::Ref<Self>, windows_core::Ref<windows_core::IInspectable>)
+            + Send
+            + Sync
+            + 'static,
+    {
+        let handler: TypedEventHandler<Self, windows_core::IInspectable> = {
+            let com = windows_core::imp::DelegateBox::<
+                TypedEventHandler<Self, windows_core::IInspectable>,
+                F,
+            >::new(
+                &TypedEventHandlerBox::<Self, windows_core::IInspectable, F>::VTABLE,
+                handler,
+            );
+            unsafe { core::mem::transmute(windows_core::imp::box_new(com)) }
+        };
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let token__ = (windows_core::Interface::vtable(self).EndpointDeviceReconnected)(
+                windows_core::Interface::as_raw(self),
+                windows_core::Interface::as_raw(&handler),
+                &mut result__,
+            )
+            .map(|| result__)?;
+            Ok(windows_core::EventRevoker::new(
+                self.clone(),
+                token__,
+                windows_core::Interface::vtable(self).RemoveEndpointDeviceReconnected,
+            ))
+        }
+    }
+    pub fn Tag(&self) -> Option<windows_core::IInspectable> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).Tag)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<*mut core::ffi::c_void, Option<windows_core::IInspectable>>(
+                result__,
+            )
+        }
+    }
+    pub fn SetTag<P0>(&self, value: P0)
+    where
+        P0: windows_core::Param<windows_core::IInspectable>,
+    {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetTag)(
+                windows_core::Interface::as_raw(self),
+                value.param().abi(),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn ConnectionId(&self) -> windows_core::GUID {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).ConnectionId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn ConnectedEndpointDeviceId(&self) -> String {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).ConnectedEndpointDeviceId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            let hstring: windows_core::HSTRING = core::mem::transmute(result__);
+            hstring.to_string_lossy()
+        }
+    }
+    pub fn Settings(&self) -> Option<MidiEndpointConnectionSettings> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).Settings)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<*mut core::ffi::c_void, Option<MidiEndpointConnectionSettings>>(
+                result__,
+            )
+        }
+    }
+    pub fn IsOpen(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).IsOpen)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+}
+#[repr(C)]
+pub struct IMidiEndpointConnectionSource_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub EndpointDeviceDisconnected: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut i64,
+    ) -> windows_core::HRESULT,
+    pub RemoveEndpointDeviceDisconnected:
+        unsafe extern "system" fn(*mut core::ffi::c_void, i64) -> windows_core::HRESULT,
+    pub EndpointDeviceReconnected: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut i64,
+    ) -> windows_core::HRESULT,
+    pub RemoveEndpointDeviceReconnected:
+        unsafe extern "system" fn(*mut core::ffi::c_void, i64) -> windows_core::HRESULT,
+    pub Tag: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SetTag: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub ConnectionId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::GUID,
+    ) -> windows_core::HRESULT,
+    pub ConnectedEndpointDeviceId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub Settings: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub IsOpen:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiEndpointConnectionStatics,
+    IMidiEndpointConnectionStatics_Vtbl,
+    0x8087b303_0519_c0de_31d1_ee0010006000
+);
+#[repr(C)]
+pub struct IMidiEndpointConnectionStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub GetDeviceSelector: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SendMessageSucceeded: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        MidiSendMessageResults,
+        *mut bool,
+    ) -> windows_core::HRESULT,
+    pub SendMessageFailed: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        MidiSendMessageResults,
+        *mut bool,
+    ) -> windows_core::HRESULT,
 }
 windows_core::imp::define_winrt_interface!(
     IMidiEndpointDeviceInformation,
@@ -1548,6 +2373,182 @@ pub struct IMidiEndpointDeviceWatcherStatics_Vtbl {
         MidiEndpointDeviceInformationFilters,
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiEndpointMessageProcessingPlugin,
+    IMidiEndpointMessageProcessingPlugin_Vtbl,
+    0x8087b303_0519_c0de_31d1_cc001000f040
+);
+windows_core::imp::interface_hierarchy!(
+    IMidiEndpointMessageProcessingPlugin,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl IMidiEndpointMessageProcessingPlugin {
+    pub fn PluginId(&self) -> windows_core::GUID {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).PluginId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn PluginName(&self) -> String {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).PluginName)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            let hstring: windows_core::HSTRING = core::mem::transmute(result__);
+            hstring.to_string_lossy()
+        }
+    }
+    pub fn SetPluginName(&self, value: &str) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetPluginName)(
+                windows_core::Interface::as_raw(self),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(value)),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn PluginTag(&self) -> Option<windows_core::IInspectable> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).PluginTag)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<*mut core::ffi::c_void, Option<windows_core::IInspectable>>(
+                result__,
+            )
+        }
+    }
+    pub fn SetPluginTag<P0>(&self, value: P0)
+    where
+        P0: windows_core::Param<windows_core::IInspectable>,
+    {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetPluginTag)(
+                windows_core::Interface::as_raw(self),
+                value.param().abi(),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn IsEnabled(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).IsEnabled)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SetIsEnabled(&self, value: bool) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetIsEnabled)(
+                windows_core::Interface::as_raw(self),
+                value,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn Initialize<P0>(&self, endpointconnection: P0)
+    where
+        P0: windows_core::Param<IMidiEndpointConnectionSource>,
+    {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).Initialize)(
+                windows_core::Interface::as_raw(self),
+                endpointconnection.param().abi(),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn OnEndpointConnectionOpened(&self) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).OnEndpointConnectionOpened)(
+                windows_core::Interface::as_raw(self),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn ProcessIncomingMessage<P0>(
+        &self,
+        args: P0,
+        skipfurtherlisteners: &mut bool,
+        skipmainmessagereceivedevent: &mut bool,
+    ) where
+        P0: windows_core::Param<MidiMessageReceivedEventArgs>,
+    {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).ProcessIncomingMessage)(
+                windows_core::Interface::as_raw(self),
+                args.param().abi(),
+                skipfurtherlisteners,
+                skipmainmessagereceivedevent,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn Cleanup(&self) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).Cleanup)(
+                windows_core::Interface::as_raw(self),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+}
+#[repr(C)]
+pub struct IMidiEndpointMessageProcessingPlugin_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub PluginId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::GUID,
+    ) -> windows_core::HRESULT,
+    pub PluginName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SetPluginName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub PluginTag: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SetPluginTag: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub IsEnabled:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub SetIsEnabled:
+        unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
+    pub Initialize: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub OnEndpointConnectionOpened:
+        unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+    pub ProcessIncomingMessage: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut bool,
+        *mut bool,
+    ) -> windows_core::HRESULT,
+    pub Cleanup: unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
 }
 windows_core::imp::define_winrt_interface!(
     IMidiEndpointTransportSuppliedInfo,
@@ -4277,6 +5278,406 @@ pub struct IMidiLoopbackUpdateResponse_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
 }
 windows_core::imp::define_winrt_interface!(
+    IMidiMessage128,
+    IMidiMessage128_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd0010005128
+);
+#[repr(C)]
+pub struct IMidiMessage128_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiMessage32,
+    IMidiMessage32_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd0010005032
+);
+#[repr(C)]
+pub struct IMidiMessage32_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiMessage64,
+    IMidiMessage64_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd0010005064
+);
+#[repr(C)]
+pub struct IMidiMessage64_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiMessage96,
+    IMidiMessage96_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd0010005096
+);
+#[repr(C)]
+pub struct IMidiMessage96_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiMessageReceivedEventArgs,
+    IMidiMessageReceivedEventArgs_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd0010008000
+);
+impl IMidiMessageReceivedEventArgs {
+    pub fn Timestamp(&self) -> u64 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).Timestamp)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn PacketType(&self) -> MidiPacketType {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).PacketType)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn MessageType(&self) -> MidiMessageType {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).MessageType)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn PeekFirstWord(&self) -> u32 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).PeekFirstWord)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn GetMessagePacket(&self) -> Option<IMidiUniversalPacket> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).GetMessagePacket)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<*mut core::ffi::c_void, Option<IMidiUniversalPacket>>(result__)
+        }
+    }
+    pub fn FillWords(
+        &self,
+        word0: &mut u32,
+        word1: &mut u32,
+        word2: &mut u32,
+        word3: &mut u32,
+    ) -> u8 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FillWords)(
+                windows_core::Interface::as_raw(self),
+                word0,
+                word1,
+                word2,
+                word3,
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn FillMessageStruct(&self, message: &mut MidiMessageStruct) -> u8 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FillMessageStruct)(
+                windows_core::Interface::as_raw(self),
+                message,
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn FillMessage32<P0>(&self, message: P0) -> bool
+    where
+        P0: windows_core::Param<MidiMessage32>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FillMessage32)(
+                windows_core::Interface::as_raw(self),
+                message.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn FillMessage64<P0>(&self, message: P0) -> bool
+    where
+        P0: windows_core::Param<MidiMessage64>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FillMessage64)(
+                windows_core::Interface::as_raw(self),
+                message.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn FillMessage96<P0>(&self, message: P0) -> bool
+    where
+        P0: windows_core::Param<MidiMessage96>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FillMessage96)(
+                windows_core::Interface::as_raw(self),
+                message.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn FillMessage128<P0>(&self, message: P0) -> bool
+    where
+        P0: windows_core::Param<MidiMessage128>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FillMessage128)(
+                windows_core::Interface::as_raw(self),
+                message.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn FillWordArray(&self, startindex: u32, words: &mut [u32]) -> u8 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FillWordArray)(
+                windows_core::Interface::as_raw(self),
+                startindex,
+                words.len().try_into().unwrap(),
+                words.as_mut_ptr(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn FillByteArray(&self, startindex: u32, bytes: &mut [u8]) -> u8 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FillByteArray)(
+                windows_core::Interface::as_raw(self),
+                startindex,
+                bytes.len().try_into().unwrap(),
+                bytes.as_mut_ptr(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn FillBuffer<P1>(&self, byteoffset: u32, buffer: P1) -> u8
+    where
+        P1: windows_core::Param<IMemoryBuffer>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FillBuffer)(
+                windows_core::Interface::as_raw(self),
+                byteoffset,
+                buffer.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn AppendWordsToList<P0>(&self, wordlist: P0) -> u8
+    where
+        P0: windows_core::Param<windows_collections::IVector<u32>>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).AppendWordsToList)(
+                windows_core::Interface::as_raw(self),
+                wordlist.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+}
+#[repr(C)]
+pub struct IMidiMessageReceivedEventArgs_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub Timestamp:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u64) -> windows_core::HRESULT,
+    pub PacketType: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut MidiPacketType,
+    ) -> windows_core::HRESULT,
+    pub MessageType: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut MidiMessageType,
+    ) -> windows_core::HRESULT,
+    pub PeekFirstWord:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32) -> windows_core::HRESULT,
+    pub GetMessagePacket: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub FillWords: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut u32,
+        *mut u32,
+        *mut u32,
+        *mut u32,
+        *mut u8,
+    ) -> windows_core::HRESULT,
+    pub FillMessageStruct: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut MidiMessageStruct,
+        *mut u8,
+    ) -> windows_core::HRESULT,
+    pub FillMessage32: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut bool,
+    ) -> windows_core::HRESULT,
+    pub FillMessage64: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut bool,
+    ) -> windows_core::HRESULT,
+    pub FillMessage96: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut bool,
+    ) -> windows_core::HRESULT,
+    pub FillMessage128: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut bool,
+    ) -> windows_core::HRESULT,
+    pub FillWordArray: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        u32,
+        *mut u32,
+        *mut u8,
+    ) -> windows_core::HRESULT,
+    pub FillByteArray: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        u32,
+        *mut u8,
+        *mut u8,
+    ) -> windows_core::HRESULT,
+    pub FillBuffer: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        *mut core::ffi::c_void,
+        *mut u8,
+    ) -> windows_core::HRESULT,
+    pub AppendWordsToList: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut u8,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiMessageReceivedEventSource,
+    IMidiMessageReceivedEventSource_Vtbl,
+    0x8087b303_0519_c0de_31d1_cc001000f050
+);
+windows_core::imp::interface_hierarchy!(
+    IMidiMessageReceivedEventSource,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl IMidiMessageReceivedEventSource {
+    pub fn MessageReceived<F>(&self, handler: F) -> windows_core::Result<windows_core::EventRevoker>
+    where
+        F: Fn(windows_core::Ref<Self>, windows_core::Ref<MidiMessageReceivedEventArgs>)
+            + Send
+            + Sync
+            + 'static,
+    {
+        let handler: TypedEventHandler<Self, MidiMessageReceivedEventArgs> = {
+            let com = windows_core::imp::DelegateBox::<
+                TypedEventHandler<Self, MidiMessageReceivedEventArgs>,
+                F,
+            >::new(
+                &TypedEventHandlerBox::<Self, MidiMessageReceivedEventArgs, F>::VTABLE,
+                handler,
+            );
+            unsafe { core::mem::transmute(windows_core::imp::box_new(com)) }
+        };
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let token__ = (windows_core::Interface::vtable(self).MessageReceived)(
+                windows_core::Interface::as_raw(self),
+                windows_core::Interface::as_raw(&handler),
+                &mut result__,
+            )
+            .map(|| result__)?;
+            Ok(windows_core::EventRevoker::new(
+                self.clone(),
+                token__,
+                windows_core::Interface::vtable(self).RemoveMessageReceived,
+            ))
+        }
+    }
+    pub fn GetEndpointConnectionSource(&self) -> Option<IMidiEndpointConnectionSource> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).GetEndpointConnectionSource)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<*mut core::ffi::c_void, Option<IMidiEndpointConnectionSource>>(
+                result__,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IMidiMessageReceivedEventSource_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub MessageReceived: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut i64,
+    ) -> windows_core::HRESULT,
+    pub RemoveMessageReceived:
+        unsafe extern "system" fn(*mut core::ffi::c_void, i64) -> windows_core::HRESULT,
+    pub GetEndpointConnectionSource: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
     IMidiParentDeviceInformation,
     IMidiParentDeviceInformation_Vtbl,
     0x8087b303_0519_c0de_31d1_dd004001f000
@@ -4330,6 +5731,776 @@ pub struct IMidiServiceTransportPluginConfig_Vtbl {
         *mut core::ffi::c_void,
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiSession,
+    IMidiSession_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd0010009000
+);
+impl IMidiSession {
+    pub fn SessionId(&self) -> windows_core::GUID {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SessionId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn Name(&self) -> String {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).Name)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            let hstring: windows_core::HSTRING = core::mem::transmute(result__);
+            hstring.to_string_lossy()
+        }
+    }
+    pub fn IsOpen(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).IsOpen)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn Connections(
+        &self,
+    ) -> Option<windows_collections::IMapView<windows_core::GUID, MidiEndpointConnection>> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).Connections)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<
+                *mut core::ffi::c_void,
+                Option<windows_collections::IMapView<windows_core::GUID, MidiEndpointConnection>>,
+            >(result__)
+        }
+    }
+    pub fn CreateEndpointConnection(
+        &self,
+        endpointdeviceid: &str,
+    ) -> Option<MidiEndpointConnection> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).CreateEndpointConnection)(
+                windows_core::Interface::as_raw(self),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(endpointdeviceid)),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<*mut core::ffi::c_void, Option<MidiEndpointConnection>>(result__)
+        }
+    }
+    pub fn CreateEndpointConnection2<P1>(
+        &self,
+        endpointdeviceid: &str,
+        settings: P1,
+    ) -> Option<MidiEndpointConnection>
+    where
+        P1: windows_core::Param<MidiEndpointConnectionSettings>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).CreateEndpointConnection2)(
+                windows_core::Interface::as_raw(self),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(endpointdeviceid)),
+                settings.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<*mut core::ffi::c_void, Option<MidiEndpointConnection>>(result__)
+        }
+    }
+    pub fn DisconnectEndpointConnection(&self, endpointconnectionid: windows_core::GUID) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).DisconnectEndpointConnection)(
+                windows_core::Interface::as_raw(self),
+                endpointconnectionid,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn UpdateName(&self, newname: &str) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).UpdateName)(
+                windows_core::Interface::as_raw(self),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(newname)),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+}
+#[repr(C)]
+pub struct IMidiSession_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub SessionId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::GUID,
+    ) -> windows_core::HRESULT,
+    pub Name: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub IsOpen:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub Connections: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub CreateEndpointConnection: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub CreateEndpointConnection2: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub DisconnectEndpointConnection: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::GUID,
+    ) -> windows_core::HRESULT,
+    pub UpdateName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut bool,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiSessionStatics,
+    IMidiSessionStatics_Vtbl,
+    0x8087b303_0519_c0de_31d1_ee0010009000
+);
+#[repr(C)]
+pub struct IMidiSessionStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub Create: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiStreamConfigRequestReceivedEventArgs,
+    IMidiStreamConfigRequestReceivedEventArgs_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd00f0401000
+);
+#[repr(C)]
+pub struct IMidiStreamConfigRequestReceivedEventArgs_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiUniversalPacket,
+    IMidiUniversalPacket_Vtbl,
+    0x8087b303_0519_c0de_31d1_cc001000f010
+);
+windows_core::imp::interface_hierarchy!(
+    IMidiUniversalPacket,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+#[repr(C)]
+pub struct IMidiUniversalPacket_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiVirtualDevice,
+    IMidiVirtualDevice_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd00f0402000
+);
+impl IMidiVirtualDevice {
+    pub fn DeviceEndpointDeviceId(&self) -> String {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).DeviceEndpointDeviceId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            let hstring: windows_core::HSTRING = core::mem::transmute(result__);
+            hstring.to_string_lossy()
+        }
+    }
+    pub fn AssociationId(&self) -> windows_core::GUID {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).AssociationId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn FunctionBlocks(&self) -> Option<windows_collections::IMapView<u8, MidiFunctionBlock>> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FunctionBlocks)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<
+                *mut core::ffi::c_void,
+                Option<windows_collections::IMapView<u8, MidiFunctionBlock>>,
+            >(result__)
+        }
+    }
+    pub fn UpdateFunctionBlock<P0>(&self, block: P0) -> bool
+    where
+        P0: windows_core::Param<MidiFunctionBlock>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).UpdateFunctionBlock)(
+                windows_core::Interface::as_raw(self),
+                block.param().abi(),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn UpdateEndpointName(&self, name: &str) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).UpdateEndpointName)(
+                windows_core::Interface::as_raw(self),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(name)),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn IsClientEndpointInUse(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).IsClientEndpointInUse)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn CapabilityInquiry(&self) -> Option<MidiCapabilityInquiryDeviceResponder> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).CapabilityInquiry)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<
+                *mut core::ffi::c_void,
+                Option<MidiCapabilityInquiryDeviceResponder>,
+            >(result__)
+        }
+    }
+    pub fn SuppressHandledMessages(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).SuppressHandledMessages)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SetSuppressHandledMessages(&self, value: bool) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetSuppressHandledMessages)(
+                windows_core::Interface::as_raw(self),
+                value,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn StreamConfigRequestReceived<F>(
+        &self,
+        handler: F,
+    ) -> windows_core::Result<windows_core::EventRevoker>
+    where
+        F: Fn(
+                windows_core::Ref<MidiVirtualDevice>,
+                windows_core::Ref<MidiStreamConfigRequestReceivedEventArgs>,
+            ) + Send
+            + Sync
+            + 'static,
+    {
+        let handler: TypedEventHandler<
+            MidiVirtualDevice,
+            MidiStreamConfigRequestReceivedEventArgs,
+        > = {
+            let com = windows_core::imp::DelegateBox::<
+                TypedEventHandler<MidiVirtualDevice, MidiStreamConfigRequestReceivedEventArgs>,
+                F,
+            >::new(
+                &TypedEventHandlerBox::<
+                    MidiVirtualDevice,
+                    MidiStreamConfigRequestReceivedEventArgs,
+                    F,
+                >::VTABLE,
+                handler,
+            );
+            unsafe { core::mem::transmute(windows_core::imp::box_new(com)) }
+        };
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let token__ = (windows_core::Interface::vtable(self).StreamConfigRequestReceived)(
+                windows_core::Interface::as_raw(self),
+                windows_core::Interface::as_raw(&handler),
+                &mut result__,
+            )
+            .map(|| result__)?;
+            Ok(windows_core::EventRevoker::new(
+                self.clone(),
+                token__,
+                windows_core::Interface::vtable(self).RemoveStreamConfigRequestReceived,
+            ))
+        }
+    }
+    pub fn ClientEndpointInUseChanged<F>(
+        &self,
+        handler: F,
+    ) -> windows_core::Result<windows_core::EventRevoker>
+    where
+        F: Fn(
+                windows_core::Ref<MidiVirtualDevice>,
+                windows_core::Ref<MidiVirtualDeviceClientEndpointInUseChangedEventArgs>,
+            ) + Send
+            + Sync
+            + 'static,
+    {
+        let handler: TypedEventHandler<
+            MidiVirtualDevice,
+            MidiVirtualDeviceClientEndpointInUseChangedEventArgs,
+        > = {
+            let com = windows_core::imp::DelegateBox::<
+                TypedEventHandler<
+                    MidiVirtualDevice,
+                    MidiVirtualDeviceClientEndpointInUseChangedEventArgs,
+                >,
+                F,
+            >::new(
+                &TypedEventHandlerBox::<
+                    MidiVirtualDevice,
+                    MidiVirtualDeviceClientEndpointInUseChangedEventArgs,
+                    F,
+                >::VTABLE,
+                handler,
+            );
+            unsafe { core::mem::transmute(windows_core::imp::box_new(com)) }
+        };
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let token__ = (windows_core::Interface::vtable(self).ClientEndpointInUseChanged)(
+                windows_core::Interface::as_raw(self),
+                windows_core::Interface::as_raw(&handler),
+                &mut result__,
+            )
+            .map(|| result__)?;
+            Ok(windows_core::EventRevoker::new(
+                self.clone(),
+                token__,
+                windows_core::Interface::vtable(self).RemoveClientEndpointInUseChanged,
+            ))
+        }
+    }
+}
+#[repr(C)]
+pub struct IMidiVirtualDevice_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub DeviceEndpointDeviceId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub AssociationId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::GUID,
+    ) -> windows_core::HRESULT,
+    pub FunctionBlocks: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub UpdateFunctionBlock: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut bool,
+    ) -> windows_core::HRESULT,
+    pub UpdateEndpointName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut bool,
+    ) -> windows_core::HRESULT,
+    pub IsClientEndpointInUse:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub CapabilityInquiry: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SuppressHandledMessages:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub SetSuppressHandledMessages:
+        unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
+    pub StreamConfigRequestReceived: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut i64,
+    ) -> windows_core::HRESULT,
+    pub RemoveStreamConfigRequestReceived:
+        unsafe extern "system" fn(*mut core::ffi::c_void, i64) -> windows_core::HRESULT,
+    pub ClientEndpointInUseChanged: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut i64,
+    ) -> windows_core::HRESULT,
+    pub RemoveClientEndpointInUseChanged:
+        unsafe extern "system" fn(*mut core::ffi::c_void, i64) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiVirtualDeviceClientEndpointInUseChangedEventArgs,
+    IMidiVirtualDeviceClientEndpointInUseChangedEventArgs_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd00f0405000
+);
+#[repr(C)]
+pub struct IMidiVirtualDeviceClientEndpointInUseChangedEventArgs_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiVirtualDeviceCreationConfig,
+    IMidiVirtualDeviceCreationConfig_Vtbl,
+    0x8087b303_0519_c0de_31d1_dd00f0403000
+);
+impl IMidiVirtualDeviceCreationConfig {
+    pub fn Name(&self) -> String {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).Name)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            let hstring: windows_core::HSTRING = core::mem::transmute(result__);
+            hstring.to_string_lossy()
+        }
+    }
+    pub fn SetName(&self, value: &str) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetName)(
+                windows_core::Interface::as_raw(self),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(value)),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn Description(&self) -> String {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).Description)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            let hstring: windows_core::HSTRING = core::mem::transmute(result__);
+            hstring.to_string_lossy()
+        }
+    }
+    pub fn SetDescription(&self, value: &str) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetDescription)(
+                windows_core::Interface::as_raw(self),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(value)),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn Manufacturer(&self) -> String {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).Manufacturer)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            let hstring: windows_core::HSTRING = core::mem::transmute(result__);
+            hstring.to_string_lossy()
+        }
+    }
+    pub fn SetManufacturer(&self, value: &str) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetManufacturer)(
+                windows_core::Interface::as_raw(self),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(value)),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn CreateOnlyUmpEndpoints(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).CreateOnlyUmpEndpoints)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SetCreateOnlyUmpEndpoints(&self, value: bool) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetCreateOnlyUmpEndpoints)(
+                windows_core::Interface::as_raw(self),
+                value,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn AssociationId(&self) -> windows_core::GUID {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).AssociationId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn DeclaredDeviceIdentity(&self) -> Option<MidiDeclaredDeviceIdentity> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).DeclaredDeviceIdentity)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<*mut core::ffi::c_void, Option<MidiDeclaredDeviceIdentity>>(
+                result__,
+            )
+        }
+    }
+    pub fn SetDeclaredDeviceIdentity<P0>(&self, value: P0)
+    where
+        P0: windows_core::Param<MidiDeclaredDeviceIdentity>,
+    {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetDeclaredDeviceIdentity)(
+                windows_core::Interface::as_raw(self),
+                value.param().abi(),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn DeclaredEndpointInfo(&self) -> Option<MidiDeclaredEndpointInfo> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).DeclaredEndpointInfo)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<*mut core::ffi::c_void, Option<MidiDeclaredEndpointInfo>>(
+                result__,
+            )
+        }
+    }
+    pub fn SetDeclaredEndpointInfo<P0>(&self, value: P0)
+    where
+        P0: windows_core::Param<MidiDeclaredEndpointInfo>,
+    {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetDeclaredEndpointInfo)(
+                windows_core::Interface::as_raw(self),
+                value.param().abi(),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn UserSuppliedInfo(&self) -> Option<MidiEndpointUserSuppliedInfo> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).UserSuppliedInfo)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<*mut core::ffi::c_void, Option<MidiEndpointUserSuppliedInfo>>(
+                result__,
+            )
+        }
+    }
+    pub fn SetUserSuppliedInfo<P0>(&self, value: P0)
+    where
+        P0: windows_core::Param<MidiEndpointUserSuppliedInfo>,
+    {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetUserSuppliedInfo)(
+                windows_core::Interface::as_raw(self),
+                value.param().abi(),
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn FunctionBlocks(&self) -> Option<windows_collections::IVector<MidiFunctionBlock>> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).FunctionBlocks)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            core::mem::transmute::<
+                *mut core::ffi::c_void,
+                Option<windows_collections::IVector<MidiFunctionBlock>>,
+            >(result__)
+        }
+    }
+}
+#[repr(C)]
+pub struct IMidiVirtualDeviceCreationConfig_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub Name: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SetName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub Description: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SetDescription: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub Manufacturer: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SetManufacturer: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub CreateOnlyUmpEndpoints:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub SetCreateOnlyUmpEndpoints:
+        unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
+    pub AssociationId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::GUID,
+    ) -> windows_core::HRESULT,
+    pub DeclaredDeviceIdentity: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SetDeclaredDeviceIdentity: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub DeclaredEndpointInfo: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SetDeclaredEndpointInfo: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub UserSuppliedInfo: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SetUserSuppliedInfo: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub FunctionBlocks: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiVirtualDeviceCreationConfigFactory,
+    IMidiVirtualDeviceCreationConfigFactory_Vtbl,
+    0x8087b303_0519_c0de_31d1_ff00f0403000
+);
+#[repr(C)]
+pub struct IMidiVirtualDeviceCreationConfigFactory_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub CreateInstance: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub CreateInstance2: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub CreateInstance3: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiVirtualDeviceManagerStatics,
+    IMidiVirtualDeviceManagerStatics_Vtbl,
+    0x8087b303_0519_c0de_31d1_ee00f0404000
+);
+#[repr(C)]
+pub struct IMidiVirtualDeviceManagerStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub IsTransportAvailable:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub TransportId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::GUID,
+    ) -> windows_core::HRESULT,
+    pub CreateVirtualDevice: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetAssociatedClientEndpointDeviceId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::GUID,
+        *mut *mut core::ffi::c_void,
+    )
+        -> windows_core::HRESULT,
 }
 windows_core::imp::define_winrt_interface!(
     IStringable,
@@ -4539,6 +6710,281 @@ impl windows_core::RuntimeType for MidiApiMode {
 }
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiCapabilityInquiryDeviceResponder(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiCapabilityInquiryDeviceResponder,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for MidiCapabilityInquiryDeviceResponder {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiCapabilityInquiryDeviceResponder>();
+}
+unsafe impl windows_core::Interface for MidiCapabilityInquiryDeviceResponder {
+    type Vtable = <IMidiCapabilityInquiryDeviceResponder as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID =
+        <IMidiCapabilityInquiryDeviceResponder as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiCapabilityInquiryDeviceResponder {
+    type Target = IMidiCapabilityInquiryDeviceResponder;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiCapabilityInquiryDeviceResponder {
+    const NAME: &'static str =
+        "Windows.Devices.Midi2.CapabilityInquiry.MidiCapabilityInquiryDeviceResponder";
+}
+unsafe impl Send for MidiCapabilityInquiryDeviceResponder {}
+unsafe impl Sync for MidiCapabilityInquiryDeviceResponder {}
+pub struct MidiClock;
+impl MidiClock {
+    pub fn Now() -> u64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).Now)(
+                    windows_core::Interface::as_raw(this),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn TimestampConstantSendImmediately() -> u64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .TimestampConstantSendImmediately)(
+                    windows_core::Interface::as_raw(this),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn TimestampConstantMessageQueueMaximumFutureTicks() -> u64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .TimestampConstantMessageQueueMaximumFutureTicks)(
+                    windows_core::Interface::as_raw(this),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn TimestampFrequency() -> u64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).TimestampFrequency)(
+                    windows_core::Interface::as_raw(this),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn ConvertTimestampTicksToNanoseconds(timestampvalue: u64) -> f64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .ConvertTimestampTicksToNanoseconds)(
+                    windows_core::Interface::as_raw(this),
+                    timestampvalue,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn ConvertTimestampTicksToMicroseconds(timestampvalue: u64) -> f64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .ConvertTimestampTicksToMicroseconds)(
+                    windows_core::Interface::as_raw(this),
+                    timestampvalue,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn ConvertTimestampTicksToMilliseconds(timestampvalue: u64) -> f64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .ConvertTimestampTicksToMilliseconds)(
+                    windows_core::Interface::as_raw(this),
+                    timestampvalue,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn ConvertTimestampTicksToSeconds(timestampvalue: u64) -> f64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .ConvertTimestampTicksToSeconds)(
+                    windows_core::Interface::as_raw(this),
+                    timestampvalue,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn OffsetTimestampByTicks(timestampvalue: u64, offsetticks: i64) -> u64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).OffsetTimestampByTicks)(
+                    windows_core::Interface::as_raw(this),
+                    timestampvalue,
+                    offsetticks,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn OffsetTimestampByMicroseconds(timestampvalue: u64, offsetmicroseconds: i64) -> u64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .OffsetTimestampByMicroseconds)(
+                    windows_core::Interface::as_raw(this),
+                    timestampvalue,
+                    offsetmicroseconds,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn OffsetTimestampByMilliseconds(timestampvalue: u64, offsetmilliseconds: i64) -> u64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .OffsetTimestampByMilliseconds)(
+                    windows_core::Interface::as_raw(this),
+                    timestampvalue,
+                    offsetmilliseconds,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn OffsetTimestampBySeconds(timestampvalue: u64, offsetseconds: i64) -> u64 {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).OffsetTimestampBySeconds)(
+                    windows_core::Interface::as_raw(this),
+                    timestampvalue,
+                    offsetseconds,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn GetCurrentSystemTimerInfo() -> MidiSystemTimerSettings {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).GetCurrentSystemTimerInfo)(
+                    windows_core::Interface::as_raw(this),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn BeginLowLatencySystemTimerPeriod() -> bool {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .BeginLowLatencySystemTimerPeriod)(
+                    windows_core::Interface::as_raw(this),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn EndLowLatencySystemTimerPeriod() -> bool {
+        Self::IMidiClockStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .EndLowLatencySystemTimerPeriod)(
+                    windows_core::Interface::as_raw(this),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    fn IMidiClockStatics<R, F: FnOnce(&IMidiClockStatics) -> windows_core::Result<R>>(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<MidiClock, IMidiClockStatics> =
+            windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeName for MidiClock {
+    const NAME: &'static str = "Windows.Devices.Midi2.MidiClock";
+}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MidiDeclaredDeviceIdentity(windows_core::IUnknown);
 windows_core::imp::interface_hierarchy!(
     MidiDeclaredDeviceIdentity,
@@ -4682,6 +7128,128 @@ impl windows_core::RuntimeName for MidiDeclaredStreamConfiguration {
 }
 unsafe impl Send for MidiDeclaredStreamConfiguration {}
 unsafe impl Sync for MidiDeclaredStreamConfiguration {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiEndpointConnection(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiEndpointConnection,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+windows_core::imp::required_hierarchy!(
+    MidiEndpointConnection,
+    IMidiEndpointConnectionSource,
+    IMidiMessageReceivedEventSource,
+    IStringable
+);
+impl MidiEndpointConnection {
+    pub fn GetDeviceSelector() -> String {
+        Self::IMidiEndpointConnectionStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).GetDeviceSelector)(
+                    windows_core::Interface::as_raw(this),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                let hstring: windows_core::HSTRING = core::mem::transmute(result__);
+                hstring.to_string_lossy()
+            })
+        })
+        .unwrap()
+    }
+    pub fn SendMessageSucceeded(sendresult: MidiSendMessageResults) -> bool {
+        Self::IMidiEndpointConnectionStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).SendMessageSucceeded)(
+                    windows_core::Interface::as_raw(this),
+                    sendresult,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn SendMessageFailed(sendresult: MidiSendMessageResults) -> bool {
+        Self::IMidiEndpointConnectionStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).SendMessageFailed)(
+                    windows_core::Interface::as_raw(this),
+                    sendresult,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    fn IMidiEndpointConnectionStatics<
+        R,
+        F: FnOnce(&IMidiEndpointConnectionStatics) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            MidiEndpointConnection,
+            IMidiEndpointConnectionStatics,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for MidiEndpointConnection {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiEndpointConnection>();
+}
+unsafe impl windows_core::Interface for MidiEndpointConnection {
+    type Vtable = <IMidiEndpointConnection as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IMidiEndpointConnection as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiEndpointConnection {
+    type Target = IMidiEndpointConnection;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiEndpointConnection {
+    const NAME: &'static str = "Windows.Devices.Midi2.MidiEndpointConnection";
+}
+unsafe impl Send for MidiEndpointConnection {}
+unsafe impl Sync for MidiEndpointConnection {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiEndpointConnectionSettings(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiEndpointConnectionSettings,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for MidiEndpointConnectionSettings {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiEndpointConnectionSettings>();
+}
+unsafe impl windows_core::Interface for MidiEndpointConnectionSettings {
+    type Vtable = <IMidiEndpointConnectionSettings as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID =
+        <IMidiEndpointConnectionSettings as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiEndpointConnectionSettings {
+    type Target = IMidiEndpointConnectionSettings;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiEndpointConnectionSettings {
+    const NAME: &'static str = "Windows.Devices.Midi2.MidiEndpointConnectionSettings";
+}
+unsafe impl Send for MidiEndpointConnectionSettings {}
+unsafe impl Sync for MidiEndpointConnectionSettings {}
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MidiEndpointDeviceInformation(windows_core::IUnknown);
@@ -6881,6 +9449,236 @@ unsafe impl Send for MidiLoopbackUpdateResponse {}
 unsafe impl Sync for MidiLoopbackUpdateResponse {}
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiMessage128(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiMessage128,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for MidiMessage128 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiMessage128>();
+}
+unsafe impl windows_core::Interface for MidiMessage128 {
+    type Vtable = <IMidiMessage128 as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IMidiMessage128 as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiMessage128 {
+    type Target = IMidiMessage128;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiMessage128 {
+    const NAME: &'static str = "Windows.Devices.Midi2.MidiMessage128";
+}
+unsafe impl Send for MidiMessage128 {}
+unsafe impl Sync for MidiMessage128 {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiMessage32(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiMessage32,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for MidiMessage32 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiMessage32>();
+}
+unsafe impl windows_core::Interface for MidiMessage32 {
+    type Vtable = <IMidiMessage32 as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IMidiMessage32 as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiMessage32 {
+    type Target = IMidiMessage32;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiMessage32 {
+    const NAME: &'static str = "Windows.Devices.Midi2.MidiMessage32";
+}
+unsafe impl Send for MidiMessage32 {}
+unsafe impl Sync for MidiMessage32 {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiMessage64(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiMessage64,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for MidiMessage64 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiMessage64>();
+}
+unsafe impl windows_core::Interface for MidiMessage64 {
+    type Vtable = <IMidiMessage64 as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IMidiMessage64 as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiMessage64 {
+    type Target = IMidiMessage64;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiMessage64 {
+    const NAME: &'static str = "Windows.Devices.Midi2.MidiMessage64";
+}
+unsafe impl Send for MidiMessage64 {}
+unsafe impl Sync for MidiMessage64 {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiMessage96(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiMessage96,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for MidiMessage96 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiMessage96>();
+}
+unsafe impl windows_core::Interface for MidiMessage96 {
+    type Vtable = <IMidiMessage96 as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IMidiMessage96 as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiMessage96 {
+    type Target = IMidiMessage96;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiMessage96 {
+    const NAME: &'static str = "Windows.Devices.Midi2.MidiMessage96";
+}
+unsafe impl Send for MidiMessage96 {}
+unsafe impl Sync for MidiMessage96 {}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MidiMessageProcessingPluginAddResult(pub i32);
+impl MidiMessageProcessingPluginAddResult {
+    pub const Succeeded: Self = Self(0);
+    pub const FailedPluginIsNull: Self = Self(1);
+    pub const FailedRawCallbackRegistered: Self = Self(2);
+    pub const FailedPluginAlreadyAdded: Self = Self(3);
+    pub const FailedPluginInitializationError: Self = Self(4);
+}
+impl windows_core::imp::TypeKind for MidiMessageProcessingPluginAddResult {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for MidiMessageProcessingPluginAddResult {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.Devices.Midi2.MidiMessageProcessingPluginAddResult;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Devices.Midi2.MidiMessageProcessingPluginAddResult",
+    );
+}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiMessageReceivedEventArgs(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiMessageReceivedEventArgs,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for MidiMessageReceivedEventArgs {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiMessageReceivedEventArgs>();
+}
+unsafe impl windows_core::Interface for MidiMessageReceivedEventArgs {
+    type Vtable = <IMidiMessageReceivedEventArgs as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IMidiMessageReceivedEventArgs as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiMessageReceivedEventArgs {
+    type Target = IMidiMessageReceivedEventArgs;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiMessageReceivedEventArgs {
+    const NAME: &'static str = "Windows.Devices.Midi2.MidiMessageReceivedEventArgs";
+}
+unsafe impl Send for MidiMessageReceivedEventArgs {}
+unsafe impl Sync for MidiMessageReceivedEventArgs {}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MidiMessageStruct {
+    pub word0: u32,
+    pub word1: u32,
+    pub word2: u32,
+    pub word3: u32,
+}
+impl windows_core::imp::TypeKind for MidiMessageStruct {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for MidiMessageStruct {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"struct(Windows.Devices.Midi2.MidiMessageStruct;u4;u4;u4;u4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Devices.Midi2.MidiMessageStruct");
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MidiMessageType(pub i32);
+impl MidiMessageType {
+    pub const UtilityMessage32: Self = Self(0);
+    pub const SystemCommon32: Self = Self(1);
+    pub const Midi1ChannelVoice32: Self = Self(2);
+    pub const DataMessage64: Self = Self(3);
+    pub const Midi2ChannelVoice64: Self = Self(4);
+    pub const DataMessage128: Self = Self(5);
+    pub const FutureReserved632: Self = Self(6);
+    pub const FutureReserved732: Self = Self(7);
+    pub const FutureReserved864: Self = Self(8);
+    pub const FutureReserved964: Self = Self(9);
+    pub const FutureReservedA64: Self = Self(10);
+    pub const FutureReservedB96: Self = Self(11);
+    pub const FutureReservedC96: Self = Self(12);
+    pub const FlexData128: Self = Self(13);
+    pub const FutureReservedE128: Self = Self(14);
+    pub const Stream128: Self = Self(15);
+}
+impl windows_core::imp::TypeKind for MidiMessageType {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for MidiMessageType {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.Devices.Midi2.MidiMessageType;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Devices.Midi2.MidiMessageType");
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MidiPacketType(pub i32);
+impl MidiPacketType {
+    pub const UnknownOrInvalid: Self = Self(0);
+    pub const UniversalMidiPacket32: Self = Self(1);
+    pub const UniversalMidiPacket64: Self = Self(2);
+    pub const UniversalMidiPacket96: Self = Self(3);
+    pub const UniversalMidiPacket128: Self = Self(4);
+}
+impl windows_core::imp::TypeKind for MidiPacketType {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for MidiPacketType {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.Devices.Midi2.MidiPacketType;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Devices.Midi2.MidiPacketType");
+}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MidiParentDeviceInformation(windows_core::IUnknown);
 windows_core::imp::interface_hierarchy!(
     MidiParentDeviceInformation,
@@ -6907,6 +9705,431 @@ impl windows_core::RuntimeName for MidiParentDeviceInformation {
 }
 unsafe impl Send for MidiParentDeviceInformation {}
 unsafe impl Sync for MidiParentDeviceInformation {}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MidiSendMessageResults(pub u32);
+impl MidiSendMessageResults {
+    pub const Succeeded: Self = Self(2147483648);
+    pub const Failed: Self = Self(268435456);
+    pub const BufferFull: Self = Self(65536);
+    pub const EndpointConnectionClosedOrInvalid: Self = Self(262144);
+    pub const InvalidMessageTypeForWordCount: Self = Self(1048576);
+    pub const InvalidMessageOther: Self = Self(2097152);
+    pub const DataIndexOutOfRange: Self = Self(4194304);
+    pub const TimestampOutOfRange: Self = Self(8388608);
+    pub const TransmissionWordCountExceeded: Self = Self(16777216);
+}
+impl windows_core::imp::TypeKind for MidiSendMessageResults {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for MidiSendMessageResults {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.Devices.Midi2.MidiSendMessageResults;u4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Devices.Midi2.MidiSendMessageResults");
+}
+impl MidiSendMessageResults {
+    pub const fn contains(&self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+impl core::ops::BitOr for MidiSendMessageResults {
+    type Output = Self;
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+impl core::ops::BitAnd for MidiSendMessageResults {
+    type Output = Self;
+    fn bitand(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+}
+impl core::ops::BitOrAssign for MidiSendMessageResults {
+    fn bitor_assign(&mut self, other: Self) {
+        self.0.bitor_assign(other.0);
+    }
+}
+impl core::ops::BitAndAssign for MidiSendMessageResults {
+    fn bitand_assign(&mut self, other: Self) {
+        self.0.bitand_assign(other.0);
+    }
+}
+impl core::ops::Not for MidiSendMessageResults {
+    type Output = Self;
+    fn not(self) -> Self {
+        Self(self.0.not())
+    }
+}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiSession(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiSession,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+windows_core::imp::required_hierarchy!(MidiSession, IClosable, IStringable);
+impl MidiSession {
+    pub fn Create(sessionname: &str) -> Option<Self> {
+        Self::IMidiSessionStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).Create)(
+                    windows_core::Interface::as_raw(this),
+                    core::mem::transmute_copy(&windows_core::HSTRING::from(sessionname)),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                core::mem::transmute::<*mut core::ffi::c_void, Option<Self>>(result__)
+            })
+        })
+        .unwrap()
+    }
+    fn IMidiSessionStatics<R, F: FnOnce(&IMidiSessionStatics) -> windows_core::Result<R>>(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<MidiSession, IMidiSessionStatics> =
+            windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for MidiSession {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiSession>();
+}
+unsafe impl windows_core::Interface for MidiSession {
+    type Vtable = <IMidiSession as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IMidiSession as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiSession {
+    type Target = IMidiSession;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiSession {
+    const NAME: &'static str = "Windows.Devices.Midi2.MidiSession";
+}
+unsafe impl Send for MidiSession {}
+unsafe impl Sync for MidiSession {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiStreamConfigRequestReceivedEventArgs(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiStreamConfigRequestReceivedEventArgs,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for MidiStreamConfigRequestReceivedEventArgs {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::for_class::<
+        Self,
+        IMidiStreamConfigRequestReceivedEventArgs,
+    >();
+}
+unsafe impl windows_core::Interface for MidiStreamConfigRequestReceivedEventArgs {
+    type Vtable = <IMidiStreamConfigRequestReceivedEventArgs as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID =
+        <IMidiStreamConfigRequestReceivedEventArgs as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiStreamConfigRequestReceivedEventArgs {
+    type Target = IMidiStreamConfigRequestReceivedEventArgs;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiStreamConfigRequestReceivedEventArgs {
+    const NAME: &'static str =
+        "Windows.Devices.Midi2.Transports.Virtual.MidiStreamConfigRequestReceivedEventArgs";
+}
+unsafe impl Send for MidiStreamConfigRequestReceivedEventArgs {}
+unsafe impl Sync for MidiStreamConfigRequestReceivedEventArgs {}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MidiSystemTimerSettings {
+    pub current_interval_ticks: u64,
+    pub minimum_interval_ticks: u64,
+    pub maximum_interval_ticks: u64,
+}
+impl windows_core::imp::TypeKind for MidiSystemTimerSettings {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for MidiSystemTimerSettings {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"struct(Windows.Devices.Midi2.MidiSystemTimerSettings;u8;u8;u8)",
+    );
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Devices.Midi2.MidiSystemTimerSettings",
+    );
+}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiVirtualDevice(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiVirtualDevice,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+windows_core::imp::required_hierarchy!(MidiVirtualDevice, IMidiEndpointMessageProcessingPlugin);
+impl windows_core::RuntimeType for MidiVirtualDevice {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiVirtualDevice>();
+}
+unsafe impl windows_core::Interface for MidiVirtualDevice {
+    type Vtable = <IMidiVirtualDevice as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IMidiVirtualDevice as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiVirtualDevice {
+    type Target = IMidiVirtualDevice;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiVirtualDevice {
+    const NAME: &'static str = "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDevice";
+}
+unsafe impl Send for MidiVirtualDevice {}
+unsafe impl Sync for MidiVirtualDevice {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiVirtualDeviceClientEndpointInUseChangedEventArgs(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiVirtualDeviceClientEndpointInUseChangedEventArgs,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for MidiVirtualDeviceClientEndpointInUseChangedEventArgs {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::for_class::<
+        Self,
+        IMidiVirtualDeviceClientEndpointInUseChangedEventArgs,
+    >();
+}
+unsafe impl windows_core::Interface for MidiVirtualDeviceClientEndpointInUseChangedEventArgs {
+    type Vtable =
+        <IMidiVirtualDeviceClientEndpointInUseChangedEventArgs as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID =
+        <IMidiVirtualDeviceClientEndpointInUseChangedEventArgs as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiVirtualDeviceClientEndpointInUseChangedEventArgs {
+    type Target = IMidiVirtualDeviceClientEndpointInUseChangedEventArgs;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiVirtualDeviceClientEndpointInUseChangedEventArgs {
+    const NAME: &'static str = "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDeviceClientEndpointInUseChangedEventArgs";
+}
+unsafe impl Send for MidiVirtualDeviceClientEndpointInUseChangedEventArgs {}
+unsafe impl Sync for MidiVirtualDeviceClientEndpointInUseChangedEventArgs {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MidiVirtualDeviceCreationConfig(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    MidiVirtualDeviceCreationConfig,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+windows_core::imp::required_hierarchy!(
+    MidiVirtualDeviceCreationConfig,
+    IMidiServiceTransportPluginConfig
+);
+impl MidiVirtualDeviceCreationConfig {
+    pub fn CreateInstance<P3>(
+        name: &str,
+        description: &str,
+        manufacturer: &str,
+        declaredendpointinfo: P3,
+    ) -> windows_core::Result<Self>
+    where
+        P3: windows_core::Param<MidiDeclaredEndpointInfo>,
+    {
+        Self::IMidiVirtualDeviceCreationConfigFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateInstance)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(name)),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(description)),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(manufacturer)),
+                declaredendpointinfo.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        })
+    }
+    pub fn CreateInstance2<P3, P4>(
+        name: &str,
+        description: &str,
+        manufacturer: &str,
+        declaredendpointinfo: P3,
+        declareddeviceidentity: P4,
+    ) -> windows_core::Result<Self>
+    where
+        P3: windows_core::Param<MidiDeclaredEndpointInfo>,
+        P4: windows_core::Param<MidiDeclaredDeviceIdentity>,
+    {
+        Self::IMidiVirtualDeviceCreationConfigFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateInstance2)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(name)),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(description)),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(manufacturer)),
+                declaredendpointinfo.param().abi(),
+                declareddeviceidentity.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        })
+    }
+    pub fn CreateInstance3<P3, P4, P5>(
+        name: &str,
+        description: &str,
+        manufacturer: &str,
+        declaredendpointinfo: P3,
+        declareddeviceidentity: P4,
+        usersuppliedinfo: P5,
+    ) -> windows_core::Result<Self>
+    where
+        P3: windows_core::Param<MidiDeclaredEndpointInfo>,
+        P4: windows_core::Param<MidiDeclaredDeviceIdentity>,
+        P5: windows_core::Param<MidiEndpointUserSuppliedInfo>,
+    {
+        Self::IMidiVirtualDeviceCreationConfigFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateInstance3)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(name)),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(description)),
+                core::mem::transmute_copy(&windows_core::HSTRING::from(manufacturer)),
+                declaredendpointinfo.param().abi(),
+                declareddeviceidentity.param().abi(),
+                usersuppliedinfo.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        })
+    }
+    fn IMidiVirtualDeviceCreationConfigFactory<
+        R,
+        F: FnOnce(&IMidiVirtualDeviceCreationConfigFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            MidiVirtualDeviceCreationConfig,
+            IMidiVirtualDeviceCreationConfigFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for MidiVirtualDeviceCreationConfig {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IMidiVirtualDeviceCreationConfig>();
+}
+unsafe impl windows_core::Interface for MidiVirtualDeviceCreationConfig {
+    type Vtable = <IMidiVirtualDeviceCreationConfig as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID =
+        <IMidiVirtualDeviceCreationConfig as windows_core::Interface>::IID;
+    const INSPECTABLE: bool = true;
+}
+impl core::ops::Deref for MidiVirtualDeviceCreationConfig {
+    type Target = IMidiVirtualDeviceCreationConfig;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+impl windows_core::RuntimeName for MidiVirtualDeviceCreationConfig {
+    const NAME: &'static str =
+        "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDeviceCreationConfig";
+}
+unsafe impl Send for MidiVirtualDeviceCreationConfig {}
+unsafe impl Sync for MidiVirtualDeviceCreationConfig {}
+pub struct MidiVirtualDeviceManager;
+impl MidiVirtualDeviceManager {
+    pub fn IsTransportAvailable() -> bool {
+        Self::IMidiVirtualDeviceManagerStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).IsTransportAvailable)(
+                    windows_core::Interface::as_raw(this),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn TransportId() -> windows_core::GUID {
+        Self::IMidiVirtualDeviceManagerStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).TransportId)(
+                    windows_core::Interface::as_raw(this),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                result__
+            })
+        })
+        .unwrap()
+    }
+    pub fn CreateVirtualDevice<P0>(creationconfig: P0) -> Option<MidiVirtualDevice>
+    where
+        P0: windows_core::Param<MidiVirtualDeviceCreationConfig>,
+    {
+        Self::IMidiVirtualDeviceManagerStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this).CreateVirtualDevice)(
+                    windows_core::Interface::as_raw(this),
+                    creationconfig.param().abi(),
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                core::mem::transmute::<*mut core::ffi::c_void, Option<MidiVirtualDevice>>(result__)
+            })
+        })
+        .unwrap()
+    }
+    pub fn GetAssociatedClientEndpointDeviceId(associationid: windows_core::GUID) -> String {
+        Self::IMidiVirtualDeviceManagerStatics(|this| {
+            Ok(unsafe {
+                let mut result__ = core::mem::zeroed();
+                let hresult__ = (windows_core::Interface::vtable(this)
+                    .GetAssociatedClientEndpointDeviceId)(
+                    windows_core::Interface::as_raw(this),
+                    associationid,
+                    &mut result__,
+                );
+                debug_assert!(hresult__.0 == 0);
+                let hstring: windows_core::HSTRING = core::mem::transmute(result__);
+                hstring.to_string_lossy()
+            })
+        })
+        .unwrap()
+    }
+    fn IMidiVirtualDeviceManagerStatics<
+        R,
+        F: FnOnce(&IMidiVirtualDeviceManagerStatics) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            MidiVirtualDeviceManager,
+            IMidiVirtualDeviceManagerStatics,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeName for MidiVirtualDeviceManager {
+    const NAME: &'static str = "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDeviceManager";
+}
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TypedEventHandler<TSender, TResult>(

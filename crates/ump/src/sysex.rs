@@ -402,10 +402,7 @@ impl SysExJoin {
     /// Handles a packet that isn't a SysEx7 packet. It ends a SysEx on its
     /// group, unless it may arrive inside one.
     fn other(&mut self, event: &Event) -> u32 {
-        let groupless = matches!(
-            event.message_type(),
-            MessageType::UTILITY | MessageType::STREAM
-        );
+        let groupless = !event.message_type().has_group();
         match self.state {
             State::Joining { group, .. }
                 if !groupless && !event.is_real_time() && group == event.group() =>

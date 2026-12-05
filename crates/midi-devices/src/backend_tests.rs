@@ -1,13 +1,17 @@
-//! Helpers that the ALSA and CoreMIDI backends' tests share. Those tests run
-//! against the system's own MIDI service, with devices of their own.
+//! Helpers that the ALSA, CoreMIDI and Windows MIDI Services backends' tests
+//! share. Those tests run against the system's own MIDI service, with devices
+//! of their own.
 
 use hapto_testkit::sync::wait_until;
 use hapto_ump::{Event, EventList, SysEx7, SysExJoin};
 
-use crate::{Device, Direction, InputsReader, Instant, backend};
+#[cfg(not(windows))]
+use crate::{Device, Direction, backend};
+use crate::{InputsReader, Instant};
 
 /// Waits until the list holds the device called `name` in `direction`, and
 /// returns it.
+#[cfg(not(windows))]
 pub(crate) fn listed(name: &str, direction: Direction) -> Device {
     let mut found = None;
     wait_until(&format!("{name} to be listed"), || {
@@ -29,6 +33,13 @@ pub(crate) fn read_until(reader: &mut InputsReader, done: impl Fn(&[Event]) -> b
         done(&read)
     });
     read
+}
+
+/// Returns the frame where `at` falls in a block of 1,000 frames that runs
+/// from `start` to `end`.
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn frame(at: Instant, start: Instant, end: Instant) -> u32 {
+    (at.since(start).as_nanos() * 1000 / end.since(start).as_nanos()) as u32
 }
 
 /// Returns a framed SysEx of `length` data bytes.

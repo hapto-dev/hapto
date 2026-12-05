@@ -17,7 +17,7 @@
     )
 )]
 
-use hapto_ump::{Downgrade, MessageType, SysEx7};
+use hapto_ump::{Downgrade, SysEx7};
 
 use super::abi::{HaptoPacket, HaptoProcess, MIDI_OUT_1};
 use super::instance::lent_mut;
@@ -372,11 +372,7 @@ fn starts(event: Event) -> bool {
 /// under way on its group, as any message does but a real-time one and the
 /// groupless utility and stream messages.
 fn cuts(event: Event) -> bool {
-    let groupless = matches!(
-        event.message_type(),
-        MessageType::UTILITY | MessageType::STREAM
-    );
-    !groupless && !event.is_real_time()
+    event.message_type().has_group() && !event.is_real_time()
 }
 
 /// Returns `group`'s bit in a mask of the 16 groups.

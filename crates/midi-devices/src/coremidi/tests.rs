@@ -21,7 +21,7 @@ use objc2_core_midi::{
 use super::endpoint::Protocol;
 use super::events::{self, Outgoing};
 use super::{client, time};
-use crate::backend_tests::{joined, listed, packets, read_until, sysex};
+use crate::backend_tests::{frame, joined, listed, packets, read_until, sysex};
 use crate::{Devices, Direction, Instant, inputs, outputs};
 
 /// A virtual source of the tests' own, which sends what a test plays, and
@@ -240,17 +240,13 @@ fn a_message_keeps_the_time_its_source_stamped_it_with() {
     let [note] = block.as_slice() else {
         panic!("one note: {:?}", block.as_slice())
     };
-    // The frame where a time falls in the block from `start` to `end`.
-    let frame =
-        |at: Instant| (at.since(start).as_nanos() * 1000 / end.since(start).as_nanos()) as u32;
     // The note lands where its stamp puts it, 50 ms before where its send
     // would.
+    let (stamped, sent) = (frame(stamped, start, end), frame(sent, start, end));
     assert!(
-        note.offset.abs_diff(frame(stamped)) < 30,
-        "at {} with its stamp at {} and its send at {}",
-        note.offset,
-        frame(stamped),
-        frame(sent)
+        note.offset.abs_diff(stamped) < 30,
+        "at {} with its stamp at {stamped} and its send at {sent}",
+        note.offset
     );
 }
 

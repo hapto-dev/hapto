@@ -1631,6 +1631,44 @@ Microsoft's porting guide asks. A reader is refused once the backend has
 failed, the lists are marked only when what they read changes, only an added
 endpoint or port enters the list, and a handler drops a panic in itself.
 
+The third pull request, the same day, opened inputs. The owner chose one name
+for what every backend makes in the system's MIDI service, set once for the
+process by `set_app_name`, in place of a name for Windows MIDI Services'
+session alone. `hapto-standalone` sets the plugin's name, and
+`App::with_midi_name` sets another. The test of a virtual MIDI 2.0 device
+moved to this pull request from the second, because a virtual device lasts
+only while a connection to it is open.
+
+An audit of the third pull request by three reviewers, the same day, found
+these problems, each checked on the test guest or in Microsoft's code:
+
+- After the MIDI service restarted, every open failed, because the service had
+  forgotten the session.
+- WinMM gave the General MIDI Synth the same id as the new backend, so a WinMM
+  device could open through the wrong API.
+- Messages that came as a connection opened were lost.
+- An input stayed open after its device left the list while its endpoint
+  stayed.
+- The reader cut a SysEx short at a utility or stream message, which the UMP
+  specification lets come inside one. That was older than this pull request,
+  which made Windows the third backend to deliver such messages.
+
+The owner chose these changes:
+
+- The backend's keys start with `wms:`, in place of each `Device` carrying
+  the API that listed it.
+- A refused open returns `Gone`, `InUse` or the new `Refused`, in place of
+  `Gone` for every refusal.
+- The reader keeps utility and stream messages inside a SysEx, in this pull
+  request.
+- The app's priority class, which Microsoft's thread raises, is recorded and
+  left as it is.
+
+The audit also brought a new session when the service has forgotten the old
+one, the first input on a connection before it opens, an input that closes
+when its device leaves or its endpoint comes back, `MessageType::has_group`
+in place of five copies of the check, and `set_app_name` returning a `Result`.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

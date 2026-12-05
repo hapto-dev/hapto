@@ -6,8 +6,25 @@
 //! takes the name of its MIDI 1.0 port, which follows the PC's naming setting
 //! as WinMM's names do. A MIDI 2.0 endpoint is one device in each direction
 //! that it carries, with all its groups, and takes the endpoint's name.
+//!
+//! A device's key is the service's id for its endpoint, and a cable's adds
+//! its group, both after [`KEY_PREFIX`].
 
-use crate::id::{Device, Direction, named};
+use crate::group::{group_of, on_group_1};
+use crate::id::{Device, DeviceId, Direction, named};
+
+/// The start of every device's key. WinMM keys the MIDI 1.0 port that the
+/// service makes for an endpoint by the endpoint's id when the port has no
+/// driver of its own, as the General MIDI Synth's doesn't, so without it a
+/// WinMM device and one of these could have the same id.
+const KEY_PREFIX: &str = "wms:";
+
+/// Returns whether the device `id` has a key of this backend.
+pub(super) fn is_key_of(id: &DeviceId) -> bool {
+    id.as_str()
+        .split_once(':')
+        .is_some_and(|(_, key)| key.starts_with(KEY_PREFIX))
+}
 
 /// What the watchers have found: the endpoints, and the MIDI 1.0 ports that
 /// the service makes for them.
@@ -28,22 +45,39 @@ impl Found {
     /// Returns the devices that the endpoints give, inputs first, each in
     /// the order that the endpoints were found.
     pub(super) fn devices(&self) -> Vec<Device> {
+        self.listed()
+            .into_iter()
+            .map(|(device, _)| device)
+            .collect()
+    }
+
+    /// Returns where the device `id` is in the service, if an endpoint gives
+    /// it.
+    pub(super) fn place(&self, id: &DeviceId) -> Option<Place> {
+        self.listed()
+            .into_iter()
+            .find(|(device, _)| device.id() == id)
+            .map(|(_, place)| place)
+    }
+
+    /// Returns each device that the endpoints give, with its place, inputs
+    /// first.
+    fn listed(&self) -> Vec<(Device, Place)> {
         [Direction::Input, Direction::Output]
             .into_iter()
             .flat_map(|direction| {
                 let entries = self
                     .endpoints
                     .iter()
-                    .flat_map(|endpoint| self.entries(endpoint, direction))
-                    .collect();
+                    .flat_map(|endpoint| self.entries(endpoint, direction));
                 named(direction, entries)
             })
             .collect()
     }
 
-    /// Returns the name and key of each device that `endpoint` gives in
-    /// `direction`.
-    fn entries(&self, endpoint: &Endpoint, direction: Direction) -> Vec<(String, String)> {
+    /// Returns the name, key and place of each device that `endpoint` gives
+    /// in `direction`.
+    fn entries(&self, endpoint: &Endpoint, direction: Direction) -> Vec<(String, String, Place)> {
         match &endpoint.kind {
             // An endpoint whose transport describes no cable still has one.
             Kind::Midi1(cables) if cables.is_empty() => {
@@ -55,21 +89,22 @@ impl Found {
                 .map(|cable| self.cable_entry(endpoint, cable, direction))
                 .collect(),
             Kind::Midi2(flow) if flow.carries(direction) => {
-                vec![(endpoint.name.clone(), endpoint.id.clone())]
+                let key = format!("{KEY_PREFIX}{}", endpoint.id);
+                vec![(endpoint.name.clone(), key, endpoint.place(Route::All))]
             }
             Kind::Midi2(_) => Vec::new(),
         }
     }
 
-    /// Returns the name and key of `cable` of `endpoint` in `direction`. The
-    /// name is its MIDI 1.0 port's, or else its block's, or else the
-    /// endpoint's.
+    /// Returns the name, key and place of `cable` of `endpoint` in
+    /// `direction`. The name is its MIDI 1.0 port's, or else its block's, or
+    /// else the endpoint's.
     fn cable_entry(
         &self,
         endpoint: &Endpoint,
         cable: &Cable,
         direction: Direction,
-    ) -> (String, String) {
+    ) -> (String, String, Place) {
         let port = self.ports.iter().find(|port| {
             port.endpoint.eq_ignore_ascii_case(&endpoint.id)
                 && port.group == cable.group
@@ -80,7 +115,45 @@ impl Found {
             None if cable.name.is_empty() => endpoint.name.clone(),
             None => cable.name.clone(),
         };
-        (name, format!("{}:{}", endpoint.id, cable.group))
+        let key = format!("{KEY_PREFIX}{}:{}", endpoint.id, cable.group);
+        (name, key, endpoint.place(Route::Cable(cable.group)))
+    }
+}
+
+/// Where a device is in the service: the endpoint that gives it, and which of
+/// the endpoint's messages reach it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Place {
+    /// The service's id for the endpoint.
+    pub(super) endpoint: String,
+    pub(super) route: Route,
+    /// The endpoint's [`arrival`](Endpoint::arrival).
+    pub(super) arrival: u64,
+}
+
+/// Which of an endpoint's messages reach one of its devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Route {
+    /// Every message, on its own group, for a MIDI 2.0 endpoint's device.
+    All,
+    /// The messages on this group, from 0, for a MIDI 1.0 cable.
+    Cable(u8),
+}
+
+impl Route {
+    /// Returns the packet `words` as it reaches the device on this route, or
+    /// `None` if it doesn't reach the device.
+    ///
+    /// A MIDI 2.0 endpoint's device takes every packet as it came, as on ALSA
+    /// and CoreMIDI. A cable takes the packets on its group and moves them to
+    /// group 1, as a WinMM port's packets are.
+    pub(super) fn pass(self, words: [u32; 4]) -> Option<[u32; 4]> {
+        let [first, ..] = words;
+        match self {
+            Route::All => Some(words),
+            Route::Cable(cable) if group_of(first) == Some(cable) => Some(on_group_1(words)),
+            Route::Cable(_) => None,
+        }
     }
 }
 
@@ -154,6 +227,23 @@ pub(super) struct Endpoint {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) kind: Kind,
+    /// Whether more than one app can have the endpoint open at once.
+    pub(super) multi_client: bool,
+    /// When the watcher added the endpoint, as a count across the process.
+    /// An endpoint that goes and comes back has a new one, so an input that
+    /// was open on it can tell that its connection went with it.
+    pub(super) arrival: u64,
+}
+
+impl Endpoint {
+    /// Returns the place of the endpoint's device on `route`.
+    fn place(&self, route: Route) -> Place {
+        Place {
+            endpoint: self.id.clone(),
+            route,
+            arrival: self.arrival,
+        }
+    }
 }
 
 impl Identified for Endpoint {

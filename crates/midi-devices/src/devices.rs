@@ -97,10 +97,10 @@ impl Devices {
     /// That is WinMM on Windows, ALSA's sequencer on Linux and CoreMIDI on
     /// macOS.
     ///
-    /// Open: Windows MIDI Services opens no devices yet, so a list on Windows
-    /// reads through WinMM. Once it opens them, a list reads through Windows
-    /// MIDI Services wherever [`with_api`](Self::with_api) can open it,
-    /// except in its Hybrid mode.
+    /// Open: Windows MIDI Services opens inputs but no outputs yet, so a list
+    /// on Windows reads through WinMM. Once it opens both, a list reads
+    /// through Windows MIDI Services wherever [`with_api`](Self::with_api) can
+    /// open it, except in its Hybrid mode.
     ///
     /// Thread: main.
     pub fn new() -> Devices {
@@ -300,9 +300,15 @@ mod tests {
 
     #[test]
     fn a_device_that_came_and_one_that_went_are_told_apart_by_id() {
-        let entry = |name: &str| (name.to_owned(), name.to_owned());
-        let old = named(Direction::Input, vec![entry("Keys"), entry("Pads")]);
-        let new = named(Direction::Input, vec![entry("Pads"), entry("Drums")]);
+        let list = |names: [&str; 2]| -> Vec<Device> {
+            let entries = names.map(|name| (name.to_owned(), name.to_owned(), ()));
+            named(Direction::Input, entries)
+                .into_iter()
+                .map(|(device, ())| device)
+                .collect()
+        };
+        let old = list(["Keys", "Pads"]);
+        let new = list(["Pads", "Drums"]);
         let changes = changed(&old, &new);
         let names = |list: &[Device]| list.iter().map(|d| d.name().to_owned()).collect::<Vec<_>>();
         assert_eq!(names(&changes.added), ["Drums"]);

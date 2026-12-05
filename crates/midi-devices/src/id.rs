@@ -43,9 +43,10 @@ impl Direction {
 ///   software port has its client's name and its own.
 /// - On CoreMIDI, it is the unique id that CoreMIDI gives a device's
 ///   endpoint, or the name of a virtual endpoint, which an app makes.
-/// - On Windows MIDI Services, it is the service's id for the endpoint, and
-///   for a MIDI 1.0 endpoint the cable's group after it. The service keeps a
-///   USB device's id in any socket when the device has a serial number.
+/// - On Windows MIDI Services, it is `wms:` and the service's id for the
+///   endpoint, and for a MIDI 1.0 endpoint the cable's group after it. The
+///   service keeps a USB device's id in any socket when the device has a
+///   serial number.
 ///
 /// Compare it, keep it and log it, but don't rely on its text.
 ///
@@ -137,8 +138,9 @@ impl Device {
     }
 }
 
-/// Returns a device for each `(name, key)` in `named`, in order, with an id
-/// from its key and its place among the earlier ones with that key.
+/// Returns a device for each `(name, key, data)` in `entries`, in order, each
+/// with its data. A device's id comes from its key and its place among the
+/// earlier entries with that key.
 #[cfg_attr(
     all(not(hapto_backend), not(test)),
     expect(
@@ -146,19 +148,20 @@ impl Device {
         reason = "only a backend names a device, and this system has none"
     )
 )]
-pub(crate) fn named(direction: Direction, named: Vec<(String, String)>) -> Vec<Device> {
-    let mut seen: Vec<&str> = Vec::new();
-    let mut devices = Vec::with_capacity(named.len());
-    for (name, key) in &named {
-        let place = seen.iter().filter(|&&earlier| earlier == key).count();
-        seen.push(key);
-        devices.push(Device::new(
-            DeviceId::new(direction, key, place),
-            name.clone(),
-            direction,
-        ));
-    }
-    devices
+pub(crate) fn named<T>(
+    direction: Direction,
+    entries: impl IntoIterator<Item = (String, String, T)>,
+) -> Vec<(Device, T)> {
+    let mut seen: Vec<String> = Vec::new();
+    entries
+        .into_iter()
+        .map(|(name, key, data)| {
+            let place = seen.iter().filter(|earlier| **earlier == key).count();
+            let device = Device::new(DeviceId::new(direction, &key, place), name, direction);
+            seen.push(key);
+            (device, data)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -167,20 +170,25 @@ mod tests {
 
     #[test]
     fn devices_that_share_a_key_are_told_apart_by_their_place() {
-        let entries = vec![
-            ("Keys".to_owned(), "path-a".to_owned()),
-            ("Keys".to_owned(), "path-b".to_owned()),
-            ("Pads".to_owned(), "path-a".to_owned()),
-        ];
-        let ids: Vec<String> = named(Direction::Input, entries)
+        let entries = [
+            ("Keys", "path-a", 1),
+            ("Keys", "path-b", 2),
+            ("Pads", "path-a", 3),
+        ]
+        .map(|(name, key, data)| (name.to_owned(), key.to_owned(), data));
+        let devices = named(Direction::Input, entries);
+        let ids: Vec<(&str, i32)> = devices
             .iter()
-            .map(|device| device.id().to_string())
+            .map(|(device, data)| (device.id().as_str(), *data))
             .collect();
-        assert_eq!(ids, ["in:path-a#0", "in:path-b#0", "in:path-a#1"]);
+        assert_eq!(
+            ids,
+            [("in:path-a#0", 1), ("in:path-b#0", 2), ("in:path-a#1", 3)]
+        );
         let out = named(
             Direction::Output,
-            vec![("Synth".to_owned(), "Synth".to_owned())],
+            [("Synth".to_owned(), "Synth".to_owned(), ())],
         );
-        assert_eq!(out[0].id().as_str(), "out:Synth#0");
+        assert_eq!(out[0].0.id().as_str(), "out:Synth#0");
     }
 }

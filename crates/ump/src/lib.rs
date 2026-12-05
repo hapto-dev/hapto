@@ -225,7 +225,7 @@ impl Event {
     }
 
     /// The packet's group, 0 to 15. Meaningless for the message types that
-    /// have none (utility and stream messages).
+    /// have none, which [`MessageType::has_group`] tells.
     ///
     /// # Examples
     ///
