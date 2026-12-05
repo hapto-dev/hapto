@@ -38,6 +38,21 @@ pub fn set_app_name(name: &str) -> Result<(), SetAppNameError> {
 
 /// The error that [`set_app_name`] returns when the app's name was already
 /// set or read.
+///
+/// # Examples
+///
+/// An app that names itself late says which name the system shows:
+///
+/// ```
+/// use hapto_midi_devices::set_app_name;
+///
+/// # set_app_name("Tiny Sine").unwrap();
+/// if let Err(error) = set_app_name("Tiny Sine Pro") {
+///     // Prints: the app's MIDI name is already "Tiny Sine"
+///     eprintln!("{error}");
+///     assert_eq!(error.name(), "Tiny Sine");
+/// }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetAppNameError {
     name: &'static str,
