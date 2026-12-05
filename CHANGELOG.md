@@ -278,11 +278,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   key that per-note management hasn't detached. A note's pressure stays with
   it, so the key's next note starts unpressed, and a pitch its note-on
   carries beats its key's. It renders into a `VoiceAudio`, the span's audio
-  in the processor's layout, whose frames place a mono voice by its pan.
-  `Voice`, `Poly` and `VoiceAudio` are for `StereoOut` unless they name
-  another layout, so a stereo voice is `impl Voice for Sine`. A voice resets
-  in `start` everything its sound depends on, since one that went quiet still
-  renders to the end of its span.
+  in the processor's layout, whose frames place a mono voice by its pan at
+  constant power, so a centred note is at -3 dB on each side and keeps its
+  loudness as it moves. `Voice`, `Poly` and `VoiceAudio` are for `StereoOut`
+  unless they name another layout, so a stereo voice is `impl Voice for
+  Sine`. A voice resets in `start` everything its sound depends on, since one
+  that went quiet still renders to the end of its span.
   `Poly::with_mpe` turns MPE on: a lower zone of 15 member channels, moved by
   an MPE Configuration Message, which releases the notes on the zones it
   changes and returns a channel that joins or leaves a zone to rest, at a

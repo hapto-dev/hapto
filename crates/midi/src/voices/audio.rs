@@ -1,6 +1,7 @@
 //! The audio a voice renders into, with its note's place between the
 //! speakers.
 
+use std::f32::consts::FRAC_PI_4;
 use std::fmt;
 
 use hapto_audio::layout::{Layout, MAX_CHANNELS, StereoOut};
@@ -16,11 +17,21 @@ use crate::values::Centred;
 /// gains, so the voice needs no code to place it. Its layout defaults as
 /// [`Voice`](super::Voice)'s does.
 ///
-/// The pan law is balanced, as JUCE's default is. At the centre both sides
-/// are at full level, and a side fades as the note moves away from it. A mono
-/// layout, and every channel past the first two, plays at full level. A voice
-/// that places itself, such as one that plays a stereo recording, writes
-/// [`audio_mut`](Self::audio_mut) instead.
+/// The pan law keeps a note's power wherever it is panned, so a note keeps
+/// its loudness as a player or a part moves it across the field:
+///
+/// - The note's place is an angle, from none hard left to a quarter turn
+///   hard right. The left channel's gain is its cosine and the right's its
+///   sine, so their squares always sum to 1.
+/// - At the centre both sides are at 0.71 (-3 dB), the power of one side at
+///   full level, and hard left or right one side is at 1 and the other at 0.
+/// - A mono layout, and every channel past the first two, which no pan
+///   reaches, plays at full level.
+/// - The gains are worked out once for each span, so a pan change steps at
+///   its message rather than gliding.
+///
+/// A voice that places itself, such as one that plays a stereo recording,
+/// writes [`audio_mut`](Self::audio_mut) instead.
 ///
 /// # Examples
 ///
@@ -29,13 +40,15 @@ use crate::values::Centred;
 /// use hapto_audio::layout::StereoOut;
 /// use hapto_midi::{Centred, VoiceAudio};
 ///
-/// // A voice panned halfway right.
+/// // A voice at the centre, at -3 dB on each side.
 /// let mut buffer = AudioBuf::<StereoOut>::new(2);
-/// let mut out = VoiceAudio::new(buffer.audio(), Centred::new(0.5));
+/// let mut out = VoiceAudio::new(buffer.audio(), Centred::CENTRE);
 /// for frame in out.frames_mut() {
 ///     frame.add(1.0);
 /// }
-/// assert_eq!(buffer.channels(), [[0.5, 0.5], [1.0, 1.0]]);
+/// let [left, right] = buffer.channels();
+/// assert_eq!(left, right);
+/// assert!((left[0] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
 /// ```
 #[derive(Debug)]
 pub struct VoiceAudio<'a, L: Layout = StereoOut> {
@@ -51,9 +64,12 @@ impl<'a, L: Layout> VoiceAudio<'a, L> {
         if audio.channels().into_iter().count() >= 2
             && let [left, right, ..] = &mut gains
         {
+            // The cosine of the angle is the sine of what is left of the
+            // quarter turn, so both sides are sines: exactly 0 and 1 at the
+            // ends, and the same at the centre.
             let pan = pan.get();
-            *left = (1.0 - pan).min(1.0);
-            *right = (1.0 + pan).min(1.0);
+            *left = ((1.0 - pan) * FRAC_PI_4).sin();
+            *right = ((1.0 + pan) * FRAC_PI_4).sin();
         }
         VoiceAudio { audio, gains }
     }
@@ -164,11 +180,16 @@ mod tests {
     }
 
     #[test]
-    fn the_centre_is_full_level_on_both_sides_and_a_side_fades_away_from_it() {
-        assert_eq!(gains_at(0.0), [1.0, 1.0]);
+    fn a_note_has_the_same_power_wherever_it_is_panned() {
         assert_eq!(gains_at(-1.0), [1.0, 0.0]);
         assert_eq!(gains_at(1.0), [0.0, 1.0]);
-        assert_eq!(gains_at(-0.25), [1.0, 0.75]);
+        let [left, right]: [f32; 2] = gains_at(0.0).try_into().expect("two");
+        assert_eq!(left, right, "the centre is the same on both sides");
+        for pan in [-1.0, -0.6, -0.25, 0.0, 0.3, 0.75, 1.0] {
+            let [left, right]: [f32; 2] = gains_at(pan).try_into().expect("two");
+            let power = left * left + right * right;
+            assert!((power - 1.0).abs() < 1e-6, "at {pan}: {power}");
+        }
     }
 
     #[test]
@@ -187,12 +208,19 @@ mod tests {
 
     #[test]
     fn any_layout_places_a_voice_as_a_typed_one_does() {
-        let mut buffer = AudioBuf::stereo(2);
-        let mut out = VoiceAudio::new(buffer.audio(), Centred::new(-0.5));
-        for frame in out.frames_mut() {
+        let mut typed = AudioBuf::<StereoOut>::new(2);
+        for frame in VoiceAudio::new(typed.audio(), Centred::new(-0.5)).frames_mut() {
             frame.add(1.0);
         }
-        let channels: Vec<&[f32]> = buffer.channels().collect();
-        assert_eq!(channels, [[1.0, 1.0], [0.5, 0.5]]);
+        let mut any = AudioBuf::stereo(2);
+        for frame in VoiceAudio::new(any.audio(), Centred::new(-0.5)).frames_mut() {
+            frame.add(1.0);
+        }
+        let any: Vec<&[f32]> = any.channels().collect();
+        assert_eq!(any, typed.channels());
+        assert!(
+            typed.channels()[0][0] > typed.channels()[1][0],
+            "left of centre"
+        );
     }
 }

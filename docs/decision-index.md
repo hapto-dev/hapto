@@ -1619,7 +1619,7 @@ move its line here; when a decision gains code, add one.
 - test `examples/synth/tests/synth.rs`: `the_sound_is_the_same_whatever_the_block_size`, `a_phrase_sounds_the_same_however_the_host_sends_it`
 - test `examples/synth/tests/alloc_gate.rs`: module
 - test `crates/midi/src/voices/tests.rs`: module
-- test `crates/midi/src/voices/audio.rs`: `the_centre_is_full_level_on_both_sides_and_a_side_fades_away_from_it`
+- test `crates/midi/src/voices/audio.rs`: `a_note_has_the_same_power_wherever_it_is_panned`
 
 ### D118. The computer's MIDI devices on Linux
 

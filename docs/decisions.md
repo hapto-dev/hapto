@@ -4549,13 +4549,18 @@ modulation, so a voice written now needs no change then, and it is why
 `hapto-midi` depends on `hapto-params`.
 
 A voice renders into a `VoiceAudio`, the span's audio in the processor's own
-layout with a gain for each channel from the note's pan, by the balanced law
-of JUCE's default: full level on both sides at the centre, and a side fading
-as the note moves away from it. Its frames add a mono voice's sample at those
-gains through `AddSample::add_scaled`, so a voice in any layout is placed with
-no code of its own, and one that places itself, such as a voice that plays a
-stereo recording, writes `audio_mut`. A voice's own test makes an
-`Expression::at` a key and a `VoiceAudio` of its own, with no `Poly`.
+layout with a gain for each channel from the note's pan, at constant power:
+the left gain is the cosine of an angle that runs from none hard left to a
+quarter turn hard right, and the right gain its sine, so a centred note is at
+-3 dB on each side and has the power of one panned hard. A note so keeps its
+loudness as a player or a part moves it across the field. A mono layout, and
+each channel past the first two, plays at full level, and the gains are worked
+out once a span, so a pan change steps at its message. Its frames add a mono
+voice's sample at those gains through `AddSample::add_scaled`, so a voice in
+any layout is placed with no code of its own, and one that places itself, such
+as a voice that plays a stereo recording, writes `audio_mut`. A voice's own
+test makes an `Expression::at` a key and a `VoiceAudio` of its own, with no
+`Poly`.
 
 MPE is off until a plugin turns it on with `Poly::with_mpe`, a code hook on
 the `Poly` rather than a setting. With it on, each group starts with MPE's
@@ -4611,9 +4616,12 @@ voice nowhere to write; per-note controllers kept by the note alone, as VST3
 keeps them, which loses those sent before their note and the key's state
 MIDI 2.0 defines; a `render` generic in the layout, which leaves a voice
 written for one layout unable to name its channels; stealing by level, as the
-probe did, which asks every voice a question only some can answer; and MPE on
+probe did, which asks every voice a question only some can answer; MPE on
 by default, which reads a plain keyboard's channels as notes of a zone and
-gives a channel's bend 48 semitones where MIDI 1.0 gives it 2.
+gives a channel's bend 48 semitones where MIDI 1.0 gives it 2; and the
+balanced pan law, the default of JUCE's panner, which keeps both sides at full
+level at the centre, so a note there is 3 dB louder than one panned hard and
+swells as it passes the middle.
 
 ### D118. The computer's MIDI devices on Linux
 

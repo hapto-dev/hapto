@@ -44,7 +44,8 @@ const SILENT: f32 = 1e-4;
 /// play.midi1(0, &[0x90, 69, 127]);
 /// play.midi1(4_800, &[0x80, 69, 0]);
 /// let sound = play.render(9_600);
-/// assert!(sound.peak(0..4_800) > 0.9);
+/// // A sine of 1 at the centre peaks at 0.71, -3 dB, on each side.
+/// assert!(sound.peak(0..4_800) > 0.7);
 /// assert!(sound.is_silent(4_800..9_600));
 /// ```
 pub struct Play<P: Plugin> {
@@ -215,7 +216,7 @@ impl<P: Plugin> Play<P> {
     /// let mut play = Play::<Synth>::new(48_000.0);
     /// let (note, velocity, attribute) = (69, u16::MAX, Attribute::NONE);
     /// play.midi2(0, ChannelMessage::NoteOn { note, velocity, attribute });
-    /// assert!(play.render(480).peak(0..480) > 0.9);
+    /// assert!(play.render(480).peak(0..480) > 0.7);
     /// ```
     pub fn midi2(&mut self, frame: usize, message: ChannelMessage) {
         self.voice(frame, message, Origin::Midi2);
@@ -256,7 +257,7 @@ impl<P: Plugin> Play<P> {
     /// play.note_on(480, Key::A4, 1.0);
     /// play.note_off(960, first);
     /// let sound = play.render(1_440);
-    /// assert!(sound.peak(960..1_440) > 0.9, "the second sounds on");
+    /// assert!(sound.peak(960..1_440) > 0.7, "the second sounds on");
     /// ```
     pub fn note_on(&mut self, frame: usize, key: Key, velocity: f32) -> HostNote {
         let note = HostNote {
@@ -420,7 +421,7 @@ impl<P: Plugin> std::fmt::Debug for Play<P> {
 /// let sound = play.render(480);
 /// assert_eq!(sound.channels().len(), 2);
 /// assert!(sound.is_silent(0..240));
-/// assert!(sound.peak(240..480) > 0.4);
+/// assert!(sound.peak(240..480) > 0.3);
 /// ```
 #[derive(Clone, PartialEq)]
 pub struct Sound {
