@@ -1393,6 +1393,33 @@ MIDI 1.0's bytes carry, which drops utility, flex data, stream and 8-bit SysEx
 packets too: each place it serves writes MIDI 1.0 as bytes or as a host's MIDI
 1.0 events, and each had filtered what came out by a rule of its own.
 
+### D117. An instrument's voices
+
+[The decision](decisions.md#d117-an-instruments-voices)
+
+D117 was entered as decided when `Poly` merged on 2026-12-04, with nothing to
+record the owner's word on it, and the record holds it "to confirm" since
+2026-12-05. These of its rules changed after it was entered, on 2026-12-05:
+
+- A key's next note starts with no pressure of its own, and a pitch that its
+  note-on carries beats the one its key was left at. The first form gave a new
+  note all of what its key's last note was left at.
+- An MPE note keeps its channel's bend, pressure and timbre from its note-off.
+  A zone change releases the notes on the zones it changes and returns each
+  channel that joins or leaves a zone to rest, and a bend range sent on one
+  member sets its whole zone.
+- `Poly::reset` came, for a processor's reset. A key that the sostenuto holds
+  rings on when struck again. A host's id names its newest note, and a
+  note-off matches its key as well as its id.
+- `Poly::play` takes a block's audio and its MIDI, where the first form took
+  the whole block through `ToPlay`.
+- A voice is placed at constant power, where the first form placed it by the
+  balanced law.
+- `Expression::modulated`, `Sound::difference` and `VoiceFrame::into_frame`
+  went, and `Tuning` became `hapto-midi`'s own.
+- The instrument template declares a bypass, during which its voices go on
+  reading MIDI.
+
 ### D119. The app, the dev host and the VST3 editor on Linux
 
 [The decision](decisions.md#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux)
