@@ -53,7 +53,8 @@ reading how Hapto works inside, start with
   packets (`encode.rs`), the controllers, typed (`controller.rs`), and a
   block's audio cut at each message, its [spans](docs/glossary.md#span)
   (`spans.rs`), and an instrument's voices (`voices/`): `Poly` and the
-  `Voice` trait (`poly.rs`, `mod.rs`), what a note plays at (`expression.rs`,
+  `Voice` trait (`poly.rs`, `mod.rs`), what a channel's controllers do to
+  its notes (`poly/channel.rs`), what a note plays at (`expression.rs`,
   `tuning.rs`) from what its channel and its key keep (`state.rs`), MPE's
   zones (`mpe.rs`), and the audio a voice renders into (`audio.rs`).
 - `crates/audio`: a block's audio as a processor sees it: the layouts, the

@@ -1589,7 +1589,8 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/voices/audio.rs`: module, `VoiceAudio`, `VoiceFrame`
 - `crates/midi/src/voices/tuning.rs`: module, `Tuning`
 - `crates/midi/src/voices/mpe.rs`: module, `Zones`, `Zones::configure`, `Zones::members`, `Zones::changes`, `master_of`
-- `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`, `Sounding::key_up`, `Poly::bend_range`, `Poly::end_changed_zone`
+- `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`, `Sounding::key_up`
+- `crates/midi/src/voices/poly/channel.rs`: `Poly::bend_range`, `Poly::end_changed_zone`
 - `crates/midi/src/voices/state.rs`: `Kept`
 - `crates/midi/src/voices/poly.rs`: `Poly::reset`
 - `crates/midi/src/voices/state.rs`: `ChannelState::rest`, `Keys::centre_bends`
