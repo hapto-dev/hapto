@@ -294,8 +294,7 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto-host`: `play::Play`, under `test-host`, plays an instrument in a test
   with no host: MIDI 1.0's bytes through a host's upgrade, MIDI 2.0's
   messages and notes named as VST3 names them, at any block sizes, into a
-  `Sound`, whose `difference` says where two renders part. `test-host` now
-  turns on `standalone`, which `Play` plays through.
+  `Sound`. `test-host` now turns on `standalone`, which `Play` plays through.
 - `examples/synth`: a polyphonic synth on `Poly`, as a VST3 module and an app
   of its own, whose tests hold a phrase to one sound in every form a host
   sends it and at every block size. It, the MIDI probe and the instrument

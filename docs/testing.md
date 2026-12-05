@@ -200,9 +200,8 @@ What keeps that true:
   messages and notes named as VST3 names them, each at a frame of the whole
   play, in blocks of any sizes, rendered into a `Sound`. An instrument's tests
   check that a phrase sounds the same, bit for bit, in every form a host may
-  send it and at every block size (`examples/synth/tests/synth.rs`).
-  `Sound::difference` says where two renders part. A render panics when the
-  plugin did.
+  send it and at every block size (`examples/synth/tests/synth.rs`). A
+  render panics when the plugin did.
 
 ## 2. The audio path does not allocate
 
