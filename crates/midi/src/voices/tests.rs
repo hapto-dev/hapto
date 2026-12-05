@@ -506,6 +506,55 @@ fn a_note_its_host_names_starts_from_the_defaults_and_keeps_its_own() {
     );
 }
 
+/// A host may name a new note with the id of one still in its release, so a
+/// message with that id is for the newest note it names.
+#[test]
+fn a_host_s_id_used_again_names_its_newest_note() {
+    let mut voices = poly(4);
+    let named = NoteOn::new(Key::A4, 1.0).with_id(NoteId::hosts(69));
+    send(
+        &mut voices,
+        &[
+            Message::NoteOn(named),
+            Message::NoteOff(named.off(0.5)),
+            Message::NoteOn(named),
+            Message::NoteBend {
+                note: key(69, Some(NoteId::hosts(69))),
+                value: Centred::new(0.5),
+            },
+        ],
+    );
+    render(&mut voices);
+    let notes: Vec<(bool, f32)> = voices
+        .voices_mut()
+        .filter(|voice| voice.note.is_some())
+        .map(|voice| (voice.released.is_some(), voice.pitch))
+        .collect();
+    assert_eq!(notes, [(true, 69.0), (false, 69.0 + 24.0)]);
+}
+
+/// A note-off ends the note that its id names on its key, so notes that
+/// share an id, as `NoteOn::new` gives them, end one key at a time.
+#[test]
+fn a_note_off_ends_the_note_its_id_names_on_its_key() {
+    let mut voices = poly(4);
+    let middle_c = NoteOn::new(Key::C4, 1.0);
+    let e4 = NoteOn::new(Key::new(64).expect("a key"), 1.0);
+    send(
+        &mut voices,
+        &[
+            Message::NoteOn(middle_c),
+            Message::NoteOn(e4),
+            Message::NoteOff(middle_c.off(0.5)),
+        ],
+    );
+    let released: Vec<(u8, bool)> = voices
+        .voices_mut()
+        .filter_map(|voice| Some((voice.note?.key.wire(), voice.released.is_some())))
+        .collect();
+    assert_eq!(released, [(60, true), (64, false)]);
+}
+
 #[test]
 fn the_pitch_adds_the_bends_and_tunings_to_the_key_s_pitch() {
     let mut voices = poly(1);

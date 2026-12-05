@@ -260,7 +260,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   processor's reset, frees every voice and lets go of the bends, pressures,
   pedals and per-note controllers a performance left, and keeps the ranges,
   tunings, zones and other controllers a sender set once. Notes are named by
-  id, a key may sound twice, a voice is taken idle first, then released,
+  id on their key, a host's id used again names its newest note, a key may
+  sound twice, a voice is taken idle first, then released,
   then held by a pedal alone, then the oldest, a key the sostenuto pedal holds
   rings on when struck again, and controllers 120 to 127 act as MIDI 1.0
   defines them. A voice renders by its note's `Expression`: its

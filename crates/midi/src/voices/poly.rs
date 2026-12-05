@@ -35,7 +35,10 @@ const KEYS: usize = 256;
 ///   note, as a MIDI 1.0 keyboard's poly aftertouch does, is for every note on
 ///   its key that per-note management hasn't detached, releasing ones
 ///   included. A note that its host names, as in VST3, starts from the
-///   defaults and keeps its own. Only the 256 keys written last are kept.
+///   defaults and keeps its own. A message with a host's id is for the
+///   newest note with that id on its key, because a host may name a new note
+///   with the id of one still in its release. Only the 256 keys written last
+///   are kept.
 /// - **What stays with a note.** Its pressure is its own, so a note starts
 ///   unpressed whatever its key's last note was pressed to, as MIDI 2.0
 ///   assumes and a drum module's choke, which never sends a 0, needs. A pitch
@@ -172,16 +175,16 @@ impl Sounding {
     }
 
     /// Returns whether a note's own message for `key` is for this note. With
-    /// an id, it's for the note that the id names. Without one, it's for
-    /// every note on the key that its host doesn't name and per-note
+    /// an id, it's for a note on the key that the id names. Without one, it's
+    /// for every note on the key that its host doesn't name and per-note
     /// management hasn't detached.
     fn takes(&self, key: &NoteKey) -> bool {
-        if !self.is_on(key.group, key.channel) {
+        if !self.is_on(key.group, key.channel) || self.on.key != key.key {
             return false;
         }
         match key.id {
             Some(id) => self.on.id == id,
-            None => self.on.key == key.key && !self.on.id.is_hosts() && !self.detached,
+            None => !self.on.id.is_hosts() && !self.detached,
         }
     }
 
@@ -259,6 +262,22 @@ fn sustain(channels: &Channels, mpe: Option<&Mpe>, on: &NoteOn) -> Pedal {
 /// Returns the notes that `slots`' voices play.
 fn notes_mut<V>(slots: &mut [Slot<V>]) -> impl Iterator<Item = &mut Sounding> {
     slots.iter_mut().filter_map(|slot| slot.note.as_mut())
+}
+
+/// Returns the notes that a note's own message for `key` changes: those that
+/// [`Sounding::takes`] says, and of those named by an id, only the newest,
+/// because a host may name a new note with the id of one still in its
+/// release.
+fn notes_for<V>(slots: &mut [Slot<V>], key: NoteKey) -> impl Iterator<Item = &mut Sounding> {
+    let newest = key.id.and_then(|_| {
+        let named = slots.iter().filter_map(|slot| slot.note.as_ref());
+        named
+            .filter(|note| note.takes(&key))
+            .map(|note| note.started)
+            .max()
+    });
+    notes_mut(slots)
+        .filter(move |note| note.takes(&key) && newest.is_none_or(|newest| note.started == newest))
 }
 
 /// Returns whether a message on `channel` of `group` reaches `note`, from
@@ -705,7 +724,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
         for slot in self.slots.iter_mut() {
             if let Some(note) = &mut slot.note
                 && note.hold == Hold::Key
-                && note.on.id == off.id
+                && (note.on.id, note.on.key) == (off.id, off.key)
                 && note.is_on(off.group, off.channel)
                 && note.key_up(off, &self.channels, mpe)
             {
@@ -715,9 +734,9 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     }
 
     /// Changes the controllers of the notes that a message for `key` is for,
-    /// as [`Sounding::takes`] says.
+    /// as [`notes_for`] says.
     fn each_note(&mut self, key: NoteKey, change: impl Fn(&mut NoteControls)) {
-        for note in notes_mut(&mut self.slots).filter(|note| note.takes(&key)) {
+        for note in notes_for(&mut self.slots, key) {
             change(&mut note.own);
         }
     }
@@ -737,7 +756,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     /// Detaches the notes that a message for `key` is for from their key, so
     /// that they keep their per-note controllers as they are.
     fn detach(&mut self, key: NoteKey) {
-        for note in notes_mut(&mut self.slots).filter(|note| note.takes(&key)) {
+        for note in notes_for(&mut self.slots, key) {
             note.detached = true;
         }
     }

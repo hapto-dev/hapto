@@ -4486,15 +4486,17 @@ holds, then one whose key is held, the oldest of each first. A second note-on
 on a key that sounds starts a second note beside the first, as MIDI 2.0 and a
 merged track send, but a note only a pedal holds is released when its key is
 struck again, as JUCE does, so repeated notes under the pedal do not pile up.
-A note-off ends the note it names by id. The sustain pedal is continuous: a
-voice is released once neither its key nor a pedal holds it, and the
-expression's damper follows half pedal. The sostenuto pedal holds the notes
-whose keys are down as it goes down, and a key it holds, struck again, rings on
-while the pedal stays down, as a piano's does, because the new note takes the
-pedal's hold from the note it lets go. All Sound Off frees a channel's voices at
-once, Reset All Controllers resets what MIDI 1.0's recommended practice resets
-and none of MIDI 2.0's per-note controllers but pressure, and All Notes Off
-and the mode messages end the notes whose keys are held, within their group.
+A note-off ends the note that its id names on its key, so notes that share an
+id, as `NoteOn::new` makes them, end one key at a time. The sustain pedal is
+continuous: a voice is released once neither its key nor a pedal holds it, and
+the expression's damper follows half pedal. The sostenuto pedal holds the
+notes whose keys are down as it goes down, and a key it holds, struck again,
+rings on while the pedal stays down, as a piano's does, because the new note
+takes the pedal's hold from the note it lets go. All Sound Off frees a
+channel's voices at once, Reset All Controllers resets what MIDI 1.0's
+recommended practice resets and none of MIDI 2.0's per-note controllers but
+pressure, and All Notes Off and the mode messages end the notes whose keys are
+held, within their group.
 
 `Poly::reset` is for a processor's reset, after a host stops processing. It
 frees every voice with no release and returns each channel's bend, pressure
@@ -4523,7 +4525,9 @@ ones included, as `NoteKey` says (D116). So `Poly` keeps whether each note was
 detached, since the decoder doesn't. A table of the 256 keys last written
 keeps them, made with the `Poly`. A note its host names, as VST3's are, starts
 from the defaults and keeps its own alone, since such a host means each note's
-expression for that note.
+expression for that note. A message with a host's id is for the newest note
+with that id on its key, a releasing one included when it is the newest,
+because a host may give a new note the id of one still in its release.
 
 `Expression` is what a note plays at, worked out for each span. Its pitch
 starts from its key in the `Poly`'s `Tuning`, equal temperament unless the
