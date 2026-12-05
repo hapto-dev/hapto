@@ -4543,10 +4543,10 @@ controller 0/7, 48 semitones until set, as MPE's notes have), the channel's
 bend times its range, and the channel's fine and coarse tuning. Pressure,
 timbre (controller 74) and pan (controller 10) are the note's own once it has
 had one, its channel's until then, and `get` reads any control change the same
-way, falling back to the controller's default. `modulated` reads a parameter;
-it is the parameter's own value until the CLAP exporter brings polyphonic
-modulation, so a voice written now needs no change then, and it is why
-`hapto-midi` depends on `hapto-params`.
+way, falling back to the controller's default. A voice reads a parameter with
+the parameter's own `get`, so `hapto-midi` depends on no parameter crate.
+Polyphonic modulation, which CLAP sends and Hapto's other formats don't,
+waits for the CLAP exporter.
 
 A voice renders into a `VoiceAudio`, the span's audio in the processor's own
 layout with a gain for each channel from the note's pan, at constant power:

@@ -25,10 +25,10 @@
 //! A block's [`Spans`] are its audio cut at each message. An instrument
 //! plays each note on a [`Voice`], which [`Poly`] gives it.
 //!
-//! The crate is in the core tier and depends only on `hapto-ump`,
-//! `hapto-audio` and `hapto-params`. Decoding, reading a block, cutting it
-//! into spans, sending and playing voices are safe on the audio thread,
-//! because they allocate nothing and never panic.
+//! The crate is in the core tier and depends only on `hapto-ump` and
+//! `hapto-audio`. Decoding, reading a block, cutting it into spans, sending
+//! and playing voices are safe on the audio thread, because they allocate
+//! nothing and never panic.
 //!
 //! # Examples
 //!

@@ -1,7 +1,5 @@
 //! What a sounding note plays at, combined from every source.
 
-use hapto_params::Float;
-
 use super::state::{ChannelState, Kept, NoteControls};
 use super::tuning::Tuning;
 use crate::controller::{self, Address, Controller, ControllerValue};
@@ -180,29 +178,5 @@ impl<'a> Expression<'a> {
             _ => None,
         };
         value.map_or(controller.default(), T::from_unit)
-    }
-
-    /// Returns `param`'s own value plus any polyphonic modulation that the
-    /// host sends this note.
-    ///
-    /// Open: polyphonic modulation comes with the CLAP exporter. Until then
-    /// this returns the parameter's own value, so a voice that calls it now
-    /// needs no change later.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hapto_midi::{Expression, Key};
-    /// use hapto_params::{Float, Kind, ParamDecl, ParamSet};
-    ///
-    /// let set = ParamSet::from_decls([
-    ///     ParamDecl::new("cutoff", "Cutoff", Kind::continuous(20.0, 20_000.0, 1.0, None), 800.0),
-    /// ])?;
-    /// let cutoff: Float = set.bind("cutoff")?;
-    /// assert_eq!(Expression::at(Key::A4).modulated(&cutoff), 800.0);
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn modulated(&self, param: &Float) -> f32 {
-        param.get()
     }
 }
