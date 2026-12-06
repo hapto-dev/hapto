@@ -413,11 +413,11 @@ that something does not happen, or it runs a real timer.
   the unit test in `crates/undo/src/history/tests.rs`.
 - The thread timer's tests (`crates/host/src/engine/timer/tests.rs`) and the
   VST3 exporter's timer tests (`crates/host/src/vst3/tests.rs`) run the
-  thread's message loop or run loop (`pump`), so a real timer ticks. They run
-  it until the timer has ticked, ten seconds at most, and then for a set time,
-  to check that no tick comes after it stops. On Windows, `stopped`
-  (`engine/timer/windows.rs`) waits four timer periods before it asks whether
-  a message is due.
+  thread's message loop or run loop (`pump`), so a real timer ticks. A test
+  that needs ticks runs it until they come, ten seconds at most. A test that
+  checks that no tick comes after a timer stops runs it for a set time. On
+  Windows, `Handle::is_stopped` (`engine/timer/windows.rs`) waits four timer
+  periods before it checks whether a message is due.
 - `a_run_loop_timer_s_drop_waits_for_a_tick_on_another_thread`
   (`crates/host/src/engine/timer/tests.rs`) holds a tick on another thread
   for 50 ms, so a drop that didn't wait for the tick would return first. A
