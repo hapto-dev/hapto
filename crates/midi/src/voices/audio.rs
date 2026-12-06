@@ -35,7 +35,7 @@ use crate::values::Centred;
 ///
 /// Open: a pan change steps the gains at its message, which can click on a
 /// note that is sounding. MIDI's recommended practice for pan (RP-036), whose
-/// curve this is, asks that such a note move without one.
+/// curve the gains follow, asks that such a note move without one.
 ///
 /// # Examples
 ///
@@ -248,6 +248,7 @@ mod tests {
             frame.add(1.0);
         }
         let [left, right] = typed.channels();
+        assert_eq!(any.channels().count(), 2);
         for (any, typed) in any.channels().zip([left, right]) {
             assert_eq!(any.len(), typed.len());
             for (any, typed) in any.iter().zip(typed) {

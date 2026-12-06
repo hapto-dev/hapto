@@ -4562,12 +4562,11 @@ quarter turn hard right, and the right gain its sine, so a centred note is at
 -3 dB on each side and has the power of one panned hard. A note so keeps its
 loudness as a player or a part moves it across the field. A mono layout, and
 each channel past the first two, plays at full level, and the gains are worked
-out once a span, so a pan change steps at its message. Its frames add a mono
-voice's sample at those gains through `AddSample::add_scaled`, so a voice in
-any layout is placed with no code of its own, and one that places itself, such
-as a voice that plays a stereo recording, writes `audio_mut`. A voice's own
-test makes an `Expression::at` a key and a `VoiceAudio` of its own, with no
-`Poly`.
+out once a span. Its frames add a mono voice's sample at those gains through
+`AddSample::add_scaled`, so a voice in any layout is placed with no code of
+its own, and one that places itself, such as a voice that plays a stereo
+recording, writes `audio_mut`. A voice's own test makes an `Expression::at` a
+key and a `VoiceAudio` of its own, with no `Poly`.
 
 MPE is off until a plugin turns it on with `Poly::with_mpe`, a code hook on
 the `Poly` rather than a setting. With it on, each group starts with MPE's
@@ -4621,9 +4620,9 @@ it. A tuning of the plugin's own, a pitch for each key, is kept inside
 `hapto-midi` and set by no plugin yet. A VST3 host's tuning expression of zero
 would move a note off it, because the exporter makes VST3's tuning, which is
 relative to the note, an absolute pitch from the key number. A pan change
-steps the gains at its message, which can click on a note that is sounding,
-where MIDI's recommended practice for pan (RP-036), whose curve this is, asks
-that such a note move without one.
+steps the gains at its message, which can click on a note that is sounding.
+MIDI's recommended practice for pan (RP-036), whose curve the gains follow,
+asks that such a note move without one.
 
 **Alternatives.**
 

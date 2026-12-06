@@ -1622,7 +1622,7 @@ move its line here; when a decision gains code, add one.
 - test `examples/synth/tests/host.rs`: `a_named_phrase_sounds_the_same_through_vst3_and_through_play`
 - test `examples/synth/tests/alloc_gate.rs`: module
 - test `crates/midi/src/voices/tests.rs`: module
-- test `crates/midi/src/voices/audio.rs`: `a_note_has_the_same_power_wherever_it_is_panned`
+- test `crates/midi/src/voices/audio.rs`: `a_note_has_the_same_power_wherever_it_is_panned`, `the_gains_are_the_cosine_and_the_sine_of_the_note_s_place`
 
 ### D118. The computer's MIDI devices on Linux
 
