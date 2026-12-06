@@ -1197,6 +1197,20 @@ put each path in single quotes.
 When the dev host was built for macOS, also on 2026-12-02, `dev --host` came
 to run there too (D120).
 
+Changed on 2026-12-06, when the page's Vite settings moved into a Vite plugin.
+The template's config had set a relative base, React's dedupe, the automatic
+JSX runtime and a build target for Chromium alone. Vite 8 already defaults to
+the automatic runtime, so `@hapto/page/vite` sets the base, the dedupe and a
+target that WebView2 and both WebKits run, and a page's config holds that one
+plugin. `dev` also stopped Vite from clearing the terminal, which shows
+Cargo's errors.
+
+An audit before the change merged found that the plugin's type, taken from
+Vite's, failed a page's type check whenever the page's Vite and the checkout's
+were different versions, so its type now names none of Vite's. It also found
+that the build target that Vite's default gave would rise with Vite's next
+major release, so the plugin sets its own.
+
 ### D110. The standalone exporter and app
 
 [The decision](decisions.md#d110-the-standalone-exporter-and-app)

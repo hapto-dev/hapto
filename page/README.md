@@ -45,6 +45,24 @@ a control ends on the store, and every `setValue` with the value the plugin
 holds, stored or not. `useValue` gives `undefined` until the snapshot arrives,
 and after a `set` shows the value set until that answer.
 
+## The Vite plugin
+
+A page's `vite.config.ts` holds one Vite plugin, which `@hapto/page/vite`
+exports:
+
+```ts
+import { defineConfig } from "vite";
+import { hapto } from "@hapto/page/vite";
+
+export default defineConfig({
+  plugins: [hapto()],
+});
+```
+
+It sets a relative `base`, a build target that every system's web view runs,
+and React's dedupe, as its type's documentation says. A `base` or a target
+that the page sets wins, and the page's own dedupe list adds to React's.
+
 ## The keyboard
 
 In a plugin's window the page takes the keyboard when it is clicked, as

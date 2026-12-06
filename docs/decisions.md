@@ -3529,7 +3529,13 @@ lockfile pins the crates it builds.
   the template's imports, which a test reads, or the prelude's names it uses. A
   vendor with no letter or digit asks for `--id`, since the default id is made
   from it. Its Hapto crates and `@hapto/page` come by path from a checkout,
-  `--hapto` or the one the command was built from, until they are published. A
+  `--hapto` or the one the command was built from, until they are published.
+  The page's Vite config holds one Vite plugin, from `@hapto/page/vite`. It
+  gives the page a relative base for the editor's scheme, and a build target of
+  Chromium 111 and Safari 16.4, the oldest engines of the web views that show a
+  page. It also dedupes React, because the linked package has a React of its
+  own for its tests. Its type names none of Vite's, so a page on another Vite
+  than the checkout's still passes its type check. A
   test, in the full CI run on Windows, Linux and macOS, writes a crate with this
   checkout's crates and builds and tests it. `--instrument` writes an instrument
   from a template of its own instead: no audio in, MIDI in, a sine for each note
@@ -3540,7 +3546,8 @@ lockfile pins the crates it builds.
   binary, a `bin` target that needs the crate's `standalone` feature, in debug
   by default. It refuses at once, before any build, on a system where the app
   and its dev host don't run yet. It serves the page from Vite on the loopback
-  address, on a port nothing else listens on there, writes the page's parameter
+  address, on a port nothing else listens on there, with Vite told not to clear
+  the terminal, which shows Cargo's errors too, writes the page's parameter
   map through the crate's `page_params` test, with Cargo's progress shown, since
   a new crate's first run compiles hundreds of crates there, and builds; with
   `--release`, which reads no dev server, it builds the page into the app
@@ -3640,7 +3647,11 @@ which served this repository's crates only; and copying the example gain,
 which carries its ids into every copy. A binary that links no Hapto
 crate needs no xtask in the plugin's workspace, and the version warning covers
 what pinning would. A parser of the command's own, as it first had, kept each
-command's help apart from its flags, written by hand.
+command's help apart from its flags, written by hand. For the page's Vite
+settings, the alternatives were a package of their own, `@hapto/vite`, which
+every page would add and link beside `@hapto/page`, and Vite's default build
+target, which rises with each major release of Vite, past the engines that
+Hapto's oldest web views run.
 
 [History](decision-history.md#d109-the-plugin-authors-command)
 

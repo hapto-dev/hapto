@@ -1351,11 +1351,11 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/tool.rs`: `Artifact::is`
 - `crates/cli/src/serve.rs`: module, `Options`, `run`
 - `crates/cli/src/watch.rs`: module, `Watch::fingerprint`, `TEMPORARY`, `WORKSPACE`, `walk`
-- `crates/cli/src/page.rs`: `DevServer::start`, `DevServer::wait`, `PAGE_DEV_URL`, `prepare`, `claim`, `write_param_map`, `param_map_test`, `linked`
+- `crates/cli/src/page.rs`: `DevServer::start`, `server_args`, `DevServer::wait`, `PAGE_DEV_URL`, `prepare`, `claim`, `write_param_map`, `param_map_test`, `linked`
 - `crates/cli/src/init.rs`: module, `Options`, `Identity::new`, `folder_name`, `class_id`, `subtype`, `au_code`, `render`, `write`, `checkout`, `crate_name`, `FILES`, `INSTRUMENT_FILES`, `MADE`, `TAKEN`, `KEYWORDS`, `CRATES`, `cd_line`
 - `crates/cli/template/Cargo.toml.tmpl`: `[package.metadata.hapto]`
 - test `crates/cli/src/init/tests.rs`: `a_folders_name_gives_the_crate_its_type_and_its_names`, `names_the_template_cannot_take_are_refused`, `names_the_generated_code_could_not_compile_are_refused`, `every_hapto_crate_a_template_depends_on_is_a_refused_name`, `a_folder_git_alone_holds_takes_the_new_crate`, `the_folder_s_name_is_read_from_a_dot_or_a_dot_dot_too`, `every_type_a_template_file_imports_is_taken`, `init_refuses_a_name_the_bundle_or_the_module_cannot_take`, `a_vendor_with_no_letters_cannot_make_the_default_id`, `the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s`, `each_init_writes_a_fresh_version_4_class_id`, `every_placeholder_of_every_file_is_filled`, `a_new_crate_is_written_only_into_a_new_or_empty_folder`, `a_new_crate_builds_and_passes_its_tests`, `the_next_step_quotes_a_folder_with_a_space_and_skips_the_one_it_ran_in`
-- test `crates/cli/src/page/tests.rs`: `a_package_the_page_links_by_file_is_found`, `the_map_is_written_on_a_machine_and_checked_in_ci`, `a_port_something_listens_on_is_refused`, `a_held_port_is_refused_before_the_page_s_packages_are_installed`, `cargo_shows_its_progress_and_the_map_s_test_is_quiet`
+- test `crates/cli/src/page/tests.rs`: `a_package_the_page_links_by_file_is_found`, `the_map_is_written_on_a_machine_and_checked_in_ci`, `a_port_something_listens_on_is_refused`, `a_held_port_is_refused_before_the_page_s_packages_are_installed`, `cargo_shows_its_progress_and_the_map_s_test_is_quiet`, `the_dev_server_keeps_to_its_port_and_never_clears_the_terminal`
 - test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_the_app_does_not_run_on_before_it_starts_anything`
 - test `crates/cli/src/dev/tests.rs`: `the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold`, `a_helper_that_fails_to_build_stops_only_the_dev_host`
 - test `crates/cli/src/helper/tests.rs`: `the_hapto_webview_that_a_build_links_is_found_by_its_manifest`, `the_helper_goes_beside_the_app_again_only_when_it_was_rebuilt`
@@ -1369,6 +1369,9 @@ move its line here; when a decision gains code, add one.
 - test `crates/cli/src/bundle/format/tests.rs`: `each_format_s_machine_number_reads_as_its_processor`, `a_module_for_another_processor_is_refused_with_its_machine`, `a_32_bit_or_big_endian_elf_module_is_refused`, `unknown_or_truncated_headers_are_refused`, `each_system_builds_modules_of_its_own_format`, `a_module_built_here_reads_as_this_system_s`
 - test `crates/cli/src/tool/tests.rs`: `a_binary_s_executable_and_freshness_are_read`, `a_library_s_files_are_read`, `a_message_that_names_no_artifact_is_passed_over`
 - `crates/cli/template/build.rs.tmpl`: `hapto_build::embed_page`
+- `crates/cli/template/page/vite.config.ts.tmpl`: `@hapto/page/vite`
+- `page/vite/index.js`: `hapto`, `TARGET`
+- test `page/test/vite.test.ts`: `a page gets a relative base, a target for every web view and React's dedupe`, `a base and a target that the page sets are kept, and its dedupe adds to React's`, `a page built with the plugin loads its files from relative URLs`
 - `.github/workflows/ci.yml`: `template:`
 
 ### D110. The standalone exporter and app

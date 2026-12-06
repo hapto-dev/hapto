@@ -182,6 +182,23 @@ fn claim(port: u16) -> Result<()> {
         })
 }
 
+/// Returns the arguments that start Vite's dev server on `port`. The server
+/// leaves the terminal as it is, because `dev` prints Cargo's errors there too,
+/// and Vite would clear them away when the page changes.
+fn server_args(port: u16) -> Vec<String> {
+    let port = port.to_string();
+    let args = [
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &port,
+        "--strictPort",
+        "--clearScreen",
+        "false",
+    ];
+    args.into_iter().map(str::to_owned).collect()
+}
+
 impl DevServer {
     /// Starts Vite in `page` on `port` of the loopback address, which it must
     /// have: a server on another port would leave the plugin loading none.
@@ -213,13 +230,7 @@ impl DevServer {
         }
         let child = Command::new("node")
             .arg(&vite)
-            .args([
-                "--host",
-                "127.0.0.1",
-                "--port",
-                &port.to_string(),
-                "--strictPort",
-            ])
+            .args(server_args(port))
             .current_dir(page)
             .stdin(Stdio::null())
             .spawn()

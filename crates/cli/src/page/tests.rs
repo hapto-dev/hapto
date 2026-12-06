@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use super::{DevServer, Packages, claim, linked, packages, param_map_test, scripts};
+use super::{DevServer, Packages, claim, linked, packages, param_map_test, scripts, server_args};
 
 #[test]
 fn packages_are_installed_only_when_missing_or_stale() {
@@ -116,4 +116,20 @@ fn a_held_port_is_refused_before_the_page_s_packages_are_installed() {
     );
     drop(held);
     let _ = std::fs::remove_dir_all(page);
+}
+
+#[test]
+fn the_dev_server_keeps_to_its_port_and_never_clears_the_terminal() {
+    assert_eq!(
+        server_args(5300),
+        [
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "5300",
+            "--strictPort",
+            "--clearScreen",
+            "false",
+        ]
+    );
 }

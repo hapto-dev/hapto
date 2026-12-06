@@ -158,7 +158,8 @@ reading how Hapto works inside, start with
   one for tests, and `webviewTransport` for a page in a plugin's window. Its
   client holds writes made before the native side answers in `src/held.ts`,
   and limits a position to 0 to 1, which the bridge's decoding refuses
-  outside.
+  outside. `vite/` is the Vite plugin, `@hapto/page/vite`, that a page's
+  config holds.
 - `adapters/juce`: the generic JUCE adapter: any Hapto plugin, through
   `hapto.h`, as a JUCE plugin.
 - `crates/cli`: `cargo-hapto`, the plugin author's command, for a plugin crate
