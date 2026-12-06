@@ -298,8 +298,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   `Play` keeps the packets at one frame in the order they were sent, where
   the VST3 exporter hands over a frame's controllers first.
 - `examples/synth`: a polyphonic synth on `Poly`, as a VST3 module and an app
-  of its own, whose tests hold a phrase to one sound in every form a host
-  sends it and at every block size. It, the MIDI probe and the instrument
+  of its own, whose tests hold a phrase to one sound in every form that
+  `Play` sends it and at every block size. It, the MIDI probe and the instrument
   template end every note in their processor's reset.
 - `hapto-midi-devices`: the computer's MIDI devices as UMP, for an app that runs
   a plugin with no host. A device is named by an id that survives the system's
