@@ -2,6 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use hapto_testkit::sync::wait_until;
+
 use super::*;
 
 /// Returns a tick that counts its calls, and the count.
@@ -22,11 +24,12 @@ fn counting() -> (Tick, Arc<AtomicU32>) {
 fn a_thread_timer_ticks_through_the_threads_loop_until_dropped() {
     let (tick, ticks) = counting();
     let timer = Timer::start(tick, Source::Thread).expect("a timer");
-    pump(Duration::from_millis(400));
-    // About 25 ticks at about 60 a second, but a loaded CI machine may
-    // manage fewer.
-    let ticked = ticks.load(Ordering::Relaxed);
-    assert!(ticked >= 5, "{ticked} ticks in 400 ms");
+    // About 60 ticks a second are due, but a loaded CI machine ticks late, so
+    // the test waits for its ticks and fails only when they don't come.
+    wait_until("5 ticks through the thread's loop", || {
+        pump(Duration::from_millis(10));
+        ticks.load(Ordering::Relaxed) >= 5
+    });
     drop(timer);
     let stopped = ticks.load(Ordering::Relaxed);
     pump(Duration::from_millis(100));
@@ -46,12 +49,10 @@ fn a_thread_timer_ticks_in_another_common_mode_as_in_a_host_s_menu() {
     let mode = macos::CommonMode::new();
     let (tick, ticks) = counting();
     let _timer = Timer::start(tick, Source::Thread).expect("a timer");
-    mode.pump(Duration::from_millis(400));
-    let ticked = ticks.load(Ordering::Relaxed);
-    assert!(
-        ticked >= 5,
-        "{ticked} ticks in 400 ms in another common mode"
-    );
+    wait_until("5 ticks in another common mode", || {
+        mode.pump(Duration::from_millis(10));
+        ticks.load(Ordering::Relaxed) >= 5
+    });
 }
 
 #[test]
