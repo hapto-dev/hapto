@@ -1191,14 +1191,17 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d102-a-pages-files-and-a-build-without-them)
 
-- `crates/webview/src/assets.rs`: `Asset`, `serve`, `content_type`, `page_url`, `dev_url`, `SCHEME`
+- `crates/build/src/lib.rs`: module, `embed_page`, `Error`, `build`, `warning`, `Built`, `File`, `walk`, `str_of`, `list_text`, `LIST_FILE`, `LIST_VARIABLE`
+- `crates/webview/src/assets.rs`: `Asset`, `include_page`, `serve`, `content_type`, `page_url`, `dev_url`, `SCHEME`
 - `crates/webview/src/wry_page.rs`: `builder`, `ORIGIN`
 - `crates/webview/src/lib.rs`: module, `Page`, `Page::into_editor`
-- `examples/gain/build.rs`: `BUILT`, `main`
-- `examples/gain/src/page.rs`: module, `PAGE`, `editor`
+- `crates/webview/build.rs`: module, `main`
+- `examples/gain/build.rs`: `main`
+- `examples/gain/src/lib.rs`: `Gain::editor`
 - `.github/workflows/ci.yml`: `page:`
+- test `crates/build/src/tests.rs`: `every_file_below_the_folder_is_listed_by_its_served_path_in_order`, `files_and_folders_whose_names_start_with_a_dot_are_left_out`, `each_file_is_an_asset_that_includes_its_own_path`, `a_list_of_no_files_is_an_empty_array`, `a_quote_or_a_backslash_in_a_path_is_escaped`, `a_path_that_is_not_utf8_is_an_error_that_names_it_in_both_forms`, `an_io_error_names_its_path`, `a_built_page_is_listed_and_each_of_its_folders_is_watched`, `a_page_not_built_is_an_empty_list_that_watches_the_page_folder`, `a_built_page_with_no_index_is_left_out_and_every_build_warns`, `a_crate_with_no_page_folder_is_a_mistake_in_its_build_script`
 - test `crates/webview/src/lib.rs`: `a_page_with_no_files_is_an_editor_only_where_a_dev_server_serves_it`
-- test `crates/webview/src/assets.rs`: `the_root_and_each_file_are_served_with_their_content_type`, `anything_else_is_not_found`, `the_embedded_page_at_the_scheme_unless_a_dev_server_is_given`
+- test `crates/webview/src/assets.rs`: `the_root_and_each_file_are_served_with_their_content_type`, `anything_else_is_not_found`, `a_name_with_a_space_or_a_letter_outside_ascii_is_served_from_its_escaped_path`, `the_kinds_of_file_a_page_build_writes_have_their_content_types`, `the_embedded_page_at_the_scheme_unless_a_dev_server_is_given`
 - test `crates/webview/src/wry_page.rs`: `the_page_built_in_is_the_page_at_the_engine_s_origin`
 - test `examples/gain/tests/page.rs`: `the_built_page_renders_and_calls_the_plugin_once_answered`
 - test `examples/gain/tests/page_params.rs`: `the_pages_parameter_map_matches_the_gains_declarations`
@@ -1270,7 +1273,7 @@ move its line here; when a decision gains code, add one.
 - `page/src/held.ts`: `ValueWrite`, `HeldValue`
 - `page/src/hooks.ts`: `useValue`, `UseValueResult`
 - `page/src/native.ts`: `isValueState`
-- `examples/gain/src/page.rs`: `editor`
+- `examples/gain/src/lib.rs`: `Gain::editor`
 - test `crates/bridge/tests/dispatcher.rs`: `a_ready_of_this_version_is_answered_with_every_parameter_and_value_in_order`, `a_load_an_undo_and_the_plugins_own_write_of_a_value_reach_the_page_at_the_next_tick_once`, `a_set_value_is_the_users_write_one_undo_step_and_is_answered`, `a_set_value_of_the_wrong_type_stores_nothing_is_counted_and_answered_with_the_value_held`, `a_set_value_naming_a_key_the_plugin_does_not_bind_is_dropped_and_counted`, `a_second_ready_answers_with_the_values_as_they_are_then`, `a_value_bound_twice_panics`
 - test `crates/bridge/tests/alloc_gate.rs`: `a_tick_with_nothing_moved_does_not_allocate`
 - test `crates/webview/tests/hidden_window/page.rs`: `a_page_in_a_hidden_window_is_answered_and_its_set_reaches_the_parameter`
@@ -1351,7 +1354,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/page.rs`: `DevServer::start`, `DevServer::wait`, `PAGE_DEV_URL`, `prepare`, `claim`, `write_param_map`, `param_map_test`, `linked`
 - `crates/cli/src/init.rs`: module, `Options`, `Identity::new`, `folder_name`, `class_id`, `subtype`, `au_code`, `render`, `write`, `checkout`, `crate_name`, `FILES`, `INSTRUMENT_FILES`, `MADE`, `TAKEN`, `KEYWORDS`, `CRATES`, `cd_line`
 - `crates/cli/template/Cargo.toml.tmpl`: `[package.metadata.hapto]`
-- test `crates/cli/src/init/tests.rs`: `a_folders_name_gives_the_crate_its_type_and_its_names`, `names_the_template_cannot_take_are_refused`, `names_the_generated_code_could_not_compile_are_refused`, `a_folder_git_alone_holds_takes_the_new_crate`, `the_folder_s_name_is_read_from_a_dot_or_a_dot_dot_too`, `every_type_a_template_file_imports_is_taken`, `init_refuses_a_name_the_bundle_or_the_module_cannot_take`, `a_vendor_with_no_letters_cannot_make_the_default_id`, `the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s`, `each_init_writes_a_fresh_version_4_class_id`, `every_placeholder_of_every_file_is_filled`, `a_new_crate_is_written_only_into_a_new_or_empty_folder`, `a_new_crate_builds_and_passes_its_tests`, `the_next_step_quotes_a_folder_with_a_space_and_skips_the_one_it_ran_in`
+- test `crates/cli/src/init/tests.rs`: `a_folders_name_gives_the_crate_its_type_and_its_names`, `names_the_template_cannot_take_are_refused`, `names_the_generated_code_could_not_compile_are_refused`, `every_hapto_crate_a_template_depends_on_is_a_refused_name`, `a_folder_git_alone_holds_takes_the_new_crate`, `the_folder_s_name_is_read_from_a_dot_or_a_dot_dot_too`, `every_type_a_template_file_imports_is_taken`, `init_refuses_a_name_the_bundle_or_the_module_cannot_take`, `a_vendor_with_no_letters_cannot_make_the_default_id`, `the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s`, `each_init_writes_a_fresh_version_4_class_id`, `every_placeholder_of_every_file_is_filled`, `a_new_crate_is_written_only_into_a_new_or_empty_folder`, `a_new_crate_builds_and_passes_its_tests`, `the_next_step_quotes_a_folder_with_a_space_and_skips_the_one_it_ran_in`
 - test `crates/cli/src/page/tests.rs`: `a_package_the_page_links_by_file_is_found`, `the_map_is_written_on_a_machine_and_checked_in_ci`, `a_port_something_listens_on_is_refused`, `a_held_port_is_refused_before_the_page_s_packages_are_installed`, `cargo_shows_its_progress_and_the_map_s_test_is_quiet`
 - test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_the_app_does_not_run_on_before_it_starts_anything`
 - test `crates/cli/src/dev/tests.rs`: `the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold`, `a_helper_that_fails_to_build_stops_only_the_dev_host`
@@ -1365,7 +1368,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/cli/src/bundle/layout/tests.rs`: `the_bundle_holds_the_module_under_its_architecture`, `each_format_has_its_own_bundle_layout`, `each_install_folder_is_under_its_variable_or_at_its_path`
 - test `crates/cli/src/bundle/format/tests.rs`: `each_format_s_machine_number_reads_as_its_processor`, `a_module_for_another_processor_is_refused_with_its_machine`, `a_32_bit_or_big_endian_elf_module_is_refused`, `unknown_or_truncated_headers_are_refused`, `each_system_builds_modules_of_its_own_format`, `a_module_built_here_reads_as_this_system_s`
 - test `crates/cli/src/tool/tests.rs`: `a_binary_s_executable_and_freshness_are_read`, `a_library_s_files_are_read`, `a_message_that_names_no_artifact_is_passed_over`
-- `crates/cli/template/build.rs.tmpl`: `cargo::warning=`
+- `crates/cli/template/build.rs.tmpl`: `hapto_build::embed_page`
 - `.github/workflows/ci.yml`: `template:`
 
 ### D110. The standalone exporter and app

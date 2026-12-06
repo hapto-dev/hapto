@@ -1,6 +1,8 @@
 //! The page's files, which are built into the plugin, and how the WebView is
 //! served them. It also holds the URL that the WebView loads.
 
+use percent_encoding::percent_decode_str;
+
 /// The scheme that serves the page built into the plugin. The origin that the
 /// page then has differs between engines, and `wry_page`'s `ORIGIN` names it.
 pub(crate) const SCHEME: &str = "hapto";
@@ -8,11 +10,14 @@ pub(crate) const SCHEME: &str = "hapto";
 /// The URL of the page built into the plugin, at [`SCHEME`].
 const EMBEDDED: &str = "hapto://localhost/index.html";
 
-/// One file of a page built into the plugin: its path below the page's
-/// root, as the page's HTML names it, and its bytes, as `include_bytes!`
-/// gives them.
+/// One file of a page built into the plugin: its path below the page's root, as
+/// the page's HTML names it, and its bytes, as `include_bytes!` gives them.
+/// [`include_page!`](crate::include_page!) lists a plugin's built page as
+/// these.
 ///
 /// # Examples
+///
+/// A page written by hand, as a test might use one:
 ///
 /// ```
 /// use hapto_webview::Asset;
@@ -27,10 +32,57 @@ const EMBEDDED: &str = "hapto://localhost/index.html";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Asset {
     /// Its path below the page's root, with `/` separators and no leading
-    /// one: `index.html`, `assets/index.js`.
+    /// one: `index.html`, `assets/index-4f2a.js`.
     pub path: &'static str,
     /// Its bytes.
     pub bytes: &'static [u8],
+}
+
+/// Includes the plugin's built page for [`Page::new`](crate::Page::new), the
+/// files that the crate's build script lists with `hapto_build::embed_page()`.
+///
+/// It gives `&'static [Asset]`. The list is empty while the page isn't
+/// built, and [`Page::into_editor`](crate::Page::into_editor) then gives an
+/// editor only in a debug build that loads the page from a dev server.
+///
+/// # Examples
+///
+/// This crate's own build script lists a page of two files, for this
+/// example:
+///
+/// ```
+/// use hapto_webview::Asset;
+///
+/// let page: &[Asset] = hapto_webview::include_page!();
+/// let paths: Vec<&str> = page.iter().map(|asset| asset.path).collect();
+/// assert_eq!(paths, ["assets/page.css", "index.html"]);
+/// ```
+///
+/// A plugin hands it to its editor:
+///
+/// ```
+/// # use hapto_host::{PluginInfo, Size};
+/// # use hapto_params::UiParams;
+/// # use hapto_webview::Page;
+/// fn page(info: &PluginInfo, ui: UiParams) -> Page {
+///     Page::new(info, ui, hapto_webview::include_page!()).with_size(Size {
+///         width: 420,
+///         height: 160,
+///     })
+/// }
+/// ```
+#[macro_export]
+macro_rules! include_page {
+    () => {{
+        // The list names `Asset` alone, so that the macro works through a
+        // renamed dependency too.
+        use $crate::Asset;
+        const FILES: &[Asset] = &include!(env!(
+            "HAPTO_PAGE_LIST",
+            "hapto_webview::include_page!() needs the crate's build script to call hapto_build::embed_page()"
+        ));
+        FILES
+    }};
 }
 
 /// What the scheme answers a request for one path.
@@ -44,6 +96,9 @@ pub(crate) struct Served {
 /// Answers a request for `path` from `assets`: the file, with its content
 /// type, or 404 for a path no asset has. The root is `index.html`.
 pub(crate) fn serve(assets: &'static [Asset], path: &str) -> Served {
+    // The engines leave a name's escapes in the URL's path, such as `%20` for
+    // a space, and the files are listed by their names.
+    let path = percent_decode_str(path).decode_utf8_lossy();
     let path = match path.trim_start_matches('/') {
         "" => "index.html",
         path => path,
@@ -72,8 +127,17 @@ fn content_type(path: &str) -> &'static str {
         Some("json") => "application/json",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
-        Some("woff2") => "font/woff2",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("avif") => "image/avif",
         Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
+        Some("wasm") => "application/wasm",
+        Some("txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
 }
@@ -170,6 +234,32 @@ mod tests {
             let served = serve(PAGE, path);
             assert_eq!(served.status, 404, "{path:?}");
             assert_eq!(served.body, b"not found");
+        }
+    }
+
+    #[test]
+    fn a_name_with_a_space_or_a_letter_outside_ascii_is_served_from_its_escaped_path() {
+        const NAMED: &[Asset] = &[Asset {
+            path: "assets/my logo \u{e9}.png",
+            bytes: b"png",
+        }];
+        let served = serve(NAMED, "/assets/my%20logo%20%C3%A9.png");
+        assert_eq!(
+            (served.status, served.content_type, served.body),
+            (200, "image/png", &b"png"[..])
+        );
+    }
+
+    #[test]
+    fn the_kinds_of_file_a_page_build_writes_have_their_content_types() {
+        for (path, kind) in [
+            ("photo.jpg", "image/jpeg"),
+            ("photo.webp", "image/webp"),
+            ("font.woff", "font/woff"),
+            ("font.ttf", "font/ttf"),
+            ("module.wasm", "application/wasm"),
+        ] {
+            assert_eq!(content_type(path), kind, "{path}");
         }
     }
 

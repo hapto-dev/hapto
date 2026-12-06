@@ -48,6 +48,10 @@ hapto-params = { path = "{{hapto}}/crates/params", features = ["derive"] }
 hapto-standalone = { path = "{{hapto}}/crates/standalone", optional = true }
 hapto-webview = { path = "{{hapto}}/crates/webview" }
 
+# Embeds the page (`build.rs`).
+[build-dependencies]
+hapto-build = { path = "{{hapto}}/crates/build" }
+
 [dev-dependencies]
 hapto-host = { path = "{{hapto}}/crates/host", features = ["vst3", "cabi", "test-host"] }
 hapto-bridge = { path = "{{hapto}}/crates/bridge", features = ["typescript"] }

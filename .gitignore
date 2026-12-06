@@ -1,6 +1,8 @@
 /target
 node_modules/
 dist/
+# The page of two files that hapto-webview's `include_page!` example embeds.
+!/crates/webview/page/dist/
 __pycache__/
 /bench/build
 /bench/build-clang

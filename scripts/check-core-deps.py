@@ -39,9 +39,12 @@ from pathlib import Path
 # The plugins depend on everything, so they are on top, and xtask drives the
 # examples.
 # cargo-hapto links no Hapto crate (it runs Cargo), so it sits with the tools.
+# hapto-build depends on nothing of Hapto's, and a plugin's build script and
+# the WebView shell's depend on it.
 LAYERS = {
     "hapto-testkit": 0,
     "hapto-macros": 0,
+    "hapto-build": 0,
     "hapto-params": 1,
     "hapto-ump": 1,
     "hapto-audio": 1,

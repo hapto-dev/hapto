@@ -51,6 +51,10 @@ hapto-standalone = { workspace = true, optional = true }
 hapto-undo.workspace = true
 hapto-webview.workspace = true
 
+# Embeds the page (`build.rs`).
+[build-dependencies]
+hapto-build.workspace = true
+
 [dev-dependencies]
 hapto-host = { workspace = true, features = ["vst3", "test-host"] }
 hapto-ump.workspace = true
@@ -62,7 +66,8 @@ on macOS, and the tests add the test host. Its `manifest` feature
 gives `manifest_info!`, which [section 3](#3-the-plugin-and-its-parts) uses.
 `hapto-params`'s `derive` feature gives `#[derive(Params)]` and
 `#[derive(Choices)]`. `hapto-webview` shows the plugin's page in the host's
-window (section 9). `hapto-standalone`, behind the crate's own `standalone`
+window, and `hapto-build`, in the build script, embeds the page (section
+9). `hapto-standalone`, behind the crate's own `standalone`
 feature, runs the plugin as an app of its own while you work on it ([section
 11](#11-run-it-while-you-edit-it)). Each `workspace = true` takes its value
 from the repository's root manifest; [your own crate](#your-own-crate) says
@@ -441,35 +446,36 @@ The gain's editor is a page: a slider on the gain, a field for the label and
 the plugin's version, a small Vite and React app in
 [`examples/gain/page`](../examples/gain/page/src/main.tsx) on the `@hapto/page`
 hooks, typed by the gain's parameter map, which a test of the gain keeps in
-step with its declarations. `npm run build` there writes three files under
-fixed names, which
-[`src/page.rs`](../examples/gain/src/page.rs) builds into the plugin when they
-are there. When they are not, `build.rs` warns and the plugin offers no
-editor but a dev server's (below), until `npm run build` writes them and the
-next Cargo build takes them in: Cargo never runs Node. The plugin hands the
-editor out:
+step with its declarations. `npm run build` there writes the page to
+`page/dist`, and the gain's [build script](../examples/gain/build.rs) embeds
+every file there in the plugin, whatever its name:
 
 ```rust
-fn editor(&mut self) -> Option<Box<dyn Editor>> {
-    page::editor(self)
+fn main() -> Result<(), hapto_build::Error> {
+    hapto_build::embed_page()
 }
 ```
 
-[`Page`](../crates/webview/src/lib.rs), from `hapto-webview`, makes it from the
-built files, a size, two values and two commands:
+Cargo watches `page/dist`, so the next Cargo build after `npm run build` embeds
+the page, and Cargo never runs Node. Until the page is built, the plugin offers
+no editor but a dev server's (below). The plugin's `editor` makes the editor
+with [`Page`](../crates/webview/src/lib.rs), from `hapto-webview`. It gives
+`Page` the files that `include_page!()` includes, a size, two values and two
+commands:
 
 ```rust
-pub(crate) fn editor(gain: &Gain) -> Option<Box<dyn Editor>> {
-    Page::new(&Gain::INFO, gain.ui().clone(), PAGE.unwrap_or_default())
+fn editor(&mut self) -> Option<Box<dyn Editor>> {
+    let files = hapto_webview::include_page!();
+    Page::new(&Self::INFO, self.ui().clone(), files)
         .with_size(Size {
             width: 420,
             height: 260,
         })
-        .value("label", &gain.label)
-        .value("learn", &gain.learn_state)
-        .command("version", |()| Ok(Gain::INFO.version))
+        .value("label", &self.label)
+        .value("learn", &self.learn_state)
+        .command("version", |()| Ok(Self::INFO.version))
         .command("learn", {
-            let asked = Rc::clone(&gain.learn_asked);
+            let asked = Rc::clone(&self.learn_asked);
             move |()| {
                 asked.set(true);
                 Ok(())

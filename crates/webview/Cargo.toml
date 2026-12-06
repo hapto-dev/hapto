@@ -20,6 +20,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 hapto-bridge.workspace = true
 hapto-host.workspace = true
 hapto-params.workspace = true
+percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
@@ -54,6 +55,11 @@ gtk = { workspace = true, optional = true }
 wry = { workspace = true, optional = true, features = ["os-webview"] }
 x11rb = { workspace = true, optional = true }
 rustix = { workspace = true, optional = true }
+
+# Lists `page/dist`, the page of two files that `include_page!`'s doc example
+# embeds.
+[build-dependencies]
+hapto-build.workspace = true
 
 [dev-dependencies]
 # The VST3 test host and its windows, which the page's tests open the editor
