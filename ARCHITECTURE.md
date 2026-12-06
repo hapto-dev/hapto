@@ -32,9 +32,9 @@ reading how Hapto works inside, start with
   `host` re-exports under its `manifest` feature and which reads a plugin's
   identity from its manifest: a proc-macro crate below the core, on `syn`, and
   for the manifest on `toml`'s parser.
-- `crates/build`: `hapto-build`, for a plugin's build script. `page()` lists
-  every file of the crate's built page for `hapto_webview::include_page!` and
-  tells Cargo to watch them, whatever the page names them. It depends on no
+- `crates/build`: `hapto-build`, for a plugin's build script. `embed_page()`
+  lists every file of the crate's built page for `hapto_webview::include_page!`
+  and tells Cargo to watch them, whatever the page names them. It depends on no
   Hapto crate.
 - `crates/undo`: undo history over parameters, plain values and lists.
 - `crates/session`: saved state: who contributes to it,
