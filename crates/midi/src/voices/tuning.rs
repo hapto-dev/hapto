@@ -42,9 +42,3 @@ impl Tuning {
             .unwrap_or(Pitch::from(key))
     }
 }
-
-impl Default for Tuning {
-    fn default() -> Self {
-        Tuning::equal()
-    }
-}

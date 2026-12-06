@@ -312,21 +312,11 @@ impl<V, L> Poly<V, L> {
     }
 
     /// Returns the same voices, playing in `tuning`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "waits for a tuning that a plugin can set")
-    )]
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn with_tuning(mut self, tuning: Tuning) -> Self {
         self.tuning = tuning;
         self
-    }
-
-    /// Sets the tuning that every note's pitch starts from, including the
-    /// sounding notes'.
-    #[expect(dead_code, reason = "waits for a tuning that a plugin can set")]
-    pub(crate) fn set_tuning(&mut self, tuning: Tuning) {
-        self.tuning = tuning;
     }
 
     /// Returns the same voices, playing MPE.
