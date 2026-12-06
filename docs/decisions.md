@@ -4557,7 +4557,7 @@ sends and Hapto's other formats don't, waits for the CLAP exporter.
 
 A voice renders into a `VoiceAudio`, the span's audio in the processor's own
 layout with a gain for each channel from the note's pan, at constant power:
-the left gain is the cosine of an angle that runs from none hard left to a
+the left gain is the cosine of an angle that runs from zero hard left to a
 quarter turn hard right, and the right gain its sine, so a centred note is at
 -3 dB on each side and has the power of one panned hard. A note so keeps its
 loudness as a player or a part moves it across the field. A mono layout, and
@@ -4620,7 +4620,10 @@ its note sounding until All Notes Off, All Sound Off, a reset or a steal ends
 it. A tuning of the plugin's own, a pitch for each key, is kept inside
 `hapto-midi` and set by no plugin yet. A VST3 host's tuning expression of zero
 would move a note off it, because the exporter makes VST3's tuning, which is
-relative to the note, an absolute pitch from the key number.
+relative to the note, an absolute pitch from the key number. A pan change
+steps the gains at its message, which can click on a note that is sounding,
+where MIDI's recommended practice for pan (RP-036), whose curve this is, asks
+that such a note move without one.
 
 **Alternatives.**
 

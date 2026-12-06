@@ -20,7 +20,7 @@ use crate::values::Centred;
 /// The pan law keeps a note's power wherever it is panned, so a note keeps
 /// its loudness as a player or a part moves it across the field:
 ///
-/// - The note's place is an angle, from none hard left to a quarter turn
+/// - The note's place is an angle, from zero hard left to a quarter turn
 ///   hard right. The left channel's gain is its cosine and the right's its
 ///   sine, so their squares always sum to 1.
 /// - At the centre both sides are at 0.71 (-3 dB), the power of one side at
@@ -28,11 +28,14 @@ use crate::values::Centred;
 ///   near side is at 1 to within a sine's rounding.
 /// - A mono layout, and every channel past the first two, which no pan
 ///   reaches, plays at full level.
-/// - The gains are worked out once for each span, so a pan change steps at
-///   its message rather than gliding.
+/// - The gains are worked out once for each span.
 ///
 /// A voice that places itself, such as one that plays a stereo recording,
 /// writes [`audio_mut`](Self::audio_mut) instead.
+///
+/// Open: a pan change steps the gains at its message, which can click on a
+/// note that is sounding. MIDI's recommended practice for pan (RP-036), whose
+/// curve this is, asks that such a note move without one.
 ///
 /// # Examples
 ///
@@ -97,7 +100,7 @@ impl<'a, L: Layout> VoiceAudio<'a, L> {
     }
 
     /// Returns the audio itself, without the note's gains, for a voice that
-    /// places itself and adds into it.
+    /// places itself.
     ///
     /// The audio holds the voices rendered before this one, so a voice adds
     /// its samples and never assigns them.
