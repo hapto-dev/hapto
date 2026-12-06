@@ -492,6 +492,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   images, fonts and WebAssembly with their content types. A plugin that `cargo
   hapto init` writes embeds its page in this way, so it has no `src/page.rs`,
   and its page keeps Vite's file names.
+- `@hapto/page/vite`: the Vite plugin for a page in a plugin's editor. It gives
+  the page a relative base, so that the page loads from the editor's scheme, a
+  build target that every system's web view runs, and one React for the page
+  and `@hapto/page`. A page that `cargo hapto init` writes has a config of this
+  one plugin. The old config's target named Chromium alone. `cargo hapto dev`
+  no longer lets Vite clear the terminal, which shows Cargo's errors too.
 - `page`: `webviewTransport`, the transport of a page in a plugin's window.
 - `page` and `hapto-webview`: the keyboard goes back to the host. After a
   click, a drag or a blur on a page in a plugin's window, the host's window

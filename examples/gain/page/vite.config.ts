@@ -1,17 +1,10 @@
-// The gain's page, which `build.rs` builds into the plugin under the names
-// that Vite gives its files.
+// The gain's page, which `build.rs` embeds in the plugin. The Vite plugin
+// from `@hapto/page/vite` gives it a relative base, a build target for every
+// web view and one React.
 
 import { defineConfig } from "vite";
+import { hapto } from "@hapto/page/vite";
 
 export default defineConfig({
-  // Relative URLs, so the page loads from the plugin's own scheme.
-  base: "./",
-  // One React for the page and for `@hapto/page`, which is linked from the
-  // repository and has a React of its own for its tests.
-  resolve: { dedupe: ["react", "react-dom"] },
-  oxc: { jsx: { runtime: "automatic" } },
-  build: {
-    // WebView2 is a current Chromium.
-    target: "chrome120",
-  },
+  plugins: [hapto()],
 });

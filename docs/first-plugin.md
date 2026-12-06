@@ -446,7 +446,9 @@ The gain's editor is a page: a slider on the gain, a field for the label and
 the plugin's version, a small Vite and React app in
 [`examples/gain/page`](../examples/gain/page/src/main.tsx) on the `@hapto/page`
 hooks, typed by the gain's parameter map, which a test of the gain keeps in
-step with its declarations. `npm run build` there writes the page to
+step with its declarations. Its `vite.config.ts` holds one Vite plugin, from
+`@hapto/page/vite`, which gives the page a relative base, a build target for
+every web view and one React. `npm run build` there writes the page to
 `page/dist`, and the gain's [build script](../examples/gain/build.rs) embeds
 every file there in the plugin, whatever its name:
 
