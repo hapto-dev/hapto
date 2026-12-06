@@ -65,11 +65,11 @@ use crate::parts::Parts;
 ///   hosts the plugin. A plugin that takes MIDI and declares no bypass may
 ///   miss the note-offs its host sends while it is bypassed, because its
 ///   `process` does not run then, so a note held as the bypass starts can
-///   sound on when it ends. The JUCE adapter asks the plugin's reset as a
-///   host's bypass starts. So an instrument declares a bypass and goes on
+///   sound on when it ends. An instrument so declares a bypass and goes on
 ///   reading its MIDI while bypassed, as the one that `cargo hapto init
-///   --instrument` writes does: its voices play, and the bypass clears what
-///   they rendered.
+///   --instrument` writes does. Its voices play, and the bypass clears what
+///   they rendered. The JUCE adapter asks the plugin's reset as a host's
+///   bypass starts.
 /// - **Editor.** When the plugin hands out an [`Editor`] from
 ///   [`editor`](Self::editor), the VST3 exporter opens it in the window the
 ///   host makes, drives its size and scale, ticks it after each

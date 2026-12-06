@@ -526,10 +526,10 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     /// Plays a block's `audio` and `midi` by splitting the audio at each
     /// message, acting on each, and rendering the voices between into it.
     ///
-    /// A processor passes its block's two, as `self.voices.play(block.audio,
-    /// block.midi)`, and keeps the block's `midi_out` to send with. It
-    /// returns [`Status::Sleep`] once no voice sounds. It reads only the
-    /// MIDI that falls on the audio it is given:
+    /// A processor passes its block's audio and MIDI, as
+    /// `self.voices.play(block.audio, block.midi)`, and keeps the block's
+    /// `midi_out` to send with. It returns [`Status::Sleep`] once no voice
+    /// sounds. It reads only the MIDI that falls on the audio it is given:
     ///
     /// - Audio of no frames gets none of its MIDI read. The engine never
     ///   hands a processor such a block, so this concerns a plugin that cuts

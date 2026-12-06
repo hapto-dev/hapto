@@ -1,7 +1,6 @@
 //! Cutting a block into spans.
 //!
-//! `Spans` and `Poly` are in hapto-midi, because each needs only audio and
-//! MIDI.
+//! `Spans` is in hapto-midi, because it needs only audio and MIDI.
 
 use crate::layout::Layout;
 use crate::{Block, Spans};

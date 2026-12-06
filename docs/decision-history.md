@@ -1399,7 +1399,7 @@ packets too: each place it serves writes MIDI 1.0 as bytes or as a host's MIDI
 
 D117 was entered as decided when `Poly` merged on 2026-12-04, with nothing to
 record the owner's word on it, and the record holds it "to confirm" since
-2026-12-05. These of its rules changed after it was entered, on 2026-12-05:
+2026-12-05. These rules changed after it was entered, all on 2026-12-05:
 
 - A key's next note starts with no pressure of its own, and a pitch that its
   note-on carries beats the one its key was left at. The first form gave a new

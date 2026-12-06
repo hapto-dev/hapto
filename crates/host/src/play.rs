@@ -31,7 +31,7 @@ const SILENT: f32 = 1e-4;
 ///   VST3 exporter hands over a frame's controllers before its notes,
 ///   whatever their order. So a note-off sent before the sustain pedal goes
 ///   down at the same frame releases the note here and is held through VST3,
-///   and an MPE note keeps a bend sent after its note-off at the same frame
+///   and an MPE note takes a bend sent after its note-off at the same frame
 ///   through VST3 alone. A test of that order plays through
 ///   `vst3::TestHost`.
 /// - It never cuts a block into pieces, because it activates the plugin for
