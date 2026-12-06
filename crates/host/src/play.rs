@@ -25,6 +25,22 @@ const SILENT: f32 = 1e-4;
 /// [`with_blocks`](Self::with_blocks) sets other sizes, and a plugin's sound
 /// should not depend on them.
 ///
+/// It is not a host, and three things it does differ from one:
+///
+/// - Packets at one frame reach the plugin in the order they were sent. The
+///   VST3 exporter hands over a frame's controllers before its notes,
+///   whatever their order. So a note-off sent before the sustain pedal goes
+///   down at the same frame releases the note here and is held through VST3,
+///   and an MPE note takes a bend sent after its note-off at the same frame
+///   through VST3 alone. A test of that order plays through
+///   `vst3::TestHost`.
+/// - It never cuts a block into pieces, because it activates the plugin for
+///   its largest block, where a host's block longer than the activation's
+///   most frames plays in pieces.
+/// - It builds the notes it names by hand, to match what the VST3 exporter
+///   makes of a host's, and a test of the example synth holds the two to the
+///   same sound.
+///
 /// Thread: the one that creates it, which is both the plugin's main thread
 /// and its audio thread.
 ///
@@ -44,7 +60,8 @@ const SILENT: f32 = 1e-4;
 /// play.midi1(0, &[0x90, 69, 127]);
 /// play.midi1(4_800, &[0x80, 69, 0]);
 /// let sound = play.render(9_600);
-/// assert!(sound.peak(0..4_800) > 0.9);
+/// // A sine of 1 at the centre peaks at 0.71, -3 dB, on each side.
+/// assert!(sound.peak(0..4_800) > 0.7);
 /// assert!(sound.is_silent(4_800..9_600));
 /// ```
 pub struct Play<P: Plugin> {
@@ -215,7 +232,7 @@ impl<P: Plugin> Play<P> {
     /// let mut play = Play::<Synth>::new(48_000.0);
     /// let (note, velocity, attribute) = (69, u16::MAX, Attribute::NONE);
     /// play.midi2(0, ChannelMessage::NoteOn { note, velocity, attribute });
-    /// assert!(play.render(480).peak(0..480) > 0.9);
+    /// assert!(play.render(480).peak(0..480) > 0.7);
     /// ```
     pub fn midi2(&mut self, frame: usize, message: ChannelMessage) {
         self.voice(frame, message, Origin::Midi2);
@@ -256,7 +273,7 @@ impl<P: Plugin> Play<P> {
     /// play.note_on(480, Key::A4, 1.0);
     /// play.note_off(960, first);
     /// let sound = play.render(1_440);
-    /// assert!(sound.peak(960..1_440) > 0.9, "the second sounds on");
+    /// assert!(sound.peak(960..1_440) > 0.7, "the second sounds on");
     /// ```
     pub fn note_on(&mut self, frame: usize, key: Key, velocity: f32) -> HostNote {
         let note = HostNote {
@@ -406,8 +423,8 @@ impl<P: Plugin> std::fmt::Debug for Play<P> {
 /// the plugin sent, each packet at its frame of the render.
 ///
 /// Two sounds are equal when every sample and packet is, bit for bit.
-/// `Debug` prints a summary, so a failed comparison prints two lines, and
-/// [`difference`](Self::difference) returns where two first differ.
+/// `Debug` prints a summary with a fingerprint of the samples, so a failed
+/// comparison prints two short lines that differ.
 ///
 /// # Examples
 ///
@@ -420,39 +437,12 @@ impl<P: Plugin> std::fmt::Debug for Play<P> {
 /// let sound = play.render(480);
 /// assert_eq!(sound.channels().len(), 2);
 /// assert!(sound.is_silent(0..240));
-/// assert!(sound.peak(240..480) > 0.4);
+/// assert!(sound.peak(240..480) > 0.3);
 /// ```
 #[derive(Clone, PartialEq)]
 pub struct Sound {
     channels: Vec<Vec<f32>>,
     sent: Vec<Event>,
-}
-
-/// Where two [`Sound`]s first differ, and each one's sample there.
-///
-/// # Examples
-///
-/// ```
-#[doc = include_str!("../doc/synth.rs")]
-/// use hapto_host::play::Play;
-///
-/// let mut play = Play::<Synth>::new(48_000.0);
-/// let silence = play.render(480);
-/// play.midi1(480, &[0x90, 69, 127]);
-/// let note = play.render(480);
-/// let difference = note.difference(&silence).expect("the note");
-/// assert_eq!((difference.frame, difference.other), (1, Some(0.0)));
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Difference {
-    /// The channel, from 0.
-    pub channel: usize,
-    /// The frame of the render.
-    pub frame: usize,
-    /// The sample in this sound.
-    pub this: f32,
-    /// The sample in `other`, or `None` past its end or its channels.
-    pub other: Option<f32>,
 }
 
 impl Sound {
@@ -482,43 +472,6 @@ impl Sound {
     /// Returns whether every sample over `frames` is below -80 dB.
     pub fn is_silent(&self, frames: Range<usize>) -> bool {
         self.peak(frames) < SILENT
-    }
-
-    /// Returns the first sample, by channel then frame, at which this sound
-    /// and `other` differ, or `None` if every sample is the same. The MIDI
-    /// they sent isn't compared.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    #[doc = include_str!("../doc/synth.rs")]
-    /// use hapto_host::play::Play;
-    ///
-    /// let render = |frame| {
-    ///     let mut play = Play::<Synth>::new(48_000.0);
-    ///     play.midi1(frame, &[0x90, 69, 127]);
-    ///     play.render(480)
-    /// };
-    /// let difference = render(100).difference(&render(101));
-    /// let difference = difference.expect("a frame apart");
-    /// assert_eq!((difference.channel, difference.frame), (0, 101));
-    /// ```
-    pub fn difference(&self, other: &Sound) -> Option<Difference> {
-        self.channels
-            .iter()
-            .enumerate()
-            .find_map(|(channel, samples)| {
-                let theirs = other.channels.get(channel);
-                samples.iter().enumerate().find_map(|(frame, &this)| {
-                    let other = theirs.and_then(|theirs| theirs.get(frame)).copied();
-                    (other != Some(this)).then_some(Difference {
-                        channel,
-                        frame,
-                        this,
-                        other,
-                    })
-                })
-            })
     }
 }
 

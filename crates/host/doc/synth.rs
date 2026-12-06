@@ -39,7 +39,7 @@
 #     type Layout = StereoOut;
 #
 #     fn process(&mut self, block: Block<'_, StereoOut>) -> Status {
-#         self.0.play(block)
+#         self.0.play(block.audio, block.midi)
 #     }
 # }
 #

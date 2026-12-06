@@ -256,7 +256,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   `NoteOff`, which keeps a note-off's attribute, and `NoteKey::new` makes a
   key's.
 - `hapto-midi`: an instrument's voices. `Poly` gives each note one of a
-  plugin's `Voice`s, and `self.voices.play(block)` plays a block with them,
+  plugin's `Voice`s, and `self.voices.play(block.audio, block.midi)` plays a
+  block's audio and MIDI with them, so the block's `midi_out` stays in hand,
   cut at each message, answering `Status::Sleep` once none sounds; `handle`
   and `render` do the two halves inside a loop over spans. `Spans` and `Span`
   are hapto-midi's now, and `Status` hapto-audio's, both re-exported where
@@ -269,19 +270,20 @@ Nothing is released yet. Not built: the CLAP exporter.
   released, then held by a pedal alone, then the oldest, a key the sostenuto
   pedal holds rings on when struck again, and controllers 120 to 127 act as
   MIDI 1.0 defines them. A voice renders by its note's `Expression`: its
-  pitch from its key in a `Tuning`, or its own, with every bend, range and
-  tuning added, its pressure, timbre, pan and damper, which follows half
+  pitch from its key in equal temperament, or its own, with every bend, range
+  and tuning added, its pressure, timbre, pan and damper, which follows half
   pedal, and any controller with `get`, the note's own before its channel's.
   Per-note controllers belong to the key, as MIDI 2.0 keeps them, but for a
   note its host names, and one that names no note reaches every note on its
   key that per-note management hasn't detached. A note's pressure stays with
   it, so the key's next note starts unpressed, and a pitch its note-on
   carries beats its key's. It renders into a `VoiceAudio`, the span's audio
-  in the processor's layout, whose frames place a mono voice by its pan.
-  `Voice`, `Poly` and `VoiceAudio` are for `StereoOut` unless they name
-  another layout, so a stereo voice is `impl Voice for Sine`. A voice resets
-  in `start` everything its sound depends on, since one that went quiet still
-  renders to the end of its span.
+  in the processor's layout, whose frames place a mono voice by its pan at
+  constant power, so a centred note is at -3 dB on each side and keeps its
+  loudness as it moves. `Voice`, `Poly` and `VoiceAudio` are for `StereoOut`
+  unless they name another layout, so a stereo voice is `impl Voice for
+  Sine`. A voice resets in `start` everything its sound depends on, since one
+  that went quiet still renders to the end of its span.
   `Poly::with_mpe` turns MPE on: a lower zone of 15 member channels, moved by
   an MPE Configuration Message, which releases the notes on the zones it
   changes and returns a channel that joins or leaves a zone to rest, at a
@@ -292,11 +294,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto-host`: `play::Play`, under `test-host`, plays an instrument in a test
   with no host: MIDI 1.0's bytes through a host's upgrade, MIDI 2.0's
   messages and notes named as VST3 names them, at any block sizes, into a
-  `Sound`, whose `difference` says where two renders part. `test-host` now
-  turns on `standalone`, which `Play` plays through.
+  `Sound`. `test-host` now turns on `standalone`, which `Play` plays through.
+  `Play` keeps the packets at one frame in the order they were sent, where
+  the VST3 exporter hands over a frame's controllers first.
 - `examples/synth`: a polyphonic synth on `Poly`, as a VST3 module and an app
-  of its own, whose tests hold a phrase to one sound in every form a host
-  sends it and at every block size. It, the MIDI probe and the instrument
+  of its own, whose tests hold a phrase to one sound in every form that
+  `Play` sends it and at every block size. It, the MIDI probe and the instrument
   template end every note in their processor's reset.
 - `hapto-midi-devices`: the computer's MIDI devices as UMP, for an app that runs
   a plugin with no host. A device is named by an id that survives the system's
@@ -515,9 +518,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   workspace. `cargo hapto init` writes a new plugin crate, a gain with its page,
   a standalone binary and tests, with fresh ids, its Hapto crates from a
   checkout; `--instrument` writes an instrument instead, a sine for each note
-  on `Poly` with no page, whose tests play it at several block sizes. `cargo
-  hapto dev` runs the plugin's standalone binary with its page from Vite, and
-  rebuilds and restarts it after each change to Rust with its saved block kept;
+  on `Poly` with a level, a bypass and no page, whose tests play it at several
+  block sizes. While bypassed its voices go on reading every message and the
+  block is cleared, so a note-off or a pedal that comes then is not missed.
+  `cargo hapto dev` runs the plugin's standalone binary with its page from
+  Vite, and rebuilds and restarts it after each change to Rust with its saved
+  block kept;
   `--host` runs it in the dev host. `cargo hapto serve` runs the page's dev
   server alone, for the debug bundle in a real host. `cargo hapto build` writes
   a plugin crate's page map, builds its page and the crate in release, lays out

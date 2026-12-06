@@ -15,8 +15,7 @@ use hapto_audio::layout::{Layout, StereoOut};
 
 pub use audio::{VoiceAudio, VoiceFrame};
 pub use expression::Expression;
-pub use poly::{Poly, ToPlay};
-pub use tuning::Tuning;
+pub use poly::Poly;
 
 use crate::message::{NoteOff, NoteOn};
 
@@ -76,7 +75,13 @@ use crate::message::{NoteOff, NoteOn};
 /// click.start(&NoteOn::new(middle_c, 1.0));
 /// let mut out = VoiceAudio::new(buffer.audio(), Centred::new(-1.0));
 /// click.render(&Expression::at(middle_c), &mut out);
-/// assert_eq!(buffer.channels(), [[1.0, 0.5, 0.25], [0.0, 0.0, 0.0]]);
+/// // The far side is silent, and the near side is right to within a sine's
+/// // rounding.
+/// let [left, right] = buffer.channels();
+/// assert_eq!(right, [0.0; 3]);
+/// for (sample, want) in left.iter().zip([1.0, 0.5, 0.25]) {
+///     assert!((sample - want).abs() < 1e-6);
+/// }
 /// ```
 pub trait Voice<L: Layout = StereoOut> {
     /// Starts a note, on a voice that was idle or that `Poly` took from

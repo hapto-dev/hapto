@@ -3,7 +3,8 @@ use hapto_audio::Status;
 use hapto_audio::layout::Mono;
 use hapto_ump::{Event, EventList};
 
-use super::{Expression, Poly, Tuning, Voice, VoiceAudio};
+use super::tuning::Tuning;
+use super::{Expression, Poly, Voice, VoiceAudio};
 use crate::controller::{self, number};
 use crate::{
     Centred, Channel, Group, Key, Message, MidiList, NoteId, NoteKey, NoteOff, NoteOn, Pitch,
@@ -669,7 +670,7 @@ fn play_starts_a_note_at_the_frame_it_arrives_and_sleeps_once_no_voice_sounds() 
     let mut list = MidiList::new();
     list.read(&packets, 8);
     let mut buffer = AudioBuf::<Mono>::new(8);
-    assert_eq!(voices.play((buffer.audio(), list.midi())), Status::Continue);
+    assert_eq!(voices.play(buffer.audio(), list.midi()), Status::Continue);
     assert_eq!(
         buffer.channels()[0],
         [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
@@ -677,7 +678,7 @@ fn play_starts_a_note_at_the_frame_it_arrives_and_sleeps_once_no_voice_sounds() 
     voices.voices_mut().for_each(|voice| voice.done = true);
     let mut quiet = AudioBuf::<Mono>::new(8);
     assert_eq!(
-        voices.play((quiet.audio(), crate::Midi::default())),
+        voices.play(quiet.audio(), crate::Midi::default()),
         Status::Sleep
     );
 }

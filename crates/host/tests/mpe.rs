@@ -52,7 +52,7 @@ impl Processor for Voices {
     type Layout = Readings;
 
     fn process(&mut self, block: Block<'_, Readings>) -> Status {
-        self.0.play(block)
+        self.0.play(block.audio, block.midi)
     }
 }
 

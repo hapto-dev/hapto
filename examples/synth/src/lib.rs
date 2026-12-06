@@ -74,7 +74,7 @@ impl Processor for SynthProcessor {
 
     fn process(&mut self, block: Block<'_, StereoOut>) -> Status {
         // Sleeps once every voice is silent.
-        self.voices.play(block)
+        self.voices.play(block.audio, block.midi)
     }
 
     fn reset(&mut self) {

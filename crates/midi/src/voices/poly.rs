@@ -11,10 +11,12 @@ use super::expression::{Expression, Sources};
 use super::mpe::{Mpe, Zones, master_of};
 use super::state::{ChannelState, Channels, Kept, Keys, NoteControls, Place, note_slot};
 use super::tuning::Tuning;
-use crate::controller::{self, ControllerValue, number};
+use crate::controller;
 use crate::message::{Message, NoteKey, NoteOff, NoteOn};
-use crate::values::{Centred, Channel, Group, NoteId, Pedal};
+use crate::values::{Channel, Group, NoteId, Pedal};
 use crate::{Midi, Spans};
+
+mod channel;
 
 /// How many keys' per-note controllers a [`Poly`] keeps at once.
 const KEYS: usize = 256;
@@ -56,8 +58,7 @@ const KEYS: usize = 256;
 ///   - All Notes Off and the mode messages release the notes whose keys are
 ///     held.
 /// - **Groups.** `Poly` plays every group, each with 16 channels of its own.
-/// - **Tuning.** Every note's pitch starts from the [`Tuning`], which is
-///   equal temperament unless the plugin sets one.
+/// - **Tuning** is equal temperament, with A4 at 440 Hz.
 /// - **MPE** is off unless the plugin turns it on with
 ///   [`with_mpe`](Self::with_mpe).
 ///
@@ -311,16 +312,11 @@ impl<V, L> Poly<V, L> {
     }
 
     /// Returns the same voices, playing in `tuning`.
+    #[cfg(test)]
     #[must_use]
-    pub fn with_tuning(mut self, tuning: Tuning) -> Self {
+    pub(crate) fn with_tuning(mut self, tuning: Tuning) -> Self {
         self.tuning = tuning;
         self
-    }
-
-    /// Sets the tuning that every note's pitch starts from, including the
-    /// sounding notes'.
-    pub fn set_tuning(&mut self, tuning: Tuning) {
-        self.tuning = tuning;
     }
 
     /// Returns the same voices, playing MPE.
@@ -458,9 +454,9 @@ impl<V, L> Poly<V, L> {
     ///   (64 to 67), and every key's per-note bend.
     /// - **It keeps** what a sender sets once and doesn't send again: the
     ///   bend ranges, fine and coarse tuning, volume, pan, the sound
-    ///   controllers, the MPE zones and the [`Tuning`], and each key's other
-    ///   per-note controllers, such as a tuning sent as per-note pitch or a
-    ///   drum kit's pan for each key.
+    ///   controllers, the MPE zones, and each key's other per-note
+    ///   controllers, such as a tuning sent as per-note pitch or a drum kit's
+    ///   pan for each key.
     /// - **It also keeps** the modulation wheel and expression, which a
     ///   player leaves where they are and a keyboard sends again only once
     ///   they move, so a vibrato doesn't vanish and the level doesn't jump to
@@ -527,11 +523,12 @@ fn reset_bend_ranges(channels: &mut Channels, group: Group, zones: Zones, master
 }
 
 impl<V: Voice<L>, L: Layout> Poly<V, L> {
-    /// Plays a block by splitting it at each message, acting on each, and
-    /// rendering the voices between into its audio.
+    /// Plays a block's `audio` and `midi` by splitting the audio at each
+    /// message, acting on each, and rendering the voices between into it.
     ///
-    /// It returns [`Status::Sleep`] once no voice sounds. It reads only the
-    /// MIDI that falls on the audio it is given:
+    /// A processor passes its block's audio and MIDI and keeps the block's
+    /// `midi_out` to send with. It returns [`Status::Sleep`] once no voice
+    /// sounds. It reads only the MIDI that falls on the audio it is given:
     ///
     /// - Audio of no frames gets none of its MIDI read. The engine never
     ///   hands a processor such a block, so this concerns a plugin that cuts
@@ -559,9 +556,10 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     /// }
     ///
     /// impl Synth {
-    ///     // In `Processor::process`, the call is `self.voices.play(block)`.
+    ///     // In `Processor::process`, the call is
+    ///     // `self.voices.play(block.audio, block.midi)`.
     ///     fn process(&mut self, audio: Audio<'_, StereoOut>, midi: Midi<'_>) -> Status {
-    ///         self.voices.play((audio, midi))
+    ///         self.voices.play(audio, midi)
     ///     }
     /// }
     /// # struct Click;
@@ -576,8 +574,7 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
     /// # assert_eq!(synth.process(buffer.audio(), Midi::default()), Status::Sleep);
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn play<'a>(&mut self, block: impl Into<ToPlay<'a, L>>) -> Status {
-        let ToPlay { audio, midi } = block.into();
+    pub fn play(&mut self, audio: Audio<'_, L>, midi: Midi<'_>) -> Status {
         for mut span in Spans::new(audio, midi) {
             for message in span.midi.messages() {
                 self.handle(&message);
@@ -794,243 +791,5 @@ impl<V: Voice<L>, L: Layout> Poly<V, L> {
                 note.own = NoteControls::NEW;
             }
         }
-    }
-
-    /// Sets the bend range of `channel` or, on an MPE member channel, of
-    /// every member of its zone, since MPE keeps one range for a zone's
-    /// members.
-    fn bend_range(&mut self, group: Group, channel: Channel, semitones: f32) {
-        let zones = self.mpe.as_ref().and_then(|mpe| mpe.get(group.index()));
-        if let Some(&zones) = zones
-            && let Some(master) = zones.master(channel)
-        {
-            for member in zones.members(master) {
-                self.channels.of_mut(group, member).bend_range = semitones;
-            }
-        } else {
-            self.channels.of_mut(group, channel).bend_range = semitones;
-        }
-    }
-
-    fn registered(&mut self, group: Group, channel: Channel, index: u8, value: f32) {
-        // The MPE Configuration Message, whose top 7 data bits are the count
-        // of member channels.
-        if index == 6
-            && let Some(zones) = self.mpe.as_mut().and_then(|mpe| mpe.get_mut(group.index()))
-        {
-            let members = (value * 128.0).floor().clamp(0.0, 15.0) as u8;
-            let old = *zones;
-            if zones.configure(channel, members) {
-                let new = *zones;
-                // The ranges reset after the notes end, so a note on a member
-                // channel that the change releases keeps its bend at the range
-                // it sounded at.
-                self.end_changed_zone(group, old, new);
-                reset_bend_ranges(&mut self.channels, group, new, channel);
-            }
-            return;
-        }
-        let state = self.channels.of_mut(group, channel);
-        match index {
-            // A semitone each way.
-            1 => state.fine = Centred::from_unit(value).get(),
-            // Whole semitones, 64 each way.
-            2 => state.coarse = (Centred::from_unit(value).get() * 64.0).round(),
-            // Semitones in 7.25 fixed point, so the top 7 bits are whole ones.
-            7 => state.note_bend_range = value * 128.0,
-            _ => {}
-        }
-    }
-
-    fn control(&mut self, group: Group, channel: Channel, controller: u8, value: f32) {
-        let state = self.channels.of_mut(group, channel);
-        let held = state.read(controller::SOSTENUTO).is_down();
-        state.set_control(controller, value);
-        let holds = state.read(controller::SOSTENUTO).is_down();
-        match controller {
-            number::SUSTAIN => self.pedal_up(group, channel),
-            number::SOSTENUTO if holds && !held => self.catch(group, channel),
-            number::SOSTENUTO if held && !holds => {
-                self.let_go(group, channel);
-                self.pedal_up(group, channel);
-            }
-            number::ALL_SOUND_OFF => {
-                let mpe = self.mpe.as_ref();
-                for slot in self.slots.iter_mut() {
-                    if slot
-                        .note
-                        .is_some_and(|note| reaches(mpe, group, channel, &note))
-                    {
-                        slot.note = None;
-                    }
-                }
-            }
-            number::RESET_ALL_CONTROLLERS => self.reset_controllers(group, channel),
-            // All Notes Off, and the mode messages, which end notes too.
-            number::ALL_NOTES_OFF..=127 => self.all_notes_off(group, channel),
-            _ => {}
-        }
-    }
-
-    /// Acts on the change of `group`'s zones from `old` to `new`, because MPE
-    /// asks a receiver to stop the notes and reset the controls of each
-    /// channel that enters or leaves its control.
-    ///
-    /// - It releases at once, whatever holds them, the notes on the channels
-    ///   of each zone that the change changes, the channels it had and those
-    ///   it has now, so that none hangs where its old master's pedals and
-    ///   notes off no longer reach it.
-    /// - It returns the bend, pressure and pedals of each channel that joins,
-    ///   leaves or changes zone as a member to rest, and gives one that is in
-    ///   no zone now MIDI 1.0's bend range of 2, so that a plain keyboard on a
-    ///   channel that left plays as one.
-    fn end_changed_zone(&mut self, group: Group, old: Zones, new: Zones) {
-        for slot in self.slots.iter_mut() {
-            if let Some(note) = &mut slot.note
-                && note.on.group == group
-                && old.changes(new, note.on.channel)
-            {
-                let off = match note.hold {
-                    Hold::Key => {
-                        // A note on a member channel keeps what the channel
-                        // had, as at its note-off, so the channel's next note
-                        // doesn't move its tail.
-                        if old.master(note.on.channel).is_some() {
-                            let channel = self.channels.of(group, note.on.channel);
-                            note.kept = Some(Kept::of(channel));
-                        }
-                        note.on.off(0.5)
-                    }
-                    Hold::Pedal(off) => off,
-                    Hold::Released => continue,
-                };
-                (note.hold, note.sostenuto) = (Hold::Released, false);
-                slot.voice.release(&off);
-            }
-        }
-        for channel in (0..16).map(Channel::from_wire) {
-            let master = new.master(channel);
-            if old.master(channel) != master {
-                let state = self.channels.of_mut(group, channel);
-                state.rest();
-                if master.is_none() {
-                    state.bend_range = 2.0;
-                }
-            }
-        }
-    }
-
-    /// Releases the notes on the channel whose keys are up and that no
-    /// pedal holds any more.
-    fn pedal_up(&mut self, group: Group, channel: Channel) {
-        let mpe = self.mpe.as_ref();
-        for slot in self.slots.iter_mut() {
-            if let Some(note) = &mut slot.note
-                && let Hold::Pedal(off) = note.hold
-                && reaches(mpe, group, channel, note)
-                && !note.pedal_holds(sustain(&self.channels, mpe, &note.on))
-            {
-                note.hold = Hold::Released;
-                slot.voice.release(&off);
-            }
-        }
-    }
-
-    /// Marks the notes whose keys are down as held, because the sostenuto
-    /// pedal went down.
-    fn catch(&mut self, group: Group, channel: Channel) {
-        let mpe = self.mpe.as_ref();
-        for note in notes_mut(&mut self.slots) {
-            if note.hold == Hold::Key && reaches(mpe, group, channel, note) {
-                note.sostenuto = true;
-            }
-        }
-    }
-
-    /// Lets go of the notes, because the sostenuto pedal came up.
-    fn let_go(&mut self, group: Group, channel: Channel) {
-        let mpe = self.mpe.as_ref();
-        for note in notes_mut(&mut self.slots) {
-            if reaches(mpe, group, channel, note) {
-                note.sostenuto = false;
-            }
-        }
-    }
-
-    /// Ends every note on the channel whose key is held, as its note-off
-    /// would at MIDI's default note-off velocity, but a pedal still holds
-    /// the notes it holds.
-    fn all_notes_off(&mut self, group: Group, channel: Channel) {
-        let mpe = self.mpe.as_ref();
-        for slot in self.slots.iter_mut() {
-            if let Some(note) = &mut slot.note
-                && note.hold == Hold::Key
-                && reaches(mpe, group, channel, note)
-            {
-                let off = note.on.off(0.5);
-                if note.key_up(off, &self.channels, mpe) {
-                    slot.voice.release(&off);
-                }
-            }
-        }
-    }
-
-    /// Acts on Reset All Controllers as MIDI 1.0's recommended practice says.
-    ///
-    /// The bend, the channel's and its notes' pressure, the modulation wheel,
-    /// expression and the four pedals return to their defaults. Volume, pan,
-    /// the sound controllers, the ranges and the tunings stay, and so do
-    /// MIDI 2.0's per-note controllers other than pressure.
-    fn reset_controllers(&mut self, group: Group, channel: Channel) {
-        let state = self.channels.of_mut(group, channel);
-        state.rest();
-        for number in [number::MOD_WHEEL, number::EXPRESSION] {
-            state.controls.clear(usize::from(number));
-        }
-        for note in notes_mut(&mut self.slots) {
-            if note.is_on(group, channel) {
-                note.own.pressure = None;
-            }
-        }
-        self.let_go(group, channel);
-        self.pedal_up(group, channel);
-    }
-}
-
-/// A block's audio and its MIDI, for [`Poly::play`].
-///
-/// A processor's block converts into one, and so does an `(Audio, Midi)`
-/// pair.
-///
-/// # Examples
-///
-/// ```
-/// use hapto_audio::AudioBuf;
-/// use hapto_audio::layout::Mono;
-/// use hapto_midi::{Midi, ToPlay};
-///
-/// let mut buffer = AudioBuf::<Mono>::new(16);
-/// let to_play: ToPlay<'_, Mono> = (buffer.audio(), Midi::default()).into();
-/// assert_eq!(to_play.audio.frames(), 16);
-/// ```
-#[derive(Debug)]
-#[non_exhaustive]
-pub struct ToPlay<'a, L: Layout> {
-    /// The audio the voices are added into.
-    pub audio: Audio<'a, L>,
-    /// The messages to act on, each at its frame.
-    pub midi: Midi<'a>,
-}
-
-impl<'a, L: Layout> ToPlay<'a, L> {
-    /// Returns `audio` with `midi`.
-    pub fn new(audio: Audio<'a, L>, midi: Midi<'a>) -> Self {
-        ToPlay { audio, midi }
-    }
-}
-
-impl<'a, L: Layout> From<(Audio<'a, L>, Midi<'a>)> for ToPlay<'a, L> {
-    fn from((audio, midi): (Audio<'a, L>, Midi<'a>)) -> Self {
-        ToPlay { audio, midi }
     }
 }

@@ -1583,19 +1583,22 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d117-an-instruments-voices)
 
 - `crates/midi/src/voices/mod.rs`: module, `Voice`, `Voice::start`
-- `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`, `Hold`, `Sounding::rank`, `Sounding::takes`, `Poly::each_note`, `Poly::each_note_and_key`, `Poly::detach`, `Poly::reset_key`, `ToPlay`
+- `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`, `Hold`, `Sounding::rank`, `Sounding::takes`, `Poly::each_note`, `Poly::each_note_and_key`, `Poly::detach`, `Poly::reset_key`
 - `crates/midi/src/voices/state.rs`: module, `ChannelState`, `NoteControls`, `Keys`, `NOTE_CONTROLS`
-- `crates/midi/src/voices/expression.rs`: module, `Expression`, `Expression::get`, `Expression::modulated`
+- `crates/midi/src/voices/expression.rs`: module, `Expression`, `Expression::get`
 - `crates/midi/src/voices/audio.rs`: module, `VoiceAudio`, `VoiceFrame`
 - `crates/midi/src/voices/tuning.rs`: module, `Tuning`
 - `crates/midi/src/voices/mpe.rs`: module, `Zones`, `Zones::configure`, `Zones::members`, `Zones::changes`, `master_of`
-- `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`, `Sounding::key_up`, `Poly::bend_range`, `Poly::end_changed_zone`
+- `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`, `Sounding::key_up`
+- `crates/midi/src/voices/poly/channel.rs`: `Poly::bend_range`, `Poly::end_changed_zone`
 - `crates/midi/src/voices/state.rs`: `Kept`
 - `crates/midi/src/voices/poly.rs`: `Poly::reset`
 - `crates/midi/src/voices/state.rs`: `ChannelState::rest`, `Keys::centre_bends`
 - `examples/synth/src/lib.rs`: `SynthProcessor`
 - `examples/midi-probe/src/lib.rs`: `Probe`
 - `crates/cli/template/instrument/src/lib.rs.tmpl`: `self.voices.reset()`
+- `crates/cli/template/instrument/src/lib.rs.tmpl`: `bypass`, `block.audio.clear()`
+- test `crates/cli/template/instrument/tests/plugin.rs.tmpl`: `a_note_let_go_while_bypassed_is_silent_once_the_bypass_ends`
 - test `crates/midi/src/voices/tests.rs`: `a_reset_ends_every_note_and_keeps_what_a_sender_sets_once`
 - test `crates/midi/src/voices/tests.rs`: `a_key_the_sostenuto_holds_rings_on_when_struck_again`
 - `crates/midi/src/voices/poly.rs`: `notes_for`
@@ -1614,11 +1617,12 @@ move its line here; when a decision gains code, add one.
 - `crates/audio/src/frame.rs`: `AddSample`
 - `crates/audio/src/audio.rs`: `Audio::reborrow`
 - `crates/host/src/spans.rs`: module
-- `crates/host/src/play.rs`: module, `Play`, `Sound`, `Sound::difference`, `HostNote`
+- `crates/host/src/play.rs`: module, `Play`, `Sound`, `HostNote`
 - test `examples/synth/tests/synth.rs`: `the_sound_is_the_same_whatever_the_block_size`, `a_phrase_sounds_the_same_however_the_host_sends_it`
+- test `examples/synth/tests/host.rs`: `a_named_phrase_sounds_the_same_through_vst3_and_through_play`
 - test `examples/synth/tests/alloc_gate.rs`: module
 - test `crates/midi/src/voices/tests.rs`: module
-- test `crates/midi/src/voices/audio.rs`: `the_centre_is_full_level_on_both_sides_and_a_side_fades_away_from_it`
+- test `crates/midi/src/voices/audio.rs`: `a_note_has_the_same_power_wherever_it_is_panned`, `the_gains_are_the_cosine_and_the_sine_of_the_note_s_place`
 
 ### D118. The computer's MIDI devices on Linux
 
