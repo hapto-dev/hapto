@@ -43,8 +43,8 @@ use crate::boundary::queue::Timed;
 use crate::engine::SYSEX_BYTES;
 use crate::layout::{AnyLayout, Width};
 use crate::{
-    AuCodes, Block, Category, Editor, ParentWindow, Parts, Plugin, PluginInfo, ProcessSetup,
-    Processor, Size, Status, Tail,
+    AuCodes, Block, Category, Editor, EditorParts, ParentWindow, Parts, Plugin, PluginInfo,
+    ProcessSetup, Processor, Size, Status, Tail,
 };
 
 const PARAMS: &[ParamDecl] = &[
@@ -257,7 +257,7 @@ impl Plugin for Effect {
         seen(|seen| seen.ticks += 1);
     }
 
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
+    fn editor(&mut self, _parts: &EditorParts) -> Option<Box<dyn Editor>> {
         seen(|seen| seen.editors_made += 1);
         Some(Box::new(Recorder))
     }

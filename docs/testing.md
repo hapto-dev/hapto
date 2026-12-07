@@ -455,11 +455,12 @@ interface's and, on macOS, the Audio Units exporter's, which registers its
 plugin in the test's own process and drives it through AudioToolbox. Audio Units
 binds a plugin to the thread that opens it, so the two bodies that make an
 instance on one thread and run it on another run through the other two alone.
-The body that checks that a release closes each editor still open runs through
-VST3 and Audio Units alone, because the C interface has no editor. It opens each
-editor through the engine, as the exporters' views do, because a VST3 view keeps
-its instance alive, so a real view never meets a release while it is open. The
-thread timer on macOS runs only in CI's macOS job. The run loop timer, which
+The bodies that open an editor, such as the one that checks that a release
+closes each editor still open, run through VST3 and Audio Units alone, because
+the C interface has no editor. They open each editor through the engine, as
+the exporters' views do, because a VST3 view keeps its instance alive, so a
+real view never meets a release while it is open. The thread timer on macOS
+runs only in CI's macOS job. The run loop timer, which
 a Linux VST3 host drives, runs on every system against the test host's run loop
 (`TestRunLoop`), passed in the factory's context, in `initialize`'s, only in
 views' frames, or nowhere. A test fires that loop by hand, from another thread

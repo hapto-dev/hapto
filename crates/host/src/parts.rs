@@ -14,7 +14,7 @@ use hapto_undo::{Bound, History};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::{Plugin, SavedState};
+use crate::{Plugin, PluginInfo, SavedState};
 
 mod run_time;
 mod saved;
@@ -122,8 +122,9 @@ pub struct Parts {
     params: UiParams,
     /// What the tick reaches, which a [`Driver`] holds weakly.
     ticked: Rc<Ticked>,
-    /// Whether the plugin declares MIDI input, which learn needs.
-    midi_input: bool,
+    /// The plugin's info: whether it declares MIDI input, which learn
+    /// needs, and what its editor's parts hold.
+    info: PluginInfo,
 }
 
 /// The parts a tick runs.
@@ -208,7 +209,7 @@ impl Parts {
                 learned_at: Cell::new(None),
             }),
             set,
-            midi_input: P::INFO.midi_input,
+            info: P::INFO,
         };
         Ok((params, parts))
     }
@@ -218,8 +219,14 @@ impl Parts {
         &self.set
     }
 
-    /// Returns the handle an editor writes parameters through, which undo
-    /// records.
+    /// Returns the plugin's info, which its editor's parts copy.
+    pub(crate) fn info(&self) -> &PluginInfo {
+        &self.info
+    }
+
+    /// Returns the handle that writes the parameters as a user's, which undo
+    /// records. An editor gets a clone of it from its
+    /// [`EditorParts`](crate::EditorParts).
     pub fn ui(&self) -> &UiParams {
         &self.params
     }
@@ -288,7 +295,7 @@ impl Parts {
     /// controller.
     pub fn midi_learn(&mut self, config: Config) {
         assert!(
-            self.midi_input,
+            self.info.midi_input,
             "MIDI learn needs MIDI input: set the plugin's PluginInfo::midi_input"
         );
         // Each activation takes an audio side of its own.

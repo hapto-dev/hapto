@@ -136,7 +136,7 @@ comments never cite an id: they state the reason in words, and
 | D97 | [Where does a plugin write who it is? (D58, D86)](#d97-a-plugins-identity-in-its-manifest) | In its manifest: `manifest_info!`, under `hapto-host`'s `manifest` feature, writes `PluginInfo` from `[package.metadata.hapto]` and the package's own version and description, checked while compiling. The MIDI flags and, for a processor in `AnyLayout`, the layouts stay in Rust, as the macro's fields. A `PluginInfo` written by hand still works. | to confirm |
 | D98 | [What does the native side do with a page's write that names a key the plugin does not list? (B2)](#d98-a-page-write-naming-an-unknown-key) | It drops it unanswered and counts it in `Refusals`: no parameter has a state to answer with. | to confirm |
 | D99 | [What becomes of a page's call still running when a new page session starts? (B5)](#d99-a-call-across-page-sessions) | None can be: a command runs to its end inside the call, so its reply always goes to the session that asked. | to confirm |
-| D100 | [How does a plugin hand out an editor, and what ticks it? (D53)](#d100-a-plugins-editor-and-its-tick) | `Plugin::editor` returns an `Editor`, `None` by default; the trait knows no toolkit. The exporter drives it, and the plugin's one main-thread timer ticks an open editor after `Plugin::idle`. | to confirm |
+| D100 | [How does a plugin hand out an editor, and what ticks it? (D53)](#d100-a-plugins-editor-and-its-tick) | `Plugin::editor` takes the `EditorParts` that the exporter keeps and returns an `Editor`, `None` by default; the trait knows no toolkit. The exporter drives it, and the plugin's one main-thread timer ticks an open editor after `Plugin::idle`. | to confirm |
 | D101 | [What does the VST3 exporter's view of the editor keep to? (D59, D60)](#d101-the-vst3-editor-view) | A view holds its component. It is made and attaches on Windows, Linux and macOS (D120). Its sizes are the screen's pixels at the scale the host gave, or points on macOS. It puts off what a host asks while the editor is in a call, and a failed open is a fault with its reason. | to confirm |
 | D102 | [Where do a page's files come from, and what does a build without them do? (D26)](#d102-a-pages-files-and-a-build-without-them) | From the page's built files, which the plugin's build script lists with `hapto_build::embed_page()` and `include_page!` includes. The editor serves them over its own scheme, and a debug build may load a dev server instead. A plugin built without its page offers no editor, and a release build warns. It never shows a placeholder, and Cargo never runs Node. | to confirm |
 | D103 | [Where does the WebView keep its data? (D16)](#d103-the-webviews-data-folder) | In the plugin's data folder, named by its id below the user's data folder, which every instance of the plugin and the standalone app's session share. On macOS that folder's path names a WebKit data store of the plugin's own, which WebKit keeps per host (D120). | to confirm |
@@ -2483,8 +2483,9 @@ nothing changed it allocates nothing
 and does no work that grows with the number of parameters. `idle` then sees a
 restore applied and a learned mapping committed. Both run inside the plugin's
 borrow, so a tick that meets the plugin busy in one of its calls runs neither.
-The driver is not `Send`, so the engine keeps one, beside the timer, only for
-a plugin bound to its thread; a plugin that is `Send` holds no parts. A test
+The driver is not `Send`, and nor are the editor's parts (D100), so the
+engine keeps them, beside the timer, only for a plugin bound to its thread, and
+a plugin that is `Send` holds no parts. A test
 with no host makes a `Driver` from the parts and ticks through it.
 
 An activation ticks the parts too, before `Plugin::activate` and inside the same
@@ -2970,10 +2971,23 @@ cannot answer at once.
 window a host makes, and what ticks it? (D53) The C++ Seam's editor was a
 JUCE `AudioProcessorEditor` with its own timer.
 
-**Rust.** `Plugin::editor(&mut self) -> Option<Box<dyn Editor>>`, `None` by
-default, so a plugin with no editor writes nothing and the host shows its own
-controls. Hapto calls it each time a host asks for a view where one can
-attach: on Windows, for now (D101). `Editor` knows no
+**Rust.** `Plugin::editor` takes `parts: &EditorParts` and returns
+`Option<Box<dyn Editor>>`, `None` by default, so a plugin with no editor writes
+nothing and the host shows its own controls. `EditorParts` holds the plugin's
+info and the handle that the editor writes the parameters through, whose writes
+are a user's. The exporter makes them from the instance's `Parts` before it
+hands the parts to `Plugin::new`, and keeps them for the instance's life, so
+they still work after a plugin drops its parts. So a plugin keeps no `Parts` or
+`ui()` method for its editor alone, and a plugin that is `Send` can have an
+editor. The parts hold the parameter set's one UI handle, so
+`ParamSet::take_ui` returns `None` while the instance lives in an exporter that
+shows an editor. A plugin's own values and commands for its editor stay on the
+plugin, which `editor` borrows. Open: MIDI learn joins the editor's parts when
+learn reaches the page. The parts are made before `Plugin::new` turns learn on,
+so they will reach it through a weak link to the plugin's parts, as the parts'
+driver does.
+Hapto calls `Plugin::editor` each time a host asks for a view where one
+can attach: on Windows, Linux and macOS (D101). `Editor` knows no
 toolkit: `size`, read once; `open` with the host's window as a
 `ParentWindow`, which implements `raw-window-handle`'s `HasWindowHandle` and
 is lent to that call alone; `close`; `set_size` in logical pixels;
@@ -2993,6 +3007,9 @@ interface shows no editor.
 which D53 refused; a hook that names a toolkit, which would make a WebView
 part of `hapto-host`; and an `Editor` that is `Send`, which no toolkit's
 window is.
+For the editor's handles, the alternative was a plugin that kept its `Parts`,
+or a clone of their UI handle, and a `ui()` method for its editor, which every
+plugin with an editor wrote, so that no such plugin was `Send`.
 
 [History](decision-history.md#d100-a-plugins-editor-and-its-tick)
 
@@ -3089,7 +3106,9 @@ A plugin's build script calls `hapto_build::embed_page()`, which lists every
 file in the crate's `page/dist` in a file in `OUT_DIR` and gives that file's
 path to the compiler in a variable. `hapto_webview::include_page!()` includes
 the list as the `Asset`s. So the page's build names its files as it likes, such
-as Vite's names, which carry a hash of each file's content. The editor's scheme
+as Vite's names, which carry a hash of each file's content.
+`hapto_webview::page!(parts)` makes the plugin's `Page` from the editor's parts
+and those files. The editor's scheme
 decodes a request's escapes before it looks a file up, so a name with a space or
 a letter outside ASCII is served too. Files and folders whose names start with a
 dot, such as `.DS_Store`, are left out, and so is a built page with no

@@ -111,12 +111,13 @@ mod tests {
     use hapto_params::{ParamId, UiParams};
 
     use super::*;
-    use crate::fixtures::{DIALOG, READY, dialog, during_dialog, params};
+    use crate::fixtures::{DIALOG, READY, dialog, during_dialog, panel};
 
     /// A native side over one parameter, with the `dialog` command, that
     /// posts into a buffer.
     fn native() -> (Rc<Native<Vec<String>>>, UiParams, ParamId) {
-        let (_, ui, bypass) = params();
+        let (_, editor_parts, bypass) = panel();
+        let ui = editor_parts.ui().clone();
         let commands = Commands::new().command("dialog", dialog);
         let dispatcher = Dispatcher::new(ui.clone(), commands, Values::new(), Vec::new());
         (Rc::new(Native::new(dispatcher)), ui, bypass)

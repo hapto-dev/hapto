@@ -425,7 +425,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// for the page to call and `outbox` to post to. It posts nothing until
     /// the page's first `ready`.
     ///
-    /// `ui` is a clone of the plugin's own handle (`Parts::ui` in
+    /// `ui` is a clone of the plugin's own handle (`EditorParts::ui` in
     /// `hapto-host`), so the page's drags are a user's: undo records them, and
     /// they share gestures with every other surface.
     ///

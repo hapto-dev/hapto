@@ -1,9 +1,12 @@
 //! A plugin's editor, as an exporter opens it inside the host's window: the
-//! [`Editor`] trait, which knows no toolkit, and its [`Size`].
+//! [`Editor`] trait, which knows no toolkit, its [`Size`], and the
+//! [`EditorParts`] that a plugin makes it from.
 
 use std::error::Error;
 
-use crate::ParentWindow;
+use hapto_params::UiParams;
+
+use crate::{ParentWindow, Parts, PluginInfo};
 
 /// A size in logical pixels: at a scale of 1, as many as the screen's; at 2,
 /// each is two by two of them.
@@ -146,4 +149,68 @@ pub trait Editor {
     /// Handles one main-thread tick while open, after the plugin's
     /// [`idle`](crate::Plugin::idle), so it shows what that tick changed.
     fn tick(&mut self);
+}
+
+/// What a plugin's [`editor`](crate::Plugin::editor) is made from: the
+/// plugin's info, and the handle that the editor writes the parameters
+/// through. Its writes are a user's, so undo records them when it is on.
+///
+/// The exporter makes them from the instance's [`Parts`] before it hands the
+/// parts to [`Plugin::new`](crate::Plugin::new), and keeps them for the
+/// instance's life, so they still work after a plugin drops its parts. They
+/// hold the parameter set's one UI handle, so
+/// [`ParamSet::take_ui`](hapto_params::ParamSet::take_ui) returns `None`
+/// while the instance lives, and an editor takes the handle from them. A
+/// plugin's own values and commands for its editor stay on the plugin, which
+/// `editor` borrows.
+///
+/// # Examples
+///
+/// What an editor keeps of them: the plugin's name for its title, and a
+/// clone of the handle for its writes.
+///
+/// ```
+/// use hapto_host::EditorParts;
+/// use hapto_params::UiParams;
+///
+/// struct Panel {
+///     title: &'static str,
+///     ui: UiParams,
+/// }
+///
+/// fn panel(parts: &EditorParts) -> Panel {
+///     Panel {
+///         title: parts.info().name,
+///         ui: parts.ui().clone(),
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct EditorParts {
+    info: PluginInfo,
+    ui: UiParams,
+}
+
+impl EditorParts {
+    /// Returns the editor's parts of the plugin whose parts are `parts`. An
+    /// exporter makes them before it hands the parts to
+    /// [`Plugin::new`](crate::Plugin::new), and so does a test that builds a
+    /// plugin with no host.
+    pub fn of(parts: &Parts) -> EditorParts {
+        EditorParts {
+            info: *parts.info(),
+            ui: parts.ui().clone(),
+        }
+    }
+
+    /// Returns the plugin's info.
+    pub fn info(&self) -> &PluginInfo {
+        &self.info
+    }
+
+    /// Returns the handle that the editor writes the parameters through.
+    /// Its writes are a user's, so undo records them when it is on.
+    pub fn ui(&self) -> &UiParams {
+        &self.ui
+    }
 }

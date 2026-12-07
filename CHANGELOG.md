@@ -11,6 +11,14 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** `Plugin::editor` takes `&EditorParts`: the plugin's info and
+  the handle that the editor writes the parameters through, which the
+  exporter keeps for the instance's life. A plugin no longer keeps its `Parts`
+  or a `ui()` method for its editor alone. `hapto_webview::Page::new` takes the
+  editor's parts and the page's files, and `hapto_webview::page!(parts)` makes
+  the page from the files that the crate's build script embeds. In an exporter
+  that shows an editor, `ParamSet::take_ui` returns `None` while the instance
+  lives, because the editor's parts hold the set's one UI handle.
 - **Breaking.** `cargo hapto init --instrument` is now `cargo hapto init --kind
   instrument`, and the instrument has a page, a slider on its level, unless
   `--no-page` leaves it out, as it does for an effect.

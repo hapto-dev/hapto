@@ -9,8 +9,8 @@ use hapto_host::layout::Width;
 use hapto_host::midi::MidiList;
 use hapto_host::vst3::TestHost;
 use hapto_host::{
-    AuCodes, Audio, Block, Category, Driver, EventList, MidiOut, Parts, Plugin, PluginInfo,
-    ProcessSetup, Processor, SavedState,
+    AuCodes, Audio, Block, Category, Driver, EditorParts, EventList, MidiOut, Parts, Plugin,
+    PluginInfo, ProcessSetup, Processor, SavedState,
 };
 use hapto_params::host_id;
 use hapto_ump::{Midi1Message, Midi1Voice, Upgrade};
@@ -158,15 +158,18 @@ fn undo_and_redo_restore_the_label_and_its_saved_state() {
 
 #[test]
 fn two_lone_writes_are_two_steps_and_the_labels_sets_between_ticks_are_one() {
-    let (plugin, _, _) = built();
-    let gain = plugin.ui().set().id(GAIN).expect("declared");
+    let (params, parts) = Parts::for_plugin::<Gain>().expect("valid declarations");
+    // The handle that the page writes through, as an exporter hands it out.
+    let ui = EditorParts::of(&parts).ui().clone();
+    let plugin = Gain::new(params, parts);
+    let gain = ui.set().id(GAIN).expect("declared");
 
     // Each lone write is a gesture of its own, so each is a step. Undo
     // records what changed since the last tick before it undoes.
-    assert!(plugin.ui().write(gain, -6.0));
-    assert!(plugin.ui().write(gain, -12.0));
+    assert!(ui.write(gain, -6.0));
+    assert!(ui.write(gain, -12.0));
     assert_eq!(plugin.history().undo(), Ok(true));
-    assert_eq!(plugin.ui().value(gain), -6.0);
+    assert_eq!(ui.value(gain), -6.0);
 
     // The label's sets between two ticks are one step, the latest winning.
     plugin.set_label("Vocals");
@@ -174,7 +177,7 @@ fn two_lone_writes_are_two_steps_and_the_labels_sets_between_ticks_are_one() {
     assert_eq!(plugin.history().undo(), Ok(true));
     assert_eq!(plugin.label(), "Untitled");
     assert_eq!(plugin.history().undo(), Ok(true));
-    assert_eq!(plugin.ui().value(gain), 0.0);
+    assert_eq!(ui.value(gain), 0.0);
 }
 
 #[test]

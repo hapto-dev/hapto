@@ -58,19 +58,7 @@ pub struct Asset {
 /// assert_eq!(paths, ["assets/page.css", "index.html"]);
 /// ```
 ///
-/// A plugin hands it to its editor:
-///
-/// ```
-/// # use hapto_host::{PluginInfo, Size};
-/// # use hapto_params::UiParams;
-/// # use hapto_webview::Page;
-/// fn page(info: &PluginInfo, ui: UiParams) -> Page {
-///     Page::new(info, ui, hapto_webview::include_page!()).with_size(Size {
-///         width: 420,
-///         height: 160,
-///     })
-/// }
-/// ```
+/// A plugin hands the files to its page through [`page!`](crate::page!).
 #[macro_export]
 macro_rules! include_page {
     () => {{
@@ -83,6 +71,32 @@ macro_rules! include_page {
         ));
         FILES
     }};
+}
+
+/// Returns the plugin's [`Page`](crate::Page), made from its editor's parts
+/// and the files that the crate's build script embeds. It is
+/// `Page::new(parts, include_page!())`.
+///
+/// # Examples
+///
+/// A plugin's editor, in its [`Plugin::editor`](hapto_host::Plugin::editor):
+///
+/// ```
+/// # use hapto_host::{Editor, EditorParts, Size};
+/// fn editor(parts: &EditorParts) -> Option<Box<dyn Editor>> {
+///     hapto_webview::page!(parts)
+///         .with_size(Size {
+///             width: 420,
+///             height: 160,
+///         })
+///         .into_editor()
+/// }
+/// ```
+#[macro_export]
+macro_rules! page {
+    ($parts:expr) => {
+        $crate::Page::new($parts, $crate::include_page!())
+    };
 }
 
 /// What the scheme answers a request for one path.

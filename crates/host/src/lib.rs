@@ -184,7 +184,7 @@ pub use boundary::ParentWindow;
 // folder.
 #[doc(hidden)]
 pub use data_folder::{NoDataFolder, data_folder, plugin_folder, runtime_folder};
-pub use editor::{Editor, Size};
+pub use editor::{Editor, EditorParts, Size};
 #[cfg(hapto_exporter)]
 pub use faults::boundary_faults;
 #[doc(hidden)]

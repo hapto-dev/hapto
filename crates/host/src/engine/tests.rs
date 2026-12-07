@@ -25,7 +25,7 @@ use crate::{
     Tail, boundary_faults,
 };
 #[cfg(any(feature = "vst3", hapto_au))]
-use crate::{Editor, ParentWindow, Size};
+use crate::{Editor, EditorParts, ParentWindow, Size};
 #[cfg(any(feature = "vst3", hapto_au))]
 use raw_window_handle::{RawWindowHandle, WebWindowHandle};
 
@@ -1174,9 +1174,13 @@ fn shown() -> Vec<&'static str> {
     SHOWN.take()
 }
 
-/// An editor that records its open and its close.
+/// An editor that records its open and its close, and writes the gain as a
+/// user's at each tick, through the handle of the editor's parts.
 #[cfg(any(feature = "vst3", hapto_au))]
-struct Panel;
+struct Panel {
+    ui: hapto_params::UiParams,
+    gain: hapto_params::ParamId,
+}
 
 #[cfg(any(feature = "vst3", hapto_au))]
 impl Editor for Panel {
@@ -1198,7 +1202,10 @@ impl Editor for Panel {
 
     fn set_size(&mut self, _size: Size) {}
     fn set_scale(&mut self, _scale: f64) {}
-    fn tick(&mut self) {}
+
+    fn tick(&mut self) {
+        self.ui.write(self.gain, 5.0);
+    }
 }
 
 /// A plugin with an editor, a [`Panel`].
@@ -1219,8 +1226,11 @@ impl Plugin for Shown {
         Adder(self.0.clone())
     }
 
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
-        Some(Box::new(Panel))
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+        Some(Box::new(Panel {
+            ui: parts.ui().clone(),
+            gain: self.0.gain.id(),
+        }))
     }
 }
 
@@ -1228,6 +1238,7 @@ impl Plugin for Shown {
 through_every_shell!(
     Editing Shown:
     a_release_closes_each_editor_that_a_view_still_holds_open,
+    an_editor_writes_through_its_parts_after_the_plugin_dropped_them,
 );
 
 #[cfg(any(feature = "vst3", hapto_au))]
@@ -1248,6 +1259,79 @@ fn a_release_closes_each_editor_that_a_view_still_holds_open<S: Editing>() {
         Vec::<&str>::new(),
         "and none again as the views go"
     );
+}
+
+#[cfg(any(feature = "vst3", hapto_au))]
+fn an_editor_writes_through_its_parts_after_the_plugin_dropped_them<S: Editing>() {
+    let mut host = S::create();
+    let _editor = host.open_editor();
+    host.tick();
+    assert_eq!(host.gain(), 0.5, "the editor's write, as a user's");
+}
+
+#[cfg(any(feature = "vst3", hapto_au))]
+thread_local! {
+    /// The history that a [`KeepsItsParts`] made, for its test to read.
+    static KEPT_HISTORY: RefCell<Option<History>> = const { RefCell::new(None) };
+}
+
+/// A plugin that keeps its parts, with undo on, and whose editors write
+/// through the editor's parts.
+#[cfg(any(feature = "vst3", hapto_au))]
+struct KeepsItsParts {
+    gain: Gain,
+    _parts: Parts,
+}
+
+#[cfg(any(feature = "vst3", hapto_au))]
+impl Plugin for KeepsItsParts {
+    const INFO: PluginInfo = Probe::INFO;
+    type Params = Gain;
+    type Processor = Adder;
+
+    fn new(gain: Gain, mut parts: Parts) -> Self {
+        let history = parts.undo(Bound::default());
+        KEPT_HISTORY.with_borrow_mut(|kept| *kept = Some(history));
+        KeepsItsParts {
+            gain,
+            _parts: parts,
+        }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Adder {
+        Adder(self.gain.clone())
+    }
+
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+        Some(Box::new(Panel {
+            ui: parts.ui().clone(),
+            gain: self.gain.gain.id(),
+        }))
+    }
+}
+
+#[cfg(any(feature = "vst3", hapto_au))]
+through_every_shell!(
+    Editing KeepsItsParts:
+    two_editors_write_as_a_user_through_the_parts_that_the_plugin_keeps,
+);
+
+/// Each view's editor gets the editor's parts while another holds them, and
+/// a write through them is a user's: the host is told of it, and undo
+/// records it as one step.
+#[cfg(any(feature = "vst3", hapto_au))]
+fn two_editors_write_as_a_user_through_the_parts_that_the_plugin_keeps<S: Editing>() {
+    let mut host = S::create();
+    let (_first, _second) = (host.open_editor(), host.open_editor());
+    let _ = host.heard();
+    // The editors tick after the host is told, so it hears of their writes
+    // at the next tick.
+    host.tick();
+    host.tick();
+    assert_eq!(host.gain(), 0.5, "the editors' writes");
+    assert!(host.heard().other > 0, "the host is told of the edit");
+    let steps = KEPT_HISTORY.with_borrow(|kept| kept.as_ref().map(History::len));
+    assert_eq!(steps, Some(1), "one undo step");
 }
 
 /// Version 1 of its schema renamed `level` to `gain`.

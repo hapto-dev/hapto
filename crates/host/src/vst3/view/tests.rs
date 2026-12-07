@@ -16,8 +16,8 @@ use crate::layout::{AnyLayout, Width};
 use crate::vst3::test_host::stub_window;
 use crate::vst3::{ChildWindow, HiddenWindow, Refused, TestHost, TestView};
 use crate::{
-    AuCodes, Block, Category, Editor, ParentWindow, Parts, Plugin, PluginInfo, ProcessSetup,
-    Processor, Size, Status,
+    AuCodes, Block, Category, Editor, EditorParts, ParentWindow, Parts, Plugin, PluginInfo,
+    ProcessSetup, Processor, Size, Status,
 };
 
 /// What the stub editor was asked to do, in order.
@@ -189,7 +189,7 @@ impl Plugin for WithEditor {
         Through
     }
 
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
+    fn editor(&mut self, _parts: &EditorParts) -> Option<Box<dyn Editor>> {
         Some(Box::new(Stub))
     }
 }

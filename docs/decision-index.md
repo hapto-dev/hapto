@@ -1160,11 +1160,15 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d100-a-plugins-editor-and-its-tick)
 
-- `crates/host/src/editor.rs`: module, `Editor`, `Size`
+- `crates/host/src/editor.rs`: module, `Editor`, `Size`, `EditorParts`, `EditorParts::of`, `EditorParts::info`, `EditorParts::ui`
 - `crates/host/src/boundary/window.rs`: `ParentWindow`
 - `crates/host/src/plugin.rs`: `Plugin::editor`
-- `crates/host/src/engine/mod.rs`: `Engine::editor`, `Engine::tick`, `Engine::tick_editors`, `OnThread`
+- `crates/host/src/engine/mod.rs`: `Engine::editor`, `Engine::build`, `Engine::tick`, `Engine::tick_editors`, `OnThread`
+- `crates/host/src/parts.rs`: `Parts::info`
+- `crates/webview/src/lib.rs`: `Page::new`
 - `crates/host/src/engine/editor.rs`: module, `EditorSlot`, `EditorSlot::open`, `EditorSlot::tell`, `EditorSlot::tick`, `Panicked`
+- test `crates/host/src/engine/tests.rs`: `an_editor_writes_through_its_parts_after_the_plugin_dropped_them`, `two_editors_write_as_a_user_through_the_parts_that_the_plugin_keeps`
+- test `crates/host/src/standalone/tests.rs`: `an_editor_writes_through_its_parts_after_the_plugin_dropped_them`
 - test `crates/host/src/vst3/view/tests.rs`: `a_plugin_with_no_editor_offers_no_view`, `attaching_tells_the_editor_its_scale_and_size_then_opens_it`, `a_tick_reaches_an_open_editor_and_not_a_closed_one`, `two_views_each_have_an_editor_of_their_own`, `an_editor_whose_tick_panics_is_closed_and_the_others_tick_on`
 
 ### D101. The VST3 editor view
@@ -1194,7 +1198,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d102-a-pages-files-and-a-build-without-them)
 
 - `crates/build/src/lib.rs`: module, `embed_page`, `Error`, `build`, `warning`, `Built`, `File`, `walk`, `str_of`, `list_text`, `LIST_FILE`, `LIST_VARIABLE`
-- `crates/webview/src/assets.rs`: `Asset`, `include_page`, `serve`, `content_type`, `page_url`, `dev_url`, `SCHEME`
+- `crates/webview/src/assets.rs`: `Asset`, `include_page`, `page`, `serve`, `content_type`, `page_url`, `dev_url`, `SCHEME`
 - `crates/webview/src/wry_page.rs`: `builder`, `ORIGIN`
 - `crates/webview/src/lib.rs`: module, `Page`, `Page::into_editor`
 - `crates/webview/build.rs`: module, `main`

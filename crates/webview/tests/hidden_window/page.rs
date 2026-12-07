@@ -8,8 +8,8 @@ use exporter::{Host, expect_faults, level, turn, view};
 use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::vst3::HiddenWindow;
 use hapto_host::{
-    AuCodes, Block, Category, Editor, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size,
-    Status,
+    AuCodes, Block, Category, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup,
+    Processor, Size, Status,
 };
 use hapto_params::{Declarer, Float, FloatDecl, Params, Value};
 use hapto_webview::{Asset, Page, Panel};
@@ -96,7 +96,6 @@ impl Processor for Through {
 }
 
 struct Probe {
-    parts: Parts,
     label: Value<String>,
 }
 
@@ -126,15 +125,15 @@ impl Plugin for Probe {
     fn new(_params: ProbeParams, parts: Parts) -> Self {
         let label = Value::new(String::from("Init"), parts.set());
         LABEL.with(|shared| *shared.borrow_mut() = Some(label.clone()));
-        Probe { parts, label }
+        Probe { label }
     }
 
     fn activate(&mut self, _setup: &ProcessSetup) -> Through {
         Through
     }
 
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
-        Page::new(&Self::INFO, self.parts.ui().clone(), PAGE)
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+        Page::new(parts, PAGE)
             .with_size(Size {
                 width: 400,
                 height: 300,
@@ -150,9 +149,7 @@ impl Plugin for Probe {
 
 /// A plugin whose page cannot start: a file stands where its data folder
 /// would be, so the editor can't make the engine's folder in it.
-struct Unstartable {
-    parts: Parts,
-}
+struct Unstartable;
 
 impl Plugin for Unstartable {
     const INFO: PluginInfo = PluginInfo {
@@ -168,16 +165,16 @@ impl Plugin for Unstartable {
     type Params = ProbeParams;
     type Processor = Through;
 
-    fn new(_params: ProbeParams, parts: Parts) -> Self {
-        Unstartable { parts }
+    fn new(_params: ProbeParams, _parts: Parts) -> Self {
+        Unstartable
     }
 
     fn activate(&mut self, _setup: &ProcessSetup) -> Through {
         Through
     }
 
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
-        Page::new(&Self::INFO, self.parts.ui().clone(), PAGE).into_editor()
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+        Page::new(parts, PAGE).into_editor()
     }
 }
 

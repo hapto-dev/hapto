@@ -111,6 +111,14 @@ an end, as for a user's drag. It runs on the UI thread and records no undo step
 ([`UiParams::edit`](../crates/params/src/ui.rs)). In "the plugin's edits reach
 the host" the word covers user writes too: every write the host must be told of.
 
+### Editor parts
+
+What a plugin's editor is made from: the plugin's info, and a clone of its
+[parts'](#parts) UI handle, whose writes are a user's. The exporter makes them
+before `Plugin::new` takes the parts and keeps them for the instance's life,
+so they still work after a plugin drops its parts
+([`EditorParts`](../crates/host/src/editor.rs)).
+
 ### Enrollment
 
 Putting a parameter, a plain value or a list under an undo history

@@ -15,15 +15,11 @@ hapto_host::export_au!({{type}});
 hapto_host::export_cabi!({{type}});
 
 use hapto_host::layout::Stereo;
-{{#page}}
-use hapto_host::{Block, Editor, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size, Status};
-use hapto_params::{Bool, Changes, Float, Params, UiParams};
-use hapto_webview::Page;
-{{/page}}
-{{^page}}
 use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
-use hapto_params::{Bool, Changes, Float, Params};
+{{#page}}
+use hapto_host::{Editor, EditorParts, Size};
 {{/page}}
+use hapto_params::{Bool, Changes, Float, Params};
 
 /// The parameters, in the order hosts list them, each declared where it is
 /// held. A parameter's key is its identity for good: rename the display name,
@@ -42,20 +38,8 @@ pub struct {{type}}Params {
 /// The plugin, on the main thread.
 #[derive(Debug)]
 pub struct {{type}} {
-{{#page}}
-    parts: Parts,
-{{/page}}
     params: {{type}}Params,
 }
-{{#page}}
-
-impl {{type}} {
-    /// The handle the editor writes the parameters through, as a user's.
-    pub fn ui(&self) -> &UiParams {
-        self.parts.ui()
-    }
-}
-{{/page}}
 
 impl Plugin for {{type}} {
     const INFO: PluginInfo = hapto_host::manifest_info! {
@@ -67,16 +51,9 @@ impl Plugin for {{type}} {
 
     type Processor = {{type}}Processor;
 
-{{#page}}
-    fn new(params: {{type}}Params, parts: Parts) -> Self {
-        {{type}} { parts, params }
-    }
-{{/page}}
-{{^page}}
     fn new(params: {{type}}Params, _parts: Parts) -> Self {
         {{type}} { params }
     }
-{{/page}}
 
     fn activate(&mut self, _setup: &ProcessSetup) -> {{type}}Processor {
         {{type}}Processor::new(self.params.clone())
@@ -85,9 +62,8 @@ impl Plugin for {{type}} {
 
     /// The page: a slider on the gain. Its source is `page/`, a Vite and React
     /// app, and `build.rs` embeds it.
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
-        let files = hapto_webview::include_page!();
-        Page::new(&Self::INFO, self.ui().clone(), files)
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+        hapto_webview::page!(parts)
             .with_size(Size {
                 width: 420,
                 height: 160,

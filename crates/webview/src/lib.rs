@@ -5,7 +5,9 @@
 //! A plugin describes its page with [`Page`]: the files built into it, its
 //! size, the values the page shows and writes, and the commands it may call.
 //! [`include_page!`](crate::include_page!) includes the files that the plugin's
-//! build script lists. [`Page::into_editor`] gives the [`Editor`] that
+//! build script lists, and [`page!`](crate::page!) makes the plugin's page of
+//! them and the [`EditorParts`] that `Plugin::editor` takes.
+//! [`Page::into_editor`] gives the [`Editor`] that
 //! [`Plugin::editor`](hapto_host::Plugin::editor) hands out, and the exporter
 //! does the rest: it opens the editor in the host's window, sizes it, ticks it
 //! after the plugin's idle, and closes it.
@@ -70,9 +72,8 @@
 //! A plugin's editor: its built page, a size, one value and one command.
 //!
 //! ```
-//! use hapto_host::{Editor, Plugin, Size};
+//! use hapto_host::{Editor, EditorParts, Plugin, Size};
 //! use hapto_params::Value;
-//! use hapto_webview::Page;
 //! # use hapto_host::layout::Stereo;
 //! # use hapto_host::{AuCodes, Block, Category, Parts, PluginInfo, ProcessSetup, Processor, Status};
 //! # struct Through;
@@ -82,7 +83,6 @@
 //! # }
 //!
 //! struct Panel {
-//!     parts: Parts,
 //!     title: Value<String>,
 //! }
 //!
@@ -108,15 +108,15 @@
 //!
 //!     fn new(_params: (), parts: Parts) -> Self {
 //!         let title = Value::new(String::from("Untitled"), parts.set());
-//!         Panel { parts, title }
+//!         Panel { title }
 //!     }
 //!
 //!     fn activate(&mut self, _setup: &ProcessSetup) -> Through {
 //!         Through
 //!     }
 //!
-//!     fn editor(&mut self) -> Option<Box<dyn Editor>> {
-//!         Page::new(&Self::INFO, self.parts.ui().clone(), hapto_webview::include_page!())
+//!     fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+//!         hapto_webview::page!(parts)
 //!             .with_size(Size { width: 480, height: 320 })
 //!             .value("title", &self.title)
 //!             .command("version", |()| Ok(Self::INFO.version))
@@ -125,10 +125,11 @@
 //! }
 //!
 //! let (params, parts) = Parts::for_plugin::<Panel>()?;
+//! let editor_parts = EditorParts::of(&parts);
 //! let mut panel = Panel::new(params, parts);
 //! // An editor on Windows, Linux and macOS, none elsewhere.
 //! assert_eq!(
-//!     panel.editor().is_some(),
+//!     panel.editor(&editor_parts).is_some(),
 //!     cfg!(any(windows, target_os = "linux", target_os = "macos"))
 //! );
 //! # Ok::<(), hapto_params::DeclError>(())
@@ -170,7 +171,7 @@ pub use platform::set_helper;
 pub const HELPER: &str = wire::HELPER;
 
 use hapto_bridge::{Commands, Values};
-use hapto_host::{Editor, PluginInfo, Size};
+use hapto_host::{Editor, EditorParts, Size};
 use hapto_params::{UiParams, Value};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -186,32 +187,20 @@ pub use assets::Asset;
 /// # Examples
 ///
 /// ```
-/// # use hapto_params::{Kind, ParamDecl, ParamSet};
-/// use hapto_host::{AuCodes, Category, PluginInfo, Size};
+/// use hapto_host::{Editor, EditorParts, Size};
 /// use hapto_params::Value;
 /// use hapto_webview::{Asset, Page};
 ///
-/// # const INFO: PluginInfo = PluginInfo {
-/// #     name: "Panel", vendor: "Example", url: "", email: "", description: "",
-/// #     version: "0.1.0", id: "dev.example.panel", vst3_class_id: [0; 16],
-/// #     au_codes: AuCodes { subtype: *b"panl", manufacturer: *b"Exmp" },
-/// #     category: Category::Effect, features: &[], layouts: &[],
-/// #     midi_input: false, midi_output: false,
-/// # };
-/// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
-/// # let ui = set.take_ui().expect("the first UI handle");
 /// const PAGE: &[Asset] = &[Asset { path: "index.html", bytes: b"<!doctype html>" }];
 ///
-/// let name = Value::new(String::from("Untitled"), &set);
-/// let editor = Page::new(&INFO, ui, PAGE)
-///     .with_size(Size { width: 480, height: 320 })
-///     .value("name", &name)
-///     .command("greet", |name: String| Ok(format!("hello, {name}")))
-///     .into_editor();
-/// if let Some(editor) = editor {
-///     assert_eq!(editor.size(), Size { width: 480, height: 320 });
+/// /// The editor of a plugin that keeps its document's name for its page.
+/// fn editor(parts: &EditorParts, name: &Value<String>) -> Option<Box<dyn Editor>> {
+///     Page::new(parts, PAGE)
+///         .with_size(Size { width: 480, height: 320 })
+///         .value("name", name)
+///         .command("greet", |name: String| Ok(format!("hello, {name}")))
+///         .into_editor()
 /// }
-/// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 #[cfg_attr(
     not(hapto_webview),
@@ -237,17 +226,20 @@ impl Page {
         height: 400,
     };
 
-    /// Describes the page of the plugin `info` names, writing to its
-    /// parameters through `ui`, a clone of its parts' handle (`Parts::ui`),
-    /// so a drag on the page is a user's, and served from `assets`, its
-    /// built files. With none, only a debug build's dev server shows it.
+    /// Makes the plugin's page from its editor's parts and `assets`, its
+    /// built files. The page writes the parameters through a clone of the
+    /// parts' handle ([`EditorParts::ui`]), so a drag on the page is a
+    /// user's. With no files, only a debug build's dev server shows it.
+    /// [`page!`] makes one from the files that the crate's build script
+    /// embeds.
     ///
     /// Thread: main. [`Page`] shows one.
-    pub fn new(info: &PluginInfo, ui: UiParams, assets: &'static [Asset]) -> Self {
+    pub fn new(parts: &EditorParts, assets: &'static [Asset]) -> Self {
+        let info = parts.info();
         Page {
             name: info.name,
             id: info.id,
-            ui,
+            ui: parts.ui().clone(),
             assets,
             size: Self::SIZE,
             values: Values::new(),
@@ -348,7 +340,7 @@ impl std::fmt::Debug for Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{INFO, PAGE, params};
+    use crate::fixtures::{PAGE, panel};
 
     #[test]
     fn the_dependency_tables_name_the_systems_that_the_build_script_lists() {
@@ -360,8 +352,8 @@ mod tests {
 
     #[test]
     fn a_page_is_an_editor_at_its_size_where_a_web_engine_exists() {
-        let (_, ui, _) = params();
-        let page = Page::new(&INFO, ui, PAGE);
+        let (_, editor_parts, _) = panel();
+        let page = Page::new(&editor_parts, PAGE);
         assert_eq!(page.size, Page::SIZE);
         let size = Size {
             width: 300,
@@ -379,8 +371,8 @@ mod tests {
 
     #[test]
     fn a_page_with_no_files_is_an_editor_only_where_a_dev_server_serves_it() {
-        let (_, ui, _) = params();
-        let editor = Page::new(&INFO, ui, &[]).into_editor();
+        let (_, editor_parts, _) = panel();
+        let editor = Page::new(&editor_parts, &[]).into_editor();
         // A debug build run with `HAPTO_PAGE_DEV_URL` set has a dev server.
         let served = assets::dev_url().is_some();
         assert_eq!(editor.is_some(), cfg!(hapto_webview) && served);
@@ -389,9 +381,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "is bound twice")]
     fn a_value_bound_twice_panics() {
-        let (set, ui, _) = params();
-        let name = Value::new(String::new(), &set);
-        let _ = Page::new(&INFO, ui, PAGE)
+        let (parts, editor_parts, _) = panel();
+        let name = Value::new(String::new(), parts.set());
+        let _ = Page::new(&editor_parts, PAGE)
             .value("name", &name)
             .value("name", &name);
     }
@@ -399,8 +391,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "is added twice")]
     fn a_command_added_twice_panics() {
-        let (_, ui, _) = params();
-        let _ = Page::new(&INFO, ui, PAGE)
+        let (_, editor_parts, _) = panel();
+        let _ = Page::new(&editor_parts, PAGE)
             .command("ping", |()| Ok(()))
             .command("ping", |()| Ok(()));
     }

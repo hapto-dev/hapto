@@ -17,7 +17,7 @@ use super::super::factory::Factory;
 use super::super::{RunLoopIn, TestHost, TestRunLoop};
 use super::{Blank, Probe, Releaser, ShapedProcessor, initialized, probe};
 use crate::faults::{thread_faults, written};
-use crate::{Editor, Parts, Plugin, PluginInfo, ProcessSetup};
+use crate::{Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup};
 
 /// Returns a component, initialized on this thread, whose timer runs on a
 /// run loop that the test fires, and the run loop.
@@ -192,7 +192,7 @@ impl Plugin for Framed {
         }
     }
 
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
+    fn editor(&mut self, _parts: &EditorParts) -> Option<Box<dyn Editor>> {
         Some(Box::new(Blank))
     }
 }
