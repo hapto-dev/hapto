@@ -1,5 +1,8 @@
 //! {{name}}: an instrument, a sine for each note a MIDI keyboard plays, at
 //! a level in dB, and a bypass.
+{{#page}}
+//! Its page shows in the host's window.
+{{/page}}
 //!
 //! `cargo hapto dev` runs it as an app of its own, which every MIDI input the
 //! computer has plays, while you edit it, and `cargo hapto build` lays out its
@@ -16,8 +19,15 @@ use std::f32::consts::TAU;
 
 use hapto_host::layout::StereoOut;
 use hapto_host::midi::{Expression, NoteOff, NoteOn, Poly, Voice, VoiceAudio};
+{{#page}}
+use hapto_host::{Block, Editor, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size, Status};
+use hapto_params::{Bool, Float, Params, UiParams};
+use hapto_webview::Page;
+{{/page}}
+{{^page}}
 use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
 use hapto_params::{Bool, Float, Params};
+{{/page}}
 
 /// How many notes sound at once. A further note takes the voice of a
 /// released note, or else of the oldest note.
@@ -44,8 +54,20 @@ pub struct {{type}}Params {
 /// The plugin, on the main thread.
 #[derive(Debug)]
 pub struct {{type}} {
+{{#page}}
+    parts: Parts,
+{{/page}}
     params: {{type}}Params,
 }
+{{#page}}
+
+impl {{type}} {
+    /// The handle the editor writes the parameters through, as a user's.
+    pub fn ui(&self) -> &UiParams {
+        self.parts.ui()
+    }
+}
+{{/page}}
 
 impl Plugin for {{type}} {
     const INFO: PluginInfo = hapto_host::manifest_info! {
@@ -57,9 +79,16 @@ impl Plugin for {{type}} {
 
     type Processor = {{type}}Processor;
 
+{{#page}}
+    fn new(params: {{type}}Params, parts: Parts) -> Self {
+        {{type}} { parts, params }
+    }
+{{/page}}
+{{^page}}
     fn new(params: {{type}}Params, _parts: Parts) -> Self {
         {{type}} { params }
     }
+{{/page}}
 
     fn activate(&mut self, setup: &ProcessSetup) -> {{type}}Processor {
         let sample_rate = setup.sample_rate as f32;
@@ -69,6 +98,20 @@ impl Plugin for {{type}} {
             bypass: self.params.bypass.clone(),
         }
     }
+{{#page}}
+
+    /// The page: a slider on the level. Its source is `page/`, a Vite and
+    /// React app, and `build.rs` embeds it.
+    fn editor(&mut self) -> Option<Box<dyn Editor>> {
+        let files = hapto_webview::include_page!();
+        Page::new(&Self::INFO, self.ui().clone(), files)
+            .with_size(Size {
+                width: 420,
+                height: 160,
+            })
+            .into_editor()
+    }
+{{/page}}
 }
 
 /// The audio thread's half, with the voices that `Poly` gives the block's

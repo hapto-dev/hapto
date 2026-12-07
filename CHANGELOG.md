@@ -11,6 +11,9 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** `cargo hapto init --instrument` is now `cargo hapto init --kind
+  instrument`, and the instrument has a page, a slider on its level, unless
+  `--no-page` leaves it out, as it does for an effect.
 - **Breaking.** `hapto_bridge::typescript::param_map` is now
   `hapto_bridge::param_map`, which needs no `typescript` feature and returns
   the map with no header. A crate that `cargo hapto init` wrote before this
@@ -539,10 +542,11 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `cargo-hapto`: the plugin author's command, for a plugin crate in any
   workspace. `cargo hapto init` writes a new plugin crate, a gain with its page,
   a standalone binary and tests, with fresh ids, its Hapto crates from a
-  checkout; `--instrument` writes an instrument instead, a sine for each note
-  on `Poly` with a level, a bypass and no page, whose tests play it at several
+  checkout; `--kind instrument` writes an instrument instead, a sine for each
+  note on `Poly` with a level and a bypass, whose tests play it at several
   block sizes. While bypassed its voices go on reading every message and the
   block is cleared, so a note-off or a pedal that comes then is not missed.
+  `--no-page` leaves out either kind's page.
   `cargo hapto dev` runs the plugin's standalone binary with its page from
   Vite, and rebuilds and restarts it after each change to Rust with its saved
   block kept;

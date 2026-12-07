@@ -96,10 +96,17 @@ fn an_app_that_fails_or_is_missing_is_named_and_leaves_no_file() {
 }
 
 #[test]
-fn the_template_s_map_starts_with_the_header() {
-    let (_, template) = crate::init::FILES
-        .iter()
-        .find(|(path, _)| *path == "page/src/generated/params.ts")
-        .expect("the template has a map");
-    assert!(template.starts_with(HEADER), "{template}");
+fn each_kind_s_map_starts_with_the_header() {
+    use clap::ValueEnum as _;
+
+    use crate::init::{Kind, Template};
+
+    for &kind in Kind::value_variants() {
+        let (_, map) = Template { kind, page: true }
+            .files()
+            .into_iter()
+            .find(|(path, _)| *path == "page/src/generated/params.ts")
+            .expect("each kind with a page has a map");
+        assert!(map.starts_with(HEADER), "{kind:?}: {map}");
+    }
 }

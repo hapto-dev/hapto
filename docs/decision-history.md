@@ -1234,6 +1234,23 @@ temporary file had a name that anyone could guess, in a folder that every user
 shares. The map's header named the CLI's commands from a library that each
 plugin's lockfile pins, so the CLI now writes the header.
 
+Changed on 2026-12-06 again, when `init` began to take the plugin's kind and
+its page as two separate choices. `--instrument` had written an instrument
+with no page, so an
+instrument with a page meant copying the effect's page in by hand. The owner
+chose flags alone, `--kind` and `--no-page`, over questions asked in a
+terminal, and asked that the template be ready for more kinds, such as a MIDI
+insert, so each kind became a folder of its own.
+
+An audit before the change merged found that each kind's values, first read
+from a `kind.toml` when `init` ran, made an error in Hapto's own source a
+run-time one, so they became Rust data. It found that a name that only
+another kind's code used was refused, that a new crate's tests weren't as
+rustfmt writes them, and that nothing checked a new crate for warnings, a
+web view in a crate without its page, or `init`'s flags. The page's slider
+now takes its label from the parameter map, so a renamed parameter's label
+follows it.
+
 ### D110. The standalone exporter and app
 
 [The decision](decisions.md#d110-the-standalone-exporter-and-app)

@@ -3555,14 +3555,21 @@ lockfile pins the crates it builds.
   Chromium 111 and Safari 16.4, the oldest engines of the web views that show a
   page. It also dedupes React, because the linked package has a React of its
   own for its tests. Its type names none of Vite's, so a page on another Vite
-  than the checkout's still passes its type check. A
-  test, in the full CI run on Windows, Linux and macOS, writes a crate with this
-  checkout's crates, builds and tests it, and checks its page's parameter map
-  against its declarations. `--instrument` writes an instrument
-  from a template of its own instead: no audio in, MIDI in, a sine for each note
-  at a level in dB, and no page, with a test through the VST3 exporter that
-  plays a note; it shares the JUCE settings' test with the gain, which a second
-  test builds as the first.
+  than the checkout's still passes its type check. `--kind` picks the
+  plugin's kind, an effect by default. `--kind instrument` writes an
+  instrument instead: no audio in, MIDI in, a sine for each note at a level in
+  dB, with a test through the VST3 exporter that plays a note. `--no-page`
+  leaves out either kind's page. Each kind is a folder of its own in the
+  template, with its code, its tests and its page's parameter map, and Rust
+  data beside them: the names its code uses, which a plugin's type may not
+  take, and the values of the shared files' `{{kind.<field>}}` placeholders. A
+  kind's file replaces a shared file at the same path, and a template file's
+  `{{#page}}` lines are written only with the page and its `{{^page}}` lines
+  only without it. The kinds share the JUCE settings' test. A test, in the
+  full CI run on Windows, Linux and macOS, writes each kind with its page and
+  without it, with this checkout's crates, builds it with warnings denied,
+  checks it against rustfmt and runs its tests, and checks a page's parameter
+  map against its declarations.
 - **`dev`** runs the plugin while its author edits it (D110): its standalone
   binary, a `bin` target that needs the crate's `standalone` feature, in debug
   by default. It refuses at once, before any build, on a system where the app
@@ -3685,7 +3692,12 @@ lockfile copied into it. An environment variable in place of the argument would
 be missing from the app's usage. A folder in place of the file, which the app
 would fill with every file that it generates for the page, waits for a second
 such file. `cargo hapto build` alone as the CI check would build the whole
-release bundle.
+release bundle. For `init`'s choices, the alternatives were a flag for each
+kind, such as `--instrument`, which a new kind would add to, and questions
+asked in a terminal when `init` has no arguments, a second way to give the
+same answers. A kind's values in a `kind.toml`, read when `init` runs, would
+turn a mistake in Hapto's own source into an error at run time, where Rust
+data fails to compile.
 
 [History](decision-history.md#d109-the-plugin-authors-command)
 

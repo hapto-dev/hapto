@@ -1,7 +1,15 @@
-//! `cargo hapto init`: a new plugin crate, from the template in `template/`:
-//! a gain in dB and a bypass, its page, a standalone binary, and a test
-//! through the VST3 exporter. `cargo hapto dev` runs the binary, which also
-//! writes the page's parameter map.
+//! `cargo hapto init`: a new plugin crate, from the template in `template/`.
+//! The plugin is of one kind, an effect or an instrument (`--kind`), with its
+//! page in the host's window unless `--no-page`, a standalone binary, and a
+//! test through the VST3 exporter. `cargo hapto dev` runs the binary, which
+//! also writes the page's parameter map.
+//!
+//! The crate gets the files that every plugin gets (`template/`), but the
+//! page's (`build.rs` and `page/`) only with its page, and its kind's own,
+//! from the kind's folder (`template/effect/`, `template/instrument/`). A
+//! kind's file replaces a shared file at the same path. A [`KindTemplate`]
+//! fills the shared files' `{{kind.<field>}}` placeholders, so a new kind is
+//! a folder, a variant of [`Kind`] and its `KindTemplate`.
 //!
 //! The plugin's identity comes from the folder's name, or the flags: its
 //! crate, its type, the name hosts show, its vendor, its reverse-DNS id, a
@@ -23,22 +31,18 @@ use anyhow::{Context as _, Result, bail};
 
 use crate::bundle;
 
-/// Each file the template writes: where it goes in the new crate, and its
-/// text.
-pub(crate) const FILES: &[(&str, &str)] = &[
+/// The files that every plugin crate gets, whatever its kind: where each
+/// goes in the new crate, and its text. The page's files, which
+/// [`is_page_file`] tells apart, come only with the page.
+const COMMON: &[(&str, &str)] = &[
     ("Cargo.toml", include_str!("../template/Cargo.toml.tmpl")),
     ("README.md", include_str!("../template/README.md.tmpl")),
     (".gitignore", include_str!("../template/gitignore.tmpl")),
-    ("build.rs", include_str!("../template/build.rs.tmpl")),
-    ("src/lib.rs", include_str!("../template/src/lib.rs.tmpl")),
     (
         "src/bin/standalone.rs",
         include_str!("../template/src/bin/standalone.rs.tmpl"),
     ),
-    (
-        "tests/plugin.rs",
-        include_str!("../template/tests/plugin.rs.tmpl"),
-    ),
+    ("build.rs", include_str!("../template/build.rs.tmpl")),
     (
         "page/package.json",
         include_str!("../template/page/package.json.tmpl"),
@@ -63,87 +67,193 @@ pub(crate) const FILES: &[(&str, &str)] = &[
         "page/src/styles.css",
         include_str!("../template/page/src/styles.css.tmpl"),
     ),
-    (
-        "page/src/generated/params.ts",
-        include_str!("../template/page/src/generated/params.ts.tmpl"),
-    ),
 ];
 
-/// Each file that the instrument template writes, with MIDI in, no audio in
-/// and no page, as [`FILES`] holds the effect's.
-pub(crate) const INSTRUMENT_FILES: &[(&str, &str)] = &[
-    (
-        "Cargo.toml",
-        include_str!("../template/instrument/Cargo.toml.tmpl"),
-    ),
-    (
-        "README.md",
-        include_str!("../template/instrument/README.md.tmpl"),
-    ),
-    (".gitignore", include_str!("../template/gitignore.tmpl")),
-    (
-        "src/lib.rs",
-        include_str!("../template/instrument/src/lib.rs.tmpl"),
-    ),
-    (
-        "src/bin/standalone.rs",
-        include_str!("../template/instrument/src/bin/standalone.rs.tmpl"),
-    ),
-    (
-        "tests/plugin.rs",
-        include_str!("../template/instrument/tests/plugin.rs.tmpl"),
-    ),
-];
+/// Whether the file at `path` in a new crate is one of its page's, which it
+/// gets only with the page.
+fn is_page_file(path: &str) -> bool {
+    path == "build.rs" || path.starts_with("page/")
+}
+
+/// What a kind of plugin brings to the template: its own files, the names
+/// its code uses, and the values of the shared files' `{{kind.<field>}}`
+/// placeholders.
+#[derive(Debug)]
+struct KindTemplate {
+    /// The kind's own files, from its folder in `template/`.
+    files: &'static [(&'static str, &'static str)],
+    /// The names that the kind's own code uses beside those in [`TAKEN`].
+    taken: &'static [&'static str],
+    /// The package's description, after the plugin's name.
+    description: &'static str,
+    /// The plugin's category, as `[package.metadata.hapto]` names it.
+    category: &'static str,
+    /// The sentence of the standalone binary's doc that says what the app
+    /// plays.
+    app: &'static str,
+    /// The README's paragraphs about the kind, from its `about.md`.
+    about: &'static str,
+    /// The key of the parameter that the page's slider moves.
+    slider: &'static str,
+}
+
+/// The effect: a gain in dB and a bypass.
+const EFFECT: KindTemplate = KindTemplate {
+    files: &[
+        (
+            "src/lib.rs",
+            include_str!("../template/effect/src/lib.rs.tmpl"),
+        ),
+        (
+            "tests/plugin.rs",
+            include_str!("../template/effect/tests/plugin.rs.tmpl"),
+        ),
+        (
+            "page/src/generated/params.ts",
+            include_str!("../template/effect/page/src/generated/params.ts.tmpl"),
+        ),
+    ],
+    taken: &["Changes", "Stereo"],
+    description: "a gain in dB and a bypass",
+    category: "effect",
+    app: "A test signal plays through it to the audio output.",
+    about: include_str!("../template/effect/about.md"),
+    slider: "gain",
+};
+
+/// The instrument: a sine for each note, at a level in dB, and a bypass.
+const INSTRUMENT: KindTemplate = KindTemplate {
+    files: &[
+        (
+            "src/lib.rs",
+            include_str!("../template/instrument/src/lib.rs.tmpl"),
+        ),
+        (
+            "tests/plugin.rs",
+            include_str!("../template/instrument/tests/plugin.rs.tmpl"),
+        ),
+        (
+            "page/src/generated/params.ts",
+            include_str!("../template/instrument/page/src/generated/params.ts.tmpl"),
+        ),
+    ],
+    taken: &[
+        "BusEvent",
+        "Expression",
+        "NoteOff",
+        "NoteOn",
+        "Play",
+        "Poly",
+        "Sine",
+        "StereoOut",
+        "TAU",
+        "Voice",
+        "VoiceAudio",
+    ],
+    description: "a sine for each note a MIDI keyboard plays",
+    category: "instrument",
+    app: "Every MIDI input that the computer has plays it, to the audio output.",
+    about: include_str!("../template/instrument/about.md"),
+    slider: "level",
+};
+
+/// A kind of plugin that `init` writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum Kind {
+    /// Audio in and out: a gain in dB and a bypass.
+    Effect,
+    /// MIDI in and audio out: a sine for each note, at a level in dB, and a
+    /// bypass.
+    Instrument,
+}
+
+impl Kind {
+    /// Returns what the kind brings to the template.
+    fn template(self) -> &'static KindTemplate {
+        match self {
+            Kind::Effect => &EFFECT,
+            Kind::Instrument => &INSTRUMENT,
+        }
+    }
+}
+
+/// What `init` writes: a plugin of one kind, with its page or without.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Template {
+    /// The plugin's kind.
+    pub(crate) kind: Kind,
+    /// Whether the plugin has a page in the host's window.
+    pub(crate) page: bool,
+}
+
+impl Template {
+    /// Returns each file of the template: where it goes in the new crate,
+    /// and its text, which [`NewCrate::render`] fills. A kind's file
+    /// replaces a shared file at the same path.
+    pub(crate) fn files(self) -> Vec<(&'static str, &'static str)> {
+        let wanted = |(path, _): &(&str, &str)| self.page || !is_page_file(path);
+        let own: Vec<(&str, &str)> = self
+            .kind
+            .template()
+            .files
+            .iter()
+            .copied()
+            .filter(wanted)
+            .collect();
+        let mut files: Vec<(&str, &str)> = COMMON
+            .iter()
+            .copied()
+            .filter(wanted)
+            .filter(|(path, _)| own.iter().all(|(own, _)| own != path))
+            .collect();
+        files.extend(own);
+        files
+    }
+
+    /// Returns whether a type named `name` would clash with a name that
+    /// the template's code uses.
+    fn takes(self, name: &str) -> bool {
+        TAKEN.contains(&name) || self.kind.template().taken.contains(&name)
+    }
+}
 
 /// What the template appends to a plugin's type for the other types it
 /// makes: its parameters and its processor.
 const MADE: [&str; 3] = ["", "Params", "Processor"];
 
-/// Names that no type the template names after the plugin may take:
+/// Names that no type the template names after the plugin may take, of
+/// whatever kind, beside those of the kind's own ([`KindTemplate::taken`]):
 ///
-/// - The imports of the template's Rust files, and of the `juce_settings`
-///   test that `cargo hapto juce` adds, which a test reads.
-/// - The types it defines beside the plugin's.
-/// - The names from Rust's prelude that it uses, which the type would shadow.
+/// - The imports of the `juce_settings` test that `cargo hapto juce` adds,
+///   and those that every kind's code imports, which a test reads.
+/// - The names from Rust's prelude that every kind uses, which the type
+///   would shadow.
 /// - `Self`.
 const TAKEN: &[&str] = &[
     "Block",
     "Bool",
     "Box",
-    "BusEvent",
-    "Changes",
     "Clone",
     "Debug",
     "Editor",
-    "Expression",
     "Float",
-    "NoteOff",
-    "NoteOn",
     "Ok",
     "Option",
     "Page",
     "Params",
     "Parts",
     "Path",
-    "Play",
     "Plugin",
-    "Poly",
     "PluginInfo",
     "ProcessSetup",
     "Processor",
     "Refused",
     "Result",
     "Self",
-    "Sine",
     "Size",
     "Status",
-    "Stereo",
-    "StereoOut",
-    "TAU",
     "TestHost",
     "UiParams",
-    "Voice",
-    "VoiceAudio",
 ];
 
 /// Rust's keywords, of edition 2024, reserved ones included: a one-word
@@ -191,10 +301,23 @@ pub(crate) struct Options {
     /// The Hapto checkout to take the crates from.
     #[arg(long, value_name = "CHECKOUT")]
     pub(crate) hapto: Option<PathBuf>,
-    /// An instrument in place of the gain, with MIDI in, no audio in, a sine
-    /// for each note and no page.
+    /// The kind of plugin.
+    #[arg(long, value_enum, default_value_t = Kind::Effect)]
+    pub(crate) kind: Kind,
+    /// Leaves out the page in the host's window, so a host shows its own
+    /// controls for the parameters.
     #[arg(long)]
-    pub(crate) instrument: bool,
+    pub(crate) no_page: bool,
+}
+
+impl Options {
+    /// Returns the template that the flags choose.
+    pub(crate) fn template(&self) -> Template {
+        Template {
+            kind: self.kind,
+            page: !self.no_page,
+        }
+    }
 }
 
 /// Who the new plugin is, and the names its code uses.
@@ -221,15 +344,16 @@ pub(crate) struct Identity {
 }
 
 impl Identity {
-    /// Makes the identity for a crate in a folder named `folder`, with the
-    /// flags' `name`, `vendor` and `id` where given, and the 16 bytes
-    /// `random` for the class id and the AU subtype.
+    /// Makes the identity for a crate of `template` in a folder named
+    /// `folder`, with the flags' `name`, `vendor` and `id` where given, and
+    /// the 16 bytes `random` for the class id and the AU subtype.
     ///
     /// # Errors
     ///
     /// Returns which name cannot be used, and why.
     pub(crate) fn new(
         folder: &str,
+        template: Template,
         name: Option<&str>,
         vendor: Option<&str>,
         id: Option<&str>,
@@ -238,7 +362,7 @@ impl Identity {
         let crate_name = crate_name(folder)?;
         let type_name: String = crate_name.split('-').map(capitalized).collect();
         let made = MADE.map(|suffix| format!("{type_name}{suffix}"));
-        if let Some(taken) = made.iter().find(|made| TAKEN.contains(&made.as_str())) {
+        if let Some(taken) = made.iter().find(|made| template.takes(made)) {
             bail!(
                 "a plugin named from {folder:?} would make the type {taken}, which the \
                  template's code uses already: pick another folder name"
@@ -394,26 +518,81 @@ pub(crate) fn class_id(mut random: [u8; 16]) -> String {
     )
 }
 
-/// Returns `text` with each placeholder of the template filled: the
-/// identity's, and `{{hapto}}`, the checkout's path with `/` between its
-/// parts.
-pub(crate) fn render(text: &str, identity: &Identity, hapto: &str) -> String {
-    [
-        ("{{crate}}", identity.crate_name.as_str()),
-        ("{{lib}}", &identity.lib),
-        ("{{type}}", &identity.type_name),
-        ("{{name}}", &identity.name),
-        ("{{vendor}}", &identity.vendor),
-        ("{{id}}", &identity.id),
-        ("{{class_id}}", &identity.class_id),
-        ("{{subtype}}", &identity.subtype),
-        ("{{manufacturer}}", &identity.manufacturer),
-        ("{{hapto}}", hapto),
-    ]
-    .iter()
-    .fold(text.to_owned(), |text, (key, value)| {
-        text.replace(key, value)
-    })
+/// The crate that `init` writes: its template, and the value of each of
+/// the template's placeholders.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NewCrate {
+    /// What it is made from.
+    template: Template,
+    /// Each placeholder and its value, the kind's first, so a value of the
+    /// kind's may hold one of the identity's placeholders, such as
+    /// `{{name}}`.
+    values: Vec<(String, String)>,
+}
+
+impl NewCrate {
+    /// Returns the crate of `template` for the plugin `identity`, with its
+    /// Hapto crates from the checkout at `hapto`, whose path is written with
+    /// `/` between its parts.
+    pub(crate) fn new(identity: &Identity, template: Template, hapto: &str) -> NewCrate {
+        let kind = template.kind.template();
+        let values = [
+            ("kind.description", kind.description),
+            ("kind.category", kind.category),
+            ("kind.app", kind.app),
+            ("kind.about", kind.about.trim_end()),
+            ("kind.slider", kind.slider),
+            ("crate", &identity.crate_name),
+            ("lib", &identity.lib),
+            ("type", &identity.type_name),
+            ("name", &identity.name),
+            ("vendor", &identity.vendor),
+            ("id", &identity.id),
+            ("class_id", &identity.class_id),
+            ("subtype", &identity.subtype),
+            ("manufacturer", &identity.manufacturer),
+            ("hapto", hapto),
+        ];
+        NewCrate {
+            template,
+            values: values
+                .map(|(key, value)| (placeholder(key), value.to_owned()))
+                .to_vec(),
+        }
+    }
+
+    /// Returns `text` with each section kept or left out, as [`sections`]
+    /// says, and each placeholder filled.
+    pub(crate) fn render(&self, text: &str) -> String {
+        let kept = sections(text, self.template.page);
+        self.values
+            .iter()
+            .fold(kept, |text, (key, value)| text.replace(key, value))
+    }
+}
+
+/// Returns the placeholder of `key` in the template's text: `{{key}}`.
+fn placeholder(key: &str) -> String {
+    format!("{{{{{key}}}}}")
+}
+
+/// Returns `text` with the lines of its sections kept or left out: those
+/// between `{{#page}}` and `{{/page}}` only when `page`, and those between
+/// `{{^page}}` and `{{/page}}` only when not. Each marker is a line of its
+/// own, which is left out.
+fn sections(text: &str, page: bool) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut keep = true;
+    for line in text.split_inclusive('\n') {
+        match line.trim() {
+            "{{#page}}" => keep = page,
+            "{{^page}}" => keep = !page,
+            "{{/page}}" => keep = true,
+            _ if keep => kept.push_str(line),
+            _ => {}
+        }
+    }
+    kept
 }
 
 /// Runs `cargo hapto init` with `options`.
@@ -424,22 +603,19 @@ pub(crate) fn render(text: &str, identity: &Identity, hapto: &str) -> String {
 /// cannot use, no checkout.
 pub(crate) fn run(options: &Options) -> Result<()> {
     let folder_name = folder_name(&options.folder)?;
+    let template = options.template();
     let mut random = [0_u8; 16];
     getrandom::fill(&mut random).context("random bytes for the class id")?;
     let identity = Identity::new(
         &folder_name,
+        template,
         options.name.as_deref(),
         options.vendor.as_deref(),
         options.id.as_deref(),
         random,
     )?;
     let hapto = checkout(options.hapto.as_deref())?;
-    let files = if options.instrument {
-        INSTRUMENT_FILES
-    } else {
-        FILES
-    };
-    write(&options.folder, &identity, &hapto, files)?;
+    write(&options.folder, &NewCrate::new(&identity, template, &hapto))?;
     println!(
         "wrote {} ({}, {}) in {}\n\nnext:\n{}  cargo hapto dev",
         identity.name,
@@ -509,13 +685,13 @@ pub(crate) fn checkout(checkout: Option<&Path>) -> Result<String> {
     Ok(dir.to_string_lossy().replace('\\', "/"))
 }
 
-/// Writes the template into `folder`, which must be new or empty.
+/// Writes `new_crate` into `folder`, which must be new or empty.
 ///
 /// # Errors
 ///
 /// Returns why it did not: a folder with something in it, or a write that
 /// failed.
-fn write(folder: &Path, identity: &Identity, hapto: &str, files: &[(&str, &str)]) -> Result<()> {
+fn write(folder: &Path, new_crate: &NewCrate) -> Result<()> {
     // A folder with only `.git` in it is empty still, as after `git init`.
     let has_files = fs::read_dir(folder)
         .is_ok_and(|mut entries| entries.any(|e| e.is_ok_and(|e| e.file_name() != ".git")));
@@ -525,13 +701,12 @@ fn write(folder: &Path, identity: &Identity, hapto: &str, files: &[(&str, &str)]
             folder.display()
         );
     }
-    for (path, text) in files {
+    for (path, text) in new_crate.template.files() {
         let file = folder.join(path);
         if let Some(parent) = file.parent() {
             fs::create_dir_all(parent).with_context(|| parent.display().to_string())?;
         }
-        fs::write(&file, render(text, identity, hapto))
-            .with_context(|| file.display().to_string())?;
+        fs::write(&file, new_crate.render(text)).with_context(|| file.display().to_string())?;
     }
     Ok(())
 }

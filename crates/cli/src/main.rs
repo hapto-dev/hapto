@@ -53,8 +53,9 @@ struct Cli {
 /// The commands.
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Write a new plugin crate in a folder: a gain with a bypass, its page, a
-    /// standalone binary and tests, with fresh ids.
+    /// Write a new plugin crate in a folder: an effect, or the kind that
+    /// `--kind` names, with its page unless `--no-page`, a standalone binary
+    /// and tests, with fresh ids.
     ///
     /// The folder is new, empty, or holds `.git` alone; `.` is the current
     /// one. The crate takes its names from the folder's. Its Hapto crates

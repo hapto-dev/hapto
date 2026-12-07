@@ -1,6 +1,6 @@
 [package]
 name = "{{crate}}"
-description = "{{name}}: a gain with a bypass, and its page in the host's window"
+description = "{{name}}: {{kind.description}}"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -19,7 +19,7 @@ vendor = "{{vendor}}"
 id = "{{id}}"
 vst3-class-id = "{{class_id}}"
 au-codes = { subtype = "{{subtype}}", manufacturer = "{{manufacturer}}" }
-category = "effect"
+category = "{{kind.category}}"
 
 [lib]
 # The cdylib is the VST3 module, and on macOS the Audio Unit's module as
@@ -36,8 +36,8 @@ au = ["hapto-host/au"]
 # The C interface's one symbol, for the JUCE adapter, which defines the VST3
 # entry points itself: built without `vst3`.
 cabi = ["hapto-host/cabi"]
-# The plugin as an app of its own, which `cargo hapto dev` runs and which
-# writes the page's parameter map. The module never links it.
+# The plugin as an app of its own, which `cargo hapto dev` runs. The module
+# never links it.
 standalone = ["dep:hapto-standalone"]
 
 # Hapto's crates, from the checkout `cargo hapto init` was given. Point every
@@ -46,11 +46,13 @@ standalone = ["dep:hapto-standalone"]
 hapto-host = { path = "{{hapto}}/crates/host", features = ["manifest"] }
 hapto-params = { path = "{{hapto}}/crates/params", features = ["derive"] }
 hapto-standalone = { path = "{{hapto}}/crates/standalone", optional = true }
+{{#page}}
 hapto-webview = { path = "{{hapto}}/crates/webview" }
 
 # Embeds the page (`build.rs`).
 [build-dependencies]
 hapto-build = { path = "{{hapto}}/crates/build" }
+{{/page}}
 
 [dev-dependencies]
 hapto-host = { path = "{{hapto}}/crates/host", features = ["vst3", "cabi", "test-host"] }
