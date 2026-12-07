@@ -2,6 +2,7 @@
 //! it lists, a block at a gain the host sets, and its saved block.
 
 use hapto_host::vst3::{Refused, TestHost};
+
 use {{lib}}::{{type}};
 
 #[test]
@@ -23,7 +24,11 @@ fn a_block_plays_at_the_gain_the_host_sends() -> Result<(), Refused> {
     let (mut left, mut right) = ([1.0_f32; 64], [1.0_f32; 64]);
     // -6 dB, as the host's 0 to 1 for -60 to 12 dB.
     let minus_six = host.normalize(gain, -6.0);
-    host.process_in_place(&mut [&mut left[..], &mut right[..]], 64, &[(gain, minus_six)])?;
+    host.process_in_place(
+        &mut [&mut left[..], &mut right[..]],
+        64,
+        &[(gain, minus_six)],
+    )?;
     assert!((left[0] - 0.501).abs() < 1e-3, "{}", left[0]);
     Ok(())
 }

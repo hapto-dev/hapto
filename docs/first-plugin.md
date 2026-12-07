@@ -768,7 +768,10 @@ cargo hapto dev
 `init` writes a smaller plugin than the gain, in a folder of its own: a gain
 in dB and a bypass, its page with one slider, the standalone binary of
 section 11, which writes the page's parameter map, and a test through the VST3
-exporter (section 8). The crate is a
+exporter (section 8). `--kind instrument` writes an instrument instead, a sine
+at a level in dB for each note that a MIDI keyboard plays, and `--no-page`
+leaves out the page of either kind, so a host shows its own controls. The
+crate is a
 workspace of its own; delete its `[workspace]` table to make it a member of
 another. Its identity comes from the folder's name and the flags: the
 package, the type (`MyPlugin`), the name hosts show (`--name`, `My Plugin`

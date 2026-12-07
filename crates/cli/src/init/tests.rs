@@ -1,17 +1,46 @@
 //! `cargo hapto init` makes a plugin's identity from its folder's name and
-//! its flags, writes fresh ids, fills every placeholder of the template, and
-//! writes only into a new or empty folder.
+//! its flags, writes fresh ids, writes each kind with its page or without
+//! it, fills every placeholder of the template, and writes only into a new
+//! or empty folder.
 
 use std::path::{Path, PathBuf};
 
+use clap::ValueEnum as _;
+
 use super::{
-    CRATES, FILES, INSTRUMENT_FILES, Identity, Options, TAKEN, au_code, cd_line, class_id,
-    crate_name, folder_name, render, write,
+    COMMON, CRATES, Identity, Kind, NewCrate, Options, TAKEN, Template, au_code, cd_line, class_id,
+    crate_name, folder_name, sections, write,
 };
 use crate::tests::temp;
 
+/// What `init` writes with no flags: an effect, with its page.
+const DEFAULT: Template = Template {
+    kind: Kind::Effect,
+    page: true,
+};
+
 fn identity(folder: &str) -> Identity {
-    Identity::new(folder, None, None, None, [7; 16]).expect("an identity")
+    Identity::new(folder, DEFAULT, None, None, None, [7; 16]).expect("an identity")
+}
+
+/// Every template that `init` writes: each kind, with its page and without.
+fn templates() -> Vec<Template> {
+    Kind::value_variants()
+        .iter()
+        .flat_map(|&kind| [true, false].map(|page| Template { kind, page }))
+        .collect()
+}
+
+/// Every file of every template, each once.
+fn every_file() -> Vec<(&'static str, &'static str)> {
+    let mut files: Vec<(&str, &str)> = templates().into_iter().flat_map(Template::files).collect();
+    files.sort_unstable();
+    files.dedup();
+    files
+}
+
+fn new_crate(name: &str, template: Template) -> NewCrate {
+    NewCrate::new(&identity(name), template, "C:/src/hapto")
 }
 
 #[test]
@@ -22,9 +51,29 @@ fn the_folder_and_flags_are_read() {
     assert_eq!(options.folder, Path::new("my-plugin"));
     assert_eq!(options.name.as_deref(), Some("My Plugin"));
     assert_eq!(options.hapto, Some(PathBuf::from("../hapto")));
+    assert_eq!(options.kind, Kind::Effect, "an effect by default");
+    assert!(!options.no_page, "with its page by default");
+    let options = parse(&["my-synth", "--kind", "instrument", "--no-page"]).expect("valid");
+    assert_eq!((options.kind, options.no_page), (Kind::Instrument, true));
     assert!(parse(&[]).is_err(), "no folder");
     assert!(parse(&["a", "b"]).is_err(), "two folders");
     assert!(parse(&["a", "--name"]).is_err(), "no name");
+    assert!(parse(&["a", "--kind", "synth"]).is_err(), "no such kind");
+}
+
+#[test]
+fn the_flags_choose_the_template() {
+    let parse = crate::parse_as::<Options>;
+    let template = |args: &[&str]| parse(args).expect("valid").template();
+    assert_eq!(template(&["a"]), DEFAULT);
+    let instrument = template(&["a", "--kind", "instrument", "--no-page"]);
+    assert_eq!(
+        instrument,
+        Template {
+            kind: Kind::Instrument,
+            page: false
+        }
+    );
 }
 
 #[test]
@@ -47,6 +96,7 @@ fn a_folders_name_gives_the_crate_its_type_and_its_names() {
 fn the_flags_name_the_plugin_its_vendor_and_its_id() {
     let made = Identity::new(
         "tone",
+        DEFAULT,
         Some("Tone Shaper"),
         Some("Acme Audio"),
         Some("io.acme.tone"),
@@ -65,15 +115,15 @@ fn the_flags_name_the_plugin_its_vendor_and_its_id() {
 fn names_the_template_cannot_take_are_refused() {
     for folder in ["2fast", "---", "", "plugin", "self"] {
         assert!(
-            Identity::new(folder, None, None, None, [0; 16]).is_err(),
+            Identity::new(folder, DEFAULT, None, None, None, [0; 16]).is_err(),
             "{folder:?}"
         );
     }
-    let quoted = Identity::new("tone", Some("Tone \"Pro\""), None, None, [0; 16]);
+    let quoted = Identity::new("tone", DEFAULT, Some("Tone \"Pro\""), None, None, [0; 16]);
     assert!(quoted.is_err(), "a quote would end a string");
     for id in ["tone", "com..tone", "Com.Acme.Tone", "com.acme.tone!"] {
         assert!(
-            Identity::new("tone", None, None, Some(id), [0; 16]).is_err(),
+            Identity::new("tone", DEFAULT, None, None, Some(id), [0; 16]).is_err(),
             "{id}"
         );
     }
@@ -102,14 +152,33 @@ fn names_the_generated_code_could_not_compile_are_refused() {
         "hapto-build",
     ] {
         assert!(
-            Identity::new(folder, None, None, None, [0; 16]).is_err(),
+            Identity::new(folder, DEFAULT, None, None, None, [0; 16]).is_err(),
             "{folder:?}"
         );
     }
     for folder in ["my-loop", "type-one", "gain"] {
         assert!(
-            Identity::new(folder, None, None, None, [0; 16]).is_ok(),
+            Identity::new(folder, DEFAULT, None, None, None, [0; 16]).is_ok(),
             "{folder:?}"
+        );
+    }
+}
+
+/// A name that only another kind's code uses is free.
+#[test]
+fn each_kind_refuses_the_names_of_its_own_code() {
+    let instrument = Template {
+        kind: Kind::Instrument,
+        page: true,
+    };
+    for folder in ["voice", "sine", "poly"] {
+        assert!(
+            Identity::new(folder, DEFAULT, None, None, None, [0; 16]).is_ok(),
+            "an effect named {folder:?}"
+        );
+        assert!(
+            Identity::new(folder, instrument, None, None, None, [0; 16]).is_err(),
+            "an instrument named {folder:?}"
         );
     }
 }
@@ -151,39 +220,47 @@ fn imported(text: &str) -> Vec<String> {
 fn a_new_crate_carries_no_juce_files() {
     // `cargo hapto juce` writes them the first time it runs, so a crate that
     // never builds through JUCE has no settings to keep up to date.
-    for (path, _) in FILES.iter().chain(INSTRUMENT_FILES) {
+    for (path, _) in every_file() {
         assert!(!path.contains("juce"), "{path}");
     }
 }
 
-/// Each Rust file that a template writes into a plugin crate: `init`'s, and
-/// the `juce_settings` test that `cargo hapto juce` adds.
-fn rust_templates() -> Vec<(&'static str, &'static str)> {
+/// Each Rust file that `kind`'s crates get, with its page and without, and
+/// the `juce_settings` test that `cargo hapto juce` adds to any.
+fn rust_files(kind: Kind) -> Vec<(&'static str, &'static str)> {
     let juce = ("tests/juce_settings.rs", crate::juce::SETTINGS_TEST);
-    let files = FILES.iter().chain(INSTRUMENT_FILES).copied();
-    let rust = files.filter(|(path, _)| path.ends_with(".rs"));
-    rust.chain([juce]).collect()
+    let mut files: Vec<(&str, &str)> = [true, false]
+        .into_iter()
+        .flat_map(|page| Template { kind, page }.files())
+        .filter(|(path, _)| path.ends_with(".rs"))
+        .chain([juce])
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    files
 }
 
 #[test]
 fn every_type_a_template_file_imports_is_taken() {
     let mut read = 0;
-    for (path, text) in rust_templates() {
-        for name in imported(text) {
-            assert!(TAKEN.contains(&name.as_str()), "{path} imports {name}");
-            read += 1;
+    for &kind in Kind::value_variants() {
+        let template = Template { kind, page: true };
+        for (path, text) in rust_files(kind) {
+            for name in imported(text) {
+                assert!(template.takes(&name), "{kind:?}: {path} imports {name}");
+                read += 1;
+            }
         }
     }
-    assert!(read > 20, "the imports were read: {read}");
+    assert!(read > 40, "the imports were read: {read}");
 }
 
 /// A new crate named as one of Hapto's that the template depends on would
 /// collide with it in the lockfile, so each one must be a refused name.
 #[test]
 fn every_hapto_crate_a_template_depends_on_is_a_refused_name() {
-    let manifests = FILES
-        .iter()
-        .chain(INSTRUMENT_FILES)
+    let manifests = every_file()
+        .into_iter()
         .filter(|(path, _)| *path == "Cargo.toml");
     let mut read = 0;
     for (_, manifest) in manifests {
@@ -196,30 +273,47 @@ fn every_hapto_crate_a_template_depends_on_is_a_refused_name() {
             }
         }
     }
-    assert!(read > 8, "the dependencies were read: {read}");
+    assert!(read > 6, "the dependencies were read: {read}");
 }
 
 /// A name that no template uses any more refuses a plugin's name for no
-/// reason.
+/// reason. A name that every kind takes is one that every kind's code uses,
+/// or the `juce_settings` test does, and a kind's own is one its code uses.
 #[test]
 fn every_taken_name_is_one_a_template_file_uses() {
-    let rust: Vec<&str> = rust_templates().into_iter().map(|(_, text)| text).collect();
     let words = |text: &'static str| {
         text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
             .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
     };
-    for name in TAKEN {
-        let used = rust
+    let uses = |kind: Kind, name: &str| {
+        rust_files(kind)
             .iter()
-            .any(|text| words(text).any(|word| word == *name));
-        assert!(used, "no template file uses {name}");
+            .any(|(_, text)| words(text).contains(&name))
+    };
+    let juce = words(crate::juce::SETTINGS_TEST);
+    for name in TAKEN {
+        let shared = Kind::value_variants().iter().all(|&kind| uses(kind, name));
+        assert!(
+            shared || juce.contains(name),
+            "{name} is taken for every kind, but some kind doesn't use it"
+        );
+    }
+    for &kind in Kind::value_variants() {
+        for name in kind.template().taken {
+            assert!(
+                uses(kind, name),
+                "{kind:?} takes {name}, which it doesn't use"
+            );
+            assert!(!TAKEN.contains(name), "{kind:?} takes {name} twice");
+        }
     }
 }
 
 #[test]
 fn the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s() {
-    let one = Identity::new("compressor", None, None, None, [1; 16]).expect("an identity");
-    let two = Identity::new("compander", None, None, None, [2; 16]).expect("an identity");
+    let one = Identity::new("compressor", DEFAULT, None, None, None, [1; 16]).expect("an identity");
+    let two = Identity::new("compander", DEFAULT, None, None, None, [2; 16]).expect("an identity");
     assert_ne!(one.subtype, two.subtype, "two plugins of one vendor");
     assert_eq!(one.manufacturer, two.manufacturer, "one vendor's code");
     for made in [&one, &two] {
@@ -250,29 +344,192 @@ fn an_au_code_is_four_characters_with_a_capital() {
 
 #[test]
 fn every_placeholder_of_every_file_is_filled() {
-    let made = identity("my-plugin");
-    for (path, text) in FILES.iter().chain(INSTRUMENT_FILES) {
-        let rendered = render(text, &made, "C:/src/hapto");
-        assert!(!rendered.contains("{{"), "{path} keeps a placeholder");
+    for template in templates() {
+        let new_crate = new_crate("my-plugin", template);
+        for (path, text) in template.files() {
+            let rendered = new_crate.render(text);
+            assert!(
+                !rendered.contains("{{"),
+                "{template:?}: {path} keeps a placeholder"
+            );
+        }
     }
-    let manifest = render(FILES[0].1, &made, "C:/src/hapto");
+    let made = identity("my-plugin");
+    let instrument = Template {
+        kind: Kind::Instrument,
+        page: true,
+    };
+    let manifest = new_crate("my-plugin", instrument).render(COMMON[0].1);
     assert!(manifest.contains("name = \"my-plugin\""));
     assert!(manifest.contains(&format!("vst3-class-id = \"{}\"", made.class_id)));
     assert!(manifest.contains("path = \"C:/src/hapto/crates/host\""));
+    assert!(manifest.contains("category = \"instrument\""), "the kind's");
+    assert!(manifest.contains("crates/webview"), "the page's");
+}
+
+#[test]
+fn a_page_s_sections_are_written_with_the_page_alone() {
+    let text = "a\n{{#page}}\nwith\n{{/page}}\n{{^page}}\nwithout\n{{/page}}\nb\n";
+    assert_eq!(sections(text, true), "a\nwith\nb\n");
+    assert_eq!(sections(text, false), "a\nwithout\nb\n");
+    assert_eq!(sections("no sections", true), "no sections");
+}
+
+/// A section left open would leave out the rest of its file, and one inside
+/// another isn't read as one.
+#[test]
+fn every_section_of_every_file_is_closed() {
+    for (path, text) in every_file() {
+        let mut open = false;
+        for line in text.lines().map(str::trim) {
+            match line {
+                "{{#page}}" | "{{^page}}" => {
+                    assert!(!open, "{path}: a section inside another");
+                    open = true;
+                }
+                "{{/page}}" => {
+                    assert!(open, "{path}: a section closed that isn't open");
+                    open = false;
+                }
+                _ => assert!(
+                    !line.contains("{{#") && !line.contains("{{^") && !line.contains("{{/"),
+                    "{path}: a marker that isn't a line of its own: {line}"
+                ),
+            }
+        }
+        assert!(!open, "{path}: a section left open");
+    }
+}
+
+#[test]
+fn each_kind_is_written_with_its_own_files_and_the_page_s_when_asked() {
+    for template in templates() {
+        let files: Vec<&str> = template.files().iter().map(|(path, _)| *path).collect();
+        for path in [
+            "Cargo.toml",
+            "src/lib.rs",
+            "src/bin/standalone.rs",
+            "tests/plugin.rs",
+        ] {
+            assert!(files.contains(&path), "{template:?}: {path}");
+        }
+        let page = [
+            "build.rs",
+            "page/src/main.tsx",
+            "page/src/generated/params.ts",
+        ];
+        for path in page {
+            assert_eq!(files.contains(&path), template.page, "{template:?}: {path}");
+        }
+        let mut unique = files.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            files.len(),
+            "{template:?}: a file written twice"
+        );
+    }
+}
+
+/// A value of a kind's that no shared file names reaches no crate.
+#[test]
+fn every_kind_placeholder_is_one_a_shared_file_names() {
+    let shared: Vec<&str> = COMMON.iter().map(|(_, text)| *text).collect();
+    for template in templates() {
+        let new_crate = new_crate("my-plugin", template);
+        for (key, _) in &new_crate.values {
+            if key.starts_with("{{kind.") {
+                assert!(shared.iter().any(|text| text.contains(key)), "{key}");
+            }
+        }
+    }
+}
+
+/// The page's slider moves the parameter that the kind names, so the kind's
+/// code declares it and its map lists it.
+#[test]
+fn each_kind_s_slider_moves_a_parameter_that_it_declares() {
+    for &kind in Kind::value_variants() {
+        let template = Template { kind, page: true };
+        let key = kind.template().slider;
+        let file = |wanted: &str| {
+            template
+                .files()
+                .into_iter()
+                .find(|(path, _)| *path == wanted)
+                .map(|(_, text)| text)
+                .expect(wanted)
+        };
+        let code: String = file("src/lib.rs").split_whitespace().collect();
+        assert!(
+            code.contains(&format!("#[param(\"{key}\",")),
+            "{kind:?}: {key}"
+        );
+        let listed = format!("  \"{key}\": {{");
+        assert!(
+            file("page/src/generated/params.ts").contains(&listed),
+            "{kind:?}: {key}"
+        );
+    }
+}
+
+/// A crate without its page builds no web view: nothing it gets names one.
+#[test]
+fn a_crate_without_its_page_names_no_web_view() {
+    for template in templates().into_iter().filter(|template| !template.page) {
+        let new_crate = new_crate("my-plugin", template);
+        for (path, text) in template.files() {
+            let rendered = new_crate.render(text);
+            for web in [
+                "hapto-webview",
+                "hapto_webview",
+                "hapto-build",
+                "[build-dependencies]",
+            ] {
+                assert!(!rendered.contains(web), "{template:?}: {path} names {web}");
+            }
+        }
+    }
+}
+
+/// A file in `template/` that no template writes is one that no crate gets.
+#[test]
+fn every_file_in_the_template_folder_is_written() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("template");
+    let written: Vec<&str> = every_file().iter().map(|(_, text)| *text).collect();
+    let mut read = 0;
+    let mut folders = vec![folder];
+    while let Some(dir) = folders.pop() {
+        for entry in std::fs::read_dir(&dir).expect("readable") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("text");
+            let text = text.replace("\r\n", "\n");
+            let used = written.contains(&text.as_str())
+                || text == crate::juce::SETTINGS_TEST
+                || Kind::value_variants()
+                    .iter()
+                    .any(|kind| kind.template().about == text);
+            assert!(used, "{} is written by no template", path.display());
+            read += 1;
+        }
+    }
+    assert!(read > 15, "the folder was read: {read}");
 }
 
 #[test]
 fn a_new_crate_is_written_only_into_a_new_or_empty_folder() {
     let dir = temp("write");
-    let made = identity("write");
-    write(&dir, &made, "C:/src/hapto", FILES).expect("a new folder");
-    for (path, _) in FILES {
+    let new_crate = new_crate("write", DEFAULT);
+    write(&dir, &new_crate).expect("a new folder");
+    for (path, _) in DEFAULT.files() {
         assert!(dir.join(path).is_file(), "{path}");
     }
-    assert!(
-        write(&dir, &made, "C:/src/hapto", FILES).is_err(),
-        "not empty now"
-    );
+    assert!(write(&dir, &new_crate).is_err(), "not empty now");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -281,8 +538,13 @@ fn a_folder_git_alone_holds_takes_the_new_crate() {
     // As after `git init`, then `cargo hapto init .`.
     let dir = temp("git-only");
     std::fs::create_dir_all(dir.join(".git")).expect("made");
-    write(&dir, &identity("git-only"), "C:/src/hapto", FILES).expect("only .git");
+    let template = Template {
+        kind: Kind::Instrument,
+        page: false,
+    };
+    write(&dir, &new_crate("git-only", template)).expect("only .git");
     assert!(dir.join("Cargo.toml").is_file());
+    assert!(!dir.join("page").exists(), "no page");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -304,84 +566,112 @@ fn init_refuses_a_name_the_bundle_or_the_module_cannot_take() {
     // A crate whose module would be a device's name does not link on
     // Windows, and a name that leaves no file cannot name the bundle.
     for folder in ["con", "com1", "aux"] {
-        let refused = Identity::new(folder, None, None, None, [0; 16]).expect_err(folder);
+        let refused = Identity::new(folder, DEFAULT, None, None, None, [0; 16]).expect_err(folder);
         assert!(
             format!("{refused:#}").contains("device"),
             "{folder}: {refused}"
         );
     }
-    let refused = Identity::new("tone", Some("..."), None, None, [0; 16]);
+    let refused = Identity::new("tone", DEFAULT, Some("..."), None, None, [0; 16]);
     assert!(refused.is_err(), "no file name is left of it");
-    let refused = Identity::new("tone", Some("Aux.Send"), None, None, [0; 16]);
+    let refused = Identity::new("tone", DEFAULT, Some("Aux.Send"), None, None, [0; 16]);
     assert!(refused.is_err(), "the bundle would be the AUX device");
 }
 
 #[test]
 fn a_vendor_with_no_letters_cannot_make_the_default_id() {
-    let refused = Identity::new("tone", None, Some("_"), None, [0; 16]).expect_err("com..tone");
+    let refused =
+        Identity::new("tone", DEFAULT, None, Some("_"), None, [0; 16]).expect_err("com..tone");
     assert!(
         format!("{refused:#}").contains("--id"),
         "says to give one: {refused}"
     );
-    let given = Identity::new("tone", None, Some("_"), Some("io.acme.tone"), [0; 16]);
+    let given = Identity::new(
+        "tone",
+        DEFAULT,
+        None,
+        Some("_"),
+        Some("io.acme.tone"),
+        [0; 16],
+    );
     assert!(given.is_ok(), "an id given needs no vendor's letters");
 }
 
-/// Writes a crate from `files` with this checkout's crates, and checks that
-/// it builds, its generated files match its declarations and its tests pass.
-/// Each crate has a temporary folder of its own, because `temp` empties the
-/// folder that it returns, and the two tests that call this run at once.
-fn builds_and_passes_its_tests(name: &str, files: &[(&str, &str)]) {
+/// Writes a crate from `template` with this checkout's crates, and returns
+/// why it fails: when it doesn't build with no warning, its code isn't as
+/// rustfmt writes it, its tests fail, or its page's map isn't the one that
+/// its app writes. Each crate has a temporary folder of its own, because
+/// `temp` empties the folder that it returns.
+fn builds_and_passes_its_tests(name: &str, template: Template) -> Result<(), String> {
     let dir = temp(name).join(name);
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let checkout = std::path::absolute(checkout).expect("a path");
     let hapto = checkout.to_string_lossy().replace('\\', "/");
-    write(&dir, &identity(name), &hapto, files).expect("written");
+    let made = Identity::new(name, template, None, None, None, [7; 16]).expect("an identity");
+    write(&dir, &NewCrate::new(&made, template, &hapto)).expect("written");
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let target = checkout.join("target/hapto/init-e2e");
-    let status = std::process::Command::new(&cargo)
-        .args(["test", "--quiet"])
-        .env("CARGO_TARGET_DIR", &target)
-        .current_dir(&dir)
-        .status()
-        .expect("cargo ran");
-    assert!(status.success(), "the new crate's tests: {status}");
-    // The parameter map that the template writes for the page is the one
-    // that the crate's app writes from its declarations.
-    let page = dir.join("page");
-    if page.is_dir() {
+    // An unused import or another warning in a new crate is the template's
+    // fault, so the crate builds with warnings denied.
+    let command = |args: &[&str]| {
+        let mut command = std::process::Command::new(&cargo);
+        command
+            .args(args)
+            .env("CARGO_TARGET_DIR", &target)
+            .env("RUSTFLAGS", "-D warnings")
+            .current_dir(&dir);
+        command
+    };
+    let succeeds = |args: &[&str], what: &str| match command(args).status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("{name}: {what}: {status}")),
+        Err(error) => Err(format!("{name}: cargo: {error}")),
+    };
+    succeeds(&["fmt", "--check"], "its code isn't as rustfmt writes it")?;
+    succeeds(&["test", "--quiet"], "its tests")?;
+    if template.page {
+        // The parameter map that the template writes for the page is the one
+        // that the crate's app writes from its declarations.
         let app = format!("{name}-standalone");
-        let artifacts = crate::tool::build(
-            std::process::Command::new(&cargo)
-                .args(["build", "--bin", &app, "--features", "standalone"])
-                .env("CARGO_TARGET_DIR", &target)
-                .current_dir(&dir),
-        )
-        .expect("the new crate's app builds");
-        let (exe, _) = crate::tool::executable(&artifacts, &app).expect("the app's executable");
+        let artifacts = crate::tool::build(&mut command(&[
+            "build",
+            "--bin",
+            &app,
+            "--features",
+            "standalone",
+        ]))
+        .map_err(|error| format!("{name}: its app: {error:#}"))?;
+        let (exe, _) = crate::tool::executable(&artifacts, &app).map_err(|e| format!("{e:#}"))?;
         crate::param_map::Writer::new(exe, &target, name)
-            .check(&page)
-            .expect("the template's map is the app's");
+            .check(&dir.join("page"))
+            .map_err(|error| format!("{name}: {error:#}"))?;
     }
+    Ok(())
 }
 
-/// The gain that the template writes builds and passes its tests.
+/// Each crate that `init` writes, of each kind, with its page and without
+/// it, builds with no warning, is as rustfmt writes it, and passes its
+/// tests, and a page's map is its declarations'.
 ///
 /// The full CI run runs it on Windows, Linux and macOS, and `cargo test -p
 /// cargo-hapto -- --ignored` by hand, in minutes the first time because the
-/// crate builds in its own target folder.
+/// crates build in a target folder of their own.
 #[test]
-#[ignore = "builds a whole plugin crate"]
-fn a_new_crate_builds_and_passes_its_tests() {
-    builds_and_passes_its_tests("e2e-plugin", FILES);
-}
-
-/// The instrument that `--instrument` writes builds and passes its tests, in
-/// which a note sounds through the VST3 exporter until it is released.
-#[test]
-#[ignore = "builds a whole plugin crate"]
-fn a_new_instrument_builds_and_passes_its_tests() {
-    builds_and_passes_its_tests("e2e-synth", INSTRUMENT_FILES);
+#[ignore = "builds a whole plugin crate of each template"]
+fn every_template_builds_and_passes_its_tests() {
+    let failures: Vec<String> = templates()
+        .into_iter()
+        .filter_map(|template| {
+            let kind = format!("{:?}", template.kind).to_lowercase();
+            let name = if template.page {
+                format!("e2e-{kind}")
+            } else {
+                format!("e2e-{kind}-no-page")
+            };
+            builds_and_passes_its_tests(&name, template).err()
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

@@ -648,13 +648,14 @@ jobs:
         run: vst3sdk-build/bin/Release/validator "target/bundle/Hapto MIDI Probe.vst3"
 
   # Full run only.
-  # `cargo hapto init` writes a crate with this checkout's crates, and its
-  # ignored test builds and tests that crate, so a change on main that breaks
-  # the template fails here. It builds a whole plugin crate in a target folder
-  # of its own, minutes, so the full run alone takes it. It runs on Windows,
+  # `cargo hapto init` writes crates with this checkout's crates, and its
+  # ignored test builds and tests them, so a change on main that breaks the
+  # template fails here. It builds whole plugin crates in a target folder of
+  # its own, minutes, so the full run alone takes it. It runs on Windows,
   # Linux and macOS, where the crate's default features build its VST3 module.
-  # The test also builds the gain's standalone app, which writes the page's
-  # parameter map, and on Linux the app links ALSA.
+  # The test writes each kind, with its page and without it, and builds the
+  # standalone app of each crate with a page, which writes the page's
+  # parameter map. On Linux the app links ALSA.
   template:
     name: cargo hapto init (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
@@ -674,7 +675,7 @@ jobs:
       - name: alsa-lib
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      - name: A new crate builds and passes its tests
+      - name: New crates build and pass their tests
         run: cargo test -p cargo-hapto -- --ignored
 
   # Instruction counts of the EQ's block, a host write, learn's dispatch and

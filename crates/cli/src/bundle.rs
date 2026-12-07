@@ -498,7 +498,7 @@ pub(crate) fn run(options: &Options) -> Result<()> {
     if let Some(folder) = options.install {
         bundles.install(folder)?;
     }
-    if options.profile == Profile::Debug {
+    if options.profile == Profile::Debug && plugin.page().is_some() {
         println!(
             "a debug build: run cargo hapto serve, and start the host with \
              {PAGE_DEV_URL} set to the address it prints, and the page reloads live"

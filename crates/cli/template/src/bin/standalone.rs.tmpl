@@ -1,5 +1,9 @@
-//! {{name}} as an app of its own, which `cargo hapto dev` runs: its page in a
-//! window, and a test signal through it to the audio output.
+//! {{name}} as an app of its own, which `cargo hapto dev` runs.
+//! {{kind.app}}
+{{#page}}
+//! Its page shows in the app's window, and `cargo hapto` runs the app to
+//! write the page's parameter map.
+{{/page}}
 
 fn main() -> std::process::ExitCode {
     hapto_standalone::main::<{{lib}}::{{type}}>()

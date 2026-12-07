@@ -5,6 +5,7 @@
 
 use hapto_host::play::Play;
 use hapto_host::vst3::{BusEvent, Refused, TestHost};
+
 use {{lib}}::{{type}};
 
 #[test]
@@ -14,7 +15,10 @@ fn the_host_shows_the_level_and_the_bypass() {
     // controller are left out.
     let shown = host.parameters();
     assert_eq!(shown.len(), 2);
-    assert_eq!((shown[0].title.as_str(), shown[0].units.as_str()), ("Level", "dB"));
+    assert_eq!(
+        (shown[0].title.as_str(), shown[0].units.as_str()),
+        ("Level", "dB")
+    );
     assert!(shown[1].is_bypass);
 }
 
@@ -22,7 +26,11 @@ fn the_host_shows_the_level_and_the_bypass() {
 fn a_note_let_go_while_bypassed_is_silent_once_the_bypass_ends() -> Result<(), Refused> {
     let mut host = TestHost::<{{type}}>::new();
     let shown = host.parameters();
-    let bypass = shown.iter().find(|shown| shown.is_bypass).expect("a bypass").id;
+    let bypass = shown
+        .iter()
+        .find(|shown| shown.is_bypass)
+        .expect("a bypass")
+        .id;
     host.setup(48_000.0, 256)?;
     host.activate()?;
     host.start()?;
@@ -33,7 +41,11 @@ fn a_note_let_go_while_bypassed_is_silent_once_the_bypass_ends() -> Result<(), R
         let point = [(0, bypassed)];
         let queues = [(bypass, &point[..])];
         host.process_events(&mut [&mut left[..], &mut right[..]], 256, events, &queues)?;
-        Ok::<f32, Refused>(left.iter().chain(&right).fold(0.0, |peak, s| s.abs().max(peak)))
+        Ok::<f32, Refused>(
+            left.iter()
+                .chain(&right)
+                .fold(0.0, |peak, s| s.abs().max(peak)),
+        )
     };
     let on = BusEvent::NoteOn {
         offset: 0,
@@ -78,7 +90,10 @@ fn a_note_sounds_until_it_is_released() -> Result<(), Refused> {
         id: 1,
     };
     host.process_events(&mut [&mut left[..], &mut right[..]], 256, &[on], &[])?;
-    assert!(left.iter().any(|sample| sample.abs() > 0.05), "the note sounds");
+    assert!(
+        left.iter().any(|sample| sample.abs() > 0.05),
+        "the note sounds"
+    );
     let off = BusEvent::NoteOff {
         offset: 0,
         channel: 0,
@@ -93,7 +108,10 @@ fn a_note_sounds_until_it_is_released() -> Result<(), Refused> {
         right.fill(0.0);
         host.process_events(&mut [&mut left[..], &mut right[..]], 256, &[], &[])?;
     }
-    assert!(left.iter().all(|sample| sample.abs() < 1e-3), "silent once released");
+    assert!(
+        left.iter().all(|sample| sample.abs() < 1e-3),
+        "silent once released"
+    );
     Ok(())
 }
 

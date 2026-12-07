@@ -167,7 +167,9 @@ reading how Hapto works inside, start with
   `hapto.h`, as a JUCE plugin.
 - `crates/cli`: `cargo-hapto`, the plugin author's command, for a plugin crate
   in any workspace: `cargo hapto init` writes a new plugin crate from
-  `template/`; `dev` runs the plugin's standalone binary and restarts it after
+  `template/`, with the files that every kind shares and those of its kind's
+  folder, and a page unless `--no-page`; `dev` runs the plugin's standalone
+  binary and restarts it after
   each rebuild, with the page from its dev server (`dev.rs`, `watch.rs`);
   `serve` runs that server alone, for a debug bundle in a real host
   (`serve.rs`); `build` builds a plugin crate's page and module and lays out its
