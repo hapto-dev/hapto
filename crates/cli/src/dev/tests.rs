@@ -6,11 +6,12 @@ use std::path::Path;
 use super::{APP_SYSTEMS, FEATURED_AUDIO};
 use super::{
     App, Build, Copies, Ended, Mode, Next, Options, PageSource, RELAUNCH, Seen, after_build,
-    app_command, check_system, helper_failed, page_source,
+    app_command, check_system, helper_failed, keep, page_source,
 };
 use crate::bundle::Profile;
 use crate::helper::HELPER;
 use crate::page::{DEV_PORT, PAGE_DEV_URL};
+use crate::param_map;
 use crate::workspace::Plugin;
 
 fn parse(args: &[&str]) -> Result<Options, clap::Error> {
@@ -20,7 +21,6 @@ fn parse(args: &[&str]) -> Result<Options, clap::Error> {
 fn gain(standalone: Option<&str>) -> Plugin {
     Plugin {
         standalone: standalone.map(str::to_owned),
-        has_param_map_test: true,
         ..Plugin::for_tests(
             "hapto-example-gain",
             "Hapto Example Gain",
@@ -279,6 +279,8 @@ fn the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold() {
     }
     let helper = format!("pub(crate) const HELPER: &str = \"{HELPER}\";");
     assert!(source("webview/src/wire.rs").contains(&helper), "{helper}");
+    let arg = format!("{:?}", param_map::ARG);
+    assert!(source("standalone/src/options.rs").contains(&arg), "{arg}");
 }
 
 #[test]
@@ -325,4 +327,25 @@ fn the_app_reads_its_page_from_this_server_or_from_none() {
         [(OsString::from(PAGE_DEV_URL), None)],
         "removed, so one the environment set is not read"
     );
+}
+
+#[test]
+fn the_session_starts_the_app_from_its_own_copy_of_each_build() {
+    let dir = crate::tests::temp("kept");
+    std::fs::create_dir_all(&dir).expect("made");
+    let built = dir.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&built, "the first build").expect("written");
+    let kept = keep(&built, &dir.join("build")).expect("kept");
+    std::fs::write(&built, "another command's build").expect("written");
+    assert_eq!(
+        std::fs::read_to_string(&kept).expect("read"),
+        "the first build"
+    );
+    std::fs::write(&built, "the next build").expect("written");
+    assert_eq!(keep(&built, &dir.join("build")).expect("kept"), kept);
+    assert_eq!(
+        std::fs::read_to_string(&kept).expect("read"),
+        "the next build"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

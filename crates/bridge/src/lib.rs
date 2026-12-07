@@ -90,12 +90,14 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod dispatcher;
+mod param_map;
 pub mod protocol;
 #[cfg(feature = "typescript")]
 #[cfg_attr(docsrs, doc(cfg(feature = "typescript")))]
 pub mod typescript;
 
 pub use dispatcher::{Commands, Dispatcher, Refusals, Values};
+pub use param_map::param_map;
 pub use protocol::{CallResult, DecodeError, PROTOCOL_VERSION, ParamState, Position, ValueState};
 #[doc(inline)]
 pub use protocol::{NativeMessage, PageMessage};

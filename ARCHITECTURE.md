@@ -86,8 +86,9 @@ reading how Hapto works inside, start with
   `test-host`) drives it for a plugin's tests.
 - `crates/bridge`: the page protocol, its native side (`Dispatcher`, which
   answers a page and tells it of every change to the parameters and to the
-  values a plugin binds for it in `Values`), and the TypeScript generated from
-  it.
+  values a plugin binds for it in `Values`), the TypeScript generated from it
+  through ts-rs, and a plugin's parameter map (`param_map.rs`), written without
+  ts-rs.
 - `crates/webview`: the shell that shows a plugin's page in the host's window,
   on Windows, Linux and macOS. `Page` makes the `Editor`, a WebView through wry
   (WebView2 on Windows, WebKitGTK on Linux, WKWebView on macOS), which serves
@@ -134,7 +135,9 @@ reading how Hapto works inside, start with
   own PipeWire client (`device/pipewire.rs`), which implement one interface. The
   app opens the computer's MIDI inputs and outputs for a plugin that takes or
   sends MIDI (`midi.rs`), which its author's code picks (`routing.rs`), and
-  keeps its saved block between runs (`session.rs`). A plugin crate's binary
+  keeps its saved block between runs (`session.rs`). With `--param-map <file>`
+  it writes the page's parameter map to the file and exits, for `cargo hapto`
+  (`param_map.rs`). A plugin crate's binary
   calls its `main`, and its allocation gate reaches the audio path through a
   hidden `gate` module (`gate.rs`). Its dev host (`dev_host/`, the `dev-host`
   feature) runs the plugin through the VST3 or C interface test host instead,
@@ -173,8 +176,11 @@ reading how Hapto works inside, start with
   file and signs the bundle (`bundle/mach_o.rs`), and lays out an Audio Units
   component beside it from the record that the module holds
   (`bundle/component.rs`); `validate` runs pluginval on the VST3 bundle, and on
-  macOS `auval` on the component. `main.rs` declares the command line, which
-  clap reads. It links no Hapto crate: it runs Cargo, npm and Node.
+  macOS `auval` on the component. `dev` and `build` write the page's parameter
+  map through the plugin's standalone app, and `check` checks it for CI and
+  writes nothing (`param_map.rs`, `check.rs`). `main.rs` declares the command
+  line, which clap reads. It links no Hapto crate: it runs Cargo, npm, Node and
+  the plugin's app.
 - `xtask`: `cargo xtask gen` writes every generated file; each has a drift gate.
 - `bench`: the comparison against plain JUCE.
 
@@ -343,8 +349,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   block of no frames has no frame to play at, so its MIDI plays at the next
   block's first frame, the same moment.
 - Generated files (the page's protocol types, its test parameter map, `hapto.h`,
-  the example EQ's JUCE settings) are committed and compared byte for byte in
-  CI ([what runs the generator][generator], [keeping the header true][header]).
+  the example gain's parameter map, the example EQ's JUCE settings) are
+  committed and compared byte for byte in CI ([what runs the
+  generator][generator], [keeping the header true][header]).
 - A page in a plugin's window exists on Windows, Linux and macOS. Elsewhere
   `hapto-webview` offers no editor, and a host shows its own controls ([where
   the WebView pieces live][webview]). The standalone app and its dev host run on

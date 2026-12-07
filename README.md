@@ -76,6 +76,7 @@ The minimum supported Rust version is 1.99, the workspace's `rust-version`;
 ```sh
 cargo fmt --all --check
 cargo test --workspace --all-features
+cargo hapto check -p hapto-example-gain
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo xtask wrap --max 80

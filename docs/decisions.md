@@ -63,7 +63,7 @@ comments never cite an id: they state the reason in words, and
 | D24 | [Who answers MIDI-CI when a plugin must answer for itself?](#d24-answering-midi-ci) | A VST3 host speaks MIDI-CI for the plugin, so the VST3 exporter projects declarations onto VST3's interfaces. Everywhere else a core-tier crate, `hapto-ci`, answers, later. | decided |
 | D25 | [Who owns the SysEx manufacturer ID that a MIDI-CI identity needs? (D24)](#d25-the-sysex-manufacturer-id) | None: a business answer. The working group's helper uses `0x7D`, which is reserved for non-commercial use. | held |
 | D26 | [How does a debug build load the page from a dev server? (B5)](#d26-loading-the-page-from-a-dev-server) | `HAPTO_PAGE_DEV_URL`, read in debug builds only: set, `hapto-webview` loads that URL, so Vite's hot reload works; unset, it serves the bundled page. | decided |
-| D27 | [What runs the generator? (B3)](#d27-what-runs-the-generator) | An xtask: `cargo xtask gen` writes every file the repository generates. A plugin's own page map is its own test's, which `cargo hapto` runs (D109). | decided |
+| D27 | [What runs the generator? (B3)](#d27-what-runs-the-generator) | An xtask: `cargo xtask gen` writes the files that the repository generates from its own code. `cargo hapto` has a plugin's standalone app write the plugin's page map (D109). | decided |
 | D28 | [Which threads may make a program write? (P6, P11)](#d28-threads-that-may-make-a-program-write) | An edit runs on the UI thread only and joins the parameter's gesture count. A sync runs on any thread but audio. | decided |
 | D29 | [Do plain values have gestures? (U3, U4, U5, U16, L7)](#d29-gestures-on-plain-values) | Yes. A plain value has its own gesture count and token, so one drag on any control is one undo step. | decided |
 | D30 | [An NRPN data entry sent with only its high byte. (L2)](#d30-an-nrpn-data-entry-with-only-its-high-byte) | A binding whose capture saw a low byte reads 14 bits, moves only with a low byte, and skips a high byte sent alone; one whose capture saw none scales the high byte as 7-bit. | decided |
@@ -145,7 +145,7 @@ comments never cite an id: they state the reason in words, and
 | D106 | [How does a page show and write plugin state that is not a parameter? (B1, B2, D99)](#d106-page-bound-values) | As a value the plugin binds by key (`Values::value`, `Page::value`): the snapshot carries it, a `value` message brings each change at the tick whatever made it, and a `setValue` is the user's write through `Value::set`, stored when it decodes to the value's type and answered either way. | to confirm |
 | D107 | [How do keys reach the host while a page is in its window? (D104)](#d107-the-keyboard-goes-back-to-the-host) | The page gives the keyboard back whenever nothing in it needs keys: after a click, a drag or a blur, decided in the next task, the WebView transport posts one fixed text below the protocol, and the editor focuses the host's window. A field, a `select` until a pick, editable content and a control marked `data-hapto-keys` keep it. | to confirm |
 | D108 | [Is the host told when state it does not list changed? (D1, D53, D92, D96)](#d108-the-host-is-told-of-state-it-does-not-list) | Yes, once at the tick that follows, after the parts' tick and the plugin's idle: a saved section a participant reported changed, an edit to a parameter made at run time, a learned mapping of one. Never for a load, a learned controller's write or a listed parameter. VST3 calls `IComponentHandler2::setDirty`; the C interface passes `HAPTO_RESTART_STATE`. | to confirm |
-| D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm and Node and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, builds its page and module, lays out and installs its bundle, and validates it. It warns when the workspace locks another Hapto version than its own. | to confirm |
+| D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm, Node and the plugin's standalone app and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, has its app write its page's parameter map and checks the map for CI, builds its page and module, lays out and installs its bundle, and validates it. It warns when the workspace locks another Hapto version than its own. | to confirm |
 | D110 | [How does a plugin run with no host, while its author works on it and as an app of its own? (D16, D100, D109)](#d110-the-standalone-exporter-and-app) | Through a standalone exporter over the same engine, which the app is the host of, and `hapto-standalone`, an app any plugin crate's binary runs: the editor in a window, a test signal to the audio output, the saved block kept between runs, on Windows, Linux and macOS (D120). | to confirm |
 | D111 | [How does a plugin's author see it through a plugin format while working on it, with no real host? (D109, D110)](#d111-the-dev-host) | The standalone app's dev host: the plugin through Hapto's own VST3 and C interface test hosts, in process, its editor as the exporter's view below a bar that names the format, with a settings window of what the host sees, a tab each. It changes the sample rate, of those the device takes, and the most frames a block holds by reactivating the plugin as a host does, cuts blocks by a plan, and logs what the plugin tells the host. A switch of format starts the app again with the saved block, and a block the plugin refused is kept for the next run. It stands in for no real host. | to confirm |
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
@@ -640,13 +640,12 @@ check that never fails a commit, and before every embedded build
 (`examples/CMakeLists.txt:66-74`, `.githooks/pre-commit:11-12`,
 `cmake/seam_web_example.cmake:156-165`).
 
-**Rust.** An xtask: `cargo xtask gen` writes every file the repository
-generates, and each output keeps its drift test for CI. A plugin's page map is
-the plugin's own: its `page_params` test checks it and, with `HAPTO_BLESS=1`,
-rewrites it, since xtask linking a plugin would bring that plugin's entry
-points into its binary. `cargo hapto`, the plugin author's command (D109),
-runs that test, the page build and the plugin build, in that order, not
-xtask.
+**Rust.** An xtask: `cargo xtask gen` writes the files that the repository
+generates from its own code, and each output keeps its drift test for CI. A
+plugin's page map is the plugin's own, and xtask doesn't write the example
+gain's. `cargo hapto`, the plugin author's command (D109), has the plugin's
+standalone app write it, and `cargo hapto check` checks it in CI, so the gain's
+map has the same writer as any other plugin's.
 
 ### D28. Threads that may make a program write
 
@@ -1612,8 +1611,8 @@ JUCE's build-time facts come from a `hapto-juce.cmake` written per plugin from
 class id, so the adapter's build is a different plugin from Hapto's native one),
 the VST3 categories, MIDI. Writing it refuses keys whose JUCE ids collide, with
 each other or with JUCE's own bypass and program parameters. A plugin's settings
-are its own `juce_settings` test's to write, as its page's parameter map is its
-`page_params` test's (D109), since a tool that linked two plugins would carry
+are its own `juce_settings` test's to write, since a tool that linked two
+plugins would carry
 two sets of entry points into one binary: `cargo hapto juce` runs the test and
 prints the CMake that builds the plugin through the adapter. A new crate from
 `cargo hapto init` carries neither the test nor the settings, so one that never
@@ -1622,6 +1621,9 @@ description it changes fails none of its tests. `cargo hapto juce` writes the
 test the first time it runs, for the plugin that the library exports through
 the C interface, and the test writes the settings. `cargo xtask gen` writes the
 example EQ's.
+Open: the plugin's standalone app could write the settings, as it writes the
+page's parameter map (D109), with no test in the crate, but a crate built only
+through JUCE may have no app.
 
 `hapto_add_juce_plugin` in `adapters/juce/HaptoJuce.cmake` reads them, runs
 cargo on the plugin's manifest (Hapto's workspace by default, or a product's
@@ -3503,7 +3505,8 @@ call the host may have released the instance in.
 crate outside this repository? (D27) Not checked against C++.
 
 **Rust.** `cargo hapto`: `cargo-hapto`, a binary crate a plugin author
-installs as a Cargo subcommand. It runs Cargo, npm and Node as processes and
+installs as a Cargo subcommand. It runs Cargo, npm, Node and the plugin's
+standalone app as processes and
 links no Hapto crate, so it serves any workspace, and the plugin's own
 lockfile pins the crates it builds.
 
@@ -3515,9 +3518,26 @@ lockfile pins the crates it builds.
   command's flags, its `--help` and its errors come from one place. A flag it
   does not know, one given twice or a value out of range is refused with the
   command's usage and exit code 2, as Cargo refuses its own.
+- **The page's parameter map**, `src/generated/params.ts` in the page's folder,
+  types the page by the plugin's parameter declarations. The command links no
+  plugin, so it runs the plugin's standalone app with `--param-map <file>`,
+  alone, and the app writes the map from the plugin's own declarations to the
+  file and exits. So a crate with a page needs a standalone binary, and the
+  command refuses one without it, with how to add one. The command builds the
+  app in debug, runs it, puts the map's header above the map, and writes the
+  page's file only when it differs, creating its folder when the page has
+  none. The header names the commands that write the file again, so the
+  command writes it, not the app, which each plugin's lockfile pins at its own
+  version. The app writes to a file in Hapto's folder of the target folder,
+  not the system's shared temporary folder, and the command removes it. In
+  CI, where `CI` is set and not empty, the command checks the map instead,
+  since a pipeline that rewrote the file would pass whatever the plugin
+  declares. The command keeps a copy of the argument's name, which a test
+  checks against the app's source. Open: the app writes no map on a system
+  where it doesn't run, so a crate with a page can't be built there.
 - **`init`** writes a new plugin crate from a template in `crates/cli/template`,
   into a new or empty folder, one holding only `.git` among them: a gain and a
-  bypass, its page, a standalone binary, the page's parameter map and its test,
+  bypass, its page, a standalone binary, the page's parameter map
   and a test through the VST3 exporter, as a workspace of its own. The identity
   comes from the folder's name, the one `.` names too, and the flags, checked so
   every file takes it as written: a fresh version 4 UUID for the VST3 class id,
@@ -3537,7 +3557,8 @@ lockfile pins the crates it builds.
   own for its tests. Its type names none of Vite's, so a page on another Vite
   than the checkout's still passes its type check. A
   test, in the full CI run on Windows, Linux and macOS, writes a crate with this
-  checkout's crates and builds and tests it. `--instrument` writes an instrument
+  checkout's crates, builds and tests it, and checks its page's parameter map
+  against its declarations. `--instrument` writes an instrument
   from a template of its own instead: no audio in, MIDI in, a sine for each note
   at a level in dB, and no page, with a test through the VST3 exporter that
   plays a note; it shares the JUCE settings' test with the gain, which a second
@@ -3547,9 +3568,13 @@ lockfile pins the crates it builds.
   by default. It refuses at once, before any build, on a system where the app
   and its dev host don't run yet. It serves the page from Vite on the loopback
   address, on a port nothing else listens on there, with Vite told not to clear
-  the terminal, which shows Cargo's errors too, writes the page's parameter
-  map through the crate's `page_params` test, with Cargo's progress shown, since
-  a new crate's first run compiles hundreds of crates there, and builds; with
+  the terminal, which shows Cargo's errors too, and builds the app, with Cargo's
+  progress shown, since a new crate's first run compiles hundreds of crates.
+  After each build it copies the binary into the session's folder and starts the
+  app from that copy, since another command's build, such as `build`'s with
+  other features, may replace Cargo's binary meanwhile. The command then runs
+  the copy to write the page's parameter map. A map that it fails to write is
+  reported, and the app still starts. With
   `--release`, which reads no dev server, it builds the page into the app
   instead. On Linux, when the app links `hapto-webview`, it then builds the
   page's helper (D119) from the manifest of the `hapto-webview` that the app's
@@ -3570,12 +3595,7 @@ lockfile pins the crates it builds.
   editor's own swap, backup, autosave and safe-write files. A change rebuilds
   while the app plays on; a build that writes a new binary, as Cargo's messages
   say, closes the app's stdin, which asks it to quit keeping its saved block,
-  and starts the new copy. For a crate with a page map that is every build: the
-  map's test builds the plugin's library with other features in the same target
-  folder, and a path crate's `cdylib` has no hash in its name, so the app's
-  build after it always finds the features changed, and a save that changed
-  nothing still restarts the app. Open: the app writing the map itself in dev
-  mode, one build per edit. The app's exit code 75 asks to be started again at
+  and starts the new copy. The app's exit code 75 asks to be started again at
   once, and a close, exit code 0, ends the command and the dev server with it,
   during a build too. Any other exit is a crash: the command says so, goes on
   watching, and starts the app again after the next build that succeeds.
@@ -3587,9 +3607,8 @@ lockfile pins the crates it builds.
   a change to Rust needs the bundle built and the host started again; the
   server goes on through both, and a host started through a launcher, which
   exits at once, does not take the server with it.
-- **`build`** writes the page's parameter map through the crate's `page_params`
-  test, or in CI checks it, since a test that rewrites its own file passes
-  whatever the code generates. It installs the page's packages when they are
+- **`build`** writes the page's parameter map, or in CI checks it. It installs
+  the page's packages when they are
   missing or stale (`npm ci`, or `npm install` for a page with no lockfile yet),
   and those of a package it links by `file:` when that has none, since
   TypeScript checks a linked package's source with them. It type-checks the page
@@ -3626,8 +3645,12 @@ lockfile pins the crates it builds.
   program or its macOS app. On macOS it also runs `auval` on the Audio Units
   component, in process and out of process (D123). CI's validator lane runs it
   on Windows, Linux and macOS, so the options are written once, in the command.
+- **`check`** checks the page's parameter map against the plugin's
+  declarations and writes nothing, for a plugin's CI, and its error names the
+  commands that write the map again. A crate with no page is refused, since a
+  check of nothing would pass. CI's Linux lane runs it on the example gain.
 - **`juce`** writes the plugin's settings for the JUCE adapter (D64) through its
-  `juce_settings` test, as `build` writes the page's parameter map, or in CI
+  `juce_settings` test, or in CI
   checks them, and prints the CMake that builds the plugin through the adapter:
   the adapter's file in the checkout the command was built from, the package,
   the settings and the workspace's manifest. A crate with no such test is
@@ -3652,6 +3675,17 @@ settings, the alternatives were a package of their own, `@hapto/vite`, which
 every page would add and link beside `@hapto/page`, and Vite's default build
 target, which rises with each major release of Vite, past the engines that
 Hapto's oldest web views run.
+For the page's parameter map, the alternatives were a `page_params` test in each
+plugin crate, as it first had, and a helper crate under `target/` that linked
+the plugin. The test was a file in every crate, and it built the plugin's
+library with other features than the app's, so `dev` restarted the app after a
+save to a member that the app doesn't build. The helper crate would find the
+plugin's type by parsing its source, and would need the plugin's paths and
+lockfile copied into it. An environment variable in place of the argument would
+be missing from the app's usage. A folder in place of the file, which the app
+would fill with every file that it generates for the page, waits for a second
+such file. `cargo hapto build` alone as the CI check would build the whole
+release bundle.
 
 [History](decision-history.md#d109-the-plugin-authors-command)
 

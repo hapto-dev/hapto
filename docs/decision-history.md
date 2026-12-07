@@ -426,6 +426,11 @@ The implementer's choice, amended after the step 4 review and again after the
 
 The build once per architecture answers HB-4.
 
+Changed on 2026-12-06, when the plugin's standalone app came to write the
+page's parameter map (D109), which a test in the plugin crate had written. The
+settings' test is now the only one of its kind, and moving the settings to the
+app is open.
+
 ### D65. What a host sees through JUCE
 
 [The decision](decisions.md#d65-what-a-host-sees-through-juce)
@@ -1210,6 +1215,24 @@ Vite's, failed a page's type check whenever the page's Vite and the checkout's
 were different versions, so its type now names none of Vite's. It also found
 that the build target that Vite's default gave would rise with Vite's next
 major release, so the plugin sets its own.
+
+Changed on 2026-12-06, when the plugin's standalone app came to write the
+page's parameter map. Each plugin crate with a page had carried a
+`page_params` test, which `dev` and `build` ran to write the map, and which
+built the plugin's library with other features than the app's. The owner chose
+the app, run with `--param-map <file>`, over a helper crate under `target/`
+that would link the plugin and find its type by parsing its source. The owner
+also chose a new command, `cargo hapto check`, over `cargo hapto build` run in
+CI, which would build the whole release bundle to check one file.
+
+An audit before the change merged found five problems, which were fixed. The
+full CI run's template lane would fail on Linux, because the new crate's app
+links ALSA there. Another command's build could replace the binary that `dev`
+started the app from, so `dev` keeps a copy of each build. A map that the app
+failed to write marked a build that had succeeded as failed. The map's
+temporary file had a name that anyone could guess, in a folder that every user
+shares. The map's header named the CLI's commands from a library that each
+plugin's lockfile pins, so the CLI now writes the header.
 
 ### D110. The standalone exporter and app
 

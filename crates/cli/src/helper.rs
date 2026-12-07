@@ -66,12 +66,8 @@ pub(crate) fn build_beside(
             .arg(target)
             .args(profile.cargo_args()),
     )?;
-    let (helper, rebuilt) = artifacts
-        .into_iter()
-        .find(|artifact| artifact.is(HELPER, "bin"))
-        .and_then(|artifact| Some((artifact.executable?, !artifact.fresh)))
-        .with_context(|| format!("cargo build wrote no {HELPER}"))?;
-    put_beside(&helper, rebuilt, folder)
+    let (helper, fresh) = tool::executable(&artifacts, HELPER)?;
+    put_beside(&helper, !fresh, folder)
 }
 
 /// Hard-links `helper` into `folder` as `HELPER`, because a debug helper is

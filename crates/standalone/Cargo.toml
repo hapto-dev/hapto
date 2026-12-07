@@ -34,6 +34,9 @@ pipewire = ["dep:pipewire", "dep:bytemuck"]
 # Errors, each with the step that failed.
 anyhow.workspace = true
 hapto-host = { workspace = true, features = ["standalone"] }
+# The page's parameter map, which the app writes when its command line is
+# `--param-map <file>`.
+hapto-bridge.workspace = true
 # The computer's MIDI inputs, played into a plugin that takes MIDI.
 hapto-midi-devices.workspace = true
 # The dev host's Parameters tab: which parameter a MIDI learn mapping in the

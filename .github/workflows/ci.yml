@@ -377,6 +377,10 @@ jobs:
         run: xvfb-run -a cargo test $PACKAGES $FEATURES --locked -- --skip alsa::tests
         env:
           PROPTEST_CASES: ${{ github.event_name == 'workflow_dispatch' && '4096' || '256' }}
+      # The gain's app writes the map, and the page lane type-checks the
+      # gain's page against it.
+      - name: The gain's parameter map matches its declarations
+        run: cargo hapto check -p hapto-example-gain
       - name: The ALSA backend against the sequencer
         run: scripts/run-sequencer-tests.sh
       # Against servers of the script's own, with the Test step's build.
@@ -649,8 +653,8 @@ jobs:
   # the template fails here. It builds a whole plugin crate in a target folder
   # of its own, minutes, so the full run alone takes it. It runs on Windows,
   # Linux and macOS, where the crate's default features build its VST3 module.
-  # Its standalone app is behind a feature that the test leaves off, so it
-  # isn't built here.
+  # The test also builds the gain's standalone app, which writes the page's
+  # parameter map, and on Linux the app links ALSA.
   template:
     name: cargo hapto init (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
@@ -667,6 +671,9 @@ jobs:
           rustup toolchain install
           rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: alsa-lib
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: A new crate builds and passes its tests
         run: cargo test -p cargo-hapto -- --ignored
 

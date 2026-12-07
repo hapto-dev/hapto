@@ -11,6 +11,13 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** `hapto_bridge::typescript::param_map` is now
+  `hapto_bridge::param_map`, which needs no `typescript` feature and returns
+  the map with no header. A crate that `cargo hapto init` wrote before this
+  must delete its `tests/page_params.rs`, which no longer compiles, and may
+  drop its `hapto-bridge` dev-dependency. Its map's header changes too, so it
+  needs one run of `cargo hapto dev` or `cargo hapto build` outside CI before
+  `cargo hapto check` passes.
 - `hapto-host`: an instance's release closes each editor that a view still
   holds open, in every exporter, because an Audio Units host may close an
   instance while it still shows the view.
@@ -562,6 +569,14 @@ Nothing is released yet. Not built: the CLAP exporter.
   builds it through JUCE, with the adapter beside the `hapto-host` that the
   crate builds against. `init` writes the crate with a `cabi` feature and no
   JUCE file. Each command's `--help` says its flags.
+- `cargo hapto check` and the app's `--param-map <file>`: `cargo hapto` runs a
+  plugin's standalone app to write the page's parameter map, so a plugin crate
+  carries no test for the map. `cargo hapto dev` has the app write the map after
+  each build. `cargo hapto build` builds the app in debug and has it write the
+  map before the page's build, creating its folder when the page has none.
+  `cargo hapto check` checks the map for a plugin's CI and writes nothing. A
+  crate with a page needs a standalone binary, which `cargo hapto init` writes,
+  and on Linux the app's build needs alsa-lib's headers.
 - `hapto-host`: the standalone exporter, behind the `standalone` feature: a
   plugin driven by an app of its own with no host, through the same engine.
   With the feature, a fault's line goes to stderr on Windows too, the app's

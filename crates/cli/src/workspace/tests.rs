@@ -131,7 +131,6 @@ fn the_standalone_binary_is_the_one_that_needs_the_standalone_feature() {
             "kind": ["bin"],
             "required-features": ["standalone"],
         },
-        { "name": "page_params", "kind": ["test"] },
     ]);
     let plugin = workspace(&[gain])
         .plugin(None, Path::new("/w"))
@@ -140,7 +139,6 @@ fn the_standalone_binary_is_the_one_that_needs_the_standalone_feature() {
         plugin.standalone.as_deref(),
         Some("hapto-example-gain-standalone")
     );
-    assert!(plugin.has_param_map_test);
 }
 
 #[test]

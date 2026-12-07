@@ -79,15 +79,30 @@ pub(crate) struct Plugin {
     /// The binary that runs the plugin standalone, when the crate has one:
     /// a `bin` target that needs the crate's `standalone` feature.
     pub(crate) standalone: Option<String>,
-    /// Whether the crate has the `page_params` test, which rewrites the
-    /// page's parameter map when run with `HAPTO_BLESS=1`.
-    pub(crate) has_param_map_test: bool,
     /// Whether the crate has the `juce_settings` test, which rewrites its
     /// JUCE adapter settings when run with `HAPTO_BLESS=1`.
     pub(crate) has_juce_settings_test: bool,
 }
 
 impl Plugin {
+    /// Returns the binary that runs the plugin standalone, which `cargo hapto
+    /// dev` runs and which writes the page's parameter map.
+    ///
+    /// # Errors
+    ///
+    /// Says how to give the crate one, when it has none.
+    pub(crate) fn standalone_bin(&self) -> Result<&str> {
+        self.standalone.as_deref().with_context(|| {
+            format!(
+                "{} has no standalone binary, which `cargo hapto dev` runs and which writes \
+                 the page's parameter map. Add a [[bin]] whose required-features are \
+                 [\"standalone\"] and which calls hapto_standalone::main \
+                 (docs/first-plugin.md, section 11)",
+                self.package
+            )
+        })
+    }
+
     /// The npm package of the plugin's page, when it has one.
     pub(crate) fn page(&self) -> Option<PathBuf> {
         let page = self.dir.join("page");
@@ -112,7 +127,6 @@ impl Plugin {
             lib_source: dir.join("src").join("lib.rs"),
             dir,
             standalone: None,
-            has_param_map_test: false,
             has_juce_settings_test: false,
         }
     }
@@ -271,7 +285,6 @@ impl Package {
             .find(|t| t.is("bin") && t.required_features.iter().any(|f| f == "standalone"))
             .map(|t| t.name.clone());
         let has_test = |name: &str| self.targets.iter().any(|t| t.is("test") && t.name == name);
-        let has_param_map_test = has_test("page_params");
         let has_juce_settings_test = has_test("juce_settings");
         Ok(Plugin {
             package: self.name.clone(),
@@ -285,7 +298,6 @@ impl Package {
                 .clone()
                 .unwrap_or_else(|| self.dir.join("src").join("lib.rs")),
             standalone,
-            has_param_map_test,
             has_juce_settings_test,
         })
     }

@@ -20,6 +20,9 @@
 //!
 //! On macOS the app plays to the system's default output, so the test needs
 //! one, and a desktop session, as the page's tests do.
+//!
+//! On every system the app also writes the plugin's parameter map when its
+//! command line is `--param-map <file>`, with no window and no device.
 
 use std::process::ExitCode;
 
@@ -34,6 +37,8 @@ fn main() -> ExitCode {
         }
         return hapto_standalone::App::<plugin::FirstBlock>::new().run();
     }
+    #[cfg(hapto_app)]
+    writes_the_parameter_map_and_exits();
     #[cfg(target_os = "linux")]
     for &run in runs::RUNS {
         on_linux::plays_and_keeps_its_block_once_stdin_closes(run);
@@ -45,6 +50,31 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// With `--param-map <file>` the app writes the plugin's parameter map to the
+/// file and exits at once, as `cargo hapto` runs it. It opens no window and no
+/// device, so this runs on every system that the app runs on.
+#[cfg(hapto_app)]
+fn writes_the_parameter_map_and_exits() {
+    let dir = std::env::temp_dir()
+        .join("hapto-standalone-tests")
+        .join(format!("app-param-map-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("made");
+    let file = dir.join("params.ts");
+    let status = std::process::Command::new(std::env::current_exe().expect("this test's binary"))
+        .env(AS_APP, "1")
+        .arg("--param-map")
+        .arg(&file)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .expect("the app started");
+    let map = std::fs::read_to_string(&file);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.success(), "{status}");
+    let map = map.expect("the app wrote the map");
+    assert!(map.contains("export const PARAMS = {"), "{map}");
 }
 
 /// A plugin that reports when its first block plays.

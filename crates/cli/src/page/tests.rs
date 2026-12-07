@@ -1,11 +1,9 @@
 //! A page's packages are installed only when needed, from its lockfile when
 //! it has one, and its types are checked before it is built.
 
-use std::ffi::OsStr;
-use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use super::{DevServer, Packages, claim, linked, packages, param_map_test, scripts, server_args};
+use super::{DevServer, Packages, claim, linked, packages, scripts, server_args};
 
 #[test]
 fn packages_are_installed_only_when_missing_or_stale() {
@@ -60,29 +58,6 @@ fn a_package_the_page_links_by_file_is_found() {
     assert_eq!(linked(&page, &package), [page.join("../../hapto/page")]);
     assert!(linked(&page, &serde_json::json!({})).is_empty());
     let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn the_map_is_written_on_a_machine_and_checked_in_ci() {
-    let blesses = |ci: Option<&str>| {
-        param_map_test("gain", Path::new("."), ci.map(OsStr::new))
-            .get_envs()
-            .any(|(key, value)| key == "HAPTO_BLESS" && value == Some(OsStr::new("1")))
-    };
-    assert!(blesses(None), "written where CI is not set");
-    assert!(blesses(Some("")), "an empty CI is not set");
-    assert!(
-        !blesses(Some("true")),
-        "checked in CI, which refuses a test that rewrites its own file"
-    );
-}
-
-#[test]
-fn cargo_shows_its_progress_and_the_map_s_test_is_quiet() {
-    let command = param_map_test("gain", Path::new("."), None);
-    let args: Vec<&OsStr> = command.get_args().collect();
-    let expected = ["test", "-p", "gain", "--test", "page_params", "--", "-q"];
-    assert_eq!(args, expected.map(OsStr::new), "-q only after --");
 }
 
 #[test]

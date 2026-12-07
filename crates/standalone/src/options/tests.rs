@@ -1,11 +1,12 @@
 //! The app reads its signal, its dev session and the dev host from its
-//! command line, and refuses what it does not take.
+//! command line, or writes the page's parameter map, and refuses what it does
+//! not take.
 
 use std::path::PathBuf;
 
 use anyhow::Result;
 
-use super::Options;
+use super::{Command, Options};
 use crate::signal::Signal;
 
 fn parse(args: &[&str]) -> Result<Options> {
@@ -60,6 +61,37 @@ fn what_it_does_not_take_is_refused_with_the_usage() {
         let refused = parse(args).expect_err("refused");
         assert!(
             refused.to_string().contains("usage:"),
+            "{args:?}: {refused}"
+        );
+    }
+}
+
+fn command(args: &[&str]) -> Result<Command> {
+    Command::parse(args.iter().map(|a| (*a).to_owned()))
+}
+
+#[test]
+fn the_parameter_map_is_written_when_its_flag_comes_alone_with_its_file() {
+    assert_eq!(
+        command(&["--param-map", "page/src/generated/params.ts"]).expect("valid"),
+        Command::WriteParamMap(PathBuf::from("page/src/generated/params.ts"))
+    );
+    assert_eq!(
+        command(&["--host"]).expect("valid"),
+        Command::Run(parse(&["--host"]).expect("valid"))
+    );
+    for args in [
+        &["--param-map"][..],
+        &["--param-map", "a.ts", "b.ts"],
+        &["--param-map", "a.ts", "--host"],
+        &["--host", "--param-map", "a.ts"],
+        &["--signal", "sine", "--param-map", "a.ts"],
+    ] {
+        let refused = command(args).expect_err("refused");
+        assert!(
+            refused
+                .to_string()
+                .starts_with("--param-map takes one file and no other argument"),
             "{args:?}: {refused}"
         );
     }
