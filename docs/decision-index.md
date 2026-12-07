@@ -1888,9 +1888,9 @@ move its line here; when a decision gains code, add one.
 - `page/src/client.ts`: `BoundParam`, `stepCount`
 - `page/src/held.ts`: `ComputedWrite`, `isComputed`, `HELD_BARRIERS`, `barrier`
 - `page/src/hooks.ts`: `ParamInfo`, `ParamMap`, `Empty`, `UseParamBase`, `ContinuousParam`, `BoolParam`, `ChoiceParam`, `AnyParam`, `UseParamResult`, `roundHalfEven`, `withKind`, `createHooks`, `useParam`
-- `page/src/control.ts`: module, `useControl`, `ControlOptions`, `ControlProps`, `switchProps`, `sliderProps`, `attach`, `KEY_STEPS`, `claimKeys`, `releaseKeys`
+- `page/src/control.ts`: module, `useControl`, `ControlOptions`, `ControlProps`, `switchProps`, `sliderProps`, `attach`, `KEY_STEPS`, `WHEEL_QUIET`, `openSteps`, `settleSteps`, `endSteps`, `heldKey`, `claimKeys`, `releaseKeys`
 - test `page/test/useControl.test.tsx`: module
-- test `page/test/useParam.test.ts`: `sends a step, a reset and an entry, and shows the native side's answer`, `a bool is on from one half, and turns on and off as a set does`, `a choice shows the label it snaps to and is chosen by label`, `an id the map lacks reads as a continuous parameter named by its id`
+- test `page/test/useParam.test.ts`: `sends a step, a reset and an entry, and shows the native side's answer`, `a step, a reset or an entry inside a drag shows the native side's answer, and the next onDrag holds again`, `a step that is not a whole number inside a drag leaves the dragged value shown`, `a bool is on from one half, and turns on and off as a set does`, `a choice shows the label it snaps to and is chosen by label`, `an id the map lacks reads as a continuous parameter named by its id`
 - test `page/test/client.test.ts`: `a step, a reset and an entry become protocol messages`, `a held step, reset or entry goes out in order, between the sets on either side of it`
 - test `page/test/held.test.ts`: `a held step, reset or enter is a barrier: the sets on either side of it both go out`, `past the barriers' cap a call is refused and a step is dropped`
 - test `page/test/types.ts`: `typeChecks`, `noEventsCommandsOrValues`

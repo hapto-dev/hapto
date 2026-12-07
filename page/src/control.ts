@@ -43,6 +43,9 @@ const TRAVEL = 200;
 const FINE = 10;
 /** The steps that Page Up and Page Down move. */
 const PAGE = 10;
+/** How long the wheel is quiet, in milliseconds, before its gesture ends. A
+    wheel has no event for its end. */
+const WHEEL_QUIET = 300;
 
 /** The steps each key moves a slider. */
 const KEY_STEPS: Readonly<Record<string, number>> = {
@@ -70,6 +73,15 @@ interface Drag {
   open: boolean;
 }
 
+/** A gesture of steps in progress, from the keys and the wheel. */
+interface Steps {
+  /** The keys that step and are down, each by its place on the keyboard
+      (`heldKey`). */
+  keys: Set<string>;
+  /** The timer that ends the wheel's part, while the wheel isn't quiet. */
+  quiet: ReturnType<typeof setTimeout> | undefined;
+}
+
 /**
  * Returns the props that make an element of the page's own drawing a control
  * of `param`, which `useParam` returned. Spread them on the element. A prop
@@ -86,7 +98,16 @@ interface Drag {
  *   Down by ten steps, and Home and End to its ends.
  * - The wheel moves it by one step for each wheel event.
  * - A double-click resets it (`param.reset`).
+ * - The steps of a held key and of a run of wheel events are one gesture, so
+ *   one undo step. It opens at the first step. It ends when every key that
+ *   steps is released and the wheel has been quiet for 300 ms, or at once
+ *   when the control loses the focus, a pointer presses it, it unmounts or
+ *   its parameter changes. The returned `onKeyUp` and `onBlur` end it, so a
+ *   handler of the page's own for either one calls the returned one.
  * - The keys and the wheel do nothing during a drag.
+ *
+ * Two controls of one parameter each take a `useParam` of their own, because
+ * one result has one gesture, which the first control to end would close.
  *
  * The element gets the ARIA role, state and name (the parameter's name), and
  * joins the tab order. A slider gets `touch-action: none`, so that a touch
@@ -103,10 +124,12 @@ interface Drag {
  */
 export function useControl(param: AnyParam, options: ControlOptions = {}): ControlProps {
   const drag = useRef<Drag | null>(null);
-  // The wheel's listener is added once, so it reads the newest `step`.
-  const step = useRef(param.step);
+  const steps = useRef<Steps | null>(null);
+  // The wheel's listener is added once and its timer ends later, so both read
+  // the newest parameter.
+  const latest = useRef(param);
   useLayoutEffect(() => {
-    step.current = param.step;
+    latest.current = param;
   });
 
   const { onDragEnd } = param;
@@ -114,6 +137,7 @@ export function useControl(param: AnyParam, options: ControlOptions = {}): Contr
     () => () => {
       if (drag.current?.open) onDragEnd();
       drag.current = null;
+      endSteps(steps, onDragEnd);
     },
     [param.id, onDragEnd],
   );
@@ -131,7 +155,13 @@ export function useControl(param: AnyParam, options: ControlOptions = {}): Contr
       const wheel = (event: WheelEvent) => {
         if (event.deltaY === 0 || drag.current) return;
         event.preventDefault();
-        step.current(event.deltaY < 0 ? 1 : -1);
+        const run = openSteps(steps, latest.current);
+        clearTimeout(run.quiet);
+        run.quiet = setTimeout(() => {
+          run.quiet = undefined;
+          settleSteps(steps, latest.current);
+        }, WHEEL_QUIET);
+        latest.current.step(event.deltaY < 0 ? 1 : -1);
       };
       element.addEventListener("wheel", wheel, { passive: false });
       return () => {
@@ -145,7 +175,32 @@ export function useControl(param: AnyParam, options: ControlOptions = {}): Contr
   const common = { ref, tabIndex: 0, "aria-label": param.name, onFocus: claimKeys, onBlur: releaseKeys };
   return param.kind === "bool"
     ? { ...common, ...switchProps(param) }
-    : { ...common, ...sliderProps(param, drag, options) };
+    : { ...common, ...sliderProps(param, drag, steps, options) };
+}
+
+/** Returns the gesture of steps, which it opens on `param` if none is open. */
+function openSteps(steps: RefObject<Steps | null>, param: AnyParam): Steps {
+  if (!steps.current) {
+    steps.current = { keys: new Set(), quiet: undefined };
+    param.onDragStart();
+  }
+  return steps.current;
+}
+
+/** Ends the gesture of steps once no key is held and the wheel is quiet. */
+function settleSteps(steps: RefObject<Steps | null>, param: AnyParam): void {
+  const open = steps.current;
+  if (!open || open.keys.size > 0 || open.quiet !== undefined) return;
+  steps.current = null;
+  param.onDragEnd();
+}
+
+/** Ends the gesture of steps now, whatever is held, with `onDragEnd`. */
+function endSteps(steps: RefObject<Steps | null>, onDragEnd: () => void): void {
+  if (!steps.current) return;
+  clearTimeout(steps.current.quiet);
+  steps.current = null;
+  onDragEnd();
 }
 
 /** A switch's props: a click, Enter or Space turns it over. */
@@ -170,6 +225,7 @@ function switchProps(param: BoolParam): HTMLAttributes<HTMLElement> {
 function sliderProps(
   param: SliderParam,
   drag: RefObject<Drag | null>,
+  steps: RefObject<Steps | null>,
   options: ControlOptions,
 ): HTMLAttributes<HTMLElement> {
   const axis = options.drag ?? "vertical";
@@ -191,6 +247,7 @@ function sliderProps(
     "aria-valuetext": param.text,
     onPointerDown: (event) => {
       releaseKeys(event);
+      endSteps(steps, param.onDragEnd);
       if (event.button !== 0) return;
       // A second pointer is ignored. A press of the same pointer means that
       // the drag's release went elsewhere, so that drag ends.
@@ -239,12 +296,24 @@ function sliderProps(
     onLostPointerCapture: release,
     onKeyDown: (event) => {
       if (drag.current || modified(event)) return;
-      const steps = KEY_STEPS[event.key];
-      if (steps !== undefined) param.step(steps);
-      else if (event.key === "Home") param.setValue(0);
+      const count = KEY_STEPS[event.key];
+      if (count !== undefined) {
+        // The key repeats while it is held, and the gesture stays open until
+        // its release.
+        openSteps(steps, param).keys.add(heldKey(event));
+        param.step(count);
+      } else if (event.key === "Home") param.setValue(0);
       else if (event.key === "End") param.setValue(1);
       else return;
       event.preventDefault();
+    },
+    onKeyUp: (event) => {
+      if (steps.current?.keys.delete(heldKey(event))) settleSteps(steps, param);
+    },
+    // A release that follows a blur goes elsewhere.
+    onBlur: (event) => {
+      releaseKeys(event);
+      endSteps(steps, param.onDragEnd);
     },
     onDoubleClick: () => param.reset(),
   };
@@ -261,6 +330,14 @@ function attach(ref: Ref<HTMLElement> | undefined, element: HTMLElement): () => 
   return () => {
     ref.current = null;
   };
+}
+
+/** The name a held key is kept under: its place on the keyboard, because a
+    key's `key` can differ between its press and its release, as a numeric
+    pad's arrow does when Shift is let go first. An event with no `code` goes
+    by its `key`. */
+function heldKey(event: KeyboardEvent<HTMLElement>): string {
+  return event.code || event.key;
 }
 
 /** Whether a key comes with a modifier that a shortcut uses, which the control

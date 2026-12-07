@@ -542,7 +542,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   answers by the parameter's own step, default and units (`Kind::step_by`,
   `ParamDecl::parse_real`). `useControl` turns an element that the page draws
   into a control, with a drag, the keys, the wheel, a double-click to reset, a
-  click to turn a switch over, and its ARIA attributes.
+  click to turn a switch over, and its ARIA attributes. The steps of a held key
+  and of a run of wheel events are one gesture, so one undo step.
 - `adapters/juce`: a generic JUCE adapter that builds any Hapto plugin as a JUCE
   plugin, through `hapto.h` and `hapto_add_juce_plugin`, for the formats JUCE
   builds. Checked as VST3 on Windows; CI builds VST3 and AU on macOS.

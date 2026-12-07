@@ -43,7 +43,8 @@ export interface UseParamBase {
   id: string;
   /** The parameter's name, from the map. */
   name: string;
-  /** Normalized position, 0 to 1. While a drag is open it is the dragged value. */
+  /** Normalized position, 0 to 1. During a drag it is the dragged value,
+      until a `step`, a `reset` or an `enter` inside the drag. */
   value: number;
   /** The native side's text for the parameter ("-6.0 dB"); "" before the snapshot. */
   text: string;
@@ -63,9 +64,10 @@ export interface UseParamBase {
   setValue: (normalized: number) => void;
   /** Moves the parameter by `steps` of its own step, up when positive, as
       `Kind::step_by` in `hapto-params` steps it. A count that is not a whole
-      number is ignored. During a drag the step joins the drag, and `value`
-      keeps showing the dragged position. Otherwise `value` and `text` show
-      the native side's answer. */
+      number is ignored. Inside a drag the step joins the drag's gesture.
+      `value` and `text` then show the native side's answer, because only
+      the native side has the new value, and the next `onDrag` shows the
+      dragged position again. `reset` and `enter` do the same. */
   step: (steps: number) => void;
   /** Sets the parameter to the default that its declaration gives. */
   reset: () => void;
@@ -244,6 +246,8 @@ export function createHooks<
   function useParam<K extends Extract<keyof Params, string>>(id: K): UseParamResult<Params[K]> {
     const [shown, setShown] = useState({ value: 0, text: "" });
     const draggingRef = useRef(false);
+    // Whether the value shown is the drag's own, so a native state waits.
+    const holdingRef = useRef(false);
     // The newest native state that arrived while a drag held the value.
     const heldRef = useRef<{ normalized: number; text: string } | undefined>(undefined);
     const boundRef = useRef<BoundParam | null>(null);
@@ -254,7 +258,7 @@ export function createHooks<
       // The client passes on every state, repeats included; returning `prev`
       // for an unchanged one lets React skip the render.
       const bound = client.bindParam(id, (state) => {
-        if (draggingRef.current) {
+        if (holdingRef.current) {
           heldRef.current = state;
           setShown((prev) => (prev.text === state.text ? prev : { ...prev, text: state.text }));
           return;
@@ -275,6 +279,7 @@ export function createHooks<
           draggingRef.current = false;
           bound.gestureEnd();
         }
+        holdingRef.current = false;
         heldRef.current = undefined;
         bound.dispose();
         boundRef.current = null;
@@ -284,6 +289,7 @@ export function createHooks<
     const onDragStart = useCallback(() => {
       if (draggingRef.current) return;
       draggingRef.current = true;
+      holdingRef.current = true;
       heldRef.current = undefined;
       boundRef.current?.gestureBegin();
     }, []);
@@ -292,6 +298,7 @@ export function createHooks<
     const set = useCallback((normalized: number) => {
       const value = position(normalized);
       if (value === undefined) return;
+      holdingRef.current = draggingRef.current;
       setShown((prev) => ({ ...prev, value }));
       boundRef.current?.set(value);
     }, []);
@@ -304,15 +311,34 @@ export function createHooks<
     const onDragEnd = useCallback(() => {
       if (!draggingRef.current) return;
       draggingRef.current = false;
+      holdingRef.current = false;
       const held = heldRef.current;
       heldRef.current = undefined;
       if (held) setShown({ value: held.normalized, text: held.text });
       boundRef.current?.gestureEnd();
     }, []);
 
-    const step = useCallback((steps: number) => boundRef.current?.step(steps), []);
-    const reset = useCallback(() => boundRef.current?.reset(), []);
-    const enter = useCallback((text: string) => boundRef.current?.enter(text), []);
+    // Only the native side has the value after a step, a reset or an entry,
+    // so its answer is shown inside a drag too. A state held before the
+    // write is older than that answer.
+    const release = () => {
+      holdingRef.current = false;
+      heldRef.current = undefined;
+    };
+    const step = useCallback((steps: number) => {
+      // The client sends no such step, so no answer would follow.
+      if (!Number.isInteger(steps)) return;
+      release();
+      boundRef.current?.step(steps);
+    }, []);
+    const reset = useCallback(() => {
+      release();
+      boundRef.current?.reset();
+    }, []);
+    const enter = useCallback((text: string) => {
+      release();
+      boundRef.current?.enter(text);
+    }, []);
 
     // A key that the map lacks, as when the plugin declared a parameter after
     // the map was last written, reads as a continuous parameter named by its
