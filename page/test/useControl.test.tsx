@@ -1,6 +1,6 @@
 import { act, fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createClient } from "../src/client";
 import { useControl, type ControlOptions } from "../src/control";
@@ -15,6 +15,10 @@ const capture = vi.fn();
 beforeEach(() => {
   capture.mockClear();
   HTMLElement.prototype.setPointerCapture = capture;
+});
+// The wheel's tests count its quiet time on fake timers.
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const SNAPSHOT: NativeMessage = {
@@ -58,7 +62,7 @@ function setup(id: keyof typeof PARAMS, options?: ControlOptions) {
   const sent = () => t.native.received.slice(1).map(short);
   /** The positions the drag sent. */
   const sets = () => t.native.received.flatMap((m) => (m.type === "set" ? [m.normalized] : []));
-  return { element, sent, sets };
+  return { t, view, element, sent, sets };
 }
 
 /** The first pointer, its main button down. */
@@ -152,8 +156,35 @@ describe("a slider", () => {
     const { element, sent } = setup("gain");
     for (const key of ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft", "PageUp", "PageDown", "Home", "End"]) {
       expect(fireEvent.keyDown(element, { key }), key).toBe(false);
+      fireEvent.keyUp(element, { key });
     }
-    expect(sent()).toEqual(["step:1", "step:1", "step:-1", "step:-1", "step:10", "step:-10", "set:0", "set:1"]);
+    // A press of a key that steps is a gesture of one step.
+    const steps = ["step:1", "step:1", "step:-1", "step:-1", "step:10", "step:-10"];
+    expect(sent()).toEqual([...steps.flatMap((step) => ["gestureBegin", step, "gestureEnd"]), "set:0", "set:1"]);
+  });
+
+  test("a held key is one gesture, and the value follows the native side while it is held", () => {
+    const { t, element, sent } = setup("gain");
+    fireEvent.keyDown(element, { key: "ArrowUp" });
+    fireEvent.keyDown(element, { key: "ArrowUp", repeat: true });
+    act(() => t.native.send({ type: "param", state: { param: "gain", normalized: 0.52, text: "-23 dB" } }));
+    expect(element.getAttribute("aria-valuenow")).toBe("0.52");
+    fireEvent.keyDown(element, { key: "ArrowUp", repeat: true });
+    fireEvent.keyUp(element, { key: "ArrowUp" });
+    expect(sent()).toEqual(["gestureBegin", "step:1", "step:1", "step:1", "gestureEnd"]);
+  });
+
+  test("two held keys are one gesture until both are released, and a blur releases them", () => {
+    const { element, sent } = setup("gain");
+    fireEvent.keyDown(element, { key: "ArrowUp" });
+    fireEvent.keyDown(element, { key: "PageUp" });
+    fireEvent.keyUp(element, { key: "ArrowUp" });
+    expect(sent()).toEqual(["gestureBegin", "step:1", "step:10"]);
+    // The release of Page Up goes elsewhere, as when the window loses the
+    // focus.
+    fireEvent.blur(element);
+    fireEvent.keyUp(element, { key: "PageUp" });
+    expect(sent()).toEqual(["gestureBegin", "step:1", "step:10", "gestureEnd"]);
   });
 
   test("a key it doesn't use, or one with a shortcut's modifier, is left alone", () => {
@@ -170,7 +201,79 @@ describe("a slider", () => {
     expect(fireEvent.wheel(element, { deltaY: -100 })).toBe(false);
     expect(fireEvent.wheel(element, { deltaY: 3 })).toBe(false);
     expect(fireEvent.wheel(element, { deltaX: 40 })).toBe(true);
-    expect(sent()).toEqual(["step:1", "step:-1"]);
+    expect(sent()).toEqual(["gestureBegin", "step:1", "step:-1"]);
+  });
+
+  test("a run of wheel events is one gesture, which ends once the wheel has been quiet", () => {
+    vi.useFakeTimers();
+    const { element, sent } = setup("gain");
+    fireEvent.wheel(element, { deltaY: -100 });
+    vi.advanceTimersByTime(250);
+    fireEvent.wheel(element, { deltaY: -100 });
+    vi.advanceTimersByTime(299);
+    expect(sent()).toEqual(["gestureBegin", "step:1", "step:1"]);
+    vi.advanceTimersByTime(1);
+    expect(sent()).toEqual(["gestureBegin", "step:1", "step:1", "gestureEnd"]);
+    // A later event starts another gesture.
+    fireEvent.wheel(element, { deltaY: 100 });
+    expect(sent().slice(4)).toEqual(["gestureBegin", "step:-1"]);
+  });
+
+  test("the wheel and a held key share one gesture, which ends when both are done", () => {
+    vi.useFakeTimers();
+    const { element, sent } = setup("gain");
+    fireEvent.keyDown(element, { key: "ArrowUp" });
+    fireEvent.wheel(element, { deltaY: -100 });
+    fireEvent.keyUp(element, { key: "ArrowUp" });
+    expect(sent()).toEqual(["gestureBegin", "step:1", "step:1"]);
+    vi.advanceTimersByTime(300);
+    expect(sent()).toEqual(["gestureBegin", "step:1", "step:1", "gestureEnd"]);
+  });
+
+  test("a pointer's press ends a gesture of steps, and its drag is a gesture of its own", () => {
+    const { element, sent } = setup("gain");
+    fireEvent.keyDown(element, { key: "ArrowUp" });
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    expect(sent()).toEqual(["gestureBegin", "step:1", "gestureEnd"]);
+    fireEvent.keyDown(element, { key: "ArrowUp", repeat: true });
+    fireEvent.pointerMove(element, { ...pointer, clientY: 80 });
+    fireEvent.pointerUp(element, pointer);
+    fireEvent.keyUp(element, { key: "ArrowUp" });
+    expect(sent().slice(3)).toEqual(["gestureBegin", "set:0.6", "gestureEnd"]);
+  });
+
+  test("an unmount ends a gesture of steps, and the wheel's quiet time ends nothing after it", () => {
+    vi.useFakeTimers();
+    const { view, element, sent } = setup("gain");
+    fireEvent.wheel(element, { deltaY: -100 });
+    view.unmount();
+    expect(sent()).toEqual(["gestureBegin", "step:1", "gestureEnd"]);
+    vi.advanceTimersByTime(1000);
+    expect(sent()).toHaveLength(3);
+  });
+
+  test("a new parameter under a held key ends the gesture on the old one", () => {
+    const { t, useParam } = connected();
+    let select = (_: "gain" | "pan") => {};
+    function Band() {
+      const [id, setId] = useState<"gain" | "pan">("gain");
+      select = setId;
+      return <div data-testid="band" {...useControl(useParam(id))} />;
+    }
+    const band = render(<Band />).getByTestId("band");
+    fireEvent.keyDown(band, { key: "ArrowUp" });
+    act(() => select("pan"));
+    fireEvent.keyDown(band, { key: "ArrowUp", repeat: true });
+    fireEvent.keyUp(band, { key: "ArrowUp" });
+    const sent = t.native.received.slice(1).map((m) => `${short(m)} ${"param" in m ? m.param : ""}`);
+    expect(sent).toEqual([
+      "gestureBegin gain",
+      "step:1 gain",
+      "gestureEnd gain",
+      "gestureBegin pan",
+      "step:1 pan",
+      "gestureEnd pan",
+    ]);
   });
 
   test("the keys and the wheel do nothing during a drag", () => {

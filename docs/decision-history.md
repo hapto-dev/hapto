@@ -1879,6 +1879,17 @@ the map lacks read as a continuous parameter, the keys ignored during a drag,
 and `Dispatcher::write` and `ComputedWrite` in place of names that the glossary
 gives another sense.
 
+On 2026-12-07 a review found that a held arrow key or a swipe on a trackpad
+made one undo step for each event, because `useControl` sent each step alone
+and a step outside a gesture is a gesture of its own. Thirty steps through the
+dispatcher's tests made thirty undo steps, and one inside one gesture. The
+owner had the steps of a held key and of a run of wheel events put inside one
+gesture, in the page alone. A key's gesture ends at its release, so a tap is
+still one step. A wheel has no event for its end, so its gesture ends after 300
+ms without one. `useParam` held every native state during a drag, which would
+have kept the control still under a held key, so it came to show the answer to
+a step, a reset or an entry inside a drag.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

@@ -88,6 +88,28 @@ describe("useParam", () => {
     expect(result.current.text).toBe("t0.9");
   });
 
+  test("a step, a reset or an entry inside a drag shows the native side's answer, and the next onDrag holds again", () => {
+    const { t, useParam } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    act(() => result.current.onDragStart());
+    const writes = [
+      { write: () => result.current.step(1), answer: 0.4 },
+      { write: () => result.current.reset(), answer: 0.5 },
+      { write: () => result.current.enter("-6 dB"), answer: 0.6 },
+    ];
+    for (const { write, answer } of writes) {
+      act(() => result.current.onDrag(0.3));
+      act(() => t.native.send({ type: "param", state: state(0.8) }));
+      expect(result.current.value, `held before ${answer}`).toBe(0.3);
+      // Only the native side has the value after the write.
+      act(write);
+      act(() => t.native.send({ type: "param", state: state(answer) }));
+      expect(result.current.value).toBe(answer);
+    }
+    act(() => result.current.onDragEnd());
+    expect(result.current.value).toBe(0.6);
+  });
+
   test("the answer to a drag's end wins over what arrived during the drag", () => {
     const { t, useParam } = setup();
     t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [state(0.5)], values: [] });

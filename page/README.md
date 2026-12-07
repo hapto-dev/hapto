@@ -76,7 +76,9 @@ a slider:
 - The wheel moves it by one step for each event.
 - A double-click resets it.
 
-The keys and the wheel do nothing during a drag. A slider gets the CSS
+The steps of a held key and of a run of wheel events are one gesture, so one
+undo step. It ends when the keys are released and the wheel has been quiet for
+300 ms. The keys and the wheel do nothing during a drag. A slider gets the CSS
 `touch-action: none`, so that a touch drag doesn't scroll the page. `useControl`
 adds the ARIA role, state and name, and keeps the keyboard only while the
 control has the focus from the keyboard and no pointer has pressed it. A text

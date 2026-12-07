@@ -6002,8 +6002,11 @@ so a page writes a parameter one way.
   and off, false or 0 as off, and any other text as nothing, for a host's text
   entry too (P17). Each one starts from the value that a write compares with,
   which is the value that the page's open drag shows or else the store's. It
-  joins that drag, or is a gesture and an undo step of its own. So the page
-  needs no range, step, default or unit, which stay in Rust (B3).
+  joins that drag, or is a gesture and an undo step of its own. Inside a drag
+  `useParam` shows the native side's answer to it, because only the native side
+  has the new value, and holds the native side's states again from the drag's
+  next `onDrag`. So the page needs no range, step, default or unit, which stay
+  in Rust (B3).
 - **Before the snapshot** a step, reset or entry waits as a held call does
   (D79), as a barrier. The writes made before it go out before it, and the
   writes made after it go out after it, because the native side computes its
@@ -6020,10 +6023,17 @@ so a page writes a parameter one way.
   unmounts or its parameter changes, and when a press or a move shows that its
   release went elsewhere. The arrow keys move a slider by one step, Page Up and
   Page Down by ten, and Home and End to its ends. The wheel moves it by one step
-  for each event, its default prevented, and a double-click resets it. The keys
-  and the wheel do nothing during a drag. A slider gets `touch-action: none`, so
-  that a touch drag doesn't scroll the page. The element gets its ARIA role,
-  state and the parameter's name, and joins the tab order. It needs keys (D107)
+  for each event, its default prevented, and a double-click resets it. The
+  steps of a held key and of a run of wheel events are one gesture, so one undo
+  step, where each step alone would be its own. It opens at the first step and
+  ends when every key that steps is released and the wheel has been quiet for
+  300 ms (`WHEEL_QUIET`), because a wheel has no event for its end. It ends at
+  once when the control loses the focus, a pointer presses it, it unmounts or
+  its parameter changes. Undo waits while a gesture is open (D20), so it waits
+  for the wheel's quiet time too. The keys and the wheel do nothing during a
+  drag. A slider gets `touch-action: none`, so that a touch drag doesn't scroll
+  the page. The element gets its ARIA role, state and the parameter's name, and
+  joins the tab order. It needs keys (D107)
   while it has the focus from the keyboard, which `:focus-visible` matches,
   until a pointer presses it. So a click leaves the host's keys with the host,
   as a range input does. The page's own ref for the element goes in
@@ -6037,8 +6047,11 @@ Open: where `useControl` stops. A text field stays an `<input>` that calls
 `enter`. The wheel moves one step for each event whatever its size, so a
 trackpad moves a control faster than a mouse's wheel does, and a parameter with
 a fine step moves slowly, as the template's gain does in steps of 0.1 dB. A
-parameter that a plugin makes while it runs (D96) is not in the generated map,
-so `useParam` reads it as a continuous parameter named by its key until its name
+key's release that never reaches a control which keeps the focus leaves its
+gesture open until the focus leaves or a pointer presses the control, which has
+not been seen in a host. A parameter that a plugin makes while it runs (D96) is
+not in the generated map, so
+`useParam` reads it as a continuous parameter named by its key until its name
 and kind reach the page another way. `cargo hapto` writes no module that binds
 the hooks yet, because a page's events, commands and values are still typed by
 hand. It can when commands are generated.
