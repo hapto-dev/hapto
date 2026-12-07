@@ -7,6 +7,7 @@ use hapto_params::Params;
 use serde_json::{Map, Value as Json};
 
 use crate::audio::{Block, ProcessSetup, Status};
+use crate::commands::Commands;
 use crate::editor::{Editor, EditorParts};
 use crate::info::PluginInfo;
 use crate::layout::Layout;
@@ -178,7 +179,7 @@ use crate::parts::Parts;
 /// assert_eq!(left[0], 0.5, "0 dB");
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
-pub trait Plugin: 'static {
+pub trait Plugin: Sized + 'static {
     /// The facts a host reads before it creates an instance.
     const INFO: PluginInfo;
 
@@ -292,11 +293,13 @@ pub trait Plugin: 'static {
     ///
     /// Hapto's own work comes first, in the same tick: when the plugin keeps
     /// its [`Parts`], Hapto [ticks](crate::Driver::tick) them, which applies a
-    /// session the host's load restored and runs undo and learn. So `idle`
-    /// sees a restore applied and a learned mapping committed. Afterwards
-    /// the exporter tells the host of the edits the plugin made. A tick that
-    /// meets the plugin busy in a call of its own runs neither, and the next
-    /// tick runs both.
+    /// session the host's load restored and runs undo and learn, and then it
+    /// runs the calls of the plugin's [commands](Self::COMMANDS) that its
+    /// editors made. So `idle` sees a restore applied, a learned mapping
+    /// committed and what the commands did. Afterwards the exporter tells the
+    /// host of the edits the plugin made. A tick that meets the plugin busy
+    /// in a call of its own runs none of it, and the next tick runs all of
+    /// it.
     ///
     /// A surface the plugin draws itself polls its
     /// [watches](hapto_params::Watch) here. An open [`Editor`]'s own tick
@@ -560,6 +563,76 @@ pub trait Plugin: 'static {
         let _ = parts;
         None
     }
+
+    /// The commands that its page calls: the functions of its impl block
+    /// that [`commands`](crate::commands) marks, as [`Commands::methods`]
+    /// gives them. [`Commands::NONE`], the default, is for a plugin whose page
+    /// calls none, and a plugin with a marked block that leaves this out fails
+    /// to build.
+    ///
+    /// A page's call waits for the plugin's next tick, which runs the command
+    /// with the plugin borrowed mutably, after Hapto's own tick and before
+    /// [`idle`](Self::idle), so idle sees what it did. A command returns at
+    /// once. The standalone app writes the page's TypeScript for them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_host::{Commands, Plugin};
+    /// # use hapto_host::layout::Stereo;
+    /// # use hapto_host::{AuCodes, Block, Category, Parts, PluginInfo, ProcessSetup, Processor, Status};
+    /// # struct Through;
+    /// # impl Processor for Through {
+    /// #     type Layout = Stereo;
+    /// #     fn process(&mut self, _block: Block<'_, Stereo>) -> Status { Status::Continue }
+    /// # }
+    ///
+    /// struct Panel {
+    ///     clicks: u32,
+    /// }
+    ///
+    /// #[hapto_host::commands]
+    /// impl Panel {
+    ///     /// Counts a click, and returns how many there have been.
+    ///     pub fn click(&mut self) -> u32 {
+    ///         self.clicks += 1;
+    ///         self.clicks
+    ///     }
+    /// }
+    ///
+    /// impl Plugin for Panel {
+    /// #   const INFO: PluginInfo = PluginInfo {
+    /// #       name: "Panel",
+    /// #       vendor: "Example",
+    /// #       url: "",
+    /// #       email: "",
+    /// #       description: "",
+    /// #       version: "0.1.0",
+    /// #       id: "dev.example.panel",
+    /// #       vst3_class_id: [0; 16],
+    /// #       au_codes: AuCodes { subtype: *b"panl", manufacturer: *b"Exmp" },
+    /// #       category: Category::Effect,
+    /// #       features: &[],
+    /// #       layouts: &[],
+    /// #       midi_input: false,
+    /// #       midi_output: false,
+    /// #   };
+    ///     const COMMANDS: Commands<Self> = Commands::methods();
+    ///     type Params = ();
+    ///     type Processor = Through;
+    ///
+    ///     fn new(_params: (), _parts: Parts) -> Self {
+    ///         Panel { clicks: 0 }
+    ///     }
+    ///
+    ///     fn activate(&mut self, _setup: &ProcessSetup) -> Through {
+    ///         Through
+    ///     }
+    /// }
+    ///
+    /// assert_eq!(Panel::COMMANDS.names().collect::<Vec<_>>(), ["click"]);
+    /// ```
+    const COMMANDS: Commands<Self> = Commands::NONE;
 }
 
 /// How long a plugin's output can outlast its input.

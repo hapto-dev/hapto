@@ -15,8 +15,8 @@
 //! gives it back when nothing there needs keys, with one fixed message,
 //! [`HAND_BACK`], below the protocol. The shell then focuses the host's
 //! window, so a key such as the space bar reaches the host again. A
-//! hand-back is dropped while a command runs, since a dialog's message loop
-//! may be what has the keyboard then.
+//! hand-back is dropped while one of the plugin's commands runs, since a
+//! dialog's message loop may be what has the keyboard then.
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
-use hapto_bridge::{Dispatcher, Outbox};
+use hapto_bridge::Outbox;
 use hapto_host::{Editor, NoDataFolder, ParentWindow, Size};
 
 use crate::Page;
@@ -85,14 +85,13 @@ impl PageEditor {
             target: Rc::clone(&target),
             opened: Rc::clone(&opened),
         };
-        let dispatcher = Dispatcher::new(page.ui, page.commands, page.values, outbox);
         PageEditor {
             name: page.name,
             folder: engine_folder(page.id),
             assets: page.assets,
             size: page.size,
             scale: 1.0,
-            native: Rc::new(Native::new(dispatcher)),
+            native: Rc::new(Native::new(page.parts, page.values, outbox)),
             target,
             opened,
             view: None,
@@ -223,8 +222,8 @@ fn from_page(
 enum HandBack {
     /// The host's window was given the keyboard.
     Handed,
-    /// Dropped: a command is running.
-    InCall,
+    /// Dropped: one of the plugin's commands is running.
+    InCommand,
     /// No WebView is open.
     Closed,
     /// The engine couldn't focus the host's window. The editor ignores this,
@@ -236,12 +235,12 @@ enum HandBack {
 }
 
 /// Gives the keyboard to the host's window, the one the WebView was built
-/// in, unless a command is running or no WebView is open. It catches a panic,
-/// for the reason that the module's docs give.
+/// in, unless one of the plugin's commands is running or no WebView is open.
+/// It catches a panic, for the reason that the module's docs give.
 fn hand_back(native: &Native<ToPage>, target: &RefCell<Weak<Engine>>) -> HandBack {
     let handed = panic::catch_unwind(AssertUnwindSafe(|| {
-        if native.in_call() {
-            return HandBack::InCall;
+        if native.in_command() {
+            return HandBack::InCommand;
         }
         let Some(view) = target.borrow().upgrade() else {
             return HandBack::Closed;
@@ -257,7 +256,7 @@ fn hand_back(native: &Native<ToPage>, target: &RefCell<Weak<Engine>>) -> HandBac
 /// Hands a message the page posted to the native side. It catches a panic,
 /// for the reason that the module's docs give, and drops the message.
 fn deliver(name: &'static str, native: &Native<ToPage>, message: String) {
-    let handled = panic::catch_unwind(AssertUnwindSafe(|| native.deliver(message)));
+    let handled = panic::catch_unwind(AssertUnwindSafe(|| native.deliver(&message)));
     if handled.is_err() {
         hapto_host::report_line(&format!(
             "hapto: {name}: a message from the page panicked and was dropped."
@@ -285,13 +284,12 @@ mod tests {
     use hapto_params::{ParamId, UiParams};
 
     use super::*;
-    use crate::fixtures::{DIALOG, PAGE, READY, dialog, during_dialog, panel};
+    use crate::fixtures::{PAGE, READY, during_dialog, engine_panel, panel};
 
-    /// An editor never opened, over one parameter, with the `dialog`
-    /// command.
+    /// An editor never opened, over one parameter.
     fn editor() -> (PageEditor, UiParams, ParamId) {
         let (_, editor_parts, bypass) = panel();
-        let page = Page::new(&editor_parts, PAGE).command("dialog", dialog);
+        let page = Page::new(&editor_parts, PAGE);
         (PageEditor::new(page), editor_parts.ui().clone(), bypass)
     }
 
@@ -340,15 +338,21 @@ mod tests {
 
     #[test]
     fn a_hand_back_while_a_command_runs_is_dropped() {
-        let (editor, _, _) = editor();
+        let (app, parts) = engine_panel();
+        let editor = PageEditor::new(Page::new(&parts, PAGE));
         let post = poster(&editor);
         let seen = Rc::new(RefCell::new(None));
-        let (native, target) = (Rc::clone(&editor.native), Rc::clone(&editor.target));
-        let during = Rc::clone(&seen);
+        let (native, target, during) = (
+            Rc::clone(&editor.native),
+            Rc::clone(&editor.target),
+            Rc::clone(&seen),
+        );
         during_dialog(move || *during.borrow_mut() = Some(hand_back(&native, &target)));
         post(READY);
-        post(DIALOG);
-        assert_eq!(*seen.borrow(), Some(HandBack::InCall));
+        post(r#"{"type":"invoke","call":1,"command":"dialog"}"#);
+        assert_eq!(*seen.borrow(), None, "the call waits for the plugin's tick");
+        app.tick();
+        assert_eq!(*seen.borrow(), Some(HandBack::InCommand));
     }
 
     #[test]

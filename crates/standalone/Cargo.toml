@@ -35,7 +35,7 @@ pipewire = ["dep:pipewire", "dep:bytemuck"]
 anyhow.workspace = true
 hapto-host = { workspace = true, features = ["standalone"] }
 # The page's parameter map, which the app writes when its command line is
-# `--param-map <file>`.
+# `--page-types <folder>`.
 hapto-bridge.workspace = true
 # The computer's MIDI inputs, played into a plugin that takes MIDI.
 hapto-midi-devices.workspace = true

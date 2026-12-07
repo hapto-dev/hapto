@@ -17,7 +17,9 @@
 //!
 //! What a host reads before creating an instance is [`PluginInfo`]. A plugin
 //! that shows a window of its own hands out an [`Editor`] from
-//! [`Plugin::editor`], which an exporter opens inside the host's.
+//! [`Plugin::editor`], which an exporter opens inside the host's, and its
+//! page calls the functions of the impl block that [`commands`] marks, which
+//! the plugin names in [`Plugin::COMMANDS`].
 //! [`SavedState`] is the saved block, the plugin's parameters and session as
 //! one JSON object, saved and loaded from any thread but audio.
 //!
@@ -131,6 +133,7 @@ pub mod au;
 #[cfg(feature = "au")]
 mod au_export;
 mod audio;
+mod commands;
 mod data_folder;
 mod editor;
 mod info;
@@ -180,6 +183,10 @@ pub mod vst3;
 #[doc(inline)]
 pub use audio::{Block, Event, EventList, MAX_EVENTS, MAX_FRAMES, ProcessSetup, Status};
 pub use boundary::ParentWindow;
+// Not for plugins: what the code that `commands` writes calls.
+#[doc(hidden)]
+pub use commands::private as __private;
+pub use commands::{CommandMethods, Commands};
 // Public only so that the standalone app and the WebView use the same data
 // folder.
 #[doc(hidden)]
@@ -192,6 +199,152 @@ pub use faults::report_line;
 // Inlined: a block's audio is `hapto_audio`'s, shown here as this crate's.
 #[doc(inline)]
 pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
+/// Makes the functions of a plugin's impl block the commands that its page
+/// calls, which the plugin then names in [`Plugin::COMMANDS`] with
+/// [`Commands::methods`].
+///
+/// Each function of the block is a command, under its own name, so the block
+/// is the page's API, and helpers go in another impl block. A plugin has one
+/// such block. A command takes `&mut self`, `&self` or no receiver, runs at
+/// the plugin's tick as [`Plugin::COMMANDS`] says, and returns at once.
+///
+/// - **Arguments.** The page sends them as an object keyed by the parameter
+///   names, `{ path: "kick.wav" }`, and sends nothing for a command that
+///   takes none. Each parameter's type is owned, and serde decodes it, so a
+///   `String` takes the place of a `&str`. An `Option` parameter may be left
+///   out, and reads as `None`. An argument that doesn't fit, or one with no
+///   parameter, fails the call.
+/// - **Result.** A command returns a value that serde encodes, or a
+///   `Result<T, E>` whose `T` it encodes and whose `E` is `Display`. An
+///   `Err`'s text rejects the page's promise as an `Error`. An outcome that
+///   the page acts on, such as a file that isn't there, belongs in `T`, as an
+///   enum. A command that returns nothing resolves `null`.
+/// - **TypeScript.** Each type that a command takes or returns must
+///   implement `ts_rs::TS`. The standard types do, and a type of the
+///   plugin's own derives it, so the plugin depends on `ts-rs = "12"`, the
+///   version that Hapto uses. The standalone app writes the page's `Commands`
+///   from them, with the first paragraph of each command's doc comment, so a
+///   renamed function or a changed argument fails the page's type check.
+///
+/// A command runs inside the plugin's borrow, so one that shows a modal
+/// dialog holds the plugin while the dialog is open. The host's calls that
+/// need the plugin are refused meanwhile, as they are during
+/// [`Plugin::idle`], and the page shows nothing new until the dialog closes.
+/// A command that runs long work starts a thread of the plugin's own, which
+/// can tell the page how far it has come through a value the page binds.
+///
+/// The block's type must be the plugin, and for a block that isn't generic
+/// the macro checks while compiling that its `impl Plugin` names the block,
+/// so a forgotten `COMMANDS` fails to build. It refuses a block that is a
+/// trait's impl or holds anything but functions, the attribute on a function
+/// outside a block, and a command that is compiled only on some systems, that
+/// is generic, `async`, `unsafe`, `extern` or variadic, that takes `self` by
+/// value or as a typed `self`, or a parameter by pattern, by reference or as
+/// `impl Trait`, or that returns `impl Trait`. A refused block stays as it was
+/// written, so the compiler reports only the refusal. [`Commands::call`] calls
+/// a command as the page does, for a test.
+///
+/// A command has the same signature on every system, so the page's types are
+/// the same everywhere. Code that differs between systems goes in a function
+/// that has a version for each system, behind `#[cfg]`, and the command calls
+/// it, as the second example shows. On a system that lacks a feature, that
+/// system's version returns an error, and the page can hide the feature's
+/// control when a command that says whether the feature is there returns
+/// `false`.
+///
+/// # Examples
+///
+/// The gain example's commands: one that arms MIDI learn, which can fail,
+/// and one that returns the plugin's version.
+///
+/// ```
+#[doc = include_str!("../doc/commands.rs")]
+/// use hapto_host::{Commands, Plugin};
+///
+/// struct Panel {
+///     armed: bool,
+/// }
+///
+/// #[hapto_host::commands]
+/// impl Panel {
+///     /// Arms the gain for MIDI learn.
+///     pub fn learn_gain(&mut self) -> Result<(), String> {
+///         if self.armed {
+///             return Err("learn is armed already".into());
+///         }
+///         self.armed = true;
+///         Ok(())
+///     }
+///
+///     /// The plugin's version, for the page's footer.
+///     pub fn version(&self) -> &'static str {
+///         "1.0.0"
+///     }
+/// }
+///
+/// impl Plugin for Panel {
+///     const COMMANDS: Commands<Self> = Commands::methods();
+///     // ...
+/// #   rest_of_plugin!(Panel { armed: false });
+/// }
+///
+/// let module = Panel::COMMANDS.typescript();
+/// assert!(module.contains("learn_gain: { args: void; returns: null };"));
+/// assert!(module.contains("version: { args: void; returns: string };"));
+/// ```
+///
+/// A command whose code differs between systems, here the folder that a sample
+/// browser opens first, calls a function that has a version for each system.
+///
+/// ```
+#[doc = include_str!("../doc/commands.rs")]
+/// use hapto_host::{Commands, Plugin};
+///
+/// struct Sampler;
+///
+/// #[hapto_host::commands]
+/// impl Sampler {
+///     /// The folder that the sample browser opens first.
+///     pub fn sample_folder(&self) -> Option<String> {
+///         system::sample_folder()
+///     }
+/// }
+///
+/// #[cfg(target_os = "windows")]
+/// mod system {
+///     pub fn sample_folder() -> Option<String> {
+///         let profile = std::env::var("USERPROFILE").ok()?;
+///         Some(format!(r"{profile}\Music\Samples"))
+///     }
+/// }
+///
+/// #[cfg(target_os = "macos")]
+/// mod system {
+///     pub fn sample_folder() -> Option<String> {
+///         let home = std::env::var("HOME").ok()?;
+///         Some(format!("{home}/Music/Samples"))
+///     }
+/// }
+///
+/// #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+/// mod system {
+///     pub fn sample_folder() -> Option<String> {
+///         let home = std::env::var("HOME").ok()?;
+///         Some(format!("{home}/.local/share/samples"))
+///     }
+/// }
+///
+/// impl Plugin for Sampler {
+///     const COMMANDS: Commands<Self> = Commands::methods();
+///     // ...
+/// #   rest_of_plugin!(Sampler);
+/// }
+///
+/// let module = Sampler::COMMANDS.typescript();
+/// let entry = "sample_folder: { args: void; returns: string | null };";
+/// assert!(module.contains(entry));
+/// ```
+pub use hapto_macros::commands;
 /// Writes a plugin's [`PluginInfo`]: who the plugin is from its manifest, and
 /// what its code relies on from the fields the macro is given.
 ///

@@ -62,12 +62,12 @@ test-host = [
 ]
 # `manifest_info!`, which writes a plugin's `PluginInfo` from its manifest's
 # `[package.metadata.hapto]`, checked while compiling.
-manifest = ["dep:hapto-macros", "hapto-macros/manifest"]
+manifest = ["hapto-macros/manifest"]
 
 [dependencies]
 hapto-audio.workspace = true
 hapto-learn.workspace = true
-hapto-macros = { workspace = true, optional = true }
+hapto-macros.workspace = true
 hapto-midi.workspace = true
 hapto-params.workspace = true
 hapto-session.workspace = true
@@ -75,6 +75,9 @@ hapto-ump.workspace = true
 hapto-undo.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The TypeScript of the plugin's commands, which the standalone app writes for
+# the page.
+ts-rs.workspace = true
 vst3 = { workspace = true, optional = true }
 # The host's window an editor opens in, as every toolkit takes one.
 raw-window-handle.workspace = true
@@ -135,6 +138,11 @@ x11rb.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
+
+# A plugin's commands, which the standalone exporter's tick runs.
+[[test]]
+name = "commands"
+required-features = ["standalone"]
 
 # The Audio Units view's tests, which run on the main thread, because AppKit
 # makes views only there.

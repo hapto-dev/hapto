@@ -319,7 +319,7 @@ jobs:
       - name: Test
         run: npm test
       # The example gain's page, on the package above and the gain's generated
-      # parameter map, so the example cannot rot. Its build is what the gain
+      # parameter map and commands' types, so the example cannot rot. Its build is what the gain
       # embeds; a plugin built without it has no editor.
       - name: The gain's page installs
         working-directory: examples/gain/page
@@ -377,9 +377,9 @@ jobs:
         run: xvfb-run -a cargo test $PACKAGES $FEATURES --locked -- --skip alsa::tests
         env:
           PROPTEST_CASES: ${{ github.event_name == 'workflow_dispatch' && '4096' || '256' }}
-      # The gain's app writes the map, and the page lane type-checks the
-      # gain's page against it.
-      - name: The gain's parameter map matches its declarations
+      # The gain's app writes the page's types, and the page lane type-checks
+      # the gain's page against them.
+      - name: The gain's page types match its code
         run: cargo hapto check -p hapto-example-gain
       - name: The ALSA backend against the sequencer
         run: scripts/run-sequencer-tests.sh
@@ -654,8 +654,8 @@ jobs:
   # its own, minutes, so the full run alone takes it. It runs on Windows,
   # Linux and macOS, where the crate's default features build its VST3 module.
   # The test writes each kind, with its page and without it, and builds the
-  # standalone app of each crate with a page, which writes the page's
-  # parameter map. On Linux the app links ALSA.
+  # standalone app of each crate with a page, which writes the page's types.
+  # On Linux the app links ALSA.
   template:
     name: cargo hapto init (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'

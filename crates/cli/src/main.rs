@@ -12,8 +12,8 @@
 //!   the component, as CI does.
 //! - `juce` writes the plugin's settings for the JUCE adapter, and prints
 //!   the CMake that builds the plugin through it.
-//! - `check` checks, for CI, that the page's parameter map matches the
-//!   plugin's declarations, and writes nothing.
+//! - `check` checks, for CI, that the page's parameter map and command types
+//!   match the plugin's code, and writes nothing.
 //!
 //! Each command's flags are declared once, for clap, which reads them, writes
 //! the help and refuses what does not fit. Cargo runs it as `cargo-hapto
@@ -30,7 +30,7 @@ mod helper;
 mod init;
 mod juce;
 mod page;
-mod param_map;
+mod page_types;
 mod serve;
 mod tool;
 mod validate;
@@ -80,11 +80,11 @@ enum Command {
     /// out its VST3 bundle under `target/bundle/`, with its Audio Units
     /// component beside it on macOS when the crate exports one.
     Build(bundle::Line),
-    /// Check, for CI, that the page's parameter map matches the plugin's
-    /// declarations, and write nothing.
+    /// Check, for CI, that the page's parameter map and command types match
+    /// the plugin's code, and write nothing.
     ///
-    /// The crate's standalone app writes the map, so the check builds it in
-    /// debug first. `dev` and `build` rewrite a map that is out of date.
+    /// The crate's standalone app writes them, so the check builds it in
+    /// debug first. `dev` and `build` rewrite a file that is out of date.
     Check(check::Options),
     /// Build the crate's release bundles and run pluginval on the VST3 bundle
     /// as CI does: at strictness level 5, in pluginval's own process, without

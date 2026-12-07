@@ -213,9 +213,10 @@ function useFailure(client: Client): Error | undefined {
  * Creates `useParam`, `useValue`, `useEvent` and `useCommand` for one page.
  * Call it once at module scope with the page's parameter map, `PARAMS`, which
  * is generated from the Rust declarations (`hapto_bridge::param_map`), and the
- * types of its events, commands and values, which are written by hand until
- * Rust generates them too. The value map gives each key the type serde writes
- * for the value bound under it:
+ * types of its events, commands and values. `cargo hapto` generates the
+ * commands' types from the plugin's `#[commands]` block, and the events' and
+ * the values' are written by hand until Rust generates them too. The value map
+ * gives each key the type serde writes for the value bound under it:
  *
  * ```ts
  * export const { useParam, useValue, useEvent, useCommand } =

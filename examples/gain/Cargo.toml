@@ -39,7 +39,7 @@ vst3 = ["hapto-host/vst3"]
 # it builds nothing.
 au = ["hapto-host/au"]
 # The gain as an app of its own, which `cargo hapto dev` runs and which
-# writes the page's parameter map. The module never links it.
+# writes the page's types. The module never links it.
 standalone = ["dep:hapto-standalone"]
 
 [dependencies]
@@ -58,6 +58,8 @@ hapto-build.workspace = true
 hapto-host = { workspace = true, features = ["vst3", "test-host"] }
 hapto-ump.workspace = true
 hapto-testkit.workspace = true
+# Calls a command as the page does, with JSON arguments.
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -416,6 +416,7 @@ fn each_kind_is_written_with_its_own_files_and_the_page_s_when_asked() {
             "build.rs",
             "page/src/main.tsx",
             "page/src/generated/params.ts",
+            "page/src/generated/commands.ts",
         ];
         for path in page {
             assert_eq!(files.contains(&path), template.page, "{template:?}: {path}");
@@ -631,8 +632,8 @@ fn builds_and_passes_its_tests(name: &str, template: Template) -> Result<(), Str
     succeeds(&["fmt", "--check"], "its code isn't as rustfmt writes it")?;
     succeeds(&["test", "--quiet"], "its tests")?;
     if template.page {
-        // The parameter map that the template writes for the page is the one
-        // that the crate's app writes from its declarations.
+        // The parameter map and command types that the template writes for
+        // the page are the ones that the crate's app writes from its code.
         let app = format!("{name}-standalone");
         let artifacts = crate::tool::build(&mut command(&[
             "build",
@@ -643,7 +644,7 @@ fn builds_and_passes_its_tests(name: &str, template: Template) -> Result<(), Str
         ]))
         .map_err(|error| format!("{name}: its app: {error:#}"))?;
         let (exe, _) = crate::tool::executable(&artifacts, &app).map_err(|e| format!("{e:#}"))?;
-        crate::param_map::Writer::new(exe, &target, name)
+        crate::page_types::Writer::new(exe, &target, name)
             .check(&dir.join("page"))
             .map_err(|error| format!("{name}: {error:#}"))?;
     }

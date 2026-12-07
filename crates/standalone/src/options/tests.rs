@@ -71,27 +71,27 @@ fn command(args: &[&str]) -> Result<Command> {
 }
 
 #[test]
-fn the_parameter_map_is_written_when_its_flag_comes_alone_with_its_file() {
+fn the_page_types_are_written_when_their_flag_comes_alone_with_its_folder() {
     assert_eq!(
-        command(&["--param-map", "page/src/generated/params.ts"]).expect("valid"),
-        Command::WriteParamMap(PathBuf::from("page/src/generated/params.ts"))
+        command(&["--page-types", "page/src/generated"]).expect("valid"),
+        Command::WritePageTypes(PathBuf::from("page/src/generated"))
     );
     assert_eq!(
         command(&["--host"]).expect("valid"),
         Command::Run(parse(&["--host"]).expect("valid"))
     );
     for args in [
-        &["--param-map"][..],
-        &["--param-map", "a.ts", "b.ts"],
-        &["--param-map", "a.ts", "--host"],
-        &["--host", "--param-map", "a.ts"],
-        &["--signal", "sine", "--param-map", "a.ts"],
+        &["--page-types"][..],
+        &["--page-types", "a", "b"],
+        &["--page-types", "a", "--host"],
+        &["--host", "--page-types", "a"],
+        &["--signal", "sine", "--page-types", "a"],
     ] {
         let refused = command(args).expect_err("refused");
         assert!(
             refused
                 .to_string()
-                .starts_with("--param-map takes one file and no other argument"),
+                .starts_with("--page-types takes one folder and no other argument"),
             "{args:?}: {refused}"
         );
     }

@@ -7,6 +7,8 @@ use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{Attribute, Data, DeriveInput, Error, Fields, LitStr, Variant};
 
+use crate::combine;
+
 /// The `impl Choices` for `input`, with the constants that check it, or
 /// every mistake found in it.
 pub(crate) fn choices(input: &DeriveInput) -> syn::Result<Tokens> {
@@ -132,12 +134,4 @@ fn misplaced_marks(attrs: &[Attribute]) -> Option<Error> {
         );
     }
     errors
-}
-
-/// Adds `error` to `errors`.
-fn combine(errors: &mut Option<Error>, error: Error) {
-    match errors {
-        Some(errors) => errors.combine(error),
-        None => *errors = Some(error),
-    }
 }

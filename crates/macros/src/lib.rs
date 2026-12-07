@@ -17,12 +17,17 @@
 //! per written discriminant that refuses one that is not its variant's
 //! position, on that discriminant.
 //!
+//! `#[commands]` makes the functions of a plugin's impl block the commands
+//! that its page calls. Use it through `hapto-host`, where it is documented
+//! with examples, because the code it writes names `::hapto_host`.
+//!
 //! With the `manifest` feature, `manifest_info!` writes a plugin's
 //! `hapto_host::PluginInfo` from the plugin crate's manifest. Use it through
 //! `hapto-host` with its `manifest` feature, where it is documented with an
 //! example.
 
 mod choices;
+mod commands;
 #[cfg(feature = "manifest")]
 mod manifest;
 
@@ -61,6 +66,23 @@ pub fn derive_choices(input: TokenStream) -> TokenStream {
     match choices::choices(&input) {
         Ok(tokens) => tokens.into(),
         Err(error) => error.to_compile_error().into(),
+    }
+}
+
+/// Makes the functions of a plugin's impl block the commands that its page
+/// calls.
+///
+/// Documented, with examples, as `hapto_host::commands`.
+#[proc_macro_attribute]
+pub fn commands(attr: TokenStream, item: TokenStream) -> TokenStream {
+    commands::expand(attr.into(), item.into()).into()
+}
+
+/// Adds `error` to `errors`, so a macro reports every mistake at once.
+fn combine(errors: &mut Option<Error>, error: Error) {
+    match errors {
+        Some(errors) => errors.combine(error),
+        None => *errors = Some(error),
     }
 }
 
@@ -121,10 +143,7 @@ fn params(input: &DeriveInput) -> syn::Result<Tokens> {
                 rows.push(row);
                 keys.extend(key);
             }
-            Err(error) => match &mut errors {
-                Some(errors) => errors.combine(error),
-                None => errors = Some(error),
-            },
+            Err(error) => combine(&mut errors, error),
         }
     }
     if let Some(errors) = errors {

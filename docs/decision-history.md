@@ -949,6 +949,11 @@ Left open in `seam-bridge`'s crate docs until the native side was built, on
 2026-11-13. Commands were built to answer inside the call, which leaves no
 call to drop. To confirm.
 
+Changed on 2026-12-07, when commands became the plugin's methods (D126). A call
+came to wait for the plugin's tick, so it can outlive the page session that made
+it, and its answer came to carry its session, so that the dispatcher drops an
+answer for a session that has ended.
+
 ### D100. A plugin's editor and its tick
 
 [The decision](decisions.md#d100-a-plugins-editor-and-its-tick)
@@ -977,6 +982,10 @@ also found that the engine's clone of the UI handle keeps the set's one handle
 taken for the instance's life, which the record now says, and that learn can
 join the parts only through a weak link, because the parts are made before
 `Plugin::new` turns learn on.
+
+Changed on 2026-12-07, when commands became the plugin's methods (D126). The
+editor's parts came to carry the calls that wait for the plugin's tick, so a
+page calls the plugin's methods through them.
 
 ### D101. The VST3 editor view
 
@@ -1068,6 +1077,13 @@ page's drag open for the host; held messages now go first, and the session
 ends as the call returns. The scheme's handler now catches a panic, as the
 record already said.
 
+Changed on 2026-12-07, when commands became the plugin's methods (D126). A
+command had run inside the page's call, so a dialog's message loop inside it
+could deliver the page's next messages while the dispatcher was busy, and the
+editor held them until the call returned. A call came to wait for the plugin's
+tick instead, so no message runs the plugin's code, and the editor hands each
+one over as it arrives.
+
 ### D105. The module stays loaded once an editor has opened
 
 [The decision](decisions.md#d105-the-module-stays-loaded-once-an-editor-has-opened)
@@ -1126,6 +1142,11 @@ field's keys up and not the page's; the owner judged it too rare to build
 for. The full build passed his checklist in Cubase 16 the same day, and a
 bundle with a select added for the run showed how a select's arrow keys and
 open list behave, which the record now says. To confirm.
+
+Changed on 2026-12-07, when commands became the plugin's methods (D126). A
+command came to run at the plugin's tick, so the editor came to ask its parts
+whether one runs (`EditorParts::in_command`), in place of whether its dispatcher
+was in a call.
 
 ### D108. The host is told of state it does not list
 
@@ -1265,6 +1286,11 @@ rustfmt writes them, and that nothing checked a new crate for warnings, a
 web view in a crate without its page, or `init`'s flags. The page's slider
 now takes its label from the parameter map, so a renamed parameter's label
 follows it.
+
+Changed on 2026-12-07, when commands became the plugin's methods (D126). The app
+came to write the commands' types beside the parameter map, so
+`--param-map <file>` became `--page-types <folder>`, and each file came to have
+a header of its own.
 
 ### D110. The standalone exporter and app
 
@@ -1905,6 +1931,95 @@ for the page's own ref. The owner confirmed four more for the gesture of steps
 the same day: 300 ms of quiet for the wheel, a pointer's press ending it, no
 timer for a key's release that never arrives, and `useParam` showing the answer
 to a step, a reset or an entry inside a drag.
+
+### D126. Commands are the plugin's methods
+
+[The decision](decisions.md#d126-commands-are-the-plugins-methods)
+
+Planned on 2026-12-01 as P10 of the comparison of Hapto's first plugin with
+Tauri's first app, and queued on 2026-12-05. A page's commands were closures
+made with the editor, so they couldn't borrow the plugin, and the gain example
+set a flag that its idle read to arm learn. Their TypeScript was written by
+hand, so a renamed command still compiled.
+
+On 2026-12-07, before the build, the owner asked how Tauri handles each open
+question, and chose with those answers in hand. Tauri runs a command without
+`async` on the main thread as its message arrives, with the app's state behind a
+lock, runs an `async` command on its async runtime with a channel for progress,
+has each marked command listed again in a handler, and rejects a failed call
+with its error serialized. The owner asked whether a call that waits for the
+plugin's tick would delay what the page's controls change in the plugin. It
+doesn't, because a parameter's or a value's write is no command and doesn't
+wait. The owner then chose:
+
+- A call waits for the plugin's next tick and runs there with `&mut self`, in
+  place of running as its message arrives when the plugin is free.
+- A way for a plugin never to block the page while long work runs. A plugin has
+  no async runtime and its state has no lock, so the work's result has to come
+  back to the main thread, and `Task` does that, its work on a worker thread and
+  its steps at a tick, in place of an `async` command.
+- An impl block marked with an attribute and named once in `impl Plugin`, in
+  place of each command listed again, as Tauri lists them. The owner asked
+  whether a function outside an impl block could be a command. It can't, except
+  through a method that calls it, or as an associated function of the block,
+  which takes no `self`.
+- An error's text for a failed call, with an outcome that the page acts on in
+  the `Ok` type, in place of the error serialized as data.
+
+Built the same day, with a `Task` for long work: work on a worker thread, or on
+the main thread with the plugin free, then steps with the plugin. Before it was
+audited, the owner asked for a critical review of the choices, for the
+developers and the agents who write Hapto code. The review found that a block
+whose `impl Plugin` didn't name it compiled and failed only at the page's type
+check, that `pub` as the mark of a command exposed to the page any public method
+put in the block, that a command returning a `Task` couldn't be tested without a
+host, and that a step can't start more work, so a pick, decode and keep flow
+can't be written as a `Task`. The owner asked whether a plugin's state must be
+single-threaded. It needn't be by Rust's rules, but every format calls the
+controller side on one thread, Hapto's per-tick guarantees rest on one writer,
+and a lock shared with workers could block the host's main thread, so it stays.
+
+The owner then chose to keep long work out of this change, for `async` commands
+and a mailbox to the plugin's next tick in a change of their own, and a
+generated module for the page's values and hooks in another. In this change
+every function of the block became a command, the macro came to check that the
+plugin names its block, `Commands::call` came to run a command as the page does
+for a test, the attribute on a free function came to say where it goes, and
+`Task` was taken out.
+
+An audit by three reviewers, the same day, found that a doc comment that held
+`*/` ended its JSDoc early, so the generated file failed the page's type check,
+and that one refused command made the macro drop its whole block, so the
+compiler then reported false errors at the block's callers and at `COMMANDS`. It
+found that a `#[cfg]` on a command broke the build where the `cfg` was off, that
+a type named `Commands` clashed with the interface, and that a few names that
+the macro wrote could clash with an item of the plugin's. It found that a page
+that reloads within a tick could take the earlier page's answer, that the docs
+promised an `Option` argument could be left out while the TypeScript required
+it, and that the template's page still told its author to write the commands'
+types by hand. Errors about a parameter's or a result's type pointed at the
+attribute, and several behaviours had no test, the keyboard's hand-back during a
+command among them. All were fixed.
+
+The owner chose these:
+
+- A command compiled only on some systems is refused, in place of keeping its
+  `cfg`, so the page's types are the same on every system.
+- An `Option` parameter's key is optional in the TypeScript, in place of
+  dropping the promise from the docs.
+- A plugin depends on ts-rs 12 itself, as the docs say, in place of a re-export
+  from `hapto-host`.
+- The template's page passes the generated `Commands` to `createHooks` now, in
+  place of waiting for a generated module of hooks.
+
+After the audit the owner asked whether the refusal stops a plugin from running
+different code on each system, and asked that Hapto not solve again what Tauri
+has solved. Tauri's core takes a `cfg` on each entry of `generate_handler!`, and
+a call of a command that another system left out fails with "command not found",
+because Tauri writes no TypeScript. tauri-specta, which writes it, lists
+commands by path alone, so a typed command exists on every system, and an app
+gives it a version for each system. Hapto's refusal matches, so it stays, and
+the macro's docs and its refusal now show that pattern.
 
 ## Rules
 

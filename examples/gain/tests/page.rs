@@ -1,10 +1,10 @@
 //! The gain's built page in a real WebView2, in a window of the test's own
 //! that is never shown: it loads from the files built into the plugin, its
 //! React tree renders, and its first call, which waits for the snapshot,
-//! reaches the plugin. Ignored in a normal run, since it needs the page
-//! built (`npm run build` in `page/`) and the WebView2 runtime; run it by
-//! hand on Windows with `cargo test -p hapto-example-gain --test page --
-//! --ignored`.
+//! reaches the plugin's command at its tick. Ignored in a normal run, since
+//! it needs the page built (`npm run build` in `page/`) and the WebView2
+//! runtime, so run it by hand on Windows with `cargo test -p
+//! hapto-example-gain --test page -- --ignored`.
 
 #![cfg(windows)]
 
@@ -15,8 +15,8 @@ use hapto_example_gain::GainParams;
 use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::vst3::{HiddenWindow, TestHost};
 use hapto_host::{
-    AuCodes, Block, Category, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup,
-    Processor, Status,
+    AuCodes, Block, Category, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo,
+    ProcessSetup, Processor, Status,
 };
 use hapto_webview::Page;
 
@@ -38,6 +38,15 @@ impl Processor for Through {
 /// The gain's parameters and page, with a command that records its calls.
 struct Probe;
 
+#[hapto_host::commands]
+impl Probe {
+    /// Counts the page's call, and returns the plugin's version.
+    fn version(&self) -> &'static str {
+        ASKED.with(|asked| asked.set(asked.get() + 1));
+        Self::INFO.version
+    }
+}
+
 impl Plugin for Probe {
     const INFO: PluginInfo = PluginInfo {
         name: "Hapto Example Gain Page Probe",
@@ -58,6 +67,7 @@ impl Plugin for Probe {
         midi_input: false,
         midi_output: false,
     };
+    const COMMANDS: Commands<Self> = Commands::methods();
     type Params = GainParams;
     type Processor = Through;
 
@@ -75,12 +85,7 @@ impl Plugin for Probe {
             !page.is_empty(),
             "the page built in: run `npm run build` in examples/gain/page"
         );
-        Page::new(parts, page)
-            .command("version", |()| {
-                ASKED.with(|asked| asked.set(asked.get() + 1));
-                Ok(Self::INFO.version)
-            })
-            .into_editor()
+        Page::new(parts, page).into_editor()
     }
 }
 

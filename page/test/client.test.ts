@@ -273,6 +273,18 @@ describe("protocol mismatch", () => {
 });
 
 describe("invoke", () => {
+  test("a reply before the snapshot, to an earlier page's call of the same id, settles no call", async () => {
+    const { t, client } = setup();
+    const call = client.invoke("version", null);
+    // The page before a reload had a call 1 too, and the native side answers
+    // it before it reads this page's ready.
+    t.native.send({ type: "reply", call: 1, result: { status: "ok", value: "the earlier page's" } });
+    t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
+    expect(t.native.received[1]).toEqual({ type: "invoke", call: 1, command: "version", args: null });
+    t.native.send({ type: "reply", call: 1, result: { status: "ok", value: "this page's" } });
+    await expect(call).resolves.toBe("this page's");
+  });
+
   test("resolves with the value of an ok reply", async () => {
     const { t, client } = answeredSetup();
     const p = client.invoke("add", [1, 2]);

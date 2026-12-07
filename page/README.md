@@ -25,14 +25,19 @@ scope and export the four hooks it returns. `PARAMS` is the plugin's generated
 parameter map, from which `useParam` reads each parameter's name, kind and
 labels, and `Params` is its type. A page with no events, commands or values
 calls `createHooks(client, PARAMS)`. `Events` is
-an interface keyed by id, whose values are payload types. `Commands` maps each
-name to `{ args, returns }`: `args: void` for none, and `returns: null` for a
-command with no result, which resolves `null` because the native side always
-sends a value. `Values` maps the key of each value the plugin binds for its
-page (`Values::value` in `hapto-bridge`, `Page::value` in `hapto-webview`) to
-the type serde writes for it. Components call `useParam("gain")`,
-`useValue("label")`, `useEvent("clipWarning", handler)` and
-`useCommand("getOrder")`; an id that is not in its map is a compile error.
+an interface keyed by id, whose values are payload types. `Commands` is the
+plugin's generated `Commands`, from `src/generated/commands.ts`, which maps the
+name of each of the plugin's commands to `{ args, returns }`. A command's `args`
+is an object keyed by its method's parameter names, or `void` when it takes
+none, and `returns: null` is for a command with no result, which resolves
+`null` because the native side always sends a value. An `Option` parameter's
+key may be left out. A command that fails rejects with an `Error` whose message
+is the plugin's error text. `Values` maps the key of each value the plugin binds
+for its page (`Values::value` in `hapto-bridge`, `Page::value` in
+`hapto-webview`) to the type serde writes for it. Components call
+`useParam("gain")`, `useValue("label")`, `useEvent("clipWarning", handler)` and
+`useCommand("learn_gain")`. An id that is not in its map is a compile error, so
+a renamed method fails the page's type check.
 
 The client sends `ready` after it starts listening, and again every second until
 a snapshot or a `reject` arrives. It holds its writes and calls until the

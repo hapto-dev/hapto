@@ -2,7 +2,7 @@
 //! The plugin is of one kind, an effect or an instrument (`--kind`), with its
 //! page in the host's window unless `--no-page`, a standalone binary, and a
 //! test through the VST3 exporter. `cargo hapto dev` runs the binary, which
-//! also writes the page's parameter map.
+//! also writes the page's parameter map and command types.
 //!
 //! The crate gets the files that every plugin gets (`template/`), but the
 //! page's (`build.rs` and `page/`) only with its page, and its kind's own,
@@ -66,6 +66,10 @@ const COMMON: &[(&str, &str)] = &[
     (
         "page/src/styles.css",
         include_str!("../template/page/src/styles.css.tmpl"),
+    ),
+    (
+        "page/src/generated/commands.ts",
+        include_str!("../template/page/src/generated/commands.ts.tmpl"),
     ),
 ];
 

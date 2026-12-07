@@ -82,6 +82,14 @@ the top of the range (the `coarse` field of
 Every other final capture is fine, an NRPN whose low byte arrived included
 ([capture.rs](../crates/learn/src/capture.rs)).
 
+### Command
+
+A method of the plugin's that its page calls by name, one of the functions of
+the impl block that [`#[commands]`](../crates/host/src/lib.rs) marks and that
+`Plugin::COMMANDS` names. A call waits for the next [tick](#tick), which runs
+it with the plugin borrowed mutably, before `Plugin::idle` ([the
+decision](decisions.md#d126-commands-are-the-plugins-methods)).
+
 ### Dev host
 
 The standalone app run with `--host`: the plugin through a plugin format by
@@ -113,8 +121,9 @@ the host" the word covers user writes too: every write the host must be told of.
 
 ### Editor parts
 
-What a plugin's editor is made from: the plugin's info, and a clone of its
-[parts'](#parts) UI handle, whose writes are a user's. The exporter makes them
+What a plugin's editor is made from: the plugin's info, a clone of its
+[parts'](#parts) UI handle, whose writes are a user's, and the calls of its
+[commands](#command) that wait for the tick. The exporter makes them
 before `Plugin::new` takes the parts and keeps them for the instance's life,
 so they still work after a plugin drops its parts
 ([`EditorParts`](../crates/host/src/editor.rs)).
@@ -417,7 +426,8 @@ The main thread's turn, about 60 times a second for the instance's life,
 editor open or not. "Once per UI tick" means from that turn: Hapto first runs
 `Learn::poll`, `SessionUi::tick`, `History::tick` and the capture of the values
 `Parts::saved_value` made, through
-[`Driver::tick`](../crates/host/src/parts.rs), and then calls
+[`Driver::tick`](../crates/host/src/parts.rs), then runs the calls of the
+plugin's [commands](#command) that wait, and then calls
 [`Plugin::idle`](../crates/host/src/plugin.rs).
 
 ### Tier

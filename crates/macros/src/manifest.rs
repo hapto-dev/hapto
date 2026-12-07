@@ -19,6 +19,8 @@ use syn::{Error, FieldValue, Member, Token};
 use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
+use crate::combine;
+
 /// The keys of `[package.metadata.hapto]`, each a `PluginInfo` field in kebab
 /// case.
 const KEYS: &[&str] = &[
@@ -110,11 +112,7 @@ fn written_once(fields: &Punctuated<FieldValue, Token![,]>) -> syn::Result<()> {
         } else {
             continue;
         };
-        let error = Error::new_spanned(name, message);
-        match &mut errors {
-            Some(errors) => errors.combine(error),
-            None => errors = Some(error),
-        }
+        combine(&mut errors, Error::new_spanned(name, message));
     }
     errors.map_or(Ok(()), Err)
 }

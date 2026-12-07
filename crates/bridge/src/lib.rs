@@ -28,9 +28,13 @@
 //! - Each `ready` starts a page session, which holds the gestures the page
 //!   opens. The next `ready`, or the page going away, closes those it left
 //!   open, once. Every write follows the page's last `ready`, so a repeated
-//!   `ready` never closes a gesture of the page that sent it. A command runs
-//!   to its end inside the call that made it, so no call is still running
-//!   when a new session starts.
+//!   `ready` never closes a gesture of the page that sent it. A call is
+//!   answered at a later tick, and an answer for a session that has ended is
+//!   dropped, so a page never sees the answer to an earlier page's call.
+//! - Every [`PageMessage::Invoke`] goes to the plugin's side as a [`Call`].
+//!   Once the plugin's side sends its [`Answer`], the dispatcher's next tick
+//!   answers it with a [`NativeMessage::Reply`], after the changes that the
+//!   tick posts, while the page session that made the call is live.
 //! - Every [`PageMessage::Set`], [`PageMessage::GestureEnd`],
 //!   [`PageMessage::Step`], [`PageMessage::Reset`] and [`PageMessage::Enter`]
 //!   is answered with a [`NativeMessage::Param`], changed or not, so the
@@ -60,7 +64,7 @@
 //! [`Outbox`], here a test's buffer:
 //!
 //! ```
-//! use hapto_bridge::{Commands, Dispatcher, NativeMessage, ParamState, Position, Values};
+//! use hapto_bridge::{Dispatcher, NativeMessage, ParamState, Position, Values};
 //! use hapto_params::{Kind, ParamDecl, ParamSet};
 //!
 //! let set = ParamSet::from_decls([
@@ -68,7 +72,7 @@
 //!         .with_unit("%"),
 //! ])?;
 //! let ui = set.take_ui().expect("the first UI handle");
-//! let mut native = Dispatcher::new(ui, Commands::new(), Values::new(), Vec::<String>::new());
+//! let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new());
 //!
 //! // The page is listening, then sets the mix.
 //! native.receive(r#"{"type":"ready","protocol":4}"#);
@@ -100,7 +104,7 @@ pub mod protocol;
 #[cfg_attr(docsrs, doc(cfg(feature = "typescript")))]
 pub mod typescript;
 
-pub use dispatcher::{Commands, Dispatcher, Refusals, Values};
+pub use dispatcher::{Answer, Call, Dispatcher, Refusals, Values};
 pub use param_map::param_map;
 pub use protocol::{CallResult, DecodeError, PROTOCOL_VERSION, ParamState, Position, ValueState};
 #[doc(inline)]

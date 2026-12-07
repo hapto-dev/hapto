@@ -14,9 +14,9 @@ publish = false
 
 # ARCHITECTURE.md's three tiers (core, projections, shells), as the nine layers
 # scripts/check-core-deps.py keeps, each crate depending only on lower ones:
-#   0  hapto-testkit (test tools), hapto-macros (the parameters' derives and
-#      `manifest_info!`), hapto-build (a plugin's build script, which builds
-#      its page in)
+#   0  hapto-testkit (test tools), hapto-macros (the parameters' derives,
+#      `#[commands]` and `manifest_info!`), hapto-build (a plugin's build
+#      script, which builds its page in)
 #   1  hapto-params, hapto-ump, hapto-audio
 #   2  hapto-undo, hapto-session, hapto-midi (MIDI in musicians' terms)
 #   3  hapto-learn (the core's top), hapto-bridge (the page)

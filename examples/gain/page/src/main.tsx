@@ -1,19 +1,15 @@
 // The gain's page: a slider on the gain, which drags it as a user would, a
 // field for the plugin's label, a value the plugin binds, a button that arms
-// MIDI learn on the gain, and the plugin's version, through a command.
+// MIDI learn on the gain, and the plugin's version. The button and the
+// version go through the plugin's commands.
 
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createClient, createHooks, useControl, webviewTransport, type Empty } from "@hapto/page";
 
+import type { Commands } from "./generated/commands";
 import { PARAMS, type Params } from "./generated/params";
 import "./styles.css";
-
-/** The commands that `Gain::editor` in `examples/gain/src/lib.rs` adds. */
-interface Commands {
-  version: { args: void; returns: string };
-  learn: { args: void; returns: null };
-}
 
 /** The values that `Gain::editor` in `examples/gain/src/lib.rs` binds. */
 interface Values {
@@ -91,7 +87,7 @@ const LEARN_SAYS = {
  * drives the gain. */
 function LearnButton() {
   const state = useValue("learn").value ?? "off";
-  const { run } = useCommand("learn");
+  const { run } = useCommand("learn_gain");
   return (
     <div className="row">
       <span className="name">MIDI</span>

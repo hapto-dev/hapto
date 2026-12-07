@@ -11,6 +11,36 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** A page's commands are the plugin's own methods.
+  `#[hapto_host::commands]` on an impl block makes each of its functions a
+  command, and the plugin names the block with
+  `const COMMANDS: Commands<Self> = Commands::methods();` in its `impl Plugin`,
+  which the macro checks while compiling. A page's call waits for the plugin's
+  next tick, which runs the method with `&mut self` before `idle`. A command's
+  arguments cross as an object keyed by its parameter names, and
+  `Commands::call` calls one as the page does, for a test.
+  `hapto_webview::Page::command`, `hapto_bridge::Commands` and
+  `Refusals::panicked_commands` are gone. `hapto_bridge::Dispatcher::new` takes
+  no commands, `Dispatcher::with_calls` hands the page's calls on, and each
+  answer arrives at the dispatcher's next tick. `Plugin` is now `Sized`.
+  To move a plugin across, put each command's closure in the block as a
+  function, with what the closure captured, such as a shared `Rc`, as the
+  plugin's own fields. A command's name is now its function's name, so a page's
+  `useCommand("getLabel")` becomes `useCommand("get_label")` when the function
+  is `get_label`. A page's call of a command that takes one argument changes
+  from `run("Lead")` to `run({ name: "Lead" })`, keyed by the parameter's name,
+  and an `Option` parameter may be left out. A type of the plugin's own that a
+  command takes or returns derives `ts_rs::TS` too, so the plugin depends on
+  `ts-rs = "12"`, and a test that calls `Commands::call` uses `serde_json`. A
+  command's panic is now a fault of the instance, and a command that shows a
+  modal dialog holds the plugin while it is open.
+- **Breaking.** The standalone app's `--param-map <file>` is now
+  `--page-types <folder>`, which writes `params.ts` and `commands.ts`, the
+  commands' types, and `cargo hapto` writes and checks both in the page's
+  `src/generated/`. A page with commands imports `Commands` from
+  `./generated/commands` in place of its own map. A crate that
+  `cargo hapto init` wrote before this needs one run of `cargo hapto dev` or
+  `cargo hapto build` outside CI before `cargo hapto check` passes.
 - **Breaking.** `page`: `createHooks` takes the generated `PARAMS` beside its
   type, `createHooks<Params, Events, Commands, Values>(client, PARAMS)`, and a
   page with no events, commands or values calls `createHooks(client, PARAMS)`.

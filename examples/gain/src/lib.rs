@@ -6,20 +6,19 @@
 //! saved state, undo, the session, learn and the VST3 and Audio Units
 //! exports. The guide `docs/first-plugin.md` walks through it.
 //!
-//! The page's Learn button arms learn on the gain, and from then on the next
-//! controller that a host or the app's MIDI inputs send drives it.
+//! The page's Learn button calls the plugin's `learn_gain` command, which
+//! arms learn on the gain, and from then on the next controller that a host
+//! or the app's MIDI inputs send drives it.
 
 #[cfg(feature = "vst3")]
 hapto_host::export_vst3!(Gain);
 #[cfg(feature = "au")]
 hapto_host::export_au!(Gain);
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use hapto_host::layout::Stereo;
 use hapto_host::{
-    Block, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size, Status,
+    Block, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size,
+    Status,
 };
 use hapto_learn::{Config, LearnError, Takes};
 use hapto_params::{Bool, Changes, Choice, Choices, Float, Params, Value};
@@ -65,12 +64,30 @@ pub struct Gain {
     params: GainParams,
     history: History,
     label: Value<String>,
-    /// Set by the page's Learn button, so that the next idle arms learn on the
-    /// gain.
-    learn_asked: Rc<Cell<bool>>,
     /// The gain's MIDI learn state, `off`, `armed` or `learned`, for the page
     /// to show.
     learn_state: Value<String>,
+}
+
+/// The commands that the page calls, which run at the plugin's next tick,
+/// before its idle.
+#[hapto_host::commands]
+impl Gain {
+    /// Arms the gain for MIDI learn, so the next controller that a block
+    /// brings drives it once the next tick commits it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Learn::arm`](hapto_learn::Learn::arm).
+    pub fn learn_gain(&mut self) -> Result<(), LearnError> {
+        let gain = self.params.gain.id();
+        self.parts.learn().arm(gain, Takes::CONTROLLER)
+    }
+
+    /// The plugin's version, which the page shows in its header.
+    pub fn version(&self) -> &'static str {
+        Self::INFO.version
+    }
 }
 
 impl Gain {
@@ -90,26 +107,9 @@ impl Gain {
         &self.history
     }
 
-    /// Arms the gain for MIDI learn: the next controller a block brings
-    /// drives it, once the next tick commits it.
-    ///
-    /// # Errors
-    ///
-    /// As [`Learn::arm`](hapto_learn::Learn::arm).
-    pub fn learn_gain(&mut self) -> Result<(), LearnError> {
-        let gain = self.params.gain.id();
-        self.parts.learn().arm(gain, Takes::CONTROLLER)
-    }
-
     /// Whether a controller is learned to the gain.
     pub fn gain_is_learned(&self) -> bool {
         self.parts.learn().mapping(self.params.gain.id()).is_some()
-    }
-
-    /// Requests learn on the gain at the next idle, as the page's Learn
-    /// button does.
-    pub fn ask_to_learn(&self) {
-        self.learn_asked.set(true);
     }
 
     /// Returns the gain's MIDI learn state, `off`, `armed` or `learned`, as
@@ -124,6 +124,8 @@ impl Plugin for Gain {
         midi_input: true,
         midi_output: false,
     };
+
+    const COMMANDS: Commands<Self> = Commands::methods();
 
     type Params = GainParams;
 
@@ -144,7 +146,6 @@ impl Plugin for Gain {
             params,
             history,
             label,
-            learn_asked: Rc::new(Cell::new(false)),
             learn_state,
         }
     }
@@ -154,8 +155,9 @@ impl Plugin for Gain {
     }
 
     /// The page: a slider on the gain, a field for the label, a button that
-    /// arms MIDI learn on the gain, and the plugin's version. Its source is
-    /// `page/`, a Vite and React app, and `build.rs` embeds it.
+    /// arms MIDI learn on the gain, and the plugin's version, the last two
+    /// through the plugin's commands. Its source is `page/`, a Vite and React
+    /// app, and `build.rs` embeds it.
     ///
     /// The page binds the value the plugin saves, so it shows the label a load
     /// or an undo brings, and a rename from the page is the user's write, which
@@ -168,25 +170,12 @@ impl Plugin for Gain {
             })
             .value("label", &self.label)
             .value("learn", &self.learn_state)
-            .command("version", |()| Ok(Self::INFO.version))
-            .command("learn", {
-                let asked = Rc::clone(&self.learn_asked);
-                move |()| {
-                    asked.set(true);
-                    Ok(())
-                }
-            })
             .into_editor()
     }
 
-    /// Arms learn if the page requested it, and writes learn's state for the
-    /// page.
+    /// Writes learn's state for the page, after the tick's commands, so a
+    /// Learn the page asked for shows as armed at once.
     fn idle(&mut self) {
-        if self.learn_asked.take() {
-            // Learn is on from `new`, and the gain is a parameter, so arming
-            // it is never refused.
-            let _ = self.learn_gain();
-        }
         let state = if self.parts.learn().armed().is_some() {
             LEARN_ARMED
         } else if self.gain_is_learned() {

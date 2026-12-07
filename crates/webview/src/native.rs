@@ -3,10 +3,10 @@
 //! message, [`HAND_BACK`], and [`script`], which wraps a message for the
 //! page's transport.
 
-use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::cell::RefCell;
 
-use hapto_bridge::{Dispatcher, Outbox};
+use hapto_bridge::{Call, Dispatcher, Outbox, Values};
+use hapto_host::EditorParts;
 
 /// The page's message that gives the keyboard back to the host: nothing in
 /// the page needs keys. It is no protocol message, which is tagged by
@@ -22,77 +22,59 @@ pub(crate) fn script(message: &str) -> String {
 }
 
 /// The page's native side, which the editor and its WebView's IPC handler
-/// share: the dispatcher, and what waits while it is in a call.
+/// share: the dispatcher, whose page calls the plugin's commands through the
+/// editor's parts.
 ///
-/// A command the page calls may run a message loop of its own, such as a
-/// file dialog's, and the page's next messages and the host's close then
-/// arrive inside the call. A message is held and handed over once the call
-/// returns, before any that comes later, and a close's end of the session
-/// is done then.
+/// No message runs the plugin's code, because a call waits in the parts for
+/// the plugin's tick, so no message arrives while the dispatcher handles
+/// another.
+/// A command may still run a message loop of its own, such as a file
+/// dialog's, at that tick, and the page's messages then arrive inside it.
 pub(crate) struct Native<O> {
     dispatcher: RefCell<Dispatcher<O>>,
-    /// Messages the page sent while the dispatcher was in a call, in order.
-    held: RefCell<VecDeque<String>>,
-    /// Whether the page's session ended while the dispatcher was in a call.
-    ending: Cell<bool>,
+    parts: EditorParts,
 }
 
 impl<O: Outbox> Native<O> {
-    /// Creates the native side over `dispatcher`, with nothing held.
-    pub(crate) fn new(dispatcher: Dispatcher<O>) -> Self {
+    /// Creates the native side over the plugin's parameters and `values`,
+    /// posting to `outbox`, whose page calls the plugin's commands through
+    /// `parts`.
+    pub(crate) fn new(parts: EditorParts, values: Values, outbox: O) -> Self {
+        let caller = parts.clone();
+        let dispatcher =
+            Dispatcher::new(parts.ui().clone(), values, outbox).with_calls(move |call: Call| {
+                let Call {
+                    command,
+                    args,
+                    answer,
+                } = call;
+                caller.call(&command, args, move |result| answer.send(result));
+            });
         Native {
             dispatcher: RefCell::new(dispatcher),
-            held: RefCell::new(VecDeque::new()),
-            ending: Cell::new(false),
+            parts,
         }
     }
 
-    /// Hands `message` to the dispatcher after those held before it, or
-    /// holds it while the dispatcher is in a call.
-    pub(crate) fn deliver(&self, message: String) {
-        self.held.borrow_mut().push_back(message);
-        if let Ok(mut dispatcher) = self.dispatcher.try_borrow_mut() {
-            self.catch_up(&mut dispatcher);
-        }
+    /// Hands `message` to the dispatcher.
+    pub(crate) fn deliver(&self, message: &str) {
+        self.dispatcher.borrow_mut().receive(message);
     }
 
-    /// Whether the dispatcher is in a call: a command the page called is
-    /// running.
-    pub(crate) fn in_call(&self) -> bool {
-        self.dispatcher.try_borrow_mut().is_err()
+    /// Whether one of the plugin's commands is running, so a dialog's
+    /// message loop may be what delivers the page's messages.
+    pub(crate) fn in_command(&self) -> bool {
+        self.parts.in_command()
     }
 
-    /// Hands over what was held, then tells the page what the tick changed;
-    /// nothing while the dispatcher is in a call.
+    /// Tells the page what the tick changed, and what its calls returned.
     pub(crate) fn tick(&self) {
-        if let Ok(mut dispatcher) = self.dispatcher.try_borrow_mut() {
-            self.catch_up(&mut dispatcher);
-            dispatcher.tick();
-        }
+        self.dispatcher.borrow_mut().tick();
     }
 
-    /// Ends the page's session and drops what it sent that is still held:
-    /// at once, or as the call the dispatcher is in returns.
+    /// Ends the page's session.
     pub(crate) fn end_session(&self) {
-        self.held.borrow_mut().clear();
-        match self.dispatcher.try_borrow_mut() {
-            Ok(mut dispatcher) => dispatcher.end_session(),
-            Err(_) => self.ending.set(true),
-        }
-    }
-
-    /// Does what waited for the dispatcher, in order: a session's end, then
-    /// each held message, whose call may bring more of either.
-    fn catch_up(&self, dispatcher: &mut Dispatcher<O>) {
-        loop {
-            if self.ending.take() {
-                dispatcher.end_session();
-            }
-            let Some(message) = self.held.borrow_mut().pop_front() else {
-                return;
-            };
-            dispatcher.receive(&message);
-        }
+        self.dispatcher.borrow_mut().end_session();
     }
 
     /// The messages that the dispatcher has refused so far.
@@ -104,24 +86,13 @@ impl<O: Outbox> Native<O> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::RefCell;
     use std::rc::Rc;
 
-    use hapto_bridge::{Commands, Dispatcher, Values};
-    use hapto_params::{ParamId, UiParams};
+    use hapto_bridge::Values;
 
     use super::*;
-    use crate::fixtures::{DIALOG, READY, dialog, during_dialog, panel};
-
-    /// A native side over one parameter, with the `dialog` command, that
-    /// posts into a buffer.
-    fn native() -> (Rc<Native<Vec<String>>>, UiParams, ParamId) {
-        let (_, editor_parts, bypass) = panel();
-        let ui = editor_parts.ui().clone();
-        let commands = Commands::new().command("dialog", dialog);
-        let dispatcher = Dispatcher::new(ui.clone(), commands, Values::new(), Vec::new());
-        (Rc::new(Native::new(dispatcher)), ui, bypass)
-    }
+    use crate::fixtures::{READY, engine_panel, panel};
 
     #[test]
     fn the_hand_back_is_the_fixtures_text() {
@@ -137,48 +108,46 @@ mod tests {
         );
     }
 
-    #[test]
-    fn it_is_in_a_call_while_a_command_runs_and_not_after() {
-        let (native, _ui, _bypass) = native();
-        let seen = Rc::new(Cell::new(None));
-        let (inside, during) = (Rc::downgrade(&native), Rc::clone(&seen));
-        during_dialog(move || during.set(inside.upgrade().map(|native| native.in_call())));
-        assert!(!native.in_call());
-        native.deliver(READY.to_owned());
-        native.deliver(DIALOG.to_owned());
-        assert_eq!(seen.get(), Some(true), "in the call");
-        assert!(!native.in_call(), "the call has returned");
+    /// An outbox whose posts a test reads through a clone.
+    #[derive(Clone, Default)]
+    struct Posted(Rc<RefCell<Vec<String>>>);
+
+    impl Outbox for Posted {
+        fn post(&mut self, message: &str) {
+            self.0.borrow_mut().push(message.to_owned());
+        }
     }
 
     #[test]
-    fn a_message_held_while_a_command_runs_keeps_its_place() {
-        let (native, ui, bypass) = native();
-        let inside = Rc::downgrade(&native);
-        during_dialog(move || {
-            if let Some(native) = inside.upgrade() {
-                native.deliver(r#"{"type":"set","param":"bypass","normalized":1}"#.to_owned());
-            }
-        });
-        native.deliver(READY.to_owned());
-        native.deliver(DIALOG.to_owned());
-        native.deliver(r#"{"type":"set","param":"bypass","normalized":0}"#.to_owned());
+    fn a_page_call_runs_at_the_plugins_tick_and_the_next_native_tick_replies() {
+        let (app, parts) = engine_panel();
+        let posted = Posted::default();
+        let native = Native::new(parts, Values::new(), posted.clone());
+        native.deliver(READY);
+        native.deliver(r#"{"type":"invoke","call":7,"command":"dialog"}"#);
         native.tick();
-        assert_eq!(ui.value(bypass), 0.0, "the later set lands last");
+        assert_eq!(posted.0.borrow().len(), 1, "only the snapshot");
+        app.tick();
+        native.tick();
+        assert_eq!(
+            posted.0.borrow().last().map(String::as_str),
+            Some(r#"{"type":"reply","call":7,"result":{"status":"ok","value":null}}"#)
+        );
     }
 
     #[test]
-    fn a_close_while_a_command_runs_ends_the_session_as_it_returns() {
-        let (native, ui, bypass) = native();
-        let inside = Rc::downgrade(&native);
-        during_dialog(move || {
-            if let Some(native) = inside.upgrade() {
-                native.end_session();
-            }
-        });
-        native.deliver(READY.to_owned());
-        native.deliver(r#"{"type":"gestureBegin","param":"bypass"}"#.to_owned());
-        assert!(ui.is_open(bypass));
-        native.deliver(DIALOG.to_owned());
-        assert!(!ui.is_open(bypass), "the page's drag ends for the host");
+    fn a_page_call_waits_in_the_editors_parts_and_nothing_answers_it_until_it_runs() {
+        let (_parts, editor_parts, _bypass) = panel();
+        let posted = Posted::default();
+        let native = Native::new(editor_parts, Values::new(), posted.clone());
+        native.deliver(READY);
+        native.deliver(r#"{"type":"invoke","call":7,"command":"ping"}"#);
+        native.tick();
+        assert_eq!(
+            posted.0.borrow().len(),
+            1,
+            "only the snapshot: the call waits for the plugin's tick, which no engine runs here"
+        );
+        assert!(!native.in_command());
     }
 }
