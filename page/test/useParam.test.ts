@@ -3,17 +3,23 @@ import { describe, expect, test } from "vitest";
 
 import { createClient, type Client } from "../src/client";
 import { PROTOCOL_VERSION } from "../src/generated/protocol";
-import { createHooks } from "../src/hooks";
+import { createHooks, type ChoiceParam } from "../src/hooks";
 import { memoryTransport, type MemoryTransport } from "../src/transport";
-import type { Params } from "./generated/params";
+import { PARAMS } from "./generated/params";
 
 function setup(wrap: (client: Client) => Client = (client) => client) {
   const t = memoryTransport();
   const client = wrap(createClient(t.page));
   // The native side is listening already, so writes and calls are sent at once.
   t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
-  const { useParam } = createHooks<Params, Record<string, never>, Record<string, never>, Record<string, never>>(client);
-  const writes = () => t.native.received.slice(1).map((m) => (m.type === "set" ? `set:${m.normalized}` : m.type));
+  const { useParam } = createHooks(client, PARAMS);
+  const writes = () =>
+    t.native.received.slice(1).map((m) => {
+      if (m.type === "set") return `set:${m.normalized}`;
+      if (m.type === "step") return `step:${m.steps}`;
+      if (m.type === "enter") return `enter:${m.text}`;
+      return m.type;
+    });
   return { t, useParam, writes };
 }
 
@@ -253,5 +259,97 @@ describe("useParam", () => {
     expect(result.current.failure?.message).toMatch(/protocol mismatch/);
     act(() => result.current.setValue(0.5));
     expect(writes()).toEqual([]);
+  });
+});
+
+describe("useParam by kind", () => {
+  test("gives the parameter's id, and its name and kind from the map", () => {
+    const { useParam } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    expect(result.current.id).toBe("gain");
+    expect(result.current.name).toBe("Gain");
+    expect(result.current.kind).toBe("continuous");
+  });
+
+  test("sends a step, a reset and an entry, and shows the native side's answer", () => {
+    const { t, useParam, writes } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    act(() => {
+      result.current.step(-2);
+      result.current.reset();
+      result.current.enter("-6 dB");
+    });
+    expect(writes()).toEqual(["step:-2", "reset", "enter:-6 dB"]);
+    act(() => t.native.send({ type: "param", state: state(0.75, "-6 dB") }));
+    expect(result.current.value).toBe(0.75);
+    expect(result.current.text).toBe("-6 dB");
+  });
+
+  test("a bool is on from one half, and turns on and off as a set does", () => {
+    const { t, useParam, writes } = setup();
+    const { result } = renderHook(() => useParam("bypass"));
+    expect(result.current.on).toBe(false);
+    act(() => result.current.setOn(true));
+    expect(result.current.on).toBe(true);
+    act(() => t.native.send({ type: "param", state: state(0, "Off", "bypass") }));
+    expect(result.current.on).toBe(false);
+    act(() => result.current.setValue(0.5));
+    expect(result.current.on).toBe(true);
+    act(() => result.current.setValue(0.49));
+    expect(result.current.on).toBe(false);
+    act(() => result.current.setOn(false));
+    expect(writes()).toEqual(["set:1", "set:0.5", "set:0.49", "set:0"]);
+  });
+
+  test("a choice shows the label it snaps to and is chosen by label", () => {
+    const t = memoryTransport();
+    const client = createClient(t.page);
+    t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
+    const MODES = { mode: { name: "Mode", kind: "choice", labels: ["a", "b", "c"] } } as const;
+    const { useParam } = createHooks(client, MODES);
+    const { result } = renderHook(() => useParam("mode"));
+    expect(result.current.choices).toEqual(["a", "b", "c"]);
+    expect(result.current.choice).toBe("a");
+    act(() => result.current.setChoice("b"));
+    act(() => result.current.setChoice("c"));
+    expect(t.native.received.slice(1)).toEqual([
+      { type: "set", param: "mode", normalized: 0.5 },
+      { type: "set", param: "mode", normalized: 1 },
+    ]);
+    expect(result.current.choice).toBe("c");
+    // Between labels it rounds as Rust snaps a choice, a tie to the even
+    // index.
+    act(() => result.current.setValue(0.3));
+    expect(result.current.choice).toBe("b");
+    act(() => result.current.setValue(0.25));
+    expect(result.current.choice).toBe("a");
+    act(() => result.current.setValue(0.75));
+    expect(result.current.choice).toBe("c");
+    // A label the choice doesn't have, which only a caller that took it as a
+    // choice of any labels can pass, is ignored.
+    const any: ChoiceParam = result.current;
+    act(() => any.setChoice("d"));
+    expect(t.native.received).toHaveLength(6);
+  });
+
+  test("an id the map lacks reads as a continuous parameter named by its id", () => {
+    const { useParam } = setup();
+    // A map older than the plugin, which the page's types can't see.
+    const missing = useParam as (id: string) => ReturnType<typeof useParam>;
+    const { result } = renderHook(() => missing("drive"));
+    expect(result.current.id).toBe("drive");
+    expect(result.current.name).toBe("drive");
+    expect(result.current.kind).toBe("continuous");
+  });
+
+  test("its calls keep their identity from render to render", () => {
+    const { t, useParam } = setup();
+    const { result } = renderHook(() => useParam("mode"));
+    const first = result.current;
+    act(() => t.native.send({ type: "param", state: state(1, "Warm", "mode") }));
+    expect(result.current).not.toBe(first);
+    for (const call of ["step", "reset", "enter", "setValue", "setChoice"] as const) {
+      expect(result.current[call], call).toBe(first[call]);
+    }
   });
 });

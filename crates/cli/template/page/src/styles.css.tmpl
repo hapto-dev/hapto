@@ -13,8 +13,15 @@ body {
 
 main {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   padding: 20px 24px;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 h1 {
@@ -23,11 +30,50 @@ h1 {
   font-weight: 600;
 }
 
-.row {
-  display: grid;
-  grid-template-columns: 56px 1fr 88px;
+.control {
+  display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
+}
+
+.knob {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  cursor: ns-resize;
+  user-select: none;
+}
+
+.knob svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.track,
+.fill {
+  fill: none;
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+
+.track {
+  stroke: #34373c;
+}
+
+.fill {
+  stroke: #6f9dff;
+}
+
+.pointer {
+  stroke: #e6e6e6;
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
+.readout {
+  display: grid;
+  gap: 4px;
 }
 
 .name {
@@ -35,13 +81,29 @@ h1 {
 }
 
 output {
-  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
-input[type="range"] {
-  width: 100%;
-  accent-color: #6f9dff;
+.switch {
+  padding: 4px 12px;
+  border: 1px solid #3c4046;
+  border-radius: 4px;
+  background: #2a2d31;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.switch[aria-checked="true"] {
+  border-color: #8a6a2e;
+  background: #3d3220;
+  color: #ffd58a;
+}
+
+.knob:focus-visible,
+.switch:focus-visible {
+  outline: 2px solid #6f9dff;
+  outline-offset: 2px;
 }
 
 .failure {

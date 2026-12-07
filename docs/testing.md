@@ -797,15 +797,18 @@ generated inputs, not only as examples:
   before the gesture;
 - with watches made and dropped among every kind of write and gesture, every
   watch left shows the gesture's value while one is open and the store
-  otherwise.
+  otherwise;
+- a step from a legal value lands on a legal value and moves the way its sign
+  says until it reaches that end, and a step of one goes to the next legal
+  value.
 
 They run proptest's default 256 cases on every pull request and 4,096 on a run
 started by hand, through `PROPTEST_CASES`. A failing property test's
 regression file is uploaded. Three properties are pinned differently, where
 `PROPTEST_CASES` does not reach: one by examples (a no-op write keeps the redo,
 NaN payloads included), the session race by a seeded loop of threads, and the
-page's held queue by a seeded loop of 4,096 random write and call sequences
-(`page/test/held.test.ts`).
+page's held queue by a seeded loop of 4,096 random sequences of writes, steps,
+resets, entries and calls (`page/test/held.test.ts`).
 
 Saved blocks are tested the same way without proptest.
 `crates/host/tests/hostile.rs` generates random bytes and blocks shaped as saved

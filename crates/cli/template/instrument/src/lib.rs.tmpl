@@ -77,8 +77,8 @@ impl Plugin for {{type}} {
     }
 {{#page}}
 
-    /// The page: a slider on the level. Its source is `page/`, a Vite and
-    /// React app, and `build.rs` embeds it.
+    /// The page: a knob on the level and a switch on the bypass. Its source
+    /// is `page/`, a Vite and React app, and `build.rs` embeds it.
     fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
         hapto_webview::page!(parts)
             .with_size(Size {

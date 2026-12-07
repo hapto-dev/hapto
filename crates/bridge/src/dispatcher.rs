@@ -203,7 +203,7 @@ where
 /// let values = Values::new().value("label", &label);
 /// let mut native = Dispatcher::new(ui, Commands::new(), values, Vec::<String>::new());
 ///
-/// native.receive(r#"{"type":"ready","protocol":3}"#);
+/// native.receive(r#"{"type":"ready","protocol":4}"#);
 /// native.receive(r#"{"type":"setValue","key":"label","value":"Lead"}"#);
 /// assert_eq!(label.get(), "Lead");
 ///
@@ -337,6 +337,10 @@ struct Shown {
 ///   hears one gesture however many controls drag one parameter. A `set`
 ///   outside a drag is a gesture of its own. Every `set` and `gestureEnd` is
 ///   answered with the parameter's state, changed or not.
+/// - **Steps, resets and entries.** A `step`, `reset` or `enter` writes as a
+///   `set` does and is answered as a `set` is. The parameter's own step,
+///   default and units decide the value, so the page needs none of them. An
+///   `enter` whose text does not read as a value writes nothing.
 /// - **Values.** A `setValue` stores the value of its key from [`Values`]
 ///   as the user's write, through [`Value::set`], when it decodes to the
 ///   value's type, and is answered with the value's state, stored or not.
@@ -382,7 +386,7 @@ struct Shown {
 ///         .collect::<Result<Vec<_>, _>>()
 /// };
 ///
-/// native.receive(r#"{"type":"ready","protocol":3}"#);
+/// native.receive(r#"{"type":"ready","protocol":4}"#);
 /// assert!(matches!(answers(&mut native)?[..], [NativeMessage::Snapshot { .. }]));
 ///
 /// // A drag: its set is answered with the snapped value, as text in its unit.
@@ -479,10 +483,7 @@ impl<O: Outbox> Dispatcher<O> {
                 }
             }
             PageMessage::Set { param, normalized } => {
-                if let Some(index) = self.listed(&param) {
-                    self.set(index, normalized);
-                    self.answer(index);
-                }
+                self.write(&param, |decl, _| Some(decl.host_value(normalized.get())));
             }
             PageMessage::GestureEnd { param } => {
                 if let Some(index) = self.listed(&param) {
@@ -491,6 +492,15 @@ impl<O: Outbox> Dispatcher<O> {
                     drop(self.params[index].gestures.pop());
                     self.answer(index);
                 }
+            }
+            PageMessage::Step { param, steps } => {
+                self.write(&param, |decl, value| Some(decl.kind.step_by(value, steps)));
+            }
+            PageMessage::Reset { param } => {
+                self.write(&param, |decl, _| Some(decl.default_value()));
+            }
+            PageMessage::Enter { param, text } => {
+                self.write(&param, |decl, value| decl.parse_real(&text, value));
             }
             PageMessage::Invoke {
                 call,
@@ -542,7 +552,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert!(native.outbox_mut().is_empty(), "no page yet");
     ///
-    /// native.receive(r#"{"type":"ready","protocol":3}"#);
+    /// native.receive(r#"{"type":"ready","protocol":4}"#);
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert_eq!(
     ///     native.outbox_mut().last().map(String::as_str),
@@ -579,7 +589,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let gain = set.id("gain").expect("declared");
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui.clone(), Commands::new(), Values::new(), Vec::<String>::new());
-    /// native.receive(r#"{"type":"ready","protocol":3}"#);
+    /// native.receive(r#"{"type":"ready","protocol":4}"#);
     /// native.receive(r#"{"type":"gestureBegin","param":"gain"}"#);
     /// assert!(ui.is_open(gain));
     ///
@@ -650,19 +660,32 @@ impl<O: Outbox> Dispatcher<O> {
         index
     }
 
-    /// Writes the position the page set: inside the page's open gesture on
-    /// it, or as a gesture of its own.
-    fn set(&self, index: usize, normalized: Position) {
+    /// Writes the value that `to` returns for the listed parameter that `key`
+    /// names, and answers with the parameter's state, changed or not. `to`
+    /// gets the parameter's declaration and the value that a write compares
+    /// with: the value an open gesture shows, or the store's. The write goes
+    /// inside the page's open gesture on the parameter, or is a gesture of its
+    /// own. When `to` returns `None`, nothing is written.
+    fn write(&mut self, key: &str, to: impl FnOnce(&ParamDecl, f32) -> Option<f32>) {
+        let Some(index) = self.listed(key) else {
+            return;
+        };
         let listed = &self.params[index];
-        let value = self.decl(listed.id).host_value(normalized.get());
-        match listed.gestures.last() {
-            Some(gesture) => {
-                gesture.write(value);
-            }
-            None => {
-                self.ui.write(listed.id, value);
+        let now = self
+            .ui
+            .shown(listed.id)
+            .unwrap_or_else(|| self.ui.value(listed.id));
+        if let Some(value) = to(self.decl(listed.id), now) {
+            match listed.gestures.last() {
+                Some(gesture) => {
+                    gesture.write(value);
+                }
+                None => {
+                    self.ui.write(listed.id, value);
+                }
             }
         }
+        self.answer(index);
     }
 
     /// Answers a write with the state the parameter's watch shows once

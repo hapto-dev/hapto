@@ -45,6 +45,25 @@ h1 {
   color: #a8a8a8;
 }
 
+.slider {
+  height: 8px;
+  border-radius: 4px;
+  background: #34373c;
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.slider:focus-visible {
+  outline: 2px solid #6f9dff;
+  outline-offset: 4px;
+}
+
+.fill {
+  height: 100%;
+  border-radius: inherit;
+  background: #6f9dff;
+}
+
 output {
   font-variant-numeric: tabular-nums;
   text-align: right;

@@ -444,7 +444,8 @@ cargo test -p hapto-example-gain
 
 ## 9. A page in the host's window
 
-The gain's editor is a page: a slider on the gain, a field for the label and
+The gain's editor is a page: a slider on the gain, which the page draws on
+`useControl`, a field for the label and
 the plugin's version, a small Vite and React app in
 [`examples/gain/page`](../examples/gain/page/src/main.tsx) on the `@hapto/page`
 hooks, typed by the gain's parameter map, which `cargo hapto` has the gain's
@@ -520,9 +521,10 @@ The page takes the keyboard when it is clicked, and gives it back to the host
 once nothing on it needs keys: after a click on the background or a drag of
 the slider, the space bar starts the host's transport again, and while the
 label field has the focus, every key is the field's. A field, a `select` and
-editable content keep the keys with no code of the gain's. A control of a
-page's own that takes keys, such as a knob on a canvas that turns with the
-arrow keys, says so with an attribute, on itself or on any element around it:
+editable content keep the keys with no code of the gain's, and so does the
+slider while it has the focus from the keyboard. Any other control of a page's
+own that takes keys, such as a canvas, says so with an attribute, on itself or
+on any element around it:
 
 ```tsx
 <canvas tabIndex={0} data-hapto-keys />
@@ -768,7 +770,7 @@ cargo hapto dev
 ```
 
 `init` writes a smaller plugin than the gain, in a folder of its own: a gain
-in dB and a bypass, its page with one slider, the standalone binary of
+in dB and a bypass, its page with a knob and a switch, the standalone binary of
 section 11, which writes the page's parameter map, and a test through the VST3
 exporter (section 8). `--kind instrument` writes an instrument instead, a sine
 at a level in dB for each note that a MIDI keyboard plays, and `--no-page`

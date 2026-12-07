@@ -41,7 +41,7 @@ pub(crate) const PAGE: &[Asset] = &[Asset {
 }];
 
 /// The page's first message, which asks for a snapshot.
-pub(crate) const READY: &str = r#"{"type":"ready","protocol":3}"#;
+pub(crate) const READY: &str = r#"{"type":"ready","protocol":4}"#;
 
 /// The page's call of the `dialog` command.
 pub(crate) const DIALOG: &str = r#"{"type":"invoke","call":1,"command":"dialog","args":null}"#;

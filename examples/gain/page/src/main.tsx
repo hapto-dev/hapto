@@ -4,9 +4,9 @@
 
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { createClient, createHooks, webviewTransport } from "@hapto/page";
+import { createClient, createHooks, useControl, webviewTransport, type Empty } from "@hapto/page";
 
-import type { Params } from "./generated/params";
+import { PARAMS, type Params } from "./generated/params";
 import "./styles.css";
 
 /** The commands that `Gain::editor` in `examples/gain/src/lib.rs` adds. */
@@ -22,26 +22,25 @@ interface Values {
 }
 
 const client = createClient(webviewTransport());
-const { useParam, useValue, useCommand } = createHooks<Params, Record<string, never>, Commands, Values>(client);
+const { useParam, useValue, useCommand } = createHooks<Params, Empty, Commands, Values>(client, PARAMS);
+
+/** The slider's width in pixels, which a drag crosses to move the gain from
+    end to end, so the fill follows the pointer. */
+const TRACK = 200;
 
 function GainSlider() {
   const gain = useParam("gain");
+  // A horizontal drag along the track, the keys and the wheel move the gain,
+  // as `useControl` says, by the gain's own step.
+  const control = useControl(gain, { drag: "horizontal", travel: TRACK });
   return (
-    <label className="row">
-      <span className="name">Gain</span>
-      <input
-        type="range"
-        min={0}
-        max={1}
-        step={0.001}
-        value={gain.value}
-        onPointerDown={gain.onDragStart}
-        onChange={(event) => gain.onDrag(event.currentTarget.valueAsNumber)}
-        onPointerUp={gain.onDragEnd}
-        onPointerCancel={gain.onDragEnd}
-      />
+    <div className="row">
+      <span className="name">{gain.name}</span>
+      <div className="slider" style={{ width: TRACK }} {...control}>
+        <div className="fill" style={{ width: `${gain.value * 100}%` }} />
+      </div>
       <output>{gain.text}</output>
-    </label>
+    </div>
   );
 }
 

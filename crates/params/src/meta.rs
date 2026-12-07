@@ -163,10 +163,11 @@ impl ParamDecl {
     /// Text a user typed, read as a value in real units, not snapped: the
     /// write that takes it snaps. The unit may follow the number.
     ///
-    /// A bool reads `on`, `true` or `1`, in any case, as on, and anything
-    /// else as off. A choice reads its label; an unknown label reads as
-    /// `current`, so a renamed label never jumps to the first choice. A
-    /// number that is not finite reads as nothing.
+    /// A bool reads `on`, `true` or `1`, in any case, as on, `off`, `false`
+    /// or `0` as off, and any other text as nothing. A choice reads its
+    /// label; an unknown label reads as `current`, so a renamed label never
+    /// jumps to the first choice. A number that is not finite reads as
+    /// nothing.
     ///
     /// # Examples
     ///
@@ -194,10 +195,15 @@ impl ParamDecl {
                 number.parse::<f32>().ok().filter(|value| value.is_finite())
             }
             Kind::Bool => {
-                let on = ["on", "true", "1"]
-                    .iter()
-                    .any(|word| text.eq_ignore_ascii_case(word));
-                Some(if on { 1.0 } else { 0.0 })
+                let is =
+                    |words: [&str; 3]| words.iter().any(|word| text.eq_ignore_ascii_case(word));
+                if is(["on", "true", "1"]) {
+                    Some(1.0)
+                } else if is(["off", "false", "0"]) {
+                    Some(0.0)
+                } else {
+                    None
+                }
             }
             Kind::Choice(labels) => {
                 let found = labels.iter().position(|label| *label == text).or_else(|| {

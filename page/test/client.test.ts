@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import messages from "../../crates/bridge/tests/fixtures/messages.json";
-import { HELD_INVOKES, HELD_PER_PARAM, createClient, nextFreeCall } from "../src/client";
+import { HELD_BARRIERS, HELD_PER_PARAM, createClient, nextFreeCall } from "../src/client";
 import { PROTOCOL_VERSION, type NativeMessage } from "../src/generated/protocol";
 import { memoryTransport } from "../src/transport";
 
@@ -104,6 +104,33 @@ describe("bindParam", () => {
     expect(t.native.received.slice(1)).toEqual([
       { type: "set", param: "gain", normalized: 1 },
       { type: "set", param: "gain", normalized: 0 },
+    ]);
+  });
+
+  test("a step, a reset and an entry become protocol messages", () => {
+    const { t, client } = answeredSetup();
+    const bound = client.bindParam("gain", () => {});
+    bound.step(-3);
+    bound.reset();
+    bound.enter("-6 dB");
+    expect(t.native.received.slice(1)).toEqual([
+      { type: "step", param: "gain", steps: -3 },
+      { type: "reset", param: "gain" },
+      { type: "enter", param: "gain", text: "-6 dB" },
+    ]);
+  });
+
+  test("a step count that is not a whole number is not sent, and one past an i32 goes out limited to it", () => {
+    const { t, client } = answeredSetup();
+    const bound = client.bindParam("gain", () => {});
+    bound.step(0.5);
+    bound.step(Number.NaN);
+    bound.step(Number.POSITIVE_INFINITY);
+    bound.step(2 ** 40);
+    bound.step(-(2 ** 40));
+    expect(t.native.received.slice(1)).toEqual([
+      { type: "step", param: "gain", steps: 2 ** 31 - 1 },
+      { type: "step", param: "gain", steps: -(2 ** 31) },
     ]);
   });
 
@@ -477,6 +504,26 @@ describe("before the snapshot", () => {
     ]);
   });
 
+  test("a held step, reset or entry goes out in order, between the sets on either side of it", () => {
+    const { t, client } = setup();
+    const bound = client.bindParam("gain", () => {});
+    bound.set(0.1);
+    bound.step(1);
+    bound.set(0.3);
+    bound.reset();
+    bound.set(0.5);
+    bound.enter("-6 dB");
+    snapshot(t);
+    expect(sent(t).map((m) => (m.type === "set" ? `set:${m.normalized}` : m.type))).toEqual([
+      "set:0.1",
+      "step",
+      "set:0.3",
+      "reset",
+      "set:0.5",
+      "enter",
+    ]);
+  });
+
   test("a gesture end made after a held call goes out after it", () => {
     const { t, client } = setup();
     const bound = client.bindParam("gain", () => {});
@@ -579,10 +626,10 @@ describe("before the snapshot", () => {
 
   test("calls past the limit reject at once, and the ones held still go out", async () => {
     const { t, client } = setup();
-    const held = Array.from({ length: HELD_INVOKES }, (_, i) => client.invoke("c", i));
+    const held = Array.from({ length: HELD_BARRIERS }, (_, i) => client.invoke("c", i));
     await expect(client.invoke("c", "one too many")).rejects.toThrow(/too many calls/);
     snapshot(t);
-    expect(sent(t)).toHaveLength(HELD_INVOKES);
+    expect(sent(t)).toHaveLength(HELD_BARRIERS);
     client.dispose();
     await Promise.allSettled(held);
   });

@@ -445,13 +445,15 @@ fn every_kind_placeholder_is_one_a_shared_file_names() {
     }
 }
 
-/// The page's slider moves the parameter that the kind names, so the kind's
-/// code declares it and its map lists it.
+/// The page's knob turns the parameter that the kind names, and its switch
+/// the bypass, so the kind's code declares both and its map lists them.
 #[test]
-fn each_kind_s_slider_moves_a_parameter_that_it_declares() {
-    for &kind in Kind::value_variants() {
+fn each_kind_s_page_controls_parameters_that_it_declares() {
+    for (&kind, key) in Kind::value_variants()
+        .iter()
+        .flat_map(|kind| [(kind, kind.template().knob), (kind, "bypass")])
+    {
         let template = Template { kind, page: true };
-        let key = kind.template().slider;
         let file = |wanted: &str| {
             template
                 .files()

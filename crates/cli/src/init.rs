@@ -93,8 +93,8 @@ struct KindTemplate {
     app: &'static str,
     /// The README's paragraphs about the kind, from its `about.md`.
     about: &'static str,
-    /// The key of the parameter that the page's slider moves.
-    slider: &'static str,
+    /// The key of the parameter that the page's knob turns.
+    knob: &'static str,
 }
 
 /// The effect: a gain in dB and a bypass.
@@ -118,7 +118,7 @@ const EFFECT: KindTemplate = KindTemplate {
     category: "effect",
     app: "A test signal plays through it to the audio output.",
     about: include_str!("../template/effect/about.md"),
-    slider: "gain",
+    knob: "gain",
 };
 
 /// The instrument: a sine for each note, at a level in dB, and a bypass.
@@ -154,7 +154,7 @@ const INSTRUMENT: KindTemplate = KindTemplate {
     category: "instrument",
     app: "Every MIDI input that the computer has plays it, to the audio output.",
     about: include_str!("../template/instrument/about.md"),
-    slider: "level",
+    knob: "level",
 };
 
 /// A kind of plugin that `init` writes.
@@ -540,7 +540,7 @@ impl NewCrate {
             ("kind.category", kind.category),
             ("kind.app", kind.app),
             ("kind.about", kind.about.trim_end()),
-            ("kind.slider", kind.slider),
+            ("kind.knob", kind.knob),
             ("crate", &identity.crate_name),
             ("lib", &identity.lib),
             ("type", &identity.type_name),

@@ -1,8 +1,10 @@
 // What the page client holds before the native side answers its `ready`.
 //
 // A held call is a barrier: a write made before it goes out before it, and a
-// write made after it goes out after it. Between two barriers each parameter
-// has a run of pieces, in the order they were made:
+// write made after it goes out after it. So is a held step, reset or enter,
+// because the native side works out its value from the value before it.
+// Between two barriers each parameter has a run of pieces, in the order they
+// were made:
 //
 // - a set, whose value the parameter's later sets replace until a begin or an
 //   end;
@@ -18,16 +20,16 @@
 //
 // A set and an ended gesture are whole: dropping one leaves every other gesture
 // open or closed as it was. Only whole pieces are ever dropped, and never the
-// newest piece carrying a value between two held calls. So what goes out opens
-// and closes each parameter's gestures as the page did, and at each held call
+// newest piece carrying a value between two barriers. So what goes out opens
+// and closes each parameter's gestures as the page did, and at each barrier
 // every parameter stands at the gesture depth and the value the page had given
-// it when it made the call.
+// it when it made the barrier.
 //
 // A value the plugin binds has no gestures: between two barriers each value's
 // key holds one write, the latest the page made, which goes out where the
-// key's first write there was started. So at each held call every value stands
-// at what the page had written to it when it made the call. A value's key is
-// its own: it never meets a parameter's, even one of the same name.
+// key's first write there was started. So at each barrier every value stands
+// at what the page had written to it when it made the barrier. A value's key
+// is its own: it never meets a parameter's, even one of the same name.
 
 import type { PageMessage } from "./generated/protocol";
 
@@ -35,30 +37,38 @@ import type { PageMessage } from "./generated/protocol";
 export type ParamWrite = Extract<PageMessage, { type: "gestureBegin" | "set" | "gestureEnd" }>;
 /** A write to one value the plugin binds. */
 export type ValueWrite = Extract<PageMessage, { type: "setValue" }>;
+/** A write whose value the native side computes from the parameter's own
+    step, default or units. */
+export type ComputedWrite = Extract<PageMessage, { type: "step" | "reset" | "enter" }>;
+
+/** Whether `write` is a computed one, which waits as a barrier. */
+const isComputed = (write: ParamWrite | ValueWrite | ComputedWrite): write is ComputedWrite =>
+  write.type === "step" || write.type === "reset" || write.type === "enter";
 /** A call to a native command. */
 export type InvokeMessage = Extract<PageMessage, { type: "invoke" }>;
 
 /** The most whole pieces one parameter keeps: sets, and gestures begun and
-    ended between the same two held calls. The held calls cut what waits into
+    ended between the same two barriers. The barriers cut what waits into
     intervals. Past the cap the oldest whole piece goes, except in each interval
     the newest piece carrying a value: it holds what the parameter stood at when
-    that interval's call was made. No other piece is ever dropped. So a
+    that interval's barrier was made. No other piece is ever dropped. So a
     parameter with pieces in `r` intervals keeps at most
     `max(HELD_PER_PARAM, r)` whole pieces, and `r` is at most
-    `HELD_INVOKES + 1`. In each interval it has at most one open gesture and one
-    piece of ends more than its whole pieces there, so at most
+    `HELD_BARRIERS + 1`. In each interval it has at most one open gesture and
+    one piece of ends more than its whole pieces there, so at most
     `2 * max(HELD_PER_PARAM, r) + 2 * r` pieces in all. A piece is a few
     numbers. A gesture or a piece of ends goes out as one message per begin and
     end the page made. A value's key keeps one write per interval it was
-    written in, so at most `HELD_INVOKES + 1`. */
+    written in, so at most `HELD_BARRIERS + 1`. */
 export const HELD_PER_PARAM = 16;
-/** The most calls that wait; the next one is refused. */
-export const HELD_INVOKES = 256;
+/** The most barriers that wait: calls, steps, resets and enters. Past it the
+    next call is refused, and the next step, reset or enter is dropped. */
+export const HELD_BARRIERS = 256;
 
 /** A set, whose value the parameter's later sets replace until a begin or an
     end. */
 type SetPiece = { kind: "set"; value: number };
-/** A gesture begun and ended between two held calls: `begins` begins, the
+/** A gesture begun and ended between two barriers: `begins` begins, the
     latest set, then as many ends. */
 type GesturePiece = { kind: "gesture"; begins: number; value: number | undefined };
 /** A gesture begun and still open: fewer ends than begins so far. */
@@ -75,18 +85,18 @@ const carriesValue = (piece: Piece): boolean =>
 
 const startOf = (run: Piece[]): number => run[0]?.started ?? Infinity;
 
-/** A value's latest write between two held calls, ordered by its key's
-    first write there. */
+/** A value's latest write between two barriers, ordered by its key's first
+    write there. */
 type HeldValue = { value: unknown; started: number };
 
-/** The writes between two held calls, and the call that ends them. */
+/** The writes between two barriers, and the barrier that ends them. */
 interface Interval {
   /** Each parameter's pieces, oldest first; never an empty one. */
   runs: Map<string, Piece[]>;
   /** Each value's write, by key. */
   values: Map<string, HeldValue>;
   /** Undefined for the newest interval, which takes the writes. */
-  call: InvokeMessage | undefined;
+  barrier: InvokeMessage | ComputedWrite | undefined;
 }
 
 /** Adds `write` to its parameter's run, a new piece taking `started`. Returns
@@ -165,18 +175,19 @@ function nextOf(out: Taking): ParamWrite | undefined {
 export interface Census {
   whole: number;
   pieces: number;
-  /** The intervals between held calls it has pieces in. */
+  /** The intervals between barriers it has pieces in. */
   runs: number;
 }
 
 /** Writes and calls held in order, bounded as `HELD_PER_PARAM` states. */
 export interface HeldQueue {
   /** Holds a write. Past the cap it drops a whole piece, as `HELD_PER_PARAM`
-      states; a value's write replaces the key's held one until a held call
-      comes between. */
-  write(write: ParamWrite | ValueWrite): void;
-  /** Holds a call after every write held so far. Holds nothing and returns
-      false when `HELD_INVOKES` calls wait already. */
+      states; a value's write replaces the key's held one until a barrier
+      comes between. A step, reset or enter is a barrier, which is dropped
+      when `HELD_BARRIERS` barriers wait already. */
+  write(write: ParamWrite | ValueWrite | ComputedWrite): void;
+  /** Holds a call, a barrier after every write held so far. Holds nothing
+      and returns false when `HELD_BARRIERS` barriers wait already. */
   call(message: InvokeMessage): boolean;
   /** Takes the oldest held message, or undefined when nothing is held. A write
       held while a piece's messages are being taken goes after them. */
@@ -198,7 +209,7 @@ export function valueCensus(queue: HeldQueue, key: string): number {
 }
 
 export function heldQueue(): HeldQueue {
-  const fresh = (): Interval => ({ runs: new Map(), values: new Map(), call: undefined });
+  const fresh = (): Interval => ({ runs: new Map(), values: new Map(), barrier: undefined });
   let intervals: Interval[] = [fresh()];
   // The piece `take` is handing out.
   let out: Taking | undefined;
@@ -239,8 +250,20 @@ export function heldQueue(): HeldQueue {
     }
   }
 
+  // Ends the newest interval with `message`, unless `HELD_BARRIERS` wait.
+  function barrier(message: InvokeMessage | ComputedWrite): boolean {
+    if (intervals.length - 1 >= HELD_BARRIERS) return false;
+    intervals[intervals.length - 1]!.barrier = message;
+    intervals.push(fresh());
+    return true;
+  }
+
   const queue: HeldQueue = {
     write(write) {
+      if (isComputed(write)) {
+        barrier(write);
+        return;
+      }
       const { runs, values } = intervals[intervals.length - 1]!;
       if (write.type === "setValue") {
         const held = values.get(write.key);
@@ -252,12 +275,7 @@ export function heldQueue(): HeldQueue {
       if (!run) runs.set(write.param, (run = []));
       if (hold(run, write, started++)) trim(write.param);
     },
-    call(message) {
-      if (intervals.length - 1 >= HELD_INVOKES) return false;
-      intervals[intervals.length - 1]!.call = message;
-      intervals.push(fresh());
-      return true;
-    },
+    call: barrier,
     take() {
       for (;;) {
         const message = out && nextOf(out);
@@ -286,9 +304,9 @@ export function heldQueue(): HeldQueue {
           if (piece) out = taking(param, piece);
           continue;
         }
-        if (!oldest.call) return undefined;
+        if (!oldest.barrier) return undefined;
         intervals.shift();
-        return oldest.call;
+        return oldest.barrier;
       }
     },
     clear() {

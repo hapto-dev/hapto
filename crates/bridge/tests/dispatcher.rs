@@ -122,6 +122,18 @@ fn end(param: &str) -> Value {
     json!({ "type": "gestureEnd", "param": param })
 }
 
+fn step(param: &str, steps: i32) -> Value {
+    json!({ "type": "step", "param": param, "steps": steps })
+}
+
+fn reset(param: &str) -> Value {
+    json!({ "type": "reset", "param": param })
+}
+
+fn enter(param: &str, text: &str) -> Value {
+    json!({ "type": "enter", "param": param, "text": text })
+}
+
 fn invoke(call: u32, command: &str, args: Value) -> Value {
     json!({ "type": "invoke", "call": call, "command": command, "args": args })
 }
@@ -147,6 +159,15 @@ fn param(param: &str, normalized: f64, text: &str) -> NativeMessage {
     }))
     .expect("a parameter state");
     NativeMessage::Param { state }
+}
+
+/// The text of the one parameter state the page was sent since the last
+/// call.
+fn answered_text(plugin: &mut Plugin) -> String {
+    match &plugin.page_got()[..] {
+        [NativeMessage::Param { state }] => state.text.clone(),
+        other => panic!("one parameter state, got {other:?}"),
+    }
 }
 
 fn begins_and_ends(heard: &[HostEvent]) -> (usize, usize) {
@@ -235,6 +256,97 @@ fn a_set_is_snapped_and_answered_with_the_snapped_value() {
     assert_eq!(plugin.page_got(), [param("mode", 0.5, "Warm")]);
     let mode = plugin.set.id("mode").expect("declared");
     assert_eq!(plugin.set.value(mode), 1.0);
+}
+
+#[test]
+fn a_step_moves_by_the_parameters_own_step_and_is_answered() {
+    let mut plugin = Plugin::listening();
+    plugin.page_sends(step("gain", 1));
+    assert_eq!(answered_text(&mut plugin), "0.1 dB");
+    plugin.page_sends(step("gain", -10));
+    assert_eq!(answered_text(&mut plugin), "-0.9 dB");
+    // A choice moves by one label, and stops at the last.
+    plugin.page_sends(step("mode", 1));
+    assert_eq!(answered_text(&mut plugin), "Warm");
+    plugin.page_sends(step("mode", 5));
+    assert_eq!(answered_text(&mut plugin), "Hot");
+    plugin.page_sends(step("mode", 1));
+    assert_eq!(answered_text(&mut plugin), "Hot", "answered, unchanged");
+}
+
+#[test]
+fn a_step_outside_a_drag_is_one_host_gesture_and_one_undo_step() {
+    let mut plugin = Plugin::listening();
+    plugin.page_sends(step("gain", 1));
+    assert_eq!(begins_and_ends(&plugin.host_heard()), (1, 1));
+    plugin.history.tick();
+    assert_eq!(plugin.history.len(), 1);
+}
+
+#[test]
+fn a_step_a_reset_and_an_entry_inside_a_drag_join_it() {
+    let mut plugin = Plugin::listening();
+    plugin.page_sends(begin("gain"));
+    plugin.page_sends(set("gain", 0.75));
+    plugin.page_sends(step("gain", 1));
+    plugin.page_sends(reset("gain"));
+    plugin.page_sends(enter("gain", "-3 dB"));
+    plugin.page_sends(end("gain"));
+    assert_eq!(begins_and_ends(&plugin.host_heard()), (1, 1));
+    plugin.history.tick();
+    assert_eq!(plugin.history.len(), 1);
+    assert_eq!(plugin.set.value(plugin.gain()), -3.0);
+}
+
+#[test]
+fn a_step_or_an_entry_inside_a_drag_starts_from_the_value_the_drag_shows() {
+    let mut plugin = Plugin::listening();
+    plugin.page_sends(begin("gain"));
+    plugin.page_sends(set("gain", 0.75));
+    // Automation reaches the store, which the drag doesn't show.
+    plugin.set.audio().host_write(plugin.gain(), 1.0);
+    plugin.page_got();
+    plugin.page_sends(step("gain", 1));
+    assert_eq!(answered_text(&mut plugin), "-5.9 dB");
+
+    let mode = plugin.set.id("mode").expect("declared");
+    plugin.page_sends(begin("mode"));
+    plugin.page_sends(set("mode", 0.5));
+    plugin.set.audio().host_write(mode, 1.0);
+    plugin.page_got();
+    // An unknown label keeps the value that the drag shows.
+    plugin.page_sends(enter("mode", "Lukewarm"));
+    assert_eq!(answered_text(&mut plugin), "Warm");
+}
+
+#[test]
+fn a_reset_returns_to_the_default() {
+    let mut plugin = Plugin::listening();
+    plugin.page_sends(set("gain", 0.75));
+    plugin.page_sends(reset("gain"));
+    assert_eq!(plugin.page_got()[1], param("gain", 60.0 / 72.0, "0 dB"));
+    assert_eq!(plugin.set.value(plugin.gain()), 0.0);
+}
+
+#[test]
+fn an_entry_is_read_in_the_parameters_units_and_unreadable_text_changes_nothing() {
+    let mut plugin = Plugin::listening();
+    plugin.page_sends(enter("gain", "-12.5 dB"));
+    assert_eq!(answered_text(&mut plugin), "-12.5 dB");
+    plugin.page_sends(enter("gain", "-6.04"));
+    assert_eq!(
+        answered_text(&mut plugin),
+        "-6 dB",
+        "snapped, the unit optional"
+    );
+    plugin.page_sends(enter("mode", "hot"));
+    assert_eq!(answered_text(&mut plugin), "Hot");
+
+    plugin.host_heard();
+    plugin.page_sends(enter("gain", "loud"));
+    assert_eq!(answered_text(&mut plugin), "-6 dB", "answered, unchanged");
+    assert!(plugin.host_heard().is_empty());
+    assert_eq!(plugin.native.refusals(), Refusals::default());
 }
 
 #[test]
@@ -540,12 +652,15 @@ fn a_write_naming_a_key_the_plugin_does_not_list_is_dropped_and_counted() {
     plugin.page_sends(begin("volume"));
     plugin.page_sends(set("volume", 0.5));
     plugin.page_sends(end("volume"));
+    plugin.page_sends(step("volume", 1));
+    plugin.page_sends(reset("volume"));
+    plugin.page_sends(enter("volume", "-6 dB"));
     assert!(plugin.page_got().is_empty());
     assert!(plugin.host_heard().is_empty());
     assert_eq!(
         plugin.native.refusals(),
         Refusals {
-            unknown_params: 3,
+            unknown_params: 6,
             ..Refusals::default()
         }
     );
@@ -721,17 +836,21 @@ fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
             ("gesture begin", vec![]),
             ("set", vec!["param"]),
             ("gesture end", vec!["param"]),
+            ("step up", vec!["param"]),
+            ("step down", vec!["param"]),
+            ("reset", vec!["param"]),
+            ("enter", vec!["param"]),
             ("invoke with arguments", vec!["reply"]),
             ("invoke with null arguments", vec!["reply"]),
             ("set value", vec!["value"]),
         ]
     );
     assert_eq!(plugin.native.refusals(), Refusals::default());
-    // The fixture's set reached the gain, through the host's own conversion,
-    // and its value write the label.
+    // The fixture's writes reached the gain, the last an entry of -6 dB, and
+    // its value write reached the label.
     let gain = plugin.gain();
     assert_eq!(plugin.set.host_id(gain), host_id("gain"));
-    assert_eq!(plugin.set.value(gain), -42.0);
+    assert_eq!(plugin.set.value(gain), -6.0);
     assert_eq!(plugin.label.get(), "Lead");
 }
 

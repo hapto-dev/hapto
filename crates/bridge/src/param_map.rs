@@ -7,9 +7,10 @@ use std::fmt::Write as _;
 
 use hapto_params::{Kind, ParamSet};
 
-/// Returns a plugin's parameter map, the page's `Params` for `createHooks`:
-/// every parameter keyed by its stable key, in declaration order, with what
-/// the page may show without asking. Ranges, skew and snapping stay in Rust.
+/// Returns a plugin's parameter map, the `PARAMS` that the page passes to
+/// `createHooks`, and its type: every parameter keyed by its stable key, in
+/// declaration order, with what the page may show without asking. Ranges,
+/// steps, defaults and snapping stay in Rust.
 ///
 /// The module has no header, so the program that writes it to a file adds
 /// one that says where the file comes from and how to write it again.
@@ -60,7 +61,7 @@ pub fn param_map(set: &ParamSet) -> String {
     }
     out.push_str(
         "} as const;\n\n\
-         /** The page's parameter map, for `createHooks<Params, Events, Commands, Values>`. */\n\
+         /** The type of `PARAMS`, for `createHooks<Params, Events, Commands, Values>(client, PARAMS)`. */\n\
          export type Params = typeof PARAMS;\n",
     );
     out

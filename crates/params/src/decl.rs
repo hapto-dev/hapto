@@ -236,7 +236,83 @@ impl Kind {
             Kind::Choice(labels) => (normalized * choice_span(labels)) as f32,
         }
     }
+
+    /// Returns the legal value `steps` of the kind's own steps from `value`,
+    /// in real units, stopping at the ends. A stepped range moves from point
+    /// to point of its lattice, and an end off the lattice is one step past
+    /// the last point. A bool or a choice moves by one value. A range with no
+    /// interval moves by a hundredth of its 0..1, so a skewed range moves
+    /// evenly along its control. A negative count moves down, and a count of
+    /// 0 returns `value` snapped.
+    ///
+    /// A step always moves a value that isn't at the end it moves toward. A
+    /// step too small for an `f32` to show near `value`, as near the start of
+    /// a skewed range, moves to the next `f32` instead. A `value` between two
+    /// legal values moves first to the nearer of the two in the step's
+    /// direction, and a `value` that is not finite moves from the start.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_params::Kind;
+    ///
+    /// let gain = Kind::continuous(-24.0, 24.0, 0.1, None);
+    /// assert_eq!(gain.step_by(0.0, 3), 0.3);
+    /// assert_eq!(gain.step_by(24.0, 1), 24.0); // stops at the end
+    ///
+    /// // An end off the lattice is a step of its own.
+    /// let odd = Kind::continuous(0.0, 10.0, 3.0, None);
+    /// assert_eq!(odd.step_by(10.0, -1), 9.0);
+    ///
+    /// let mode = Kind::Choice(&["Peak", "Shelf", "Notch"]);
+    /// assert_eq!(mode.step_by(0.0, 2), 2.0);
+    /// assert_eq!(mode.step_by(0.0, -1), 0.0);
+    ///
+    /// // No interval: a hundredth of the range's 0..1.
+    /// let mix = Kind::continuous(0.0, 100.0, 0.0, None);
+    /// assert_eq!(mix.step_by(50.0, 1), 51.0);
+    /// ```
+    pub fn step_by(&self, value: f32, steps: i32) -> f32 {
+        let (start, end) = (self.start(), self.end());
+        let value = if value.is_finite() {
+            value.clamp(start, end)
+        } else {
+            start
+        };
+        if steps == 0 {
+            return self.snap(value).unwrap_or(start);
+        }
+        let up = steps > 0;
+        let moved = match self {
+            Kind::Continuous(range) => range.step_by(value, steps),
+            Kind::Bool | Kind::Choice(_) => {
+                let from = if up { value.floor() } else { value.ceil() };
+                (f64::from(from) + f64::from(steps)) as f32
+            }
+        };
+        let stepped = self.snap(moved).unwrap_or(start);
+        // A step too small for an `f32` to show near `value` rounds back
+        // onto it.
+        let stuck = if up {
+            stepped <= value && value < end
+        } else {
+            stepped >= value && value > start
+        };
+        if !stuck {
+            return stepped;
+        }
+        let next = if up {
+            value.next_up()
+        } else {
+            value.next_down()
+        };
+        self.snap(next).unwrap_or(start)
+    }
 }
+
+/// How far [`Kind::step_by`] moves a range with no interval for each step, as
+/// a share of its 0..1.
+const CONTINUOUS_STEP: f64 = 0.01;
 
 /// A choice's last index, as a value.
 fn last_index(labels: &[&str]) -> f32 {
@@ -536,6 +612,38 @@ impl Range {
             above
         } else {
             below
+        }
+    }
+
+    /// Returns the value `steps` steps from a finite `value` inside the
+    /// range, before [`Kind::step_by`] snaps it. A stepped range moves from
+    /// point to point of its lattice, an end off the lattice counting as the
+    /// point after the last, and a range with no interval by a hundredth of
+    /// its 0..1.
+    fn step_by(&self, value: f32, steps: i32) -> f32 {
+        let steps = f64::from(steps);
+        let Some(lattice) = self.lattice else {
+            let position = self.normalize(f64::from(value)) + steps * CONTINUOUS_STEP;
+            return self.denormalize(position.clamp(0.0, 1.0));
+        };
+        let mut k = lattice.below(f64::from(value));
+        // `below` rounds down, so a rounding error can put a point's own
+        // value just below its index.
+        if k < lattice.last && lattice.point(k + 1.0) <= value {
+            k += 1.0;
+        }
+        // Going down, a value above point `k`, such as the end off the
+        // lattice, counts from point `k + 1`.
+        let from = if steps < 0.0 && lattice.point(k) < value {
+            k + 1.0
+        } else {
+            k
+        };
+        let to = from + steps;
+        if to > lattice.last {
+            self.end
+        } else {
+            lattice.point(to.max(0.0))
         }
     }
 

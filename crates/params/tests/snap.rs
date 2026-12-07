@@ -175,6 +175,69 @@ fn skew_moves_the_0_to_1_mapping_and_never_the_snapping() {
     assert_eq!(snap(skewed, 1_000.0), 1_000.0);
 }
 
+#[test]
+fn a_step_moves_by_the_kinds_own_step_and_stops_at_the_ends() {
+    let gain = stepped(-60.0, 12.0, 0.1);
+    assert_eq!(gain.step_by(-6.0, 1), -5.9);
+    assert_eq!(gain.step_by(-6.0, -10), -7.0);
+    assert_eq!(gain.step_by(-6.0, 0), -6.0);
+    assert_eq!(gain.step_by(11.95, 1), 12.0);
+    assert_eq!(gain.step_by(-60.0, i32::MIN), -60.0);
+    assert_eq!(gain.step_by(-60.0, i32::MAX), 12.0);
+    // An off-lattice end is a step of its own, both ways.
+    let odd = stepped(0.0, 10.0, 3.0);
+    assert_eq!(odd.step_by(9.0, 1), 10.0);
+    assert_eq!(odd.step_by(10.0, -1), 9.0);
+    assert_eq!(odd.step_by(10.0, -2), 6.0);
+    assert_eq!(odd.step_by(6.0, 2), 10.0);
+    // A value between two points moves first to the nearer of the two in the
+    // step's direction.
+    assert_eq!(odd.step_by(7.0, 1), 9.0);
+    assert_eq!(odd.step_by(7.0, -1), 6.0);
+    assert_eq!(odd.step_by(7.0, 0), 6.0);
+
+    // A skewed range without an interval moves by a hundredth of its 0..1.
+    let cutoff = Kind::continuous(20.0, 20_000.0, 0.0, Some(1_000.0));
+    let up = cutoff.step_by(1_000.0, 1);
+    assert!((cutoff.normalize(up) - 0.51).abs() < 1e-6);
+    assert_eq!(cutoff.step_by(20.0, -1), 20.0);
+
+    assert_eq!(Kind::Bool.step_by(0.0, 1), 1.0);
+    assert_eq!(Kind::Bool.step_by(1.0, 1), 1.0);
+    assert_eq!(Kind::Bool.step_by(1.0, -1), 0.0);
+    let choice = Kind::Choice(&LABELS[..3]);
+    assert_eq!(choice.step_by(1.0, 1), 2.0);
+    assert_eq!(choice.step_by(1.0, 5), 2.0);
+    assert_eq!(choice.step_by(1.0, i32::MIN), 0.0);
+    assert_eq!(choice.step_by(0.5, 1), 1.0);
+    assert_eq!(choice.step_by(1.5, -1), 1.0);
+
+    // A value that is not finite moves from the start.
+    assert_eq!(gain.step_by(f32::NAN, 1), -59.9);
+    assert_eq!(choice.step_by(f32::INFINITY, 1), 1.0);
+
+    // A step of 0 returns the value, where the trip through 0..1 would not.
+    let wide = Kind::continuous(-59_035.02, 516_614.1, 0.0, None);
+    assert_eq!(wide.step_by(0.0, 0).to_bits(), 0.0_f32.to_bits());
+}
+
+#[test]
+fn a_step_too_small_for_an_f32_still_moves() {
+    // An attack from 0.1 ms skewed to 10 ms: a hundredth of the travel from
+    // the start is far below an f32's spacing there.
+    let attack = Kind::continuous(0.1, 1_000.0, 0.0, Some(10.0));
+    let up = attack.step_by(0.1, 1);
+    assert!(up > 0.1, "{up}");
+    assert!(attack.step_by(up, 1) > up);
+    assert!(Kind::continuous(20.0, 20_000.0, 0.0, Some(500.0)).step_by(20.0, 1) > 20.0);
+
+    // A lattice finer than an f32 holds several points on one f32.
+    let fine = stepped(20.0, 20_000.0, 0.001);
+    let once = fine.step_by(20_000.0, -1);
+    let twice = fine.step_by(once, -1);
+    assert!(once < 20_000.0 && twice < once, "{once} {twice}");
+}
+
 /// A range `Range::new` accepts: finite, start below end, a non-negative
 /// interval, and a skew centre strictly inside when there is one.
 fn range() -> impl Strategy<Value = Range> {
@@ -354,6 +417,26 @@ proptest! {
         prop_assert_eq!(kind.snap(once).map(f32::to_bits), Some(once.to_bits()));
         prop_assert!(once >= range.start() && once <= range.end());
     }
+
+    /// A step from a legal value lands on a legal value, and moves the way
+    /// its sign says until it reaches that end.
+    #[test]
+    fn a_step_lands_on_a_legal_value_and_moves_its_way_until_an_end(
+        kind in kind(),
+        value in finite(),
+        steps in prop_oneof![-3_i32..=3, any::<i32>()],
+    ) {
+        let from = kind.snap(value).expect("a finite value snaps");
+        let to = kind.step_by(from, steps);
+        prop_assert_eq!(kind.snap(to).map(f32::to_bits), Some(to.to_bits()));
+        match steps.signum() {
+            1 if from < kind.end() => prop_assert!(to > from, "{} up {} gave {}", from, steps, to),
+            -1 if from > kind.start() => {
+                prop_assert!(to < from, "{} down {} gave {}", from, steps, to);
+            }
+            _ => prop_assert_eq!(to.to_bits(), from.to_bits()),
+        }
+    }
 }
 
 proptest! {
@@ -393,6 +476,27 @@ proptest! {
             snapped.to_bits(), expected.to_bits(),
             "{} snapped to {} where {} is nearest", value, snapped, expected
         );
+    }
+
+    /// A step of one goes to the next legal value up or down, the end off
+    /// the lattice included, as listing every legal value finds it.
+    #[test]
+    fn a_step_of_one_goes_to_the_next_legal_value(
+        (range, s, t, places, steps, end) in decimal_range_with_tail(),
+    ) {
+        let magnitude = range.start().abs().max(range.end().abs());
+        prop_assume!(range.interval() > magnitude * 1.0e-5);
+        let kind = Kind::Continuous(range);
+        let mut legal: Vec<f32> = (0..=steps).map(|k| decimal(s + k * t, places)).collect();
+        let last = decimal(end, places);
+        if legal.last() != Some(&last) {
+            legal.push(last);
+        }
+        for pair in legal.windows(2) {
+            let (lower, upper) = (pair[0], pair[1]);
+            prop_assert_eq!(kind.step_by(lower, 1).to_bits(), upper.to_bits(), "up from {}", lower);
+            prop_assert_eq!(kind.step_by(upper, -1).to_bits(), lower.to_bits(), "down from {}", upper);
+        }
     }
 
     /// The step count a host is told is the number of values snapping

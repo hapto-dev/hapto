@@ -2,11 +2,11 @@
 // sends writes as protocol messages, and correlates invoke replies.
 
 import { PROTOCOL_VERSION, type NativeMessage, type ParamState, type ValueState } from "./generated/protocol";
-import { heldQueue, type ParamWrite, type ValueWrite } from "./held";
+import { heldQueue, type ComputedWrite, type ParamWrite, type ValueWrite } from "./held";
 import { malformed, reasonOf, versionOf } from "./native";
 import type { Transport } from "./transport";
 
-export { HELD_INVOKES, HELD_PER_PARAM } from "./held";
+export { HELD_BARRIERS, HELD_PER_PARAM } from "./held";
 
 /** One parameter as a control sees it. */
 export interface BoundParam {
@@ -16,9 +16,22 @@ export interface BoundParam {
       limited to it, since the native side refuses it; a non-finite one is dropped.
       Until the snapshot arrives the write waits, and goes out after it; a
       reject drops it. While it waits, the parameter's later sets replace it
-      until a begin, an end or a held call comes between. */
+      until a begin, an end, a step, a reset, an enter or a held call comes
+      between. */
   set(normalized: number): void;
   gestureEnd(): void;
+  /** Moves the parameter by `steps` of its own step, as `Kind::step_by` in
+      `hapto-params` steps it. The native side answers it as it answers a
+      set. A count that is not a whole number is dropped, and one past a
+      32-bit integer goes out limited to it. Until the snapshot arrives it
+      waits in order, as a held call does. */
+  step(steps: number): void;
+  /** Sets the parameter to its default, and waits as `step` does. */
+  reset(): void;
+  /** Sets the parameter from text that a user typed, which the native side
+      reads in the parameter's units, and waits as `step` does. Text that the
+      native side can't read changes nothing. */
+  enter(text: string): void;
   /** The latest state the native side sent, or undefined before the snapshot. */
   current(): ParamState | undefined;
   /** Stops `onState`. Does not close an open gesture. */
@@ -53,7 +66,8 @@ export interface Client {
   /** Runs a native command. Rejects with the native message on `err`, and with
       the failure once the client has failed. Until the snapshot arrives the call
       waits and goes out after it, behind every write made before it; a reject
-      fails it with the rest. With `HELD_INVOKES` calls waiting, it rejects at once. */
+      fails it with the rest. With `HELD_BARRIERS` calls, steps, resets and
+      enters waiting, it rejects at once. */
   invoke(command: string, args: unknown): Promise<unknown>;
   /** Calls `handler` for each native event of that name. Returns its unsubscribe. */
   onEvent(name: string, handler: (payload: unknown) => void): () => void;
@@ -79,6 +93,16 @@ interface Pending {
 /** `normalized` limited to 0 to 1, or undefined when it is not finite. */
 export function position(normalized: number): number | undefined {
   return Number.isFinite(normalized) ? Math.min(1, Math.max(0, normalized)) : undefined;
+}
+
+// A step count crosses as an `i32`, from the first to the second.
+const STEPS_MIN = -0x8000_0000;
+const STEPS_MAX = 0x7fff_ffff;
+
+/** `steps` limited to a 32-bit integer, or undefined when it is not a whole
+    number. */
+function stepCount(steps: number): number | undefined {
+  return Number.isInteger(steps) ? Math.min(STEPS_MAX, Math.max(STEPS_MIN, steps)) : undefined;
 }
 
 // A throwing subscriber must not stop delivery to the others, nor the transport
@@ -263,7 +287,7 @@ export function createClient(transport: Transport): Client {
     );
   }
 
-  function write(message: ParamWrite | ValueWrite): void {
+  function write(message: ParamWrite | ValueWrite | ComputedWrite): void {
     if (failed || disposed) return;
     if (ready && !flushing) transport.send(message);
     else held.write(message);
@@ -279,6 +303,12 @@ export function createClient(transport: Transport): Client {
           if (value !== undefined) write({ type: "set", param: id, normalized: value });
         },
         gestureEnd: () => write({ type: "gestureEnd", param: id }),
+        step: (count) => {
+          const steps = stepCount(count);
+          if (steps !== undefined) write({ type: "step", param: id, steps });
+        },
+        reset: () => write({ type: "reset", param: id }),
+        enter: (text) => write({ type: "enter", param: id, text }),
         current: () => cache.get(id),
         dispose: remove,
       };
