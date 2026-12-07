@@ -13,6 +13,7 @@ use crate::signal::Signal;
 pub(crate) const USAGE: &str =
     "usage: <app> [--signal sine|noise|silence] [--audio <system>] [--dev <folder>]
              [--host]
+       <app> --param-map <file>
 
   --signal   what plays into the plugin's inputs: silence (the default), a 440 Hz
              sine at -24 dBFS, or white noise at -24 dBFS
@@ -24,9 +25,39 @@ pub(crate) const USAGE: &str =
              each second it changed, and quit, saving, when stdin closes
   --host     run the plugin through the dev host: the VST3 exporter, or the C
              interface, in process, with a settings window; needs the dev-host
-             feature";
+             feature
+  --param-map
+             write the plugin's parameter map for its page to <file> and exit,
+             for `cargo hapto`, which writes the map into the page";
 
-/// What the app was asked to do.
+/// What the app's command line tells it to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Command {
+    /// Run the plugin, with these options.
+    Run(Options),
+    /// Write the plugin's parameter map for its page to the file, and exit.
+    WriteParamMap(PathBuf),
+}
+
+impl Command {
+    /// Reads the app's arguments, its own name excluded.
+    ///
+    /// # Errors
+    ///
+    /// Returns what is wrong with them, and the usage.
+    pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
+        let args: Vec<String> = args.into_iter().collect();
+        if !args.iter().any(|arg| arg == "--param-map") {
+            return Options::parse(args).map(Command::Run);
+        }
+        match args.as_slice() {
+            [flag, file] if flag == "--param-map" => Ok(Command::WriteParamMap(file.into())),
+            _ => bail!("--param-map takes one file and no other argument\n\n{USAGE}"),
+        }
+    }
+}
+
+/// How the app runs the plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Options {
     /// What plays into the plugin's inputs.

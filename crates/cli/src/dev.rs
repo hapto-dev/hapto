@@ -9,7 +9,8 @@
 //!   window, and restarts the same way.
 //!
 //! In each, the page comes from its dev server, so an edit to the page shows
-//! at once, and the page's parameter map is written again before each build.
+//! at once, and the app writes the page's parameter map again after each
+//! build.
 //! On Linux the page's helper is built too, and put beside the app. A real
 //! host takes the debug bundle instead, with its page from `cargo hapto
 //! serve`.
@@ -26,7 +27,8 @@ use anyhow::{Context as _, Result, ensure};
 
 use crate::bundle::{Format, Profile, cargo_build};
 use crate::helper;
-use crate::page::{self, DEV_PORT, DevServer, PAGE_DEV_URL, write_param_map};
+use crate::page::{self, DEV_PORT, DevServer, PAGE_DEV_URL};
+use crate::param_map;
 use crate::tool;
 use crate::watch::Watch;
 use crate::workspace::{Plugin, Workspace};
@@ -308,14 +310,7 @@ impl App {
     ///
     /// Says how to give the crate a standalone binary, when it has none.
     pub(crate) fn of(plugin: &Plugin, options: &Options, session: &Path) -> Result<App> {
-        let bin = plugin.standalone.clone().with_context(|| {
-            format!(
-                "{} has no standalone binary: a [[bin]] whose required-features are \
-                 [\"standalone\"], calling hapto_standalone::main (docs/first-plugin.md, \
-                 section 11)",
-                plugin.package
-            )
-        })?;
+        let bin = plugin.standalone_bin()?.to_owned();
         let mut features = vec!["standalone"];
         let mut args = vec!["--dev".to_owned(), session.display().to_string()];
         if options.mode == Mode::DevHost {
@@ -377,13 +372,22 @@ fn in_app(
     let mut copies = Copies::new(folder.clone());
     let build_all = || -> Result<(PathBuf, Build)> {
         let built = build_app(workspace, plugin, app, options.profile)?;
+        let kept = keep(&built.exe, &session.join("build"))?;
+        if let Some(page) = plugin.page() {
+            let writer = param_map::Writer::new(kept.clone(), &workspace.target, &plugin.package);
+            // The app may still run without its page's types, which the
+            // page's type check reports.
+            if let Err(error) = writer.write(&page) {
+                eprintln!("{error:#}");
+            }
+        }
         if let Some(webview) = &built.webview
             && let Err(error) =
                 helper::build_beside(webview, &workspace.target, options.profile, &folder)
         {
             helper_failed(options.mode, error)?;
         }
-        Ok((built.exe, built.build))
+        Ok((kept, built.build))
     };
     let (mut exe, _) = build_all()?;
     let mut launch = |exe: &Path| Running::start(&copies.next(exe)?, &app.args, url);
@@ -472,42 +476,41 @@ struct Built {
     webview: Option<PathBuf>,
 }
 
-/// Writes the page's map and builds the app's binary.
+/// Builds the app's binary.
 ///
 /// # Errors
 ///
-/// Returns the step that failed, or that the build wrote no such binary.
+/// Returns why the build failed, or that it wrote no such binary.
 fn build_app(workspace: &Workspace, plugin: &Plugin, app: &App, profile: Profile) -> Result<Built> {
-    write_param_map(workspace, plugin)?;
-    // The map's test builds the plugin's library with other features and
-    // its dev dependencies, in the same target folder, and a path crate's
-    // `cdylib` has no hash in its name to keep the two apart. So for a
-    // crate with a page map this build always finds the features changed
-    // and writes a new binary: a save that changed nothing still restarts
-    // the app.
     let artifacts = tool::build(
         cargo_build(workspace, plugin, profile)
             .args(["--bin", &app.bin])
             .args(["--features", &app.features.join(",")]),
     )?;
-    let (exe, build) = artifacts
-        .iter()
-        .find(|a| a.is(&app.bin, "bin"))
-        .and_then(|a| {
-            let build = if a.fresh {
-                Build::Unchanged
-            } else {
-                Build::New
-            };
-            Some((a.executable.clone()?, build))
-        })
-        .with_context(|| format!("cargo build wrote no {}", app.bin))?;
+    let (exe, fresh) = tool::executable(&artifacts, &app.bin)?;
+    let build = if fresh { Build::Unchanged } else { Build::New };
     Ok(Built {
         exe,
         build,
         webview: helper::needed_by(Format::of_system(std::env::consts::OS), &artifacts)
             .map(Path::to_path_buf),
     })
+}
+
+/// Copies `exe`, a build of the app, into `folder` and returns the copy,
+/// which the session starts the app from until the next build. Another
+/// command's build, such as `cargo hapto build`'s with other features, may
+/// replace the binary in the target folder meanwhile.
+///
+/// # Errors
+///
+/// Returns why the copy couldn't be made.
+fn keep(exe: &Path, folder: &Path) -> Result<PathBuf> {
+    let kept = folder.join(exe.file_name().unwrap_or_default());
+    std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
+    std::fs::copy(exe, &kept)
+        .with_context(|| format!("copying {} to {}", exe.display(), kept.display()))?;
+    Ok(kept)
 }
 
 /// The command that runs the app at `exe` with `args`, its stdin piped,

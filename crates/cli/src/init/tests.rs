@@ -156,11 +156,19 @@ fn a_new_crate_carries_no_juce_files() {
     }
 }
 
+/// Each Rust file that a template writes into a plugin crate: `init`'s, and
+/// the `juce_settings` test that `cargo hapto juce` adds.
+fn rust_templates() -> Vec<(&'static str, &'static str)> {
+    let juce = ("tests/juce_settings.rs", crate::juce::SETTINGS_TEST);
+    let files = FILES.iter().chain(INSTRUMENT_FILES).copied();
+    let rust = files.filter(|(path, _)| path.ends_with(".rs"));
+    rust.chain([juce]).collect()
+}
+
 #[test]
 fn every_type_a_template_file_imports_is_taken() {
     let mut read = 0;
-    let files = FILES.iter().chain(INSTRUMENT_FILES);
-    for (path, text) in files.filter(|(path, _)| path.ends_with(".rs")) {
+    for (path, text) in rust_templates() {
         for name in imported(text) {
             assert!(TAKEN.contains(&name.as_str()), "{path} imports {name}");
             read += 1;
@@ -195,12 +203,7 @@ fn every_hapto_crate_a_template_depends_on_is_a_refused_name() {
 /// reason.
 #[test]
 fn every_taken_name_is_one_a_template_file_uses() {
-    let rust: Vec<&str> = FILES
-        .iter()
-        .chain(INSTRUMENT_FILES)
-        .filter(|(path, _)| path.ends_with(".rs"))
-        .map(|(_, text)| *text)
-        .collect();
+    let rust: Vec<&str> = rust_templates().into_iter().map(|(_, text)| text).collect();
     let words = |text: &'static str| {
         text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
             .filter(|word| !word.is_empty())
@@ -335,13 +338,31 @@ fn builds_and_passes_its_tests(name: &str, files: &[(&str, &str)]) {
     let hapto = checkout.to_string_lossy().replace('\\', "/");
     write(&dir, &identity(name), &hapto, files).expect("written");
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let status = std::process::Command::new(cargo)
+    let target = checkout.join("target/hapto/init-e2e");
+    let status = std::process::Command::new(&cargo)
         .args(["test", "--quiet"])
-        .env("CARGO_TARGET_DIR", checkout.join("target/hapto/init-e2e"))
+        .env("CARGO_TARGET_DIR", &target)
         .current_dir(&dir)
         .status()
         .expect("cargo ran");
     assert!(status.success(), "the new crate's tests: {status}");
+    // The parameter map that the template writes for the page is the one
+    // that the crate's app writes from its declarations.
+    let page = dir.join("page");
+    if page.is_dir() {
+        let app = format!("{name}-standalone");
+        let artifacts = crate::tool::build(
+            std::process::Command::new(&cargo)
+                .args(["build", "--bin", &app, "--features", "standalone"])
+                .env("CARGO_TARGET_DIR", &target)
+                .current_dir(&dir),
+        )
+        .expect("the new crate's app builds");
+        let (exe, _) = crate::tool::executable(&artifacts, &app).expect("the app's executable");
+        crate::param_map::Writer::new(exe, &target, name)
+            .check(&page)
+            .expect("the template's map is the app's");
+    }
 }
 
 /// The gain that the template writes builds and passes its tests.

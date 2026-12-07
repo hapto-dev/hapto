@@ -39,8 +39,8 @@ vst3 = ["hapto-host/vst3"]
 # The Audio Unit's entry point, through Hapto's exporter, on macOS. Elsewhere
 # it builds nothing.
 au = ["hapto-host/au"]
-# The gain as an app of its own, which `cargo hapto dev` runs; the module
-# never links it.
+# The gain as an app of its own, which `cargo hapto dev` runs and which
+# writes the page's parameter map. The module never links it.
 standalone = ["dep:hapto-standalone"]
 
 [dependencies]
@@ -445,8 +445,9 @@ cargo test -p hapto-example-gain
 The gain's editor is a page: a slider on the gain, a field for the label and
 the plugin's version, a small Vite and React app in
 [`examples/gain/page`](../examples/gain/page/src/main.tsx) on the `@hapto/page`
-hooks, typed by the gain's parameter map, which a test of the gain keeps in
-step with its declarations. Its `vite.config.ts` holds one Vite plugin, from
+hooks, typed by the gain's parameter map, which `cargo hapto` has the gain's
+standalone app write from its declarations (section 11). Its `vite.config.ts`
+holds one Vite plugin, from
 `@hapto/page/vite`, which gives the page a relative base, a build target for
 every web view and one React. `npm run build` there writes the page to
 `page/dist`, and the gain's [build script](../examples/gain/build.rs) embeds
@@ -552,6 +553,12 @@ page's types without checking them, so the check is what stops a page whose
 keys disagree with its generated parameter map; neither that nor a stale page
 reaches the bundle.
 `--no-page` skips the page for a Rust-only rebuild.
+
+Before the page, `build` builds the crate's standalone binary from section 11
+in debug, which writes the page's parameter map, so a crate with a page needs
+that binary. On Linux the binary's build needs alsa-lib's headers, as section
+11 says. In CI, `build` checks the map instead of writing it, as `cargo hapto
+check` does, and fails when the map is out of date.
 
 `--debug` bundles the debug build instead, for working on the page in the host:
 run `cargo hapto serve`, and start the host with `HAPTO_PAGE_DEV_URL` set to the
@@ -677,9 +684,10 @@ builds a `hapto_standalone::App` instead. One command runs it:
 cargo hapto dev -p hapto-example-gain
 ```
 
-It starts the page's dev server, writes the page's parameter map from the
-declarations through the `page_params` test, builds the binary in debug and
+It starts the page's dev server, builds the binary in debug, has it write the
+page's parameter map from the declarations, and
 runs it with the page from the server, so an edit to the page shows at once.
+`cargo hapto check` checks the map for CI and writes nothing.
 An edit to any member's Rust rebuilds it while the app plays on, then asks
 the app to quit and starts the new build. The app keeps the plugin's saved
 block in `target/hapto/dev/hapto-example-gain/` as it quits and each second
@@ -739,7 +747,10 @@ builds the app with the feature. `App::with_audio` chooses it in the app's code.
 Building the app and the helper there needs the headers of alsa-lib, WebKitGTK
 4.1 and GTK 3, which Debian and Ubuntu package as `libasound2-dev`,
 `libwebkit2gtk-4.1-dev` and `libgtk-3-dev`, and the window needs
-`libxkbcommon-x11-0`. The computer's MIDI inputs reach the plugin, as the app's
+`libxkbcommon-x11-0`. `cargo hapto build` and `cargo hapto check` build the app
+too, to write the page's parameter map, so they need alsa-lib's headers, and
+PipeWire's and libclang when the crate turns on the `pipewire` feature. The
+computer's MIDI inputs reach the plugin, as the app's
 `App` says, but no automation does: the app is the host, and an edit the
 page makes lands in the parameters with no one else to tell.
 
@@ -756,8 +767,8 @@ cargo hapto dev
 
 `init` writes a smaller plugin than the gain, in a folder of its own: a gain
 in dB and a bypass, its page with one slider, the standalone binary of
-section 11, the page's parameter map with the `page_params` test that keeps
-it, and a test through the VST3 exporter (section 8). The crate is a
+section 11, which writes the page's parameter map, and a test through the VST3
+exporter (section 8). The crate is a
 workspace of its own; delete its `[workspace]` table to make it a member of
 another. Its identity comes from the folder's name and the flags: the
 package, the type (`MyPlugin`), the name hosts show (`--name`, `My Plugin`

@@ -30,7 +30,7 @@ pub(crate) struct Options {
 
 /// The `juce_settings` test that the command writes into a crate that has
 /// none.
-const SETTINGS_TEST: &str = include_str!("../template/tests/juce_settings.rs.tmpl");
+pub(crate) const SETTINGS_TEST: &str = include_str!("../template/tests/juce_settings.rs.tmpl");
 
 /// Runs `cargo hapto juce` with `options`, which in CI checks the settings
 /// instead of writing them.

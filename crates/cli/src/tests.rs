@@ -29,6 +29,10 @@ fn each_command_is_read_by_its_name_and_says_its_help() {
         parse(&["cargo hapto", "dev", "--host"]).map(|cli| cli.command),
         Ok(Command::Dev(_))
     ));
+    assert!(matches!(
+        parse(&["cargo hapto", "check", "-p", "gain"]).map(|cli| cli.command),
+        Ok(Command::Check(options)) if options.package.as_deref() == Some("gain")
+    ));
     let help = parse(&["cargo hapto", "serve", "--help"]).expect_err("help, not a run");
     assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
     assert!(help.to_string().contains("--port"), "{help}");

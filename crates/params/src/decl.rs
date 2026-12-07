@@ -2,8 +2,8 @@
 //!
 //! A declaration feeds every projection. The host formats read its name,
 //! unit, range and step count. The page's TypeScript parameter map is
-//! generated from it (`hapto_bridge::typescript::param_map`). The saved state
-//! keys its value by [`ParamDecl::key`].
+//! generated from it (`hapto_bridge::param_map`). The saved state keys its
+//! value by [`ParamDecl::key`].
 
 // Audio-path code: a panic here ends a host, so indexing, unwrap, expect,
 // panic and unchecked arithmetic are refused, and a site that is provably

@@ -97,7 +97,7 @@ real-time sanitizer, which needs Linux.
 | `rust`: Gate matrix (release) | The example EQ through the VST3 exporter and the C interface allocates nothing and equals the processor driven directly, across block sizes, sample rates and layouts (section 2). |
 | `rust`: Docs | Every doc builds with no warning, broken link included. |
 | `doc examples` (Windows, pinned nightly) | Every struct, enum, trait, function and macro a user can reach has a Rust example, in every library crate under `crates/` (see [Doc examples](#doc-examples)). |
-| `linux` | The code is formatted. Every crate builds with its default features, which build the examples as VST3 modules, and passes clippy, its tests, gates and matrix on Linux. The VST3 view's tests run in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). The gain's and the MIDI probe's standalone apps build and pass clippy with hapto-standalone's `dev-host` and `pipewire` features on. The app runs in Xvfb's X server, plays a block to ALSA's null device, and quits keeping its saved block once its stdin closes, and so does its dev host, whose bar and settings window each open in a helper of their own (`crates/standalone/tests/app.rs`). Against a PipeWire of its own, with a null sink as its audio output and WirePlumber to link the app's node to it, the app's PipeWire client starts, plays and stops its node three times, once directly and once under valgrind, and the app and its dev host play a block through PipeWire (`scripts/run-audio-server-tests.sh`). |
+| `linux` | The code is formatted. Every crate builds with its default features, which build the examples as VST3 modules, and passes clippy, its tests, gates and matrix on Linux. The VST3 view's tests run in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The example gain's page parameter map matches the gain's declarations, as `cargo hapto check` finds through the gain's standalone app. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). The gain's and the MIDI probe's standalone apps build and pass clippy with hapto-standalone's `dev-host` and `pipewire` features on. The app runs in Xvfb's X server, plays a block to ALSA's null device, and quits keeping its saved block once its stdin closes, and so does its dev host, whose bar and settings window each open in a helper of their own (`crates/standalone/tests/app.rs`). Against a PipeWire of its own, with a null sink as its audio output and WirePlumber to link the app's node to it, the app's PipeWire client starts, plays and stops its node three times, once directly and once under valgrind, and the app and its dev host play a block through PipeWire (`scripts/run-audio-server-tests.sh`). |
 | `hapto.h` | The header compiles as C11 and C++11 for x86_64 and aarch64, so its size and offset assertions hold for both. |
 | `cross check` (aarch64 Linux, aarch64 Android) | The core, the bridge and the C interface type-check for those targets. On Android, where the app doesn't run, `hapto-standalone` builds with no warning, its stub `main` and tests included. Nothing is linked or run. |
 | `cargo deny` | Every dependency of the workspace has a licence `deny.toml` lists, no advisory applies (three are named there: two in the benchmark harness, and one in the GTK bindings' macros), no source is outside crates.io. It does not read `fuzz/`, which is outside the workspace and whose libFuzzer is under NCSA. |
@@ -619,6 +619,10 @@ Running a failing gate with `HAPTO_BLESS=1` set (empty or `0` counts as unset)
 rewrites its file too, unless the file already holds the text. With `CI` set
 the gate refuses to rewrite and fails, so a pipeline cannot bless its own
 output.
+The example gain's parameter map is an exception, because `cargo hapto` writes
+it. `cargo hapto dev -p hapto-example-gain` or `cargo hapto build -p
+hapto-example-gain` writes it again, and `cargo hapto check -p
+hapto-example-gain` is its gate.
 
 CI then type-checks the page against the committed file, so a Rust change that
 breaks the page fails in the same pull request. `.gitattributes` keeps text
@@ -630,14 +634,16 @@ The generated files are:
 - a parameter map for the page's own tests (`page/test/generated/params.ts`,
   from the declarations in `xtask/src/generate.rs`);
 - the example gain's parameter map, which its page is typed by
-  (`examples/gain/page/src/generated/params.ts`). The gain's own
-  `tests/page_params.rs` is its drift gate, not xtask's: xtask linking a
-  second plugin would bring two sets of VST3 entry points into one binary;
+  (`examples/gain/page/src/generated/params.ts`). The gain's standalone app
+  writes it, as any plugin's app writes its own, and its drift gate is
+  `cargo hapto check -p hapto-example-gain` in the `linux` lane, not xtask's;
 - the C header the `cabi` feature generates for the JUCE adapter
   (`crates/host/include/hapto.h`);
 - the example EQ's JUCE settings (`examples/eq/hapto-juce.cmake`);
-- the MIDI probe's JUCE settings (`examples/midi-probe/hapto-juce.cmake`),
-  whose drift gate is its own `tests/juce_settings.rs`, as the gain's is.
+- the MIDI probe's JUCE settings (`examples/midi-probe/hapto-juce.cmake`), whose
+  drift gate is its own `tests/juce_settings.rs`, not xtask's, because xtask
+  linking a second plugin would bring two sets of VST3 entry points into one
+  binary.
 - the MIDI device layer's bindings to Windows MIDI Services
   (`crates/midi-devices/src/midi_services/bindings.rs`), which `windows-bindgen`
   writes from `crates/midi-devices/metadata/Windows.Devices.Midi2.winmd`. The

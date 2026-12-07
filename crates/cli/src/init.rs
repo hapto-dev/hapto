@@ -1,6 +1,7 @@
 //! `cargo hapto init`: a new plugin crate, from the template in `template/`:
-//! a gain in dB and a bypass, its page, a standalone binary for `cargo hapto
-//! dev`, its page's parameter map test and a test through the VST3 exporter.
+//! a gain in dB and a bypass, its page, a standalone binary, and a test
+//! through the VST3 exporter. `cargo hapto dev` runs the binary, which also
+//! writes the page's parameter map.
 //!
 //! The plugin's identity comes from the folder's name, or the flags: its
 //! crate, its type, the name hosts show, its vendor, its reverse-DNS id, a
@@ -33,10 +34,6 @@ pub(crate) const FILES: &[(&str, &str)] = &[
     (
         "src/bin/standalone.rs",
         include_str!("../template/src/bin/standalone.rs.tmpl"),
-    ),
-    (
-        "tests/page_params.rs",
-        include_str!("../template/tests/page_params.rs.tmpl"),
     ),
     (
         "tests/plugin.rs",
@@ -104,7 +101,8 @@ const MADE: [&str; 3] = ["", "Params", "Processor"];
 
 /// Names that no type the template names after the plugin may take:
 ///
-/// - The template's imports, which a test reads.
+/// - The imports of the template's Rust files, and of the `juce_settings`
+///   test that `cargo hapto juce` adds, which a test reads.
 /// - The types it defines beside the plugin's.
 /// - The names from Rust's prelude that it uses, which the type would shadow.
 /// - `Self`.
@@ -124,7 +122,6 @@ const TAKEN: &[&str] = &[
     "Ok",
     "Option",
     "Page",
-    "ParamSet",
     "Params",
     "Parts",
     "Path",

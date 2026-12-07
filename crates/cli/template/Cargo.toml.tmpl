@@ -36,8 +36,8 @@ au = ["hapto-host/au"]
 # The C interface's one symbol, for the JUCE adapter, which defines the VST3
 # entry points itself: built without `vst3`.
 cabi = ["hapto-host/cabi"]
-# The plugin as an app of its own, which `cargo hapto dev` runs; the module
-# never links it.
+# The plugin as an app of its own, which `cargo hapto dev` runs and which
+# writes the page's parameter map. The module never links it.
 standalone = ["dep:hapto-standalone"]
 
 # Hapto's crates, from the checkout `cargo hapto init` was given. Point every
@@ -54,7 +54,6 @@ hapto-build = { path = "{{hapto}}/crates/build" }
 
 [dev-dependencies]
 hapto-host = { path = "{{hapto}}/crates/host", features = ["vst3", "cabi", "test-host"] }
-hapto-bridge = { path = "{{hapto}}/crates/bridge", features = ["typescript"] }
 hapto-testkit = { path = "{{hapto}}/crates/testkit" }
 
 [lints.rust]

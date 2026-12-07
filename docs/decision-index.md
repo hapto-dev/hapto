@@ -297,9 +297,11 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d27-what-runs-the-generator)
 
 - `xtask/src/lib.rs`: module
-- `crates/cli/src/page.rs`: `write_param_map`
+- `crates/cli/src/page.rs`: `prepare`
 - `crates/cli/src/bundle.rs`: `build`
-- test `examples/gain/tests/page_params.rs`: module, `the_pages_parameter_map_matches_the_gains_declarations`
+- `crates/cli/src/param_map.rs`: module, `Writer::build`, `Writer::write`, `Writer::check`, `HEADER`
+- `crates/standalone/src/param_map.rs`: module, `text`
+- `.github/workflows/ci.yml`: `linux:`
 
 ### D28. Threads that may make a program write
 
@@ -341,7 +343,7 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d31-what-identifies-a-parameter-to-hosts)
 
-- `crates/bridge/src/typescript.rs`: `param_map`
+- `crates/bridge/src/param_map.rs`: `param_map`
 - `crates/host/src/cabi/abi.rs`: `HaptoParamInfo::host_id`
 - `crates/host/src/cabi/juce.rs`: `juce_param_id`
 - `crates/host/src/plugin.rs`: `Plugin::Params`
@@ -1204,7 +1206,6 @@ move its line here; when a decision gains code, add one.
 - test `crates/webview/src/assets.rs`: `the_root_and_each_file_are_served_with_their_content_type`, `anything_else_is_not_found`, `a_name_with_a_space_or_a_letter_outside_ascii_is_served_from_its_escaped_path`, `the_kinds_of_file_a_page_build_writes_have_their_content_types`, `the_embedded_page_at_the_scheme_unless_a_dev_server_is_given`
 - test `crates/webview/src/wry_page.rs`: `the_page_built_in_is_the_page_at_the_engine_s_origin`
 - test `examples/gain/tests/page.rs`: `the_built_page_renders_and_calls_the_plugin_once_answered`
-- test `examples/gain/tests/page_params.rs`: `the_pages_parameter_map_matches_the_gains_declarations`
 
 ### D103. The WebView's data folder
 
@@ -1344,20 +1345,31 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/page.rs`: `build`, `install`, `packages`, `scripts`
 - `crates/cli/src/validate.rs`: module, `Options`, `PLUGINVAL_ARGS`, `pluginval_command`, `Validator`, `run_validator`, `program`
 - `crates/cli/src/juce.rs`: `Options`, `settings_test`
-- `crates/cli/src/tool.rs`: `generating_test`
+- `crates/cli/src/tool.rs`: `generating_test`, `in_ci`, `executable`
+- test `crates/cli/src/tool/tests.rs`: `ci_is_set_only_by_a_value`, `a_binary_is_found_by_its_name_with_its_executable`
+- `crates/cli/src/param_map.rs`: module, `ARG`, `HEADER`, `Stale`, `Stale::of_ci`, `Writer`, `Writer::new`, `Writer::build`, `Writer::write`, `Writer::check`, `Writer::map`, `map_file`, `update`, `matches`
+- test `crates/cli/src/param_map/tests.rs`: `a_map_is_current_only_when_its_file_holds_it`, `a_stale_map_is_written_over_unless_ci_is_set`, `a_missing_map_is_written_with_its_folder`, `a_current_map_passes_and_is_not_written_again`, `a_stale_map_fails_and_stays_or_is_written_over`, `an_app_that_fails_or_is_missing_is_named_and_leaves_no_file`, `the_template_s_map_starts_with_the_header`
+- `crates/cli/src/workspace.rs`: `Plugin::standalone_bin`
+- `crates/cli/src/check.rs`: module, `Options`, `run`
+- `crates/standalone/src/options.rs`: `Command`, `Command::parse`, `USAGE`
+- test `crates/standalone/src/options/tests.rs`: `the_parameter_map_is_written_when_its_flag_comes_alone_with_its_file`
+- `crates/standalone/src/param_map.rs`: module, `text`, `write`
+- test `crates/standalone/src/param_map/tests.rs`: `the_map_holds_each_declaration`, `the_map_is_written_to_the_file_that_the_command_line_names`
+- test `crates/standalone/tests/app.rs`: `writes_the_parameter_map_and_exits`
+- `crates/standalone/src/lib.rs`: `run`
 - `.github/workflows/ci.yml`: `validators:`
-- `crates/cli/src/dev.rs`: module, `Line`, `App::of`, `Copies`, `RELAUNCH`, `Ended`, `Ended::of`, `Seen`, `Build`, `Next`, `after_build`, `build_app`, `app_command`, `PageSource`, `page_source`, `in_app`, `Running::ended`, `Running::quit`, `check_system`, `APP_SYSTEMS`, `helper_failed`, `Built`
+- `crates/cli/src/dev.rs`: module, `Line`, `App::of`, `Copies`, `RELAUNCH`, `Ended`, `Ended::of`, `Seen`, `Build`, `Next`, `after_build`, `build_app`, `app_command`, `PageSource`, `page_source`, `in_app`, `Running::ended`, `Running::quit`, `check_system`, `APP_SYSTEMS`, `helper_failed`, `Built`, `keep`
 - `crates/cli/src/helper.rs`: module, `HELPER`, `needed_by`, `webview_of`, `build_beside`, `put_beside`
 - `crates/cli/src/tool.rs`: `Artifact::is`
 - `crates/cli/src/serve.rs`: module, `Options`, `run`
 - `crates/cli/src/watch.rs`: module, `Watch::fingerprint`, `TEMPORARY`, `WORKSPACE`, `walk`
-- `crates/cli/src/page.rs`: `DevServer::start`, `server_args`, `DevServer::wait`, `PAGE_DEV_URL`, `prepare`, `claim`, `write_param_map`, `param_map_test`, `linked`
+- `crates/cli/src/page.rs`: `DevServer::start`, `server_args`, `DevServer::wait`, `PAGE_DEV_URL`, `prepare`, `claim`, `linked`
 - `crates/cli/src/init.rs`: module, `Options`, `Identity::new`, `folder_name`, `class_id`, `subtype`, `au_code`, `render`, `write`, `checkout`, `crate_name`, `FILES`, `INSTRUMENT_FILES`, `MADE`, `TAKEN`, `KEYWORDS`, `CRATES`, `cd_line`
 - `crates/cli/template/Cargo.toml.tmpl`: `[package.metadata.hapto]`
 - test `crates/cli/src/init/tests.rs`: `a_folders_name_gives_the_crate_its_type_and_its_names`, `names_the_template_cannot_take_are_refused`, `names_the_generated_code_could_not_compile_are_refused`, `every_hapto_crate_a_template_depends_on_is_a_refused_name`, `a_folder_git_alone_holds_takes_the_new_crate`, `the_folder_s_name_is_read_from_a_dot_or_a_dot_dot_too`, `every_type_a_template_file_imports_is_taken`, `init_refuses_a_name_the_bundle_or_the_module_cannot_take`, `a_vendor_with_no_letters_cannot_make_the_default_id`, `the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s`, `each_init_writes_a_fresh_version_4_class_id`, `every_placeholder_of_every_file_is_filled`, `a_new_crate_is_written_only_into_a_new_or_empty_folder`, `a_new_crate_builds_and_passes_its_tests`, `the_next_step_quotes_a_folder_with_a_space_and_skips_the_one_it_ran_in`
-- test `crates/cli/src/page/tests.rs`: `a_package_the_page_links_by_file_is_found`, `the_map_is_written_on_a_machine_and_checked_in_ci`, `a_port_something_listens_on_is_refused`, `a_held_port_is_refused_before_the_page_s_packages_are_installed`, `cargo_shows_its_progress_and_the_map_s_test_is_quiet`, `the_dev_server_keeps_to_its_port_and_never_clears_the_terminal`
+- test `crates/cli/src/page/tests.rs`: `a_package_the_page_links_by_file_is_found`, `a_port_something_listens_on_is_refused`, `a_held_port_is_refused_before_the_page_s_packages_are_installed`, `the_dev_server_keeps_to_its_port_and_never_clears_the_terminal`
 - test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_the_app_does_not_run_on_before_it_starts_anything`
-- test `crates/cli/src/dev/tests.rs`: `the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold`, `a_helper_that_fails_to_build_stops_only_the_dev_host`
+- test `crates/cli/src/dev/tests.rs`: `the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold`, `a_helper_that_fails_to_build_stops_only_the_dev_host`, `the_session_starts_the_app_from_its_own_copy_of_each_build`
 - test `crates/cli/src/helper/tests.rs`: `the_hapto_webview_that_a_build_links_is_found_by_its_manifest`, `the_helper_goes_beside_the_app_again_only_when_it_was_rebuilt`
 - test `crates/cli/src/serve/tests.rs`: `with_no_arguments_it_serves_the_found_crate_on_the_dev_port`, `the_crate_and_port_are_read_and_bad_ones_refused`
 - test `crates/cli/src/watch/tests.rs`: `a_written_added_or_removed_source_changes_the_fingerprint`, `the_page_and_target_are_not_watched`, `an_editor_s_temporary_files_are_not_watched_but_an_included_one_is`, `a_file_swapped_for_one_as_old_changes_the_fingerprint`, `the_workspace_s_own_files_are_watched_too`
@@ -2530,7 +2542,10 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#b3-the-page-is-typed-from-the-declarations)
 
-- `crates/bridge/src/typescript.rs`: `param_map`, `protocol`
+- `crates/bridge/src/typescript.rs`: `protocol`
+- `crates/bridge/src/param_map.rs`: module, `param_map`, `string`
+- `crates/standalone/src/param_map.rs`: `text`
+- test `crates/standalone/src/param_map/tests.rs`: `the_map_holds_each_declaration`
 - `page/src/hooks.ts`: `createHooks`
 
 ### B4. Decoding never guesses

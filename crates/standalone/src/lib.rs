@@ -60,6 +60,8 @@ mod midi;
 pub mod gate;
 #[cfg(any(hapto_app, test))]
 mod options;
+#[cfg(any(hapto_app, test))]
+mod param_map;
 mod routing;
 #[cfg(any(hapto_app, test))]
 mod session;
@@ -90,6 +92,8 @@ use crate::routing::Filters;
 ///   as ALSA or PipeWire on Linux.
 /// - `--dev <folder>`, which `cargo hapto dev` passes.
 /// - `--host`, which runs the dev host, built with the `dev-host` feature.
+/// - `--param-map <file>`, alone, which writes the page's parameter map from
+///   `P`'s declarations to the file and exits. `cargo hapto` runs it.
 /// - `--help`.
 ///
 /// # Examples
@@ -336,7 +340,13 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
         println!("{}", options::USAGE);
         return Ok(ExitCode::SUCCESS);
     }
-    let mut options = options::Options::parse(args)?;
+    let mut options = match options::Command::parse(args)? {
+        options::Command::WriteParamMap(file) => {
+            param_map::write::<P>(&file)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        options::Command::Run(options) => options,
+    };
     options.audio = options.audio.or(app.audio);
     if options.host {
         #[cfg(hapto_dev_host)]

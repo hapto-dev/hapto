@@ -14,6 +14,9 @@ A Hapto plugin: a gain in dB and a bypass, with its page in the host's window.
 - `cargo hapto juce` writes `hapto-juce.cmake`, its settings for Hapto's JUCE
   adapter, through a test that it adds the first time, and prints the CMake that
   builds it through JUCE: as AUv3 or AAX, or as a JUCE VST3 or AU.
+- `cargo hapto dev` and `cargo hapto build` write the page's parameter map,
+  `page/src/generated/params.ts`, from the plugin's declarations. `cargo hapto
+  check` checks the map for CI and writes nothing.
 - `cargo test` drives it through the VST3 exporter, as a host does.
 
 Its identity is in `Cargo.toml`, under `[package.metadata.hapto]`: a host

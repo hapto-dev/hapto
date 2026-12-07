@@ -1259,7 +1259,6 @@ dependencies = [
 name = "hapto-example-gain"
 version = "0.1.0"
 dependencies = [
- "hapto-bridge",
  "hapto-build",
  "hapto-host",
  "hapto-learn",
@@ -1403,6 +1402,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "cpal",
+ "hapto-bridge",
  "hapto-host",
  "hapto-learn",
  "hapto-midi-devices",

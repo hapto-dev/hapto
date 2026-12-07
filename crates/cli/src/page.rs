@@ -7,7 +7,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::ffi::OsStr;
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -16,7 +15,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 
-use crate::tool::{generating_test, npm, run};
+use crate::param_map;
+use crate::tool::{npm, run};
 use crate::workspace::{Plugin, Workspace};
 
 /// The port the dev server listens on unless `--port` names another.
@@ -25,40 +25,14 @@ pub(crate) const DEV_PORT: u16 = 5173;
 /// How long the dev server has to start listening.
 const DEV_START: Duration = Duration::from_secs(20);
 
-/// Writes the page's parameter map from the plugin's declarations, through
-/// its `page_params` test, when it has a page and that test, or in CI checks
-/// it: a plugin's map is its own test's to write, since a tool that linked
-/// the plugin would carry its entry points.
-///
-/// # Errors
-///
-/// Returns the test's failure: a declaration it refused, or in CI a map that
-/// does not match the declarations.
-pub(crate) fn write_param_map(workspace: &Workspace, plugin: &Plugin) -> Result<()> {
-    if !plugin.has_param_map_test || plugin.page().is_none() {
-        return Ok(());
-    }
-    let ci = std::env::var_os("CI");
-    run(
-        &mut param_map_test(&plugin.package, &workspace.root, ci.as_deref()),
-        "the page's parameter map",
-    )
-}
-
-/// Returns the `page_params` test of `package`, run from `root` by
-/// [`generating_test`] with `ci` as the value of `CI`.
-fn param_map_test(package: &str, root: &Path, ci: Option<&OsStr>) -> Command {
-    generating_test(package, "page_params", root, ci)
-}
-
-/// Writes `plugin`'s parameter map and builds its page, in `page`, as a
-/// build that embeds the page does first.
+/// Writes `plugin`'s parameter map through its standalone app, then builds
+/// its page, in `page`, as a build that embeds the page does first.
 ///
 /// # Errors
 ///
 /// Returns the step that failed.
 pub(crate) fn prepare(workspace: &Workspace, plugin: &Plugin, page: &Path) -> Result<()> {
-    write_param_map(workspace, plugin)?;
+    param_map::Writer::build(workspace, plugin)?.write(page)?;
     build(page)
 }
 

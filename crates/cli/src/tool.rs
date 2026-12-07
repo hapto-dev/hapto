@@ -101,6 +101,20 @@ pub(crate) fn build(command: &mut Command) -> Result<Vec<Artifact>> {
     }
 }
 
+/// Returns the executable of the binary `name` that `artifacts` lists, and
+/// whether Cargo found it up to date.
+///
+/// # Errors
+///
+/// Says that the build wrote no such binary.
+pub(crate) fn executable(artifacts: &[Artifact], name: &str) -> Result<(PathBuf, bool)> {
+    artifacts
+        .iter()
+        .find(|artifact| artifact.is(name, "bin"))
+        .and_then(|artifact| Some((artifact.executable.clone()?, artifact.fresh)))
+        .with_context(|| format!("cargo build wrote no {name}"))
+}
+
 /// Returns the Cargo that started this command, so a toolchain override
 /// holds: Cargo names itself in `CARGO` for its subcommands.
 pub(crate) fn cargo() -> Command {
@@ -122,8 +136,9 @@ pub(crate) fn npm() -> Command {
 /// Returns the test `test` of `package`, run from `root` with `ci` as the
 /// value of `CI`.
 ///
-/// A plugin's own test writes its generated file, because a tool that linked
-/// the plugin would carry its entry points.
+/// A plugin's own test writes its JUCE settings, because a tool that linked
+/// the plugin would carry its entry points, and a crate built only through
+/// JUCE may have no standalone app to write them.
 ///
 /// - In CI the test checks the file instead, because Hapto's drift check
 ///   rejects a test that rewrites its own file there, and a file that does
@@ -142,10 +157,16 @@ pub(crate) fn generating_test(
     command
         .args(["test", "-p", package, "--test", test, "--", "-q"])
         .current_dir(root);
-    if ci.is_none_or(OsStr::is_empty) {
+    if !in_ci(ci) {
         command.env("HAPTO_BLESS", "1");
     }
     command
+}
+
+/// Whether `ci`, the value of `CI`, says that the command runs in CI: set, and
+/// not empty.
+pub(crate) fn in_ci(ci: Option<&OsStr>) -> bool {
+    !ci.is_none_or(OsStr::is_empty)
 }
 
 /// Runs `command`, its output shown, and says `what` it runs first.
