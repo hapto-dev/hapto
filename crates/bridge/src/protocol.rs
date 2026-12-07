@@ -13,7 +13,7 @@ use ts_rs::TS;
 /// [crate overview](crate) describes the handshake. A test fails when the
 /// message shapes change and this does not (`tests/protocol_version.rs`); a
 /// change to what decodes has no such test, so it is raised by hand.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// A message from the page.
 ///
@@ -36,8 +36,8 @@ pub const PROTOCOL_VERSION: u32 = 3;
 ///
 /// // Except in a `ready`, so a newer page can always say which version it
 /// // speaks, and be told this side's.
-/// let ready = PageMessage::decode(r#"{"type":"ready","protocol":3,"features":[]}"#)?;
-/// assert_eq!(ready, PageMessage::Ready { protocol: 3 });
+/// let ready = PageMessage::decode(r#"{"type":"ready","protocol":5,"features":[]}"#)?;
+/// assert_eq!(ready, PageMessage::Ready { protocol: 5 });
 /// # Ok(())
 /// # }
 /// ```
@@ -77,6 +77,32 @@ pub enum PageMessage {
     GestureEnd {
         /// The parameter's key (`ParamDecl::key`).
         param: String,
+    },
+    /// Moves a parameter by `steps` of its own step
+    /// ([`Kind::step_by`](hapto_params::Kind::step_by)), inside a gesture or
+    /// as a write of its own, as a `set` does. The native side answers as it
+    /// answers a `set`.
+    Step {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+        /// How many steps: up when positive, down when negative.
+        steps: i32,
+    },
+    /// Sets a parameter to its default, as a `set` does, and is answered as
+    /// a `set` is.
+    Reset {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+    },
+    /// Sets a parameter from text that a user typed, read in its units as
+    /// [`ParamDecl::parse_real`](hapto_params::ParamDecl::parse_real) reads
+    /// it, as a `set` does. Text that it cannot read leaves the parameter as
+    /// it is. Answered as a `set` is.
+    Enter {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+        /// The text, such as "-6 dB" or a choice's label.
+        text: String,
     },
     /// Calls a command; the native side answers with a
     /// [`NativeMessage::Reply`] carrying the same `call`.

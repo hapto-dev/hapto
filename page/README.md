@@ -20,9 +20,11 @@ is `Dispatcher`, in the `hapto-bridge` crate. The message types in
 ## Recipe
 
 Implement a `Transport` for your host, create the client from it, then call
-`createHooks<Params, Events, Commands, Values>(client)` once at module scope
-and export the four hooks it returns. `Params` is the `Params` type of the
-plugin's generated parameter map (any interface keyed by id works). `Events` is
+`createHooks<Params, Events, Commands, Values>(client, PARAMS)` once at module
+scope and export the four hooks it returns. `PARAMS` is the plugin's generated
+parameter map, from which `useParam` reads each parameter's name, kind and
+labels, and `Params` is its type. A page with no events, commands or values
+calls `createHooks(client, PARAMS)`. `Events` is
 an interface keyed by id, whose values are payload types. `Commands` maps each
 name to `{ args, returns }`: `args: void` for none, and `returns: null` for a
 command with no result, which resolves `null` because the native side always
@@ -35,15 +37,50 @@ the type serde writes for it. Components call `useParam("gain")`,
 The client sends `ready` after it starts listening, and again every second until
 a snapshot or a `reject` arrives. It holds its writes and calls until the
 snapshot arrives and then sends them in order, bounded as `src/held.ts` states
-(`HELD_PER_PARAM`, `HELD_INVOKES`); a reject drops them and rejects the calls.
+(`HELD_PER_PARAM`, `HELD_BARRIERS`); a reject drops them and rejects the calls.
 It limits every position to 0 to 1, which is all the native side accepts. It
 fails visibly (`client.failure()`, `useParam().failure`) when the native side
 rejects its protocol version. The native side answers a `ready` of another
 version with a `reject` carrying its own version, and every other `ready` with a
-snapshot. It answers every `set` and `gestureEnd` with the parameter's state, so
+snapshot. It answers every `set`, `gestureEnd`, `step`, `reset` and `enter` with
+the parameter's state, so
 a control ends on the store, and every `setValue` with the value the plugin
 holds, stored or not. `useValue` gives `undefined` until the snapshot arrives,
 and after a `set` shows the value set until that answer.
+
+## Parameters and controls
+
+`useParam(id)` returns the parameter's key and name, its position from 0 to 1
+and its text, and the calls that write it, typed by its kind. Every kind has
+`step(n)`, `reset()` and `enter(text)`, which the native side answers by the
+parameter's own step, default and units, so a page needs none of them. A bool
+adds `on` and `setOn`, and a choice adds `choice`, `choices` and `setChoice`,
+typed by its labels.
+
+`useControl(param, options)` turns a drawn element into a control of that
+parameter. Spread what it returns on the element, and pass a ref of your own as
+`options.ref`:
+
+```tsx
+const gain = useParam("gain");
+const control = useControl(gain);
+return <div className="knob" {...control}>{/* the drawing */}</div>;
+```
+
+A bool is a switch, which a click, Enter or Space turns over. Any other kind is
+a slider:
+
+- A drag moves it, vertically by default, and ten times finer with Shift.
+- The arrow keys move it by one step, Page Up and Page Down by ten, and Home and
+  End to its ends.
+- The wheel moves it by one step for each event.
+- A double-click resets it.
+
+The keys and the wheel do nothing during a drag. A slider gets the CSS
+`touch-action: none`, so that a touch drag doesn't scroll the page. `useControl`
+adds the ARIA role, state and name, and keeps the keyboard only while the
+control has the focus from the keyboard and no pointer has pressed it. A text
+field stays an `<input>` that calls `enter`.
 
 ## The Vite plugin
 
@@ -78,6 +115,8 @@ What keeps it is the focused element (`needsKeys` in `src/keys.ts`): an
 read-only, editable content, a `select` until a pick, and anything inside an
 element marked `data-hapto-keys`. A slider, a button, a link and the page's
 background do not, so a focused slider's arrow keys are the host's. A
+control on `useControl` keeps them only while it has the focus from the keyboard
+and no pointer has pressed it, so a click leaves them with the host too. A
 `select`'s pick is its `change`, and an arrow key on a closed one is a pick,
 so the keyboard goes back after one step; mark a `select` stepped with the
 arrow keys. Mark a control of your own that takes keys, or `body` for a page

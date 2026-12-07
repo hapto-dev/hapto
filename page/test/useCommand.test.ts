@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 
 import { createClient } from "../src/client";
 import { PROTOCOL_VERSION } from "../src/generated/protocol";
-import { createHooks } from "../src/hooks";
+import { createHooks, type Empty } from "../src/hooks";
 import { memoryTransport } from "../src/transport";
 
 interface Order {
@@ -17,9 +17,7 @@ interface Commands {
 
 function setup() {
   const t = memoryTransport();
-  const { useCommand } = createHooks<Record<string, never>, Record<string, never>, Commands, Record<string, never>>(
-    createClient(t.page),
-  );
+  const { useCommand } = createHooks<Empty, Empty, Commands>(createClient(t.page), {});
   // The native side is listening already, so writes and calls are sent at once.
   t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
   const invokes = () => t.native.received.flatMap((m) => (m.type === "invoke" ? [m] : []));

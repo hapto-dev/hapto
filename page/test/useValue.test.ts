@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 
 import { createClient } from "../src/client";
 import { PROTOCOL_VERSION, type NativeMessage } from "../src/generated/protocol";
-import { createHooks } from "../src/hooks";
+import { createHooks, type Empty } from "../src/hooks";
 import { memoryTransport, type MemoryTransport } from "../src/transport";
 
 interface Values {
@@ -14,9 +14,7 @@ interface Values {
 function setup() {
   const t = memoryTransport();
   const client = createClient(t.page);
-  const { useValue } = createHooks<Record<string, never>, Record<string, never>, Record<string, never>, Values>(
-    client,
-  );
+  const { useValue } = createHooks<Empty, Empty, Empty, Values>(client, {});
   const writes = () => t.native.received.slice(1);
   return { t, client, useValue, writes };
 }

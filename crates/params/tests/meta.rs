@@ -143,15 +143,19 @@ fn a_number_parses_raw_and_the_write_snaps_it() {
 }
 
 #[test]
-fn a_bool_shows_on_or_off_and_reads_on_true_or_1() {
+fn a_bool_shows_on_or_off_and_reads_only_the_words_for_on_and_off() {
     let param = decl(Kind::Bool, "");
     assert_eq!(param.format_real(1.0), "On");
     assert_eq!(param.format_real(0.0), "Off");
     for on in ["on", "On", "TRUE", "1"] {
         assert_eq!(param.parse_real(on, 0.0), Some(1.0), "{on}");
     }
-    for off in ["off", "false", "0", "maybe"] {
+    for off in ["off", "OFF", "false", "0"] {
         assert_eq!(param.parse_real(off, 1.0), Some(0.0), "{off}");
+    }
+    // Other text reads as nothing, so the value stays as it is.
+    for other in ["maybe", "yes", "Bypassed", ""] {
+        assert_eq!(param.parse_real(other, 1.0), None, "{other}");
     }
 }
 

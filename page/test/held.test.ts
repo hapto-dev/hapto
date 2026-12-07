@@ -1,24 +1,26 @@
-// Random sequences of begins, ends, sets and calls on several parameters, and
-// writes to values whose keys are the parameters' names, made before the
-// snapshot. What goes out after it keeps each parameter's order and gestures,
-// its value at each call and at the end, each value's at each call and at the
-// end, and the order of the calls. Where no parameter passes the cap, it is
-// exactly every parameter's pieces and every value's write in the order they
-// were started, which checks the order across them. What waits stays within
-// the bound `HELD_PER_PARAM` states. Then the cap's choice, case by case:
-// which pieces it drops, and which it keeps.
+// Random sequences of begins, ends, sets, steps, resets, enters and calls on
+// several parameters, and writes to values whose keys are the parameters'
+// names, made before the snapshot. A call, step, reset or enter is a barrier.
+// What goes out after the snapshot keeps each parameter's order and gestures,
+// its value at each barrier and at the end, each value's at each barrier and
+// at the end, and the order of the barriers. Where no parameter passes the
+// cap, it is exactly every parameter's pieces and every value's write in the
+// order they were started, which checks the order across them. What waits
+// stays within the bound `HELD_PER_PARAM` states. Then the cap's choice, case
+// by case: which pieces it drops, and which it keeps.
 
 import { expect, test } from "vitest";
 
 import { createClient } from "../src/client";
 import { PROTOCOL_VERSION, type PageMessage } from "../src/generated/protocol";
 import {
-  HELD_INVOKES,
+  HELD_BARRIERS,
   HELD_PER_PARAM,
   census,
   heldQueue,
   valueCensus,
   type HeldQueue,
+  type ComputedWrite,
   type ParamWrite,
   type ValueWrite,
 } from "../src/held";
@@ -41,22 +43,38 @@ function generator(seed: number): () => number {
   };
 }
 
-type Op = ParamWrite | ValueWrite | { type: "invoke"; args: number };
+type Op = ParamWrite | ValueWrite | ComputedWrite | { type: "invoke"; args: number };
+
+/** Whether a message or an op is a barrier: a call, a step, a reset or an
+    enter. */
+const isBarrier = <M extends PageMessage | Op>(
+  message: M,
+): message is Extract<M, { type: "invoke" | "step" | "reset" | "enter" }> =>
+  message.type === "invoke" || message.type === "step" || message.type === "reset" || message.type === "enter";
 
 function randomOps(random: () => number): Op[] {
   // Each case draws its parameters, the weight of each kind and the sets in a
   // control's whole drag anew. So long drags, runs of sets or of stray ends,
-  // taps with no set, one busy parameter, runs of value writes and dense calls
-  // all turn up.
+  // taps with no set, one busy parameter, runs of value writes and dense
+  // barriers all turn up.
   const params = PARAMS.slice(0, 1 + Math.floor(random() * PARAMS.length));
-  const [begin, end, set, call, drag, write] = [random(), random(), random(), random() / 3, random(), random()];
+  const [begin, end, set, call, drag, write, edit] = [
+    random(),
+    random(),
+    random(),
+    random() / 3,
+    random(),
+    random(),
+    random() / 3,
+  ];
   const dragSets = Math.floor(random() * 4);
-  const total = begin + end + set + call + drag + write;
+  const total = begin + end + set + call + drag + write + edit;
   const length = Math.floor(random() * MAX_OPS);
   const ops: Op[] = [];
   let sets = 0;
   let writes = 0;
   let calls = 0;
+  let edits = 0;
   // Unique values, so each set or value write that goes out names the one it
   // was.
   const setOf = (param: string): Op => ({ type: "set", param, normalized: ++sets / 1024 });
@@ -68,7 +86,14 @@ function randomOps(random: () => number): Op[] {
     else if ((pick -= set) < 0) ops.push(setOf(param));
     else if ((pick -= call) < 0) ops.push({ type: "invoke", args: calls++ });
     else if ((pick -= write) < 0) ops.push({ type: "setValue", key: param, value: ++writes });
-    else {
+    else if ((pick -= edit) < 0) {
+      // Unique counts and texts, so each step or enter that goes out names the
+      // one it was.
+      const kind = Math.floor(random() * 3);
+      if (kind === 0) ops.push({ type: "step", param, steps: ++edits });
+      else if (kind === 1) ops.push({ type: "reset", param });
+      else ops.push({ type: "enter", param, text: `${++edits}` });
+    } else {
       ops.push({ type: "gestureBegin", param });
       for (let i = Math.floor(random() * (dragSets + 1)); i > 0; i--) ops.push(setOf(param));
       ops.push({ type: "gestureEnd", param });
@@ -78,10 +103,12 @@ function randomOps(random: () => number): Op[] {
 }
 
 interface Walk {
-  /** Each set: its value, how many calls came before it, and whether a gesture was open. */
+  /** Each set: its value, how many barriers came before it, and whether a
+      gesture was open. */
   sets: { value: number; interval: number; inside: boolean }[];
-  /** The gesture depth at each call and at the end: as the native side counts
-      it, where an end with nothing open closes nothing, and as begins less ends. */
+  /** The gesture depth at each barrier and at the end: as the native side
+      counts it, where an end with nothing open closes nothing, and as begins
+      less ends. */
   depths: { native: number; net: number }[];
 }
 
@@ -92,7 +119,7 @@ function walk(stream: readonly (PageMessage | Op)[], param: string): Walk {
   let net = 0;
   let interval = 0;
   for (const message of stream) {
-    if (message.type === "invoke") {
+    if (isBarrier(message)) {
       out.depths.push({ native, net });
       interval += 1;
     } else if (message.type !== "ready" && message.type !== "setValue" && message.param === param) {
@@ -111,13 +138,13 @@ function walk(stream: readonly (PageMessage | Op)[], param: string): Walk {
   return out;
 }
 
-/** One value's writes in `stream`: each value written, and how many calls
+/** One value's writes in `stream`: each value written, and how many barriers
     came before it. */
 function valueWalk(stream: readonly (PageMessage | Op)[], key: string): { value: unknown; interval: number }[] {
   const out: { value: unknown; interval: number }[] = [];
   let interval = 0;
   for (const message of stream) {
-    if (message.type === "invoke") interval += 1;
+    if (isBarrier(message)) interval += 1;
     else if (message.type === "setValue" && message.key === key) out.push({ value: message.value, interval });
   }
   return out;
@@ -129,14 +156,15 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
     checks rather than `expect`, which is too slow for this many cases. */
 function problems(ops: Op[], sent: PageMessage[]): string[] {
   const found: string[] = [];
-  const calls = (stream: readonly (PageMessage | Op)[]) =>
-    stream.flatMap((message) => (message.type === "invoke" ? [message.args] : []));
-  if (!same(calls(sent), calls(ops))) found.push("the calls went out out of order, or not all of them");
+  // A call by its arguments, since the client gives it an id and a command.
+  const barriers = (stream: readonly (PageMessage | Op)[]) =>
+    stream.filter(isBarrier).map((message) => (message.type === "invoke" ? message.args : message));
+  if (!same(barriers(sent), barriers(ops))) found.push("the barriers went out out of order, or not all of them");
   for (const param of PARAMS) {
     const made = walk(ops, param);
     const out = walk(sent, param);
     if (!same(out.depths, made.depths)) {
-      found.push(`${param}'s gesture depth at the calls and the end: made ${JSON.stringify(made.depths)}, sent ${JSON.stringify(out.depths)}`);
+      found.push(`${param}'s gesture depth at the barriers and the end: made ${JSON.stringify(made.depths)}, sent ${JSON.stringify(out.depths)}`);
     }
     // Each set that goes out was made, in the same interval and the same
     // gesture state, and they go out in the order they were made.
@@ -147,17 +175,18 @@ function problems(ops: Op[], sent: PageMessage[]): string[] {
       else if (!same(made.sets[index], set)) found.push(`${param}'s set ${set.value} moved: ${JSON.stringify(set)}`);
       last = index;
     }
-    // At each call and at the end, the parameter stands at the value the page
-    // last gave it before then. A set's interval is the number of calls before it.
+    // At each barrier and at the end, the parameter stands at the value the
+    // page last gave it before then. A set's interval is the number of
+    // barriers before it.
     const valueAt = (sets: Walk["sets"], interval: number) =>
       sets.filter((set) => set.interval <= interval).at(-1)?.value;
     for (let interval = 0; interval < made.depths.length; interval++) {
       const want = valueAt(made.sets, interval);
       const got = valueAt(out.sets, interval);
-      if (got !== want) found.push(`${param}'s value before call ${interval} was ${got}, made ${want}`);
+      if (got !== want) found.push(`${param}'s value before barrier ${interval} was ${got}, made ${want}`);
     }
     // The value of the same name: each write that goes out was made, in the
-    // same interval and in order, one per interval, and at each call and at
+    // same interval and in order, one per interval, and at each barrier and at
     // the end the value stands where the page left it.
     const written = valueWalk(ops, param);
     const sentValues = valueWalk(sent, param);
@@ -170,28 +199,28 @@ function problems(ops: Op[], sent: PageMessage[]): string[] {
       lastWrite = index;
     }
     const intervals = sentValues.map((write) => write.interval);
-    if (new Set(intervals).size !== intervals.length) found.push(`value ${param} went out twice between two calls`);
+    if (new Set(intervals).size !== intervals.length) found.push(`value ${param} went out twice between two barriers`);
     const writtenAt = (writes: typeof written, interval: number) =>
       writes.filter((write) => write.interval <= interval).at(-1)?.value;
     for (let interval = 0; interval < made.depths.length; interval++) {
       const want = writtenAt(written, interval);
       const got = writtenAt(sentValues, interval);
-      if (got !== want) found.push(`value ${param} before call ${interval} was ${String(got)}, made ${String(want)}`);
+      if (got !== want) found.push(`value ${param} before barrier ${interval} was ${String(got)}, made ${String(want)}`);
     }
   }
   return found;
 }
 
 /** What `queue` holds beyond the bound `HELD_PER_PARAM` states. */
-function overBound(queue: HeldQueue, calls: number): string[] {
+function overBound(queue: HeldQueue, barriers: number): string[] {
   return PARAMS.flatMap((param) => {
     const { whole, pieces, runs } = census(queue, param);
     const found: string[] = [];
     if (whole > Math.max(HELD_PER_PARAM, runs)) found.push(`${param} holds ${whole} whole pieces in ${runs} runs`);
     if (pieces > 2 * whole + 2 * runs) found.push(`${param} holds ${pieces} pieces, ${whole} whole, in ${runs} runs`);
-    if (runs > calls + 1) found.push(`${param} has ${runs} runs between ${calls} calls`);
+    if (runs > barriers + 1) found.push(`${param} has ${runs} runs between ${barriers} barriers`);
     const values = valueCensus(queue, param);
-    if (values > calls + 1) found.push(`value ${param} holds ${values} writes between ${calls} calls`);
+    if (values > barriers + 1) found.push(`value ${param} holds ${values} writes between ${barriers} barriers`);
     return found;
   });
 }
@@ -209,7 +238,7 @@ interface ModelPiece {
   ends: number;
 }
 
-/** What goes out for `ops` by those rules: between two calls, every
+/** What goes out for `ops` by those rules: between two barriers, every
     parameter's pieces and every value's write in the order they were
     started, a piece as its begins, its latest set and its ends, and a write
     as the value's latest. Undefined when a parameter passes the cap, whose
@@ -234,6 +263,11 @@ function inOrderStarted(ops: Op[]): PageMessage[] | undefined {
     if (op.type === "invoke") {
       release();
       out.push({ type: "invoke", call: 0, command: "c", args: op.args });
+      continue;
+    }
+    if (isBarrier(op)) {
+      release();
+      out.push(op);
       continue;
     }
     if (op.type === "setValue") {
@@ -278,7 +312,7 @@ function inOrderStarted(ops: Op[]): PageMessage[] | undefined {
   return out;
 }
 
-test("held writes and calls keep their order, gestures, values at each call and bound", () => {
+test("held writes and barriers keep their order, gestures, values at each barrier and bound", () => {
   const random = generator(SEED);
   const failures: string[] = [];
   let modelled = 0;
@@ -286,18 +320,20 @@ test("held writes and calls keep their order, gestures, values at each call and 
     const seed = Math.floor(random() * 2 ** 32);
     const ops = randomOps(generator(seed));
     const found: string[] = [];
-    if (ops.filter((op) => op.type === "invoke").length >= HELD_INVOKES) found.push("too many calls for the case");
+    if (ops.filter(isBarrier).length >= HELD_BARRIERS) found.push("too many barriers for the case");
 
-    // The queue on its own, to read the bound after every write and call.
+    // The queue on its own, to read the bound after every write and barrier.
     const queue = heldQueue();
     let calls = 0;
+    let barriers = 0;
     for (const op of ops) {
       if (op.type === "invoke") {
         if (!queue.call({ type: "invoke", call: calls++, command: "c", args: op.args })) found.push("a call was refused");
       } else {
         queue.write(op);
       }
-      found.push(...overBound(queue, calls));
+      if (isBarrier(op)) barriers += 1;
+      found.push(...overBound(queue, barriers));
     }
     const drained: PageMessage[] = [];
     for (let message = queue.take(); message; message = queue.take()) drained.push(message);
@@ -319,7 +355,10 @@ test("held writes and calls keep their order, gestures, values at each call and 
       const param = bound.get(op.param);
       if (op.type === "gestureBegin") param?.gestureBegin();
       else if (op.type === "gestureEnd") param?.gestureEnd();
-      else param?.set(op.normalized);
+      else if (op.type === "set") param?.set(op.normalized);
+      else if (op.type === "step") param?.step(op.steps);
+      else if (op.type === "reset") param?.reset();
+      else param?.enter(op.text);
     }
     t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
     client.dispose();
@@ -403,6 +442,36 @@ test("a value's later writes replace its held one until a held call, which goes 
     { type: "invoke", call: 0, command: "c", args: null },
     { type: "setValue", key: "a", value: "third" },
   ]);
+});
+
+test("a held step, reset or enter is a barrier: the sets on either side of it both go out", () => {
+  const queue = heldQueue();
+  queue.write({ type: "set", param: "a", normalized: 0.25 });
+  queue.write({ type: "step", param: "a", steps: 1 });
+  queue.write({ type: "set", param: "a", normalized: 0.5 });
+  queue.write({ type: "reset", param: "b" });
+  queue.write({ type: "set", param: "a", normalized: 0.75 });
+  queue.write({ type: "enter", param: "a", text: "-6 dB" });
+  expect(drain(queue)).toEqual([
+    { type: "set", param: "a", normalized: 0.25 },
+    { type: "step", param: "a", steps: 1 },
+    { type: "set", param: "a", normalized: 0.5 },
+    { type: "reset", param: "b" },
+    { type: "set", param: "a", normalized: 0.75 },
+    { type: "enter", param: "a", text: "-6 dB" },
+  ]);
+});
+
+test("past the barriers' cap a call is refused and a step is dropped", () => {
+  const queue = heldQueue();
+  for (let i = 0; i < HELD_BARRIERS; i++) queue.write({ type: "step", param: "a", steps: i });
+  expect(queue.call({ type: "invoke", call: 0, command: "c", args: null })).toBe(false);
+  queue.write({ type: "reset", param: "a" });
+  queue.write({ type: "set", param: "a", normalized: 0.5 });
+  const out = drain(queue);
+  expect(out.filter((m) => m.type === "step")).toHaveLength(HELD_BARRIERS);
+  expect(out.at(-1)).toEqual({ type: "set", param: "a", normalized: 0.5 });
+  expect(out.some((m) => m.type === "invoke" || m.type === "reset")).toBe(false);
 });
 
 test("a value's key never meets a parameter's of the same name", () => {

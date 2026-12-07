@@ -32,7 +32,7 @@ fn a_tick_with_nothing_moved_does_not_allocate() {
     let path = Value::new(vec![String::from("kick.wav")], &set);
     let values = Values::new().value("label", &label).value("path", &path);
     let mut native = Dispatcher::new(ui, Commands::new(), values, Vec::<String>::new());
-    native.receive(r#"{"type":"ready","protocol":3}"#);
+    native.receive(r#"{"type":"ready","protocol":4}"#);
     // A drag the page holds open on one of them changes nothing here, and
     // nor does a value the page wrote and was answered.
     native.receive(r#"{"type":"gestureBegin","param":"p07"}"#);

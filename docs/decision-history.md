@@ -1828,6 +1828,57 @@ Hapto does already with no change. That leaves one way, keeps Hapto's examples
 clear of Microsoft's preview terms, and leaves the copy beside an app to an
 author who wants the service before Windows has it.
 
+### D125. Typed parameters and the control hook
+
+[The decision](decisions.md#d125-typed-parameters-and-the-control-hook)
+
+On 2026-12-06 the owner asked what `useControl` would solve that `useParam`
+doesn't. The answer split the plan for the page's controls into two layers: the
+calls that only Rust can answer, a step by the parameter's own step, a reset and
+an entry in its units, which belong on `useParam`'s result for any control, and
+the input of a drawn control, which `useControl` maps onto those calls. The
+owner had the plan written that way.
+
+The owner then chose the template's own controls as the examples, over a package
+of controls or the hooks alone; a drag, the keys, the wheel and a double-click
+for `useControl`, over the same without the wheel; and no generated module that
+binds the hooks until commands are generated. The choice was for a slider and a
+knob in the template. Each kind has one parameter besides its bypass, so the
+implementer drew a knob on that parameter and a switch on the bypass, and the
+slider in the example gain.
+
+`useParam` needs each parameter's name and kind, and a choice's labels, while
+the page runs, to fill in `choice` and `setChoice`, so `createHooks` came to
+take the generated `PARAMS` beside its type, with the event, command and value
+maps given defaults. A step, reset or entry held before the snapshot became a
+barrier, as a call is, because the native side works out its value from the
+value before it, so it can't be merged with a set as another set can.
+
+An audit by three reviewers, the same day, found that a step inside a drag
+started from the store, which automation had moved, rather than the value the
+drag showed. It found that `useControl` left a gesture open when its control
+unmounted or its parameter changed mid-drag, and kept the host's keyboard after
+a click on a control focused from the keyboard. It also found that a step could
+stick at the start of a skewed range or in a lattice finer than an `f32`, that a
+step of 0 didn't always return its value, which made a property test fail on
+some runs, and that the default for a page's unused maps let any name compile.
+The owner chose these changes:
+
+- The wheel, the arrow keys and Page Up and Page Down keep moving by the
+  parameter's own step, in place of a share of the travel that is at least one
+  step.
+- A bool's text other than the words for on and off reads as nothing, for a
+  page's entry and a host's text entry alike, in place of reading as off.
+- `useControl` stays one hook that picks by kind, in place of `useSlider` and
+  `useSwitch`, and takes the page's own ref and sets `touch-action` itself.
+- The template keeps its knob and bypass switch.
+
+The audit also brought `id` and `setChoice` to the results, `Empty` with no
+keys in place of `None`, a choice's label rounded as Rust rounds it, a key that
+the map lacks read as a continuous parameter, the keys ignored during a drag,
+and `Dispatcher::write` and `ComputedWrite` in place of names that the glossary
+gives another sense.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

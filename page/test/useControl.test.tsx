@@ -1,0 +1,326 @@
+import { act, fireEvent, render } from "@testing-library/react";
+import { useState } from "react";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+import { createClient } from "../src/client";
+import { useControl, type ControlOptions } from "../src/control";
+import { PROTOCOL_VERSION, type NativeMessage, type PageMessage } from "../src/generated/protocol";
+import { createHooks } from "../src/hooks";
+import { memoryTransport } from "../src/transport";
+import { PARAMS } from "./generated/params";
+
+// jsdom has no pointer capture, so each test gets a stand-in that records
+// its calls.
+const capture = vi.fn();
+beforeEach(() => {
+  capture.mockClear();
+  HTMLElement.prototype.setPointerCapture = capture;
+});
+
+const SNAPSHOT: NativeMessage = {
+  type: "snapshot",
+  protocol: PROTOCOL_VERSION,
+  params: [
+    { param: "gain", normalized: 0.5, text: "-24 dB" },
+    { param: "pan", normalized: 0.1, text: "L" },
+    { param: "bypass", normalized: 0, text: "Off" },
+    { param: "mode", normalized: 0, text: "Clean" },
+  ],
+  values: [],
+};
+
+/** A message the page sent, short: `set:0.5`, `step:1`, or its type. */
+function short(message: PageMessage): string {
+  if (message.type === "set") return `set:${message.normalized}`;
+  if (message.type === "step") return `step:${message.steps}`;
+  return message.type;
+}
+
+/** A client whose native side has sent `SNAPSHOT`, and its hooks. */
+function connected() {
+  const t = memoryTransport();
+  const client = createClient(t.page);
+  t.native.send(SNAPSHOT);
+  const { useParam } = createHooks(client, PARAMS);
+  const sent = () => t.native.received.slice(1).map(short);
+  return { t, useParam, sent };
+}
+
+/** A control of its own on the parameter `id`: the gain at 0.5, the bypass
+    off, the mode on "Clean". */
+function setup(id: keyof typeof PARAMS, options?: ControlOptions) {
+  const { t, useParam } = connected();
+  function Control() {
+    return <div data-testid="control" {...useControl(useParam(id), options)} />;
+  }
+  const view = render(<Control />);
+  const element = view.getByTestId("control");
+  const sent = () => t.native.received.slice(1).map(short);
+  /** The positions the drag sent. */
+  const sets = () => t.native.received.flatMap((m) => (m.type === "set" ? [m.normalized] : []));
+  return { element, sent, sets };
+}
+
+/** The first pointer, its main button down. */
+const pointer = { pointerId: 1, button: 0, buttons: 1 };
+
+describe("a slider", () => {
+  test("has its role, its value and its name, and joins the tab order", () => {
+    const { element } = setup("gain");
+    expect(element.getAttribute("role")).toBe("slider");
+    expect(element.tabIndex).toBe(0);
+    expect(element.getAttribute("aria-label")).toBe("Gain");
+    expect(element.getAttribute("aria-valuenow")).toBe("0.5");
+    expect(element.getAttribute("aria-valuetext")).toBe("-24 dB");
+    expect(element.getAttribute("aria-orientation")).toBe("vertical");
+  });
+
+  test("a drag up moves it by its travel in one gesture, and Shift makes it ten times finer", () => {
+    const { element, sent, sets } = setup("gain");
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    fireEvent.pointerMove(element, { ...pointer, clientY: 80 });
+    // Shift goes down: the drag goes on from where it is.
+    fireEvent.pointerMove(element, { ...pointer, clientY: 80, shiftKey: true });
+    fireEvent.pointerMove(element, { ...pointer, clientY: 60, shiftKey: true });
+    fireEvent.pointerUp(element, pointer);
+    expect(sent()).toEqual(["gestureBegin", "set:0.6", expect.stringMatching(/^set:/), "gestureEnd"]);
+    expect(sets()[1]).toBeCloseTo(0.61);
+  });
+
+  test("a drag along the horizontal axis moves it up to the right", () => {
+    const { element, sets } = setup("gain", { drag: "horizontal", travel: 100 });
+    expect(element.getAttribute("aria-orientation")).toBe("horizontal");
+    fireEvent.pointerDown(element, { ...pointer, clientX: 50 });
+    fireEvent.pointerMove(element, { ...pointer, clientX: 60 });
+    fireEvent.pointerMove(element, { ...pointer, clientX: 30 });
+    expect(sets()).toEqual([0.6, 0.3]);
+  });
+
+  test("a drag past an end stops there, and sends nothing more", () => {
+    const { element, sent } = setup("gain");
+    fireEvent.pointerDown(element, { ...pointer, clientY: 500 });
+    fireEvent.pointerMove(element, { ...pointer, clientY: 0 });
+    fireEvent.pointerMove(element, { ...pointer, clientY: -100 });
+    fireEvent.pointerCancel(element, pointer);
+    expect(sent()).toEqual(["gestureBegin", "set:1", "gestureEnd"]);
+  });
+
+  test("captures the pointer, and a lost capture ends the drag", () => {
+    const { element, sent } = setup("gain");
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    expect(capture).toHaveBeenCalledWith(1);
+    fireEvent.pointerMove(element, { ...pointer, clientY: 80 });
+    fireEvent.lostPointerCapture(element, pointer);
+    fireEvent.pointerMove(element, { ...pointer, clientY: 60 });
+    expect(sent()).toEqual(["gestureBegin", "set:0.6", "gestureEnd"]);
+  });
+
+  test("a second pointer is ignored, and a press of the same pointer ends a drag whose release went elsewhere", () => {
+    const { element, sent } = setup("gain");
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    fireEvent.pointerMove(element, { ...pointer, clientY: 80 });
+    fireEvent.pointerDown(element, { pointerId: 2, button: 0, buttons: 1, clientY: 0 });
+    fireEvent.pointerMove(element, { ...pointer, clientY: 60 });
+    expect(sent()).toEqual(["gestureBegin", "set:0.6", "set:0.7"]);
+    // The release went elsewhere, so the next press ends that drag first.
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    fireEvent.pointerMove(element, { ...pointer, clientY: 120 });
+    fireEvent.pointerUp(element, pointer);
+    expect(sent().slice(3)).toEqual(["gestureEnd", "gestureBegin", expect.stringMatching(/^set:/), "gestureEnd"]);
+  });
+
+  test("a move with no button down ends a drag whose release went elsewhere", () => {
+    const { element, sent } = setup("gain");
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    fireEvent.pointerMove(element, { ...pointer, clientY: 80 });
+    fireEvent.pointerMove(element, { ...pointer, buttons: 0, clientY: 40 });
+    fireEvent.pointerMove(element, { ...pointer, buttons: 0, clientY: 20 });
+    expect(sent()).toEqual(["gestureBegin", "set:0.6", "gestureEnd"]);
+  });
+
+  test("a click opens no gesture, and another pointer or button does nothing", () => {
+    const { element, sent } = setup("gain");
+    fireEvent.pointerDown(element, { ...pointer, button: 2, clientY: 100 });
+    fireEvent.pointerMove(element, { ...pointer, clientY: 50 });
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    fireEvent.pointerMove(element, { pointerId: 2, clientY: 50 });
+    fireEvent.pointerUp(element, pointer);
+    expect(sent()).toEqual([]);
+  });
+
+  test("the arrow keys move it by its step, Page Up and Page Down by ten, and Home and End to its ends", () => {
+    const { element, sent } = setup("gain");
+    for (const key of ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft", "PageUp", "PageDown", "Home", "End"]) {
+      expect(fireEvent.keyDown(element, { key }), key).toBe(false);
+    }
+    expect(sent()).toEqual(["step:1", "step:1", "step:-1", "step:-1", "step:10", "step:-10", "set:0", "set:1"]);
+  });
+
+  test("a key it doesn't use, or one with a shortcut's modifier, is left alone", () => {
+    const { element, sent } = setup("gain");
+    expect(fireEvent.keyDown(element, { key: "a" })).toBe(true);
+    expect(fireEvent.keyDown(element, { key: "ArrowUp", ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(element, { key: "ArrowUp", metaKey: true })).toBe(true);
+    expect(fireEvent.keyDown(element, { key: "ArrowUp", altKey: true })).toBe(true);
+    expect(sent()).toEqual([]);
+  });
+
+  test("the wheel moves it by one step for each event, and the page doesn't scroll", () => {
+    const { element, sent } = setup("mode");
+    expect(fireEvent.wheel(element, { deltaY: -100 })).toBe(false);
+    expect(fireEvent.wheel(element, { deltaY: 3 })).toBe(false);
+    expect(fireEvent.wheel(element, { deltaX: 40 })).toBe(true);
+    expect(sent()).toEqual(["step:1", "step:-1"]);
+  });
+
+  test("the keys and the wheel do nothing during a drag", () => {
+    const { element, sent } = setup("gain");
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    fireEvent.wheel(element, { deltaY: -100 });
+    fireEvent.keyDown(element, { key: "ArrowUp" });
+    fireEvent.pointerUp(element, pointer);
+    expect(sent()).toEqual([]);
+  });
+
+  test("an unmount mid-drag ends the drag, and the parameter shows the native side again", () => {
+    const { t, useParam, sent } = connected();
+    let hide = () => {};
+    let shown = 0;
+    function Knob({ gain }: { gain: ReturnType<typeof useParam<"gain">> }) {
+      return <div data-testid="knob" {...useControl(gain)} />;
+    }
+    function Panel() {
+      const gain = useParam("gain");
+      const [visible, setVisible] = useState(true);
+      hide = () => setVisible(false);
+      shown = gain.value;
+      return visible ? <Knob gain={gain} /> : null;
+    }
+    const view = render(<Panel />);
+    const knob = view.getByTestId("knob");
+    fireEvent.pointerDown(knob, { ...pointer, clientY: 100 });
+    fireEvent.pointerMove(knob, { ...pointer, clientY: 80 });
+    act(() => hide());
+    expect(sent()).toEqual(["gestureBegin", "set:0.6", "gestureEnd"]);
+    act(() => t.native.send({ type: "param", state: { param: "gain", normalized: 0.9, text: "x" } }));
+    expect(shown).toBe(0.9);
+  });
+
+  test("a new parameter mid-drag ends the drag on the old one, and the rest of the drag sends nothing", () => {
+    const { useParam, sent } = connected();
+    let select = (_: "gain" | "pan") => {};
+    function Band() {
+      const [id, setId] = useState<"gain" | "pan">("gain");
+      select = setId;
+      return <div data-testid="band" {...useControl(useParam(id))} />;
+    }
+    const view = render(<Band />);
+    const band = view.getByTestId("band");
+    fireEvent.pointerDown(band, { ...pointer, clientY: 100 });
+    fireEvent.pointerMove(band, { ...pointer, clientY: 80 });
+    act(() => select("pan"));
+    fireEvent.pointerMove(band, { ...pointer, clientY: 60 });
+    fireEvent.pointerUp(band, pointer);
+    expect(sent()).toEqual(["gestureBegin", "set:0.6", "gestureEnd"]);
+  });
+
+  test("gets touch-action none, and a ref of the page's own beside its own", () => {
+    const { t, useParam } = connected();
+    const mine = { current: null as HTMLElement | null };
+    let called: HTMLElement | null = null;
+    function Knobs() {
+      return (
+        <>
+          <div data-testid="object" {...useControl(useParam("gain"), { ref: mine })} />
+          <div data-testid="callback" {...useControl(useParam("pan"), { ref: (e) => void (called = e) })} />
+        </>
+      );
+    }
+    const view = render(<Knobs />);
+    const object = view.getByTestId("object");
+    expect(mine.current).toBe(object);
+    expect(called).toBe(view.getByTestId("callback"));
+    expect(object.style.touchAction).toBe("none");
+    // The wheel still works.
+    fireEvent.wheel(object, { deltaY: -100 });
+    expect(t.native.received.at(-1)).toEqual({ type: "step", param: "gain", steps: 1 });
+    view.unmount();
+    expect(mine.current).toBeNull();
+    expect(called).toBeNull();
+  });
+
+  test("a double-click resets it", () => {
+    const { element, sent } = setup("gain");
+    fireEvent.doubleClick(element);
+    expect(sent()).toEqual(["reset"]);
+  });
+});
+
+describe("a switch", () => {
+  test("has its role, its state and its name", () => {
+    const { element } = setup("bypass");
+    expect(element.getAttribute("role")).toBe("switch");
+    expect(element.getAttribute("aria-checked")).toBe("false");
+    expect(element.getAttribute("aria-label")).toBe("Bypass");
+    expect(element.tabIndex).toBe(0);
+  });
+
+  test("a click, Enter or Space turns it over", () => {
+    const { element, sent } = setup("bypass");
+    fireEvent.click(element);
+    expect(element.getAttribute("aria-checked")).toBe("true");
+    expect(fireEvent.keyDown(element, { key: "Enter" })).toBe(false);
+    expect(fireEvent.keyDown(element, { key: " " })).toBe(false);
+    expect(fireEvent.keyDown(element, { key: "ArrowUp" })).toBe(true);
+    expect(fireEvent.keyDown(element, { key: "Enter", ctrlKey: true })).toBe(true);
+    expect(sent()).toEqual(["set:1", "set:0", "set:1"]);
+    expect(element.style.touchAction).toBe("");
+  });
+
+  test("on a button, Enter and Space are left to the button's own click", () => {
+    const { useParam, sent } = connected();
+    function Switch() {
+      return <button type="button" {...useControl(useParam("bypass"))} />;
+    }
+    const button = render(<Switch />).getByRole("switch");
+    expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+    expect(fireEvent.keyDown(button, { key: " " })).toBe(true);
+    fireEvent.click(button);
+    expect(sent()).toEqual(["set:1"]);
+  });
+
+  test("takes no drag, wheel or double-click", () => {
+    const { element, sent } = setup("bypass");
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    fireEvent.pointerMove(element, { ...pointer, clientY: 0 });
+    fireEvent.pointerUp(element, pointer);
+    expect(fireEvent.wheel(element, { deltaY: -100 })).toBe(true);
+    fireEvent.doubleClick(element);
+    expect(sent()).toEqual([]);
+  });
+});
+
+describe("the keyboard", () => {
+  test("is the control's while it has the focus from the keyboard, until a pointer presses it", () => {
+    const { element } = setup("gain");
+    const visible = vi.spyOn(element, "matches").mockReturnValue(false);
+    act(() => element.focus());
+    expect(element.hasAttribute("data-hapto-keys")).toBe(false);
+    act(() => element.blur());
+
+    visible.mockReturnValue(true);
+    act(() => element.focus());
+    expect(visible).toHaveBeenCalledWith(":focus-visible");
+    expect(element.hasAttribute("data-hapto-keys")).toBe(true);
+    act(() => element.blur());
+    expect(element.hasAttribute("data-hapto-keys")).toBe(false);
+
+    // A press leaves the keys with the host, as a range input does, though
+    // the focus stays.
+    act(() => element.focus());
+    expect(element.hasAttribute("data-hapto-keys")).toBe(true);
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    fireEvent.pointerUp(element, pointer);
+    expect(element.hasAttribute("data-hapto-keys")).toBe(false);
+  });
+});

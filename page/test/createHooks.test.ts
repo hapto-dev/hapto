@@ -6,9 +6,7 @@ import { PROTOCOL_VERSION } from "../src/generated/protocol";
 import { createHooks } from "../src/hooks";
 import { memoryTransport } from "../src/transport";
 
-interface Params {
-  gain: unknown;
-}
+const PARAMS = { gain: { name: "Gain", kind: "continuous" } } as const;
 interface Events {
   clipWarning: { channel: number };
 }
@@ -21,7 +19,7 @@ interface Values {
 
 test("one createHooks call returns all four hooks, and they work together in one render", () => {
   const t = memoryTransport();
-  const hooks = createHooks<Params, Events, Commands, Values>(createClient(t.page));
+  const hooks = createHooks<typeof PARAMS, Events, Commands, Values>(createClient(t.page), PARAMS);
   expect(typeof hooks.useParam).toBe("function");
   expect(typeof hooks.useValue).toBe("function");
   expect(typeof hooks.useEvent).toBe("function");

@@ -31,5 +31,5 @@ export const PARAMS = {
   },
 } as const;
 
-/** The page's parameter map, for `createHooks<Params, Events, Commands, Values>`. */
+/** The type of `PARAMS`, for `createHooks<Params, Events, Commands, Values>(client, PARAMS)`. */
 export type Params = typeof PARAMS;

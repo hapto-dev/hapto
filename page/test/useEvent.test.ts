@@ -3,7 +3,7 @@ import { useLayoutEffect } from "react";
 import { describe, expect, test } from "vitest";
 
 import { createClient, type Client } from "../src/client";
-import { createHooks } from "../src/hooks";
+import { createHooks, type Empty } from "../src/hooks";
 import { memoryTransport } from "../src/transport";
 
 interface Events {
@@ -23,7 +23,7 @@ function setup() {
       return client.onEvent(name, handler);
     },
   };
-  const { useEvent } = createHooks<Record<string, never>, Events, Record<string, never>, Record<string, never>>(counting);
+  const { useEvent } = createHooks<Empty, Events>(counting, {});
   const emit = (name: string, payload: unknown) => act(() => t.native.send({ type: "event", name, payload }));
   return { useEvent, emit, subscribes, t };
 }

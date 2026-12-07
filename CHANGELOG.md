@@ -11,6 +11,15 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** `page`: `createHooks` takes the generated `PARAMS` beside its
+  type, `createHooks<Params, Events, Commands, Values>(client, PARAMS)`, and a
+  page with no events, commands or values calls `createHooks(client, PARAMS)`.
+  The protocol is at version 4, so a page must be built again with the plugin.
+  The page that `cargo hapto init` writes draws a knob on its parameter and a
+  switch on its bypass, on `useControl`.
+- **Breaking for a host's text entry.** `ParamDecl::parse_real` reads a bool's
+  text other than on, true, 1, off, false and 0 as nothing, so a host's value
+  box and a page's `enter` keep the value, where such text read as off before.
 - **Breaking.** `Plugin::editor` takes `&EditorParts`: the plugin's info and
   the handle that the editor writes the parameters through, which the
   exporter keeps for the instance's life. A plugin no longer keeps its `Parts`
@@ -20,7 +29,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   that shows an editor, `ParamSet::take_ui` returns `None` while the instance
   lives, because the editor's parts hold the set's one UI handle.
 - **Breaking.** `cargo hapto init --instrument` is now `cargo hapto init --kind
-  instrument`, and the instrument has a page, a slider on its level, unless
+  instrument`, and the instrument has a page, a knob on its level, unless
   `--no-page` leaves it out, as it does for an effect.
 - **Breaking.** `hapto_bridge::typescript::param_map` is now
   `hapto_bridge::param_map`, which needs no `typescript` feature and returns
@@ -527,6 +536,13 @@ Nothing is released yet. Not built: the CLAP exporter.
   writes made before the native side answers and sends them in the order the
   page made them. A native message of the wrong shape fails the client
   visibly.
+- `page`: `useParam`'s result is typed by the parameter's kind, with `on` and
+  `setOn` for a bool and `choice`, `choices` and `setChoice` for a choice, and
+  has `id`, `step(n)`, `reset()` and `enter(text)`, which the native side
+  answers by the parameter's own step, default and units (`Kind::step_by`,
+  `ParamDecl::parse_real`). `useControl` turns an element that the page draws
+  into a control, with a drag, the keys, the wheel, a double-click to reset, a
+  click to turn a switch over, and its ARIA attributes.
 - `adapters/juce`: a generic JUCE adapter that builds any Hapto plugin as a JUCE
   plugin, through `hapto.h` and `hapto_add_juce_plugin`, for the formats JUCE
   builds. Checked as VST3 on Windows; CI builds VST3 and AU on macOS.

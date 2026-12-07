@@ -2,9 +2,20 @@
 // fails the build if the line below it stops being an error.
 
 import { createClient } from "../src/client";
-import { createHooks, type UseCommandResult, type UseParamResult, type UseValueResult } from "../src/hooks";
+import { useControl } from "../src/control";
+import {
+  createHooks,
+  type AnyParam,
+  type ParamInfo,
+  type BoolParam,
+  type ChoiceParam,
+  type ContinuousParam,
+  type UseCommandResult,
+  type UseParamResult,
+  type UseValueResult,
+} from "../src/hooks";
 import { memoryTransport } from "../src/transport";
-import type { Params } from "./generated/params";
+import { PARAMS, type Params } from "./generated/params";
 
 interface Events {
   clipWarning: { channel: number; peakDb: number };
@@ -21,14 +32,39 @@ interface Values {
 
 const { useParam, useValue, useEvent, useCommand } = createHooks<Params, Events, Commands, Values>(
   createClient(memoryTransport().page),
+  PARAMS,
 );
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 function assertType<_T extends true>(): void {}
 
 export function typeChecks(): void {
-  const gain: UseParamResult = useParam("gain");
-  void gain;
+  // Each result is typed by its parameter's kind.
+  const gain = useParam("gain");
+  assertType<Equal<typeof gain, ContinuousParam>>();
+  // @ts-expect-error a continuous parameter has no `on`
+  void gain.on;
+  const bypass = useParam("bypass");
+  assertType<Equal<typeof bypass, BoolParam>>();
+  assertType<Equal<typeof bypass.on, boolean>>();
+  const mode = useParam("mode");
+  assertType<Equal<typeof mode, ChoiceParam<"Clean" | "Warm">>>();
+  assertType<Equal<typeof mode.choice, "Clean" | "Warm">>();
+  mode.setChoice("Warm");
+  // @ts-expect-error a label the choice doesn't have
+  mode.setChoice("Hot");
+  // A map entry of no fixed kind gives every kind, to narrow by `kind`.
+  assertType<Equal<UseParamResult<ParamInfo>, AnyParam>>();
+  const any: AnyParam = mode;
+  if (any.kind === "choice") any.setChoice("Warm");
+
+  // Every kind's result takes useControl.
+  useControl(gain);
+  useControl(bypass);
+  useControl(mode, { drag: "horizontal" });
+  // @ts-expect-error an axis useControl doesn't know
+  useControl(gain, { drag: "diagonal" });
+
   // @ts-expect-error typo'd parameter id
   useParam("gian");
   // @ts-expect-error an event name is not a parameter id
@@ -81,6 +117,23 @@ export function typeChecks(): void {
 }
 
 // @ts-expect-error a command map entry must be { args, returns }
-createHooks<Params, Events, { bad: string }, Values>(createClient(memoryTransport().page));
-// @ts-expect-error the value map is not optional
-createHooks<Params, Events, Commands>(createClient(memoryTransport().page));
+createHooks<Params, Events, { bad: string }, Values>(createClient(memoryTransport().page), PARAMS);
+// @ts-expect-error the parameter map is not optional
+createHooks(createClient(memoryTransport().page));
+
+// A page that names no events, commands or values passes the map alone, and a
+// name passed to their hooks is still an error.
+export function noEventsCommandsOrValues(): void {
+  const bare = createHooks(createClient(memoryTransport().page), PARAMS);
+  bare.useParam("gain");
+  // @ts-expect-error the page names no commands
+  bare.useCommand("save");
+  // @ts-expect-error the page names no events
+  bare.useEvent("clipWarnin", () => {});
+  // @ts-expect-error the page names no values
+  bare.useValue("lable");
+}
+// @ts-expect-error a parameter map's entry names the parameter's kind
+createHooks(createClient(memoryTransport().page), { gain: { name: "Gain" } });
+// A page with no events, commands or values passes the map alone.
+assertType<Equal<ReturnType<typeof createHooks<Params>>["useParam"], typeof useParam>>();

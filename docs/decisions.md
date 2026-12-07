@@ -51,7 +51,7 @@ comments never cite an id: they state the reason in words, and
 | D12 | [Host step metadata for a stepped continuous range. (P17)](#d12-host-step-metadata-for-a-stepped-range) | Continuous to every host: VST3's step count and CLAP's stepped flag are set for bool and choice only. The JUCE adapter reports the range as not discrete with its real count. Not built yet: the C interface passes no step count for a continuous range, so through the adapter a stepped range has JUCE's default count. | decided |
 | D13 | [When does a session restore apply to participants? (S5)](#d13-when-a-session-restore-applies) | Always on a later UI tick, whatever thread the restore came from. A change from C++. | decided |
 | D14 | [What does a participant whose apply fails keep? (S7)](#d14-a-participant-whose-apply-fails) | Any failed apply keeps the participant's state and saves its raw section back unchanged. A change from C++. | decided |
-| D15 | [Does the page get a parameter's state back after its own write? (B2)](#d15-the-pages-state-after-its-own-write) | Yes. The native side answers every `set` and `gestureEnd` with a `Param`, changed or not, so the page always ends on the store. | decided |
+| D15 | [Does the page get a parameter's state back after its own write? (B2)](#d15-the-pages-state-after-its-own-write) | Yes. The native side answers every `set`, `gestureEnd`, `step`, `reset` and `enter` with a `Param`, changed or not, so the page always ends on the store. | decided |
 | D16 | [Where do wry's IPC handler, the custom-scheme asset server and "open the page in this window" live?](#d16-where-the-webview-pieces-live) | In `hapto-webview`, a shell-tier crate. `hapto-bridge` has no window or WebView dependency under any features. | decided |
 | D17 | [Does learn take notes? (L2)](#d17-learning-notes) | Keep `Source::Note` for instruments that learn keys to parameters. A note-on writes its velocity, scaled as D10 scales a controller; a note-off writes nothing. | decided |
 | D18 | [May earlier in-house code come into this repository, and in what form?](#d18-earlier-in-house-code) | An EQ and a VST3 shell from earlier in-house Rust work may seed the example plugin and the VST3 exporter, as generic Hapto code under Hapto's own names. Nothing else comes over. | decided |
@@ -161,6 +161,7 @@ comments never cite an id: they state the reason in words, and
 | D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come. | to confirm |
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
 | D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it outside Hybrid mode, and through WinMM otherwise, and an app can ask for either. The first list waits for the service to list its devices. The bindings are generated from Microsoft's metadata. One backend thread for the process owns the watchers, and the session and each endpoint's connection open on the thread that opens a device. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole. A MIDI 2.0 endpoint gets the block's MIDI 2.0 as it is, unless it takes MIDI 1.0. Hapto ships no copy of Microsoft's DLL, so an app uses Windows' own copy, which Microsoft plans for 2027, or one that its author puts beside it. | decided |
+| D125 | [How does a page step a parameter, reset it or set it from typed text, and give a control of its own drawing the pointer and the keys? (B2, B3, D83, D107)](#d125-typed-parameters-and-the-control-hook) | Through `useParam`'s result, typed by the parameter's kind from the generated map that `createHooks` now takes, whose `step`, `reset` and `enter` the native side answers by the parameter's own step, default and units, and through `useControl`, which turns a drag, the keys, the wheel and a double-click into those calls for an element that the page draws. The template's page and the example gain's draw their controls on it, and no package of widgets ships. | decided |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -390,7 +391,8 @@ own write? (B2) No. A write that changed nothing returned early, and the echo of
 one that did was suppressed, so the page never learned the snapped value of its
 own write.
 
-**Rust.** Yes. The native side answers every `set` and `gestureEnd` with a
+**Rust.** Yes. The native side answers every `set`, `gestureEnd`, `step`,
+`reset` and `enter` (D125) with a
 `Param`, changed or not, so the page always ends on the store.
 
 ### D16. Where the WebView pieces live
@@ -2098,7 +2100,7 @@ adds to it, so the reject always reaches that page; every other message still
 refuses unknown fields (B4). A snapshot of another version, from a native side
 that predates `reject`, fails the page too.
 
-The protocol is version 2, and a test fails whenever the generated message
+The version is `PROTOCOL_VERSION`, and a test fails when the generated message
 declarations change and the version does not: `crates/bridge/protocol-shape.txt`
 holds one line per version, each with the hash of its declarations, and only
 grows. One fixture of messages is read by the Rust tests and the page's, so both
@@ -3335,7 +3337,7 @@ writes for `T`. A value's key is its own: it never names a parameter.
 - **Order.** A value is replaced whole and the transport keeps the order of
   messages, so the newest message is the value and none carries a revision
   number. Before the snapshot, the page's held queue keeps one write per key
-  between two held calls, the latest, where the key's first write there was.
+  between two barriers, the latest, where the key's first write there was.
 - **Types.** `T` must be one serde can write as JSON: a map keyed by tuples
   is not, and a debug build panics with the reason when it reads the value,
   so the page gets no snapshot, where a release build sends null. A page's
@@ -3376,6 +3378,8 @@ the rest to the host. The C++ Seam's WebView did nothing about it.
   content; a `select`, until a pick; and anything inside an element marked
   `data-hapto-keys`, a control of the author's own. A slider's arrow keys are
   the host's: a slider is dragged, and the host's arrow keys are worth more.
+  So a control on `useControl` (D125) needs keys only while it has the focus
+  from the keyboard, and not after a pointer presses it.
   In a field every key is the page's, a modifier shortcut included, so
   Ctrl+Z is the field's undo and Ctrl+S does not reach the host.
 - **When.** The `@hapto/page` WebView transport installs a watcher that
@@ -3389,8 +3393,8 @@ the rest to the host. The C++ Seam's WebView did nothing about it.
   default prevented, so it presses no button and scrolls nothing; the keys
   after it are the host's.
 - **The message** is one fixed text, `{"shell":"releaseKeys"}`, below the
-  protocol: no protocol message has a `shell` tag, the protocol stays at
-  version 3, and the dispatcher never sees it. The transport posts it through
+  protocol: no protocol message has a `shell` tag, the protocol keeps its
+  version, and the dispatcher never sees it. The transport posts it through
   `ipc` directly, never through the client, so it is not held for the
   snapshot. The editor gives the keyboard to the window the host gave it;
   while a command runs it drops the hand-back, since a dialog's message loop
@@ -5964,6 +5968,98 @@ device, and every other open and close through the backend.
 
 [History](decision-history.md#d124-the-computers-midi-devices-through-windows-midi-services)
 
+### D125. Typed parameters and the control hook
+
+**Question and C++ Seam.** How does a page step a parameter, reset it or set it
+from typed text, and give a control of its own drawing the pointer, the keys and
+its ARIA attributes? (B2, B3, D83, D107) Not checked against C++.
+
+**Rust.** In two layers of `@hapto/page`, both over the parameter's own calls,
+so a page writes a parameter one way.
+
+- **`useParam` by kind.** `createHooks` takes the generated `PARAMS` beside its
+  type, so `useParam` reads each parameter's name, kind and labels. Its result
+  is typed by the kind. Every kind has `id`, `name` and `kind`, a bool adds `on`
+  and `setOn`, and a choice adds `choice`, `choices` and `setChoice`, typed by
+  its labels. A choice's label is read from its position, rounded as Rust snaps
+  it, a tie to the even index. A page with no events, commands or values passes
+  the map alone, and the compiler infers its type. The other three maps then
+  default to `Empty`, which has no keys, so a name passed to their hooks is
+  still a compile error (B3). A key that the map lacks reads as a continuous
+  parameter named by its key, so a page whose map is older than its plugin still
+  renders.
+- **Steps, resets and entries.** Every result has `step(n)`, `reset()` and
+  `enter(text)`, which send `step`, `reset` and `enter`, three page messages of
+  protocol version 4. The native side computes the value and answers as it
+  answers a `set`. `Kind::step_by` in `hapto-params` moves a stepped range from
+  point to point of its lattice, an end off the lattice being one step past the
+  last point, a bool or a choice by one value, and a range with no interval by a
+  hundredth of its 0..1, so a skewed range moves evenly along its control. A
+  step always moves a value that isn't at the end it moves toward, to the next
+  `f32` where the step is too small for an `f32` to show. A reset goes to the
+  default. An entry is read in the parameter's units by `ParamDecl::parse_real`,
+  and text that it can't read changes nothing. A bool reads on, true or 1 as on
+  and off, false or 0 as off, and any other text as nothing, for a host's text
+  entry too (P17). Each one starts from the value that a write compares with,
+  which is the value that the page's open drag shows or else the store's. It
+  joins that drag, or is a gesture and an undo step of its own. So the page
+  needs no range, step, default or unit, which stay in Rust (B3).
+- **Before the snapshot** a step, reset or entry waits as a held call does
+  (D79), as a barrier. The writes made before it go out before it, and the
+  writes made after it go out after it, because the native side computes its
+  value from the value before it. Calls and these share one cap,
+  `HELD_BARRIERS`. Past it a call is refused, and a step, reset or entry is
+  dropped.
+- **`useControl(param, options)`** returns the props for an element that the
+  page draws. A bool is a switch. A click, Enter or Space turns it over, and on
+  a `button` the button's own click does it for Enter and Space. Any other kind
+  is a slider. A drag along `options.drag`, vertical by default, moves it with
+  the pointer captured, `options.travel` pixels for the whole range and ten
+  times finer with Shift. Its gesture opens at the first move, so a click opens
+  none. It ends at the release, when the capture is lost, when the control
+  unmounts or its parameter changes, and when a press or a move shows that its
+  release went elsewhere. The arrow keys move a slider by one step, Page Up and
+  Page Down by ten, and Home and End to its ends. The wheel moves it by one step
+  for each event, its default prevented, and a double-click resets it. The keys
+  and the wheel do nothing during a drag. A slider gets `touch-action: none`, so
+  that a touch drag doesn't scroll the page. The element gets its ARIA role,
+  state and the parameter's name, and joins the tab order. It needs keys (D107)
+  while it has the focus from the keyboard, which `:focus-visible` matches,
+  until a pointer presses it. So a click leaves the host's keys with the host,
+  as a range input does. The page's own ref for the element goes in
+  `options.ref`, because a `ref` prop after the spread would replace the one
+  that adds the wheel.
+- **The examples.** The template's page draws a knob on its kind's parameter and
+  a switch on its bypass, and the example gain's page draws a slider, each in
+  its own `main.tsx`, as code the author owns.
+
+Open: where `useControl` stops. A text field stays an `<input>` that calls
+`enter`. The wheel moves one step for each event whatever its size, so a
+trackpad moves a control faster than a mouse's wheel does, and a parameter with
+a fine step moves slowly, as the template's gain does in steps of 0.1 dB. A
+parameter that a plugin makes while it runs (D96) is not in the generated map,
+so `useParam` reads it as a continuous parameter named by its key until its name
+and kind reach the page another way. `cargo hapto` writes no module that binds
+the hooks yet, because a page's events, commands and values are still typed by
+hand. It can when commands are generated.
+
+To confirm, the choices made beyond the owner's: `PARAMS` passed to
+`createHooks` at run time, a step, reset or entry held as a barrier that shares
+the calls' cap, a hundredth of 0..1 for a range with no interval, a choice's
+label read from its position, and `options.ref` for the page's own ref.
+
+**Alternatives.** The alternatives were a package of ready-made knobs, sliders
+and switches, which is a library of widgets to style, theme and keep stable; the
+hooks alone, which leave every control to write its own pointer, key and ARIA
+code; `useSlider` and `useSwitch`, two hooks that an author picks between; a
+wheel and Page keys that move a share of the travel, at least one step; a step
+that the page computes from the position, which moves by a share of the travel
+rather than by the parameter's step; and the range, step and default copied into
+the generated map, which a page's own arithmetic would read and which would
+drift from Rust's snapping.
+
+[History](decision-history.md#d125-typed-parameters-and-the-control-hook)
+
 ## How to read this
 
 Each rule has an id, the **invariant**, **why** it exists, and its **Rust**
@@ -6395,7 +6491,8 @@ anyway: two writers racing, then a poll, shows the stored value.
   which reads back as 2.5. An off-lattice end shows the shortest text that reads
   back as itself, so the end stays reachable from a value box (P2). Parsing
   reads a raw number and does not snap (the write snaps). Bool shows On/Off and
-  parses on, true or 1. A choice shows its label; an unknown label parses to the
+  parses on, true or 1 as on, off, false or 0 as off, and nothing else (D125).
+  A choice shows its label; an unknown label parses to the
   current index, so a renamed label never jumps to the first choice. A label
   reads in any case, so a declaration whose labels are empty or differ only in
   case is refused: parsing would pick the first of two, and no text reads as an
@@ -7572,7 +7669,8 @@ page-load seed's read still reaches the page".
 
 ### B2. A drag owns the control
 
-**Invariant.** The native side answers every `set` and `gestureEnd` with the
+**Invariant.** The native side answers every `set`, `gestureEnd`, `step`,
+`reset` and `enter` with the
 parameter's state, changed or not (D15). While a control's drag is open, a
 reflected change never overwrites the value the user is dragging. When the drag
 ends, the control shows what arrived during the drag, then the answer to its
@@ -7611,6 +7709,7 @@ closed the last gesture open on the id.
 **Invariant.** Every id a page passes (parameter, event, command) is checked
 against the generated types, with the id as the hook's only type parameter, so a
 typo is a compile error.
+A parameter's hook is typed by its kind (D125).
 
 **Why.** Before v0.6 the hooks defaulted the map, so a bare call accepted any
 id: TypeScript inferred a map containing whatever id was typed

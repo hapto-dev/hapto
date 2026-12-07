@@ -1284,7 +1284,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/webview/tests/hidden_window/page.rs`: `a_page_in_a_hidden_window_is_answered_and_its_set_reaches_the_parameter`
 - test `page/test/useValue.test.ts`: module
 - test `page/test/client.test.ts`: `caches the snapshot's values and later value messages`, `onValue fires for each later value of its key only, never a parameter's of the same name`, `writes before the snapshot wait, the latest of a key replacing the rest until a held call`
-- test `page/test/held.test.ts`: `held writes and calls keep their order, gestures, values at each call and bound`, `a value's key never meets a parameter's of the same name`
+- test `page/test/held.test.ts`: `held writes and barriers keep their order, gestures, values at each barrier and bound`, `a value's key never meets a parameter's of the same name`
 
 ### D107. The keyboard goes back to the host
 
@@ -1370,7 +1370,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/page.rs`: `DevServer::start`, `server_args`, `DevServer::wait`, `PAGE_DEV_URL`, `prepare`, `claim`, `linked`
 - `crates/cli/src/init.rs`: module, `Options`, `Identity::new`, `folder_name`, `class_id`, `subtype`, `au_code`, `write`, `checkout`, `crate_name`, `COMMON`, `is_page_file`, `KindTemplate`, `EFFECT`, `INSTRUMENT`, `Kind`, `Kind::template`, `Template`, `Template::files`, `Template::takes`, `Options::template`, `NewCrate`, `NewCrate::new`, `NewCrate::render`, `placeholder`, `sections`, `MADE`, `TAKEN`, `KEYWORDS`, `CRATES`, `cd_line`
 - `crates/cli/template/Cargo.toml.tmpl`: `[package.metadata.hapto]`
-- test `crates/cli/src/init/tests.rs`: `a_folders_name_gives_the_crate_its_type_and_its_names`, `names_the_template_cannot_take_are_refused`, `names_the_generated_code_could_not_compile_are_refused`, `every_hapto_crate_a_template_depends_on_is_a_refused_name`, `a_folder_git_alone_holds_takes_the_new_crate`, `the_folder_s_name_is_read_from_a_dot_or_a_dot_dot_too`, `every_type_a_template_file_imports_is_taken`, `init_refuses_a_name_the_bundle_or_the_module_cannot_take`, `a_vendor_with_no_letters_cannot_make_the_default_id`, `the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s`, `each_init_writes_a_fresh_version_4_class_id`, `every_placeholder_of_every_file_is_filled`, `a_new_crate_is_written_only_into_a_new_or_empty_folder`, `the_folder_and_flags_are_read`, `a_page_s_sections_are_written_with_the_page_alone`, `every_section_of_every_file_is_closed`, `each_kind_is_written_with_its_own_files_and_the_page_s_when_asked`, `every_kind_placeholder_is_one_a_shared_file_names`, `the_flags_choose_the_template`, `each_kind_refuses_the_names_of_its_own_code`, `a_crate_without_its_page_names_no_web_view`, `every_file_in_the_template_folder_is_written`, `every_taken_name_is_one_a_template_file_uses`, `each_kind_s_slider_moves_a_parameter_that_it_declares`, `every_template_builds_and_passes_its_tests`, `the_next_step_quotes_a_folder_with_a_space_and_skips_the_one_it_ran_in`
+- test `crates/cli/src/init/tests.rs`: `a_folders_name_gives_the_crate_its_type_and_its_names`, `names_the_template_cannot_take_are_refused`, `names_the_generated_code_could_not_compile_are_refused`, `every_hapto_crate_a_template_depends_on_is_a_refused_name`, `a_folder_git_alone_holds_takes_the_new_crate`, `the_folder_s_name_is_read_from_a_dot_or_a_dot_dot_too`, `every_type_a_template_file_imports_is_taken`, `init_refuses_a_name_the_bundle_or_the_module_cannot_take`, `a_vendor_with_no_letters_cannot_make_the_default_id`, `the_au_subtype_is_drawn_at_random_and_the_manufacturer_is_the_vendor_s`, `each_init_writes_a_fresh_version_4_class_id`, `every_placeholder_of_every_file_is_filled`, `a_new_crate_is_written_only_into_a_new_or_empty_folder`, `the_folder_and_flags_are_read`, `a_page_s_sections_are_written_with_the_page_alone`, `every_section_of_every_file_is_closed`, `each_kind_is_written_with_its_own_files_and_the_page_s_when_asked`, `every_kind_placeholder_is_one_a_shared_file_names`, `the_flags_choose_the_template`, `each_kind_refuses_the_names_of_its_own_code`, `a_crate_without_its_page_names_no_web_view`, `every_file_in_the_template_folder_is_written`, `every_taken_name_is_one_a_template_file_uses`, `each_kind_s_page_controls_parameters_that_it_declares`, `every_template_builds_and_passes_its_tests`, `the_next_step_quotes_a_folder_with_a_space_and_skips_the_one_it_ran_in`
 - test `crates/cli/src/page/tests.rs`: `a_package_the_page_links_by_file_is_found`, `a_port_something_listens_on_is_refused`, `a_held_port_is_refused_before_the_page_s_packages_are_installed`, `the_dev_server_keeps_to_its_port_and_never_clears_the_terminal`
 - test `crates/cli/src/dev/tests.rs`: `host_is_the_dev_host_and_names_no_host_of_its_own`, `the_app_reads_its_page_from_this_server_or_from_none`, `the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses`, `an_app_closed_while_it_rebuilt_ends_the_session`, `the_standalone_app_runs_with_its_dev_session`, `a_crate_with_no_standalone_binary_is_told_how_to_add_one`, `each_run_is_a_fresh_numbered_copy_of_the_build`, `only_a_clean_close_ends_the_session_and_a_crash_waits_for_a_build`, `a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in`, `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`, `dev_refuses_a_system_that_the_app_does_not_run_on_before_it_starts_anything`
 - test `crates/cli/src/dev/tests.rs`: `the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold`, `a_helper_that_fails_to_build_stops_only_the_dev_host`, `the_session_starts_the_app_from_its_own_copy_of_each_build`
@@ -1871,6 +1871,33 @@ move its line here; when a decision gains code, add one.
 - `examples/midi-probe/src/bin/standalone.rs`: `main`
 - test `crates/midi-devices/src/marks.rs`: `a_list_is_marked_until_its_mark_drops`
 - test `crates/midi-devices/src/midi_services/detect.rs`: `the_api_is_supported_from_build_26200`, `legacy_mode_and_a_disabled_service_rule_it_out_and_hybrid_mode_does_not`, `detection_returns_on_any_pc_without_a_panic`
+
+### D125. Typed parameters and the control hook
+
+[Record section](decisions.md#d125-typed-parameters-and-the-control-hook)
+
+- `crates/params/src/decl.rs`: `Kind::step_by`, `Range::step_by`, `CONTINUOUS_STEP`
+- test `crates/params/tests/snap.rs`: `a_step_moves_by_the_kinds_own_step_and_stops_at_the_ends`, `a_step_too_small_for_an_f32_still_moves`, `a_step_lands_on_a_legal_value_and_moves_its_way_until_an_end`, `a_step_of_one_goes_to_the_next_legal_value`
+- `crates/params/src/meta.rs`: `ParamDecl::parse_real`
+- test `crates/params/tests/meta.rs`: `a_bool_shows_on_or_off_and_reads_only_the_words_for_on_and_off`
+- `crates/bridge/src/protocol.rs`: `PROTOCOL_VERSION`, `PageMessage::Step`, `PageMessage::Reset`, `PageMessage::Enter`
+- `crates/bridge/src/dispatcher.rs`: `Dispatcher`, `Dispatcher::receive`, `Dispatcher::write`
+- `crates/bridge/src/param_map.rs`: `param_map`
+- test `crates/bridge/tests/dispatcher.rs`: `a_step_moves_by_the_parameters_own_step_and_is_answered`, `a_step_outside_a_drag_is_one_host_gesture_and_one_undo_step`, `a_step_a_reset_and_an_entry_inside_a_drag_join_it`, `a_step_or_an_entry_inside_a_drag_starts_from_the_value_the_drag_shows`, `a_reset_returns_to_the_default`, `an_entry_is_read_in_the_parameters_units_and_unreadable_text_changes_nothing`, `a_write_naming_a_key_the_plugin_does_not_list_is_dropped_and_counted`
+- `crates/bridge/tests/fixtures/messages.json`: `step up`, `reset`, `enter`, `fractional steps`
+- `page/src/client.ts`: `BoundParam`, `stepCount`
+- `page/src/held.ts`: `ComputedWrite`, `isComputed`, `HELD_BARRIERS`, `barrier`
+- `page/src/hooks.ts`: `ParamInfo`, `ParamMap`, `Empty`, `UseParamBase`, `ContinuousParam`, `BoolParam`, `ChoiceParam`, `AnyParam`, `UseParamResult`, `roundHalfEven`, `withKind`, `createHooks`, `useParam`
+- `page/src/control.ts`: module, `useControl`, `ControlOptions`, `ControlProps`, `switchProps`, `sliderProps`, `attach`, `KEY_STEPS`, `claimKeys`, `releaseKeys`
+- test `page/test/useControl.test.tsx`: module
+- test `page/test/useParam.test.ts`: `sends a step, a reset and an entry, and shows the native side's answer`, `a bool is on from one half, and turns on and off as a set does`, `a choice shows the label it snaps to and is chosen by label`, `an id the map lacks reads as a continuous parameter named by its id`
+- test `page/test/client.test.ts`: `a step, a reset and an entry become protocol messages`, `a held step, reset or entry goes out in order, between the sets on either side of it`
+- test `page/test/held.test.ts`: `a held step, reset or enter is a barrier: the sets on either side of it both go out`, `past the barriers' cap a call is refused and a step is dropped`
+- test `page/test/types.ts`: `typeChecks`, `noEventsCommandsOrValues`
+- `crates/cli/template/page/src/main.tsx.tmpl`: `Knob`, `BypassSwitch`
+- `crates/cli/src/init.rs`: `KindTemplate`
+- test `crates/cli/src/init/tests.rs`: `each_kind_s_page_controls_parameters_that_it_declares`
+- `examples/gain/page/src/main.tsx`: `GainSlider`
 
 ## Parameters
 
@@ -2539,7 +2566,7 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#b2-a-drag-owns-the-control)
 
-- `crates/bridge/src/dispatcher.rs`: module, `Dispatcher::set`, `Dispatcher::answer`, `Dispatcher::tick`
+- `crates/bridge/src/dispatcher.rs`: module, `Dispatcher::write`, `Dispatcher::answer`, `Dispatcher::tick`
 - test `crates/bridge/tests/dispatcher.rs`: `every_set_and_gesture_end_is_answered_changed_or_not`, `a_set_outside_a_drag_is_one_host_gesture_and_one_undo_step`, `two_gestures_on_one_parameter_reach_the_host_as_one`, `a_load_that_lands_mid_drag_reaches_the_page_at_the_drags_end`
 
 ### B3. The page is typed from the declarations

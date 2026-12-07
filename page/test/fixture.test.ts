@@ -38,6 +38,15 @@ describe("the shared message fixture", () => {
         case "gestureEnd":
           bound.gestureEnd();
           break;
+        case "step":
+          bound.step(message.steps);
+          break;
+        case "reset":
+          bound.reset();
+          break;
+        case "enter":
+          bound.enter(message.text);
+          break;
         case "invoke":
           client.invoke(message.command, message.args).catch(() => {});
           break;
