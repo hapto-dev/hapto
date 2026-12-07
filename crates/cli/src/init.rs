@@ -236,10 +236,10 @@ const TAKEN: &[&str] = &[
     "Clone",
     "Debug",
     "Editor",
+    "EditorParts",
     "Float",
     "Ok",
     "Option",
-    "Page",
     "Params",
     "Parts",
     "Path",
@@ -253,7 +253,6 @@ const TAKEN: &[&str] = &[
     "Size",
     "Status",
     "TestHost",
-    "UiParams",
 ];
 
 /// Rust's keywords, of edition 2024, reserved ones included: a one-word

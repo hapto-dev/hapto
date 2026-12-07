@@ -285,7 +285,7 @@ and an exporter then refuses to build the instance. The style guide's
 
 The `History` it returns records changes to what is enrolled in it. Only
 writes through the parts' [`UiParams`](../crates/params/src/ui.rs) handle,
-the one an editor writes parameters through, record, as a user's: a host's
+which an editor gets from its `EditorParts`, record, as a user's: a host's
 automation, a load and a learned controller never do, so undo never fights
 the host. A drag is one [gesture](glossary.md#gesture) and so one undo step,
 and so is each lone `write`, a click say, which is a gesture of one value. The
@@ -293,14 +293,16 @@ history records once per tick, but an undo first records what changed since
 the last one, so it needs no tick before it. From the example's tests:
 
 ```rust
-let gain = plugin.ui().set().id(GAIN).expect("declared");
+let ui = EditorParts::of(&parts).ui().clone();
+let plugin = Gain::new(params, parts);
+let gain = ui.set().id(GAIN).expect("declared");
 
 // Each lone write is a gesture of its own, so each is a step. Undo
 // records what changed since the last tick before it undoes.
-assert!(plugin.ui().write(gain, -6.0));
-assert!(plugin.ui().write(gain, -12.0));
+assert!(ui.write(gain, -6.0));
+assert!(ui.write(gain, -12.0));
 assert_eq!(plugin.history().undo(), Ok(true));
-assert_eq!(plugin.ui().value(gain), -6.0);
+assert_eq!(ui.value(gain), -6.0);
 ```
 
 ## 5. A value that is not a parameter
@@ -461,15 +463,15 @@ fn main() -> Result<(), hapto_build::Error> {
 
 Cargo watches `page/dist`, so the next Cargo build after `npm run build` embeds
 the page, and Cargo never runs Node. Until the page is built, the plugin offers
-no editor but a dev server's (below). The plugin's `editor` makes the editor
-with [`Page`](../crates/webview/src/lib.rs), from `hapto-webview`. It gives
-`Page` the files that `include_page!()` includes, a size, two values and two
-commands:
+no editor but a dev server's (below). The plugin's `editor` takes its editor's
+parts, which hold the plugin's info and the handle that the page writes the
+parameters through, and `hapto_webview::page!` makes a
+[`Page`](../crates/webview/src/lib.rs) of them and the files that
+`include_page!()` includes. The plugin adds a size, two values and two commands:
 
 ```rust
-fn editor(&mut self) -> Option<Box<dyn Editor>> {
-    let files = hapto_webview::include_page!();
-    Page::new(&Self::INFO, self.ui().clone(), files)
+fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+    hapto_webview::page!(parts)
         .with_size(Size {
             width: 420,
             height: 260,

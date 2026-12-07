@@ -2,7 +2,7 @@
 #
 # use hapto_host::layout::{Stereo, Width};
 # use hapto_host::{
-#     AuCodes, Block, Category, Editor, ParentWindow, Parts, Plugin, PluginInfo, ProcessSetup,
+#     AuCodes, Block, Category, Editor, EditorParts, ParentWindow, Parts, Plugin, PluginInfo, ProcessSetup,
 #     Processor, Size, Status,
 # };
 #
@@ -66,7 +66,7 @@
 #         Through
 #     }
 #
-#     fn editor(&mut self) -> Option<Box<dyn Editor>> {
+#     fn editor(&mut self, _parts: &EditorParts) -> Option<Box<dyn Editor>> {
 #         Some(Box::new(Blank))
 #     }
 # }

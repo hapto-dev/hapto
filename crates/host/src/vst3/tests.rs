@@ -2228,6 +2228,8 @@ fn a_refused_declaration_builds_no_instance_and_says_why_through_the_vst3_export
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[test]
 fn with_no_window_type_a_plugin_with_an_editor_offers_no_view() {
+    use crate::EditorParts;
+
     thread_local! {
         static ASKED: Cell<bool> = const { Cell::new(false) };
     }
@@ -2247,7 +2249,7 @@ fn with_no_window_type_a_plugin_with_an_editor_offers_no_view() {
             unreachable!("never activated")
         }
 
-        fn editor(&mut self) -> Option<Box<dyn Editor>> {
+        fn editor(&mut self, _parts: &EditorParts) -> Option<Box<dyn Editor>> {
             ASKED.with(|asked| asked.set(true));
             Some(Box::new(Blank))
         }

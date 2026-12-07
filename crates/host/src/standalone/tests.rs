@@ -16,8 +16,8 @@ use crate::engine::Outcome;
 use crate::faults::{thread_faults, written};
 use crate::layout::{AnyLayout, NoAudio, Stereo, Width};
 use crate::{
-    AuCodes, Block, Category, Editor, Event, LoadError, ParentWindow, Parts, Plugin, PluginInfo,
-    ProcessSetup, Processor, Size, Status, Tail,
+    AuCodes, Block, Category, Editor, EditorParts, Event, LoadError, ParentWindow, Parts, Plugin,
+    PluginInfo, ProcessSetup, Processor, Size, Status, Tail,
 };
 
 /// What the stub editor was asked to do, in order.
@@ -60,7 +60,10 @@ fn calls() -> Vec<Call> {
     CALLS.with_borrow_mut(std::mem::take)
 }
 
-struct Stub;
+struct Stub {
+    ui: hapto_params::UiParams,
+    gain: hapto_params::ParamId,
+}
 
 impl Editor for Stub {
     fn size(&self) -> Size {
@@ -102,6 +105,7 @@ impl Editor for Stub {
 
     fn tick(&mut self) {
         CALLS.with_borrow_mut(|calls| calls.push(Call::Tick));
+        self.ui.write(self.gain, 3.0);
     }
 }
 
@@ -166,8 +170,12 @@ impl Plugin for Amp {
         Scale(self.params.clone())
     }
 
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
-        HAS_EDITOR.get().then(|| Box::new(Stub) as Box<dyn Editor>)
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+        let stub = Stub {
+            ui: parts.ui().clone(),
+            gain: self.params.gain.id(),
+        };
+        HAS_EDITOR.get().then(|| Box::new(stub) as Box<dyn Editor>)
     }
 }
 
@@ -328,6 +336,18 @@ fn an_activation_refuses_a_layout_and_a_rate_it_cannot_take() {
     let refused = app.activate(-1.0, 512, Width::STEREO);
     assert_eq!(refused, Err(Refused::SampleRate(-1.0)));
     assert!(refused.expect_err("refused").to_string().contains("-1"));
+}
+
+#[test]
+fn an_editor_writes_through_its_parts_after_the_plugin_dropped_them() {
+    HAS_EDITOR.set(true);
+    let app = Standalone::<Amp>::new();
+    let editor = app.editor().expect("an editor");
+    editor.open(&NoWindow).expect("opens");
+    app.tick();
+    let saved: serde_json::Value = serde_json::from_slice(&app.save()).expect("JSON");
+    assert_eq!(saved["parameters"]["gain"], 3.0, "the editor's write");
+    HAS_EDITOR.set(false);
 }
 
 #[test]

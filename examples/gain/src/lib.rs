@@ -18,11 +18,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use hapto_host::layout::Stereo;
-use hapto_host::{Block, Editor, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size, Status};
+use hapto_host::{
+    Block, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size, Status,
+};
 use hapto_learn::{Config, LearnError, Takes};
-use hapto_params::{Bool, Changes, Choice, Choices, Float, Params, UiParams, Value};
+use hapto_params::{Bool, Changes, Choice, Choices, Float, Params, Value};
 use hapto_undo::{Bound, History};
-use hapto_webview::Page;
 
 const LABEL_KEY: &str = "label";
 const DEFAULT_LABEL: &str = "Untitled";
@@ -82,11 +83,6 @@ impl Gain {
     /// next tick.
     pub fn set_label(&self, label: &str) {
         self.label.set(label.to_owned());
-    }
-
-    /// The parameter handle for an editor's writes, which undo records.
-    pub fn ui(&self) -> &UiParams {
-        self.parts.ui()
     }
 
     /// The undo history of the parameters and the label.
@@ -164,9 +160,8 @@ impl Plugin for Gain {
     /// The page binds the value the plugin saves, so it shows the label a load
     /// or an undo brings, and a rename from the page is the user's write, which
     /// undo records and the plugin saves.
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
-        let files = hapto_webview::include_page!();
-        Page::new(&Self::INFO, self.ui().clone(), files)
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+        hapto_webview::page!(parts)
             .with_size(Size {
                 width: 420,
                 height: 260,

@@ -65,8 +65,6 @@ use timer::{Handle, Timer};
 #[cfg(feature = "vst3")]
 use timer_slot::FrameLoops;
 
-#[cfg(hapto_editor)]
-use crate::ParentWindow;
 #[cfg(feature = "cabi")]
 use crate::boundary::Patience;
 use crate::boundary::{AudioSlot, Lent, MainThread, Refused};
@@ -75,6 +73,8 @@ use crate::layout::Width;
 use crate::{
     Driver, LoadError, MAX_EVENTS, MAX_FRAMES, Parts, Plugin, SavedState, Tail, first_width, widths,
 };
+#[cfg(hapto_editor)]
+use crate::{EditorParts, ParentWindow};
 
 /// What `tail` answers for a plugin whose output falls silent with its
 /// input; VST3's `kNoTail` and the C interface's `HAPTO_TAIL_NONE`.
@@ -296,6 +296,10 @@ struct OnThread {
     /// `None` otherwise.
     #[cfg(feature = "vst3")]
     frames: RefCell<Option<FrameLoops>>,
+    /// What the plugin makes each editor from, kept for the instance's life
+    /// because the plugin may drop its parts.
+    #[cfg(hapto_editor)]
+    editor_parts: EditorParts,
     /// The editors the plugin handed out, one for each view a host asked
     /// for, as long as the view keeps it; each tick ticks the open ones.
     #[cfg(hapto_editor)]
@@ -308,7 +312,7 @@ struct OnThread {
 
 impl<P: Plugin, H> Main<P, H> {
     /// Whether the state holds what only its own thread may: the parts'
-    /// driver, the timer slot and the editors.
+    /// driver, the editor's parts, the timer slot and the editors.
     #[cfg(all(test, feature = "cabi"))]
     pub(crate) fn holds_on_thread(&self) -> bool {
         self.on_thread.is_some()
@@ -460,14 +464,16 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             // which are not. So are the event drain, the upgrade kept between
             // activations and the `Cell`s and `RefCell`s around them.
             // Everything that is not, the parts'
-            // driver, the timer slot and the editors, is in `on_thread`,
-            // which is `None` here and stays so: `start_timer` starts no
-            // timer without it, and `editor` hands out none.
-            // The driver `build` made stays in the shadowed `main` above and
-            // drops as this closure returns, on the thread that made it, and
-            // `build` hands the parts to the plugin on this thread and keeps
-            // none of them. The state goes from thread to thread one loan at
-            // a time, and drops wherever the engine does.
+            // driver, the editor's parts, the timer slot and the editors, is
+            // in `on_thread`, which is `None` here and stays so:
+            // `start_timer` starts no timer without it, and `editor` hands
+            // out none. The driver and the editor's parts that `build` made
+            // stay in the shadowed `main` above and drop as this closure
+            // returns, on the thread that made them. `build` hands the parts
+            // to the plugin on this thread and keeps only the editor's
+            // parts, a clone of their UI handle. The state goes from thread
+            // to thread one loan at a time, and drops wherever the engine
+            // does.
             unsafe { MainThread::unbound(main, patience) }
         })
     }
@@ -487,6 +493,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let drain = set
             .take_host_event_drain()
             .expect("a set Hapto just built still has its host event drain");
+        // Taken before the plugin takes the parts, which it may drop.
+        #[cfg(hapto_editor)]
+        let editor_parts = EditorParts::of(&parts);
         let plugin = P::new(params, parts);
         let layout = const { first_width::<P>() };
         let answers = Answers::new(layout, &plugin);
@@ -506,6 +515,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 timer: RefCell::new(None),
                 #[cfg(feature = "vst3")]
                 frames: RefCell::new(None),
+                #[cfg(hapto_editor)]
+                editor_parts,
                 #[cfg(hapto_editor)]
                 editors: RefCell::new(Vec::new()),
                 #[cfg(hapto_au)]
@@ -855,7 +866,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             self.faults.record(Fault::Reentered);
             return None;
         };
-        let editor = plugin.editor()?;
+        let editor = plugin.editor(&on_thread.editor_parts)?;
         drop(plugin);
         let slot = Rc::new(EditorSlot::new(editor));
         let Ok(mut editors) = on_thread.editors.try_borrow_mut() else {

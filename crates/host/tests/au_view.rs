@@ -31,8 +31,8 @@ mod view {
     use hapto_host::au::{Refused, TestHost};
     use hapto_host::layout::{AnyLayout, Width};
     use hapto_host::{
-        AuCodes, Block, Category, Editor, ParentWindow, Parts, Plugin, PluginInfo, ProcessSetup,
-        Processor, Size, Status,
+        AuCodes, Block, Category, Editor, EditorParts, ParentWindow, Parts, Plugin, PluginInfo,
+        ProcessSetup, Processor, Size, Status,
     };
     use libtest_mimic::Trial;
     use objc2::rc::{Retained, autoreleasepool};
@@ -165,7 +165,7 @@ mod view {
             Silent
         }
 
-        fn editor(&mut self) -> Option<Box<dyn Editor>> {
+        fn editor(&mut self, _parts: &EditorParts) -> Option<Box<dyn Editor>> {
             record("made".to_owned());
             Some(Box::new(Recorder))
         }

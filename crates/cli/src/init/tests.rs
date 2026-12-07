@@ -136,7 +136,6 @@ fn names_the_generated_code_could_not_compile_are_refused() {
     // a crate the standard library or the template depends on, and a type
     // whose own name or parameters' name a template file imports.
     for folder in [
-        "ui",
         "refused",
         "test-host",
         "loop",
@@ -156,7 +155,7 @@ fn names_the_generated_code_could_not_compile_are_refused() {
             "{folder:?}"
         );
     }
-    for folder in ["my-loop", "type-one", "gain"] {
+    for folder in ["my-loop", "type-one", "gain", "ui"] {
         assert!(
             Identity::new(folder, DEFAULT, None, None, None, [0; 16]).is_ok(),
             "{folder:?}"

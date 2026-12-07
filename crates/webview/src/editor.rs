@@ -285,14 +285,14 @@ mod tests {
     use hapto_params::{ParamId, UiParams};
 
     use super::*;
-    use crate::fixtures::{DIALOG, INFO, PAGE, READY, dialog, during_dialog, params};
+    use crate::fixtures::{DIALOG, PAGE, READY, dialog, during_dialog, panel};
 
     /// An editor never opened, over one parameter, with the `dialog`
     /// command.
     fn editor() -> (PageEditor, UiParams, ParamId) {
-        let (_, ui, bypass) = params();
-        let page = Page::new(&INFO, ui.clone(), PAGE).command("dialog", dialog);
-        (PageEditor::new(page), ui, bypass)
+        let (_, editor_parts, bypass) = panel();
+        let page = Page::new(&editor_parts, PAGE).command("dialog", dialog);
+        (PageEditor::new(page), editor_parts.ui().clone(), bypass)
     }
 
     /// Posts as the page does, through the WebView's IPC handler.

@@ -963,6 +963,21 @@ editor is told its size and scale before each `open`; it is told only what
 changed since it was last told, as it always was, and the record now says
 so.
 
+Changed on 2026-12-06, when `Plugin::editor` began to take the editor's
+parts. It had taken no argument, so a plugin with a page kept its `Parts` and a
+`ui()` method only so that its editor could reach the handle it writes through.
+The owner chose parts that hold the plugin's info and that handle alone, with
+learn left for when the page needs it, and a `page!(parts)` macro beside
+`Page::new(parts, files)`.
+
+An audit before the change merged found that the editor's parts were made with
+the plugin's type named a second time, which let them pair one plugin's info
+with another's parameters, so `EditorParts::of` now takes the parts alone. It
+also found that the engine's clone of the UI handle keeps the set's one handle
+taken for the instance's life, which the record now says, and that learn can
+join the parts only through a weak link, because the parts are made before
+`Plugin::new` turns learn on.
+
 ### D101. The VST3 editor view
 
 [The decision](decisions.md#d101-the-vst3-editor-view)

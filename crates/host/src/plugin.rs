@@ -7,7 +7,7 @@ use hapto_params::Params;
 use serde_json::{Map, Value as Json};
 
 use crate::audio::{Block, ProcessSetup, Status};
-use crate::editor::Editor;
+use crate::editor::{Editor, EditorParts};
 use crate::info::PluginInfo;
 use crate::layout::Layout;
 use crate::parts::Parts;
@@ -74,9 +74,9 @@ use crate::parts::Parts;
 ///   [`editor`](Self::editor), the VST3 exporter opens it in the window the
 ///   host makes, drives its size and scale, ticks it after each
 ///   [`idle`](Self::idle) while it is open, and closes it with the window. A
-///   plugin writes no pump and no timer for it. That is on Windows: on other
-///   platforms the VST3 exporter offers the host no view, and the C
-///   interface shows no editor on any.
+///   plugin writes no pump and no timer for it. That is on Windows, Linux and
+///   macOS. On other platforms the VST3 exporter offers the host no view, and
+///   the C interface shows no editor on any.
 /// - **Programs.** A plugin has one program, and the exporters offer the
 ///   host none to choose.
 /// - **Samples.** 32-bit float only: an exporter refuses a host that asks
@@ -446,21 +446,22 @@ pub trait Plugin: 'static {
     /// controls.
     ///
     /// Hapto calls it each time a host asks for a view, on Windows, Linux and
-    /// macOS. The editor keeps what it needs of the plugin, a clone of
-    /// [`Parts::ui`] for its writes among them, since the exporter drives it
-    /// apart from the plugin: [`Editor`] says how.
+    /// macOS, with the [`EditorParts`] that it keeps for the instance. The
+    /// exporter drives the editor apart from the plugin, as [`Editor`] says,
+    /// so the editor keeps clones of what it needs, such as
+    /// [`EditorParts::ui`] for its writes.
     ///
     /// Thread: main.
     ///
     /// # Examples
     ///
     /// A plugin whose editor writes its gain as a user's, through a clone of
-    /// the parts' handle, so undo records the drag:
+    /// the handle of the editor's parts:
     ///
     /// ```
     /// use std::error::Error;
     ///
-    /// use hapto_host::{Editor, ParentWindow, Parts, Plugin, Size};
+    /// use hapto_host::{Editor, EditorParts, ParentWindow, Parts, Plugin, Size};
     /// # use hapto_host::layout::Stereo;
     /// # use hapto_host::{AuCodes, Block, Category, PluginInfo, ProcessSetup, Processor, Status};
     /// use hapto_params::{Declarer, Float, FloatDecl, Params, UiParams};
@@ -507,7 +508,6 @@ pub trait Plugin: 'static {
     /// }
     ///
     /// struct Gain {
-    ///     parts: Parts,
     ///     params: GainParams,
     /// }
     ///
@@ -531,30 +531,33 @@ pub trait Plugin: 'static {
     ///     type Params = GainParams;
     ///     type Processor = Level;
     ///
-    ///     fn new(params: GainParams, parts: Parts) -> Self {
-    ///         Gain { parts, params }
+    ///     fn new(params: GainParams, _parts: Parts) -> Self {
+    ///         Gain { params }
     ///     }
     ///
     ///     fn activate(&mut self, _setup: &ProcessSetup) -> Level {
     ///         Level
     ///     }
     ///
-    ///     fn editor(&mut self) -> Option<Box<dyn Editor>> {
-    ///         let ui = self.parts.ui().clone();
+    ///     fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+    ///         let ui = parts.ui().clone();
     ///         Some(Box::new(Panel { ui, gain: self.params.gain.clone() }))
     ///     }
     /// }
     ///
-    /// // A host asks for a view, and the exporter asks the plugin.
+    /// // A host asks for a view, and the exporter asks the plugin, with the
+    /// // editor's parts that it made before it handed the plugin the parts.
     /// let (params, parts) = Parts::for_plugin::<Gain>()?;
+    /// let editor_parts = EditorParts::of(&parts);
     /// let mut plugin = Gain::new(params, parts);
-    /// let mut editor = plugin.editor().ok_or("an editor")?;
+    /// let mut editor = plugin.editor(&editor_parts).ok_or("an editor")?;
     /// assert_eq!(editor.size(), Size { width: 320, height: 200 });
     /// editor.tick();
     /// assert_eq!(plugin.params.gain.get(), -6.0);
     /// # Ok::<(), Box<dyn Error>>(())
     /// ```
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+        let _ = parts;
         None
     }
 }

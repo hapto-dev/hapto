@@ -15,7 +15,8 @@ use hapto_example_gain::GainParams;
 use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::vst3::{HiddenWindow, TestHost};
 use hapto_host::{
-    AuCodes, Block, Category, Editor, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    AuCodes, Block, Category, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup,
+    Processor, Status,
 };
 use hapto_webview::Page;
 
@@ -35,9 +36,7 @@ impl Processor for Through {
 }
 
 /// The gain's parameters and page, with a command that records its calls.
-struct Probe {
-    parts: Parts,
-}
+struct Probe;
 
 impl Plugin for Probe {
     const INFO: PluginInfo = PluginInfo {
@@ -62,21 +61,21 @@ impl Plugin for Probe {
     type Params = GainParams;
     type Processor = Through;
 
-    fn new(_params: GainParams, parts: Parts) -> Self {
-        Probe { parts }
+    fn new(_params: GainParams, _parts: Parts) -> Self {
+        Probe
     }
 
     fn activate(&mut self, _setup: &ProcessSetup) -> Through {
         Through
     }
 
-    fn editor(&mut self) -> Option<Box<dyn Editor>> {
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
         let page = hapto_webview::include_page!();
         assert!(
             !page.is_empty(),
             "the page built in: run `npm run build` in examples/gain/page"
         );
-        Page::new(&Self::INFO, self.parts.ui().clone(), page)
+        Page::new(parts, page)
             .command("version", |()| {
                 ASKED.with(|asked| asked.set(asked.get() + 1));
                 Ok(Self::INFO.version)

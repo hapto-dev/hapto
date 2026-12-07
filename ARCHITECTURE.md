@@ -78,7 +78,8 @@ reading how Hapto works inside, start with
   `include/hapto.h`). The exporters are thin shells over one core,
   `engine`, which holds the plugin's life and builds with no feature. CLAP is
   planned, not built. A plugin's editor is an `Editor` (`editor.rs`), which
-  knows no toolkit; `engine/editor.rs` drives one for each view a host asks
+  knows no toolkit, made from the `EditorParts` that the engine keeps for the
+  instance; `engine/editor.rs` drives one for each view a host asks
   for, and the VST3 exporter's view is `vst3/view.rs`, with each system's
   window type in a file of its own in `vst3/view/`. The Audio Units
   exporter's view is `au/view.rs`. The `standalone` exporter (`standalone.rs`)
@@ -93,7 +94,8 @@ reading how Hapto works inside, start with
   on Windows, Linux and macOS. `Page` makes the `Editor`, a WebView through wry
   (WebView2 on Windows, WebKitGTK on Linux, WKWebView on macOS), which serves
   the page from bytes built into the plugin, which `include_page!` includes
-  (`assets.rs`), and joins it to a `Dispatcher` (`editor.rs`). Every engine
+  and `page!` hands to `Page` with the editor's parts (`assets.rs`), and joins
+  it to a `Dispatcher` (`editor.rs`). Every engine
   builds the WebView through `wry_page.rs`. The page's native side is in
   `native.rs`. `platform.rs` defines the `WebEngine`
   trait, and each system's engine implements it in `platform/`. On Linux the
