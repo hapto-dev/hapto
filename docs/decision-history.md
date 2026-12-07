@@ -1897,6 +1897,15 @@ gesture. All three were fixed. It also found two things that a page must do,
 which the docs now say: call the returned `onKeyUp` and `onBlur` from handlers
 of its own, and give two controls of one parameter a `useParam` each.
 
+The owner confirmed on 2026-12-07, as built, the choices made beyond the
+owner's: `PARAMS` passed to `createHooks` at run time, a step, reset or entry
+held as a barrier that shares the calls' cap, a hundredth of 0..1 for a range
+with no interval, a choice's label read from its position, and `options.ref`
+for the page's own ref. The owner confirmed four more for the gesture of steps
+the same day: 300 ms of quiet for the wheel, a pointer's press ending it, no
+timer for a key's release that never arrives, and `useParam` showing the answer
+to a step, a reset or an entry inside a drag.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

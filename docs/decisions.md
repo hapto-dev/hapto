@@ -6063,14 +6063,6 @@ key until its name and kind reach the page another way. `cargo hapto` writes no
 module that binds the hooks yet, because a page's events, commands and values
 are still typed by hand. It can when commands are generated.
 
-To confirm, the choices made beyond the owner's: `PARAMS` passed to
-`createHooks` at run time, a step, reset or entry held as a barrier that shares
-the calls' cap, a hundredth of 0..1 for a range with no interval, a choice's
-label read from its position, and `options.ref` for the page's own ref. For
-the gesture of steps: 300 ms of quiet for the wheel, a pointer's press ending
-it, no timer for a key's release that never arrives, and `useParam` showing the
-answer to a step, a reset or an entry inside a drag.
-
 **Alternatives.** The alternatives were a package of ready-made knobs, sliders
 and switches, which is a library of widgets to style, theme and keep stable; the
 hooks alone, which leave every control to write its own pointer, key and ARIA
