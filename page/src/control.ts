@@ -75,7 +75,8 @@ interface Drag {
 
 /** A gesture of steps in progress, from the keys and the wheel. */
 interface Steps {
-  /** The keys that step and are down. */
+  /** The keys that step and are down, each by its place on the keyboard
+      (`heldKey`). */
   keys: Set<string>;
   /** The timer that ends the wheel's part, while the wheel isn't quiet. */
   quiet: ReturnType<typeof setTimeout> | undefined;
@@ -101,8 +102,12 @@ interface Steps {
  *   one undo step. It opens at the first step. It ends when every key that
  *   steps is released and the wheel has been quiet for 300 ms, or at once
  *   when the control loses the focus, a pointer presses it, it unmounts or
- *   its parameter changes.
+ *   its parameter changes. The returned `onKeyUp` and `onBlur` end it, so a
+ *   handler of the page's own for either one calls the returned one.
  * - The keys and the wheel do nothing during a drag.
+ *
+ * Two controls of one parameter each take a `useParam` of their own, because
+ * one result has one gesture, which the first control to end would close.
  *
  * The element gets the ARIA role, state and name (the parameter's name), and
  * joins the tab order. A slider gets `touch-action: none`, so that a touch
@@ -242,8 +247,8 @@ function sliderProps(
     "aria-valuetext": param.text,
     onPointerDown: (event) => {
       releaseKeys(event);
-      if (event.button !== 0) return;
       endSteps(steps, param.onDragEnd);
+      if (event.button !== 0) return;
       // A second pointer is ignored. A press of the same pointer means that
       // the drag's release went elsewhere, so that drag ends.
       if (drag.current) {
@@ -295,7 +300,7 @@ function sliderProps(
       if (count !== undefined) {
         // The key repeats while it is held, and the gesture stays open until
         // its release.
-        openSteps(steps, param).keys.add(event.key);
+        openSteps(steps, param).keys.add(heldKey(event));
         param.step(count);
       } else if (event.key === "Home") param.setValue(0);
       else if (event.key === "End") param.setValue(1);
@@ -303,7 +308,7 @@ function sliderProps(
       event.preventDefault();
     },
     onKeyUp: (event) => {
-      if (steps.current?.keys.delete(event.key)) settleSteps(steps, param);
+      if (steps.current?.keys.delete(heldKey(event))) settleSteps(steps, param);
     },
     // A release that follows a blur goes elsewhere.
     onBlur: (event) => {
@@ -325,6 +330,14 @@ function attach(ref: Ref<HTMLElement> | undefined, element: HTMLElement): () => 
   return () => {
     ref.current = null;
   };
+}
+
+/** The name a held key is kept under: its place on the keyboard, because a
+    key's `key` can differ between its press and its release, as a numeric
+    pad's arrow does when Shift is let go first. An event with no `code` goes
+    by its `key`. */
+function heldKey(event: KeyboardEvent<HTMLElement>): string {
+  return event.code || event.key;
 }
 
 /** Whether a key comes with a modifier that a shortcut uses, which the control

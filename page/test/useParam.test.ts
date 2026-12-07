@@ -110,6 +110,19 @@ describe("useParam", () => {
     expect(result.current.value).toBe(0.6);
   });
 
+  test("a step that is not a whole number inside a drag leaves the dragged value shown", () => {
+    const { t, useParam, writes } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    act(() => {
+      result.current.onDragStart();
+      result.current.onDrag(0.3);
+      result.current.step(0.5);
+    });
+    act(() => t.native.send({ type: "param", state: state(0.8) }));
+    expect(result.current.value).toBe(0.3);
+    expect(writes()).toEqual(["gestureBegin", "set:0.3"]);
+  });
+
   test("the answer to a drag's end wins over what arrived during the drag", () => {
     const { t, useParam } = setup();
     t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [state(0.5)], values: [] });

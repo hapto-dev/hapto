@@ -321,28 +321,24 @@ export function createHooks<
     // Only the native side has the value after a step, a reset or an entry,
     // so its answer is shown inside a drag too. A state held before the
     // write is older than that answer.
-    const release = useCallback(() => {
+    const release = () => {
       holdingRef.current = false;
       heldRef.current = undefined;
+    };
+    const step = useCallback((steps: number) => {
+      // The client sends no such step, so no answer would follow.
+      if (!Number.isInteger(steps)) return;
+      release();
+      boundRef.current?.step(steps);
     }, []);
-    const step = useCallback(
-      (steps: number) => {
-        release();
-        boundRef.current?.step(steps);
-      },
-      [release],
-    );
     const reset = useCallback(() => {
       release();
       boundRef.current?.reset();
-    }, [release]);
-    const enter = useCallback(
-      (text: string) => {
-        release();
-        boundRef.current?.enter(text);
-      },
-      [release],
-    );
+    }, []);
+    const enter = useCallback((text: string) => {
+      release();
+      boundRef.current?.enter(text);
+    }, []);
 
     // A key that the map lacks, as when the plugin declared a parameter after
     // the map was last written, reads as a continuous parameter named by its

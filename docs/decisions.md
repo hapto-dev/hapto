@@ -6029,11 +6029,16 @@ so a page writes a parameter one way.
   ends when every key that steps is released and the wheel has been quiet for
   300 ms (`WHEEL_QUIET`), because a wheel has no event for its end. It ends at
   once when the control loses the focus, a pointer presses it, it unmounts or
-  its parameter changes. Undo waits while a gesture is open (D20), so it waits
-  for the wheel's quiet time too. The keys and the wheel do nothing during a
-  drag. A slider gets `touch-action: none`, so that a touch drag doesn't scroll
-  the page. The element gets its ARIA role, state and the parameter's name, and
-  joins the tab order. It needs keys (D107)
+  its parameter changes. Undo is refused while a gesture is open (D33), so
+  during the wheel's quiet time too, and the host hears the parameter touched
+  for that long. A held key is tracked by its place on the keyboard, because a
+  key's name can change before its release. A page that sets its own `onKeyUp`
+  or `onBlur` calls the returned one, which ends the gesture, and two controls
+  of one parameter each take a `useParam` of their own, because one result has
+  one gesture. The keys and the wheel do nothing during a drag. A slider gets
+  `touch-action: none`, so that a touch drag doesn't scroll the page. The
+  element gets its ARIA role, state and the parameter's name, and joins the tab
+  order. It needs keys (D107)
   while it has the focus from the keyboard, which `:focus-visible` matches,
   until a pointer presses it. So a click leaves the host's keys with the host,
   as a range input does. The page's own ref for the element goes in
@@ -6049,17 +6054,22 @@ trackpad moves a control faster than a mouse's wheel does, and a parameter with
 a fine step moves slowly, as the template's gain does in steps of 0.1 dB. A
 key's release that never reaches a control which keeps the focus leaves its
 gesture open until the focus leaves or a pointer presses the control, which has
-not been seen in a host. A parameter that a plugin makes while it runs (D96) is
-not in the generated map, so
-`useParam` reads it as a continuous parameter named by its key until its name
-and kind reach the page another way. `cargo hapto` writes no module that binds
-the hooks yet, because a page's events, commands and values are still typed by
-hand. It can when commands are generated.
+not been seen in a host. A key pressed with the control at the end of its range
+sends the host a begin and an end with no value between them, where a step
+alone sent nothing, and what a host's touch automation makes of that is not
+checked. A parameter that a plugin makes while it runs (D96) is not in the
+generated map, so `useParam` reads it as a continuous parameter named by its
+key until its name and kind reach the page another way. `cargo hapto` writes no
+module that binds the hooks yet, because a page's events, commands and values
+are still typed by hand. It can when commands are generated.
 
 To confirm, the choices made beyond the owner's: `PARAMS` passed to
 `createHooks` at run time, a step, reset or entry held as a barrier that shares
 the calls' cap, a hundredth of 0..1 for a range with no interval, a choice's
-label read from its position, and `options.ref` for the page's own ref.
+label read from its position, and `options.ref` for the page's own ref. For
+the gesture of steps: 300 ms of quiet for the wheel, a pointer's press ending
+it, no timer for a key's release that never arrives, and `useParam` showing the
+answer to a step, a reset or an entry inside a drag.
 
 **Alternatives.** The alternatives were a package of ready-made knobs, sliders
 and switches, which is a library of widgets to style, theme and keep stable; the

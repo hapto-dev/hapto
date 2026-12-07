@@ -196,6 +196,14 @@ describe("a slider", () => {
     expect(sent()).toEqual([]);
   });
 
+  test("a key whose name changes before its release still ends its gesture", () => {
+    const { element, sent } = setup("gain");
+    // An arrow on the numeric pad with Shift, and Shift let go first.
+    fireEvent.keyDown(element, { key: "ArrowUp", code: "Numpad8", shiftKey: true });
+    fireEvent.keyUp(element, { key: "8", code: "Numpad8" });
+    expect(sent()).toEqual(["gestureBegin", "step:1", "gestureEnd"]);
+  });
+
   test("the wheel moves it by one step for each event, and the page doesn't scroll", () => {
     const { element, sent } = setup("mode");
     expect(fireEvent.wheel(element, { deltaY: -100 })).toBe(false);
@@ -240,6 +248,19 @@ describe("a slider", () => {
     fireEvent.pointerUp(element, pointer);
     fireEvent.keyUp(element, { key: "ArrowUp" });
     expect(sent().slice(3)).toEqual(["gestureBegin", "set:0.6", "gestureEnd"]);
+  });
+
+  test("a press of another button, or a blur, ends a gesture of steps at once", () => {
+    vi.useFakeTimers();
+    const { element, sent } = setup("gain");
+    fireEvent.keyDown(element, { key: "ArrowUp" });
+    fireEvent.pointerDown(element, { ...pointer, button: 2, clientY: 100 });
+    expect(sent()).toEqual(["gestureBegin", "step:1", "gestureEnd"]);
+    fireEvent.wheel(element, { deltaY: -100 });
+    fireEvent.blur(element);
+    expect(sent().slice(3)).toEqual(["gestureBegin", "step:1", "gestureEnd"]);
+    vi.advanceTimersByTime(1000);
+    expect(sent()).toHaveLength(6);
   });
 
   test("an unmount ends a gesture of steps, and the wheel's quiet time ends nothing after it", () => {

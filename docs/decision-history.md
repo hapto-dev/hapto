@@ -1881,8 +1881,9 @@ gives another sense.
 
 On 2026-12-07 a review found that a held arrow key or a swipe on a trackpad
 made one undo step for each event, because `useControl` sent each step alone
-and a step outside a gesture is a gesture of its own. Thirty steps through the
-dispatcher's tests made thirty undo steps, and one inside one gesture. The
+and a step outside a gesture is a gesture of its own. Thirty steps sent to the
+dispatcher in a run by hand made thirty undo steps, and one inside one gesture.
+The
 owner had the steps of a held key and of a run of wheel events put inside one
 gesture, in the page alone. A key's gesture ends at its release, so a tap is
 still one step. A wheel has no event for its end, so its gesture ends after 300
