@@ -2021,6 +2021,19 @@ commands by path alone, so a typed command exists on every system, and an app
 gives it a version for each system. Hapto's refusal matches, so it stays, and
 the macro's docs and its refusal now show that pattern.
 
+A review of the pull request, the same day, found that the macro refused every
+`cfg_attr` on a command, also one that adds an attribute such as
+`tracing::instrument` and so hides nothing. It found that `hapto-host` took
+ts-rs with `no-serde-warnings`, which Cargo then turned on for a plugin's own
+derives, so ts-rs no longer warned a plugin of a serde attribute that it
+couldn't read. Both were fixed. The feature is now on the bridge's dependency
+alone, which a plugin's build leaves out. The review also found that a write
+that the page sends after a call and before the plugin's next tick takes effect
+before the command runs, where a closure had run inside the page's call. The
+owner accepted that, because the tick tells the page what the command changed,
+so a control ends on what the plugin holds, and the docs now say that a page
+awaits a call when a write must follow it.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

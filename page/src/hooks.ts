@@ -136,7 +136,9 @@ export interface UseValueResult<T> {
 }
 
 export interface UseCommandResult<Args, Returns> {
-  /** Runs the command. Concurrent calls are fine. */
+  /** Runs the command. Concurrent calls are fine. The plugin runs it at its
+      next tick, after any write that the page sends before then, so a write
+      that must follow the command waits for this promise. */
   run: (...args: RunArgs<Args>) => Promise<Returns>;
   /** True while any call is in flight. */
   pending: boolean;

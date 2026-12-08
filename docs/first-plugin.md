@@ -527,12 +527,15 @@ const COMMANDS: Commands<Self> = Commands::methods();
 The page calls one with `useCommand("learn_gain")`, and sends its arguments as
 an object keyed by the parameter names. The call waits for the plugin's next
 tick, which runs the method with the plugin borrowed mutably, before `idle`, so
-the `learn` value shows armed in the same tick. An `Err` rejects the page's call
-with its text. The app writes the commands' types beside the parameter map, so a
-renamed method fails the page's type check, and `Commands::call` calls a command
-as the page does, for a test, as the gain's own tests do. A type of the plugin's
-own that a command takes or returns derives `ts_rs::TS` beside serde's derives,
-so the plugin depends on `ts-rs = "12"`, the version that Hapto uses.
+the `learn` value shows armed in the same tick. A parameter or a value that the
+page writes doesn't wait, so a write that the page sends after a call and before
+that tick takes effect before the command runs, and a page that needs the write
+to come second awaits the call. An `Err` rejects the page's call with its text.
+The app writes the commands' types beside the parameter map, so a renamed method
+fails the page's type check, and `Commands::call` calls a command as the page
+does, for a test, as the gain's own tests do. A type of the plugin's own that a
+command takes or returns derives `ts_rs::TS` beside serde's derives, so the
+plugin depends on `ts-rs = "12"`, the version that Hapto uses.
 
 A command returns at once, so long work, such as loading a file, runs on a
 thread of the plugin's own, which can tell the page how far it has come through

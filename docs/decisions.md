@@ -6111,9 +6111,10 @@ reaches the plugin's own state and the page's types follow the plugin's code?
   Trait`. A command compiled only on some systems is refused because the page's
   types would then differ between systems, so `cargo hapto check` would fail on
   the others. The command calls a function that has a version for each system
-  instead. A refused block stays as it was written, with the errors beside it,
-  so the compiler reports only the refusal, not the errors of code that calls a
-  command.
+  instead. An attribute that a `cfg_attr` adds to a command is refused only when
+  it is a `cfg`, because any other leaves the command on every system. A refused
+  block stays as it was written, with the errors beside it, so the compiler
+  reports only the refusal, not the errors of code that calls a command.
 - **The call.** A page's `invoke` goes from the dispatcher to the editor's parts
   (`EditorParts::call`), and waits there for the plugin's next main-thread tick,
   usually about 16 ms. The tick runs it with the plugin borrowed mutably, after
@@ -6121,7 +6122,11 @@ reaches the plugin's own state and the page's types follow the plugin's code?
   host's load restored, and idle sees what it did. The editor's tick then
   answers the page, after the changes that it posts, so the page shows what the
   command changed by the time its call resolves. A write of a parameter or a
-  value doesn't wait, because it is no command. A command returns at once.
+  value doesn't wait, because it is no command. So a write that the page sends
+  after a call and before that tick takes effect before the command runs, and
+  what the command then writes stands. The tick tells the page, so its control
+  ends on what the plugin holds, and a page that needs the write to come second
+  awaits the call. A command returns at once.
 - **Arguments and results.** The page sends a command's arguments as an object
   keyed by its parameter names, and nothing for a command that takes none. Each
   parameter's type is owned, and serde decodes it. An `Option` parameter may be

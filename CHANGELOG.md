@@ -16,8 +16,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   command, and the plugin names the block with
   `const COMMANDS: Commands<Self> = Commands::methods();` in its `impl Plugin`,
   which the macro checks while compiling. A page's call waits for the plugin's
-  next tick, which runs the method with `&mut self` before `idle`. A command's
-  arguments cross as an object keyed by its parameter names, and
+  next tick, which runs the method with `&mut self` before `idle`. A write that
+  the page sends after a call and before that tick takes effect before the
+  command runs, so a page awaits the call when the write must come second. A
+  command's arguments cross as an object keyed by its parameter names, and
   `Commands::call` calls one as the page does, for a test.
   `hapto_webview::Page::command`, `hapto_bridge::Commands` and
   `Refusals::panicked_commands` are gone. `hapto_bridge::Dispatcher::new` takes
