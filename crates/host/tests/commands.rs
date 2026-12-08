@@ -9,7 +9,7 @@ use std::rc::Rc;
 use hapto_host::layout::Stereo;
 use hapto_host::standalone::Standalone;
 use hapto_host::{
-    AuCodes, Block, Category, Commands, Editor, EditorParts, ParentWindow, Parts, Plugin,
+    AuCodes, Block, Category, Commands, Driver, Editor, EditorParts, ParentWindow, Parts, Plugin,
     PluginInfo, ProcessSetup, Processor, Size, Status,
 };
 use serde::{Deserialize, Serialize};
@@ -107,8 +107,15 @@ impl Counter {
     /// Lists the files that match a glob, such as `samples/*/kick.wav`.
     ///
     /// The rest is for Rust's readers.
-    fn glob(r#type: String, plugin: u32, args: Option<u32>, returned: bool) -> String {
-        format!("{type}:{plugin}:{args:?}:{returned}")
+    fn glob(
+        r#type: String,
+        plugin: u32,
+        args: Option<u32>,
+        returned: bool,
+        cx: u8,
+        returns: u8,
+    ) -> String {
+        format!("{type}:{plugin}:{args:?}:{returned}:{cx}:{returns}")
     }
 }
 
@@ -283,7 +290,7 @@ fn arguments_that_do_not_fit_fail_the_call_and_run_nothing() {
             r#"the call of "add" has no argument "by""#,
             r#"the command "add" has no parameter "extra""#,
             r#"the arguments of "add" are not an object keyed by its parameters' names"#,
-            r#"the command "click" takes no arguments"#,
+            r#"the command "click" has no parameter "by""#,
             r#"the plugin has no command "nothing""#,
         ]
     );
@@ -312,24 +319,27 @@ fn a_panic_in_a_command_fails_its_call_and_is_a_fault() {
     assert_eq!(app.faults(), 1);
 }
 
+/// A counter with no host, and the driver that a test calls it through.
+fn counter() -> (Counter, Driver) {
+    let (params, parts) = Parts::for_plugin::<Counter>().expect("no parameters to refuse");
+    let driver = Driver::of(&parts);
+    (Counter::new(params, parts), driver)
+}
+
 #[test]
 fn a_test_calls_a_command_as_the_page_does() {
-    let mut counter = Counter { clicks: 0 };
-    let commands = Counter::COMMANDS;
+    let (mut counter, driver) = counter();
+    assert_eq!(driver.call(&mut counter, "click", Json::Null), Ok(json!(1)));
     assert_eq!(
-        commands.call(&mut counter, "click", Json::Null),
-        Ok(json!(1))
-    );
-    assert_eq!(
-        commands.call(&mut counter, "find", json!({ "name": "drum loop" })),
+        driver.call(&mut counter, "find", json!({ "name": "drum loop" })),
         Ok(json!({ "frames": 9, "kind": "Loop" }))
     );
     assert_eq!(
-        commands.call(&mut counter, "add", json!({ "by": 0 })),
+        driver.call(&mut counter, "add", json!({ "by": 0 })),
         Err("nothing to add".to_owned())
     );
     assert_eq!(
-        commands.call(&mut counter, "nothing", Json::Null),
+        driver.call(&mut counter, "nothing", Json::Null),
         Err(r#"the plugin has no command "nothing""#.to_owned())
     );
 }
@@ -344,7 +354,9 @@ fn a_call_that_never_runs_drops_its_answer() {
             .borrow()
             .as_ref()
             .expect("an editor was made")
-            .call("click", Json::Null, move |_| drop(guard));
+            .call("click", Json::Null, move |_| {
+                let _ = &guard;
+            });
     });
     drop(app);
     PARTS.with(|parts| *parts.borrow_mut() = None);
@@ -408,18 +420,18 @@ fn a_call_made_while_calls_run_waits_for_the_next_tick() {
 
 #[test]
 fn an_option_may_be_left_out_and_a_raw_or_clashing_name_is_a_plain_key() {
-    let mut counter = Counter { clicks: 0 };
-    let called = Counter::COMMANDS.call(
+    let (mut counter, driver) = counter();
+    let called = driver.call(
         &mut counter,
         "glob",
-        json!({ "type": "kit", "plugin": 2, "returned": true }),
+        json!({ "type": "kit", "plugin": 2, "returned": true, "cx": 3, "returns": 4 }),
     );
-    assert_eq!(called, Ok(json!("kit:2:None:true")));
+    assert_eq!(called, Ok(json!("kit:2:None:true:3:4")));
     let module = Counter::COMMANDS.typescript();
     assert!(
         module.contains(
             "glob: { args: { type: string; plugin: number; args?: number | null; returned: \
-             boolean }; returns: string };"
+             boolean; cx: number; returns: number }; returns: string };"
         ),
         "{module}"
     );
@@ -567,10 +579,14 @@ impl<T: Clone + serde::Serialize + ts_rs::TS + 'static> Holder<T> {
     }
 }
 
+test_plugin!(Holder<u8>, Holder(7));
+
 #[test]
 fn a_generic_block_lists_its_commands_for_each_type() {
     let commands = Commands::<Holder<u8>>::methods();
     assert_eq!(commands.names().collect::<Vec<_>>(), ["held"]);
-    let mut holder = Holder(7_u8);
-    assert_eq!(commands.call(&mut holder, "held", Json::Null), Ok(json!(7)));
+    let (params, parts) = Parts::for_plugin::<Holder<u8>>().expect("no parameters to refuse");
+    let driver = Driver::of(&parts);
+    let mut holder = Holder::new(params, parts);
+    assert_eq!(driver.call(&mut holder, "held", Json::Null), Ok(json!(7)));
 }

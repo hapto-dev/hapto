@@ -39,6 +39,15 @@ for its page (`Values::value` in `hapto-bridge`, `Page::value` in
 `useCommand("learn_gain")`. An id that is not in its map is a compile error, so
 a renamed method fails the page's type check.
 
+A command that takes a `Channel<T>` streams messages to the page, as Tauri's
+channels do. Pass it `new Channel<T>(onmessage)` from this package, as in
+`run({ progress: new Channel<number>((done) => setDone(done)) })`. Each message
+reaches `onmessage` in the order the command sent it, and before the call
+resolves when the command sent it first. The channel stays open until the plugin
+no longer holds it, so a command may go on sending after it returns. Each call
+takes a channel of its own, because the end of the first call's channel closes
+it. The generated `commands.ts` imports `Channel`'s type from this package.
+
 The client sends `ready` after it starts listening, and again every second until
 a snapshot or a `reject` arrives. It holds its writes and calls until the
 snapshot arrives and then sends them in order, bounded as `src/held.ts` states

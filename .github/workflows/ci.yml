@@ -393,6 +393,11 @@ jobs:
         run: cargo test $PACKAGES $FEATURES --release --test alloc_gate --locked
       - name: Gate matrix (release)
         run: cargo test -p hapto-example-eq --no-default-features --features cabi --release --test matrix --test overflow --locked
+      # A build with the C interface alone runs the engine's code for an
+      # exporter that shows no editor, which the full build's tests don't
+      # reach.
+      - name: The engine with the C interface alone
+        run: cargo test -p hapto-host --no-default-features --features cabi --lib --locked
       # A host finds a module's entry points by name.
       - name: The VST3 module's entry points
         run: |

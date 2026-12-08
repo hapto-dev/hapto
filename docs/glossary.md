@@ -27,6 +27,14 @@ To make a learn target take the next controller that moves:
 [`Learn::arm`](../crates/learn/src/mappings.rs) names the target and what it
 takes (`Takes`). A new arm ends the last one.
 
+### Async command
+
+A [command](#command) written as an `async fn`, whose future runs on Hapto's
+tokio runtime, as Tauri runs an async command. It reaches the plugin through a
+[plugin handle](#plugin-handle), and streams its progress through a
+[channel](#channel)
+([the decision](decisions.md#d127-long-work-as-async-commands)).
+
 ### Audio-thread mark
 
 A debug-build mark an exporter raises around everything a block runs. Under it,
@@ -73,6 +81,15 @@ Two senses:
   newest legal message, which the next poll commits
   ([capture.rs](../crates/learn/src/capture.rs)).
 
+### Channel
+
+Two senses. A MIDI channel, one of the sixteen that a MIDI 1.0 message names
+([`hapto_midi::Channel`](../crates/midi/src/values.rs)). And a page's channel, a
+stream of messages from a [command](#command) to the page that called it, as
+Tauri's `ipc::Channel` is. The page passes `new Channel<T>()` as an argument,
+and the command takes a `hapto_host::ipc::Channel<T>`
+([channel.rs](../crates/host/src/commands/channel.rs)).
+
 ### Coarse, fine
 
 The two final states of a learn capture. An NRPN whose sender sends no low byte
@@ -86,8 +103,9 @@ Every other final capture is fine, an NRPN whose low byte arrived included
 
 A method of the plugin's that its page calls by name, one of the functions of
 the impl block that [`#[commands]`](../crates/host/src/lib.rs) marks and that
-`Plugin::COMMANDS` names. A call waits for the next [tick](#tick), which runs
-it with the plugin borrowed mutably, before `Plugin::idle` ([the
+`Plugin::COMMANDS` names. A call waits for the next [tick](#tick), which runs a
+plain command with the plugin borrowed mutably, before `Plugin::idle`, and
+starts an [async command](#async-command) on Hapto's runtime ([the
 decision](decisions.md#d126-commands-are-the-plugins-methods)).
 
 ### Dev host
@@ -338,6 +356,12 @@ itself, and the one sequence that orders what undo records. The parameter set
 makes it, so every part of one plugin shares one
 ([`RestoreClock`](../crates/params/src/clock.rs)).
 
+### Plugin handle
+
+A `PluginHandle<P>`, which any thread may keep, and which runs closures with the
+plugin at its next [tick](#tick), as Tauri's `AppHandle` runs code on an app's
+main thread ([handle.rs](../crates/host/src/handle.rs)).
+
 ### Room
 
 Two senses:
@@ -427,7 +451,8 @@ editor open or not. "Once per UI tick" means from that turn: Hapto first runs
 `Learn::poll`, `SessionUi::tick`, `History::tick` and the capture of the values
 `Parts::saved_value` made, through
 [`Driver::tick`](../crates/host/src/parts.rs), then runs the calls of the
-plugin's [commands](#command) that wait, and then calls
+plugin's [commands](#command) that wait and the closures that its
+[handles](#plugin-handle) sent, and then calls
 [`Plugin::idle`](../crates/host/src/plugin.rs).
 
 ### Tier

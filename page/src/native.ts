@@ -18,7 +18,8 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 const isString = (value: unknown): boolean => typeof value === "string";
 const anything = (): boolean => true;
-/** A u32, as a call id and a protocol version are on the wire. */
+/** A u32, as a call id, a channel id and a protocol version are on the
+    wire. */
 const isU32 = (value: unknown): boolean =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff;
 /** A position from 0 to 1, which the native side's type keeps it within. */
@@ -62,6 +63,8 @@ const SHAPES: Record<NativeMessage["type"], Fields> = {
   param: { type: anything, state: isParamState },
   value: { type: anything, state: isValueState },
   reply: { type: anything, call: isU32, result: isCallResult },
+  channel: { type: anything, channel: isU32, message: anything },
+  channelEnd: { type: anything, channel: isU32 },
   event: { type: anything, name: isString, payload: anything },
 };
 

@@ -76,7 +76,7 @@ fn each_signature_that_no_command_can_have_is_refused_with_its_reason() {
                     1
                 }
             ),
-            "a command can't be `async`",
+            "an async command takes `plugin: PluginHandle<Self>` in place of `self`",
         ),
         (
             quote!(
@@ -122,7 +122,7 @@ fn each_parameter_result_or_item_that_no_command_can_have_is_refused_with_its_re
                     name.into()
                 }
             ),
-            "a command's argument is owned",
+            "a command's parameter is owned",
         ),
         (
             quote!(
@@ -249,6 +249,20 @@ fn a_refused_block_is_kept_as_written_with_no_commands_and_no_check() {
         "no check, which would fail as well"
     );
     assert!(!text.contains("Command :: new"), "{text}");
+}
+
+#[test]
+fn an_async_command_runs_later_and_a_plain_one_now() {
+    let block = quote!(impl Panel {
+        fn version(&self) -> u32 { 1 }
+        async fn load(plugin: PluginHandle<Self>, path: String) -> Result<u32, String> {
+            Ok(1)
+        }
+    });
+    assert_eq!(refusals(quote!(), block.clone()), Vec::<String>::new());
+    let expanded = expand(quote!(), block).to_string();
+    assert_eq!(expanded.matches("Run :: Now").count(), 1, "{expanded}");
+    assert_eq!(expanded.matches("Run :: Later").count(), 1, "{expanded}");
 }
 
 #[test]

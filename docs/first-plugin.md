@@ -532,16 +532,21 @@ page writes doesn't wait, so a write that the page sends after a call and before
 that tick takes effect before the command runs, and a page that needs the write
 to come second awaits the call. An `Err` rejects the page's call with its text.
 The app writes the commands' types beside the parameter map, so a renamed method
-fails the page's type check, and `Commands::call` calls a command as the page
+fails the page's type check, and `Driver::call` calls a command as the page
 does, for a test, as the gain's own tests do. A type of the plugin's own that a
 command takes or returns derives `ts_rs::TS` beside serde's derives, so the
 plugin depends on `ts-rs = "12"`, the version that Hapto uses.
 
-A command returns at once, so long work, such as loading a file, runs on a
-thread of the plugin's own, which can tell the page how far it has come through
-a value the page binds. A command that shows a modal dialog holds the plugin
-while the dialog is open, so the host's calls that need the plugin are refused
-meanwhile, as they are during `idle`.
+A plain command returns at once. Long work, such as loading a file, goes in an
+`async fn` command, which runs on Hapto's tokio runtime as Tauri's async
+commands run on Tauri's, so the code between its awaits never runs on the host's
+threads. It takes a `PluginHandle<Self>` in place of `self`, whose `with` runs a
+closure with the plugin at its next tick, and a `hapto_host::ipc::Channel<T>`
+streams its progress to the page, which passes `new Channel<T>()` from
+`@hapto/page`. The [`commands` macro's docs](../crates/host/src/lib.rs) show
+one. A plain command, or a `with` closure, that shows a modal dialog holds the
+plugin while the dialog is open, so the host's calls that need the plugin are
+refused meanwhile, as they are during `idle`.
 
 A command has the same signature on every system, because the page's types must
 match on each, so the macro refuses a `#[cfg]` on a command. Code that differs

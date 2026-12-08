@@ -11,6 +11,13 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** `EditorParts::call` takes an `ipc::Reply`, which takes the
+  call's result and the messages of its channels, and a closure that takes the
+  result is one only when it is `FnMut`. The protocol is at version 5, with the
+  `channel` and `channelEnd` messages, so a page must be built again with the
+  plugin. `hapto_bridge::Call` carries the call's `Channels`. A test calls a
+  command with `Driver::call` in place of `Commands::call`, so it builds the
+  plugin from `Parts::for_plugin`.
 - **Breaking.** A page's commands are the plugin's own methods.
   `#[hapto_host::commands]` on an impl block makes each of its functions a
   command, and the plugin names the block with
@@ -20,7 +27,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   the page sends after a call and before that tick takes effect before the
   command runs, so a page awaits the call when the write must come second. A
   command's arguments cross as an object keyed by its parameter names, and
-  `Commands::call` calls one as the page does, for a test.
+  `Driver::call` calls one as the page does, for a test.
   `hapto_webview::Page::command`, `hapto_bridge::Commands` and
   `Refusals::panicked_commands` are gone. `hapto_bridge::Dispatcher::new` takes
   no commands, `Dispatcher::with_calls` hands the page's calls on, and each
@@ -33,7 +40,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   from `run("Lead")` to `run({ name: "Lead" })`, keyed by the parameter's name,
   and an `Option` parameter may be left out. A type of the plugin's own that a
   command takes or returns derives `ts_rs::TS` too, so the plugin depends on
-  `ts-rs = "12"`, and a test that calls `Commands::call` uses `serde_json`. A
+  `ts-rs = "12"`, and a test that calls `Driver::call` uses `serde_json`. A
   command's panic is now a fault of the instance, and a command that shows a
   modal dialog holds the plugin while it is open.
 - **Breaking.** The standalone app's `--param-map <file>` is now
@@ -237,6 +244,20 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- Long work as async commands, as Tauri has them. An `async fn` in the
+  `#[hapto_host::commands]` block runs on a tokio runtime of two workers that
+  Hapto starts once per plugin binary (`hapto_host::async_runtime`, with `spawn`
+  and `spawn_blocking`). It takes a `PluginHandle<Self>` in place of `self`,
+  whose `with` runs a closure with the plugin at its next tick and whose `post`
+  sends one with nothing to wait for, and a thread of the plugin's own keeps one
+  from its parts (`PluginHandle::of`). A command that takes a
+  `hapto_host::ipc::Channel<T>` streams messages to the page, which passes `new
+  Channel<T>()` from `@hapto/page`. Once the page is gone, a send succeeds and
+  drops the message, as Tauri's does, and `Channel::is_closed` says so for a
+  stream. The end of an instance aborts its async commands. `Driver::call` calls
+  a command in a test, an async one included, `Driver::messages` takes what its
+  channels sent, and `Driver::run_posted` runs the closures that a test's plugin
+  sent.
 - `hapto-params`: parameters declared once and checked by a builder, with one
   atomic store per parameter in real units. Every write snaps to the parameter's
   kind, never stores a non-finite value, and names its origin, which alone

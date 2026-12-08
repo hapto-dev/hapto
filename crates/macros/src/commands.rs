@@ -1,10 +1,13 @@
 //! `#[commands]`: the functions of a plugin's impl block as its commands. It
 //! keeps the block as it is and writes `hapto_host::CommandMethods` for its
-//! type, whose list holds, for each command, its name, its doc comment, a
-//! call that decodes the page's arguments, runs it and encodes its result,
-//! and a function that writes its TypeScript. For a block that isn't generic
-//! it also writes a check, run while compiling, that the plugin's
-//! `Plugin::COMMANDS` names the block.
+//! type, whose list holds, for each command, its name, its doc comment, how
+//! it runs, and a function that writes its TypeScript. A plain command's run
+//! decodes the page's arguments, runs it and encodes its result, and an async
+//! one's decodes the arguments and returns a future that runs it and encodes
+//! its result. Each parameter's type picks where its value comes from, the
+//! page's arguments or Hapto, through the kinds in `hapto_host::__private`.
+//! For a block that isn't generic the macro also writes a check, run while
+//! compiling, that the plugin's `Plugin::COMMANDS` names the block.
 //!
 //! A refusal leaves the block, or the function, as it was written, with the
 //! errors beside it, so the compiler reports only the refusal and not the
@@ -75,10 +78,20 @@ pub(crate) fn expand(attr: Tokens, item: Tokens) -> Tokens {
     }
     let self_ty = &block.self_ty;
     let (impl_generics, _, where_clause) = block.generics.split_for_impl();
+    // The `use` brings in the kinds through which method lookup picks each
+    // parameter's source and each result's encoding, for every command of
+    // the list.
     let methods = |list: &[Tokens]| {
         quote! {
             impl #impl_generics ::hapto_host::CommandMethods for #self_ty #where_clause {
-                const LIST: &'static [::hapto_host::__private::Command<Self>] = &[#(#list),*];
+                const LIST: &'static [::hapto_host::__private::Command<Self>] = {
+                    #[allow(unused_imports)]
+                    use ::hapto_host::__private::{
+                        ChannelKind as _, HandleKind as _, JsonKind as _, ResultKind as _,
+                        ValueKind as _,
+                    };
+                    &[#(#list),*]
+                };
             }
         }
     };
@@ -115,11 +128,50 @@ struct Param<'a> {
 struct Command<'a> {
     name: &'a Ident,
     docs: String,
-    /// Whether it takes `&self` or `&mut self`.
-    receiver: bool,
+    shape: Shape,
     params: Vec<Param<'a>>,
     /// The type of its result.
     output: Tokens,
+}
+
+/// How a command runs, which its signature says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// A plain method, which takes `&self` or `&mut self` and returns at once.
+    Method,
+    /// A plain associated function, which takes no `self` and returns at
+    /// once.
+    Function,
+    /// An `async fn`, which takes no `self` and runs on the runtime.
+    Async,
+}
+
+impl Shape {
+    /// Reads the shape of the command whose signature is `sig`.
+    fn read(sig: &Signature) -> Result<Shape, Error> {
+        let Some(receiver) = sig.receiver() else {
+            return Ok(if sig.asyncness.is_some() {
+                Shape::Async
+            } else {
+                Shape::Function
+            });
+        };
+        if receiver.reference.is_none() || receiver.colon_token.is_some() {
+            return Err(Error::new_spanned(
+                receiver,
+                "a command takes `&self`, `&mut self` or no receiver",
+            ));
+        }
+        if sig.asyncness.is_some() {
+            return Err(Error::new_spanned(
+                receiver,
+                "an async command takes `plugin: PluginHandle<Self>` in place of `self`, \
+                 because the plugin is free while the command waits, and \
+                 `plugin.with(|this| ...)` runs code with it at its next tick",
+            ));
+        }
+        Ok(Shape::Method)
+    }
 }
 
 impl<'a> Command<'a> {
@@ -135,26 +187,19 @@ impl<'a> Command<'a> {
         }
         let sig = &function.sig;
         refuse_shape(sig)?;
-        let mut receiver = false;
-        let mut params = Vec::new();
-        for input in &sig.inputs {
-            match input {
-                FnArg::Receiver(taken) => {
-                    if taken.reference.is_none() || taken.colon_token.is_some() {
-                        return Err(Error::new_spanned(
-                            taken,
-                            "a command takes `&self`, `&mut self` or no receiver",
-                        ));
-                    }
-                    receiver = true;
-                }
-                FnArg::Typed(param) => params.push(Param::read(param)?),
-            }
-        }
+        let shape = Shape::read(sig)?;
+        let params = sig
+            .inputs
+            .iter()
+            .filter_map(|input| match input {
+                FnArg::Typed(param) => Some(Param::read(param)),
+                FnArg::Receiver(_) => None,
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Command {
             name: &sig.ident,
             docs: docs(function),
-            receiver,
+            shape,
             params,
             output: output(&sig.output)?,
         })
@@ -165,96 +210,140 @@ impl<'a> Command<'a> {
         let name = self.name;
         let text = name.unraw().to_string();
         let docs = &self.docs;
-        let call = self.call(&text);
+        let run = if self.shape == Shape::Async {
+            self.later(&text)
+        } else {
+            self.now(&text)
+        };
         let signature = self.signature();
         quote_spanned! {name.span()=>
-            ::hapto_host::__private::Command::new(#text, #docs, #call, #signature)
+            ::hapto_host::__private::Command::new(#text, #docs, #run, #signature)
         }
     }
 
-    /// Writes the call: a closure that decodes the arguments, runs the
-    /// command on the plugin and encodes its result.
-    fn call(&self, text: &str) -> Tokens {
-        // Names of the macro's own, which no name of the plugin's can clash
-        // with.
-        let plugin = Ident::new("plugin", Span::mixed_site());
-        let args = Ident::new("args", Span::mixed_site());
-        let returned = Ident::new("returned", Span::mixed_site());
-        let decode = if self.params.is_empty() {
-            quote!(::hapto_host::__private::Args::none(#text, #args)?;)
-        } else {
-            let takes = self.params.iter().map(|Param { name, ty, .. }| {
-                let key = name.unraw().to_string();
-                let take = quote_spanned!(ty.span()=> #args.take::<#ty>(#key)?);
-                quote!(let #name: #ty = #take;)
-            });
-            quote! {
-                let mut #args = ::hapto_host::__private::Args::new(#text, #args)?;
-                #(#takes)*
-                #args.finish()?;
-            }
+    /// Writes a plain command's run: a closure that decodes the arguments,
+    /// runs the command on the plugin and encodes its result.
+    fn now(&self, text: &str) -> Tokens {
+        let (plugin, args, cx, returned) = (own("plugin"), own("args"), own("cx"), own("returned"));
+        let decode = self.decode(text);
+        let call = self.call();
+        let encode = self.encode(text);
+        quote! {
+            ::hapto_host::__private::Run::Now(
+                |#plugin: &mut Self,
+                 #args: ::hapto_host::__private::Json,
+                 #cx: &mut ::hapto_host::__private::Context<Self>|
+                 -> ::std::result::Result<::hapto_host::__private::Json, ::std::string::String> {
+                    #decode
+                    let #returned = #call;
+                    #encode
+                },
+            )
+        }
+    }
+
+    /// Writes an async command's run: a closure that decodes the arguments
+    /// and returns the future that runs the command and encodes its result.
+    fn later(&self, text: &str) -> Tokens {
+        let (args, cx, returned) = (own("args"), own("cx"), own("returned"));
+        let decode = self.decode(text);
+        let call = self.call();
+        let encode = self.encode(text);
+        // Spanned to the command, so an error that its future isn't `Send`
+        // points at it.
+        let task = quote_spanned! {self.name.span()=>
+            ::std::boxed::Box::pin(async move {
+                let #returned = #call.await;
+                #encode
+            })
         };
+        quote! {
+            ::hapto_host::__private::Run::Later(
+                |#args: ::hapto_host::__private::Json,
+                 #cx: &mut ::hapto_host::__private::Context<Self>|
+                 -> ::std::result::Result<::hapto_host::__private::Task, ::std::string::String> {
+                    #decode
+                    ::std::result::Result::Ok(#task)
+                },
+            )
+        }
+    }
+
+    /// Writes the decoding of the call's arguments into the command's
+    /// parameters, each through the kind that its type picks.
+    fn decode(&self, text: &str) -> Tokens {
+        let (args, cx) = (own("args"), own("cx"));
+        let takes = self.params.iter().map(|Param { name, ty, .. }| {
+            let key = name.unraw().to_string();
+            let take = quote_spanned! {ty.span()=>
+                (&::std::marker::PhantomData::<#ty>)
+                    .param_kind()
+                    .take(&mut #args, #cx, #key)?
+            };
+            quote!(let #name: #ty = #take;)
+        });
+        quote! {
+            let mut #args = ::hapto_host::__private::Args::new(#text, #args)?;
+            #(#takes)*
+            #args.finish()?;
+        }
+    }
+
+    /// Writes the command's call, `Self::name(...)`, with the plugin first
+    /// for a method.
+    fn call(&self) -> Tokens {
         let name = self.name;
         let names = self.params.iter().map(|param| param.name);
-        let run = if self.receiver {
+        if self.shape == Shape::Method {
+            let plugin = own("plugin");
             quote!(Self::#name(#plugin, #(#names),*))
         } else {
             quote!(Self::#name(#(#names),*))
-        };
+        }
+    }
+
+    /// Writes the encoding of the command's result.
+    fn encode(&self, text: &str) -> Tokens {
         let output = &self.output;
-        let encode = quote_spanned! {output.span()=>
+        let returned = own("returned");
+        quote_spanned! {output.span()=>
             (&::std::marker::PhantomData::<#output>).output_kind().encode(#text, #returned)
-        };
-        quote! {
-            |#plugin: &mut Self,
-             #args: ::hapto_host::__private::Json|
-             -> ::std::result::Result<::hapto_host::__private::Json, ::std::string::String> {
-                // Method lookup picks `ResultKind`'s `output_kind` for a
-                // `Result` and `ValueKind`'s for any other type.
-                #[allow(unused_imports)]
-                use ::hapto_host::__private::{ResultKind as _, ValueKind as _};
-                #decode
-                let #returned = #run;
-                #encode
-            }
         }
     }
 
     /// Writes the signature: a closure that returns the command's arguments
-    /// and result as TypeScript.
+    /// and result as TypeScript. A parameter that Hapto passes in has none.
     fn signature(&self) -> Tokens {
-        let types = Ident::new("types", Span::mixed_site());
-        let marker = Ident::new("marker", Span::mixed_site());
-        let args = if self.params.is_empty() {
-            quote!(::std::string::String::from("void"))
-        } else {
-            let fields = self.params.iter().map(|param| {
-                let key = format!(
-                    "{}{}",
-                    param.name.unraw(),
-                    if param.optional { "?" } else { "" }
-                );
-                let ty = param.ty;
-                quote!(::std::format!("{}: {}", #key, #types.of::<#ty>()))
-            });
-            quote!(::std::format!("{{ {} }}", [#(#fields),*].join("; ")))
-        };
+        let (types, marker, returns) = (own("types"), own("marker"), own("returns"));
+        let fields = self.params.iter().map(|param| {
+            let key = format!(
+                "{}{}",
+                param.name.unraw(),
+                if param.optional { "?" } else { "" }
+            );
+            let ty = param.ty;
+            quote! {
+                (&::std::marker::PhantomData::<#ty>)
+                    .param_kind()
+                    .typescript(::std::marker::PhantomData::<#ty>, #types)
+                    .map(|written| ::std::format!("{}: {}", #key, written))
+            }
+        });
         let output = &self.output;
         quote! {
             |#types: &mut ::hapto_host::__private::TypeScript| -> ::std::string::String {
-                // Method lookup picks `ResultKind`'s `output_kind` for a
-                // `Result` and `ValueKind`'s for any other type.
-                #[allow(unused_imports)]
-                use ::hapto_host::__private::{ResultKind as _, ValueKind as _};
                 let #marker = ::std::marker::PhantomData::<#output>;
-                ::std::format!(
-                    "{{ args: {}; returns: {} }}",
-                    #args,
-                    (&#marker).output_kind().returns(#marker, #types),
-                )
+                let #returns = (&#marker).output_kind().returns(#marker, #types);
+                ::hapto_host::__private::signature(::std::vec![#(#fields),*], &#returns)
             }
         }
     }
+}
+
+/// Returns the identifier `name`, the macro's own, which no name of the
+/// plugin's can clash with.
+fn own(name: &str) -> Ident {
+    Ident::new(name, Span::mixed_site())
 }
 
 impl<'a> Param<'a> {
@@ -276,8 +365,9 @@ impl<'a> Param<'a> {
         match ty {
             Type::Reference(_) => Err(Error::new_spanned(
                 ty,
-                "a command's argument is owned, because it is decoded from the page's JSON, so \
-                 take a `String` in place of a `&str` and a `Vec<T>` in place of a `&[T]`",
+                "a command's parameter is owned, because Hapto decodes it from the page's JSON \
+                 or passes it in, so take a `String` in place of a `&str`, a `Vec<T>` in place \
+                 of a `&[T]`, and a `PluginHandle<Self>` or a `Channel<T>` itself",
             )),
             Type::ImplTrait(_) => Err(Error::new_spanned(
                 ty,
@@ -318,8 +408,7 @@ fn adds_cfg(meta: &Meta) -> bool {
         .map_or(true, |parts| parts.iter().skip(1).any(adds_cfg))
 }
 
-/// Refuses what no command can be: generic, `async`, `unsafe`, `extern` or
-/// variadic.
+/// Refuses what no command can be: generic, `unsafe`, `extern` or variadic.
 fn refuse_shape(sig: &Signature) -> Result<(), Error> {
     let generics = &sig.generics.params;
     let refused = if generics
@@ -335,11 +424,6 @@ fn refuse_shape(sig: &Signature) -> Result<(), Error> {
             generics.span(),
             "a command takes no lifetime parameters, so leave them out, as in \
              `fn name(&self) -> &str`",
-        ))
-    } else if let Some(token) = &sig.asyncness {
-        Some((
-            token.span(),
-            "a command can't be `async`, because it returns at once",
         ))
     } else if let Some(token) = &sig.unsafety {
         Some((token.span(), "a command can't be `unsafe`"))

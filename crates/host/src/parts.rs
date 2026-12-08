@@ -3,9 +3,13 @@
 //! an engine runs the parts through.
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::ops::DerefMut;
+use std::panic;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::task::{Context as TaskContext, Poll, Wake, Waker};
+use std::thread::{self, Thread};
 
 use hapto_learn::{Config, Learn, LearnAudio};
 use hapto_params::{DeclError, Declaration, ParamSet, Params, UiParams, Value};
@@ -13,8 +17,12 @@ use hapto_session::{Session, SessionError, SessionUi};
 use hapto_undo::{Bound, History};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value as Json;
 
-use crate::{Plugin, PluginInfo, SavedState};
+use crate::commands::private::{Begun, Context, Opening, Task};
+use crate::handle;
+use crate::mailbox::{Mailbox, Panic, Returned};
+use crate::{Plugin, PluginInfo, SavedState, async_runtime};
 
 mod run_time;
 mod saved;
@@ -125,6 +133,22 @@ pub struct Parts {
     /// The plugin's info: whether it declares MIDI input, which learn
     /// needs, and what its editor's parts hold.
     info: PluginInfo,
+    /// What other threads send to the instance's main thread.
+    mailbox: Arc<Mailbox>,
+}
+
+/// Raises `panic` again, as a test with no host does with a closure's panic.
+fn raise(panic: Panic) {
+    panic::resume_unwind(panic)
+}
+
+/// Wakes the thread that waits in [`Driver::call`].
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
 }
 
 /// The parts a tick runs.
@@ -210,8 +234,14 @@ impl Parts {
             }),
             set,
             info: P::INFO,
+            mailbox: Arc::new(Mailbox::new::<P>()),
         };
         Ok((params, parts))
+    }
+
+    /// Returns the mailbox that the plugin's handles send to.
+    pub(crate) fn mailbox(&self) -> &Arc<Mailbox> {
+        &self.mailbox
     }
 
     /// Returns the parameter set, which the host lists.
@@ -543,7 +573,10 @@ impl Parts {
 /// it runs over each block's MIDI before the processor. So a plugin never
 /// ticks its parts and its processor never runs learn. It is public for a
 /// test that builds a plugin with no host, which does both as the engine
-/// would. Clones share the link.
+/// would. Such a test also calls the plugin's commands with
+/// [`call`](Self::call), reads what their channels sent with
+/// [`messages`](Self::messages), and runs what the plugin's handles sent with
+/// [`run_posted`](Self::run_posted). Clones share the link.
 ///
 /// # Examples
 ///
@@ -580,6 +613,22 @@ impl Parts {
 #[derive(Debug, Clone)]
 pub struct Driver {
     ticked: Weak<Ticked>,
+    /// What other threads send to the instance's main thread, which outlives
+    /// the parts.
+    mailbox: Arc<Mailbox>,
+    /// What the channels of the commands that it called sent.
+    heard: Rc<RefCell<Heard>>,
+}
+
+/// What the channels of the commands that a [`Driver`] called sent, until a
+/// test takes it.
+#[derive(Debug, Default)]
+struct Heard {
+    /// The page's number for each channel that is open, by the channel's
+    /// number among the instance's channels.
+    pages: HashMap<u64, u32>,
+    /// Each channel's messages, in order, by the page's number for it.
+    messages: HashMap<u32, Vec<Json>>,
 }
 
 impl Driver {
@@ -589,6 +638,183 @@ impl Driver {
     pub fn of(parts: &Parts) -> Driver {
         Driver {
             ticked: Rc::downgrade(&parts.ticked),
+            mailbox: Arc::clone(&parts.mailbox),
+            heard: Rc::default(),
+        }
+    }
+
+    /// Calls the plugin's command `command` with `args`, as a page's call
+    /// does, and returns its result. It is for a test, which has no host to
+    /// tick the plugin. `args` is an object keyed by the command's parameter
+    /// names, or `null` for a command that takes none.
+    ///
+    /// The call goes through the instance's own mailbox, as the engine's
+    /// does, so a handle that the command takes, or that the plugin keeps
+    /// from its parts, works as it does in a host, and lives past the call.
+    /// An async command's future runs on the calling thread until it ends,
+    /// with the [runtime](crate::async_runtime) entered, so it may call
+    /// tokio's own functions as it would on the runtime. Each closure that a
+    /// handle sends to the plugin's tick runs with `plugin` as the future
+    /// waits for it, and the closures that wait when the command ends run
+    /// before the call returns, as the same tick would run them. A channel
+    /// that the arguments name, as the text `"__CHANNEL__:1"` that a page's
+    /// `Channel` serializes as, keeps the command's messages for
+    /// [`messages`](Self::messages). A test's channel never closes, so a
+    /// command that streams until its page is gone is a plain command that
+    /// keeps its channel, whose messages a test reads after each tick.
+    ///
+    /// It is for a test with no host. An editor's parts made from the same
+    /// parts take the messages instead.
+    ///
+    /// Thread: main.
+    ///
+    /// # Errors
+    ///
+    /// The text that the page's call would reject with: the command's error,
+    /// or why its arguments don't fit, or that the plugin has no command of
+    /// that name.
+    ///
+    /// # Panics
+    ///
+    /// When the command panics, or a closure that a handle sends does, and
+    /// when `P` isn't the plugin that the parts were made for.
+    ///
+    /// # Examples
+    ///
+    /// A test that calls a plugin's command, as the
+    /// [`Commands`](crate::Commands) example does.
+    pub fn call<P: Plugin>(
+        &self,
+        plugin: &mut P,
+        command: &str,
+        args: Json,
+    ) -> Result<Json, String> {
+        self.mailbox.check::<P>();
+        let mut cx = Context::new(&self.mailbox);
+        let begun = P::COMMANDS.begin(plugin, command, args, &mut cx);
+        self.listen(cx.into_opened());
+        let result = match begun {
+            Begun::Done(result) => result,
+            Begun::Running(task) => self.drive(task, plugin),
+        };
+        self.run_posted(plugin);
+        result
+    }
+
+    /// Takes the messages that the commands that it called sent through the
+    /// channel that the test numbered `channel`, in the order they were
+    /// sent. A channel that a command keeps goes on sending, so a later call
+    /// takes what it sent since.
+    ///
+    /// Thread: main.
+    ///
+    /// # Examples
+    ///
+    /// A command's progress, read back by a test:
+    ///
+    /// ```
+    #[doc = include_str!("../doc/commands.rs")]
+    /// use hapto_host::ipc::Channel;
+    /// use hapto_host::{Commands, Driver, Plugin};
+    ///
+    /// struct Counter;
+    ///
+    /// #[hapto_host::commands]
+    /// impl Counter {
+    ///     /// Counts to `to`, and reports each number.
+    ///     async fn count(to: u32, progress: Channel<u32>) -> Result<u32, String> {
+    ///         for number in 1..=to {
+    ///             progress.send(number)?;
+    ///         }
+    ///         Ok(to)
+    ///     }
+    /// }
+    ///
+    /// impl Plugin for Counter {
+    ///     const COMMANDS: Commands<Self> = Commands::methods();
+    ///     // ...
+    /// #   rest_of_plugin!(Counter);
+    /// }
+    ///
+    /// let (params, parts) = Parts::for_plugin::<Counter>()?;
+    /// let driver = Driver::of(&parts);
+    /// let mut counter = Counter::new(params, parts);
+    /// let args = serde_json::json!({ "to": 3, "progress": "__CHANNEL__:1" });
+    /// assert_eq!(driver.call(&mut counter, "count", args), Ok(3.into()));
+    /// assert_eq!(driver.messages(1), [1, 2, 3]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn messages(&self, channel: u32) -> Vec<Json> {
+        self.hear();
+        self.heard
+            .borrow_mut()
+            .messages
+            .remove(&channel)
+            .unwrap_or_default()
+    }
+
+    /// Keeps the page's number of each channel in `opened`, under which the
+    /// channel's messages go.
+    fn listen(&self, opened: Vec<Opening>) {
+        let mut heard = self.heard.borrow_mut();
+        for opening in opened {
+            heard.pages.insert(opening.number, opening.page);
+        }
+    }
+
+    /// Takes what the channels sent back, and keeps each message under its
+    /// channel's number on the page.
+    fn hear(&self) {
+        let mut heard = self.heard.borrow_mut();
+        for returned in self.mailbox.take_returned() {
+            match returned {
+                Returned::Message { channel, message } => {
+                    if let Some(&page) = heard.pages.get(&channel) {
+                        heard.messages.entry(page).or_default().push(message);
+                    }
+                }
+                Returned::End { channel } => {
+                    heard.pages.remove(&channel);
+                }
+                Returned::Finished { .. } => {}
+            }
+        }
+    }
+
+    /// Runs the closures that the plugin's [handles](crate::PluginHandle)
+    /// sent to its tick since the last call, in the order they were sent,
+    /// with `plugin`. The engine's tick runs them after the page's calls and
+    /// before [`Plugin::idle`], and a test with no host runs them with this.
+    /// The [`PluginHandle`](crate::PluginHandle) example shows one.
+    ///
+    /// Thread: main.
+    ///
+    /// # Panics
+    ///
+    /// When a closure panics, and when `P` isn't the plugin that the parts
+    /// were made for.
+    pub fn run_posted<P: 'static>(&self, plugin: &mut P) {
+        self.mailbox.check::<P>();
+        handle::run_posted(&self.mailbox, plugin, raise);
+    }
+
+    /// Polls `task` on the calling thread until it ends, with the runtime
+    /// entered, and runs each closure that a handle sends to the plugin's
+    /// tick with `plugin` as it waits. The thread sleeps until the task or
+    /// the mailbox wakes it.
+    fn drive<P: 'static>(&self, mut task: Task, plugin: &mut P) -> Result<Json, String> {
+        let _runtime = async_runtime::enter();
+        let waker = Waker::from(Arc::new(Unpark(thread::current())));
+        let _waiting = self.mailbox.wake_on_arrival(waker.clone());
+        let mut context = TaskContext::from_waker(&waker);
+        loop {
+            if let Poll::Ready(result) = task.as_mut().poll(&mut context) {
+                return result;
+            }
+            if handle::run_posted(&self.mailbox, plugin, raise) == 0 {
+                // `park` returns at once for a wake that came since the poll.
+                thread::park();
+            }
         }
     }
 
@@ -602,7 +828,9 @@ impl Driver {
     }
 
     /// Runs one main-thread tick of every part, in the one order that works.
-    /// Once the parts are dropped, it does nothing.
+    /// Once the parts are dropped, it does nothing. It runs none of the
+    /// closures that the plugin's handles sent, which
+    /// [`run_posted`](Self::run_posted) runs.
     ///
     /// The order:
     ///

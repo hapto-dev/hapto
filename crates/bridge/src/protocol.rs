@@ -13,7 +13,7 @@ use ts_rs::TS;
 /// [crate overview](crate) describes the handshake. A test fails when the
 /// message shapes change and this does not (`tests/protocol_version.rs`); a
 /// change to what decodes has no such test, so it is raised by hand.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// A message from the page.
 ///
@@ -202,6 +202,22 @@ pub enum NativeMessage {
         call: u32,
         /// What the command returned.
         result: CallResult,
+    },
+    /// A message that a command sent through one of the page's channels,
+    /// which the page hands to the channel's `onmessage`.
+    Channel {
+        /// The page's number for the channel, as the call's arguments named
+        /// it.
+        channel: u32,
+        /// The message.
+        #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
+        message: serde_json::Value,
+    },
+    /// The end of one of the page's channels, which the native side no longer
+    /// holds, so the page frees it.
+    ChannelEnd {
+        /// The page's number for the channel.
+        channel: u32,
     },
     /// Something happened that has no current value to hold (a learn
     /// captured a controller, a preset finished loading).

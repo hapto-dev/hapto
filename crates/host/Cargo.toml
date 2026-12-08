@@ -78,6 +78,9 @@ serde_json.workspace = true
 # The TypeScript of the plugin's commands, which the standalone app writes for
 # the page.
 ts-rs.workspace = true
+# The runtime that runs the plugin's async commands, and the one-shot channel
+# that returns a closure's result from the plugin's tick.
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
 vst3 = { workspace = true, optional = true }
 # The host's window an editor opens in, as every toolkit takes one.
 raw-window-handle.workspace = true
@@ -142,6 +145,10 @@ objc2-foundation.workspace = true
 # A plugin's commands, which the standalone exporter's tick runs.
 [[test]]
 name = "commands"
+required-features = ["standalone"]
+
+[[test]]
+name = "async_commands"
 required-features = ["standalone"]
 
 # The Audio Units view's tests, which run on the main thread, because AppKit

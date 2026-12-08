@@ -751,6 +751,7 @@ fn first(kept: &Kept) -> (String, Value, Answer) {
         command,
         args,
         answer,
+        ..
     } = kept.borrow_mut().remove(0);
     (command, args, answer)
 }
@@ -867,6 +868,94 @@ fn an_answer_for_a_page_session_that_ended_is_dropped() {
 }
 
 #[test]
+fn a_calls_channel_messages_go_in_order_with_its_reply_and_after_it() {
+    let (mut plugin, kept) = keeping();
+    plugin.page_sends(ready(PROTOCOL_VERSION));
+    plugin.page_got();
+    plugin.page_sends(invoke(1, "load", json!({ "progress": "__CHANNEL__:4" })));
+    let Call {
+        answer, channels, ..
+    } = kept.borrow_mut().remove(0);
+    assert!(channels.message(4, json!("decoding")), "the page listens");
+    answer.send(Ok(json!("loaded")));
+    assert!(plugin.page_got().is_empty(), "nothing before the tick");
+    plugin.native.tick();
+    assert!(channels.message(4, json!("still watching")));
+    channels.end(4);
+    plugin.native.tick();
+    assert_eq!(
+        plugin.page_got(),
+        [
+            NativeMessage::Channel {
+                channel: 4,
+                message: json!("decoding")
+            },
+            NativeMessage::Reply {
+                call: 1,
+                result: CallResult::Ok {
+                    value: json!("loaded")
+                }
+            },
+            NativeMessage::Channel {
+                channel: 4,
+                message: json!("still watching")
+            },
+            NativeMessage::ChannelEnd { channel: 4 },
+        ]
+    );
+}
+
+#[test]
+fn a_channel_message_for_a_page_session_that_ended_is_dropped_and_says_so() {
+    let (mut plugin, kept) = keeping();
+    plugin.page_sends(ready(PROTOCOL_VERSION));
+    plugin.page_sends(invoke(1, "load", json!({ "progress": "__CHANNEL__:1" })));
+    let Call {
+        answer, channels, ..
+    } = kept.borrow_mut().remove(0);
+    answer.send(Ok(Value::Null));
+    // The page reloads, and the next page opens a channel of the same id.
+    plugin.page_sends(ready(PROTOCOL_VERSION));
+    plugin.page_got();
+    assert!(!channels.message(1, json!("the earlier page's")));
+    channels.end(1);
+    plugin.native.tick();
+    assert!(plugin.page_got().is_empty());
+}
+
+#[test]
+fn a_channel_of_a_page_session_that_was_ended_takes_nothing() {
+    let (mut plugin, kept) = keeping();
+    plugin.page_sends(ready(PROTOCOL_VERSION));
+    plugin.page_sends(invoke(1, "meter", json!({ "levels": "__CHANNEL__:2" })));
+    plugin.page_got();
+    let Call {
+        answer, channels, ..
+    } = kept.borrow_mut().remove(0);
+    answer.send(Ok(Value::Null));
+    // The host closes the editor, which ends the page session and keeps the
+    // dispatcher for the next open.
+    plugin.native.end_session();
+    assert!(!channels.message(2, json!(0.5)), "the page is gone");
+    plugin.native.tick();
+    assert!(plugin.page_got().is_empty());
+}
+
+#[test]
+fn a_channel_of_a_dispatcher_that_was_dropped_takes_nothing() {
+    let (mut plugin, kept) = keeping();
+    plugin.page_sends(ready(PROTOCOL_VERSION));
+    plugin.page_sends(invoke(1, "meter", json!({ "levels": "__CHANNEL__:2" })));
+    let Call {
+        answer, channels, ..
+    } = kept.borrow_mut().remove(0);
+    // The host releases the editor's view, which drops its dispatcher.
+    drop(plugin);
+    assert!(!channels.message(2, json!(0.5)), "nothing queues for it");
+    answer.send(Ok(Value::Null));
+}
+
+#[test]
 fn an_answer_dropped_unsent_answers_with_an_error() {
     let (mut plugin, kept) = keeping();
     plugin.page_sends(ready(PROTOCOL_VERSION));
@@ -931,6 +1020,8 @@ fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
                     NativeMessage::Param { .. } => "param",
                     NativeMessage::Value { .. } => "value",
                     NativeMessage::Reply { .. } => "reply",
+                    NativeMessage::Channel { .. } => "channel",
+                    NativeMessage::ChannelEnd { .. } => "channelEnd",
                     NativeMessage::Event { .. } => "event",
                 })
                 .collect();

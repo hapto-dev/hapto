@@ -254,7 +254,7 @@ fn the_page_s_learn_command_arms_learn_and_idle_shows_it() {
     // The page's button calls the command, which the tick runs after the
     // parts' tick and before idle.
     driver.tick();
-    let armed = Gain::COMMANDS.call(&mut plugin, "learn_gain", Json::Null);
+    let armed = driver.call(&mut plugin, "learn_gain", Json::Null);
     assert_eq!(armed, Ok(Json::Null));
     plugin.idle();
     assert_eq!(plugin.learn_state(), "armed");

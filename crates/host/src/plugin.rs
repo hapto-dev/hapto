@@ -293,10 +293,12 @@ pub trait Plugin: Sized + 'static {
     ///
     /// Hapto's own work comes first, in the same tick: when the plugin keeps
     /// its [`Parts`], Hapto [ticks](crate::Driver::tick) them, which applies a
-    /// session the host's load restored and runs undo and learn, and then it
-    /// runs the calls of the plugin's [commands](Self::COMMANDS) that its
-    /// editors made. So `idle` sees a restore applied, a learned mapping
-    /// committed and what the commands did. Afterwards the exporter tells the
+    /// session the host's load restored and runs undo and learn. Then it runs
+    /// the calls of the plugin's [commands](Self::COMMANDS) that its editors
+    /// made, and the closures that the plugin's
+    /// [handles](crate::PluginHandle) sent. So `idle` sees a restore applied,
+    /// a learned mapping committed and what the commands and the closures
+    /// did. Afterwards the exporter tells the
     /// host of the edits the plugin made. A tick that meets the plugin busy
     /// in a call of its own runs none of it, and the next tick runs all of
     /// it.
@@ -572,8 +574,10 @@ pub trait Plugin: Sized + 'static {
     ///
     /// A page's call waits for the plugin's next tick, which runs the command
     /// with the plugin borrowed mutably, after Hapto's own tick and before
-    /// [`idle`](Self::idle), so idle sees what it did. A command returns at
-    /// once. The standalone app writes the page's TypeScript for them.
+    /// [`idle`](Self::idle), so idle sees what it did. A plain command returns
+    /// at once, and an async one's future runs on Hapto's
+    /// [runtime](crate::async_runtime). The standalone app writes the page's
+    /// TypeScript for them.
     ///
     /// # Examples
     ///

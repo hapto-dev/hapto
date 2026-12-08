@@ -2034,6 +2034,77 @@ owner accepted that, because the tick tells the page what the command changed,
 so a control ends on what the plugin holds, and the docs now say that a page
 awaits a call when a write must follow it.
 
+### D127. Long work as async commands
+
+[The decision](decisions.md#d127-long-work-as-async-commands)
+
+Queued on 2026-12-07 as P12, when the owner chose to ship P10 with plain
+commands only, after a `Task` of work then steps was built and dropped. The
+queue's plan was a main-thread executor of Hapto's own, polled at the plugin's
+tick, with a context named `Cx`.
+
+On 2026-12-07, before the build, the owner asked that Hapto not solve again what
+Tauri has solved, and chose with Tauri's answers in hand. Tauri runs a plain
+command on the main thread and spawns an async one on its tokio runtime, which
+an app may replace, reaches the main thread with
+`AppHandle::run_on_main_thread`, and streams progress through `ipc::Channel`,
+which the page makes and passes as an argument. The owner chose these:
+
+- An async command's future runs on a tokio runtime, as Tauri's does, in place
+  of the planned main-thread executor.
+- Progress streams through a `Channel<T>`, as Tauri's does, in this change, in
+  place of a later one or of bound values alone.
+- The handle is `PluginHandle<Self>`, after Tauri's `AppHandle`, in place of
+  `Cx<Self>`.
+
+The owner then asked how often a plugin's author would type `PluginHandle`, and
+whether `Cx` would be cleaner. It is typed once in each async command's
+signature and once where a thread keeps one, and the code that uses it reads the
+variable's own name, as a Tauri command's `app: AppHandle` does, so the name
+stayed. The macro knows the handle and a channel by their types rather than by
+their written names, as Tauri knows `AppHandle` and `State` through a trait, so
+an alias of either works.
+
+On 2026-12-07 three reviewers audited the change before its pull request, one
+each for correctness, design and docs, and code quality and tests. They found
+that a plain command's channel messages reached the page after its result, that
+the editor's parts said no command ran while a handle's closure did, and that a
+channel went on queuing messages for an editor that the host had closed while
+its sends never failed. They found that a release from inside a tick never
+closed the mailbox, that `Commands::call` gave a command a handle that ended
+with the call and never ran a kept handle's closures, that `JoinError` dropped
+the panic's message, and that one test could fail on a slow machine. All were
+fixed, and the mailbox and the queue of what returns to the main thread became
+one closable list each in one mailbox for each instance. The owner chose these:
+
+- Tests call a command through `Driver::call`, on the instance's own mailbox, in
+  place of `Commands::call`, as Tauri tests through a mock app that holds the
+  real state.
+- The channel is `hapto_host::ipc::Channel`, as Tauri's is
+  `tauri::ipc::Channel`, in place of a channel at the top level beside the MIDI
+  channel.
+- The runtime takes two worker threads, in place of one for each core, because a
+  host runs many plugins in one process.
+- The end of an instance aborts its async commands, in place of letting them run
+  to their end.
+
+On 2026-12-07 a second round of three reviewers audited the change after those
+fixes. All three found that an engine bound to no thread, which the C interface
+makes for a `Send` plugin, never ran the closures that the plugin's handles
+sent. They also found that a test's channel kept its messages where nothing read
+them, that a call of `Driver::call` made inside another cleared the outer call's
+waker, that the tick still ran the closures that it had taken after a release
+from inside one of them, and that a send's error on a closed page threw away a
+load whose `?` met it. They found that two of the first round's fixes had no
+test that failed without them, that one test passed for the wrong reason, and
+several smaller things. All were fixed, and CI now runs the host's unit tests
+built with the C interface alone. The owner chose these:
+
+- A send succeeds and drops the message once the page is gone, as Tauri's does,
+  and `is_closed` says so for a stream, in place of a send that fails.
+- A test takes a channel's messages with `Driver::messages`, in place of a call
+  that drops them.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

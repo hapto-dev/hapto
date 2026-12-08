@@ -5,8 +5,10 @@
 
 use std::cell::RefCell;
 
-use hapto_bridge::{Call, Dispatcher, Outbox, Values};
+use hapto_bridge::{Answer, Call, Channels, Dispatcher, Outbox, Values};
 use hapto_host::EditorParts;
+use hapto_host::ipc::Reply;
+use serde_json::Value as Json;
 
 /// The page's message that gives the keyboard back to the host: nothing in
 /// the page needs keys. It is no protocol message, which is tagged by
@@ -19,6 +21,31 @@ pub(crate) const HAND_BACK: &str = r#"{"shell":"releaseKeys"}"#;
 pub(crate) fn script(message: &str) -> String {
     let text = serde_json::Value::String(message.to_owned()).to_string();
     format!("window.__hapto?.receive({text})")
+}
+
+/// A page's call of one of the plugin's commands, answered through the
+/// dispatcher: its result, and the messages of the channels that its
+/// arguments name.
+struct PageReply {
+    /// The call's answer, until the result is sent.
+    answer: Option<Answer>,
+    channels: Channels,
+}
+
+impl Reply for PageReply {
+    fn result(&mut self, result: Result<Json, String>) {
+        if let Some(answer) = self.answer.take() {
+            answer.send(result);
+        }
+    }
+
+    fn message(&mut self, channel: u32, message: Json) -> bool {
+        self.channels.message(channel, message)
+    }
+
+    fn end(&mut self, channel: u32) {
+        self.channels.end(channel);
+    }
 }
 
 /// The page's native side, which the editor and its WebView's IPC handler
@@ -47,8 +74,13 @@ impl<O: Outbox> Native<O> {
                     command,
                     args,
                     answer,
+                    channels,
                 } = call;
-                caller.call(&command, args, move |result| answer.send(result));
+                let reply = PageReply {
+                    answer: Some(answer),
+                    channels,
+                };
+                caller.call(&command, args, reply);
             });
         Native {
             dispatcher: RefCell::new(dispatcher),
@@ -92,7 +124,7 @@ mod tests {
     use hapto_bridge::Values;
 
     use super::*;
-    use crate::fixtures::{READY, engine_panel, panel};
+    use crate::fixtures::{READY, engine_panel, meter, panel};
 
     #[test]
     fn the_hand_back_is_the_fixtures_text() {
@@ -133,6 +165,36 @@ mod tests {
             posted.0.borrow().last().map(String::as_str),
             Some(r#"{"type":"reply","call":7,"result":{"status":"ok","value":null}}"#)
         );
+    }
+
+    #[test]
+    fn a_channels_messages_reach_the_page_and_close_once_its_dispatcher_is_gone() {
+        let (app, parts) = engine_panel();
+        let posted = Posted::default();
+        let native = Native::new(parts, Values::new(), posted.clone());
+        native.deliver(READY);
+        native.deliver(
+            r#"{"type":"invoke","call":4,"command":"meter","args":{"levels":"__CHANNEL__:9"}}"#,
+        );
+        app.tick();
+        native.tick();
+        assert_eq!(
+            posted.0.borrow()[1..],
+            [
+                r#"{"type":"channel","channel":9,"message":0.25}"#,
+                r#"{"type":"reply","call":4,"result":{"status":"ok","value":null}}"#,
+            ],
+            "the level, then the reply"
+        );
+        let levels = meter().expect("the command kept its channel");
+        // The host releases the editor's view, which drops the page's
+        // dispatcher.
+        drop(native);
+        assert_eq!(levels.send(0.5), Ok(()), "queued for the tick");
+        assert!(!levels.is_closed());
+        app.tick();
+        assert!(levels.is_closed(), "the tick found the page gone");
+        assert_eq!(levels.send(0.75), Ok(()), "dropped, as Tauri drops it");
     }
 
     #[test]

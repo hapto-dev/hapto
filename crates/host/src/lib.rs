@@ -126,6 +126,7 @@
 // docs.rs shows which feature each gated item needs.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+pub mod async_runtime;
 #[cfg(hapto_au)]
 #[cfg_attr(docsrs, doc(cfg(feature = "au")))]
 #[allow(unsafe_code, reason = "a host boundary: every block says why it holds")]
@@ -136,7 +137,10 @@ mod audio;
 mod commands;
 mod data_folder;
 mod editor;
+mod handle;
 mod info;
+pub mod ipc;
+mod mailbox;
 mod parts;
 mod plugin;
 mod spans;
@@ -187,6 +191,7 @@ pub use boundary::ParentWindow;
 #[doc(hidden)]
 pub use commands::private as __private;
 pub use commands::{CommandMethods, Commands};
+pub use handle::{Ended, PluginHandle};
 // Public only so that the standalone app and the WebView use the same data
 // folder.
 #[doc(hidden)]
@@ -203,17 +208,20 @@ pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
 /// calls, which the plugin then names in [`Plugin::COMMANDS`] with
 /// [`Commands::methods`].
 ///
-/// Each function of the block is a command, under its own name, so the block
-/// is the page's API, and helpers go in another impl block. A plugin has one
-/// such block. A command takes `&mut self`, `&self` or no receiver, runs at
-/// the plugin's tick as [`Plugin::COMMANDS`] says, and returns at once.
+/// Each function of the block is a command, under its own name, so the block is
+/// the page's API, and helpers go in another impl block. A plugin has one such
+/// block. A plain command takes `&mut self`, `&self` or no receiver, runs at
+/// the plugin's tick as [`Plugin::COMMANDS`] says, and returns at once. An
+/// async command runs for as long as it needs, as below.
 ///
 /// - **Arguments.** The page sends them as an object keyed by the parameter
-///   names, `{ path: "kick.wav" }`, and sends nothing for a command that
-///   takes none. Each parameter's type is owned, and serde decodes it, so a
-///   `String` takes the place of a `&str`. An `Option` parameter may be left
-///   out, and reads as `None`. An argument that doesn't fit, or one with no
-///   parameter, fails the call.
+///   names, `{ path: "kick.wav" }`, and sends nothing for a command that takes
+///   none. Each parameter's type is owned, and serde decodes it, so a `String`
+///   takes the place of a `&str`. A [`PluginHandle<Self>`](PluginHandle) is
+///   passed in by Hapto, and the page sends nothing for it, and an
+///   [`ipc::Channel<T>`](ipc::Channel) is one that the page passes. An `Option`
+///   parameter may be left out, and reads as `None`. An argument that doesn't
+///   fit, or one with no parameter, fails the call.
 /// - **Result.** A command returns a value that serde encodes, or a
 ///   `Result<T, E>` whose `T` it encodes and whose `E` is `Display`. An
 ///   `Err`'s text rejects the page's promise as an `Error`. An outcome that
@@ -226,23 +234,37 @@ pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
 ///   from them, with the first paragraph of each command's doc comment, so a
 ///   renamed function or a changed argument fails the page's type check.
 ///
-/// A command runs inside the plugin's borrow, so one that shows a modal
-/// dialog holds the plugin while the dialog is open. The host's calls that
-/// need the plugin are refused meanwhile, as they are during
+/// A plain command runs inside the plugin's borrow, so one that shows a
+/// modal dialog holds the plugin while the dialog is open. The host's calls
+/// that need the plugin are refused meanwhile, as they are during
 /// [`Plugin::idle`], and the page shows nothing new until the dialog closes.
-/// A command that runs long work starts a thread of the plugin's own, which
-/// can tell the page how far it has come through a value the page binds.
+///
+/// Long work, such as loading a file, goes in an `async fn` command, whose
+/// future runs on Hapto's [runtime](crate::async_runtime), as Tauri runs an
+/// async command, so the code between its awaits never runs on the host's
+/// threads. It takes no `self`, because the plugin is free while it waits. It
+/// takes a [`PluginHandle<Self>`](PluginHandle) instead, whose
+/// [`with`](PluginHandle::with) runs a closure with the plugin at its next
+/// tick, and a closure there that shows a modal dialog holds the plugin as a
+/// plain command does. A plain command may take a handle too, to hand to work
+/// that outlives it. A command that takes an [`ipc::Channel<T>`](ipc::Channel)
+/// streams messages to the page, which passes `new Channel<T>()` from
+/// `@hapto/page`. The macro tells a handle and a channel by their types, so an
+/// alias of either works. An async command's arguments are decoded at the tick,
+/// and its result answers the call at the first tick after its future ends.
+/// When the instance ends first, the command is aborted at its next `.await`.
+/// The third example shows one.
 ///
 /// The block's type must be the plugin, and for a block that isn't generic
 /// the macro checks while compiling that its `impl Plugin` names the block,
 /// so a forgotten `COMMANDS` fails to build. It refuses a block that is a
 /// trait's impl or holds anything but functions, the attribute on a function
 /// outside a block, and a command that is compiled only on some systems, that
-/// is generic, `async`, `unsafe`, `extern` or variadic, that takes `self` by
-/// value or as a typed `self`, or a parameter by pattern, by reference or as
-/// `impl Trait`, or that returns `impl Trait`. A refused block stays as it was
-/// written, so the compiler reports only the refusal. [`Commands::call`] calls
-/// a command as the page does, for a test.
+/// is generic, `unsafe`, `extern` or variadic, that takes `self` by value or as
+/// a typed `self`, or a parameter by pattern, by reference or as `impl Trait`,
+/// or that returns `impl Trait`, and an async command that takes `self`. A
+/// refused block stays as it was written, so the compiler reports only the
+/// refusal. [`Driver::call`] calls a command as the page does, for a test.
 ///
 /// A command has the same signature on every system, so the page's types are
 /// the same everywhere. Code that differs between systems goes in a function
@@ -343,6 +365,63 @@ pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
 /// let module = Sampler::COMMANDS.typescript();
 /// let entry = "sample_folder: { args: void; returns: string | null };";
 /// assert!(module.contains(entry));
+/// ```
+///
+/// An async command that reads a file away from the host's threads, reports its
+/// progress, and keeps the file at the plugin's next tick:
+///
+/// ```
+#[doc = include_str!("../doc/commands.rs")]
+/// use hapto_host::async_runtime::spawn_blocking;
+/// use hapto_host::ipc::Channel;
+/// use hapto_host::{Commands, Driver, Plugin, PluginHandle};
+///
+/// struct Sampler {
+///     samples: Vec<Vec<u8>>,
+/// }
+///
+/// #[hapto_host::commands]
+/// impl Sampler {
+///     /// Loads the sample at `path`, and returns how many are loaded.
+///     async fn load(
+///         plugin: PluginHandle<Self>,
+///         path: String,
+///         progress: Channel<String>,
+///     ) -> Result<usize, String> {
+///         progress.send(format!("reading {path}"))?;
+///         let bytes = spawn_blocking(move || std::fs::read(path)).await?;
+///         let bytes = bytes.map_err(|error| error.to_string())?;
+///         progress.send("keeping it".to_owned())?;
+///         let count = plugin
+///             .with(move |sampler| {
+///                 sampler.samples.push(bytes);
+///                 sampler.samples.len()
+///             })
+///             .await?;
+///         Ok(count)
+///     }
+/// }
+///
+/// impl Plugin for Sampler {
+///     const COMMANDS: Commands<Self> = Commands::methods();
+///     // ...
+/// #   rest_of_plugin!(Sampler { samples: Vec::new() });
+/// }
+///
+/// let module = Sampler::COMMANDS.typescript();
+/// assert!(module.contains("progress: Channel<string> }; returns: number };"));
+///
+/// // A test drives it as the plugin's ticks would.
+/// let (params, parts) = Parts::for_plugin::<Sampler>()?;
+/// let driver = Driver::of(&parts);
+/// let mut sampler = Sampler::new(params, parts);
+/// let args = serde_json::json!({
+///     "path": "Cargo.toml",
+///     "progress": "__CHANNEL__:1",
+/// });
+/// let loaded = driver.call(&mut sampler, "load", args);
+/// assert_eq!(loaded, Ok(1.into()));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub use hapto_macros::commands;
 /// Writes a plugin's [`PluginInfo`]: who the plugin is from its manifest, and

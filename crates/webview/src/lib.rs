@@ -26,8 +26,9 @@
 //!   it arrives; what the dispatcher posts reaches the page in order. The
 //!   page's side is `webviewTransport` in the `@hapto/page` package. Each tick
 //!   tells the page what changed. A call of one of the plugin's commands waits
-//!   in the editor's parts ([`EditorParts::call`]) for the plugin's tick, and
-//!   the editor's tick after it answers the page.
+//!   in the editor's parts ([`EditorParts::call`]) for the plugin's tick. The
+//!   editor's tick after the command's result answers the page, after the
+//!   messages of the call's channels that came before it.
 //! - **Only the page.** The WebView navigates nowhere but the page, opens no
 //!   new window, takes no message from any other document, and takes a file
 //!   dropped on it from outside to nothing, where WebView2 would open it in

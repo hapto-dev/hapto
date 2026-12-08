@@ -2408,3 +2408,85 @@ fn a_refused_declaration_builds_no_instance_and_says_why_through_the_cabi_export
                    key \"gain\" is declared twice.";
     assert!(lines.iter().any(|line| line == refusal), "{lines:?}");
 }
+
+/// The handle that the last [`Posting`] made, which a test takes.
+static POSTING: std::sync::Mutex<Option<crate::PluginHandle<Posting>>> =
+    std::sync::Mutex::new(None);
+
+/// The handle that the last [`PostingFixed`] made, which a test takes.
+static POSTING_FIXED: std::sync::Mutex<Option<crate::PluginHandle<PostingFixed>>> =
+    std::sync::Mutex::new(None);
+
+/// A plugin that keeps a handle, as one whose thread watches a folder does,
+/// and that counts what its handle's closures did. It is `Send`, so the C
+/// interface binds its engine to no thread.
+struct Posting(u32);
+
+impl Plugin for Posting {
+    const INFO: PluginInfo = Probe::INFO;
+    type Params = Table;
+    type Processor = Through;
+
+    fn new(_: Table, parts: Parts) -> Self {
+        *POSTING.lock().expect("the handle's lock") = Some(crate::PluginHandle::of(&parts));
+        Posting(0)
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Through {
+        Through
+    }
+}
+
+/// The same plugin, not `Send`, whose engine is bound to its thread.
+struct PostingFixed(u32, std::marker::PhantomData<Rc<()>>);
+
+impl Plugin for PostingFixed {
+    const INFO: PluginInfo = Probe::INFO;
+    type Params = Table;
+    type Processor = Through;
+
+    fn new(_: Table, parts: Parts) -> Self {
+        *POSTING_FIXED.lock().expect("the handle's lock") = Some(crate::PluginHandle::of(&parts));
+        PostingFixed(0, std::marker::PhantomData)
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Through {
+        Through
+    }
+}
+
+#[test]
+fn an_instance_bound_to_no_thread_runs_what_its_handle_sends_at_its_tick() {
+    let host = TestHost::<Posting>::created_elsewhere();
+    let handle = POSTING
+        .lock()
+        .expect("the handle's lock")
+        .take()
+        .expect("the plugin kept its handle");
+    let (sender, received) = std::sync::mpsc::channel();
+    let posted = handle.post(move |posting| {
+        posting.0 += 1;
+        let _ = sender.send(posting.0);
+    });
+    assert_eq!(posted, Ok(()));
+    host.idle();
+    assert_eq!(received.try_recv(), Ok(1), "the tick ran it");
+}
+
+#[test]
+fn an_instance_bound_to_its_thread_runs_what_its_handle_sends_at_its_tick() {
+    let host = TestHost::<PostingFixed>::new();
+    let handle = POSTING_FIXED
+        .lock()
+        .expect("the handle's lock")
+        .take()
+        .expect("the plugin kept its handle");
+    let (sender, received) = std::sync::mpsc::channel();
+    let posted = handle.post(move |posting| {
+        posting.0 += 1;
+        let _ = sender.send(posting.0);
+    });
+    assert_eq!(posted, Ok(()));
+    host.idle();
+    assert_eq!(received.try_recv(), Ok(1), "the tick ran it");
+}
