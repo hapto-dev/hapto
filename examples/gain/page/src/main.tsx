@@ -5,20 +5,10 @@
 
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { createClient, createHooks, useControl, webviewTransport, type Empty } from "@hapto/page";
+import { useControl } from "@hapto/page";
 
-import type { Commands } from "./generated/commands";
-import { PARAMS, type Params } from "./generated/params";
+import { useCommand, useParam, useValue } from "./generated/hapto";
 import "./styles.css";
-
-/** The values that `Gain::editor` in `examples/gain/src/lib.rs` binds. */
-interface Values {
-  label: string;
-  learn: "off" | "armed" | "learned";
-}
-
-const client = createClient(webviewTransport());
-const { useParam, useValue, useCommand } = createHooks<Params, Empty, Commands, Values>(client, PARAMS);
 
 /** The slider's width in pixels, which a drag crosses to move the gain from
     end to end, so the fill follows the pointer. */

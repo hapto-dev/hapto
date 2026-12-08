@@ -3,7 +3,7 @@ export { createClient } from "./client";
 export type { BoundParam, BoundValue, Client } from "./client";
 export { useControl } from "./control";
 export type { ControlOptions, ControlProps } from "./control";
-export { createHooks } from "./hooks";
+export { createHooks, webviewHooks } from "./hooks";
 export type {
   AnyParam,
   BoolParam,

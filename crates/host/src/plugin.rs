@@ -12,6 +12,7 @@ use crate::editor::{Editor, EditorParts};
 use crate::info::PluginInfo;
 use crate::layout::Layout;
 use crate::parts::Parts;
+use crate::values::Values;
 
 /// A plugin, written once for every format.
 ///
@@ -637,6 +638,17 @@ pub trait Plugin: Sized + 'static {
     /// assert_eq!(Panel::COMMANDS.names().collect::<Vec<_>>(), ["click"]);
     /// ```
     const COMMANDS: Commands<Self> = Commands::NONE;
+
+    /// The values that its page shows and writes: the fields of a struct
+    /// that derives [`ValueFields`](crate::ValueFields), as
+    /// [`Values::fields`] gives them. [`Values::NONE`], the default, is for a
+    /// plugin whose page shows none.
+    ///
+    /// Its [`editor`](Self::editor) binds the struct with
+    /// `hapto_webview::Page::values`, which panics for another struct, and a
+    /// page that binds none panics as it becomes the editor. The standalone
+    /// app writes the page's TypeScript for them. [`Values`] shows one.
+    const VALUES: Values = Values::NONE;
 }
 
 /// How long a plugin's output can outlast its input.

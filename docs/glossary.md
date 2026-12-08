@@ -56,12 +56,23 @@ Three senses:
 - **A reserved block**: a range of NRPN numbers the plugin's own protocol owns
   (see [reservation](#reservation)).
 
+### Bindings
+
+The page's bindings, `src/generated/hapto.ts` in the page's folder, which the
+plugin's standalone app writes from the plugin's code for `cargo hapto`, as
+tauri-specta writes its `bindings.ts`. They hold the parameter map, the types
+of the plugin's commands and values, and the page's hooks. Elsewhere a
+crate's bindings are its Rust declarations of a C library's API, such as the
+`vst3` crate's.
+
 ### Bound value
 
-A plain value a plugin binds for its page under a key
-([`Values`](../crates/bridge/src/dispatcher.rs)): the page shows it as the
-plugin holds it, whatever changed it, and writes it as the user, with
-`useValue`. No host sees it.
+A plain value that a plugin's page shows and writes under a key, with
+`useValue`. It is a field of the struct that the plugin names in
+`Plugin::VALUES`, keyed by the field's name, and the bridge holds it in
+[`BoundValues`](../crates/bridge/src/dispatcher.rs). The page shows it as the
+plugin holds it, whatever changed it, and writes it as the user's. No host
+sees it.
 
 ### Burst
 

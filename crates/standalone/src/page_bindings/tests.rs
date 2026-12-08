@@ -1,14 +1,15 @@
-//! The app writes the page's types from the plugin's own code, its
-//! parameter map and its commands' types, into the folder that its command
-//! line names.
+//! The app writes the page's bindings from the plugin's own code, its
+//! parameter map and the types of its commands and values, into the folder
+//! that its command line names.
 
 use hapto_host::layout::Stereo;
 use hapto_host::{
     AuCodes, Block, Category, Commands, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    ValueFields, Values,
 };
-use hapto_params::{Declarer, Kind, ParamDecl, Params};
+use hapto_params::{Declarer, Kind, ParamDecl, Params, Value};
 
-use super::{params, write};
+use super::{FILE, bindings, write};
 
 #[derive(Clone)]
 struct Table;
@@ -40,7 +41,14 @@ impl Processor for Pass {
     }
 }
 
-/// A plugin with a parameter of each kind, and a command.
+/// The tone's one value.
+#[derive(ValueFields)]
+struct ToneValues {
+    /// What the page calls the tone.
+    label: Value<String>,
+}
+
+/// A plugin with a parameter of each kind, a command and a value.
 struct Tone;
 
 #[hapto_host::commands]
@@ -72,6 +80,7 @@ impl Plugin for Tone {
         midi_output: false,
     };
     const COMMANDS: Commands<Self> = Commands::methods();
+    const VALUES: Values = Values::fields::<ToneValues>();
     type Params = Table;
     type Processor = Pass;
 
@@ -85,32 +94,31 @@ impl Plugin for Tone {
 }
 
 #[test]
-fn the_map_holds_each_declaration() {
-    let map = params::<Tone>().expect("declared");
+fn the_bindings_hold_each_declaration_and_value() {
+    let bindings = bindings::<Tone>().expect("declared");
     for line in [
         "  \"gain\": {",
         "    unit: \"dB\",",
         "    labels: [\"Clean\", \"Warm\"],",
         "    bypass: true,",
+        "  /** What the page calls the tone. */\n  label: string;",
     ] {
-        assert!(map.contains(line), "{line:?} in {map}");
+        assert!(bindings.contains(line), "{line:?} in {bindings}");
     }
 }
 
 #[test]
-fn both_files_are_written_into_the_folder_that_the_command_line_names() {
+fn the_bindings_are_written_into_the_folder_that_the_command_line_names() {
     let dir = std::env::temp_dir()
         .join("hapto-standalone-tests")
-        .join(format!("page-types-{}", std::process::id()));
+        .join(format!("page-bindings-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let folder = dir.join("generated");
     write::<Tone>(&folder).expect("written, with the folder made");
-    let read = |name: &str| std::fs::read_to_string(folder.join(name));
-    let (params, commands) = (read("params.ts"), read("commands.ts"));
+    let written = std::fs::read_to_string(folder.join(FILE));
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
-        params.expect("read"),
-        super::params::<Tone>().expect("declared")
+        written.expect("read"),
+        bindings::<Tone>().expect("declared")
     );
-    assert_eq!(commands.expect("read"), Tone::COMMANDS.typescript());
 }

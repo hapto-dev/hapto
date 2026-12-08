@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use hapto_bridge::{Answer, Call, Channels, Dispatcher, Outbox, Values};
+use hapto_bridge::{Answer, BoundValues, Call, Channels, Dispatcher, Outbox};
 use hapto_host::EditorParts;
 use hapto_host::ipc::Reply;
 use serde_json::Value as Json;
@@ -66,7 +66,7 @@ impl<O: Outbox> Native<O> {
     /// Creates the native side over the plugin's parameters and `values`,
     /// posting to `outbox`, whose page calls the plugin's commands through
     /// `parts`.
-    pub(crate) fn new(parts: EditorParts, values: Values, outbox: O) -> Self {
+    pub(crate) fn new(parts: EditorParts, values: BoundValues, outbox: O) -> Self {
         let caller = parts.clone();
         let dispatcher =
             Dispatcher::new(parts.ui().clone(), values, outbox).with_calls(move |call: Call| {
@@ -121,7 +121,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use hapto_bridge::Values;
+    use hapto_bridge::BoundValues;
 
     use super::*;
     use crate::fixtures::{READY, engine_panel, meter, panel};
@@ -154,7 +154,7 @@ mod tests {
     fn a_page_call_runs_at_the_plugins_tick_and_the_next_native_tick_replies() {
         let (app, parts) = engine_panel();
         let posted = Posted::default();
-        let native = Native::new(parts, Values::new(), posted.clone());
+        let native = Native::new(parts, BoundValues::new(), posted.clone());
         native.deliver(READY);
         native.deliver(r#"{"type":"invoke","call":7,"command":"dialog"}"#);
         native.tick();
@@ -171,7 +171,7 @@ mod tests {
     fn a_channels_messages_reach_the_page_and_close_once_its_dispatcher_is_gone() {
         let (app, parts) = engine_panel();
         let posted = Posted::default();
-        let native = Native::new(parts, Values::new(), posted.clone());
+        let native = Native::new(parts, BoundValues::new(), posted.clone());
         native.deliver(READY);
         native.deliver(
             r#"{"type":"invoke","call":4,"command":"meter","args":{"levels":"__CHANNEL__:9"}}"#,
@@ -201,7 +201,7 @@ mod tests {
     fn a_page_call_waits_in_the_editors_parts_and_nothing_answers_it_until_it_runs() {
         let (_parts, editor_parts, _bypass) = panel();
         let posted = Posted::default();
-        let native = Native::new(editor_parts, Values::new(), posted.clone());
+        let native = Native::new(editor_parts, BoundValues::new(), posted.clone());
         native.deliver(READY);
         native.deliver(r#"{"type":"invoke","call":7,"command":"ping"}"#);
         native.tick();

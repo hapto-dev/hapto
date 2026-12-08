@@ -308,8 +308,8 @@ move its line here; when a decision gains code, add one.
 - `xtask/src/lib.rs`: module
 - `crates/cli/src/page.rs`: `prepare`
 - `crates/cli/src/bundle.rs`: `build`
-- `crates/cli/src/page_types.rs`: module, `Writer::build`, `Writer::write`, `Writer::check`, `Generated::header`
-- `crates/standalone/src/page_types.rs`: module, `params`, `write`
+- `crates/cli/src/page_bindings.rs`: module, `Writer::build`, `Writer::write`, `Writer::check`, `HEADER`
+- `crates/standalone/src/page_bindings.rs`: module, `bindings`, `write`
 - `.github/workflows/ci.yml`: `linux:`
 
 ### D28. Threads that may make a program write
@@ -1281,8 +1281,8 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d106-page-bound-values)
 
 - `crates/bridge/src/protocol.rs`: `PageMessage::SetValue`, `NativeMessage::Value`, `NativeMessage::Snapshot`, `ValueState`
-- `crates/bridge/src/dispatcher.rs`: `Bound`, `Values`, `Values::value`, `Shown`, `Refusals`, `Dispatcher::new`, `Dispatcher::tick`, `Dispatcher::ready`, `Dispatcher::set_value`, `Dispatcher::value_state`
-- `crates/webview/src/lib.rs`: `Page::value`
+- `crates/bridge/src/dispatcher.rs`: `Bound`, `BoundValues`, `BoundValues::value`, `Shown`, `Refusals`, `Dispatcher::new`, `Dispatcher::tick`, `Dispatcher::ready`, `Dispatcher::set_value`, `Dispatcher::value_state`
+- `crates/webview/src/lib.rs`: `Page::values`
 - `page/src/client.ts`: `bindValue`, `BoundValue`
 - `page/src/held.ts`: `ValueWrite`, `HeldValue`
 - `page/src/hooks.ts`: `useValue`, `UseValueResult`
@@ -1362,15 +1362,15 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/juce.rs`: `Options`, `settings_test`
 - `crates/cli/src/tool.rs`: `generating_test`, `in_ci`, `executable`
 - test `crates/cli/src/tool/tests.rs`: `ci_is_set_only_by_a_value`, `a_binary_is_found_by_its_name_with_its_executable`
-- `crates/cli/src/page_types.rs`: module, `ARG`, `Generated`, `GENERATED`, `Generated::header`, `Stale`, `Stale::of_ci`, `Writer`, `Writer::new`, `Writer::build`, `Writer::write`, `Writer::check`, `Writer::types`, `generated`, `update`, `matches`
-- test `crates/cli/src/page_types/tests.rs`: `a_file_is_current_only_when_it_holds_what_the_app_writes`, `a_stale_file_is_written_over_unless_ci_is_set`, `a_missing_file_is_written_with_its_folder`, `a_current_file_passes_and_is_not_written_again`, `a_stale_file_fails_and_stays_or_is_written_over`, `an_app_that_fails_or_is_missing_is_named_and_leaves_no_file`, `each_kind_s_generated_files_start_with_their_headers`, `the_files_that_this_command_reads_are_the_ones_the_app_writes`
+- `crates/cli/src/page_bindings.rs`: module, `ARG`, `FILE`, `HEADER`, `Stale`, `Stale::of_ci`, `Writer`, `Writer::new`, `Writer::build`, `Writer::write`, `Writer::check`, `Writer::bindings`, `bindings_path`, `update`, `matches`
+- test `crates/cli/src/page_bindings/tests.rs`: `a_file_is_current_only_when_it_holds_what_the_app_writes`, `a_stale_file_is_written_over_unless_ci_is_set`, `a_missing_file_is_written_with_its_folder`, `a_current_file_passes_and_is_not_written_again`, `a_stale_file_fails_and_stays_or_is_written_over`, `an_app_that_fails_or_is_missing_is_named_and_leaves_no_file`, `each_kind_s_bindings_start_with_its_header`, `the_file_that_this_command_reads_is_the_one_the_app_writes`
 - `crates/cli/src/workspace.rs`: `Plugin::standalone_bin`
 - `crates/cli/src/check.rs`: module, `Options`, `run`
 - `crates/standalone/src/options.rs`: `Command`, `Command::parse`, `USAGE`
-- test `crates/standalone/src/options/tests.rs`: `the_page_types_are_written_when_their_flag_comes_alone_with_its_folder`
-- `crates/standalone/src/page_types.rs`: module, `params`, `write`
-- test `crates/standalone/src/page_types/tests.rs`: `the_map_holds_each_declaration`, `both_files_are_written_into_the_folder_that_the_command_line_names`
-- test `crates/standalone/tests/app.rs`: `writes_the_page_types_and_exits`
+- test `crates/standalone/src/options/tests.rs`: `the_page_bindings_are_written_when_their_flag_comes_alone_with_its_folder`
+- `crates/standalone/src/page_bindings.rs`: module, `bindings`, `write`
+- test `crates/standalone/src/page_bindings/tests.rs`: `the_bindings_hold_each_declaration_and_value`, `the_bindings_are_written_into_the_folder_that_the_command_line_names`
+- test `crates/standalone/tests/app.rs`: `writes_the_page_bindings_and_exits`
 - `crates/standalone/src/lib.rs`: `run`
 - `.github/workflows/ci.yml`: `validators:`
 - `crates/cli/src/dev.rs`: module, `Line`, `App::of`, `Copies`, `RELAUNCH`, `Ended`, `Ended::of`, `Seen`, `Build`, `Next`, `after_build`, `build_app`, `app_command`, `PageSource`, `page_source`, `in_app`, `Running::ended`, `Running::quit`, `check_system`, `APP_SYSTEMS`, `helper_failed`, `Built`, `keep`
@@ -1914,13 +1914,16 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d126-commands-are-the-plugins-methods)
 
-- `crates/macros/src/commands.rs`: module, `expand`, `Param`, `Param::read`, `is_option`, `Command`, `Command::read`, `Command::write`, `Command::call`, `Command::signature`, `adds_cfg`, `refuse_shape`, `output`, `docs`, `doc_lines`
+- `crates/macros/src/commands.rs`: module, `expand`, `Param`, `Param::read`, `is_option`, `Command`, `Command::read`, `Command::write`, `Command::call`, `Command::signature`, `adds_cfg`, `refuse_shape`, `output`
+- `crates/macros/src/docs.rs`: `first_paragraph`, `doc_lines`
 - `crates/macros/src/lib.rs`: `commands`, `combine`
-- test `crates/macros/src/commands/tests.rs`: `each_signature_that_no_command_can_have_is_refused_with_its_reason`, `each_parameter_result_or_item_that_no_command_can_have_is_refused_with_its_reason`, `an_attribute_that_a_condition_adds_to_a_command_is_no_refusal`, `the_attribute_takes_no_arguments_and_goes_on_the_plugins_own_block`, `a_refused_block_is_kept_as_written_with_no_commands_and_no_check`, `a_block_that_compiles_is_checked_unless_it_is_generic`, `a_doc_line_loses_its_one_space_and_a_block_comment_its_stars`
+- test `crates/macros/src/commands/tests.rs`: `each_signature_that_no_command_can_have_is_refused_with_its_reason`, `each_parameter_result_or_item_that_no_command_can_have_is_refused_with_its_reason`, `an_attribute_that_a_condition_adds_to_a_command_is_no_refusal`, `the_attribute_takes_no_arguments_and_goes_on_the_plugins_own_block`, `a_refused_block_is_kept_as_written_with_no_commands_and_no_check`, `a_block_that_compiles_is_checked_unless_it_is_generic`
+- test `crates/macros/src/docs.rs`: `a_doc_line_loses_its_one_space_and_a_block_comment_its_stars`
 - `crates/host/src/lib.rs`: `commands`
-- `crates/host/src/commands.rs`: module, `Commands`, `Commands::NONE`, `Commands::methods`, `Commands::names`, `Commands::typescript`, `named`, `CommandMethods`, `Command`, `Command::new`, `jsdoc`
+- `crates/host/src/commands.rs`: module, `Commands`, `Commands::NONE`, `Commands::methods`, `Commands::names`, `named`, `CommandMethods`, `Command`, `Command::new`
+- `crates/host/src/typescript.rs`: `jsdoc`, `TypeScript`, `TypeScript::of`, `escape_docs`
 - `crates/host/doc/commands.rs`: module
-- `crates/host/src/commands/private.rs`: module, `Args`, `Args::new`, `Args::take`, `Args::finish`, `ResultKind`, `ValueKind`, `AsResult::encode`, `AsResult::returns`, `AsValue::encode`, `AsValue::returns`, `TypeScript`, `TypeScript::of`, `escape_docs`
+- `crates/host/src/commands/private.rs`: module, `Args`, `Args::new`, `Args::take`, `Args::finish`, `ResultKind`, `ValueKind`, `AsResult::encode`, `AsResult::returns`, `AsValue::encode`, `AsValue::returns`
 - `crates/host/src/commands/calls.rs`: module, `CallQueue`, `CallQueue::push`, `CallQueue::running`, `run_calls`
 - `crates/host/src/plugin.rs`: `Plugin::COMMANDS`
 - `crates/host/src/editor.rs`: `EditorParts::call`, `EditorParts::in_command`
@@ -1932,13 +1935,11 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/src/fixtures.rs`: `engine_panel`, `during_dialog`
 - `page/src/client.ts`: `createClient`
 - test `page/test/client.test.ts`: `a reply before the snapshot, to an earlier page's call of the same id, settles no call`
-- `crates/cli/template/page/src/main.tsx.tmpl`: `createHooks<Params, Empty, Commands>`
-- `crates/standalone/src/page_types.rs`: `write`
-- `crates/cli/src/page_types.rs`: `GENERATED`
-- `crates/cli/template/page/src/generated/commands.ts.tmpl`: module
+- `crates/standalone/src/page_bindings.rs`: `write`
+- `crates/cli/src/page_bindings.rs`: `FILE`
 - `examples/gain/src/lib.rs`: `Gain::learn_gain`, `Gain::version`, `Gain::idle`
-- `examples/gain/page/src/generated/commands.ts`: `Commands`
-- test `crates/host/tests/commands.rs`: `a_call_waits_for_the_tick_and_runs_before_idle`, `an_error_reaches_the_page_as_its_text_and_an_ok_as_its_value`, `arguments_that_do_not_fit_fail_the_call_and_run_nothing`, `a_panic_in_a_command_fails_its_call_and_is_a_fault`, `a_test_calls_a_command_as_the_page_does`, `a_call_made_while_calls_run_waits_for_the_next_tick`, `an_option_may_be_left_out_and_a_raw_or_clashing_name_is_a_plain_key`, `only_a_doc_comments_first_paragraph_reaches_the_typescript_and_its_star_slash_is_escaped`, `two_types_with_one_typescript_name_are_refused`, `a_type_named_as_the_interface_is_refused`, `a_type_that_names_itself_is_declared_once`, `a_generic_block_lists_its_commands_for_each_type`, `a_call_that_never_runs_drops_its_answer`, `the_typescript_types_each_command_with_its_docs_and_declares_the_plugins_own_types`, `a_plugin_with_no_commands_has_an_empty_interface`
+- `examples/gain/page/src/generated/hapto.ts`: `Commands`
+- test `crates/host/tests/commands.rs`: `a_call_waits_for_the_tick_and_runs_before_idle`, `an_error_reaches_the_page_as_its_text_and_an_ok_as_its_value`, `arguments_that_do_not_fit_fail_the_call_and_run_nothing`, `a_panic_in_a_command_fails_its_call_and_is_a_fault`, `a_test_calls_a_command_as_the_page_does`, `a_call_made_while_calls_run_waits_for_the_next_tick`, `an_option_may_be_left_out_and_a_raw_or_clashing_name_is_a_plain_key`, `only_a_doc_comments_first_paragraph_reaches_the_typescript_and_its_star_slash_is_escaped`, `two_types_with_one_typescript_name_are_refused`, `a_type_that_names_itself_is_declared_once`, `a_generic_block_lists_its_commands_for_each_type`, `a_call_that_never_runs_drops_its_answer`, `the_typescript_types_each_command_with_its_docs_and_declares_the_plugins_own_types`
 - test `crates/host/src/commands/refusals.rs`: module
 - test `crates/bridge/tests/dispatcher.rs`: `a_call_goes_to_the_plugins_side_and_its_answer_is_posted_at_the_next_tick`, `an_answer_comes_after_the_changes_that_its_tick_posts`, `with_no_calls_each_call_is_answered_with_an_error`
 - test `crates/webview/tests/hidden_window/page.rs`: `Probe::seen`
@@ -1969,7 +1970,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/cabi/tests.rs`: `an_instance_bound_to_no_thread_runs_what_its_handle_sends_at_its_tick`, `an_instance_bound_to_its_thread_runs_what_its_handle_sends_at_its_tick`
 - test `crates/host/src/vst3/tests.rs`: `a_release_inside_a_tick_leaks_what_the_tick_still_uses`, `a_release_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`
 - test `crates/host/src/vst3/tests/run_loop.rs`: `PanicsOnDrop`, `a_panic_as_a_waiting_closure_drops_leaves_the_rest_of_the_release_to_run`, `panics_as_two_waiting_closures_drop_each_count_and_the_release_still_runs`, `a_release_under_the_audio_thread_s_mark_closes_the_mailbox_and_runs_on`
-- `crates/macros/src/commands.rs`: `expand`, `Shape`, `Shape::read`, `Command::now`, `Command::later`, `Command::decode`, `Command::signature`, `own`
+- `crates/macros/src/commands.rs`: `expand`, `Shape`, `Shape::read`, `Command::now`, `Command::later`, `Command::decode`, `Command::signature`
+- `crates/macros/src/lib.rs`: `own`
 - test `crates/macros/src/commands/tests.rs`: `an_async_command_runs_later_and_a_plain_one_now`
 - `crates/bridge/src/protocol.rs`: `PROTOCOL_VERSION`, `NativeMessage::Channel`, `NativeMessage::ChannelEnd`
 - `crates/bridge/src/dispatcher.rs`: `Call`, `Outgoing`, `Channels`, `Channels::message`, `Channels::end`, `Dispatcher::live`, `Dispatcher::set_live`
@@ -2634,6 +2636,43 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/plugin.rs`: `Plugin`
 - `crates/params/src/set.rs`: `ParamSet::id_at`
 
+### D128. Generated values and one bindings file
+
+[Record section](decisions.md#d128-generated-values-and-one-bindings-file)
+
+- `crates/macros/src/values.rs`: module, `fields`
+- `crates/macros/src/lib.rs`: `derive_value_fields`
+- `crates/macros/src/docs.rs`: module, `first_paragraph`
+- test `crates/macros/src/values/tests.rs`: `each_shape_that_no_struct_of_values_can_have_is_refused_with_its_reason`, `each_field_is_a_value_keyed_by_its_name_raw_or_not`
+- `crates/host/src/lib.rs`: `__private`
+- `crates/host/src/values.rs`: module, `Values`, `Values::NONE`, `Values::fields`, `Values::is_none`, `Values::keys`, `Values::interface`, `Values::bind`, `Holder`, `ValueFields`
+- `crates/host/src/values/private.rs`: module, `Field`, `Field::new`, `BindValue`, `FieldValue`
+- test `crates/host/src/values/refusals.rs`: module
+- `crates/host/src/typescript.rs`: module, `page_bindings`, `interface`, `HOOKS`, `RESERVED`, `TypeScript::channel_of`
+- test `crates/host/src/typescript.rs`: `a_type_with_a_name_that_the_bindings_use_is_refused`, `a_type_named_as_one_of_the_page_s_imports_is_declared`
+- `crates/host/src/plugin.rs`: `Plugin::VALUES`
+- `crates/host/src/parts.rs`: `Parts::values`
+- `crates/host/src/editor.rs`: `EditorParts::bind_values`, `EditorParts::names_values`
+- `crates/host/src/commands.rs`: `Commands::interface`
+- test `crates/host/tests/values.rs`: `the_values_are_keyed_by_their_fields_names_in_order`, `the_bindings_type_the_values_beside_the_commands_and_bind_the_hooks`, `bindings_whose_commands_take_no_channel_import_none`, `an_editor_binds_each_field_of_the_struct_that_the_plugin_names`, `an_editor_that_binds_another_struct_panics`, `an_editor_that_binds_values_that_the_plugin_doesnt_name_panics`, `a_struct_that_a_macro_derives_for_binds_its_fields`
+- `crates/webview/src/lib.rs`: `Page::values`, `Page::into_editor`, `Binding`
+- test `crates/webview/src/lib.rs`: `the_values_are_bound_by_their_fields_names`, `values_bound_twice_panic`, `a_page_that_binds_none_of_the_values_that_the_plugin_names_panics`, `a_page_of_a_plugin_that_names_no_values_binds_none`, `values_of_another_struct_panic`
+- test `crates/webview/src/fixtures.rs`: `Plain`, `plain`
+- `crates/bridge/src/dispatcher.rs`: `BoundValues`
+- `page/src/hooks.ts`: `webviewHooks`, `hooksOn`
+- test `page/test/webviewTransport.test.ts`: `makes no client until a hook first renders`, `makes one client, at the first hook's render, for every hook`, `makes the client of a page of commands alone at its first render`
+- `crates/standalone/src/page_bindings.rs`: `FILE`, `bindings`
+- test `crates/standalone/src/page_bindings/tests.rs`: `the_bindings_hold_each_declaration_and_value`
+- `crates/cli/src/page_bindings.rs`: `FILE`, `HEADER`
+- test `crates/cli/src/page_bindings/tests.rs`: `each_kind_s_bindings_start_with_its_header`
+- `crates/cli/template/page/src/generated/hapto.ts.tmpl`: module
+- `crates/cli/src/init.rs`: `KindTemplate::knob_name`
+- test `crates/cli/src/init/tests.rs`: `each_kind_s_page_controls_parameters_that_it_declares`
+- `crates/cli/template/page/src/main.tsx.tmpl`: module
+- `examples/gain/src/lib.rs`: `LearnState`, `GainValues`, `Gain::editor`
+- `examples/gain/page/src/generated/hapto.ts`: `Values`, `LearnState`, `useValue`
+- test `crates/webview/tests/hidden_window/page.rs`: `ProbeValues`
+
 ## The page
 
 ### B1. The page seeds after subscribing
@@ -2659,9 +2698,9 @@ move its line here; when a decision gains code, add one.
 
 - `crates/bridge/src/typescript.rs`: `protocol`
 - `crates/bridge/src/param_map.rs`: module, `param_map`, `string`
-- `crates/standalone/src/page_types.rs`: `params`
-- test `crates/standalone/src/page_types/tests.rs`: `the_map_holds_each_declaration`
-- `crates/host/src/commands.rs`: `Commands::typescript`
+- `crates/standalone/src/page_bindings.rs`: `bindings`
+- test `crates/standalone/src/page_bindings/tests.rs`: `the_bindings_hold_each_declaration_and_value`
+- `crates/host/src/typescript.rs`: `page_bindings`
 - `page/src/hooks.ts`: `createHooks`
 
 ### B4. Decoding never guesses

@@ -43,13 +43,13 @@ use crate::{
 /// use std::rc::Rc;
 ///
 /// # use hapto_params::{Kind, ParamDecl, ParamSet};
-/// use hapto_bridge::{Call, Dispatcher, Values};
+/// use hapto_bridge::{BoundValues, Call, Dispatcher};
 ///
 /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
 /// # let ui = set.take_ui().expect("the first UI handle");
 /// let kept: Rc<RefCell<Vec<Call>>> = Rc::default();
 /// let into = Rc::clone(&kept);
-/// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new())
+/// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_calls(move |call: Call| into.borrow_mut().push(call));
 /// native.receive(r#"{"type":"ready","protocol":5}"#);
 /// native.receive(r#"{"type":"invoke","call":1,"command":"rename","args":{"name":"Lead"}}"#);
@@ -109,11 +109,11 @@ struct Outgoing {
 ///
 /// ```
 /// # use hapto_params::{Kind, ParamDecl, ParamSet};
-/// use hapto_bridge::{Call, Dispatcher, NativeMessage, Values};
+/// use hapto_bridge::{BoundValues, Call, Dispatcher, NativeMessage};
 ///
 /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
 /// # let ui = set.take_ui().expect("the first UI handle");
-/// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new())
+/// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_calls(|call: Call| call.answer.send(Err("learn is armed already".into())));
 /// native.receive(r#"{"type":"ready","protocol":5}"#);
 /// native.receive(r#"{"type":"invoke","call":3,"command":"learn"}"#);
@@ -174,12 +174,12 @@ impl Answer {
 ///
 /// ```
 /// # use hapto_params::{Kind, ParamDecl, ParamSet};
-/// use hapto_bridge::{Call, Dispatcher, NativeMessage, Values};
+/// use hapto_bridge::{BoundValues, Call, Dispatcher, NativeMessage};
 /// use serde_json::json;
 ///
 /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
 /// # let ui = set.take_ui().expect("the first UI handle");
-/// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new()).with_calls(
+/// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new()).with_calls(
 ///     |call: Call| {
 ///         call.channels.message(7, json!(50));
 ///         call.answer.send(Ok(json!("loaded")));
@@ -328,13 +328,13 @@ where
 /// next tick tells the page.
 ///
 /// ```
-/// use hapto_bridge::{Dispatcher, Values};
+/// use hapto_bridge::{BoundValues, Dispatcher};
 /// use hapto_params::{ParamSet, Value};
 ///
 /// let set = ParamSet::from_decls([])?;
 /// let ui = set.take_ui().expect("the first UI handle");
 /// let label = Value::new(String::from("Untitled"), &set);
-/// let values = Values::new().value("label", &label);
+/// let values = BoundValues::new().value("label", &label);
 /// let mut native = Dispatcher::new(ui, values, Vec::<String>::new());
 ///
 /// native.receive(r#"{"type":"ready","protocol":5}"#);
@@ -350,20 +350,20 @@ where
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 #[derive(Default)]
-pub struct Values {
+pub struct BoundValues {
     /// In the order they were bound, which the snapshot keeps.
     bound: Vec<(String, Box<dyn Bound>)>,
     by_key: HashMap<String, usize>,
 }
 
-impl Values {
+impl BoundValues {
     /// Creates a registry with no value.
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Binds `value` under `key`: the page shows and writes it with
-    /// `useValue(key)`. [`Values`] shows two.
+    /// `useValue(key)`. [`BoundValues`] shows one.
     ///
     /// # Panics
     ///
@@ -387,10 +387,10 @@ impl Values {
     }
 }
 
-impl std::fmt::Debug for Values {
+impl std::fmt::Debug for BoundValues {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let keys: Vec<&str> = self.keys().collect();
-        f.debug_struct("Values").field("keys", &keys).finish()
+        f.debug_struct("BoundValues").field("keys", &keys).finish()
     }
 }
 
@@ -405,11 +405,11 @@ impl std::fmt::Debug for Values {
 ///
 /// ```
 /// # use hapto_params::{Kind, ParamDecl, ParamSet};
-/// use hapto_bridge::{Dispatcher, Refusals, Values};
+/// use hapto_bridge::{BoundValues, Dispatcher, Refusals};
 ///
 /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
 /// # let ui = set.take_ui().expect("the first UI handle");
-/// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new());
+/// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
 /// native.receive("not a message");
 /// native.receive(r#"{"type":"set","param":"volume","normalized":0.5}"#);
 /// native.receive(r#"{"type":"setValue","key":"label","value":"Lead"}"#);
@@ -473,7 +473,7 @@ struct Shown {
 ///   `set` does and is answered as a `set` is. The parameter's own step,
 ///   default and units decide the value, so the page needs none of them. An
 ///   `enter` whose text does not read as a value writes nothing.
-/// - **Values.** A `setValue` stores the value of its key from [`Values`]
+/// - **Values.** A `setValue` stores the value of its key from [`BoundValues`]
 ///   as the user's write, through [`Value::set`], when it decodes to the
 ///   value's type, and is answered with the value's state, stored or not.
 /// - **Calls.** An `invoke` goes to the plugin's side as a [`Call`]
@@ -504,7 +504,7 @@ struct Shown {
 /// tick tells the page.
 ///
 /// ```
-/// use hapto_bridge::{Dispatcher, NativeMessage, Values};
+/// use hapto_bridge::{BoundValues, Dispatcher, NativeMessage};
 /// use hapto_params::{Kind, ParamDecl, ParamSet};
 ///
 /// let set = ParamSet::from_decls([
@@ -512,7 +512,7 @@ struct Shown {
 ///         .with_unit("dB"),
 /// ])?;
 /// let ui = set.take_ui().expect("the first UI handle");
-/// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new());
+/// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
 /// let mut answers = |native: &mut Dispatcher<Vec<String>>| {
 ///     std::mem::take(native.outbox_mut())
 ///         .iter()
@@ -572,7 +572,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// they share gestures with every other surface.
     ///
     /// Thread: UI, the thread `ui` lives on. [`Dispatcher`] shows one.
-    pub fn new(ui: UiParams, values: Values, outbox: O) -> Self {
+    pub fn new(ui: UiParams, values: BoundValues, outbox: O) -> Self {
         let params = ui
             .set()
             .ids()
@@ -582,7 +582,7 @@ impl<O: Outbox> Dispatcher<O> {
                 gestures: Vec::new(),
             })
             .collect();
-        let Values { bound, by_key } = values;
+        let BoundValues { bound, by_key } = values;
         let values = bound
             .into_iter()
             .map(|(key, value)| Shown {
@@ -617,11 +617,11 @@ impl<O: Outbox> Dispatcher<O> {
     ///
     /// ```
     /// # use hapto_params::{Kind, ParamDecl, ParamSet};
-    /// use hapto_bridge::{Call, Dispatcher, Values};
+    /// use hapto_bridge::{BoundValues, Call, Dispatcher};
     ///
     /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
     /// # let ui = set.take_ui().expect("the first UI handle");
-    /// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new())
+    /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
     ///     .with_calls(|call: Call| call.answer.send(Ok(serde_json::json!("1.0.0"))));
     /// native.receive(r#"{"type":"ready","protocol":5}"#);
     /// native.receive(r#"{"type":"invoke","call":1,"command":"version"}"#);
@@ -723,11 +723,11 @@ impl<O: Outbox> Dispatcher<O> {
     ///
     /// ```
     /// # use hapto_params::{Kind, ParamDecl, ParamSet};
-    /// use hapto_bridge::{Dispatcher, Values};
+    /// use hapto_bridge::{BoundValues, Dispatcher};
     ///
     /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
     /// # let ui = set.take_ui().expect("the first UI handle");
-    /// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new());
+    /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert!(native.outbox_mut().is_empty(), "no page yet");
     ///
@@ -762,12 +762,12 @@ impl<O: Outbox> Dispatcher<O> {
     ///
     /// ```
     /// # use hapto_params::{Kind, ParamDecl, ParamSet};
-    /// use hapto_bridge::{Dispatcher, Values};
+    /// use hapto_bridge::{BoundValues, Dispatcher};
     ///
     /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
     /// # let gain = set.id("gain").expect("declared");
     /// # let ui = set.take_ui().expect("the first UI handle");
-    /// let mut native = Dispatcher::new(ui.clone(), Values::new(), Vec::<String>::new());
+    /// let mut native = Dispatcher::new(ui.clone(), BoundValues::new(), Vec::<String>::new());
     /// native.receive(r#"{"type":"ready","protocol":5}"#);
     /// native.receive(r#"{"type":"gestureBegin","param":"gain"}"#);
     /// assert!(ui.is_open(gain));

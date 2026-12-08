@@ -18,8 +18,10 @@
 //! position, on that discriminant.
 //!
 //! `#[commands]` makes the functions of a plugin's impl block the commands
-//! that its page calls. Use it through `hapto-host`, where it is documented
-//! with examples, because the code it writes names `::hapto_host`.
+//! that its page calls, and `#[derive(ValueFields)]` makes a struct of its
+//! `Value<T>` fields the values that its page shows. Use them through
+//! `hapto-host`, where they are documented with examples, because the code
+//! they write names `::hapto_host`.
 //!
 //! With the `manifest` feature, `manifest_info!` writes a plugin's
 //! `hapto_host::PluginInfo` from the plugin crate's manifest. Use it through
@@ -28,8 +30,10 @@
 
 mod choices;
 mod commands;
+mod docs;
 #[cfg(feature = "manifest")]
 mod manifest;
+mod values;
 
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as Tokens};
@@ -78,12 +82,31 @@ pub fn commands(attr: TokenStream, item: TokenStream) -> TokenStream {
     commands::expand(attr.into(), item.into()).into()
 }
 
+/// Writes `hapto_host::ValueFields` for a struct of a plugin's `Value<T>`
+/// fields.
+///
+/// Documented, with an example, as `hapto_host::ValueFields`.
+#[proc_macro_derive(ValueFields)]
+pub fn derive_value_fields(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match values::fields(&input) {
+        Ok(tokens) => tokens.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
 /// Adds `error` to `errors`, so a macro reports every mistake at once.
 fn combine(errors: &mut Option<Error>, error: Error) {
     match errors {
         Some(errors) => errors.combine(error),
         None => *errors = Some(error),
     }
+}
+
+/// Returns the identifier `name`, the macro's own, which no name of the
+/// plugin's can clash with.
+fn own(name: &str) -> Ident {
+    Ident::new(name, Span::mixed_site())
 }
 
 /// Writes a plugin's `hapto_host::PluginInfo` from its manifest and the
@@ -132,8 +155,7 @@ fn params(input: &DeriveInput) -> syn::Result<Tokens> {
         ));
     }
 
-    // The declarer's name, out of reach of the author's own names.
-    let p = Ident::new("p", Span::mixed_site());
+    let p = own("p");
     let mut rows = Vec::new();
     let mut keys = Vec::new();
     let mut errors: Option<Error> = None;

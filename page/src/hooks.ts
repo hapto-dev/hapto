@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { position, type BoundParam, type BoundValue, type Client } from "./client";
+import { createClient, position, type BoundParam, type BoundValue, type Client } from "./client";
+import { webviewTransport, type WebViewGlobals } from "./transport";
 
 /** One command's shape: the single value sent as `args` and the value returned.
     Use `void` for a command that takes no arguments, and `returns: null` for
@@ -212,13 +213,13 @@ function useFailure(client: Client): Error | undefined {
 }
 
 /**
- * Creates `useParam`, `useValue`, `useEvent` and `useCommand` for one page.
- * Call it once at module scope with the page's parameter map, `PARAMS`, which
- * is generated from the Rust declarations (`hapto_bridge::param_map`), and the
- * types of its events, commands and values. `cargo hapto` generates the
- * commands' types from the plugin's `#[commands]` block, and the events' and
- * the values' are written by hand until Rust generates them too. The value map
- * gives each key the type serde writes for the value bound under it:
+ * Creates `useParam`, `useValue`, `useEvent` and `useCommand` for one page, on
+ * `client`. A plugin's page imports its hooks from the bindings that `cargo
+ * hapto` writes, which call {@link webviewHooks}, so a page calls this only
+ * for a client on a transport of its own, such as a test's `memoryTransport`.
+ * Call it once at module scope with the parameter map, `PARAMS`, and the types
+ * of the page's events, commands and values. The value map gives each key the
+ * type serde writes for the value bound under it:
  *
  * ```ts
  * export const { useParam, useValue, useEvent, useCommand } =
@@ -246,6 +247,43 @@ export function createHooks<
   Commands extends CommandMap<Commands> = Empty,
   Values = Empty,
 >(client: Client, params: Params): Hooks<Params, Events, Commands, Values> {
+  return hooksOn<Params, Events, Commands, Values>(() => client, params);
+}
+
+/**
+ * Creates the hooks of a page in a plugin's WebView, typed as
+ * {@link createHooks}'s are. Their client is made on `webviewTransport(scope)`
+ * the first time a hook runs, so importing them sends nothing and starts no
+ * timer. The bindings that `cargo hapto` writes call it with the plugin's
+ * parameter map and types:
+ *
+ * ```ts
+ * export const { useParam, useValue, useCommand } = webviewHooks<Params, HAPTO_EMPTY, Commands, Values>(PARAMS);
+ * ```
+ *
+ * A window has one client, so a page that imports its hooks from the
+ * bindings calls neither `webviewHooks` nor `webviewTransport` itself.
+ */
+export function webviewHooks<
+  Params extends ParamMap<Params>,
+  Events = Empty,
+  Commands extends CommandMap<Commands> = Empty,
+  Values = Empty,
+>(params: Params, scope?: WebViewGlobals): Hooks<Params, Events, Commands, Values> {
+  let client: Client | undefined;
+  return hooksOn<Params, Events, Commands, Values>(() => (client ??= createClient(webviewTransport(scope))), params);
+}
+
+/** The hooks on the client that `getClient` returns, which it may make on
+    its first call. Every hook calls it as it renders, so a WebView's
+    transport watches the keyboard from the first render of any hook, and
+    not only from a command's first run. */
+function hooksOn<
+  Params extends ParamMap<Params>,
+  Events = Empty,
+  Commands extends CommandMap<Commands> = Empty,
+  Values = Empty,
+>(getClient: () => Client, params: Params): Hooks<Params, Events, Commands, Values> {
   function useParam<K extends Extract<keyof Params, string>>(id: K): UseParamResult<Params[K]> {
     const [shown, setShown] = useState({ value: 0, text: "" });
     const draggingRef = useRef(false);
@@ -254,6 +292,7 @@ export function createHooks<
     // The newest native state that arrived while a drag held the value.
     const heldRef = useRef<{ normalized: number; text: string } | undefined>(undefined);
     const boundRef = useRef<BoundParam | null>(null);
+    const client = getClient();
     const failure = useFailure(client);
 
     // Layout effect so the cached state is on screen before first paint.
@@ -381,6 +420,7 @@ export function createHooks<
     // Boxed, so a value is never taken for a state updater.
     const [shown, setShown] = useState<{ value: T | undefined }>({ value: undefined });
     const boundRef = useRef<BoundValue | null>(null);
+    const client = getClient();
     const failure = useFailure(client);
 
     // Layout effect so the cached value is on screen before first paint.
@@ -410,6 +450,7 @@ export function createHooks<
     name: K,
     handler: (payload: Events[K]) => void,
   ): void {
+    const client = getClient();
     // Read through a ref so a new closure each render does not resubscribe;
     // resubscribing would leave a gap in which an event is dropped. The ref is
     // written in a layout effect, not during render, because a render React
@@ -431,6 +472,7 @@ export function createHooks<
   ): UseCommandResult<Commands[K]["args"], Commands[K]["returns"]> {
     type Args = Commands[K]["args"];
     type Returns = Commands[K]["returns"];
+    const client = getClient();
     // Results and the in-flight count are keyed by the command's name, so a
     // change of name starts clean and a late reply to the old name cannot
     // appear as the new one's result.

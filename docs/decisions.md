@@ -142,10 +142,10 @@ comments never cite an id: they state the reason in words, and
 | D103 | [Where does the WebView keep its data? (D16)](#d103-the-webviews-data-folder) | In the plugin's data folder, named by its id below the user's data folder, which every instance of the plugin and the standalone app's session share. On macOS that folder's path names a WebKit data store of the plugin's own, which WebKit keeps per host (D120). | to confirm |
 | D104 | [How do the page's messages cross the WebView, and what does the WebView take from the host? (D16, B1)](#d104-the-webviews-messages-and-what-it-takes) | The page posts through the WebView's IPC and the native side answers with a script, in order; a panic in a WebView callback is caught. The WebView takes no focus as it opens, and a release build shows no browser menu or shortcut. | to confirm |
 | D105 | [What keeps valid what an editor leaves with the host, when the host unloads the module? (D59, D101)](#d105-the-module-stays-loaded-once-an-editor-has-opened) | Once any editor has opened, the module stays loaded until the process ends: one call at every open, before the editor is told its size or opened, for every editor of every plugin. The plugin's file then stays in use until the host exits. On Linux it stays loaded from the host's first call, because a destructor that Rust's standard library registers on the host's threads would otherwise run after the host unloads it. On macOS no module is unloaded, because each has thread-local variables (D120). | to confirm |
-| D106 | [How does a page show and write plugin state that is not a parameter? (B1, B2, D99)](#d106-page-bound-values) | As a value the plugin binds by key (`Values::value`, `Page::value`): the snapshot carries it, a `value` message brings each change at the tick whatever made it, and a `setValue` is the user's write through `Value::set`, stored when it decodes to the value's type and answered either way. | to confirm |
+| D106 | [How does a page show and write plugin state that is not a parameter? (B1, B2, D99)](#d106-page-bound-values) | As a value bound by key (`BoundValues::value`), which a plugin's page binds as the fields of the struct that `Plugin::VALUES` names (`Page::values`, D128): the snapshot carries it, a `value` message brings each change at the tick whatever made it, and a `setValue` is the user's write through `Value::set`, stored when it decodes to the value's type and answered either way. | to confirm |
 | D107 | [How do keys reach the host while a page is in its window? (D104)](#d107-the-keyboard-goes-back-to-the-host) | The page gives the keyboard back whenever nothing in it needs keys: after a click, a drag or a blur, decided in the next task, the WebView transport posts one fixed text below the protocol, and the editor focuses the host's window. A field, a `select` until a pick, editable content and a control marked `data-hapto-keys` keep it. | to confirm |
 | D108 | [Is the host told when state it does not list changed? (D1, D53, D92, D96)](#d108-the-host-is-told-of-state-it-does-not-list) | Yes, once at the tick that follows, after the parts' tick and the plugin's idle: a saved section a participant reported changed, an edit to a parameter made at run time, a learned mapping of one. Never for a load, a learned controller's write or a listed parameter. VST3 calls `IComponentHandler2::setDirty`; the C interface passes `HAPTO_RESTART_STATE`. | to confirm |
-| D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm, Node and the plugin's standalone app and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, has its app write its page's parameter map and command types and checks them for CI, builds its page and module, lays out and installs its bundle, and validates it. It warns when the workspace locks another Hapto version than its own. | to confirm |
+| D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm, Node and the plugin's standalone app and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, has its app write its page's bindings and checks them for CI, builds its page and module, lays out and installs its bundle, and validates it. It warns when the workspace locks another Hapto version than its own. | to confirm |
 | D110 | [How does a plugin run with no host, while its author works on it and as an app of its own? (D16, D100, D109)](#d110-the-standalone-exporter-and-app) | Through a standalone exporter over the same engine, which the app is the host of, and `hapto-standalone`, an app any plugin crate's binary runs: the editor in a window, a test signal to the audio output, the saved block kept between runs, on Windows, Linux and macOS (D120). | to confirm |
 | D111 | [How does a plugin's author see it through a plugin format while working on it, with no real host? (D109, D110)](#d111-the-dev-host) | The standalone app's dev host: the plugin through Hapto's own VST3 and C interface test hosts, in process, its editor as the exporter's view below a bar that names the format, with a settings window of what the host sees, a tab each. It changes the sample rate, of those the device takes, and the most frames a block holds by reactivating the plugin as a host does, cuts blocks by a plan, and logs what the plugin tells the host. A switch of format starts the app again with the saved block, and a block the plugin refused is kept for the next run. It stands in for no real host. | to confirm |
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
@@ -164,6 +164,7 @@ comments never cite an id: they state the reason in words, and
 | D125 | [How does a page step a parameter, reset it or set it from typed text, and give a control of its own drawing the pointer and the keys? (B2, B3, D83, D107)](#d125-typed-parameters-and-the-control-hook) | Through `useParam`'s result, typed by the parameter's kind from the generated map that `createHooks` now takes, whose `step`, `reset` and `enter` the native side answers by the parameter's own step, default and units, and through `useControl`, which turns a drag, the keys, the wheel and a double-click into those calls for an element that the page draws. The template's page and the example gain's draw their controls on it, and no package of widgets ships. | decided |
 | D126 | [How does a page call the plugin, so that the call reaches the plugin's state and the page's types follow its code? (B3, D99, D100)](#d126-commands-are-the-plugins-methods) | Through the plugin's own methods. `#[hapto_host::commands]` marks their impl block, and `Plugin::COMMANDS` names it. A page's call waits for the plugin's next tick, which runs it with `&mut self` before idle. The standalone app writes the commands' TypeScript, which `cargo hapto` checks, and a block that the plugin doesn't name fails to build. | to confirm |
 | D127 | [How does a command do long work, such as loading a file, without blocking the page or the host, and bring its result back? (D99, D105, D126)](#d127-long-work-as-async-commands) | As Tauri does it. An `async fn` command runs on a tokio runtime of two workers that Hapto starts once per plugin binary, reaches the plugin through `PluginHandle::with`, which runs a closure at the plugin's next tick, and streams progress through an `ipc::Channel<T>` that the page passes, whose sends drop once the page is gone, as Tauri's do. The instance's end aborts its commands, and tests call through `Driver::call`. | to confirm |
+| D128 | [How does a page show the plugin's values and call its commands with types that follow the plugin's code, with nothing typed by hand? (D106, D126, D127)](#d128-generated-values-and-one-bindings-file) | As tauri-specta does it, through one generated file of bindings. A struct of the plugin's `Value<T>` fields derives `ValueFields`, each keyed by its field's name, and the plugin names it in `Plugin::VALUES`. The editor binds the struct with `Page::values`, which checks that it is the one named. The standalone app writes `hapto.ts`, which holds the parameter map, the `Commands` and `Values` types, the types they name and the page's hooks, whose client on the WebView is made when a hook first runs. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -1654,7 +1655,7 @@ test the first time it runs, for the plugin that the library exports through
 the C interface, and the test writes the settings. `cargo xtask gen` writes the
 example EQ's.
 Open: the plugin's standalone app could write the settings, as it writes the
-page's parameter map (D109), with no test in the crate, but a crate built only
+page's bindings (D109), with no test in the crate, but a crate built only
 through JUCE may have no app.
 
 `hapto_add_juce_plugin` in `adapters/juce/HaptoJuce.cmake` reads them, runs
@@ -3345,10 +3346,13 @@ toolkit registered, which Hapto cannot know.
 is not a parameter, such as a name or a path, and hear when something else
 changes it? (B1, B2, D99) Not checked against C++.
 
-**Rust.** A plugin binds a `Value<T>` for its page under a key, with
-`Values::value` in `hapto-bridge` or `Page::value` in `hapto-webview`, for any
-`T` serde writes and reads. The page reads it with `useValue(key)`, typed by a
-`Values` map written by hand, and the value crosses whole, as the JSON serde
+**Rust.** A value is a `Value<T>` bound for the page under a key, with
+`BoundValues::value` in `hapto-bridge`, for any `T` serde writes and reads. A
+plugin's editor binds the fields of the struct that `Plugin::VALUES` names
+with `Page::values` in `hapto-webview`, each keyed by its name, and each `T`
+implements `ts_rs::TS` too (D128).
+The page reads it with `useValue(key)`, typed by the generated `Values` map
+(D128), and the value crosses whole, as the JSON serde
 writes for `T`. A value's key is its own: it never names a parameter.
 
 - **The snapshot** carries every bound value, in the order the plugin bound
@@ -3380,8 +3384,7 @@ A plugin that must check, refuse or change what the page writes keeps a
 command for it: a bound value stores every write that decodes. Open: a value
 dragged by a control, such as a slider on a plain value, would record a step
 per tick the drag spans; gestures on a value wait for a page control that
-needs one. The
-page's `Values` map is not generated from Rust yet.
+needs one.
 
 **Alternatives.** The alternatives were a read command and a write command
 per value, which tell the page of no change made elsewhere, so a load left
@@ -3574,28 +3577,30 @@ lockfile pins the crates it builds.
   command's flags, its `--help` and its errors come from one place. A flag it
   does not know, one given twice or a value out of range is refused with the
   command's usage and exit code 2, as Cargo refuses its own.
-- **The page's types**, `src/generated/` in the page's folder, type the page by
-  the plugin's code. `params.ts`, the parameter map, follows its parameter
-  declarations, and `commands.ts` its commands (D126). The command links no
-  plugin, so it runs the plugin's standalone app with `--page-types <folder>`,
-  alone, and the app writes both files from the plugin's own code into the
+- **The page's bindings**, `hapto.ts` in `src/generated/` in the page's
+  folder, type the page by the plugin's code. They hold the parameter map,
+  which follows its parameter declarations, its commands' and values' types,
+  and the page's hooks (D126, D128). The
+  command links no
+  plugin, so it runs the plugin's standalone app with
+  `--page-bindings <folder>`,
+  alone, and the app writes the file from the plugin's own code into the
   folder and exits. So a crate with a page needs a standalone binary, and the
   command refuses one without it, with how to add one. The command builds the
-  app in debug, runs it, puts each file's header above it, and writes each of
-  the page's files only when it differs, creating their folder when the page has
-  none. Each header names the commands that write the file again, so the
+  app in debug, runs it, puts the file's header above it, and writes the
+  page's file only when it differs, creating its folder when the page has
+  none. The header names the commands that write the file again, so the
   command writes it, not the app, which each plugin's lockfile pins at its own
   version. The app writes into a folder in Hapto's folder of the target folder,
   not the system's shared temporary folder, and the command removes it. In
-  CI, where `CI` is set and not empty, the command checks the files instead,
-  since a pipeline that rewrote them would pass whatever the plugin
+  CI, where `CI` is set and not empty, the command checks the file instead,
+  since a pipeline that rewrote it would pass whatever the plugin
   declares. The command keeps a copy of the argument's name, which a test
-  checks against the app's source. Open: the app writes no types on a system
+  checks against the app's source. Open: the app writes no bindings on a system
   where it doesn't run, so a crate with a page can't be built there.
 - **`init`** writes a new plugin crate from a template in `crates/cli/template`,
   into a new or empty folder, one holding only `.git` among them: a gain and a
-  bypass, its page, a standalone binary, the page's parameter map
-  and command types
+  bypass, its page, a standalone binary, the page's bindings
   and a test through the VST3 exporter, as a workspace of its own. The identity
   comes from the folder's name, the one `.` names too, and the flags, checked so
   every file takes it as written: a fresh version 4 UUID for the VST3 class id,
@@ -3618,9 +3623,10 @@ lockfile pins the crates it builds.
   instrument instead: no audio in, MIDI in, a sine for each note at a level in
   dB, with a test through the VST3 exporter that plays a note. `--no-page`
   leaves out either kind's page. Each kind is a folder of its own in the
-  template, with its code, its tests and its page's parameter map, and Rust
+  template, with its code and its tests, and Rust
   data beside them: the names its code uses, which a plugin's type may not
-  take, and the values of the shared files' `{{kind.<field>}}` placeholders. A
+  take, and the values of the shared files' `{{kind.<field>}}` placeholders,
+  which the page's bindings hold too (D128). A
   kind's file replaces a shared file at the same path, and a template file's
   `{{#page}}` lines are written only with the page and its `{{^page}}` lines
   only without it. The kinds share the JUCE settings' test. A test, in the
@@ -3638,7 +3644,7 @@ lockfile pins the crates it builds.
   After each build it copies the binary into the session's folder and starts the
   app from that copy, since another command's build, such as `build`'s with
   other features, may replace Cargo's binary meanwhile. The command then runs
-  the copy to write the page's types. A file that it fails to write is
+  the copy to write the page's bindings. A file that it fails to write is
   reported, and the app still starts. With
   `--release`, which reads no dev server, it builds the page into the app
   instead. On Linux, when the app links `hapto-webview`, it then builds the
@@ -3672,7 +3678,7 @@ lockfile pins the crates it builds.
   a change to Rust needs the bundle built and the host started again; the
   server goes on through both, and a host started through a launcher, which
   exits at once, does not take the server with it.
-- **`build`** writes the page's types, or in CI checks them. It installs
+- **`build`** writes the page's bindings, or in CI checks them. It installs
   the page's packages when they are
   missing or stale (`npm ci`, or `npm install` for a page with no lockfile yet),
   and those of a package it links by `file:` when that has none, since
@@ -3710,7 +3716,7 @@ lockfile pins the crates it builds.
   program or its macOS app. On macOS it also runs `auval` on the Audio Units
   component, in process and out of process (D123). CI's validator lane runs it
   on Windows, Linux and macOS, so the options are written once, in the command.
-- **`check`** checks the page's types against the plugin's code and writes
+- **`check`** checks the page's bindings against the plugin's code and writes
   nothing, for a plugin's CI, and its error names the commands that write them
   again. A crate with no page is refused, since a
   check of nothing would pass. CI's Linux lane runs it on the example gain.
@@ -6094,9 +6100,9 @@ sends the host a begin and an end with no value between them, where a step
 alone sent nothing, and what a host's touch automation makes of that is not
 checked. A parameter that a plugin makes while it runs (D96) is not in the
 generated map, so `useParam` reads it as a continuous parameter named by its
-key until its name and kind reach the page another way. `cargo hapto` writes no
-module that binds the hooks yet, because a page's events and values are still
-typed by hand, though its commands are generated (D126).
+key until its name and kind reach the page another way. A plugin sends no
+events yet, so the page's bindings type none and export no `useEvent`, though
+its commands and values are generated (D126, D128).
 
 **Alternatives.** The alternatives were a package of ready-made knobs, sliders
 and switches, which is a library of widgets to style, theme and keep stable; the
@@ -6171,8 +6177,9 @@ reaches the plugin's own state and the page's types follow the plugin's code?
 - **Tests.** `Driver::call` calls a command on a plugin with JSON arguments, as
   the page's call does, and returns the result that the page would get, so a
   test checks a command's names, encoding and errors with no host (D127).
-- **Types.** With `--page-types <folder>`, the standalone app writes
-  `commands.ts` beside the parameter map. It holds an interface `Commands`, with
+- **Types.** With `--page-bindings <folder>`, the standalone app writes the
+  commands' types into the page's bindings (D128). They hold an interface
+  `Commands`, with
   each command's arguments, its result and the first paragraph of its doc
   comment, and a declaration of each type of the plugin's own that they name,
   through ts-rs, so such a type derives `ts_rs::TS`, and the plugin depends on
@@ -6180,11 +6187,11 @@ reaches the plugin's own state and the page's types follow the plugin's code?
   optional. A 64-bit integer is a `number`, as JSON carries it. A `*/` in a doc
   comment is written as `*\/`, so the comment ends only where it should, and a
   type of the plugin's own named `Commands` is refused, because it would clash
-  with the interface. `cargo hapto` writes and checks the file as it does the
-  map (D109), so a renamed method or a changed argument fails the page's type
-  check (B3). The `cargo hapto init` template's page passes the generated
-  `Commands` to `createHooks`, so a command that its plugin adds is typed in the
-  page at once.
+  with the interface (D128 lists the bindings' other names). `cargo hapto`
+  writes and checks the bindings (D109), so a renamed method or a changed
+  argument fails the page's type check (B3). A page takes `useCommand` from the
+  bindings, typed by `Commands`, so a command that its plugin adds is typed in
+  the page at once.
 - **Sessions.** A call can outlive the page session that made it, so its answer
   carries the session, and the dispatcher drops an answer for a session that has
   ended (D99). An answer that the plugin's side drops unsent answers its call
@@ -6203,14 +6210,14 @@ Open: a plain command that shows a modal dialog holds the plugin while the
 dialog is open, and a host's call that needs the plugin is refused as reentered,
 as it is during idle. Long work goes in an async command (D127). A type that
 ts-rs can't write fails the plugin's build, and two of the commands' types with
-one TypeScript name fail the app's `--page-types`. `cargo hapto` still writes no
-module that binds the hooks, because a page's events and values are still typed
-by hand. A native editor would call the commands by name with JSON, through its
+one TypeScript name fail the app's `--page-bindings`. A native editor would call
+the commands by name with JSON, through its
 parts, and no typed call for Rust is designed.
 
 To confirm, the choices made beyond the owner's: commands run before idle rather
 than after it, a command's arguments as an object even when it takes one, the
-first paragraph of a doc comment in the TypeScript, `--page-types <folder>` in
+first paragraph of a doc comment in the TypeScript,
+`--page-bindings <folder>` in
 place of `--param-map <file>`, a fault kind of its own for a command's panic, an
 answer posted after its tick's changes, `EditorParts::in_command`, `Plugin:
 Sized`, which a const of type `Commands<Self>` needs, a refused block kept as
@@ -6445,6 +6452,130 @@ a handle that ended with the call and ran no closure that a kept handle sent, so
 a test differed from a host.
 
 [History](decision-history.md#d127-long-work-as-async-commands)
+
+### D128. Generated values and one bindings file
+
+**Question and C++ Seam.** How does a page show the plugin's values and call its
+commands with types that follow the plugin's code, with nothing typed by hand?
+(D106, D126, D127) Not checked against C++.
+
+**Rust.** As tauri-specta does it, through one file of bindings that the
+plugin's app writes from the plugin's code and that the page imports.
+
+- **The values.** A plugin holds its page's values in a struct of `Value<T>`
+  fields that derives `hapto_host::ValueFields`, and names the struct in its
+  `impl Plugin` with `const VALUES: Values = Values::fields::<GainValues>();`,
+  as it names its commands (D126). Each value's key is its field's name,
+  without `r#`, and the first paragraph of the field's doc comment is the key's
+  doc comment in TypeScript. Each `T` implements `ts_rs::TS` beside serde's
+  traits, as a command's types do. The const is provided, and its default,
+  `Values::NONE`, is for a plugin whose page shows none. `hapto-host` exports
+  the derive under the trait's name, as serde exports its derives.
+- **What the derive refuses.** A generic struct, because the page's TypeScript
+  names each value's type, and an enum or a struct without named fields,
+  because a field's name is its value's key. A field that isn't a `Value<T>`, a
+  `T` that ts-rs can't write, and a struct named in `Values::fields` that
+  doesn't derive it each fail to build with the compiler's error, once, at the
+  field or the struct. Rust removes a field whose `#[cfg]` is off before a
+  derive runs, as for serde's and ts-rs's derives, so the derive can't refuse a
+  field with `#[cfg]` as `#[commands]` refuses such a command. The field is
+  left out where its `#[cfg]` is off, so the page's bindings differ wherever
+  the `#[cfg]` does, such as between systems or features, and
+  `cargo hapto check` fails where they aren't the ones that the page holds. So
+  an author keeps each field everywhere, with a type that says when it has
+  nothing to show, such as an `Option<T>`.
+- **The binding.** The editor binds the whole struct in one call,
+  `page!(parts).values(&self.values)`, and `Page::value`, which bound one value
+  by key, is gone. `Page::values` hands each field to the page under its key,
+  through the bridge's `BoundValues::value`. It first checks that the struct is
+  the one that `Plugin::VALUES` names, and panics with both names, or with the
+  const to add when the plugin names none, because the page's types come from
+  the const and its values from the struct. It panics when it is called twice,
+  and `Page::into_editor` panics when the plugin names a struct of values, even
+  one with no fields, and the page binds none, so each mistake shows the first
+  time the editor opens, on every system. The bridge's registry of bound values
+  is `BoundValues`, the glossary's term, so that it isn't confused with the
+  host's `Values`.
+- **One file of bindings.** With `--page-bindings <folder>`, the standalone
+  app writes the page's bindings, `hapto.ts`, in place of `params.ts` and
+  `commands.ts`, as tauri-specta writes one `bindings.ts`. Hapto's docs call
+  the file the page's bindings, after tauri-specta, because "module" already
+  means the plugin's binary. They hold the parameter map, an interface
+  `Commands`, an interface `Values` with each value's type, one declaration of
+  each type of the plugin's own that a command or a value names, and the page's
+  hooks, `useParam`, `useValue` and `useCommand`. So a page imports the hooks
+  from its bindings, and a value that its plugin adds is typed in the page at
+  once. The bindings make the hooks with `webviewHooks` from `@hapto/page`,
+  whose client on `webviewTransport()` is made the first time a hook runs, so
+  importing the bindings does nothing, as importing tauri-specta's bindings
+  does nothing until a command is called. Every hook gets the client as it
+  renders, so the WebView's transport watches the keyboard from a page's first
+  render, even on a page of commands alone. `createHooks` stays beside it, for
+  a page or a test with a transport of its own. A window has one client, so a
+  page that imports its hooks from its bindings makes no other. The bindings
+  import `@hapto/page`'s types under names of their own, `HAPTO_CHANNEL` and
+  `HAPTO_EMPTY`, as tauri-specta imports Tauri's `Channel` as `TAURI_CHANNEL`,
+  so a type of the plugin's own may be named `Channel`. A type of the plugin's
+  own is refused when the bindings declare or import its name, such as
+  `Params` or `useValue`, or when it is named `Array`, which ts-rs writes for a
+  list. Two types with one TypeScript name are refused too. `cargo hapto`
+  writes and checks the one file as it did the two (D109), under a header that
+  says it comes from the plugin's code. `cargo hapto init`'s template holds one
+  file of bindings for both kinds, with the knob's key and name as
+  placeholders. `hapto_host::page_bindings` writes the bindings. It takes the
+  parameter map's text, which `hapto-bridge` writes, because the host doesn't
+  depend on the bridge. It is hidden plumbing for the app, and
+  `Commands::typescript` is gone, so one function writes the page's
+  TypeScript.
+- **Events.** The bindings pass `HAPTO_EMPTY` for the page's events and export
+  no `useEvent`, because a plugin has no events yet.
+
+Open: a value made at run time, which no struct can declare, has no binding,
+and one struct can't hold another, as a `#[derive(Params)]` struct can, so a
+reusable part of a plugin can't bring values of its own. An editor of another
+kind binds by key through `BoundValues::value`, which checks nothing against
+`Plugin::VALUES`, because `EditorParts::bind_values` stays hidden until such an
+editor needs it. A page's `params.ts` and `commands.ts` from before stay on
+disk until its author deletes them. A page whose first render runs none of the
+hooks, such as one that shows a loading screen first, has no client until a
+hook renders, so until then it gives the keyboard back to the host only
+through the hand-back's backstop. A test can't render a component that
+imports the generated hooks on `memoryTransport`, because they are bound to
+the WebView's transport. A helper that fakes the WebView for such a test, as
+Tauri's `mockIPC` fakes its IPC, is queued as a change of its own. A `*/` in
+the doc comment of a field of the plugin's own type ends ts-rs's comment
+early, so the bindings fail their type check. ts-rs writes those comments
+without escaping them, so the fix is ts-rs's.
+
+To confirm, the choices made beyond the owner's: a generic struct refused, the
+bound struct checked by a panic at the binding, a page that binds no values
+refused by a panic in `into_editor`, the names `webviewHooks`, `HAPTO_CHANNEL`
+and `HAPTO_EMPTY`, `Array` reserved, the file name `hapto.ts`, the source files
+named `page_bindings.rs`, `page_bindings` taking the parameter map's text,
+`Values::keys`, one template file of bindings with the knob's name as a
+placeholder, and the example gain's learn state as an enum that the page's
+TypeScript names.
+
+**Alternatives.** Each was compared with Tauri's and tauri-specta's ways first.
+The values could have stayed bound by key in the editor, with the app running
+the plugin's editor bindings, without a window, to learn their keys and types.
+That changes nothing for an author, but the app would build a plugin and an
+editor only to write types, and a key would still be a string. The bindings
+could have been four files, `params.ts`, `commands.ts`, `values.ts` and a
+`hapto.ts` that binds the hooks. They could have exported a `bindHooks(client)`
+that each page calls, which lets a page pick its transport at the cost of one
+more step in every page. `Page::value` could have stayed beside `Page::values`,
+for a value made at run time, whose key would be untyped on the page. The
+bindings could have made their client at import, which a test that imports a
+page's component then starts too. `page_bindings` and `Commands::typescript`
+could have stayed public, as two writers of the page's TypeScript. The values
+could have been an attribute, `#[hapto_host::values]`, which sees a field's
+`#[cfg]` before Rust removes it and refuses it on every system, at the cost of
+the derive that the owner chose. The bridge's type could have kept its name,
+`Values`. The file could have kept the name "module", with a glossary entry for
+the word's two senses.
+
+[History](decision-history.md#d128-generated-values-and-one-bindings-file)
 
 ## How to read this
 

@@ -415,8 +415,7 @@ fn each_kind_is_written_with_its_own_files_and_the_page_s_when_asked() {
         let page = [
             "build.rs",
             "page/src/main.tsx",
-            "page/src/generated/params.ts",
-            "page/src/generated/commands.ts",
+            "page/src/generated/hapto.ts",
         ];
         for path in page {
             assert_eq!(files.contains(&path), template.page, "{template:?}: {path}");
@@ -447,31 +446,38 @@ fn every_kind_placeholder_is_one_a_shared_file_names() {
 }
 
 /// The page's knob turns the parameter that the kind names, and its switch
-/// the bypass, so the kind's code declares both and its map lists them.
+/// the bypass, so the kind's code declares both, by the key and the name that
+/// the page's map lists them under.
 #[test]
 fn each_kind_s_page_controls_parameters_that_it_declares() {
-    for (&kind, key) in Kind::value_variants()
-        .iter()
-        .flat_map(|kind| [(kind, kind.template().knob), (kind, "bypass")])
-    {
+    for (&kind, key, name) in Kind::value_variants().iter().flat_map(|kind| {
+        let template = kind.template();
+        [
+            (kind, template.knob, template.knob_name),
+            (kind, "bypass", "Bypass"),
+        ]
+    }) {
         let template = Template { kind, page: true };
         let file = |wanted: &str| {
-            template
+            let text = template
                 .files()
                 .into_iter()
                 .find(|(path, _)| *path == wanted)
                 .map(|(_, text)| text)
-                .expect(wanted)
+                .expect(wanted);
+            new_crate("my-plugin", template).render(text)
         };
         let code: String = file("src/lib.rs").split_whitespace().collect();
         assert!(
-            code.contains(&format!("#[param(\"{key}\",")),
+            code.contains(&format!("#[param(\"{key}\",\"{name}\",")),
             "{kind:?}: {key}"
         );
-        let listed = format!("  \"{key}\": {{");
+        let listed = format!("  \"{key}\": {{\n    index: ");
+        let map = file("page/src/generated/hapto.ts");
+        assert!(map.contains(&listed), "{kind:?}: {key}");
         assert!(
-            file("page/src/generated/params.ts").contains(&listed),
-            "{kind:?}: {key}"
+            map.contains(&format!("    name: \"{name}\",")),
+            "{kind:?}: {name}"
         );
     }
 }
@@ -632,8 +638,8 @@ fn builds_and_passes_its_tests(name: &str, template: Template) -> Result<(), Str
     succeeds(&["fmt", "--check"], "its code isn't as rustfmt writes it")?;
     succeeds(&["test", "--quiet"], "its tests")?;
     if template.page {
-        // The parameter map and command types that the template writes for
-        // the page are the ones that the crate's app writes from its code.
+        // The bindings that the template writes for the page are the ones
+        // that the crate's app writes from its code.
         let app = format!("{name}-standalone");
         let artifacts = crate::tool::build(&mut command(&[
             "build",
@@ -644,7 +650,7 @@ fn builds_and_passes_its_tests(name: &str, template: Template) -> Result<(), Str
         ]))
         .map_err(|error| format!("{name}: its app: {error:#}"))?;
         let (exe, _) = crate::tool::executable(&artifacts, &app).map_err(|e| format!("{e:#}"))?;
-        crate::page_types::Writer::new(exe, &target, name)
+        crate::page_bindings::Writer::new(exe, &target, name)
             .check(&dir.join("page"))
             .map_err(|error| format!("{name}: {error:#}"))?;
     }

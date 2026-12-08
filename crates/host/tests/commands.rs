@@ -374,7 +374,7 @@ impl Drop for Dropped {
 
 #[test]
 fn the_typescript_types_each_command_with_its_docs_and_declares_the_plugins_own_types() {
-    let module = Counter::COMMANDS.typescript();
+    let bindings = hapto_host::page_bindings::<Counter>("");
     let expected = [
         "  /** Counts a click, and returns how many there have been. */\n  click: { args: void; returns: number };",
         "  add: { args: { by: number; note?: string | null }; returns: number };",
@@ -382,26 +382,17 @@ fn the_typescript_types_each_command_with_its_docs_and_declares_the_plugins_own_
         "  break_now: { args: void; returns: null };",
     ];
     for line in expected {
-        assert!(module.contains(line), "{line}\n\nin\n\n{module}");
+        assert!(bindings.contains(line), "{line}\n\nin\n\n{bindings}");
     }
-    assert!(module.contains("export type Found = { "), "{module}");
+    assert!(bindings.contains("export type Found = { "), "{bindings}");
     assert!(
-        module.contains("frames: number"),
-        "a u64 is a number, as JSON carries it: {module}"
+        bindings.contains("frames: number"),
+        "a u64 is a number, as JSON carries it: {bindings}"
     );
-    assert!(module.contains("export type Kind = "), "{module}");
+    assert!(bindings.contains("export type Kind = "), "{bindings}");
     assert!(
-        module.contains("/**\n * A kind of sample.\n */\n"),
-        "{module}"
-    );
-}
-
-#[test]
-fn a_plugin_with_no_commands_has_an_empty_interface() {
-    let module = Commands::<Counter>::NONE.typescript();
-    assert!(
-        module.contains("export interface Commands {\n}\n"),
-        "{module}"
+        bindings.contains("/**\n * A kind of sample.\n */\n"),
+        "{bindings}"
     );
 }
 
@@ -427,26 +418,26 @@ fn an_option_may_be_left_out_and_a_raw_or_clashing_name_is_a_plain_key() {
         json!({ "type": "kit", "plugin": 2, "returned": true, "cx": 3, "returns": 4 }),
     );
     assert_eq!(called, Ok(json!("kit:2:None:true:3:4")));
-    let module = Counter::COMMANDS.typescript();
+    let bindings = hapto_host::page_bindings::<Counter>("");
     assert!(
-        module.contains(
+        bindings.contains(
             "glob: { args: { type: string; plugin: number; args?: number | null; returned: \
              boolean; cx: number; returns: number }; returns: string };"
         ),
-        "{module}"
+        "{bindings}"
     );
 }
 
 #[test]
 fn only_a_doc_comments_first_paragraph_reaches_the_typescript_and_its_star_slash_is_escaped() {
-    let module = Counter::COMMANDS.typescript();
+    let bindings = hapto_host::page_bindings::<Counter>("");
     assert!(
-        module.contains(
+        bindings.contains(
             "  /** Lists the files that match a glob, such as `samples/*\\/kick.wav`. */\n"
         ),
-        "{module}"
+        "{bindings}"
     );
-    assert!(!module.contains("Rust's readers"), "{module}");
+    assert!(!bindings.contains("Rust's readers"), "{bindings}");
 }
 
 /// Writes `impl Plugin` for a test's plugin `$plugin`, which `$new` makes,
@@ -507,36 +498,9 @@ impl Clash {
 test_plugin!(Clash, Clash);
 
 #[test]
-#[should_panic(expected = "two of the commands' types are named Info in TypeScript")]
+#[should_panic(expected = "two of the page's types are named Info in TypeScript")]
 fn two_types_with_one_typescript_name_are_refused() {
-    let _ = Clash::COMMANDS.typescript();
-}
-
-/// A plugin whose command names a type called `Commands`, the interface's
-/// own name.
-struct Shadow;
-
-#[hapto_host::commands]
-impl Shadow {
-    /// Returns the type.
-    fn get() -> Renamed {
-        Renamed { count: 0 }
-    }
-}
-
-/// A type named `Commands` in TypeScript.
-#[derive(serde::Serialize, ts_rs::TS)]
-#[ts(rename = "Commands")]
-struct Renamed {
-    count: u32,
-}
-
-test_plugin!(Shadow, Shadow);
-
-#[test]
-#[should_panic(expected = "is named Commands in TypeScript, the name of the interface")]
-fn a_type_named_as_the_interface_is_refused() {
-    let _ = Shadow::COMMANDS.typescript();
+    let _ = hapto_host::page_bindings::<Clash>("");
 }
 
 /// A plugin whose command returns a type that names itself.
@@ -563,9 +527,13 @@ test_plugin!(Forest, Forest);
 
 #[test]
 fn a_type_that_names_itself_is_declared_once() {
-    let module = Forest::COMMANDS.typescript();
-    assert_eq!(module.matches("export type Tree").count(), 1, "{module}");
-    assert!(module.contains("children: Array<Tree>"), "{module}");
+    let bindings = hapto_host::page_bindings::<Forest>("");
+    assert_eq!(
+        bindings.matches("export type Tree").count(),
+        1,
+        "{bindings}"
+    );
+    assert!(bindings.contains("children: Array<Tree>"), "{bindings}");
 }
 
 /// A generic holder, whose block the macro doesn't check against a plugin.

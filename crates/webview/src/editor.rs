@@ -91,7 +91,11 @@ impl PageEditor {
             assets: page.assets,
             size: page.size,
             scale: 1.0,
-            native: Rc::new(Native::new(page.parts, page.values, outbox)),
+            native: Rc::new(Native::new(
+                page.parts,
+                page.values.unwrap_or_default(),
+                outbox,
+            )),
             target,
             opened,
             view: None,

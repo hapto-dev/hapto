@@ -61,7 +61,7 @@ pub mod gate;
 #[cfg(any(hapto_app, test))]
 mod options;
 #[cfg(any(hapto_app, test))]
-mod page_types;
+mod page_bindings;
 mod routing;
 #[cfg(any(hapto_app, test))]
 mod session;
@@ -92,10 +92,9 @@ use crate::routing::Filters;
 ///   as ALSA or PipeWire on Linux.
 /// - `--dev <folder>`, which `cargo hapto dev` passes.
 /// - `--host`, which runs the dev host, built with the `dev-host` feature.
-/// - `--page-types <folder>`, alone, which writes the page's types from
-///   `P`'s code into the folder and exits: `params.ts`, the parameter map
-///   from its declarations, and `commands.ts`, the types of its
-///   [commands](hapto_host::Commands). `cargo hapto` runs it.
+/// - `--page-bindings <folder>`, alone, which writes the page's bindings,
+///   `hapto.ts`, from `P`'s code into the folder and exits. `cargo hapto`
+///   runs it.
 /// - `--help`.
 ///
 /// # Examples
@@ -343,8 +342,8 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let mut options = match options::Command::parse(args)? {
-        options::Command::WritePageTypes(folder) => {
-            page_types::write::<P>(&folder)?;
+        options::Command::WriteBindings(folder) => {
+            page_bindings::write::<P>(&folder)?;
             return Ok(ExitCode::SUCCESS);
         }
         options::Command::Run(options) => options,

@@ -48,8 +48,8 @@
 //!   snapping stay in Rust. The page reads a bool's position as off or on and
 //!   a choice's as its label, rounding as Rust snaps, and repeats no other
 //!   arithmetic.
-//! - A value the plugin binds for its page ([`Values`]), state that is not a
-//!   parameter, crosses whole, as the JSON serde writes for its type.
+//! - A value the plugin binds for its page ([`BoundValues`]), state that is
+//!   not a parameter, crosses whole, as the JSON serde writes for its type.
 //! - Decoding never truncates, wraps or clamps a number to fit: it refuses
 //!   ([`PageMessage::decode`] lists what), so the page limits a control's
 //!   position to 0 to 1 before it sends it.
@@ -64,7 +64,7 @@
 //! [`Outbox`], here a test's buffer:
 //!
 //! ```
-//! use hapto_bridge::{Dispatcher, NativeMessage, ParamState, Position, Values};
+//! use hapto_bridge::{BoundValues, Dispatcher, NativeMessage, ParamState, Position};
 //! use hapto_params::{Kind, ParamDecl, ParamSet};
 //!
 //! let set = ParamSet::from_decls([
@@ -72,7 +72,7 @@
 //!         .with_unit("%"),
 //! ])?;
 //! let ui = set.take_ui().expect("the first UI handle");
-//! let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new());
+//! let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
 //!
 //! // The page is listening, then sets the mix.
 //! native.receive(r#"{"type":"ready","protocol":5}"#);
@@ -104,7 +104,7 @@ pub mod protocol;
 #[cfg_attr(docsrs, doc(cfg(feature = "typescript")))]
 pub mod typescript;
 
-pub use dispatcher::{Answer, Call, Channels, Dispatcher, Refusals, Values};
+pub use dispatcher::{Answer, BoundValues, Call, Channels, Dispatcher, Refusals};
 pub use param_map::param_map;
 pub use protocol::{CallResult, DecodeError, PROTOCOL_VERSION, ParamState, Position, ValueState};
 #[doc(inline)]

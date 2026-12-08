@@ -11,7 +11,7 @@ use super::{
 use crate::bundle::Profile;
 use crate::helper::HELPER;
 use crate::page::{DEV_PORT, PAGE_DEV_URL};
-use crate::page_types;
+use crate::page_bindings;
 use crate::workspace::Plugin;
 
 fn parse(args: &[&str]) -> Result<Options, clap::Error> {
@@ -279,7 +279,7 @@ fn the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold() {
     }
     let helper = format!("pub(crate) const HELPER: &str = \"{HELPER}\";");
     assert!(source("webview/src/wire.rs").contains(&helper), "{helper}");
-    let arg = format!("{:?}", page_types::ARG);
+    let arg = format!("{:?}", page_bindings::ARG);
     assert!(source("standalone/src/options.rs").contains(&arg), "{arg}");
 }
 

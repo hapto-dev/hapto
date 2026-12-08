@@ -21,8 +21,8 @@
 //! On macOS the app plays to the system's default output, so the test needs
 //! one, and a desktop session, as the page's tests do.
 //!
-//! On every system the app also writes the page's types when its command
-//! line is `--page-types <folder>`, with no window and no device.
+//! On every system the app also writes the page's bindings when its command
+//! line is `--page-bindings <folder>`, with no window and no device.
 
 use std::process::ExitCode;
 
@@ -38,7 +38,7 @@ fn main() -> ExitCode {
         return hapto_standalone::App::<plugin::FirstBlock>::new().run();
     }
     #[cfg(hapto_app)]
-    writes_the_page_types_and_exits();
+    writes_the_page_bindings_and_exits();
     #[cfg(target_os = "linux")]
     for &run in runs::RUNS {
         on_linux::plays_and_keeps_its_block_once_stdin_closes(run);
@@ -52,33 +52,33 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// With `--page-types <folder>` the app writes the page's types into the
+/// With `--page-bindings <folder>` the app writes the page's bindings into the
 /// folder and exits at once, as `cargo hapto` runs it. It opens no window and
 /// no device, so this runs on every system that the app runs on.
 #[cfg(hapto_app)]
-fn writes_the_page_types_and_exits() {
+fn writes_the_page_bindings_and_exits() {
     let dir = std::env::temp_dir()
         .join("hapto-standalone-tests")
-        .join(format!("app-page-types-{}", std::process::id()));
+        .join(format!("app-page-bindings-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let status = std::process::Command::new(std::env::current_exe().expect("this test's binary"))
         .env(AS_APP, "1")
-        .arg("--page-types")
+        .arg("--page-bindings")
         .arg(&dir)
         .stdin(std::process::Stdio::null())
         .status()
         .expect("the app started");
-    let read = |name: &str| std::fs::read_to_string(dir.join(name));
-    let (map, commands) = (read("params.ts"), read("commands.ts"));
+    let bindings = std::fs::read_to_string(dir.join("hapto.ts"));
     let _ = std::fs::remove_dir_all(&dir);
     assert!(status.success(), "{status}");
-    let map = map.expect("the app wrote the map");
-    assert!(map.contains("export const PARAMS = {"), "{map}");
-    let commands = commands.expect("the app wrote the commands' types");
-    assert!(
-        commands.contains("export interface Commands {"),
-        "{commands}"
-    );
+    let bindings = bindings.expect("the app wrote the bindings");
+    for part in [
+        "export const PARAMS = {",
+        "export interface Commands {",
+        "export interface Values {",
+    ] {
+        assert!(bindings.contains(part), "{part:?} in {bindings}");
+    }
 }
 
 /// A plugin that reports when its first block plays.

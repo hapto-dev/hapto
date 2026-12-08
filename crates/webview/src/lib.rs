@@ -73,11 +73,11 @@
 //!
 //! # Examples
 //!
-//! A plugin's editor: its built page, a size and one value, and a command
-//! that the page calls.
+//! A plugin's editor: its built page, a size and the values that it shows,
+//! and a command that the page calls.
 //!
 //! ```
-//! use hapto_host::{Commands, Editor, EditorParts, Plugin, Size};
+//! use hapto_host::{Commands, Editor, EditorParts, Plugin, Size, ValueFields, Values};
 //! use hapto_params::Value;
 //! # use hapto_host::layout::Stereo;
 //! # use hapto_host::{AuCodes, Block, Category, Parts, PluginInfo, ProcessSetup, Processor, Status};
@@ -87,8 +87,15 @@
 //! #     fn process(&mut self, _block: Block<'_, Stereo>) -> Status { Status::Continue }
 //! # }
 //!
-//! struct Panel {
+//! /// The values that the page shows and writes.
+//! #[derive(ValueFields)]
+//! struct PanelValues {
+//!     /// The document's title.
 //!     title: Value<String>,
+//! }
+//!
+//! struct Panel {
+//!     values: PanelValues,
 //! }
 //!
 //! #[hapto_host::commands]
@@ -117,12 +124,15 @@
 //! #       midi_output: false,
 //! #   };
 //!     const COMMANDS: Commands<Self> = Commands::methods();
+//!     const VALUES: Values = Values::fields::<PanelValues>();
 //!     type Params = ();
 //!     type Processor = Through;
 //!
 //!     fn new(_params: (), parts: Parts) -> Self {
 //!         let title = Value::new(String::from("Untitled"), parts.set());
-//!         Panel { title }
+//!         Panel {
+//!             values: PanelValues { title },
+//!         }
 //!     }
 //!
 //!     fn activate(&mut self, _setup: &ProcessSetup) -> Through {
@@ -132,7 +142,7 @@
 //!     fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
 //!         hapto_webview::page!(parts)
 //!             .with_size(Size { width: 480, height: 320 })
-//!             .value("title", &self.title)
+//!             .values(&self.values)
 //!             .into_editor()
 //!     }
 //! }
@@ -183,8 +193,9 @@ pub use platform::set_helper;
 #[doc(hidden)]
 pub const HELPER: &str = wire::HELPER;
 
-use hapto_bridge::Values;
-use hapto_host::{Editor, EditorParts, Size};
+use hapto_bridge::BoundValues;
+use hapto_host::__private::BindValue;
+use hapto_host::{Editor, EditorParts, Size, ValueFields};
 use hapto_params::Value;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -200,17 +211,24 @@ pub use assets::Asset;
 /// # Examples
 ///
 /// ```
-/// use hapto_host::{Editor, EditorParts, Size};
+/// use hapto_host::{Editor, EditorParts, Size, ValueFields};
 /// use hapto_params::Value;
 /// use hapto_webview::{Asset, Page};
 ///
 /// const PAGE: &[Asset] = &[Asset { path: "index.html", bytes: b"<!doctype html>" }];
 ///
+/// /// The values that the plugin names in its `Plugin::VALUES`.
+/// #[derive(ValueFields)]
+/// struct DocumentValues {
+///     /// The document's name.
+///     name: Value<String>,
+/// }
+///
 /// /// The editor of a plugin that keeps its document's name for its page.
-/// fn editor(parts: &EditorParts, name: &Value<String>) -> Option<Box<dyn Editor>> {
+/// fn editor(parts: &EditorParts, values: &DocumentValues) -> Option<Box<dyn Editor>> {
 ///     Page::new(parts, PAGE)
 ///         .with_size(Size { width: 480, height: 320 })
-///         .value("name", name)
+///         .values(values)
 ///         .into_editor()
 /// }
 /// ```
@@ -225,7 +243,9 @@ pub struct Page {
     parts: EditorParts,
     assets: &'static [Asset],
     size: Size,
-    values: Values,
+    /// The values that [`values`](Self::values) bound, or none before it
+    /// runs.
+    values: Option<BoundValues>,
     /// Whether WebKitGTK may draw the page with the GPU.
     accelerated: bool,
 }
@@ -256,7 +276,7 @@ impl Page {
             parts: parts.clone(),
             assets,
             size: Self::SIZE,
-            values: Values::new(),
+            values: None,
             accelerated: false,
         }
     }
@@ -282,19 +302,26 @@ impl Page {
         self
     }
 
-    /// Binds a value the page shows and writes with `useValue(key)`, as
-    /// [`Values::value`] binds one: state that is not a parameter, shown as
-    /// it is whatever changed it, and written by the page as the user.
-    /// [`Page`] shows one.
+    /// Binds the values that the page shows and writes with `useValue`: the
+    /// fields of `values`, the struct that the plugin names in
+    /// [`Plugin::VALUES`](hapto_host::Plugin::VALUES), each keyed by its
+    /// name. A value is state that is not a parameter. The page shows it
+    /// whatever changed it, and the page's writes to it count as the user's.
+    /// The [crate overview](crate) shows one.
     ///
     /// # Panics
     ///
-    /// When `key` was bound already: give each value its own key.
-    pub fn value<T>(mut self, key: &str, value: &Value<T>) -> Self
-    where
-        T: Clone + Serialize + DeserializeOwned + 'static,
-    {
-        self.values = self.values.value(key, value);
+    /// When `V` isn't the struct that `Plugin::VALUES` names, or the values
+    /// were bound already.
+    pub fn values<V: ValueFields>(mut self, values: &V) -> Self {
+        assert!(
+            self.values.is_none(),
+            "the page's values are bound already, so call `values` once, with the struct that \
+             `Plugin::VALUES` names"
+        );
+        let mut binding = Binding(BoundValues::new());
+        self.parts.bind_values(values, &mut binding);
+        self.values = Some(binding.0);
         self
     }
 
@@ -303,7 +330,20 @@ impl Page {
     /// a platform with no WebView here, where the host shows its own
     /// controls, and for a page with no files that no dev server serves.
     /// [`Page`] shows one.
+    ///
+    /// # Panics
+    ///
+    /// When the plugin names a struct of values in
+    /// [`Plugin::VALUES`](hapto_host::Plugin::VALUES), even one with no
+    /// fields, and the page doesn't bind it with [`values`](Self::values).
+    /// It panics on every system, even one with no WebView, so the mistake
+    /// shows the first time the editor opens.
     pub fn into_editor(self) -> Option<Box<dyn Editor>> {
+        assert!(
+            self.values.is_some() || !self.parts.names_values(),
+            "the plugin names values in `Plugin::VALUES`, but its page binds none, so call \
+             `values` with the struct that it names before `into_editor`"
+        );
         if self.assets.is_empty() && assets::dev_url().is_none() {
             return None;
         }
@@ -316,6 +356,19 @@ impl Page {
             drop(self);
             None
         }
+    }
+}
+
+/// The page's values, to which `EditorParts::bind_values` adds each field of
+/// a struct.
+struct Binding(BoundValues);
+
+impl BindValue for Binding {
+    fn value<T>(&mut self, key: &'static str, value: &Value<T>)
+    where
+        T: Clone + Serialize + DeserializeOwned + 'static,
+    {
+        self.0 = std::mem::take(&mut self.0).value(key, value);
     }
 }
 
@@ -333,7 +386,7 @@ impl std::fmt::Debug for Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{PAGE, panel};
+    use crate::fixtures::{PAGE, PanelValues, panel, plain};
 
     #[test]
     fn the_dependency_tables_name_the_systems_that_the_build_script_lists() {
@@ -345,8 +398,8 @@ mod tests {
 
     #[test]
     fn a_page_is_an_editor_at_its_size_where_a_web_engine_exists() {
-        let (_, editor_parts, _) = panel();
-        let page = Page::new(&editor_parts, PAGE);
+        let (parts, editor_parts, _) = panel();
+        let page = Page::new(&editor_parts, PAGE).values(&PanelValues::new(&parts));
         assert_eq!(page.size, Page::SIZE);
         let size = Size {
             width: 300,
@@ -361,20 +414,63 @@ mod tests {
 
     #[test]
     fn a_page_with_no_files_is_an_editor_only_where_a_dev_server_serves_it() {
-        let (_, editor_parts, _) = panel();
-        let editor = Page::new(&editor_parts, &[]).into_editor();
+        let (parts, editor_parts, _) = panel();
+        let editor = Page::new(&editor_parts, &[])
+            .values(&PanelValues::new(&parts))
+            .into_editor();
         // A debug build run with `HAPTO_PAGE_DEV_URL` set has a dev server.
         let served = assets::dev_url().is_some();
         assert_eq!(editor.is_some(), cfg!(hapto_webview) && served);
     }
 
     #[test]
-    #[should_panic(expected = "is bound twice")]
-    fn a_value_bound_twice_panics() {
+    fn the_values_are_bound_by_their_fields_names() {
         let (parts, editor_parts, _) = panel();
-        let name = Value::new(String::new(), parts.set());
+        let values = PanelValues::new(&parts);
+        let page = Page::new(&editor_parts, PAGE).values(&values);
+        let keys = page
+            .values
+            .as_ref()
+            .map(|bound| bound.keys().collect::<Vec<_>>());
+        assert_eq!(keys, Some(vec!["name"]));
+    }
+
+    #[test]
+    #[should_panic(expected = "the page's values are bound already")]
+    fn values_bound_twice_panic() {
+        let (parts, editor_parts, _) = panel();
+        let values = PanelValues::new(&parts);
         let _ = Page::new(&editor_parts, PAGE)
-            .value("name", &name)
-            .value("name", &name);
+            .values(&values)
+            .values(&values);
+    }
+
+    /// A struct of values that the panel doesn't name.
+    #[derive(ValueFields)]
+    struct Other {
+        name: Value<String>,
+    }
+
+    #[test]
+    #[should_panic(expected = "but its page binds none")]
+    fn a_page_that_binds_none_of_the_values_that_the_plugin_names_panics() {
+        let (_, editor_parts, _) = panel();
+        let _ = Page::new(&editor_parts, &[]).into_editor();
+    }
+
+    #[test]
+    fn a_page_of_a_plugin_that_names_no_values_binds_none() {
+        let editor = Page::new(&plain(), PAGE).into_editor();
+        assert_eq!(editor.is_some(), cfg!(hapto_webview));
+    }
+
+    #[test]
+    #[should_panic(expected = "but the plugin's `Plugin::VALUES` names those of")]
+    fn values_of_another_struct_panic() {
+        let (parts, editor_parts, _) = panel();
+        let other = Other {
+            name: Value::new(String::new(), parts.set()),
+        };
+        let _ = Page::new(&editor_parts, PAGE).values(&other);
     }
 }

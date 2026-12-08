@@ -19,25 +19,39 @@ is `Dispatcher`, in the `hapto-bridge` crate. The message types in
 
 ## Recipe
 
-Implement a `Transport` for your host, create the client from it, then call
+A plugin's page imports its hooks from its bindings, `src/generated/hapto.ts`,
+which `cargo hapto` writes from the plugin's code. They hold the parameter map,
+the `Commands` and `Values` types, and `useParam`, `useValue` and
+`useCommand`, which `webviewHooks` makes. Their client on `webviewTransport()`
+is made the first time a hook runs, so importing the bindings does nothing. A
+window has one client, so such a page calls neither `webviewHooks` nor
+`webviewTransport` itself. A plugin sends no events yet, so the bindings have
+no `useEvent`.
+
+For another host, implement a `Transport`, or for a test use
+`memoryTransport()`. Create the client from it, then call
 `createHooks<Params, Events, Commands, Values>(client, PARAMS)` once at module
-scope and export the four hooks it returns. `PARAMS` is the plugin's generated
-parameter map, from which `useParam` reads each parameter's name, kind and
-labels, and `Params` is its type. A page with no events, commands or values
-calls `createHooks(client, PARAMS)`. `Events` is
+scope and export the four hooks it returns. A page with no events, commands or
+values calls `createHooks(client, PARAMS)`.
+
+`PARAMS` is the plugin's generated parameter map, from which `useParam` reads
+each parameter's name, kind and labels, and `Params` is its type. `Events` is
 an interface keyed by id, whose values are payload types. `Commands` is the
-plugin's generated `Commands`, from `src/generated/commands.ts`, which maps the
+plugin's generated `Commands`, from `src/generated/hapto.ts`, which maps the
 name of each of the plugin's commands to `{ args, returns }`. A command's `args`
 is an object keyed by its method's parameter names, or `void` when it takes
 none, and `returns: null` is for a command with no result, which resolves
 `null` because the native side always sends a value. An `Option` parameter's
 key may be left out. A command that fails rejects with an `Error` whose message
-is the plugin's error text. `Values` maps the key of each value the plugin binds
-for its page (`Values::value` in `hapto-bridge`, `Page::value` in
-`hapto-webview`) to the type serde writes for it. Components call
-`useParam("gain")`, `useValue("label")`, `useEvent("clipWarning", handler)` and
-`useCommand("learn_gain")`. An id that is not in its map is a compile error, so
-a renamed method fails the page's type check.
+is the plugin's error text. `Values` is the plugin's generated `Values`, which
+maps the key of each field of the struct that the plugin names in
+`Plugin::VALUES` (`Page::values` in `hapto-webview` binds it) to the type that
+serde writes for it. A value that an editor binds by key with the bridge's
+`BoundValues::value` has no generated type. Components call
+`useParam("gain")`, `useValue("label")` and `useCommand("learn_gain")`, and on
+a page made with `createHooks`, `useEvent("clipWarning", handler)`. An id that
+is not in its map is a compile error, so a renamed method fails the page's
+type check.
 
 A command that takes a `Channel<T>` streams messages to the page, as Tauri's
 channels do. Pass it `new Channel<T>(onmessage)` from this package, as in
@@ -46,7 +60,8 @@ reaches `onmessage` in the order the command sent it, and before the call
 resolves when the command sent it first. The channel stays open until the plugin
 no longer holds it, so a command may go on sending after it returns. Each call
 takes a channel of its own, because the end of the first call's channel closes
-it. The generated `commands.ts` imports `Channel`'s type from this package.
+it. The generated `hapto.ts` imports `Channel`'s type from this package as
+`HAPTO_CHANNEL`, so a type of the plugin's own may be named `Channel`.
 
 The client sends `ready` after it starts listening, and again every second until
 a snapshot or a `reject` arrives. It holds its writes and calls until the

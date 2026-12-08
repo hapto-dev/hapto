@@ -1,6 +1,7 @@
-//! The values that the crate's unit tests share. They are a plugin with one
-//! parameter, a `dialog` command, a `meter` command that keeps a channel,
-//! and its editor's parts, and a page of one file.
+//! The crate's unit tests share a plugin, its editor's parts and a page of
+//! one file. The plugin has one parameter, one value, a `dialog` command and
+//! a `meter` command that keeps a channel. A second plugin, which names no
+//! values, has the same parameter.
 
 use std::cell::RefCell;
 
@@ -9,9 +10,9 @@ use hapto_host::layout::Stereo;
 use hapto_host::standalone::Standalone;
 use hapto_host::{
     AuCodes, Block, Category, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo,
-    ProcessSetup, Processor, Status,
+    ProcessSetup, Processor, Status, ValueFields, Values,
 };
-use hapto_params::{Declarer, Kind, ParamDecl, ParamId, Params};
+use hapto_params::{Declarer, Kind, ParamDecl, ParamId, Params, Value};
 
 use crate::Asset;
 
@@ -56,6 +57,21 @@ impl Params for Bypass {
     fn declare(p: &mut Declarer) -> Self {
         p.extend([ParamDecl::new("bypass", "Bypass", Kind::Bool, 0.0)]);
         Bypass
+    }
+}
+
+/// The panel's values, which a test makes for a page to bind.
+#[derive(ValueFields)]
+pub(crate) struct PanelValues {
+    name: Value<String>,
+}
+
+impl PanelValues {
+    /// Returns the values of the panel whose parts are `parts`.
+    pub(crate) fn new(parts: &Parts) -> Self {
+        PanelValues {
+            name: Value::new(String::new(), parts.set()),
+        }
     }
 }
 
@@ -110,6 +126,7 @@ impl Panel {
 impl Plugin for Panel {
     const INFO: PluginInfo = INFO;
     const COMMANDS: Commands<Self> = Commands::methods();
+    const VALUES: Values = Values::fields::<PanelValues>();
     type Params = Bypass;
     type Processor = Through;
 
@@ -125,6 +142,29 @@ impl Plugin for Panel {
         ENGINE_PARTS.with(|kept| *kept.borrow_mut() = Some(parts.clone()));
         None
     }
+}
+
+/// A plugin with the panel's parameter and no values or commands.
+pub(crate) struct Plain;
+
+impl Plugin for Plain {
+    const INFO: PluginInfo = INFO;
+    type Params = Bypass;
+    type Processor = Through;
+
+    fn new(_params: Bypass, _parts: Parts) -> Self {
+        Plain
+    }
+
+    fn activate(&mut self, _setup: &ProcessSetup) -> Through {
+        Through
+    }
+}
+
+/// Returns the editor's parts of a [`Plain`], which a page is made from.
+pub(crate) fn plain() -> EditorParts {
+    let (_, parts) = Parts::for_plugin::<Plain>().expect("valid declarations");
+    EditorParts::of(&parts)
 }
 
 /// Returns a panel's parts, its editor's parts, which a page is made from,

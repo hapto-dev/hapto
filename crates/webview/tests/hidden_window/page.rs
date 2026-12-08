@@ -9,7 +9,7 @@ use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::vst3::HiddenWindow;
 use hapto_host::{
     AuCodes, Block, Category, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo,
-    ProcessSetup, Processor, Size, Status,
+    ProcessSetup, Processor, Size, Status, ValueFields, Values,
 };
 use hapto_params::{Declarer, Float, FloatDecl, Params, Value};
 use hapto_webview::{Asset, Page, Panel};
@@ -95,8 +95,14 @@ impl Processor for Through {
     }
 }
 
-struct Probe {
+/// The probe's one value, which its page shows and writes.
+#[derive(ValueFields)]
+struct ProbeValues {
     label: Value<String>,
+}
+
+struct Probe {
+    values: ProbeValues,
 }
 
 #[hapto_host::commands]
@@ -128,13 +134,16 @@ impl Plugin for Probe {
         midi_output: false,
     };
     const COMMANDS: Commands<Self> = Commands::methods();
+    const VALUES: Values = Values::fields::<ProbeValues>();
     type Params = ProbeParams;
     type Processor = Through;
 
     fn new(_params: ProbeParams, parts: Parts) -> Self {
         let label = Value::new(String::from("Init"), parts.set());
         LABEL.with(|shared| *shared.borrow_mut() = Some(label.clone()));
-        Probe { label }
+        Probe {
+            values: ProbeValues { label },
+        }
     }
 
     fn activate(&mut self, _setup: &ProcessSetup) -> Through {
@@ -147,7 +156,7 @@ impl Plugin for Probe {
                 width: 400,
                 height: 300,
             })
-            .value("label", &self.label)
+            .values(&self.values)
             .into_editor()
     }
 }

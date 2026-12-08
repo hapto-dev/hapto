@@ -5,18 +5,15 @@
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { createClient, createHooks, useControl, webviewTransport, type Empty } from "@hapto/page";
+import { useControl } from "@hapto/page";
 
-import type { Commands } from "./generated/commands";
-import { PARAMS, type Params } from "./generated/params";
+// `cargo hapto` writes the page's bindings, `./generated/hapto`, from the
+// plugin's code. They hold its parameter map, the types of its commands and
+// values, and the hooks typed by them, so a command or a value that
+// `src/lib.rs` adds is typed here at once, through `useCommand` and
+// `useValue` from the same bindings.
+import { useParam } from "./generated/hapto";
 import "./styles.css";
-
-// `cargo hapto` writes the parameter map and the commands' types from the
-// plugin's code, so a command that `src/lib.rs` adds is typed here at once,
-// and `useCommand` comes from the same call. The page has no events or
-// values yet. When `src/lib.rs` binds a value, name its type in the fourth
-// place: `createHooks<Params, Empty, Commands, Values>`.
-const { useParam } = createHooks<Params, Empty, Commands>(createClient(webviewTransport()), PARAMS);
 
 /** The parameter that the knob turns. */
 const KNOB = "{{kind.knob}}";

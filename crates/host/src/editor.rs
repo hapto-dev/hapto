@@ -12,7 +12,9 @@ use serde_json::Value as Json;
 
 use crate::commands::CallQueue;
 use crate::ipc::Reply;
-use crate::{ParentWindow, Parts, PluginInfo};
+use crate::values::Values;
+use crate::values::private::BindValue;
+use crate::{ParentWindow, Parts, PluginInfo, ValueFields};
 
 /// A size in logical pixels: at a scale of 1, as many as the screen's; at 2,
 /// each is two by two of them.
@@ -199,6 +201,8 @@ pub struct EditorParts {
     /// The calls that wait for the plugin's tick, which every clone shares
     /// with the engine.
     calls: Rc<CallQueue>,
+    /// The values of the plugin's page.
+    values: Values,
 }
 
 impl EditorParts {
@@ -211,6 +215,7 @@ impl EditorParts {
             info: *parts.info(),
             ui: parts.ui().clone(),
             calls: Rc::new(CallQueue::new(Arc::clone(parts.mailbox()))),
+            values: parts.values(),
         }
     }
 
@@ -223,6 +228,26 @@ impl EditorParts {
     /// Its writes are a user's, so undo records them when it is on.
     pub fn ui(&self) -> &UiParams {
         &self.ui
+    }
+
+    /// Hands each field of `values` to `to`, keyed by its name. An editor
+    /// that shows the plugin's values calls it, never a plugin.
+    ///
+    /// # Panics
+    ///
+    /// When `V` isn't the struct that
+    /// [`Plugin::VALUES`](crate::Plugin::VALUES) names.
+    #[doc(hidden)]
+    pub fn bind_values<V: ValueFields, B: BindValue>(&self, values: &V, to: &mut B) {
+        self.values.bind(values, to);
+    }
+
+    /// Returns whether [`Plugin::VALUES`](crate::Plugin::VALUES) names a
+    /// struct of values. An editor that shows values reads it to check that
+    /// its page binds them.
+    #[doc(hidden)]
+    pub fn names_values(&self) -> bool {
+        !self.values.is_none()
     }
 
     /// Calls the plugin's command `command` with `args`, and hands its

@@ -12,10 +12,6 @@
 //! [`ChannelKind`] for a [`Channel`], and [`JsonKind`] for any other type,
 //! which the page's arguments hold.
 
-use std::any::TypeId;
-use std::collections::BTreeMap;
-use std::collections::HashSet;
-use std::collections::btree_map::Entry;
 use std::fmt::Display;
 use std::future::Future;
 use std::marker::PhantomData;
@@ -26,13 +22,14 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 pub use serde_json::Value as Json;
 use serde_json::{Map, Value};
-use ts_rs::{Config, TS, TypeVisitor};
+use ts_rs::TS;
 
 use super::channel::{ChannelArg, Opened};
 pub use super::{Command, Run, named};
 use crate::PluginHandle;
 use crate::ipc::Channel;
 use crate::mailbox::Mailbox;
+use crate::typescript::TypeScript;
 
 /// An async command's future, which the runtime runs. It ends with the
 /// command's result, encoded.
@@ -257,8 +254,7 @@ impl AsChannel {
         _: PhantomData<Channel<T>>,
         types: &mut TypeScript,
     ) -> Option<String> {
-        types.channels = true;
-        Some(format!("Channel<{}>", types.of::<T>()))
+        Some(types.channel_of::<T>())
     }
 }
 
@@ -383,104 +379,4 @@ impl AsValue {
 fn encode<T: Serialize>(command: &str, value: &T) -> Result<Json, String> {
     serde_json::to_value(value)
         .map_err(|error| format!("the result of {command:?} doesn't encode as JSON: {error}"))
-}
-
-/// The TypeScript of the commands' types: each type's name as the page
-/// writes it, and a declaration of each type of the plugin's own that they
-/// name, collected as they are named.
-pub struct TypeScript {
-    config: Config,
-    /// Whether a command takes a [`Channel`], whose TypeScript type the
-    /// module then imports.
-    channels: bool,
-    /// Each exported declaration, with its doc comment, by the type's
-    /// TypeScript name.
-    declarations: BTreeMap<String, String>,
-    /// The types visited, so a type that names itself is visited once.
-    visited: HashSet<TypeId>,
-}
-
-impl TypeScript {
-    /// Returns a collection with no declarations. A 64-bit integer is a
-    /// `number`, as JSON carries it, not a `bigint`.
-    pub(crate) fn new() -> Self {
-        TypeScript {
-            config: Config::new().with_large_int("number"),
-            channels: false,
-            declarations: BTreeMap::new(),
-            visited: HashSet::new(),
-        }
-    }
-
-    /// Returns `T`'s name as the page writes it, and collects the declaration
-    /// of each type of the plugin's own that it names.
-    pub fn of<T: TS + 'static + ?Sized>(&mut self) -> String {
-        self.visit::<T>();
-        T::name(&self.config)
-    }
-
-    /// Whether a command takes a [`Channel`].
-    pub(crate) fn channels(&self) -> bool {
-        self.channels
-    }
-
-    /// Returns the declarations, in the order of their names.
-    pub(crate) fn declarations(&self) -> impl Iterator<Item = &String> {
-        self.declarations.values()
-    }
-}
-
-impl std::fmt::Debug for TypeScript {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TypeScript")
-            .field("declarations", &self.declarations.keys())
-            .finish_non_exhaustive()
-    }
-}
-
-impl TypeVisitor for TypeScript {
-    fn visit<T: TS + 'static + ?Sized>(&mut self) {
-        if !self.visited.insert(TypeId::of::<T>()) {
-            return;
-        }
-        // A type with a path to export to is one with a declaration of its
-        // own, as ts-rs's derive writes it, but a primitive or a container has
-        // none.
-        if T::output_path().is_some() {
-            let name = T::ident(&self.config);
-            assert!(
-                name != "Commands",
-                "a type that the commands name is named Commands in TypeScript, the name of \
-                 the interface that lists the commands, so rename it or give it a name of its \
-                 own with #[ts(rename = \"...\")]"
-            );
-            let docs = T::docs().map(|docs| escape_docs(&docs)).unwrap_or_default();
-            let declaration = format!("{docs}export {}", T::decl(&self.config));
-            match self.declarations.entry(name) {
-                Entry::Vacant(entry) => {
-                    entry.insert(declaration);
-                }
-                Entry::Occupied(entry) => assert!(
-                    *entry.get() == declaration,
-                    "two of the commands' types are named {} in TypeScript, so rename one or \
-                     give it a name of its own with #[ts(rename = \"...\")]",
-                    entry.key()
-                ),
-            }
-        }
-        T::visit_dependencies(self);
-        T::visit_generics(self);
-    }
-}
-
-/// Returns `docs`, a `JSDoc` comment that ts-rs wrote, with each `*/` inside it
-/// written as `*\/`, so the comment ends only where it should.
-fn escape_docs(docs: &str) -> String {
-    let inner = docs
-        .strip_prefix("/**")
-        .and_then(|rest| rest.trim_end().strip_suffix("*/"));
-    match inner {
-        Some(inner) => format!("/**{}*/\n", inner.replace("*/", "*\\/")),
-        None => docs.replace("*/", "*\\/"),
-    }
 }

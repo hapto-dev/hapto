@@ -39,7 +39,7 @@ vst3 = ["hapto-host/vst3"]
 # it builds nothing.
 au = ["hapto-host/au"]
 # The gain as an app of its own, which `cargo hapto dev` runs and which
-# writes the page's types. The module never links it.
+# writes the page's bindings. The module never links it.
 standalone = ["dep:hapto-standalone"]
 
 [dependencies]
@@ -49,6 +49,9 @@ hapto-params = { workspace = true, features = ["derive"] }
 hapto-standalone = { workspace = true, optional = true }
 hapto-undo.workspace = true
 hapto-webview.workspace = true
+# The learn state's JSON and TypeScript, for the page.
+serde.workspace = true
+ts-rs.workspace = true
 
 # Embeds the page (`build.rs`).
 [build-dependencies]
