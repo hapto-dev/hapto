@@ -299,8 +299,8 @@ move its line here; when a decision gains code, add one.
 - `xtask/src/lib.rs`: module
 - `crates/cli/src/page.rs`: `prepare`
 - `crates/cli/src/bundle.rs`: `build`
-- `crates/cli/src/param_map.rs`: module, `Writer::build`, `Writer::write`, `Writer::check`, `HEADER`
-- `crates/standalone/src/param_map.rs`: module, `text`
+- `crates/cli/src/page_types.rs`: module, `Writer::build`, `Writer::write`, `Writer::check`, `Generated::header`
+- `crates/standalone/src/page_types.rs`: module, `params`, `write`
 - `.github/workflows/ci.yml`: `linux:`
 
 ### D28. Threads that may make a program write
@@ -1153,14 +1153,14 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d99-a-call-across-page-sessions)
 
-- `crates/bridge/src/dispatcher.rs`: `Commands`, `Commands::command`, `Commands::call`, `Dispatcher::invoke`
-- test `crates/bridge/tests/dispatcher.rs`: `a_call_is_answered_with_its_commands_result_under_its_call_id`, `a_call_that_fails_is_answered_with_why`, `a_command_added_twice_panics`
+- `crates/bridge/src/dispatcher.rs`: `Call`, `Answer`, `Answer::send`, `Answered`, `Dispatcher::invoke`, `Dispatcher::tick`, `Dispatcher::ready`
+- test `crates/bridge/tests/dispatcher.rs`: `an_answer_for_a_page_session_that_ended_is_dropped`, `an_answer_dropped_unsent_answers_with_an_error`
 
 ### D100. A plugin's editor and its tick
 
 [Record section](decisions.md#d100-a-plugins-editor-and-its-tick)
 
-- `crates/host/src/editor.rs`: module, `Editor`, `Size`, `EditorParts`, `EditorParts::of`, `EditorParts::info`, `EditorParts::ui`
+- `crates/host/src/editor.rs`: module, `Editor`, `Size`, `EditorParts`, `EditorParts::of`, `EditorParts::info`, `EditorParts::ui`, `EditorParts::call`
 - `crates/host/src/boundary/window.rs`: `ParentWindow`
 - `crates/host/src/plugin.rs`: `Plugin::editor`
 - `crates/host/src/engine/mod.rs`: `Engine::editor`, `Engine::build`, `Engine::tick`, `Engine::tick_editors`, `OnThread`
@@ -1238,7 +1238,7 @@ move its line here; when a decision gains code, add one.
 
 - `crates/webview/src/editor.rs`: module, `ToPage`, `deliver`, `PageEditor::open`, `PageEditor::close`, `PageEditor::tick`
 - `crates/webview/src/wry_page.rs`: module, `builder`, `ORIGIN`, `with_devtools`, `respond`, `answer`, `FAILED`, `NO_CONTEXT_MENU`
-- `crates/webview/src/native.rs`: module, `script`, `Native`, `Native::deliver`, `Native::end_session`, `Native::catch_up`
+- `crates/webview/src/native.rs`: module, `script`, `Native`, `Native::new`, `Native::deliver`, `Native::end_session`
 - `crates/webview/src/platform.rs`: module, `WebEngine`
 - `crates/webview/src/platform/windows.rs`: `WebView2::open`
 - `crates/webview/src/platform/macos.rs`: `WkWebView::open`
@@ -1247,7 +1247,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/webview/src/wry_page.rs`: `the_page_built_in_is_the_page_at_the_engine_s_origin`
 - test `crates/webview/src/wry_page.rs`: `a_file_is_served_and_a_panic_while_serving_answers_500`
 - test `crates/webview/src/editor.rs`: `closing_the_editor_ends_the_pages_session`
-- test `crates/webview/src/native.rs`: `a_message_reaches_the_transport_as_a_javascript_string`, `a_message_held_while_a_command_runs_keeps_its_place`, `a_close_while_a_command_runs_ends_the_session_as_it_returns`
+- test `crates/webview/src/native.rs`: `a_message_reaches_the_transport_as_a_javascript_string`, `a_page_call_waits_in_the_editors_parts_and_nothing_answers_it_until_it_runs`
 - `crates/webview/src/assets.rs`: `is_page`, `origin`
 - `page/src/transport.ts`: `webviewTransport`, `WebViewGlobals`
 - test `crates/webview/tests/hidden_window/main.rs`: module
@@ -1298,13 +1298,15 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/src/platform/linux.rs`: `WebKitGtk::focus_host`
 - `crates/webview/src/platform/macos.rs`: `WkWebView::focus_host`
 - `crates/webview/src/helper.rs`: `take_keys_at_a_click`, `select_keys`, `Keyboard`, `Keyboard::give_to_page`, `Keyboard::give_to_host`, `Keyboard::send`, `XEmbed`
-- `crates/webview/src/native.rs`: `HAND_BACK`, `Native::in_call`
+- `crates/webview/src/native.rs`: `HAND_BACK`, `Native::in_command`
+- `crates/host/src/editor.rs`: `EditorParts::in_command`
 - `crates/webview/src/lib.rs`: module
 - `crates/webview/tests/fixtures/shell.json`: module
 - `examples/gain/page/src/main.tsx`: `LabelField`
 - test `crates/webview/src/editor.rs`: `the_hand_back_reaches_no_dispatcher_and_any_other_text_does`, `a_hand_back_with_no_webview_open_does_nothing`, `a_hand_back_while_a_command_runs_is_dropped`
+- test `crates/host/tests/commands.rs`: `the_parts_say_a_command_runs_only_while_one_does`
 - test `crates/webview/tests/hidden_window/page.rs`: `a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard`, `the_hand_back_makes_the_host_s_view_the_first_responder`, `keyboard`
-- test `crates/webview/src/native.rs`: `the_hand_back_is_the_fixtures_text`, `it_is_in_a_call_while_a_command_runs_and_not_after`
+- test `crates/webview/src/native.rs`: `the_hand_back_is_the_fixtures_text`
 - test `page/test/keys.test.ts`: module
 - test `page/test/webviewTransport.test.ts`: `the hand-back is the shell fixture's text`, `gives the keyboard back through ipc, before the snapshot too, never held by the client`, `watches nothing outside a plugin's window, with no ipc`, `the memory transport gives nothing back`
 
@@ -1351,15 +1353,15 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/juce.rs`: `Options`, `settings_test`
 - `crates/cli/src/tool.rs`: `generating_test`, `in_ci`, `executable`
 - test `crates/cli/src/tool/tests.rs`: `ci_is_set_only_by_a_value`, `a_binary_is_found_by_its_name_with_its_executable`
-- `crates/cli/src/param_map.rs`: module, `ARG`, `HEADER`, `Stale`, `Stale::of_ci`, `Writer`, `Writer::new`, `Writer::build`, `Writer::write`, `Writer::check`, `Writer::map`, `map_file`, `update`, `matches`
-- test `crates/cli/src/param_map/tests.rs`: `a_map_is_current_only_when_its_file_holds_it`, `a_stale_map_is_written_over_unless_ci_is_set`, `a_missing_map_is_written_with_its_folder`, `a_current_map_passes_and_is_not_written_again`, `a_stale_map_fails_and_stays_or_is_written_over`, `an_app_that_fails_or_is_missing_is_named_and_leaves_no_file`, `each_kind_s_map_starts_with_the_header`
+- `crates/cli/src/page_types.rs`: module, `ARG`, `Generated`, `GENERATED`, `Generated::header`, `Stale`, `Stale::of_ci`, `Writer`, `Writer::new`, `Writer::build`, `Writer::write`, `Writer::check`, `Writer::types`, `generated`, `update`, `matches`
+- test `crates/cli/src/page_types/tests.rs`: `a_file_is_current_only_when_it_holds_what_the_app_writes`, `a_stale_file_is_written_over_unless_ci_is_set`, `a_missing_file_is_written_with_its_folder`, `a_current_file_passes_and_is_not_written_again`, `a_stale_file_fails_and_stays_or_is_written_over`, `an_app_that_fails_or_is_missing_is_named_and_leaves_no_file`, `each_kind_s_generated_files_start_with_their_headers`, `the_files_that_this_command_reads_are_the_ones_the_app_writes`
 - `crates/cli/src/workspace.rs`: `Plugin::standalone_bin`
 - `crates/cli/src/check.rs`: module, `Options`, `run`
 - `crates/standalone/src/options.rs`: `Command`, `Command::parse`, `USAGE`
-- test `crates/standalone/src/options/tests.rs`: `the_parameter_map_is_written_when_its_flag_comes_alone_with_its_file`
-- `crates/standalone/src/param_map.rs`: module, `text`, `write`
-- test `crates/standalone/src/param_map/tests.rs`: `the_map_holds_each_declaration`, `the_map_is_written_to_the_file_that_the_command_line_names`
-- test `crates/standalone/tests/app.rs`: `writes_the_parameter_map_and_exits`
+- test `crates/standalone/src/options/tests.rs`: `the_page_types_are_written_when_their_flag_comes_alone_with_its_folder`
+- `crates/standalone/src/page_types.rs`: module, `params`, `write`
+- test `crates/standalone/src/page_types/tests.rs`: `the_map_holds_each_declaration`, `both_files_are_written_into_the_folder_that_the_command_line_names`
+- test `crates/standalone/tests/app.rs`: `writes_the_page_types_and_exits`
 - `crates/standalone/src/lib.rs`: `run`
 - `.github/workflows/ci.yml`: `validators:`
 - `crates/cli/src/dev.rs`: module, `Line`, `App::of`, `Copies`, `RELAUNCH`, `Ended`, `Ended::of`, `Seen`, `Build`, `Next`, `after_build`, `build_app`, `app_command`, `PageSource`, `page_source`, `in_app`, `Running::ended`, `Running::quit`, `check_system`, `APP_SYSTEMS`, `helper_failed`, `Built`, `keep`
@@ -1898,6 +1900,40 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/init.rs`: `KindTemplate`
 - test `crates/cli/src/init/tests.rs`: `each_kind_s_page_controls_parameters_that_it_declares`
 - `examples/gain/page/src/main.tsx`: `GainSlider`
+
+### D126. Commands are the plugin's methods
+
+[Record section](decisions.md#d126-commands-are-the-plugins-methods)
+
+- `crates/macros/src/commands.rs`: module, `expand`, `Param`, `Param::read`, `is_option`, `Command`, `Command::read`, `Command::write`, `Command::call`, `Command::signature`, `adds_cfg`, `refuse_shape`, `output`, `docs`, `doc_lines`
+- `crates/macros/src/lib.rs`: `commands`, `combine`
+- test `crates/macros/src/commands/tests.rs`: `each_signature_that_no_command_can_have_is_refused_with_its_reason`, `each_parameter_result_or_item_that_no_command_can_have_is_refused_with_its_reason`, `an_attribute_that_a_condition_adds_to_a_command_is_no_refusal`, `the_attribute_takes_no_arguments_and_goes_on_the_plugins_own_block`, `a_refused_block_is_kept_as_written_with_no_commands_and_no_check`, `a_block_that_compiles_is_checked_unless_it_is_generic`, `a_doc_line_loses_its_one_space_and_a_block_comment_its_stars`
+- `crates/host/src/lib.rs`: `commands`
+- `crates/host/src/commands.rs`: module, `Commands`, `Commands::NONE`, `Commands::methods`, `Commands::names`, `Commands::typescript`, `Commands::call`, `named`, `CommandMethods`, `Command`, `Command::new`, `jsdoc`
+- `crates/host/doc/commands.rs`: module
+- `crates/host/src/commands/private.rs`: module, `Args`, `Args::none`, `Args::new`, `Args::take`, `Args::finish`, `ResultKind`, `ValueKind`, `AsResult::encode`, `AsResult::returns`, `AsValue::encode`, `AsValue::returns`, `TypeScript`, `TypeScript::of`, `escape_docs`
+- `crates/host/src/commands/calls.rs`: module, `CallQueue`, `CallQueue::push`, `CallQueue::running`, `run_calls`
+- `crates/host/src/plugin.rs`: `Plugin::COMMANDS`
+- `crates/host/src/editor.rs`: `EditorParts::call`, `EditorParts::in_command`
+- `crates/host/src/engine/mod.rs`: `Engine::tick`, `OnThread`, `Clear`
+- `crates/host/src/faults.rs`: `Fault::CommandPanic`
+- `crates/bridge/src/dispatcher.rs`: `Call`, `Answer`, `Dispatcher::with_calls`, `Dispatcher::invoke`, `Dispatcher::tick`
+- `crates/webview/src/native.rs`: `Native::new`
+- test `crates/webview/src/native.rs`: `a_page_call_runs_at_the_plugins_tick_and_the_next_native_tick_replies`
+- `crates/webview/src/fixtures.rs`: `engine_panel`, `during_dialog`
+- `page/src/client.ts`: `createClient`
+- test `page/test/client.test.ts`: `a reply before the snapshot, to an earlier page's call of the same id, settles no call`
+- `crates/cli/template/page/src/main.tsx.tmpl`: `createHooks<Params, Empty, Commands>`
+- `crates/standalone/src/page_types.rs`: `write`
+- `crates/cli/src/page_types.rs`: `GENERATED`
+- `crates/cli/template/page/src/generated/commands.ts.tmpl`: module
+- `examples/gain/src/lib.rs`: `Gain::learn_gain`, `Gain::version`, `Gain::idle`
+- `examples/gain/page/src/generated/commands.ts`: `Commands`
+- test `crates/host/tests/commands.rs`: `a_call_waits_for_the_tick_and_runs_before_idle`, `an_error_reaches_the_page_as_its_text_and_an_ok_as_its_value`, `arguments_that_do_not_fit_fail_the_call_and_run_nothing`, `a_panic_in_a_command_fails_its_call_and_is_a_fault`, `a_test_calls_a_command_as_the_page_does`, `a_call_made_while_calls_run_waits_for_the_next_tick`, `an_option_may_be_left_out_and_a_raw_or_clashing_name_is_a_plain_key`, `only_a_doc_comments_first_paragraph_reaches_the_typescript_and_its_star_slash_is_escaped`, `two_types_with_one_typescript_name_are_refused`, `a_type_named_as_the_interface_is_refused`, `a_type_that_names_itself_is_declared_once`, `a_generic_block_lists_its_commands_for_each_type`, `a_call_that_never_runs_drops_its_answer`, `the_typescript_types_each_command_with_its_docs_and_declares_the_plugins_own_types`, `a_plugin_with_no_commands_has_an_empty_interface`
+- test `crates/host/src/commands/refusals.rs`: module
+- test `crates/bridge/tests/dispatcher.rs`: `a_call_goes_to_the_plugins_side_and_its_answer_is_posted_at_the_next_tick`, `an_answer_comes_after_the_changes_that_its_tick_posts`, `with_no_calls_each_call_is_answered_with_an_error`
+- test `crates/webview/tests/hidden_window/page.rs`: `Probe::seen`
+- test `examples/gain/tests/gain.rs`: `the_page_s_learn_command_arms_learn_and_idle_shows_it`
 
 ## Parameters
 
@@ -2575,8 +2611,9 @@ move its line here; when a decision gains code, add one.
 
 - `crates/bridge/src/typescript.rs`: `protocol`
 - `crates/bridge/src/param_map.rs`: module, `param_map`, `string`
-- `crates/standalone/src/param_map.rs`: `text`
-- test `crates/standalone/src/param_map/tests.rs`: `the_map_holds_each_declaration`
+- `crates/standalone/src/page_types.rs`: `params`
+- test `crates/standalone/src/page_types/tests.rs`: `the_map_holds_each_declaration`
+- `crates/host/src/commands.rs`: `Commands::typescript`
 - `page/src/hooks.ts`: `createHooks`
 
 ### B4. Decoding never guesses

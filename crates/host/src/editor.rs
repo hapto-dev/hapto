@@ -3,9 +3,12 @@
 //! [`EditorParts`] that a plugin makes it from.
 
 use std::error::Error;
+use std::rc::Rc;
 
 use hapto_params::UiParams;
+use serde_json::Value as Json;
 
+use crate::commands::CallQueue;
 use crate::{ParentWindow, Parts, PluginInfo};
 
 /// A size in logical pixels: at a scale of 1, as many as the screen's; at 2,
@@ -152,8 +155,9 @@ pub trait Editor {
 }
 
 /// What a plugin's [`editor`](crate::Plugin::editor) is made from: the
-/// plugin's info, and the handle that the editor writes the parameters
-/// through. Its writes are a user's, so undo records them when it is on.
+/// plugin's info, the handle that the editor writes the parameters through,
+/// and the way to call the plugin's [commands](crate::Commands). Its writes
+/// are a user's, so undo records them when it is on.
 ///
 /// The exporter makes them from the instance's [`Parts`] before it hands the
 /// parts to [`Plugin::new`](crate::Plugin::new), and keeps them for the
@@ -161,8 +165,8 @@ pub trait Editor {
 /// hold the parameter set's one UI handle, so
 /// [`ParamSet::take_ui`](hapto_params::ParamSet::take_ui) returns `None`
 /// while the instance lives, and an editor takes the handle from them. A
-/// plugin's own values and commands for its editor stay on the plugin, which
-/// `editor` borrows.
+/// plugin's own values for its editor stay on the plugin, which `editor`
+/// borrows, and its commands are its own methods.
 ///
 /// # Examples
 ///
@@ -189,6 +193,9 @@ pub trait Editor {
 pub struct EditorParts {
     info: PluginInfo,
     ui: UiParams,
+    /// The calls that wait for the plugin's tick, which every clone shares
+    /// with the engine.
+    calls: Rc<CallQueue>,
 }
 
 impl EditorParts {
@@ -200,6 +207,7 @@ impl EditorParts {
         EditorParts {
             info: *parts.info(),
             ui: parts.ui().clone(),
+            calls: Rc::new(CallQueue::default()),
         }
     }
 
@@ -212,5 +220,43 @@ impl EditorParts {
     /// Its writes are a user's, so undo records them when it is on.
     pub fn ui(&self) -> &UiParams {
         &self.ui
+    }
+
+    /// Calls the plugin's command `command` with `args`, and hands its
+    /// result to `answer`: the value as JSON, or the text of what went wrong.
+    ///
+    /// The call waits for the plugin's next tick, which runs it with the
+    /// plugin borrowed mutably after Hapto's own tick and before
+    /// [`Plugin::idle`](crate::Plugin::idle), so the plugin's idle sees what
+    /// it did. `answer` runs then. `args` is an object keyed by the command's
+    /// parameter names, or `null` for a command that takes none. The commands
+    /// are those that [`Plugin::COMMANDS`](crate::Plugin::COMMANDS) names, and
+    /// a name that isn't one is answered with an error. A call that is still
+    /// waiting when the instance ends never runs, and `answer` is dropped with
+    /// the last of the editor's parts.
+    ///
+    /// The page's editor in `hapto-webview` calls the plugin's commands this
+    /// way for its page.
+    pub fn call(
+        &self,
+        command: &str,
+        args: Json,
+        answer: impl FnOnce(Result<Json, String>) + 'static,
+    ) {
+        self.calls.push(command, args, Box::new(answer));
+    }
+
+    /// Whether one of the plugin's commands is running now. A command may
+    /// run a message loop of its own, such as a file dialog's, and the
+    /// editor's messages then arrive inside it, so an editor that would take
+    /// the keyboard from such a dialog checks this first.
+    pub fn in_command(&self) -> bool {
+        self.calls.running()
+    }
+
+    /// The calls that wait for the plugin's tick.
+    #[cfg(hapto_editor)]
+    pub(crate) fn calls(&self) -> &CallQueue {
+        &self.calls
     }
 }

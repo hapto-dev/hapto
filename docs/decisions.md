@@ -135,7 +135,7 @@ comments never cite an id: they state the reason in words, and
 | D96 | [How does a plugin make parameters while it runs, and how are they saved, undone and learned? (D89, D90, D91)](#d96-parameters-made-at-run-time) | `Parts::declare` and `Parts::add` make the same typed parameters from the same declarations, in no set and listed to no host. Writes, undo and learn reach them as they reach listed ones. A save writes each under its path with its learned mapping; a load writes none on the host's thread, and holds its entries for the declares its pass makes. | to confirm |
 | D97 | [Where does a plugin write who it is? (D58, D86)](#d97-a-plugins-identity-in-its-manifest) | In its manifest: `manifest_info!`, under `hapto-host`'s `manifest` feature, writes `PluginInfo` from `[package.metadata.hapto]` and the package's own version and description, checked while compiling. The MIDI flags and, for a processor in `AnyLayout`, the layouts stay in Rust, as the macro's fields. A `PluginInfo` written by hand still works. | to confirm |
 | D98 | [What does the native side do with a page's write that names a key the plugin does not list? (B2)](#d98-a-page-write-naming-an-unknown-key) | It drops it unanswered and counts it in `Refusals`: no parameter has a state to answer with. | to confirm |
-| D99 | [What becomes of a page's call still running when a new page session starts? (B5)](#d99-a-call-across-page-sessions) | None can be: a command runs to its end inside the call, so its reply always goes to the session that asked. | to confirm |
+| D99 | [What becomes of a page's call still running when a new page session starts? (B5)](#d99-a-call-across-page-sessions) | Its answer is dropped, because each answer carries the session that made the call, and the dispatcher posts it only while that session is live (D126). | to confirm |
 | D100 | [How does a plugin hand out an editor, and what ticks it? (D53)](#d100-a-plugins-editor-and-its-tick) | `Plugin::editor` takes the `EditorParts` that the exporter keeps and returns an `Editor`, `None` by default; the trait knows no toolkit. The exporter drives it, and the plugin's one main-thread timer ticks an open editor after `Plugin::idle`. | to confirm |
 | D101 | [What does the VST3 exporter's view of the editor keep to? (D59, D60)](#d101-the-vst3-editor-view) | A view holds its component. It is made and attaches on Windows, Linux and macOS (D120). Its sizes are the screen's pixels at the scale the host gave, or points on macOS. It puts off what a host asks while the editor is in a call, and a failed open is a fault with its reason. | to confirm |
 | D102 | [Where do a page's files come from, and what does a build without them do? (D26)](#d102-a-pages-files-and-a-build-without-them) | From the page's built files, which the plugin's build script lists with `hapto_build::embed_page()` and `include_page!` includes. The editor serves them over its own scheme, and a debug build may load a dev server instead. A plugin built without its page offers no editor, and a release build warns. It never shows a placeholder, and Cargo never runs Node. | to confirm |
@@ -145,7 +145,7 @@ comments never cite an id: they state the reason in words, and
 | D106 | [How does a page show and write plugin state that is not a parameter? (B1, B2, D99)](#d106-page-bound-values) | As a value the plugin binds by key (`Values::value`, `Page::value`): the snapshot carries it, a `value` message brings each change at the tick whatever made it, and a `setValue` is the user's write through `Value::set`, stored when it decodes to the value's type and answered either way. | to confirm |
 | D107 | [How do keys reach the host while a page is in its window? (D104)](#d107-the-keyboard-goes-back-to-the-host) | The page gives the keyboard back whenever nothing in it needs keys: after a click, a drag or a blur, decided in the next task, the WebView transport posts one fixed text below the protocol, and the editor focuses the host's window. A field, a `select` until a pick, editable content and a control marked `data-hapto-keys` keep it. | to confirm |
 | D108 | [Is the host told when state it does not list changed? (D1, D53, D92, D96)](#d108-the-host-is-told-of-state-it-does-not-list) | Yes, once at the tick that follows, after the parts' tick and the plugin's idle: a saved section a participant reported changed, an edit to a parameter made at run time, a learned mapping of one. Never for a load, a learned controller's write or a listed parameter. VST3 calls `IComponentHandler2::setDirty`; the C interface passes `HAPTO_RESTART_STATE`. | to confirm |
-| D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm, Node and the plugin's standalone app and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, has its app write its page's parameter map and checks the map for CI, builds its page and module, lays out and installs its bundle, and validates it. It warns when the workspace locks another Hapto version than its own. | to confirm |
+| D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm, Node and the plugin's standalone app and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, has its app write its page's parameter map and command types and checks them for CI, builds its page and module, lays out and installs its bundle, and validates it. It warns when the workspace locks another Hapto version than its own. | to confirm |
 | D110 | [How does a plugin run with no host, while its author works on it and as an app of its own? (D16, D100, D109)](#d110-the-standalone-exporter-and-app) | Through a standalone exporter over the same engine, which the app is the host of, and `hapto-standalone`, an app any plugin crate's binary runs: the editor in a window, a test signal to the audio output, the saved block kept between runs, on Windows, Linux and macOS (D120). | to confirm |
 | D111 | [How does a plugin's author see it through a plugin format while working on it, with no real host? (D109, D110)](#d111-the-dev-host) | The standalone app's dev host: the plugin through Hapto's own VST3 and C interface test hosts, in process, its editor as the exporter's view below a bar that names the format, with a settings window of what the host sees, a tab each. It changes the sample rate, of those the device takes, and the most frames a block holds by reactivating the plugin as a host does, cuts blocks by a plan, and logs what the plugin tells the host. A switch of format starts the app again with the saved block, and a block the plugin refused is kept for the next run. It stands in for no real host. | to confirm |
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
@@ -162,6 +162,7 @@ comments never cite an id: they state the reason in words, and
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
 | D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it outside Hybrid mode, and through WinMM otherwise, and an app can ask for either. The first list waits for the service to list its devices. The bindings are generated from Microsoft's metadata. One backend thread for the process owns the watchers, and the session and each endpoint's connection open on the thread that opens a device. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole. A MIDI 2.0 endpoint gets the block's MIDI 2.0 as it is, unless it takes MIDI 1.0. Hapto ships no copy of Microsoft's DLL, so an app uses Windows' own copy, which Microsoft plans for 2027, or one that its author puts beside it. | decided |
 | D125 | [How does a page step a parameter, reset it or set it from typed text, and give a control of its own drawing the pointer and the keys? (B2, B3, D83, D107)](#d125-typed-parameters-and-the-control-hook) | Through `useParam`'s result, typed by the parameter's kind from the generated map that `createHooks` now takes, whose `step`, `reset` and `enter` the native side answers by the parameter's own step, default and units, and through `useControl`, which turns a drag, the keys, the wheel and a double-click into those calls for an element that the page draws. The template's page and the example gain's draw their controls on it, and no package of widgets ships. | decided |
+| D126 | [How does a page call the plugin, so that the call reaches the plugin's state and the page's types follow its code? (B3, D99, D100)](#d126-commands-are-the-plugins-methods) | Through the plugin's own methods. `#[hapto_host::commands]` marks their impl block, and `Plugin::COMMANDS` names it. A page's call waits for the plugin's next tick, which runs it with `&mut self` before idle. The standalone app writes the commands' TypeScript, which `cargo hapto` checks, and a block that the plugin doesn't name fails to build. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -2953,17 +2954,17 @@ for one stale control, and an answer of an empty state, which no type allows.
 new page session starts, since the new page counts its call ids from the start
 and may wait on the same id? (B5) Not checked against C++.
 
-**Rust.** None can be still running. A command registered in `Commands` runs
-to its end inside the `invoke` that calls it, on the UI thread, and its reply
-is posted before the dispatcher reads the next message. So every reply goes to
-the session that asked, and a later `ready` finds no call to drop. A command
-that panics answers an error and is counted in `Refusals`
-(`panicked_commands`); an unknown name and arguments that do not fit answer an
-error.
+**Rust.** Its answer is dropped. A call waits for the plugin's tick (D126), so
+it can outlive the session that made it, and the command still runs. Each answer
+carries the page session that made the call, and the dispatcher's tick posts it
+only while that session is live, so a page never sees the answer to an earlier
+page's call. A call whose answer the plugin's side never sends is answered with
+an error, and so are an unknown name and arguments that do not fit. A command
+that panics answers an error and is a fault of the instance.
 
-**Alternatives.** The alternative was commands that answer later, with each
-session's replies dropped once a new one starts. It waits for a command that
-cannot answer at once.
+**Alternatives.** The alternative, before D126, was a command that runs to its
+end inside the call that made it, so that no call outlives its session. A
+command then couldn't borrow the plugin.
 
 [History](decision-history.md#d99-a-call-across-page-sessions)
 
@@ -2983,8 +2984,9 @@ they still work after a plugin drops its parts. So a plugin keeps no `Parts` or
 `ui()` method for its editor alone, and a plugin that is `Send` can have an
 editor. The parts hold the parameter set's one UI handle, so
 `ParamSet::take_ui` returns `None` while the instance lives in an exporter that
-shows an editor. A plugin's own values and commands for its editor stay on the
-plugin, which `editor` borrows. Open: MIDI learn joins the editor's parts when
+shows an editor. A plugin's own values for its editor stay on the plugin, which
+`editor` borrows, and its commands are its own methods, which the editor calls
+through its parts (D126). Open: MIDI learn joins the editor's parts when
 learn reaches the page. The parts are made before `Plugin::new` turns learn on,
 so they will reach it through a weak link to the plugin's parts, as the parts'
 driver does.
@@ -3199,10 +3201,11 @@ WebView bridge.
 
 **Rust.** The page posts each message as JSON text through
 `window.ipc.postMessage`, which wry provides, and the editor hands it to the
-dispatcher as it arrives. A command may run a message loop of its own, such
-as a file dialog's: a message that arrives inside it is held and handed over
-once the call returns, before any later one, and a close that arrives inside
-it ends the page's session then. The dispatcher's messages reach the page,
+dispatcher as it arrives. No message runs the plugin's code, because a call
+waits for the plugin's tick (D126), so none arrives while the dispatcher handles
+another. A command that runs a message loop of its own at the tick, such as a
+file dialog's, gets the page's messages inside it, and they are handled then.
+The dispatcher's messages reach the page,
 in order, as a script that calls `window.__hapto.receive`, which the page's
 `webviewTransport` installs. A panic inside a WebView callback, the IPC
 handler's or the scheme's, is caught, since it would unwind into WebView2:
@@ -3396,8 +3399,9 @@ the rest to the host. The C++ Seam's WebView did nothing about it.
   protocol: no protocol message has a `shell` tag, the protocol keeps its
   version, and the dispatcher never sees it. The transport posts it through
   `ipc` directly, never through the client, so it is not held for the
-  snapshot. The editor gives the keyboard to the window the host gave it;
-  while a command runs it drops the hand-back, since a dialog's message loop
+  snapshot. The editor gives the keyboard to the window the host gave it, but
+  while one of the plugin's commands runs (`EditorParts::in_command`, D126) it
+  drops the hand-back, since a dialog's message loop
   may have the keyboard then. A shared fixture pins the text on both sides.
   A transport with no host window sends nothing.
 - **The next click** on the page takes the keyboard again, as WebView2 does.
@@ -3541,26 +3545,28 @@ lockfile pins the crates it builds.
   command's flags, its `--help` and its errors come from one place. A flag it
   does not know, one given twice or a value out of range is refused with the
   command's usage and exit code 2, as Cargo refuses its own.
-- **The page's parameter map**, `src/generated/params.ts` in the page's folder,
-  types the page by the plugin's parameter declarations. The command links no
-  plugin, so it runs the plugin's standalone app with `--param-map <file>`,
-  alone, and the app writes the map from the plugin's own declarations to the
-  file and exits. So a crate with a page needs a standalone binary, and the
+- **The page's types**, `src/generated/` in the page's folder, type the page by
+  the plugin's code. `params.ts`, the parameter map, follows its parameter
+  declarations, and `commands.ts` its commands (D126). The command links no
+  plugin, so it runs the plugin's standalone app with `--page-types <folder>`,
+  alone, and the app writes both files from the plugin's own code into the
+  folder and exits. So a crate with a page needs a standalone binary, and the
   command refuses one without it, with how to add one. The command builds the
-  app in debug, runs it, puts the map's header above the map, and writes the
-  page's file only when it differs, creating its folder when the page has
-  none. The header names the commands that write the file again, so the
+  app in debug, runs it, puts each file's header above it, and writes each of
+  the page's files only when it differs, creating their folder when the page has
+  none. Each header names the commands that write the file again, so the
   command writes it, not the app, which each plugin's lockfile pins at its own
-  version. The app writes to a file in Hapto's folder of the target folder,
+  version. The app writes into a folder in Hapto's folder of the target folder,
   not the system's shared temporary folder, and the command removes it. In
-  CI, where `CI` is set and not empty, the command checks the map instead,
-  since a pipeline that rewrote the file would pass whatever the plugin
+  CI, where `CI` is set and not empty, the command checks the files instead,
+  since a pipeline that rewrote them would pass whatever the plugin
   declares. The command keeps a copy of the argument's name, which a test
-  checks against the app's source. Open: the app writes no map on a system
+  checks against the app's source. Open: the app writes no types on a system
   where it doesn't run, so a crate with a page can't be built there.
 - **`init`** writes a new plugin crate from a template in `crates/cli/template`,
   into a new or empty folder, one holding only `.git` among them: a gain and a
   bypass, its page, a standalone binary, the page's parameter map
+  and command types
   and a test through the VST3 exporter, as a workspace of its own. The identity
   comes from the folder's name, the one `.` names too, and the flags, checked so
   every file takes it as written: a fresh version 4 UUID for the VST3 class id,
@@ -3603,7 +3609,7 @@ lockfile pins the crates it builds.
   After each build it copies the binary into the session's folder and starts the
   app from that copy, since another command's build, such as `build`'s with
   other features, may replace Cargo's binary meanwhile. The command then runs
-  the copy to write the page's parameter map. A map that it fails to write is
+  the copy to write the page's types. A file that it fails to write is
   reported, and the app still starts. With
   `--release`, which reads no dev server, it builds the page into the app
   instead. On Linux, when the app links `hapto-webview`, it then builds the
@@ -3637,7 +3643,7 @@ lockfile pins the crates it builds.
   a change to Rust needs the bundle built and the host started again; the
   server goes on through both, and a host started through a launcher, which
   exits at once, does not take the server with it.
-- **`build`** writes the page's parameter map, or in CI checks it. It installs
+- **`build`** writes the page's types, or in CI checks them. It installs
   the page's packages when they are
   missing or stale (`npm ci`, or `npm install` for a page with no lockfile yet),
   and those of a package it links by `file:` when that has none, since
@@ -3675,9 +3681,9 @@ lockfile pins the crates it builds.
   program or its macOS app. On macOS it also runs `auval` on the Audio Units
   component, in process and out of process (D123). CI's validator lane runs it
   on Windows, Linux and macOS, so the options are written once, in the command.
-- **`check`** checks the page's parameter map against the plugin's
-  declarations and writes nothing, for a plugin's CI, and its error names the
-  commands that write the map again. A crate with no page is refused, since a
+- **`check`** checks the page's types against the plugin's code and writes
+  nothing, for a plugin's CI, and its error names the commands that write them
+  again. A crate with no page is refused, since a
   check of nothing would pass. CI's Linux lane runs it on the example gain.
 - **`juce`** writes the plugin's settings for the JUCE adapter (D64) through its
   `juce_settings` test, or in CI
@@ -6060,8 +6066,8 @@ alone sent nothing, and what a host's touch automation makes of that is not
 checked. A parameter that a plugin makes while it runs (D96) is not in the
 generated map, so `useParam` reads it as a continuous parameter named by its
 key until its name and kind reach the page another way. `cargo hapto` writes no
-module that binds the hooks yet, because a page's events, commands and values
-are still typed by hand. It can when commands are generated.
+module that binds the hooks yet, because a page's events and values are still
+typed by hand, though its commands are generated (D126).
 
 **Alternatives.** The alternatives were a package of ready-made knobs, sliders
 and switches, which is a library of widgets to style, theme and keep stable; the
@@ -6074,6 +6080,138 @@ the generated map, which a page's own arithmetic would read and which would
 drift from Rust's snapping.
 
 [History](decision-history.md#d125-typed-parameters-and-the-control-hook)
+
+### D126. Commands are the plugin's methods
+
+**Question and C++ Seam.** How does a page call the plugin, so that the call
+reaches the plugin's own state and the page's types follow the plugin's code?
+(B3, D99, D100) Not checked against C++.
+
+**Rust.** Through the plugin's own methods, which the plugin's tick runs.
+
+- **The commands.** `#[hapto_host::commands]` on an impl block of the plugin
+  makes each function of the block a command, under its own name, so the block
+  is the page's API, and helpers go in another impl block. A plugin has one such
+  block. A command is a method that takes `&mut self` or `&self`, or an
+  associated function that takes neither, and the block holds nothing but
+  commands. The plugin names the block in `Plugin::COMMANDS` with
+  `Commands::methods()`. The const is provided, and its default,
+  `Commands::NONE`, is for a plugin whose page calls none, so a plugin without
+  commands writes nothing. For a block that isn't generic, the macro checks
+  while compiling that the plugin's `Plugin::COMMANDS` names the block, so a
+  forgotten const fails to build, at the block, with the line to add. The check
+  reads the type's `impl Plugin`, so the block's type must be the plugin.
+  `Page::command` and the bridge's registry of closures are gone, so a method is
+  the one way to add a command.
+- **What the macro refuses.** A block that is a trait's impl or holds anything
+  but functions, the attribute on a function outside a block, and a command that
+  is compiled only on some systems, that is generic or `async`, `unsafe`,
+  `extern` or variadic, that takes `self` by value or as a typed `self`, or a
+  parameter by pattern, by reference or as `impl Trait`, or that returns `impl
+  Trait`. A command compiled only on some systems is refused because the page's
+  types would then differ between systems, so `cargo hapto check` would fail on
+  the others. The command calls a function that has a version for each system
+  instead. An attribute that a `cfg_attr` adds to a command is refused only when
+  it is a `cfg`, because any other leaves the command on every system. A refused
+  block stays as it was written, with the errors beside it, so the compiler
+  reports only the refusal, not the errors of code that calls a command.
+- **The call.** A page's `invoke` goes from the dispatcher to the editor's parts
+  (`EditorParts::call`), and waits there for the plugin's next main-thread tick,
+  usually about 16 ms. The tick runs it with the plugin borrowed mutably, after
+  Hapto's own tick and before `Plugin::idle`. So it sees a session that the
+  host's load restored, and idle sees what it did. The editor's tick then
+  answers the page, after the changes that it posts, so the page shows what the
+  command changed by the time its call resolves. A write of a parameter or a
+  value doesn't wait, because it is no command. So a write that the page sends
+  after a call and before that tick takes effect before the command runs, and
+  what the command then writes stands. The tick tells the page, so its control
+  ends on what the plugin holds, and a page that needs the write to come second
+  awaits the call. A command returns at once.
+- **Arguments and results.** The page sends a command's arguments as an object
+  keyed by its parameter names, and nothing for a command that takes none. Each
+  parameter's type is owned, and serde decodes it. An `Option` parameter may be
+  left out, and reads as `None`. A command returns a value, or a `Result` whose
+  error is `Display`. An `Err`'s text rejects the page's promise as an `Error`,
+  so an outcome that the page acts on, such as a file that isn't there, belongs
+  in the `Ok` type as an enum. An argument that doesn't fit, an argument or a
+  name that the plugin doesn't have, and a panic each fail the call with an
+  error. A panic is a fault of the instance (`Fault::CommandPanic`), and the
+  calls after it still run.
+- **Tests.** `Commands::call` calls a command on a plugin with JSON arguments,
+  as the page's call does, and returns the result that the page would get, so a
+  test checks a command's names, encoding and errors with no host. The engine's
+  tick calls a page's command through it too.
+- **Types.** With `--page-types <folder>`, the standalone app writes
+  `commands.ts` beside the parameter map. It holds an interface `Commands`, with
+  each command's arguments, its result and the first paragraph of its doc
+  comment, and a declaration of each type of the plugin's own that they name,
+  through ts-rs, so such a type derives `ts_rs::TS`, and the plugin depends on
+  ts-rs 12, the version that Hapto uses. An `Option` parameter's key is
+  optional. A 64-bit integer is a `number`, as JSON carries it. A `*/` in a doc
+  comment is written as `*\/`, so the comment ends only where it should, and a
+  type of the plugin's own named `Commands` is refused, because it would clash
+  with the interface. `cargo hapto` writes and checks the file as it does the
+  map (D109), so a renamed method or a changed argument fails the page's type
+  check (B3). The `cargo hapto init` template's page passes the generated
+  `Commands` to `createHooks`, so a command that its plugin adds is typed in the
+  page at once.
+- **Sessions.** A call can outlive the page session that made it, so its answer
+  carries the session, and the dispatcher drops an answer for a session that has
+  ended (D99). An answer that the plugin's side drops unsent answers its call
+  with an error, so a page never waits for good. A page that reloads before the
+  dispatcher reads its `ready` may still get an answer to the earlier page's
+  call, whose call ids it counts again, so the page's client ignores a reply
+  that arrives before its snapshot. Its own calls go out only after the
+  snapshot.
+- **One thread.** The plugin stays main-thread state, lent to one call at a
+  time, and a command reaches it with no lock. Every format calls the plugin's
+  controller side on one thread and wants the host told from it, Hapto's undo,
+  gestures, saved state and learn rest on one writer per tick, and a lock that
+  worker threads shared would let slow work block the host's main thread.
+
+Open: long work. A command returns at once, so today long work runs on a thread
+of the plugin's own and reaches the page through a value that the page binds,
+which any thread but the audio thread may write, and nothing brings its result
+back to the plugin. Two things are planned. One is `async` commands, which run
+on the main thread at the tick and reach the plugin between `await`s. The other
+is a mailbox through which any thread queues work for the plugin's next tick.
+Until then a command that shows a modal dialog holds the plugin while the dialog
+is open, and a host's call that needs the plugin is refused as reentered, as it
+is during idle. A type that ts-rs can't write fails the plugin's build, and two
+of the commands' types with one TypeScript name fail the app's `--page-types`.
+`cargo hapto` still writes no module that binds the hooks, because a page's
+events and values are still typed by hand. A native editor would call the
+commands by name with JSON, through its parts, and no typed call for Rust is
+designed.
+
+To confirm, the choices made beyond the owner's: commands run before idle rather
+than after it, a command's arguments as an object even when it takes one, the
+first paragraph of a doc comment in the TypeScript, `--page-types <folder>` in
+place of `--param-map <file>`, a fault kind of its own for a command's panic, an
+answer posted after its tick's changes, `EditorParts::in_command`, `Plugin:
+Sized`, which a const of type `Commands<Self>` needs, a refused block kept as
+written, and a reply before the page's snapshot ignored.
+
+**Alternatives.** The alternatives were Tauri's ways and four of Hapto's own.
+Tauri lists each marked command again in a handler, runs a command on the main
+thread as its message arrives with the app's state behind a lock, runs an
+`async` command on its async runtime with a channel for progress, and rejects a
+call with its error serialized as data. One of Hapto's own was a call that runs
+at once when the plugin is free and at the tick otherwise. Another was a
+required `type Commands` in every plugin, which still misses a block that it
+doesn't name. Another found the block with no line, through a probe in Hapto's
+macros at compile time, which misses a generic plugin's commands without an
+error. The last was a `Task` of work on a worker thread followed by steps with
+the plugin, which was built and then dropped, because a step can't start more
+work, so a pick, decode and keep flow can't be written with it. For a command
+compiled only on some systems, the alternative was to keep the `cfg` on its
+entry, so that the command exists where its code does, at the cost of page types
+that differ between systems. Tauri's core takes that `cfg` on each entry of
+`generate_handler!`, because it writes no TypeScript. tauri-specta, which
+writes Tauri's TypeScript, lists its commands by path with no `cfg`, so a typed
+command exists on every system there too.
+
+[History](decision-history.md#d126-commands-are-the-plugins-methods)
 
 ## How to read this
 
@@ -7724,7 +7862,8 @@ closed the last gesture open on the id.
 **Invariant.** Every id a page passes (parameter, event, command) is checked
 against the generated types, with the id as the hook's only type parameter, so a
 typo is a compile error.
-A parameter's hook is typed by its kind (D125).
+A parameter's hook is typed by its kind (D125), and a command's by its method's
+arguments and result (D126).
 
 **Why.** Before v0.6 the hooks defaulted the map, so a bare call accepted any
 id: TypeScript inferred a map containing whatever id was typed

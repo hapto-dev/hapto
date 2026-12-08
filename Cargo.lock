@@ -1268,6 +1268,7 @@ dependencies = [
  "hapto-ump",
  "hapto-undo",
  "hapto-webview",
+ "serde_json",
 ]
 
 [[package]]
@@ -1315,6 +1316,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "ts-rs",
  "vst3",
  "windows-sys 0.61.2",
  "x11rb",

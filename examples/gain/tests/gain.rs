@@ -14,6 +14,7 @@ use hapto_host::{
 };
 use hapto_params::host_id;
 use hapto_ump::{Midi1Message, Midi1Voice, Upgrade};
+use serde_json::Value as Json;
 
 const GAIN: &str = "gain";
 const MODE: &str = "mode";
@@ -237,7 +238,7 @@ fn a_learned_controller_drives_the_gain() {
 }
 
 #[test]
-fn the_page_s_learn_button_arms_learn_at_the_next_idle() {
+fn the_page_s_learn_command_arms_learn_and_idle_shows_it() {
     let (mut plugin, driver, _saved) = built();
     let mut setup = ProcessSetup::new(48_000.0, 8, Width::STEREO);
     setup.max_events = 4;
@@ -250,9 +251,12 @@ fn the_page_s_learn_button_arms_learn_at_the_next_idle() {
     tick(&mut plugin);
     assert_eq!(plugin.learn_state(), "off");
 
-    // The page's button requests learn, and the next idle arms it.
-    plugin.ask_to_learn();
-    tick(&mut plugin);
+    // The page's button calls the command, which the tick runs after the
+    // parts' tick and before idle.
+    driver.tick();
+    let armed = Gain::COMMANDS.call(&mut plugin, "learn_gain", Json::Null);
+    assert_eq!(armed, Ok(Json::Null));
+    plugin.idle();
     assert_eq!(plugin.learn_state(), "armed");
 
     // A controller in a block, then the tick that commits it.

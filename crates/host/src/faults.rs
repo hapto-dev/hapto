@@ -129,8 +129,9 @@ pub(crate) enum Fault {
     /// another thread holding the plugin, and was refused once its wait ran
     /// out. A release refused so leaks the instance.
     HeldElsewhere,
-    /// A host's call arrived while the plugin was inside one of its own
-    /// calls to the host, and was refused.
+    /// A host's call arrived while the plugin was busy, inside one of its own
+    /// calls to the host or in a message loop that its idle or a command ran,
+    /// such as a dialog's, and was refused.
     Reentered,
     /// No main-thread timer started: the system refused one, or the
     /// instance has no thread of its own to run one on.
@@ -147,12 +148,15 @@ pub(crate) enum Fault {
     /// A standalone app dropped the instance while an audio side it handed
     /// out was still alive: the instance leaked.
     AudioOutlived,
+    /// One of the plugin's commands panicked, and the editor's call of it
+    /// failed.
+    CommandPanic,
 }
 
 impl Fault {
     /// Every kind, each once, in the order a report lists them. Up to 16 fit
     /// the `u16`s the kinds are kept in.
-    const ALL: [Fault; 10] = [
+    const ALL: [Fault; 11] = [
         Fault::Panic,
         Fault::AudioPanic,
         Fault::WrongThread,
@@ -163,6 +167,7 @@ impl Fault {
         Fault::NoRoom,
         Fault::NoEditor,
         Fault::AudioOutlived,
+        Fault::CommandPanic,
     ];
 
     fn bit(self) -> u16 {
@@ -184,8 +189,9 @@ impl Fault {
                  was refused, or the instance was released while one held it and leaked"
             }
             Fault::Reentered => {
-                "a call arrived while the plugin was busy inside one of its own calls to the \
-                 host, and was refused"
+                "a call arrived while the plugin was busy, inside one of its own calls to the \
+                 host or in a message loop that its idle or a command ran, such as a dialog's, \
+                 and was refused"
             }
             Fault::NoTimer => {
                 "a main-thread timer did not start (the system refused one, or the instance has \
@@ -203,6 +209,9 @@ impl Fault {
                 "the app dropped the instance while an audio side was still alive, so the \
                  instance leaked rather than be freed where that side could reach it"
             }
+            Fault::CommandPanic => {
+                "one of the plugin's commands panicked, and the editor's call of it failed"
+            }
         }
     }
 }
@@ -214,7 +223,7 @@ impl Fault {
 // until the match reads its new place too. The assertion keeps each kind's
 // bit inside the `u16`s that hold them.
 const _: () = {
-    const ALL: [Fault; 10] = Fault::ALL;
+    const ALL: [Fault; 11] = Fault::ALL;
     const FIRST: Fault = ALL[0];
     const SECOND: Fault = ALL[1];
     const THIRD: Fault = ALL[2];
@@ -225,9 +234,11 @@ const _: () = {
     const EIGHTH: Fault = ALL[7];
     const NINTH: Fault = ALL[8];
     const TENTH: Fault = ALL[9];
+    const ELEVENTH: Fault = ALL[10];
     assert!(Fault::ALL.len() <= u16::BITS as usize);
     match Fault::Panic {
-        FIRST | SECOND | THIRD | FOURTH | FIFTH | SIXTH | SEVENTH | EIGHTH | NINTH | TENTH => {}
+        FIRST | SECOND | THIRD | FOURTH | FIFTH | SIXTH | SEVENTH | EIGHTH | NINTH | TENTH
+        | ELEVENTH => {}
     }
 };
 

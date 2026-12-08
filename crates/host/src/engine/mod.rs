@@ -68,6 +68,8 @@ use timer_slot::FrameLoops;
 #[cfg(feature = "cabi")]
 use crate::boundary::Patience;
 use crate::boundary::{AudioSlot, Lent, MainThread, Refused};
+#[cfg(hapto_editor)]
+use crate::commands::run_calls;
 use crate::faults::{Fault, Faults, report_refused_declarations};
 use crate::layout::Width;
 use crate::{
@@ -297,7 +299,8 @@ struct OnThread {
     #[cfg(feature = "vst3")]
     frames: RefCell<Option<FrameLoops>>,
     /// What the plugin makes each editor from, kept for the instance's life
-    /// because the plugin may drop its parts.
+    /// because the plugin may drop its parts. Its editors' calls of the
+    /// plugin's commands wait in it for the tick.
     #[cfg(hapto_editor)]
     editor_parts: EditorParts,
     /// The editors the plugin handed out, one for each view a host asked
@@ -815,14 +818,15 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         });
     }
 
-    /// The plugin's parts' tick and then its idle call, and then what they
-    /// did, told to the host.
+    /// The plugin's parts' tick, its editors' calls of its commands and then
+    /// its idle call, and then what they did, told to the host.
     ///
-    /// Hapto's tick runs first, so the plugin's idle sees a session the
-    /// host's load restored applied and a learned mapping committed. Both
-    /// run inside the plugin's borrow: a tick that finds the plugin busy
-    /// runs neither, so the parts are never ticked from inside a call of
-    /// the plugin's.
+    /// Hapto's tick runs first, so the commands and the plugin's idle see a
+    /// session the host's load restored applied and a learned mapping
+    /// committed, and the commands run before idle, so idle sees what they
+    /// did. All of it runs inside the plugin's borrow, so a tick that finds
+    /// the plugin busy runs none of it. The parts are then never ticked from
+    /// inside a call of the plugin's, and the calls wait for the next tick.
     ///
     /// A tick that a host's nested message loop delivers from inside one of the
     /// host's callbacks does nothing. The outer tick is still running, and the
@@ -837,6 +841,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             Ok(mut plugin) => {
                 if let Some(on_thread) = &main.on_thread {
                     on_thread.driver.tick();
+                    #[cfg(hapto_editor)]
+                    run_calls(on_thread.editor_parts.calls(), &mut *plugin, &self.faults);
                 }
                 plugin.idle();
                 // After the plugin's idle too, which may declare.
@@ -1125,7 +1131,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 fn assert_send_sync<T: Send + Sync>(_: &T) {}
 
 /// Clears a flag when dropped, even by a panic.
-struct Clear<'a>(&'a Cell<bool>);
+pub(crate) struct Clear<'a>(pub(crate) &'a Cell<bool>);
 
 impl Drop for Clear<'_> {
     fn drop(&mut self) {

@@ -1,8 +1,11 @@
 // What the page client holds before the native side answers its `ready`.
 //
 // A held call is a barrier: a write made before it goes out before it, and a
-// write made after it goes out after it. So is a held step, reset or enter,
-// because the native side works out its value from the value before it.
+// write made after it goes out after it. That is the order of sending. The
+// plugin runs a call at its next tick, so a write that goes out after a call
+// and before that tick takes effect before it. A held step, reset or enter is
+// a barrier too, because the native side works out its value from the value
+// before it.
 // Between two barriers each parameter has a run of pieces, in the order they
 // were made:
 //

@@ -1,6 +1,6 @@
 [package]
 name = "hapto-macros"
-description = "The derives behind hapto-params' Params and Choices, and hapto-host's manifest_info!, which reads a plugin's identity from its manifest"
+description = "The derives behind hapto-params' Params and Choices, and hapto-host's #[commands], which makes a plugin's methods its page's commands, and manifest_info!, which reads a plugin's identity from its manifest"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

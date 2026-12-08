@@ -2,10 +2,12 @@
 //! `Dispatcher` keeps, with a buffer standing in for the page and the host's
 //! event drain and an undo history showing what the plugin's other sides see.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use hapto_bridge::{
-    CallResult, Commands, Dispatcher, NativeMessage, PROTOCOL_VERSION, ParamState, Refusals,
+    Answer, Call, CallResult, Dispatcher, NativeMessage, PROTOCOL_VERSION, ParamState, Refusals,
     ValueState, Values,
 };
 use hapto_params::{
@@ -32,11 +34,14 @@ struct Plugin {
 }
 
 impl Plugin {
+    /// A plugin whose page's calls go nowhere, so each is answered with an
+    /// error.
     fn new() -> Self {
-        Self::with(Commands::new())
+        Self::with(None)
     }
 
-    fn with(commands: Commands) -> Self {
+    /// A plugin whose page's calls go to `calls`, when it is given.
+    fn with(calls: Option<Box<dyn FnMut(Call)>>) -> Self {
         let set = ParamSet::from_decls([
             ParamDecl::new(
                 "gain",
@@ -58,7 +63,10 @@ impl Plugin {
         history.enroll(&label, "Rename").expect("a new value");
         let zoom = hapto_params::Value::new(1.0, &set);
         let values = Values::new().value("zoom", &zoom).value("label", &label);
-        let native = Dispatcher::new(ui.clone(), commands, values, Vec::new());
+        let mut native = Dispatcher::new(ui.clone(), values, Vec::new());
+        if let Some(calls) = calls {
+            native = native.with_calls(calls);
+        }
         Plugin {
             set,
             ui,
@@ -674,12 +682,7 @@ fn dropping_it_closes_the_gestures_the_page_left_open() {
     assert!(plugin.ui.is_open(plugin.gain()));
     let native = std::mem::replace(
         &mut plugin.native,
-        Dispatcher::new(
-            plugin.ui.clone(),
-            Commands::new(),
-            Values::new(),
-            Vec::new(),
-        ),
+        Dispatcher::new(plugin.ui.clone(), Values::new(), Vec::new()),
     );
     drop(native); // the editor closed mid-drag
     assert!(!plugin.ui.is_open(plugin.gain()));
@@ -714,75 +717,178 @@ fn an_ended_session_closes_its_gestures_and_posts_nothing_until_a_ready() {
     assert!(plugin.page_got().is_empty(), "the snapshot showed it");
 }
 
-/// The commands the fixture's calls name, and two more.
-fn commands() -> Commands {
-    Commands::new()
-        .command("rename", |args: Value| {
-            Ok(json!({ "renamed": args["to"] == "Lead" }))
-        })
-        .command("undo", |()| Ok(()))
-        .command("refuse", |()| Err::<(), _>("refused".to_owned()))
-        .command("break", |()| -> Result<(), String> { panic!("a bug") })
+/// The calls the fixture's messages make, each answered at once: `rename`
+/// with whether it renamed to "Lead", `undo` with nothing, and any other with
+/// an error.
+fn calls() -> Option<Box<dyn FnMut(Call)>> {
+    Some(Box::new(|call: Call| {
+        let result = match call.command.as_str() {
+            "rename" => Ok(json!({ "renamed": call.args["to"] == "Lead" })),
+            "undo" => Ok(Value::Null),
+            other => Err(format!("no command {other}")),
+        };
+        call.answer.send(result);
+    }))
 }
 
-fn reply(plugin: &mut Plugin) -> (u32, CallResult) {
-    let got = plugin.page_got();
-    let [NativeMessage::Reply { call, result }] = &got[..] else {
-        panic!("one reply, got {got:?}");
-    };
-    (*call, result.clone())
+/// The page's calls that a test answers when it likes, as a plugin's tick
+/// would.
+type Kept = Rc<RefCell<Vec<Call>>>;
+
+/// A plugin whose page's calls wait in `kept`.
+fn keeping() -> (Plugin, Kept) {
+    let kept = Kept::default();
+    let into = Rc::clone(&kept);
+    let plugin = Plugin::with(Some(Box::new(move |call: Call| {
+        into.borrow_mut().push(call);
+    })));
+    (plugin, kept)
+}
+
+/// Takes the first call kept, with its answer.
+fn first(kept: &Kept) -> (String, Value, Answer) {
+    let Call {
+        command,
+        args,
+        answer,
+    } = kept.borrow_mut().remove(0);
+    (command, args, answer)
+}
+
+fn replies(got: &[NativeMessage]) -> Vec<(u32, CallResult)> {
+    got.iter()
+        .filter_map(|message| match message {
+            NativeMessage::Reply { call, result } => Some((*call, result.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
-fn a_call_is_answered_with_its_commands_result_under_its_call_id() {
-    let mut plugin = Plugin::with(commands());
+fn a_call_goes_to_the_plugins_side_and_its_answer_is_posted_at_the_next_tick() {
+    let (mut plugin, kept) = keeping();
     plugin.page_sends(ready(PROTOCOL_VERSION));
     plugin.page_got();
     plugin.page_sends(invoke(7, "rename", json!({ "to": "Lead" })));
-    let ok = CallResult::Ok {
-        value: json!({ "renamed": true }),
-    };
-    assert_eq!(reply(&mut plugin), (7, ok));
     plugin.page_sends(json!({ "type": "invoke", "call": 8, "command": "undo" }));
-    let nothing = CallResult::Ok { value: Value::Null };
-    assert_eq!(reply(&mut plugin), (8, nothing));
-}
-
-#[test]
-fn a_call_that_fails_is_answered_with_why() {
-    let mut plugin = Plugin::with(commands());
-    let failed = |plugin: &mut Plugin, call: u32, command: &str, args: Value| {
-        plugin.page_sends(invoke(call, command, args));
-        match reply(plugin) {
-            (answered, CallResult::Err { message }) if answered == call => message,
-            other => panic!("an error for call {call}, got {other:?}"),
-        }
-    };
-    let unknown = failed(&mut plugin, 1, "teleport", Value::Null);
-    assert!(unknown.contains("teleport"), "{unknown}");
-    let mismatched = failed(&mut plugin, 2, "undo", json!([1, 2]));
-    assert!(mismatched.contains("arguments"), "{mismatched}");
-    assert_eq!(failed(&mut plugin, 3, "refuse", Value::Null), "refused");
-    assert_eq!(plugin.native.refusals(), Refusals::default());
-
-    let panicked = failed(&mut plugin, 4, "break", Value::Null);
-    assert!(panicked.contains("panicked"), "{panicked}");
-    assert_eq!(plugin.native.refusals().panicked_commands, 1);
-    // It still answers after a panic.
+    let (command, args, answer) = first(&kept);
     assert_eq!(
-        failed(&mut plugin, 5, "break", Value::Null),
-        panicked,
-        "the same answer"
+        (command.as_str(), args),
+        ("rename", json!({ "to": "Lead" }))
     );
-    assert_eq!(plugin.native.refusals().panicked_commands, 2);
+    answer.send(Ok(json!({ "renamed": true })));
+    let (command, args, answer) = first(&kept);
+    assert_eq!(
+        (command.as_str(), args),
+        ("undo", Value::Null),
+        "none reads as null"
+    );
+    answer.send(Err("nothing to undo".to_owned()));
+    assert!(plugin.page_got().is_empty(), "nothing before the tick");
+    plugin.native.tick();
+    assert_eq!(
+        replies(&plugin.page_got()),
+        [
+            (
+                7,
+                CallResult::Ok {
+                    value: json!({ "renamed": true })
+                }
+            ),
+            (
+                8,
+                CallResult::Err {
+                    message: "nothing to undo".to_owned()
+                }
+            ),
+        ]
+    );
+    assert_eq!(plugin.native.refusals(), Refusals::default());
 }
 
 #[test]
-#[should_panic(expected = "is added twice")]
-fn a_command_added_twice_panics() {
-    let _ = Commands::new()
-        .command("undo", |()| Ok(()))
-        .command("undo", |()| Ok(()));
+fn an_answer_comes_after_the_changes_that_its_tick_posts() {
+    let (mut plugin, kept) = keeping();
+    plugin.page_sends(ready(PROTOCOL_VERSION));
+    plugin.page_got();
+    plugin.page_sends(invoke(1, "rename", json!({ "to": "Lead" })));
+    let (_, _, answer) = first(&kept);
+    // The command renames the plugin, then answers, as a tick runs it.
+    plugin.label.set(String::from("Lead"));
+    answer.send(Ok(Value::Null));
+    plugin.native.tick();
+    let got = plugin.page_got();
+    assert!(
+        matches!(
+            &got[..],
+            [
+                NativeMessage::Value { .. },
+                NativeMessage::Reply { call: 1, .. }
+            ]
+        ),
+        "the change, then the reply: {got:?}"
+    );
+}
+
+#[test]
+fn an_answer_for_a_page_session_that_ended_is_dropped() {
+    let (mut plugin, kept) = keeping();
+    plugin.page_sends(ready(PROTOCOL_VERSION));
+    plugin.page_sends(invoke(1, "rename", json!({ "to": "Lead" })));
+    // The page reloads before the plugin's tick answers its call, and the
+    // next page counts its calls from the start too.
+    plugin.page_sends(ready(PROTOCOL_VERSION));
+    plugin.page_sends(invoke(1, "undo", Value::Null));
+    plugin.page_got();
+    let (_, _, earlier) = first(&kept);
+    let (_, _, later) = first(&kept);
+    earlier.send(Ok(json!("the earlier page's")));
+    later.send(Ok(json!("this page's")));
+    plugin.native.tick();
+    assert_eq!(
+        replies(&plugin.page_got()),
+        [(
+            1,
+            CallResult::Ok {
+                value: json!("this page's")
+            }
+        )]
+    );
+    // And none reaches a page after the session ends.
+    plugin.page_sends(invoke(2, "undo", Value::Null));
+    let (_, _, answer) = first(&kept);
+    plugin.native.end_session();
+    answer.send(Ok(Value::Null));
+    plugin.native.tick();
+    plugin.page_sends(ready(PROTOCOL_VERSION));
+    plugin.page_got();
+    plugin.native.tick();
+    assert!(plugin.page_got().is_empty());
+}
+
+#[test]
+fn an_answer_dropped_unsent_answers_with_an_error() {
+    let (mut plugin, kept) = keeping();
+    plugin.page_sends(ready(PROTOCOL_VERSION));
+    plugin.page_got();
+    plugin.page_sends(invoke(3, "undo", Value::Null));
+    drop(first(&kept));
+    plugin.native.tick();
+    let [(3, CallResult::Err { message })] = &replies(&plugin.page_got())[..] else {
+        panic!("an error for call 3");
+    };
+    assert!(message.contains("without answering"), "{message}");
+}
+
+#[test]
+fn with_no_calls_each_call_is_answered_with_an_error() {
+    let mut plugin = Plugin::listening();
+    plugin.page_sends(invoke(1, "teleport", Value::Null));
+    plugin.native.tick();
+    let [(1, CallResult::Err { message })] = &replies(&plugin.page_got())[..] else {
+        panic!("an error for call 1");
+    };
+    assert_eq!(message, r#"the plugin has no command "teleport""#);
 }
 
 /// The messages both sides' tests share.
@@ -804,10 +910,12 @@ fn entries<'a>(fixture: &'a Value, list: &str) -> &'a [Value] {
 #[test]
 fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
     let fixture = fixture();
-    let mut plugin = Plugin::with(commands());
+    let mut plugin = Plugin::with(calls());
     let mut answered = Vec::new();
     for entry in entries(&fixture, "page") {
         plugin.page_sends(entry["message"].clone());
+        // A call is answered at the tick.
+        plugin.native.tick();
         let got = plugin.page_got();
         let name = entry["name"].as_str().expect("a name");
         answered.push((name.to_owned(), got));
@@ -877,7 +985,7 @@ fn what_the_native_side_refuses_is_dropped_unanswered_and_counted() {
 #[test]
 fn what_the_native_side_tolerates_is_handled() {
     let fixture = fixture();
-    let mut plugin = Plugin::with(commands());
+    let mut plugin = Plugin::with(calls());
     for entry in entries(&fixture, "tolerated") {
         let text = entry["text"].as_str().expect("text");
         plugin.native.receive(text);

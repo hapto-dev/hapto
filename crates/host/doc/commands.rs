@@ -1,0 +1,49 @@
+# use hapto_host::layout::Stereo;
+# use hapto_host::{AuCodes, Block, Category, Parts, PluginInfo, ProcessSetup, Processor, Status};
+#
+# /// The example's processor, which passes its audio through.
+# struct Through;
+#
+# impl Processor for Through {
+#     type Layout = Stereo;
+#
+#     fn process(&mut self, _: Block<'_, Stereo>) -> Status {
+#         Status::Continue
+#     }
+# }
+#
+# /// The items of the example's `impl Plugin` other than its `COMMANDS`, for a
+# /// plugin that `$new` makes.
+# macro_rules! rest_of_plugin {
+#     ($new:expr) => {
+#         const INFO: PluginInfo = PluginInfo {
+#             name: "Panel",
+#             vendor: "Example",
+#             url: "",
+#             email: "",
+#             description: "",
+#             version: "1.0.0",
+#             id: "dev.example.panel",
+#             vst3_class_id: [0; 16],
+#             au_codes: AuCodes {
+#                 subtype: *b"panl",
+#                 manufacturer: *b"Exmp",
+#             },
+#             category: Category::Effect,
+#             features: &[],
+#             layouts: &[],
+#             midi_input: false,
+#             midi_output: false,
+#         };
+#         type Params = ();
+#         type Processor = Through;
+#
+#         fn new(_: (), _: Parts) -> Self {
+#             $new
+#         }
+#
+#         fn activate(&mut self, _: &ProcessSetup) -> Through {
+#             Through
+#         }
+#     };
+# }

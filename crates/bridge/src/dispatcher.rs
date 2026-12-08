@@ -11,10 +11,12 @@
 //! then read, never from the store: while another surface holds a gesture
 //! open, the store may hold a host write every surface is holding back. A
 //! value has no host whose writes are held back, so a `setValue` is
-//! answered from the value itself.
+//! answered from the value itself. A page's `invoke` goes to the plugin's
+//! side as a [`Call`], whose [`Answer`] the tick posts.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::panic::{self, AssertUnwindSafe};
+use std::rc::Rc;
 
 use hapto_params::{Gesture, ParamDecl, ParamId, UiParams, Value, Watch};
 use serde::Serialize;
@@ -26,108 +28,141 @@ use crate::{
     ValueState,
 };
 
-/// One command as the registry keeps it: JSON arguments in, a JSON result
-/// or a reason for a developer out.
-type Command = Box<dyn FnMut(Json) -> Result<Json, String>>;
-
-/// The commands a page may call by name, each with typed arguments and a
-/// typed result.
-///
-/// A command's arguments are decoded from the JSON the page sent, and a page
-/// that sends none sends `null`, which a command taking `()` accepts. Its
-/// result is encoded back, `()` as `null`. An `Err` reaches the page as the
-/// call's error. A command runs to its end inside the page's call, on the
-/// thread the [`Dispatcher`] runs on, so it may capture what lives on that
-/// thread.
+/// A page's call of one of the plugin's commands, as a [`Dispatcher`] hands
+/// it to the plugin's side ([`Dispatcher::with_calls`]): the command's name,
+/// its arguments as the page sent them, and the [`Answer`] that takes its
+/// result.
 ///
 /// # Examples
+///
+/// The plugin's side keeps each call, as `hapto-webview` keeps it for the
+/// plugin's tick, and answers it later:
 ///
 /// ```
 /// use std::cell::RefCell;
 /// use std::rc::Rc;
 ///
-/// use hapto_bridge::Commands;
+/// # use hapto_params::{Kind, ParamDecl, ParamSet};
+/// use hapto_bridge::{Call, Dispatcher, Values};
 ///
-/// let label = Rc::new(RefCell::new(String::from("Untitled")));
-/// let (read, write) = (Rc::clone(&label), Rc::clone(&label));
-/// let commands = Commands::new()
-///     .command("getLabel", move |()| Ok(read.borrow().clone()))
-///     .command("setLabel", move |name: String| {
-///         if name.is_empty() {
-///             return Err("a label is never empty".into());
-///         }
-///         *write.borrow_mut() = name;
-///         Ok(())
-///     });
-/// assert_eq!(commands.names().count(), 2);
+/// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
+/// # let ui = set.take_ui().expect("the first UI handle");
+/// let kept: Rc<RefCell<Vec<Call>>> = Rc::default();
+/// let into = Rc::clone(&kept);
+/// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new())
+///     .with_calls(move |call: Call| into.borrow_mut().push(call));
+/// native.receive(r#"{"type":"ready","protocol":4}"#);
+/// native.receive(r#"{"type":"invoke","call":1,"command":"rename","args":{"name":"Lead"}}"#);
+///
+/// let call = kept.borrow_mut().remove(0);
+/// assert_eq!((call.command.as_str(), &call.args["name"]), ("rename", &serde_json::json!("Lead")));
+/// call.answer.send(Ok(serde_json::Value::Null));
+/// # Ok::<(), hapto_params::DeclError>(())
 /// ```
-#[derive(Default)]
-pub struct Commands {
-    by_name: HashMap<String, Command>,
+#[derive(Debug)]
+pub struct Call {
+    /// The command's name, as the page wrote it.
+    pub command: String,
+    /// Its arguments, as the page sent them: `null` when it sent none.
+    pub args: Json,
+    /// What takes its result.
+    pub answer: Answer,
 }
 
-impl Commands {
-    /// Creates a registry with no command.
-    pub fn new() -> Self {
-        Self::default()
+/// One call's result, until the dispatcher's tick posts it.
+#[derive(Debug)]
+struct Answered {
+    /// The page session that made the call.
+    session: u64,
+    call: u32,
+    result: CallResult,
+}
+
+/// The results that wait for the dispatcher's tick, which every [`Answer`]
+/// shares with it.
+type Answers = Rc<RefCell<Vec<Answered>>>;
+
+/// Takes the result of a page's [`Call`], at once or later, on the
+/// dispatcher's thread.
+///
+/// The dispatcher's next [`tick`](Dispatcher::tick) posts it to the page that
+/// made the call, after the changes that the tick posts, so the page shows
+/// what the command changed by the time its call resolves. A result for a
+/// page session that has ended is dropped, because the page that waited for
+/// it is gone. An answer dropped unsent answers the call with an error, so
+/// the page never waits for good.
+///
+/// # Examples
+///
+/// An error, which the page's call rejects with:
+///
+/// ```
+/// # use hapto_params::{Kind, ParamDecl, ParamSet};
+/// use hapto_bridge::{Call, Dispatcher, NativeMessage, Values};
+///
+/// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
+/// # let ui = set.take_ui().expect("the first UI handle");
+/// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new())
+///     .with_calls(|call: Call| call.answer.send(Err("learn is armed already".into())));
+/// native.receive(r#"{"type":"ready","protocol":4}"#);
+/// native.receive(r#"{"type":"invoke","call":3,"command":"learn"}"#);
+/// native.tick();
+/// let posted = native.outbox_mut().last().expect("the reply");
+/// let NativeMessage::Reply { call: 3, result } = serde_json::from_str(posted)? else {
+///     return Err("a reply to call 3".into());
+/// };
+/// assert_eq!(result, hapto_bridge::CallResult::Err { message: "learn is armed already".into() });
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct Answer {
+    session: u64,
+    call: u32,
+    /// Where the dispatcher reads it, or `None` once it is sent.
+    answers: Option<Answers>,
+}
+
+impl Answer {
+    /// Answers the call with `result`: the command's value as JSON, or the
+    /// text of what went wrong, which the page's call rejects with.
+    pub fn send(mut self, result: Result<Json, String>) {
+        self.put(result);
     }
 
-    /// Adds `command` under `name`: the page calls it with
-    /// `useCommand(name)`. [`Commands`] shows two.
-    ///
-    /// # Panics
-    ///
-    /// When `name` was added already: give each command its own name.
-    pub fn command<A, R>(
-        mut self,
-        name: &str,
-        mut command: impl FnMut(A) -> Result<R, String> + 'static,
-    ) -> Self
-    where
-        A: DeserializeOwned,
-        R: Serialize,
-    {
-        assert!(
-            !self.by_name.contains_key(name),
-            "the command {name:?} is added twice: give each command its own name"
-        );
-        let label = name.to_owned();
-        let call = move |args: Json| {
-            let args = A::deserialize(args)
-                .map_err(|error| format!("the arguments of {label:?} do not fit it: {error}"))?;
-            let result = command(args)?;
-            serde_json::to_value(result)
-                .map_err(|error| format!("the result of {label:?} is not JSON: {error}"))
+    fn put(&mut self, result: Result<Json, String>) {
+        let Some(answers) = self.answers.take() else {
+            return;
         };
-        self.by_name.insert(name.to_owned(), Box::new(call));
-        self
-    }
-
-    /// Returns the names of the commands, in no particular order.
-    pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.by_name.keys().map(String::as_str)
-    }
-
-    /// Runs the command `name` on `args`. `None` for a name nothing was
-    /// added under; `Some(Err(None))` for a command that panicked.
-    fn call(&mut self, name: &str, args: Json) -> Option<Result<Json, Option<String>>> {
-        let command = self.by_name.get_mut(name)?;
-        Some(
-            match panic::catch_unwind(AssertUnwindSafe(|| command(args))) {
-                Ok(result) => result.map_err(Some),
-                Err(_) => Err(None),
-            },
-        )
+        let result = match result {
+            Ok(value) => CallResult::Ok { value },
+            Err(message) => CallResult::Err { message },
+        };
+        answers.borrow_mut().push(Answered {
+            session: self.session,
+            call: self.call,
+            result,
+        });
     }
 }
 
-impl std::fmt::Debug for Commands {
+impl Drop for Answer {
+    fn drop(&mut self) {
+        self.put(Err(
+            "the plugin dropped the call without answering it".to_owned()
+        ));
+    }
+}
+
+impl std::fmt::Debug for Answer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut names: Vec<&str> = self.names().collect();
-        names.sort_unstable();
-        f.debug_struct("Commands").field("names", &names).finish()
+        f.debug_struct("Answer")
+            .field("call", &self.call)
+            .field("sent", &self.answers.is_none())
+            .finish()
     }
 }
+
+/// What a dispatcher hands each page's call to.
+type Calls = Box<dyn FnMut(Call)>;
 
 /// A bound value as the registry keeps it, whatever its type: read and
 /// written as JSON.
@@ -186,7 +221,8 @@ where
 /// writes the value back; such a number crosses as a string.
 ///
 /// A plugin that must refuse or change what the page writes keeps a command
-/// for it ([`Commands`]): a bound value stores every write that decodes.
+/// for it (`hapto_host::commands`): a bound value stores every write that
+/// decodes.
 ///
 /// # Examples
 ///
@@ -194,14 +230,14 @@ where
 /// next tick tells the page.
 ///
 /// ```
-/// use hapto_bridge::{Commands, Dispatcher, Values};
+/// use hapto_bridge::{Dispatcher, Values};
 /// use hapto_params::{ParamSet, Value};
 ///
 /// let set = ParamSet::from_decls([])?;
 /// let ui = set.take_ui().expect("the first UI handle");
 /// let label = Value::new(String::from("Untitled"), &set);
 /// let values = Values::new().value("label", &label);
-/// let mut native = Dispatcher::new(ui, Commands::new(), values, Vec::<String>::new());
+/// let mut native = Dispatcher::new(ui, values, Vec::<String>::new());
 ///
 /// native.receive(r#"{"type":"ready","protocol":4}"#);
 /// native.receive(r#"{"type":"setValue","key":"label","value":"Lead"}"#);
@@ -261,21 +297,21 @@ impl std::fmt::Debug for Values {
 }
 
 /// What a [`Dispatcher`] refused since it was made: messages it dropped
-/// unanswered, value writes it did not store, and commands that panicked.
+/// unanswered, and value writes it did not store.
 ///
-/// A page built from the plugin's own declarations, values and commands
-/// moves none of them, so a count that moved is a page out of step with its
-/// plugin, or a bug.
+/// A page built from the plugin's own declarations and values moves none of
+/// them, so a count that moved is a page out of step with its plugin, or a
+/// bug.
 ///
 /// # Examples
 ///
 /// ```
 /// # use hapto_params::{Kind, ParamDecl, ParamSet};
-/// use hapto_bridge::{Commands, Dispatcher, Refusals, Values};
+/// use hapto_bridge::{Dispatcher, Refusals, Values};
 ///
 /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
 /// # let ui = set.take_ui().expect("the first UI handle");
-/// let mut native = Dispatcher::new(ui, Commands::new(), Values::new(), Vec::<String>::new());
+/// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new());
 /// native.receive("not a message");
 /// native.receive(r#"{"type":"set","param":"volume","normalized":0.5}"#);
 /// native.receive(r#"{"type":"setValue","key":"label","value":"Lead"}"#);
@@ -297,8 +333,6 @@ pub struct Refusals {
     /// Value writes whose value does not decode to the bound value's type,
     /// each storing nothing and answered with the value the plugin holds.
     pub mistyped_values: u64,
-    /// Commands that panicked, each answered with an error.
-    pub panicked_commands: u64,
 }
 
 /// One listed parameter as the page sees it.
@@ -344,11 +378,13 @@ struct Shown {
 /// - **Values.** A `setValue` stores the value of its key from [`Values`]
 ///   as the user's write, through [`Value::set`], when it decodes to the
 ///   value's type, and is answered with the value's state, stored or not.
-/// - **Calls.** An `invoke` runs the command of its name from [`Commands`]
-///   and is answered with its result, or with an error for a name nothing
-///   was added under, for arguments that do not fit, and for a command that
-///   panicked. A command runs to its end inside the call, so no call outlives
-///   the page session that made it.
+/// - **Calls.** An `invoke` goes to the plugin's side as a [`Call`]
+///   ([`with_calls`](Self::with_calls)), and the tick after its [`Answer`]
+///   arrives posts the result, after the tick's changes. A result for a page
+///   session that has ended is dropped, so a page never sees an answer to
+///   another page's call. Until [`with_calls`](Self::with_calls) says where
+///   they go, the dispatcher answers each call with an error, as a plugin
+///   with no commands would.
 /// - **Changes.** While a session is live, each tick posts the state of each
 ///   listed parameter and each bound value that moved since the last post,
 ///   whatever moved it: the host, undo, a load, learn, the plugin's own write
@@ -370,7 +406,7 @@ struct Shown {
 /// tick tells the page.
 ///
 /// ```
-/// use hapto_bridge::{Commands, Dispatcher, NativeMessage, Values};
+/// use hapto_bridge::{Dispatcher, NativeMessage, Values};
 /// use hapto_params::{Kind, ParamDecl, ParamSet};
 ///
 /// let set = ParamSet::from_decls([
@@ -378,7 +414,7 @@ struct Shown {
 ///         .with_unit("dB"),
 /// ])?;
 /// let ui = set.take_ui().expect("the first UI handle");
-/// let mut native = Dispatcher::new(ui, Commands::new(), Values::new(), Vec::<String>::new());
+/// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new());
 /// let mut answers = |native: &mut Dispatcher<Vec<String>>| {
 ///     std::mem::take(native.outbox_mut())
 ///         .iter()
@@ -410,7 +446,9 @@ struct Shown {
 /// ```
 pub struct Dispatcher<O> {
     ui: UiParams,
-    commands: Commands,
+    calls: Calls,
+    /// The calls' results, until the tick posts them.
+    answers: Answers,
     outbox: O,
     params: Box<[Listed]>,
     /// In the order they were bound.
@@ -420,21 +458,25 @@ pub struct Dispatcher<O> {
     /// Whether a snapshot answered the last `ready`: a page session is live,
     /// and the tick tells it of changes.
     live: bool,
+    /// The page session's number, which each `ready` moves on, so a result
+    /// knows the session it belongs to.
+    session: u64,
     refusals: Refusals,
 }
 
 impl<O: Outbox> Dispatcher<O> {
     /// Creates the native side of a page over the plugin's listed
-    /// parameters, as `ui` reaches them, and over `values`, with `commands`
-    /// for the page to call and `outbox` to post to. It posts nothing until
-    /// the page's first `ready`.
+    /// parameters, as `ui` reaches them, and over `values`, with `outbox` to
+    /// post to. It posts nothing until the page's first `ready`. Until
+    /// [`with_calls`](Self::with_calls) says where they go, it answers each of
+    /// the page's calls with an error.
     ///
     /// `ui` is a clone of the plugin's own handle (`EditorParts::ui` in
     /// `hapto-host`), so the page's drags are a user's: undo records them, and
     /// they share gestures with every other surface.
     ///
     /// Thread: UI, the thread `ui` lives on. [`Dispatcher`] shows one.
-    pub fn new(ui: UiParams, commands: Commands, values: Values, outbox: O) -> Self {
+    pub fn new(ui: UiParams, values: Values, outbox: O) -> Self {
         let params = ui
             .set()
             .ids()
@@ -455,14 +497,49 @@ impl<O: Outbox> Dispatcher<O> {
             .collect();
         Dispatcher {
             ui,
-            commands,
+            calls: Box::new(|call: Call| {
+                let message = format!("the plugin has no command {:?}", call.command);
+                call.answer.send(Err(message));
+            }),
+            answers: Rc::new(RefCell::new(Vec::new())),
             outbox,
             params,
             values,
             value_keys: by_key,
             live: false,
+            session: 0,
             refusals: Refusals::default(),
         }
+    }
+
+    /// Hands each of the page's calls to `calls`, as a [`Call`] whose
+    /// [`Answer`] takes its result, now or later. `hapto-webview` hands them
+    /// to the plugin, whose tick runs them.
+    ///
+    /// # Examples
+    ///
+    /// A call answered at once, and posted by the next tick:
+    ///
+    /// ```
+    /// # use hapto_params::{Kind, ParamDecl, ParamSet};
+    /// use hapto_bridge::{Call, Dispatcher, Values};
+    ///
+    /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
+    /// # let ui = set.take_ui().expect("the first UI handle");
+    /// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new())
+    ///     .with_calls(|call: Call| call.answer.send(Ok(serde_json::json!("1.0.0"))));
+    /// native.receive(r#"{"type":"ready","protocol":4}"#);
+    /// native.receive(r#"{"type":"invoke","call":1,"command":"version"}"#);
+    /// native.tick();
+    /// assert_eq!(
+    ///     native.outbox_mut().last().map(String::as_str),
+    ///     Some(r#"{"type":"reply","call":1,"result":{"status":"ok","value":"1.0.0"}}"#),
+    /// );
+    /// # Ok::<(), hapto_params::DeclError>(())
+    /// ```
+    pub fn with_calls(mut self, calls: impl FnMut(Call) + 'static) -> Self {
+        self.calls = Box::new(calls);
+        self
     }
 
     /// Handles one message the page sent, as the rules on [`Dispatcher`]
@@ -506,18 +583,20 @@ impl<O: Outbox> Dispatcher<O> {
                 call,
                 command,
                 args,
-            } => self.invoke(call, &command, args),
+            } => self.invoke(call, command, args),
             PageMessage::SetValue { key, value } => self.set_value(&key, value),
         }
     }
 
     /// Posts the state of each listed parameter and each bound value that
-    /// moved since it was last posted, while a page session is live. Call it
-    /// once per tick, after the plugin's own idle work, so the page hears
-    /// what that tick changed.
+    /// moved since it was last posted, then the result of each call answered
+    /// since, while a page session is live. Call it once per tick, after the
+    /// plugin's own idle work, so the page hears what that tick changed.
     ///
     /// Thread: UI. [`Dispatcher`] shows one.
     pub fn tick(&mut self) {
+        // Taking an empty list allocates nothing, and frees nothing.
+        let answered = self.answers.take();
         if !self.live {
             return;
         }
@@ -532,6 +611,16 @@ impl<O: Outbox> Dispatcher<O> {
                 self.post_value(index);
             }
         }
+        for Answered {
+            session,
+            call,
+            result,
+        } in answered
+        {
+            if session == self.session {
+                self.post(&NativeMessage::Reply { call, result });
+            }
+        }
     }
 
     /// Posts an event to the page: something that happened and has no
@@ -544,11 +633,11 @@ impl<O: Outbox> Dispatcher<O> {
     ///
     /// ```
     /// # use hapto_params::{Kind, ParamDecl, ParamSet};
-    /// use hapto_bridge::{Commands, Dispatcher, Values};
+    /// use hapto_bridge::{Dispatcher, Values};
     ///
     /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
     /// # let ui = set.take_ui().expect("the first UI handle");
-    /// let mut native = Dispatcher::new(ui, Commands::new(), Values::new(), Vec::<String>::new());
+    /// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new());
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert!(native.outbox_mut().is_empty(), "no page yet");
     ///
@@ -574,7 +663,7 @@ impl<O: Outbox> Dispatcher<O> {
     ///
     /// A shell calls it when its page goes away and the dispatcher stays, as
     /// an editor's does when its window closes and may open again: the
-    /// commands and the values stay with the dispatcher. Dropping the
+    /// calls and the values stay with the dispatcher. Dropping the
     /// dispatcher does the same.
     ///
     /// Thread: UI.
@@ -583,12 +672,12 @@ impl<O: Outbox> Dispatcher<O> {
     ///
     /// ```
     /// # use hapto_params::{Kind, ParamDecl, ParamSet};
-    /// use hapto_bridge::{Commands, Dispatcher, Values};
+    /// use hapto_bridge::{Dispatcher, Values};
     ///
     /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
     /// # let gain = set.id("gain").expect("declared");
     /// # let ui = set.take_ui().expect("the first UI handle");
-    /// let mut native = Dispatcher::new(ui.clone(), Commands::new(), Values::new(), Vec::<String>::new());
+    /// let mut native = Dispatcher::new(ui.clone(), Values::new(), Vec::<String>::new());
     /// native.receive(r#"{"type":"ready","protocol":4}"#);
     /// native.receive(r#"{"type":"gestureBegin","param":"gain"}"#);
     /// assert!(ui.is_open(gain));
@@ -622,6 +711,7 @@ impl<O: Outbox> Dispatcher<O> {
         for listed in &mut self.params {
             listed.gestures.clear();
         }
+        self.session += 1;
         if protocol != PROTOCOL_VERSION {
             self.live = false;
             self.post(&NativeMessage::Reject {
@@ -709,21 +799,18 @@ impl<O: Outbox> Dispatcher<O> {
         self.post_value(index);
     }
 
-    fn invoke(&mut self, call: u32, command: &str, args: Json) {
-        let result = match self.commands.call(command, args) {
-            Some(Ok(value)) => CallResult::Ok { value },
-            Some(Err(Some(message))) => CallResult::Err { message },
-            Some(Err(None)) => {
-                self.refusals.panicked_commands += 1;
-                CallResult::Err {
-                    message: format!("the command {command:?} panicked"),
-                }
-            }
-            None => CallResult::Err {
-                message: format!("the plugin has no command {command:?}"),
-            },
+    /// Hands the page's call `call` of `command` to the plugin's side.
+    fn invoke(&mut self, call: u32, command: String, args: Json) {
+        let answer = Answer {
+            session: self.session,
+            call,
+            answers: Some(Rc::clone(&self.answers)),
         };
-        self.post(&NativeMessage::Reply { call, result });
+        (self.calls)(Call {
+            command,
+            args,
+            answer,
+        });
     }
 
     fn post_state(&mut self, index: usize) {

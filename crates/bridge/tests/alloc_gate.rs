@@ -4,7 +4,7 @@
 
 hapto_testkit::install_alloc_gate!();
 
-use hapto_bridge::{Commands, Dispatcher, Values};
+use hapto_bridge::{Dispatcher, Values};
 use hapto_params::{Kind, ParamDecl, ParamSetBuilder, Value};
 use hapto_testkit::alloc::assert_no_allocations;
 
@@ -31,7 +31,7 @@ fn a_tick_with_nothing_moved_does_not_allocate() {
     let label = Value::new(String::from("Untitled"), &set);
     let path = Value::new(vec![String::from("kick.wav")], &set);
     let values = Values::new().value("label", &label).value("path", &path);
-    let mut native = Dispatcher::new(ui, Commands::new(), values, Vec::<String>::new());
+    let mut native = Dispatcher::new(ui, values, Vec::<String>::new());
     native.receive(r#"{"type":"ready","protocol":4}"#);
     // A drag the page holds open on one of them changes nothing here, and
     // nor does a value the page wrote and was answered.

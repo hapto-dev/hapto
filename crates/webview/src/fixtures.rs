@@ -1,13 +1,14 @@
 //! The values that the crate's unit tests share. They are a plugin with one
-//! parameter and its editor's parts, a page of one file, and a `dialog`
-//! command that runs code while the command is in a call.
+//! parameter, a `dialog` command and its editor's parts, and a page of one
+//! file.
 
 use std::cell::RefCell;
 
 use hapto_host::layout::Stereo;
+use hapto_host::standalone::Standalone;
 use hapto_host::{
-    AuCodes, Block, Category, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup, Processor,
-    Status,
+    AuCodes, Block, Category, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo,
+    ProcessSetup, Processor, Status,
 };
 use hapto_params::{Declarer, Kind, ParamDecl, ParamId, Params};
 
@@ -43,9 +44,6 @@ pub(crate) const PAGE: &[Asset] = &[Asset {
 /// The page's first message, which asks for a snapshot.
 pub(crate) const READY: &str = r#"{"type":"ready","protocol":4}"#;
 
-/// The page's call of the `dialog` command.
-pub(crate) const DIALOG: &str = r#"{"type":"invoke","call":1,"command":"dialog","args":null}"#;
-
 /// A plugin with one parameter, `bypass`, whose editor is a page.
 pub(crate) struct Panel;
 
@@ -71,8 +69,31 @@ impl Processor for Through {
     }
 }
 
+thread_local! {
+    /// The editor's parts that the engine of the last panel made, which a
+    /// page that its tick answers is made from.
+    static ENGINE_PARTS: RefCell<Option<EditorParts>> = const { RefCell::new(None) };
+    /// What the `dialog` command runs, as a dialog's message loop would
+    /// deliver it.
+    static DURING_DIALOG: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+#[hapto_host::commands]
+impl Panel {
+    /// Runs what [`during_dialog`] gave, as a command that shows a dialog
+    /// does.
+    fn dialog(&mut self) {
+        DURING_DIALOG.with(|during| {
+            if let Some(during) = &*during.borrow() {
+                during();
+            }
+        });
+    }
+}
+
 impl Plugin for Panel {
     const INFO: PluginInfo = INFO;
+    const COMMANDS: Commands<Self> = Commands::methods();
     type Params = Bypass;
     type Processor = Through;
 
@@ -82,6 +103,11 @@ impl Plugin for Panel {
 
     fn activate(&mut self, _setup: &ProcessSetup) -> Through {
         Through
+    }
+
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+        ENGINE_PARTS.with(|kept| *kept.borrow_mut() = Some(parts.clone()));
+        None
     }
 }
 
@@ -94,23 +120,22 @@ pub(crate) fn panel() -> (Parts, EditorParts, ParamId) {
     (parts, editor_parts, bypass)
 }
 
-thread_local! {
-    /// What arrives while the page's `dialog` command runs, as a file
-    /// dialog's message loop would deliver it.
-    static DURING_DIALOG: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+/// Returns a panel as an app, whose tick runs the `dialog` command, and the
+/// editor's parts that its engine made.
+pub(crate) fn engine_panel() -> (Standalone<Panel>, EditorParts) {
+    let app = Standalone::<Panel>::new();
+    let none = app.editor();
+    assert!(
+        none.is_none(),
+        "the panel's editor keeps its parts and shows nothing"
+    );
+    let parts = ENGINE_PARTS
+        .with(|kept| kept.borrow().clone())
+        .expect("the engine's parts");
+    (app, parts)
 }
 
-/// Makes the page's `dialog` command run `during`, on this thread.
+/// Makes the panel's `dialog` command run `during`, on this thread.
 pub(crate) fn during_dialog(during: impl Fn() + 'static) {
     DURING_DIALOG.with(|slot| *slot.borrow_mut() = Some(Box::new(during)));
-}
-
-/// The page's `dialog` command, which runs what [`during_dialog`] gave.
-pub(crate) fn dialog(_: ()) -> Result<(), String> {
-    DURING_DIALOG.with(|during| {
-        if let Some(during) = &*during.borrow() {
-            during();
-        }
-    });
-    Ok(())
 }

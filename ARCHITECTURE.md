@@ -28,7 +28,9 @@ reading how Hapto works inside, start with
   makes [parameters at run time](docs/glossary.md#parameter-made-at-run-time),
   in no set.
 - `crates/macros`: `#[derive(Params)]` and `#[derive(Choices)]`, which
-  `params` re-exports under its `derive` feature, and `manifest_info!`, which
+  `params` re-exports under its `derive` feature, `#[commands]`, which `host`
+  re-exports and which makes an impl block's methods a plugin's commands
+  (`commands.rs`), and `manifest_info!`, which
   `host` re-exports under its `manifest` feature and which reads a plugin's
   identity from its manifest: a proc-macro crate below the core, on `syn`, and
   for the manifest on `toml`'s parser.
@@ -79,15 +81,19 @@ reading how Hapto works inside, start with
   `engine`, which holds the plugin's life and builds with no feature. CLAP is
   planned, not built. A plugin's editor is an `Editor` (`editor.rs`), which
   knows no toolkit, made from the `EditorParts` that the engine keeps for the
-  instance; `engine/editor.rs` drives one for each view a host asks
-  for, and the VST3 exporter's view is `vst3/view.rs`, with each system's
+  instance. The commands that a plugin's page calls are its methods
+  (`commands.rs`), whose calls wait in the editor's parts for the engine's tick,
+  which runs them (`commands/calls.rs`). `engine/editor.rs` drives an editor for
+  each view a host asks for, and the VST3 exporter's view is `vst3/view.rs`,
+  with each system's
   window type in a file of its own in `vst3/view/`. The Audio Units
   exporter's view is `au/view.rs`. The `standalone` exporter (`standalone.rs`)
   drives the same engine for an app with no host, and `Play` (`play.rs`, under
   `test-host`) drives it for a plugin's tests.
 - `crates/bridge`: the page protocol, its native side (`Dispatcher`, which
   answers a page and tells it of every change to the parameters and to the
-  values a plugin binds for it in `Values`), the TypeScript generated from it
+  values a plugin binds for it in `Values`, and hands its calls on as a `Call`),
+  the TypeScript generated from it
   through ts-rs, and a plugin's parameter map (`param_map.rs`), written without
   ts-rs.
 - `crates/webview`: the shell that shows a plugin's page in the host's window,
@@ -137,9 +143,10 @@ reading how Hapto works inside, start with
   own PipeWire client (`device/pipewire.rs`), which implement one interface. The
   app opens the computer's MIDI inputs and outputs for a plugin that takes or
   sends MIDI (`midi.rs`), which its author's code picks (`routing.rs`), and
-  keeps its saved block between runs (`session.rs`). With `--param-map <file>`
-  it writes the page's parameter map to the file and exits, for `cargo hapto`
-  (`param_map.rs`). A plugin crate's binary
+  keeps its saved block between runs (`session.rs`). With
+  `--page-types <folder>` it writes the page's parameter map and command types
+  into the folder and exits, for `cargo hapto` (`page_types.rs`). A plugin
+  crate's binary
   calls its `main`, and its allocation gate reaches the audio path through a
   hidden `gate` module (`gate.rs`). Its dev host (`dev_host/`, the `dev-host`
   feature) runs the plugin through the VST3 or C interface test host instead,
@@ -182,8 +189,9 @@ reading how Hapto works inside, start with
   component beside it from the record that the module holds
   (`bundle/component.rs`); `validate` runs pluginval on the VST3 bundle, and on
   macOS `auval` on the component. `dev` and `build` write the page's parameter
-  map through the plugin's standalone app, and `check` checks it for CI and
-  writes nothing (`param_map.rs`, `check.rs`). `main.rs` declares the command
+  map and command types through the plugin's standalone app, and `check` checks
+  them for CI and writes nothing (`page_types.rs`, `check.rs`). `main.rs`
+  declares the command
   line, which clap reads. It links no Hapto crate: it runs Cargo, npm, Node and
   the plugin's app.
 - `xtask`: `cargo xtask gen` writes every generated file; each has a drift gate.
@@ -354,8 +362,8 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   block of no frames has no frame to play at, so its MIDI plays at the next
   block's first frame, the same moment.
 - Generated files (the page's protocol types, its test parameter map, `hapto.h`,
-  the example gain's parameter map, the example EQ's JUCE settings) are
-  committed and compared byte for byte in CI ([what runs the
+  the example gain's parameter map and command types, the example EQ's JUCE
+  settings) are committed and compared byte for byte in CI ([what runs the
   generator][generator], [keeping the header true][header]).
 - A page in a plugin's window exists on Windows, Linux and macOS. Elsewhere
   `hapto-webview` offers no editor, and a host shows its own controls ([where

@@ -1,13 +1,14 @@
-//! The app writes the page's parameter map from the plugin's own
-//! declarations, to the file that its command line names.
+//! The app writes the page's types from the plugin's own code, its
+//! parameter map and its commands' types, into the folder that its command
+//! line names.
 
 use hapto_host::layout::Stereo;
 use hapto_host::{
-    AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    AuCodes, Block, Category, Commands, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
 use hapto_params::{Declarer, Kind, ParamDecl, Params};
 
-use super::{text, write};
+use super::{params, write};
 
 #[derive(Clone)]
 struct Table;
@@ -39,8 +40,16 @@ impl Processor for Pass {
     }
 }
 
-/// A plugin with a parameter of each kind.
+/// A plugin with a parameter of each kind, and a command.
 struct Tone;
+
+#[hapto_host::commands]
+impl Tone {
+    /// The plugin's version.
+    fn version(&self) -> &'static str {
+        Self::INFO.version
+    }
+}
 
 impl Plugin for Tone {
     const INFO: PluginInfo = PluginInfo {
@@ -62,6 +71,7 @@ impl Plugin for Tone {
         midi_input: false,
         midi_output: false,
     };
+    const COMMANDS: Commands<Self> = Commands::methods();
     type Params = Table;
     type Processor = Pass;
 
@@ -76,7 +86,7 @@ impl Plugin for Tone {
 
 #[test]
 fn the_map_holds_each_declaration() {
-    let map = text::<Tone>().expect("declared");
+    let map = params::<Tone>().expect("declared");
     for line in [
         "  \"gain\": {",
         "    unit: \"dB\",",
@@ -88,15 +98,19 @@ fn the_map_holds_each_declaration() {
 }
 
 #[test]
-fn the_map_is_written_to_the_file_that_the_command_line_names() {
+fn both_files_are_written_into_the_folder_that_the_command_line_names() {
     let dir = std::env::temp_dir()
         .join("hapto-standalone-tests")
-        .join(format!("param-map-{}", std::process::id()));
+        .join(format!("page-types-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("made");
-    let file = dir.join("params.ts");
-    write::<Tone>(&file).expect("written");
-    let written = std::fs::read_to_string(&file).expect("read");
+    let folder = dir.join("generated");
+    write::<Tone>(&folder).expect("written, with the folder made");
+    let read = |name: &str| std::fs::read_to_string(folder.join(name));
+    let (params, commands) = (read("params.ts"), read("commands.ts"));
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(written, text::<Tone>().expect("declared"));
+    assert_eq!(
+        params.expect("read"),
+        super::params::<Tone>().expect("declared")
+    );
+    assert_eq!(commands.expect("read"), Tone::COMMANDS.typescript());
 }

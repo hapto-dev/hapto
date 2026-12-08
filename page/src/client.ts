@@ -245,6 +245,11 @@ export function createClient(transport: Transport): Client {
         storeValue(message.state);
         return;
       case "reply": {
+        // A reply that arrives before the snapshot answers a call of the page
+        // that was here before a reload, whose call ids this page counts
+        // again, because this page's own calls go out only after its
+        // snapshot.
+        if (!ready) return;
         const call = pending.get(message.call);
         if (!call) return;
         pending.delete(message.call);

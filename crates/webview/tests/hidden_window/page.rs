@@ -8,8 +8,8 @@ use exporter::{Host, expect_faults, level, turn, view};
 use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::vst3::HiddenWindow;
 use hapto_host::{
-    AuCodes, Block, Category, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup,
-    Processor, Size, Status,
+    AuCodes, Block, Category, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo,
+    ProcessSetup, Processor, Size, Status,
 };
 use hapto_params::{Declarer, Float, FloatDecl, Params, Value};
 use hapto_webview::{Asset, Page, Panel};
@@ -32,7 +32,7 @@ const PAGE: &[Asset] = &[Asset {
   const send = (message) => window.ipc.postMessage(JSON.stringify(message));
   const handBack = () => window.ipc.postMessage('{"shell":"releaseKeys"}');
   let call = 0;
-  const seen = (text) => send({ type: "invoke", call: ++call, command: "seen", args: text });
+  const seen = (text) => send({ type: "invoke", call: ++call, command: "seen", args: { text } });
   window.__hapto = {
     receive(text) {
       const message = JSON.parse(text);
@@ -99,6 +99,14 @@ struct Probe {
     label: Value<String>,
 }
 
+#[hapto_host::commands]
+impl Probe {
+    /// Keeps what the page reports it saw.
+    fn seen(&mut self, text: String) {
+        SEEN.with(|seen| seen.borrow_mut().push(text));
+    }
+}
+
 impl Plugin for Probe {
     const INFO: PluginInfo = PluginInfo {
         name: "Hapto WebView Probe",
@@ -119,6 +127,7 @@ impl Plugin for Probe {
         midi_input: false,
         midi_output: false,
     };
+    const COMMANDS: Commands<Self> = Commands::methods();
     type Params = ProbeParams;
     type Processor = Through;
 
@@ -139,10 +148,6 @@ impl Plugin for Probe {
                 height: 300,
             })
             .value("label", &self.label)
-            .command("seen", |text: String| {
-                SEEN.with(|seen| seen.borrow_mut().push(text));
-                Ok(())
-            })
             .into_editor()
     }
 }

@@ -3,7 +3,7 @@
 
 use anyhow::{Context as _, Result};
 
-use crate::param_map;
+use crate::page_types;
 use crate::workspace::Workspace;
 
 /// What `cargo hapto check` was asked to do.
@@ -24,11 +24,11 @@ pub(crate) fn run(options: &Options) -> Result<()> {
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
     let page = plugin.page().with_context(|| {
         format!(
-            "{} has no page, so it has no parameter map to check",
+            "{} has no page, so it has no generated types to check",
             plugin.package
         )
     })?;
-    param_map::Writer::build(&workspace, &plugin)?.check(&page)?;
-    println!("the page's parameter map matches the plugin's declarations");
+    page_types::Writer::build(&workspace, &plugin)?.check(&page)?;
+    println!("the page's parameter map and command types match the plugin");
     Ok(())
 }

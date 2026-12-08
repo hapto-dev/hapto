@@ -3,7 +3,8 @@
 //! side.
 //!
 //! A plugin describes its page with [`Page`]: the files built into it, its
-//! size, the values the page shows and writes, and the commands it may call.
+//! size, and the values the page shows and writes. The page calls the
+//! plugin's own methods that [`hapto_host::commands`] marks.
 //! [`include_page!`](crate::include_page!) includes the files that the plugin's
 //! build script lists, and [`page!`](crate::page!) makes the plugin's page of
 //! them and the [`EditorParts`] that `Plugin::editor` takes.
@@ -24,7 +25,9 @@
 //!   [`Dispatcher`](hapto_bridge::Dispatcher) over the plugin's parameters, as
 //!   it arrives; what the dispatcher posts reaches the page in order. The
 //!   page's side is `webviewTransport` in the `@hapto/page` package. Each tick
-//!   tells the page what changed.
+//!   tells the page what changed. A call of one of the plugin's commands waits
+//!   in the editor's parts ([`EditorParts::call`]) for the plugin's tick, and
+//!   the editor's tick after it answers the page.
 //! - **Only the page.** The WebView navigates nowhere but the page, opens no
 //!   new window, takes no message from any other document, and takes a file
 //!   dropped on it from outside to nothing, where WebView2 would open it in
@@ -69,10 +72,11 @@
 //!
 //! # Examples
 //!
-//! A plugin's editor: its built page, a size, one value and one command.
+//! A plugin's editor: its built page, a size and one value, and a command
+//! that the page calls.
 //!
 //! ```
-//! use hapto_host::{Editor, EditorParts, Plugin, Size};
+//! use hapto_host::{Commands, Editor, EditorParts, Plugin, Size};
 //! use hapto_params::Value;
 //! # use hapto_host::layout::Stereo;
 //! # use hapto_host::{AuCodes, Block, Category, Parts, PluginInfo, ProcessSetup, Processor, Status};
@@ -84,6 +88,14 @@
 //!
 //! struct Panel {
 //!     title: Value<String>,
+//! }
+//!
+//! #[hapto_host::commands]
+//! impl Panel {
+//!     /// The plugin's version, for the page's footer.
+//!     pub fn version(&self) -> &'static str {
+//!         Self::INFO.version
+//!     }
 //! }
 //!
 //! impl Plugin for Panel {
@@ -103,6 +115,7 @@
 //! #       midi_input: false,
 //! #       midi_output: false,
 //! #   };
+//!     const COMMANDS: Commands<Self> = Commands::methods();
 //!     type Params = ();
 //!     type Processor = Through;
 //!
@@ -119,7 +132,6 @@
 //!         hapto_webview::page!(parts)
 //!             .with_size(Size { width: 480, height: 320 })
 //!             .value("title", &self.title)
-//!             .command("version", |()| Ok(Self::INFO.version))
 //!             .into_editor()
 //!     }
 //! }
@@ -170,17 +182,17 @@ pub use platform::set_helper;
 #[doc(hidden)]
 pub const HELPER: &str = wire::HELPER;
 
-use hapto_bridge::{Commands, Values};
+use hapto_bridge::Values;
 use hapto_host::{Editor, EditorParts, Size};
-use hapto_params::{UiParams, Value};
+use hapto_params::Value;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub use assets::Asset;
 
-/// A plugin's page: the files built into it, its size, the values it shows
-/// and writes and the commands it may call, from which
-/// [`into_editor`](Self::into_editor) makes the editor.
+/// A plugin's page: the files built into it, its size and the values it
+/// shows and writes, from which [`into_editor`](Self::into_editor) makes the
+/// editor. The page calls the plugin's commands through the editor's parts.
 ///
 /// The [crate overview](crate) shows a plugin that hands one out.
 ///
@@ -198,7 +210,6 @@ pub use assets::Asset;
 ///     Page::new(parts, PAGE)
 ///         .with_size(Size { width: 480, height: 320 })
 ///         .value("name", name)
-///         .command("greet", |name: String| Ok(format!("hello, {name}")))
 ///         .into_editor()
 /// }
 /// ```
@@ -209,11 +220,11 @@ pub use assets::Asset;
 pub struct Page {
     name: &'static str,
     id: &'static str,
-    ui: UiParams,
+    /// What the page writes the parameters and calls the commands through.
+    parts: EditorParts,
     assets: &'static [Asset],
     size: Size,
     values: Values,
-    commands: Commands,
     /// Whether WebKitGTK may draw the page with the GPU.
     accelerated: bool,
 }
@@ -229,7 +240,9 @@ impl Page {
     /// Makes the plugin's page from its editor's parts and `assets`, its
     /// built files. The page writes the parameters through a clone of the
     /// parts' handle ([`EditorParts::ui`]), so a drag on the page is a
-    /// user's. With no files, only a debug build's dev server shows it.
+    /// user's, and calls the plugin's commands through them
+    /// ([`EditorParts::call`]). With no files, only a debug build's dev
+    /// server shows it.
     /// [`page!`] makes one from the files that the crate's build script
     /// embeds.
     ///
@@ -239,11 +252,10 @@ impl Page {
         Page {
             name: info.name,
             id: info.id,
-            ui: parts.ui().clone(),
+            parts: parts.clone(),
             assets,
             size: Self::SIZE,
             values: Values::new(),
-            commands: Commands::new(),
             accelerated: false,
         }
     }
@@ -285,25 +297,6 @@ impl Page {
         self
     }
 
-    /// Adds a command the page calls with `useCommand(name)`, as
-    /// [`Commands::command`] adds one. [`Page`] shows one.
-    ///
-    /// # Panics
-    ///
-    /// When `name` was added already: give each command its own name.
-    pub fn command<A, R>(
-        mut self,
-        name: &str,
-        command: impl FnMut(A) -> Result<R, String> + 'static,
-    ) -> Self
-    where
-        A: DeserializeOwned,
-        R: Serialize,
-    {
-        self.commands = self.commands.command(name, command);
-        self
-    }
-
     /// Makes the editor that shows the page, for
     /// [`Plugin::editor`](hapto_host::Plugin::editor) to hand out: `None` on
     /// a platform with no WebView here, where the host shows its own
@@ -331,7 +324,6 @@ impl std::fmt::Debug for Page {
             .field("plugin", &self.name)
             .field("size", &self.size)
             .field("values", &self.values)
-            .field("commands", &self.commands)
             .field("accelerated", &self.accelerated)
             .finish_non_exhaustive()
     }
@@ -359,10 +351,7 @@ mod tests {
             width: 300,
             height: 200,
         };
-        let editor = page
-            .with_size(size)
-            .command("ping", |()| Ok(()))
-            .into_editor();
+        let editor = page.with_size(size).into_editor();
         assert_eq!(editor.is_some(), cfg!(hapto_webview));
         if let Some(editor) = editor {
             assert_eq!(editor.size(), size, "nothing opens until the host attaches");
@@ -386,14 +375,5 @@ mod tests {
         let _ = Page::new(&editor_parts, PAGE)
             .value("name", &name)
             .value("name", &name);
-    }
-
-    #[test]
-    #[should_panic(expected = "is added twice")]
-    fn a_command_added_twice_panics() {
-        let (_, editor_parts, _) = panel();
-        let _ = Page::new(&editor_parts, PAGE)
-            .command("ping", |()| Ok(()))
-            .command("ping", |()| Ok(()));
     }
 }

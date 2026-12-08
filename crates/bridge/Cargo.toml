@@ -20,7 +20,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 hapto-params.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-ts-rs = { workspace = true, optional = true }
+# `no-serde-warnings` is for the protocol's own types. It stays here, on a
+# dependency that a plugin's build leaves out, so that ts-rs still warns a
+# plugin of a serde attribute it can't read on a type of the plugin's own.
+ts-rs = { workspace = true, optional = true, features = ["no-serde-warnings"] }
 
 [features]
 # The TypeScript generator (`typescript` module): `cargo xtask gen` and the
