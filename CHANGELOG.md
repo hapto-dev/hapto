@@ -22,13 +22,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   which `@hapto/page`'s new `webviewHooks` connects to the WebView when a hook
   first runs. `Commands::typescript` is gone. A value's type derives
   `ts_rs::TS` beside serde's derives, as a command's types do. To move a page
-  across, put
-  its values in such a struct, each field named as the key that the page reads,
-  so `.value("learn", &self.learn_state)` becomes a field `learn`. Then import
-  the hooks from `./generated/hapto` in place of the page's `createHooks` call
-  and its hand-written `Values` map, delete `src/generated/params.ts` and
-  `commands.ts`, and run `cargo hapto dev` or `cargo hapto build` once outside
-  CI.
+  across, put its values in such a struct, each field named as the key that
+  the page reads, so `.value("learn", &self.learn_state)` becomes a field
+  `learn`. Then import the hooks from `./generated/hapto` in place of the
+  page's `createHooks` call and its hand-written `Values` map, delete
+  `src/generated/params.ts` and `commands.ts`, and run `cargo hapto dev` or
+  `cargo hapto build` once outside CI.
 - **Breaking.** `EditorParts::call` takes an `ipc::Reply`, which takes the
   call's result and the messages of its channels, and a closure that takes the
   result is one only when it is `FnMut`. The protocol is at version 5, with the
