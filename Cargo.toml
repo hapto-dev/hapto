@@ -54,7 +54,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 percent-encoding = "2.3.2"
 # `float_roundtrip` parses every f64 to the nearest value, so a save, a load
 # and a save write the same digits; without it about one in ten drifts a bit.
-serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # TypeScript declarations generated from Rust types: the bridge's, and those
 # of a plugin's commands.
 ts-rs = "12.0.1"

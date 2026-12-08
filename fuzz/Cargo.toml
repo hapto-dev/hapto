@@ -28,7 +28,7 @@ hapto-bridge = { path = "../crates/bridge" }
 hapto-host = { path = "../crates/host", features = ["cabi", "test-host"] }
 hapto-params = { path = "../crates/params" }
 hapto-session = { path = "../crates/session" }
-serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 [[bin]]
 name = "ump_packets"
