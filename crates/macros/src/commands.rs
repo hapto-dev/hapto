@@ -16,10 +16,11 @@ mod tests;
 use proc_macro2::{Span, TokenStream as Tokens};
 use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{
     Error, Expr, FnArg, GenericParam, Ident, ImplItem, ImplItemFn, ItemFn, ItemImpl, Lit, Meta,
-    Pat, ReturnType, Signature, Type,
+    Pat, ReturnType, Signature, Token, Type,
 };
 
 use crate::combine;
@@ -124,11 +125,7 @@ struct Command<'a> {
 impl<'a> Command<'a> {
     /// Reads `function`, a function of the block.
     fn read(function: &'a ImplItemFn) -> Result<Command<'a>, Error> {
-        if let Some(attr) = function
-            .attrs
-            .iter()
-            .find(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
-        {
+        if let Some(attr) = function.attrs.iter().find(|attr| adds_cfg(&attr.meta)) {
             return Err(Error::new_spanned(
                 attr,
                 "a command can't be compiled only on some systems, because the page's types \
@@ -300,6 +297,25 @@ fn is_option(ty: &Type) -> bool {
     matches!(ty, Type::Path(path)
         if path.qself.is_none()
             && path.path.segments.last().is_some_and(|last| last.ident == "Option"))
+}
+
+/// Whether the attribute `meta` can leave its function out of a build: a
+/// `cfg`, or a `cfg_attr` that adds one. A `cfg_attr` that adds any other
+/// attribute keeps the function on every system. One that can't be read
+/// counts, so that it is refused as before.
+fn adds_cfg(meta: &Meta) -> bool {
+    if meta.path().is_ident("cfg") {
+        return true;
+    }
+    if !meta.path().is_ident("cfg_attr") {
+        return false;
+    }
+    let Meta::List(list) = meta else {
+        return true;
+    };
+    // The condition comes first, and then the attributes that it adds.
+    list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+        .map_or(true, |parts| parts.iter().skip(1).any(adds_cfg))
 }
 
 /// Refuses what no command can be: generic, `async`, `unsafe`, `extern` or

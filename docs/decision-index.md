@@ -1905,9 +1905,9 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d126-commands-are-the-plugins-methods)
 
-- `crates/macros/src/commands.rs`: module, `expand`, `Param`, `Param::read`, `is_option`, `Command`, `Command::read`, `Command::write`, `Command::call`, `Command::signature`, `refuse_shape`, `output`, `docs`, `doc_lines`
+- `crates/macros/src/commands.rs`: module, `expand`, `Param`, `Param::read`, `is_option`, `Command`, `Command::read`, `Command::write`, `Command::call`, `Command::signature`, `adds_cfg`, `refuse_shape`, `output`, `docs`, `doc_lines`
 - `crates/macros/src/lib.rs`: `commands`, `combine`
-- test `crates/macros/src/commands/tests.rs`: `each_signature_that_no_command_can_have_is_refused_with_its_reason`, `each_parameter_result_or_item_that_no_command_can_have_is_refused_with_its_reason`, `the_attribute_takes_no_arguments_and_goes_on_the_plugins_own_block`, `a_refused_block_is_kept_as_written_with_no_commands_and_no_check`, `a_block_that_compiles_is_checked_unless_it_is_generic`, `a_doc_line_loses_its_one_space_and_a_block_comment_its_stars`
+- test `crates/macros/src/commands/tests.rs`: `each_signature_that_no_command_can_have_is_refused_with_its_reason`, `each_parameter_result_or_item_that_no_command_can_have_is_refused_with_its_reason`, `an_attribute_that_a_condition_adds_to_a_command_is_no_refusal`, `the_attribute_takes_no_arguments_and_goes_on_the_plugins_own_block`, `a_refused_block_is_kept_as_written_with_no_commands_and_no_check`, `a_block_that_compiles_is_checked_unless_it_is_generic`, `a_doc_line_loses_its_one_space_and_a_block_comment_its_stars`
 - `crates/host/src/lib.rs`: `commands`
 - `crates/host/src/commands.rs`: module, `Commands`, `Commands::NONE`, `Commands::methods`, `Commands::names`, `Commands::typescript`, `Commands::call`, `named`, `CommandMethods`, `Command`, `Command::new`, `jsdoc`
 - `crates/host/doc/commands.rs`: module

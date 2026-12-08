@@ -161,11 +161,42 @@ fn each_parameter_result_or_item_that_no_command_can_have_is_refused_with_its_re
         ),
         (
             quote!(
+                #[cfg_attr(windows, allow(dead_code), cfg(feature = "reveal"))]
+                fn reveal(&self) {}
+            ),
+            "a command can't be compiled only on some systems",
+        ),
+        (
+            quote!(
+                #[cfg_attr(windows, cfg_attr(test, cfg(feature = "reveal")))]
+                fn reveal(&self) {}
+            ),
+            "a command can't be compiled only on some systems",
+        ),
+        (
+            quote!(
                 const VERSION: u32 = 1;
             ),
             "a `#[commands]` block holds only functions",
         ),
     ]);
+}
+
+#[test]
+fn an_attribute_that_a_condition_adds_to_a_command_is_no_refusal() {
+    let kept = refusals(
+        quote!(),
+        quote!(
+            impl Panel {
+                #[cfg_attr(feature = "trace", tracing::instrument)]
+                #[cfg_attr(test, allow(dead_code), must_use)]
+                fn version(&self) -> u32 {
+                    1
+                }
+            }
+        ),
+    );
+    assert_eq!(kept, [] as [String; 0]);
 }
 
 #[test]
