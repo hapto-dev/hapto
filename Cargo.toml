@@ -55,8 +55,9 @@ percent-encoding = "2.3.2"
 # `float_roundtrip` parses every f64 to the nearest value, so a save, a load
 # and a save write the same digits; without it about one in ten drifts a bit.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
-# TypeScript declarations generated from the bridge's Rust types.
-ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
+# TypeScript declarations generated from Rust types: the bridge's, and those
+# of a plugin's commands.
+ts-rs = "12.0.1"
 # VST3 SDK 3.8.0 bindings (the VST3 exporter is to define the 3.8.1 additions
 # itself), generated from the SDK's MIT-licensed headers (THIRD-PARTY-NOTICES).
 vst3 = "0.3.0"
