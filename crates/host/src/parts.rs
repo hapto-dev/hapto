@@ -144,7 +144,8 @@ fn raise(panic: Panic) {
 }
 
 /// How long [`Driver::call`] waits for an async command to end before it
-/// fails the test. It only bounds a hang.
+/// fails the test. It is there to catch a hang, but it counts the command's
+/// real work too.
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Wakes the thread that waits in [`Driver::call`].
@@ -670,8 +671,11 @@ impl Driver {
     ///
     /// The call waits ten seconds at most for an async command to end, so a
     /// command that never ends fails its test instead of hanging the run. The
-    /// bound only catches a hang, so a slow machine never fails a test that
-    /// would pass.
+    /// ten seconds are wall time for the whole call, which counts the
+    /// command's own work, the blocking work it awaits and the closures it
+    /// sends to the tick. So a command whose real work runs longer, as a large
+    /// load may in a debug build on a busy machine, fails its test too, and a
+    /// test keeps that work small.
     ///
     /// It is for a test with no host. An editor's parts made from the same
     /// parts take the messages instead.
