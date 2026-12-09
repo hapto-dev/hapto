@@ -265,8 +265,8 @@ A debug build also checks the locking half.
 thread until its guard drops. These assert the mark is absent:
 
 - every call that locks (`Value`, `List`, `Session`, `Load::restore`, the load
-  hold that undo replays take, and a `PluginHandle`'s or a `Channel`'s sends,
-  `is_closed` and drop);
+  hold that undo replays take, a `PluginHandle`'s sends, and a `Channel`'s
+  sends, its `is_closed` until its page is gone and its last clone's drop);
 - the handles a set hands out once (`ParamSet::take_ui`,
   `ParamSet::take_host_event_drain`);
 - the drops of `AudioParams`, `LearnAudio`, `HostEventDrain` and the typed

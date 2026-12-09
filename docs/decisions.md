@@ -6319,11 +6319,12 @@ streams progress through a channel that the page passes.
   has no `is_closed`, but a plugin's editor opens and closes while the instance
   lives, so a stream needs to stop. A send fails only once the instance has
   ended (`SendError::Ended`), or for a message that doesn't encode
-  (`SendError::Encode`). A channel stays off the audio thread too, and a debug
-  build checks it as it checks a handle. The generated TypeScript types it as
-  `Channel<T>` and imports the type. The protocol, at version 5, adds the
-  `channel` and `channelEnd` messages, which the dispatcher posts only to the
-  page session that made the call (D99).
+  (`SendError::Encode`). A channel stays off the audio thread too. A debug
+  build checks for the audio-thread mark at its sends, at its `is_closed` until
+  its page is gone and at its last clone's drop, as at a handle's sends. The
+  generated TypeScript types it as `Channel<T>` and imports the type. The
+  protocol, at version 5, adds the `channel` and `channelEnd` messages, which
+  the dispatcher posts only to the page session that made the call (D99).
 - **The editor's side.** `EditorParts::call` takes an `ipc::Reply`, which takes
   the call's result and the messages of its channels, and says whether its page
   still takes them. A closure that takes the result is one, and it closes the
