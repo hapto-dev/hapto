@@ -1156,8 +1156,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.guard(Release::Leak, || {
             // The instance ends on every path below, even one that leaks, so
             // what other threads send to it goes nowhere from now on, and its
-            // async commands are aborted.
-            self.mailbox.close();
+            // async commands are aborted. The close drops the closures still
+            // waiting for the tick, so a panic in the drop of what one
+            // captured is caught on its own and the release goes on.
+            self.guard((), || self.mailbox.close());
             let main = match self.main.lend() {
                 Ok(main) => main,
                 Err(why) => {

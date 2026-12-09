@@ -1,8 +1,9 @@
 //! Tests the engine's timer on a host's run loop, through a component: a timer
 //! that runs until release, a second start, a tick on the wrong thread, a
-//! release inside a tick or on another thread, and a run loop that refuses
-//! the timer. Then where a Linux host passes its run loop: in the factory's
-//! context, in `initialize`'s, only in views' frames, or nowhere.
+//! release inside a tick or on another thread, a release past a panic as a
+//! waiting closure drops, and a run loop that refuses the timer. Then where a
+//! Linux host passes its run loop: in the factory's context, in
+//! `initialize`'s, only in views' frames, or nowhere.
 
 use std::cell::{Cell, RefCell};
 
@@ -137,6 +138,41 @@ fn a_release_on_another_thread_detaches_the_run_loop_timer() {
     run_loop.fire();
     assert_eq!(probe(|state| state.idles), idles);
     assert_eq!(probe(|state| state.drops), 0, "the plugin leaked");
+}
+
+/// Panics as it drops, as a value with a debug assertion of the plugin's own
+/// may.
+struct PanicsOnDrop;
+
+impl Drop for PanicsOnDrop {
+    fn drop(&mut self) {
+        panic!("a captured value's drop's bug");
+    }
+}
+
+/// A release drops the closures that still wait for the tick. A panic in the
+/// drop of what one captured is caught on its own, so the rest of the release
+/// still runs: the timer stops and the plugin drops.
+#[test]
+fn a_panic_as_a_waiting_closure_drops_leaves_the_rest_of_the_release_to_run() {
+    let (component, run_loop) = on_a_run_loop();
+    let handle = probe(|state| state.handle.take()).expect("the plugin's handle");
+    let captured = PanicsOnDrop;
+    let posted = handle.post(move |_| {
+        let _ = &captured;
+    });
+    assert_eq!(posted, Ok(()));
+    let faults = thread_faults();
+    drop(component);
+    assert_eq!(thread_faults(), faults + 1, "the drop's panic, caught");
+    assert_eq!(probe(|state| state.drops), 1, "the plugin dropped");
+    assert!(
+        run_loop.intervals().is_empty(),
+        "the release unregistered the timer"
+    );
+    let idles = probe(|state| state.idles);
+    run_loop.fire();
+    assert_eq!(probe(|state| state.idles), idles, "and nothing ticks it");
 }
 
 /// A faulty host may refuse the timer but keep its handler and call it later.
