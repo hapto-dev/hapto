@@ -1064,7 +1064,7 @@ impl<P: Plugin> TestHost<P> {
     /// bipolar.
     #[cfg(test)]
     pub(crate) fn note_expression_rests(&self, channel: i16) -> Vec<(u32, f64, bool)> {
-        let bipolar = NoteExpressionTypeFlags_::kIsBipolar;
+        let bipolar = NoteExpressionTypeFlags_::kIsBipolar as int32;
         self.expression_infos(channel)
             .iter()
             .map(|info| {
