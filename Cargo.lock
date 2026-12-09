@@ -1274,6 +1274,7 @@ name = "hapto-example-midi-probe"
 version = "0.1.0"
 dependencies = [
  "hapto-host",
+ "hapto-params",
  "hapto-standalone",
  "hapto-testkit",
 ]

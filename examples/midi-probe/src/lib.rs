@@ -17,6 +17,9 @@
 //!   the channel's bend range (two semitones until a host sets another).
 //! - A note's own message that names no note moves every note on its key,
 //!   as a keyboard's poly aftertouch does.
+//! - Its one parameter picks which of two sets of orchestral articulations
+//!   it offers on every channel, so a check by hand can watch a host read
+//!   them again when they change.
 //! - The sustain pedal holds released notes, and all notes off and all sound
 //!   off end the channel's notes.
 //!
@@ -44,10 +47,14 @@ use std::f32::consts::TAU;
 
 use hapto_host::layout::StereoOut;
 use hapto_host::midi::controller::{MOD_WHEEL, VOLUME, number};
-use hapto_host::midi::{Expression, NoteOff, NoteOn, Poly, Voice, VoiceAudio};
+use hapto_host::midi::{
+    Articulations, Channel, Classification, Expression, Group, NoteOff, NoteOn, Poly, Voice,
+    VoiceAudio,
+};
 use hapto_host::{
     Block, NoteController, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
+use hapto_params::{Choice, Choices, Params};
 
 /// How many notes sound at once.
 const VOICES: usize = 16;
@@ -64,9 +71,41 @@ const VIBRATO_RATE: f32 = 5.5;
 /// How far the vibrato swings either way at full modulation, in semitones.
 const VIBRATO_DEPTH: f32 = 0.5;
 
-/// The main-thread half of the plugin, which holds nothing.
+/// One set of articulations that the probe offers, sustains in two
+/// variations and a spiccato.
+const STRINGS: Articulations =
+    Articulations::NONE
+        .with(Classification::CORE, 0x0, 2)
+        .with(Classification::SHORTS, 0x5, 1);
+/// The other set of articulations that the probe offers, sustains, a
+/// marcato, gestures in two variations and a library's own sound.
+const BRASS: Articulations = Articulations::NONE
+    .with(Classification::CORE, 0x0, 1)
+    .with(Classification::CORE, 0x6, 1)
+    .with(Classification::GESTURES, 0x4, 2)
+    .with(Classification::custom(1), 0x0, 1);
+
+/// Which set of articulations the probe offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
+enum Set {
+    /// [`STRINGS`].
+    Strings,
+    /// [`BRASS`].
+    Brass,
+}
+
+/// The probe's one parameter.
+#[derive(Debug, Clone, Params)]
+pub struct ProbeParams {
+    #[param("articulations", "Articulations", Set::Strings)]
+    articulations: Choice<Set>,
+}
+
+/// The main-thread half of the plugin, which holds its parameter.
 #[derive(Debug)]
-pub struct MidiProbe;
+pub struct MidiProbe {
+    params: ProbeParams,
+}
 
 impl Plugin for MidiProbe {
     const INFO: PluginInfo = hapto_host::manifest_info! {
@@ -75,18 +114,25 @@ impl Plugin for MidiProbe {
         note_controllers: &[NoteController::registered(number::MOD_WHEEL)],
     };
 
-    type Params = ();
+    type Params = ProbeParams;
 
     type Processor = Probe;
 
-    fn new(_: (), _parts: Parts) -> Self {
-        MidiProbe
+    fn new(params: ProbeParams, _parts: Parts) -> Self {
+        MidiProbe { params }
     }
 
     fn activate(&mut self, setup: &ProcessSetup) -> Probe {
         let sample_rate = setup.sample_rate as f32;
         Probe {
             voices: Poly::new(VOICES, || Tone::new(sample_rate)),
+        }
+    }
+
+    fn articulations(&self, _group: Group, _channel: Channel) -> Articulations {
+        match self.params.articulations.get() {
+            Set::Strings => STRINGS,
+            Set::Brass => BRASS,
         }
     }
 }

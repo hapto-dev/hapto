@@ -28,6 +28,8 @@ impl HostLink for Callbacks {
     const ACTIVATION_TELLS_LATENCY: bool = true;
     /// The host writes its automation through `set`, on any thread.
     const QUEUES: bool = false;
+    /// The C interface has no call that reads them.
+    const READS_ARTICULATIONS: bool = false;
 
     fn tell(&self, _set: &ParamSet, event: HostEvent) {
         let host = self.0;

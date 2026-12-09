@@ -30,7 +30,7 @@ use ::vst3::Steinberg::Vst::{
 use ::vst3::Steinberg::{
     int16, int32, kInternalError, kInvalidArgument, kResultFalse, kResultOk, tresult,
 };
-use hapto_midi::controller;
+use hapto_midi::{Channel, controller};
 use hapto_ump::{ChannelMessage, scale};
 
 use super::Component;
@@ -299,7 +299,16 @@ fn expression_of_volume(volume: f64) -> f64 {
 /// `channel`, as it does on the event bus's 16 channels for a plugin that
 /// takes MIDI.
 fn offers_expressions<P: Plugin>(bus: int32, channel: int16) -> bool {
-    P::INFO.midi_input && bus == 0 && u32::try_from(channel).is_ok_and(|channel| channel < CHANNELS)
+    event_channel::<P>(bus, channel).is_some()
+}
+
+/// Returns the channel that `bus` and `channel` name, if `bus` is the event
+/// bus of a plugin that takes MIDI and `channel` one of its 16.
+pub(super) fn event_channel<P: Plugin>(bus: int32, channel: int16) -> Option<Channel> {
+    let wire = u8::try_from(channel)
+        .ok()
+        .filter(|wire| u32::from(*wire) < CHANNELS)?;
+    (P::INFO.midi_input && bus == 0).then(|| Channel::from_wire(wire))
 }
 
 /// The note expressions that a host may send on every channel of the event

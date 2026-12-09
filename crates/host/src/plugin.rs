@@ -3,6 +3,7 @@
 
 use std::error::Error;
 
+use hapto_midi::{Articulations, Channel, Group};
 use hapto_params::Params;
 use serde_json::{Map, Value as Json};
 
@@ -287,6 +288,90 @@ pub trait Plugin: Sized + 'static {
     /// Thread: main.
     fn tail(&self) -> Tail {
         Tail::None
+    }
+
+    /// Returns the orchestral articulations that the plugin plays now on
+    /// `channel` of `group`, so a host can offer them. By default none.
+    ///
+    /// They may change as the plugin loads another sound. An exporter whose
+    /// host reads them calls this for each of the first group's 16 channels
+    /// at creation and at each [`idle`](Self::idle) tick, for a plugin that
+    /// takes MIDI input, and tells the host when they changed. So keep the
+    /// list that a sound plays as it loads, and return it here. Only the VST3
+    /// exporter's host reads them, through VST3's articulation info.
+    ///
+    /// Thread: main.
+    ///
+    /// # Examples
+    ///
+    /// A sampler that keeps what the patch on each channel plays.
+    ///
+    /// ```
+    /// use hapto_host::midi::{Articulations, Channel, Classification, Group, PerChannel};
+    /// use hapto_host::{Parts, Plugin, ProcessSetup};
+    /// # use hapto_host::layout::StereoOut;
+    /// # use hapto_host::{AuCodes, Block, Category, PluginInfo, Processor, Status};
+    /// #
+    /// # struct Voices;
+    /// #
+    /// # impl Processor for Voices {
+    /// #     type Layout = StereoOut;
+    /// #
+    /// #     fn process(&mut self, _block: Block<'_, StereoOut>) -> Status {
+    /// #         Status::Sleep
+    /// #     }
+    /// # }
+    ///
+    /// struct Sampler {
+    ///     plays: PerChannel<Articulations>,
+    /// }
+    ///
+    /// impl Sampler {
+    ///     /// Loads a patch of sustains and a legato on `channel` of `group`.
+    ///     fn load(&mut self, group: Group, channel: Channel) {
+    ///         self.plays[(group, channel)] = Articulations::NONE
+    ///             .with(Classification::CORE, 0x0, 1)
+    ///             .with(Classification::CORE, 0x2, 1);
+    ///     }
+    /// }
+    ///
+    /// impl Plugin for Sampler {
+    /// #   const INFO: PluginInfo = PluginInfo {
+    /// #       name: "Sampler",
+    /// #       vendor: "Example",
+    /// #       url: "",
+    /// #       email: "",
+    /// #       description: "",
+    /// #       version: "0.1.0",
+    /// #       id: "dev.example.sampler",
+    /// #       vst3_class_id: [0; 16],
+    /// #       au_codes: AuCodes { subtype: *b"smpl", manufacturer: *b"Exmp" },
+    /// #       category: Category::Instrument,
+    /// #       features: &[],
+    /// #       layouts: &[],
+    /// #       midi_input: true,
+    /// #       midi_output: false,
+    /// #       note_controllers: &[],
+    /// #   };
+    /// #   type Params = ();
+    /// #   type Processor = Voices;
+    /// #
+    ///     fn new(_: (), _parts: Parts) -> Self {
+    ///         Sampler { plays: PerChannel::new(Articulations::NONE) }
+    ///     }
+    ///
+    ///     fn articulations(&self, group: Group, channel: Channel) -> Articulations {
+    ///         self.plays[(group, channel)]
+    ///     }
+    /// #
+    /// #   fn activate(&mut self, _: &ProcessSetup) -> Voices {
+    /// #       Voices
+    /// #   }
+    /// }
+    /// ```
+    fn articulations(&self, group: Group, channel: Channel) -> Articulations {
+        let _ = (group, channel);
+        Articulations::NONE
     }
 
     /// Handles the main-thread tick, about 60 times a second from creation to

@@ -44,6 +44,7 @@ standalone = ["dep:hapto-standalone"]
 
 [dependencies]
 hapto-host = { workspace = true, features = ["manifest"] }
+hapto-params = { workspace = true, features = ["derive"] }
 hapto-standalone = { workspace = true, optional = true }
 
 [dev-dependencies]

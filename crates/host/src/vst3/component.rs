@@ -35,9 +35,9 @@ use ::vst3::Steinberg::Vst::{
     IComponentHandler2Trait, IComponentHandler3, IComponentHandlerTrait, IComponentTrait,
     IEditController, IMidiLearn2, IMidiMapping, IMidiMapping2, INoteExpressionController,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
-    IProcessContextRequirementsTrait, IoMode, MediaType, MediaTypes_, ParamID, ProcessData,
-    ProcessSetup as VstSetup, RestartFlags_, RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_,
-    kInfiniteTail, kNoTail,
+    IProcessContextRequirementsTrait, IoMode, MediaType, MediaTypes_, NoteOnOrchestralArticulation,
+    ParamID, ProcessData, ProcessSetup as VstSetup, RestartFlags_, RoutingInfo, SpeakerArrangement,
+    SymbolicSampleSizes_, kInfiniteTail, kNoTail,
 };
 use ::vst3::Steinberg::{
     FIDString, FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, int32, kInternalError,
@@ -48,6 +48,7 @@ use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 use hapto_learn::Learn;
 use hapto_params::{HostEvent, ParamDecl, ParamId, ParamSet, audio_thread};
 
+mod articulations;
 mod attribute;
 mod buses;
 mod controller;
@@ -98,6 +99,8 @@ impl HostLink for Handler {
     const ACTIVATION_TELLS_LATENCY: bool = false;
     /// `process` brings the host's parameter changes as queues.
     const QUEUES: bool = true;
+    /// The host reads them through `NoteOnOrchestralArticulation::IInfo`.
+    const READS_ARTICULATIONS: bool = true;
 
     fn tell(&self, set: &ParamSet, event: HostEvent) {
         // SAFETY: `self` holds a reference, so the host's handler is alive.
@@ -126,6 +129,13 @@ impl HostLink for Handler {
         }
         if restart.controllers {
             flags |= RestartFlags_::kMidiCCAssignmentChanged;
+        }
+        // VST3 has no flag for its articulation info, so the flags name both
+        // the note expressions, which carry a note's articulation, and the
+        // key switches, VST3's older articulations, for a host that reads
+        // either again.
+        if restart.articulations {
+            flags |= RestartFlags_::kNoteExpressionChanged | RestartFlags_::kKeyswitchChanged;
         }
         // SAFETY: as in `tell`: a live handler, called on the main thread
         // inside a tick, with no borrow held.
@@ -230,6 +240,7 @@ impl<P: Plugin> Class for Component<P> {
         IMidiLearn2,
         INoteExpressionController,
         IProcessContextRequirements,
+        NoteOnOrchestralArticulation::IInfo,
     );
 }
 

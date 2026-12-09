@@ -59,7 +59,8 @@ reading how Hapto works inside, start with
   each its own type (`values.rs`), the messages (`message.rs`), the decoder
   that reads packets into them (`decoder.rs`), a block's MIDI in and out,
   `Midi` and `MidiOut` (`midi.rs`), the encoder that writes a message back as
-  packets (`encode.rs`), the controllers, typed (`controller.rs`), and a
+  packets (`encode.rs`), the controllers, typed (`controller.rs`), the
+  orchestral articulations that a receiver plays (`articulation.rs`), and a
   block's audio cut at each message, its [spans](docs/glossary.md#span)
   (`spans.rs`), and an instrument's voices (`voices/`): `Poly` and the
   `Voice` trait (`poly.rs`, `mod.rs`), what a channel's controllers do to
@@ -293,8 +294,9 @@ Read these in order to change what happens to a block.
 like. `QUEUES` says whether the host sends automation as queues with each
 block. VST3 does, and the C interface and Audio Units don't.
 `ACTIVATION_TELLS_LATENCY` says whether the host reads the latency as an
-activation returns. The engine is generic over it, so one engine serves every
-shell.
+activation returns. `READS_ARTICULATIONS` says whether the host reads which
+orchestral articulations the plugin plays, which only VST3's does. The engine
+is generic over the trait, so one engine serves every shell.
 
 | Host's call | VST3 (`vst3/component.rs`; the controller half in `vst3/component/controller.rs`) | C interface (`cabi/mod.rs`) | Audio Units (`au/selectors.rs`) | Standalone (`standalone.rs`) | `Engine` method |
 | --- | --- | --- | --- | --- | --- |

@@ -37,6 +37,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use hapto_learn::Learn;
+use hapto_midi::{Articulations, Channel, Group};
 #[cfg(hapto_hosted)]
 use hapto_params::ParamId;
 use hapto_params::{AudioParams, HostEvent, HostEventDrain, ParamSet};
@@ -158,6 +159,9 @@ pub(crate) struct Restart {
     /// Which MIDI controllers the host routes to the plugin, after the
     /// shell brought them in line with learn. Only VST3 has a call for it.
     pub(crate) controllers: bool,
+    /// The orchestral articulations that the plugin plays. Only VST3 has a
+    /// call for it.
+    pub(crate) articulations: bool,
 }
 
 /// A shell's link to its host, on the main thread: how the plugin's edits
@@ -174,6 +178,11 @@ pub(crate) trait HostLink: Clone + 'static {
     /// Whether the host sends its automation as queues of points with each
     /// block, which the engine then has room for.
     const QUEUES: bool;
+
+    /// Whether the host reads which orchestral articulations the plugin
+    /// plays, so the engine reads them at creation and at each tick. Only
+    /// VST3 has a call for it.
+    const READS_ARTICULATIONS: bool;
 
     /// Tells the host of one edit.
     fn tell(&self, set: &ParamSet, event: HostEvent);
@@ -258,6 +267,19 @@ impl Answers {
     }
 }
 
+/// Returns the articulations that `plugin` plays on each channel of the
+/// first group, the only one that VST3's event bus carries, for a host that
+/// reads them and a plugin that takes MIDI input, or none.
+fn read_articulations<P: Plugin, H: HostLink>(plugin: &P) -> [Articulations; 16] {
+    let mut read = [Articulations::NONE; 16];
+    if H::READS_ARTICULATIONS && P::INFO.midi_input {
+        for (wire, articulations) in (0..16).zip(read.iter_mut()) {
+            *articulations = plugin.articulations(Group::FIRST, Channel::from_wire(wire));
+        }
+    }
+    read
+}
+
 /// What `tail` answers for `tail`.
 fn tail_answer(tail: Tail) -> u32 {
     match tail {
@@ -291,6 +313,10 @@ pub(crate) struct Main<P: Plugin, H> {
     upgrade: Cell<Option<Upgrade>>,
     /// The latency the host last read or was told.
     reported: Cell<u32>,
+    /// The articulations that the plugin played on each channel of the
+    /// first group, as read at creation or at the last tick that had a
+    /// host to tell.
+    articulations: Cell<[Articulations; 16]>,
     /// Inside a tick: a release from one of the host's callbacks then
     /// leaks the engine, since the tick is still using it.
     ticking: Cell<bool>,
@@ -394,6 +420,10 @@ impl<P: Plugin, H> Main<P, H> {
 /// - **Latency** is told at a tick when it moved since the host last read
 ///   it. Whether an activation counts as read is the shell's
 ///   [`HostLink::ACTIVATION_TELLS_LATENCY`].
+/// - **Articulations** are read at creation and at each tick, for a shell
+///   whose host reads them ([`HostLink::READS_ARTICULATIONS`]) and a plugin
+///   that takes MIDI input, and told at a tick when they changed while a
+///   host was linked.
 /// - **Unlisted state.** A host counts its project as changed from the
 ///   edits it is told, and those name listed parameters only. So when
 ///   anything else a save writes changed because the plugin or its user
@@ -483,7 +513,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             // SAFETY: of the main-thread state, the plugin and the host link
             // are `Send` (the bounds above), so the plugin holds no `Parts`,
             // which are not. So are the event drain, the upgrade kept between
-            // activations and the `Cell`s and `RefCell`s around them.
+            // activations, the articulations last told and the `Cell`s and
+            // `RefCell`s around them.
             // Everything that is not, the parts'
             // driver, the editor's parts, the timer slot and the editors, is
             // in `on_thread`, which is `None` here and stays so:
@@ -526,6 +557,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let answers = Answers::new(layout, &plugin);
         let main = Main {
             reported: Cell::new(answers.latency.load(Ordering::Acquire)),
+            articulations: Cell::new(read_articulations::<P, H>(&plugin)),
             plugin: RefCell::new(plugin),
             drain: RefCell::new(drain),
             host: RefCell::new(host),
@@ -668,6 +700,15 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             .lend_or_wait()
             .map_err(|why| self.refused(why))
             .ok()
+    }
+
+    /// Returns the articulations that the plugin played on `channel` of the
+    /// first group, as read at creation or at the last tick that had a host
+    /// to tell, or `None` for a call that the threading rule refuses.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn articulations(&self, channel: Channel) -> Option<Articulations> {
+        let main = self.main()?;
+        main.articulations.get().get(channel.index()).copied()
     }
 
     /// Counts a main-thread call refused for `why` as its fault.
@@ -1041,14 +1082,20 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     }
 
     /// Tells the host of the edits the plugin made since the last call, of
-    /// a sync's request to re-read every value, a latency that moved or the
+    /// a sync's request to re-read every value, a latency that moved, the
     /// controllers it routes after the shell brought them in line with
-    /// learn, and then of state it does not list that changed (the
-    /// **Unlisted state** rule above).
+    /// learn, or articulations that changed, and then of state it does not
+    /// list that changed (the **Unlisted state** rule above).
     fn tell_host(&self, main: &Main<P, H>) {
         if let Ok(mut drain) = main.drain.try_borrow_mut() {
             drain.drain(|event| self.emit(main, event));
         }
+        // The plugin's answers come before anything is taken or kept, so a
+        // panic in one of them leaves the rest for the next tick.
+        let read = main.plugin.try_borrow().ok().map(|plugin| {
+            let latency = self.answers.read(&*plugin);
+            (latency, read_articulations::<P, H>(&*plugin))
+        });
         // Taken only for a host to tell: with none linked yet, the request
         // waits for the tick after one is.
         let linked = Self::linked(main).is_some();
@@ -1056,12 +1103,18 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             values: linked && self.set.take_rescan(),
             latency: false,
             controllers: linked && self.sync_controllers(main),
+            articulations: false,
         };
-        if let Ok(plugin) = main.plugin.try_borrow() {
-            let latency = self.answers.read(&*plugin);
+        if let Some((latency, articulations)) = read {
             if latency != main.reported.get() {
                 main.reported.set(latency);
                 restart.latency = true;
+            }
+            // Kept only for a host to tell, as the values are, so a host
+            // that links later is told at its first tick.
+            if linked && articulations != main.articulations.get() {
+                main.articulations.set(articulations);
+                restart.articulations = true;
             }
         }
         if restart != Restart::default()

@@ -2478,6 +2478,44 @@ reads only a note-on's pitch, or sends the note-on on alone, loses a tuning
 that the host's attribute moved to the note's own pitch, which the record now
 states.
 
+### D132. The articulations a plugin plays
+
+[The decision](decisions.md#d132-the-articulations-a-plugin-plays)
+
+Split on 2026-12-09 from the change that carries a note's attributes (D131),
+because a fixed list may not fit a sampler. Starting it the same day, the
+owner said that a plugin's articulations can change with every patch that it
+loads, as in a sampler whose patches each play their own, so a plugin must be
+able to declare them and change them at run time. The owner then chose, all as
+recommended:
+
+- A method that Hapto reads at each tick, `Plugin::articulations`, as it reads
+  the latency, in place of a handle that the plugin sets as a patch loads.
+- Both `kNoteExpressionChanged` and `kKeyswitchChanged` on a change, because
+  nobody has checked which of them Cubase 16 listens to before it reads `IInfo`
+  again.
+- An address of group and channel, in place of the channel alone, so an
+  exporter that asks another group needs no new signature.
+- A parameter in the MIDI probe that picks one of two sets, so a check by hand
+  in Cubase can watch a change reach the host.
+
+The research found that the profile's details reply (M2-123, section 10)
+carries the same table as VST3's `IInfo`, the number of variations of each
+subclass in each classification, so one type serves both. It was built the
+same day.
+
+An audit by three reviewers, the same day, found that the engine read the
+articulations for every shell, so the C interface called its host's restart
+with no flags, and that a panic in `articulations` could lose a latency
+restart. The engine now reads them only for a shell whose host reads them,
+`HostLink::READS_ARTICULATIONS`, and reads the plugin's answers before it
+takes or keeps anything at a tick. It keeps a change only while a host is
+linked, and `getVariationsInfo` returns `kResultFalse` or `kNotInitialized`
+where it had returned an empty table. The audit also found that the examples
+named the wrong subclasses, so the probe's sets and the docs now follow
+M2-123's tables, with core subclass 0x0 in every set, and that a table built
+from data had no path without a panic, which `checked_with` now is.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

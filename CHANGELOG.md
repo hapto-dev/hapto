@@ -295,6 +295,13 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- A plugin declares the orchestral articulations that it plays on each channel
+  through `Plugin::articulations`, as a `hapto_midi::Articulations` of
+  variations by `Classification` and subclass, and may change them at run
+  time. The VST3 exporter reads them at creation and at each tick, and its
+  host reads them through VST3's articulation info, with a restart when they
+  change. The VST3 test host gains `RESTART_ARTICULATIONS`, and the MIDI probe
+  gains a parameter that picks which of two sets it offers.
 - `hapto-midi`'s `controller::per_note_name` and `controller::per_note_default`
   give each registered per-note controller that MIDI 2.0 defines its name and
   the value it rests at, the piano profile's key, hammer and damper positions

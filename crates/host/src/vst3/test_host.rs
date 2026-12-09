@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 use ::vst3::Steinberg::IPlugView;
 use ::vst3::Steinberg::Linux::IRunLoop;
 use ::vst3::Steinberg::Vst::IContextMenuItem_::Flags_::{kIsGroupEnd, kIsGroupStart, kIsSeparator};
+#[cfg(test)]
+use ::vst3::Steinberg::Vst::NoteOnOrchestralArticulation::{
+    ClassificationVariations, IInfo, IInfoTrait, Variations,
+};
 use ::vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, BusDirection, BusDirections_, DataEvent, Event,
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandler2,
@@ -69,6 +73,9 @@ pub use window::{ChildWindow, HiddenWindow};
 pub const RESTART_VALUES: i32 = 4;
 /// VST3's restart flag saying the latency changed.
 pub const RESTART_LATENCY: i32 = 8;
+/// VST3's restart flags for the note expressions and the key switches
+/// together, which the plugin sets when its articulations change.
+pub const RESTART_ARTICULATIONS: i32 = 1 << 6 | 1 << 10;
 
 /// What the plugin told the host through its component handler.
 ///
@@ -99,7 +106,7 @@ pub enum HostCall {
     /// `endEdit`.
     End(u32),
     /// `restartComponent`, with its flags ([`RESTART_VALUES`],
-    /// [`RESTART_LATENCY`]).
+    /// [`RESTART_LATENCY`], [`RESTART_ARTICULATIONS`]).
     Restart(i32),
     /// `IComponentHandler2::setDirty`, with its state: state the host does
     /// not list changed, so its project counts as changed.
@@ -1072,6 +1079,36 @@ impl<P: Plugin> TestHost<P> {
                 (info.typeId, info.valueDesc.defaultValue, centred)
             })
             .collect()
+    }
+
+    /// Returns what the plugin returns when the host calls
+    /// `getVariationsInfo` on `bus` and `channel`, with room for the table
+    /// if `room` and a null pointer if not, and the number of variations of
+    /// each subclass in each of VST3's 17 classifications.
+    #[cfg(test)]
+    pub(crate) fn articulation_info(
+        &self,
+        bus: i32,
+        channel: i16,
+        room: bool,
+    ) -> (tresult, [[u8; 16]; 17]) {
+        let Some(info) = self.controller.cast::<IInfo>() else {
+            return (kNoInterface, [[0; 16]; 17]);
+        };
+        let empty = Variations { variation: [0; 16] };
+        let mut table = ClassificationVariations {
+            classification: [empty; 17],
+        };
+        let pointer = if room {
+            &raw mut table
+        } else {
+            std::ptr::null_mut()
+        };
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and `pointer` is null or valid for writing one table
+        // during the call.
+        let answer = unsafe { info.getVariationsInfo(bus, channel, pointer) };
+        (answer, table.classification.map(|class| class.variation))
     }
 
     /// Returns the plugin's answer when the host asks for the info of note

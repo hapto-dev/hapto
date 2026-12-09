@@ -2022,6 +2022,25 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/vst3/test_host.rs`: `BusEvent::IntExpression`
 - test `crates/host/src/vst3/tests/attributes.rs`: module, `a_host_s_attribute_reaches_its_note_on_before_or_after_it_from_the_value_s_low_bits`, `the_last_attribute_for_a_note_wins_and_type_0_another_type_or_no_id_is_skipped`, `a_tuned_note_on_with_an_attribute_reaches_the_plugin_with_its_tuning_as_its_own_pitch`, `a_note_s_expressions_move_it_from_the_pitch_that_the_host_s_attribute_gives_it`, `a_note_on_and_its_note_off_each_take_their_own_attribute`, `a_note_on_at_velocity_0_ends_its_note_with_the_host_s_note_off_attribute`, `attributes_past_the_256_that_a_block_keeps_are_dropped_and_counted`, `a_note_s_attributes_go_back_out_with_it_and_a_note_on_s_pitch_as_its_tuning`, `a_tuned_note_with_an_attribute_goes_back_out_with_its_tuning_as_an_expression`, `an_attribute_for_a_note_that_the_plugin_made_up_is_lost_and_counted`
 
+### D132. The articulations a plugin plays
+
+[Record section](decisions.md#d132-the-articulations-a-plugin-plays)
+
+- `crates/midi/src/articulation.rs`: module, `Classification`, `Classification::custom`, `Classification::from_attribute_type`, `Classification::attribute_type`, `Articulations`, `Articulations::NONE`, `Articulations::with`, `Articulations::checked_with`, `Articulations::set`, `Articulations::variations`, `Articulations::subclasses`
+- `crates/host/src/plugin.rs`: `Plugin::articulations`
+- `crates/host/src/engine/mod.rs`: `HostLink::READS_ARTICULATIONS`, `Restart`, `Main`, `Engine`, `read_articulations`, `Engine::articulations`, `Engine::tell_host`
+- `crates/host/src/vst3/component.rs`: `Handler`, `Handler::restart`
+- `crates/host/src/cabi/instance.rs`: `Callbacks`
+- `crates/host/src/au/host.rs`: `Host`
+- `crates/host/src/standalone.rs`: `Link`
+- `crates/host/src/vst3/component/articulations.rs`: module, `table`
+- `crates/host/src/vst3/component/expression.rs`: `event_channel`, `offers_expressions`
+- `crates/host/src/vst3/test_host.rs`: `RESTART_ARTICULATIONS`, `TestHost::articulation_info`
+- `examples/midi-probe/src/lib.rs`: `STRINGS`, `BRASS`, `Set`, `ProbeParams`, `MidiProbe`
+- test `crates/midi/tests/articulation.rs`: module, `a_classification_is_the_attribute_type_that_carries_it`, `articulations_keep_each_subclass_s_variations_in_place_of_the_number_before`, `each_classification_keeps_its_own_subclasses`, `checked_with_returns_none_where_with_panics`, `a_custom_classification_past_6_is_refused`, `a_custom_classification_0_is_refused`, `a_subclass_past_0xf_is_refused`, `more_than_16_variations_are_refused`
+- test `crates/host/src/vst3/tests/articulations.rs`: module, `a_plugin_s_articulations_reach_the_host_on_each_channel_of_the_event_bus`, `a_call_off_the_event_bus_or_without_room_is_refused`, `a_change_of_articulations_on_any_channel_is_told_once_at_the_next_tick`, `a_latency_and_articulations_that_change_together_are_told_in_one_restart`, `a_plugin_that_takes_no_midi_has_no_articulations_read_or_told`, `a_host_that_reads_inside_the_restart_reads_the_new_articulations`, `a_change_made_with_no_host_linked_is_told_once_one_is`
+- test `examples/midi-probe/tests/articulations.rs`: module, `each_switch_of_the_probe_s_set_is_told_to_a_vst3_host`, `a_switch_of_the_probe_s_set_tells_a_c_interface_host_nothing`
+
 ## Parameters
 
 ### P1. One store per parameter

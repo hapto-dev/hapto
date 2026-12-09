@@ -15,7 +15,8 @@
 //!   per-note message names its key, and the note its host named, with a
 //!   [`NoteKey`].
 //!
-//! The [`controller`] module names MIDI's controllers.
+//! The [`controller`] module names MIDI's controllers, and [`Articulations`]
+//! holds the orchestral articulations that a receiver plays on a channel.
 //!
 //! A block's MIDI is a [`Midi`], with its messages, each at its frame, and
 //! their packets. It reads them from a [`MidiList`], which the engine
@@ -73,6 +74,7 @@
     )
 )]
 
+mod articulation;
 mod channels;
 pub mod controller;
 mod decoder;
@@ -83,6 +85,7 @@ mod spans;
 mod values;
 mod voices;
 
+pub use articulation::{Articulations, Classification};
 pub use channels::PerChannel;
 pub use controller::{Controller, ControllerValue};
 pub use decoder::{Decoder, Messages, NOTES, SYSEX_BYTES};
