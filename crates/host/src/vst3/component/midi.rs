@@ -14,10 +14,12 @@
 //!
 //! VST3 sends a controller only as a parameter change, so the component lists
 //! a hidden proxy for each channel and controller (16 by 130), in the id range
-//! that no key's hash takes, and maps them through `IMidiMapping`. The host
-//! divides a proxy's MIDI 1.0 value by 127, or 16383 for the pitch bend. The
-//! component rounds it back, and the engine upgrades it like any MIDI 1.0, so
-//! learn narrows it back exactly.
+//! that no key's hash takes, and maps them through `IMidiMapping` and
+//! `IMidiMapping2`. The host divides a proxy's MIDI 1.0 value by 127, or 16383
+//! for the pitch bend. The component rounds it back, and the engine upgrades
+//! it like any MIDI 1.0, so learn narrows it back exactly. A MIDI 2.0
+//! assignable controller comes through a proxy of the pool, which carries only
+//! the ones that learn listens to.
 //!
 //! A legacy controller event on the input list comes in as the MIDI 1.0 it
 //! carries, which is how a host built on JUCE sends a program change. Open: a
@@ -40,16 +42,15 @@
 
 use ::vst3::ComRef;
 use ::vst3::Steinberg::Vst::{
-    ControllerNumbers_, Event, IEventList, IEventListTrait, IMidiMappingTrait,
-    INoteExpressionControllerTrait, IParamValueQueue, IParamValueQueueTrait, IParameterChanges,
-    IParameterChangesTrait, LegacyMIDICCOutEvent, NoteExpressionTypeIDs_, NoteExpressionTypeInfo,
+    ControllerNumbers_, Event, IEventList, IEventListTrait, INoteExpressionControllerTrait,
+    IParamValueQueue, IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait,
+    LegacyMIDICCOutEvent, NoteExpressionTypeIDs_, NoteExpressionTypeInfo,
     NoteExpressionTypeInfo_::NoteExpressionTypeFlags_, NoteExpressionValue,
     NoteExpressionValueEvent, NoteOnEvent, ParamID, ParameterInfo, ParameterInfo_::ParameterFlags_,
     String128, TChar, kRootUnitId,
 };
 use ::vst3::Steinberg::{
-    int16, int32, kInternalError, kInvalidArgument, kResultFalse, kResultOk, kResultTrue, tresult,
-    uint32,
+    int16, int32, kInternalError, kInvalidArgument, kResultFalse, kResultOk, tresult, uint32,
 };
 use hapto_midi::controller;
 use hapto_params::RESERVED_HOST_IDS;
@@ -59,13 +60,14 @@ use super::super::events::{
     DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
 use super::Component;
+use super::pool::{Pool, PoolProxy};
 use crate::Plugin;
 use crate::engine::{MidiIn, Rank, Role, sysex_data};
 use crate::vst3::text::{copy_utf16, read_utf16};
 use hapto_ump::controller::{NRPN_LSB, RPN_MSB};
 
-/// The channels the grid covers.
-const CHANNELS: u32 = 16;
+/// The channels of the event bus, which the grid covers.
+pub(super) const CHANNELS: u32 = 16;
 /// Each channel's controllers as VST3 numbers them, MIDI 1.0's 128 then
 /// channel pressure and the pitch bend.
 const CONTROLLERS: u32 = ControllerNumbers_::kCountCtrlNumber as uint32;
@@ -80,7 +82,7 @@ pub(super) const BEND: u8 = ControllerNumbers_::kPitchBend as u8;
 /// How many proxies the grid has.
 pub(super) const GRID: u32 = CHANNELS * CONTROLLERS;
 /// The first proxy's id, which starts the reserved range.
-const FIRST_PROXY: u32 = *RESERVED_HOST_IDS.start();
+pub(super) const FIRST_PROXY: u32 = *RESERVED_HOST_IDS.start();
 const _: () = assert!(FIRST_PROXY + (GRID - 1) <= *RESERVED_HOST_IDS.end());
 
 /// VST3's number for a program change as a legacy controller event.
@@ -283,12 +285,15 @@ fn tuning_of_semitones(semitones: f64) -> f64 {
     (semitones / TUNING_REACH + 1.0) / 2.0
 }
 
-/// A proxy, the hidden parameter that carries a host's MIDI 1.0 controller
-/// on one channel, as JUCE's wrapper maps them.
+/// A proxy: a hidden parameter that carries a host's controller. The grid's
+/// carry MIDI 1.0's controllers, and the pool's carry the MIDI 2.0 assignable
+/// controllers that learn listens to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Proxy {
-    channel: u8,
-    controller: u8,
+pub(super) enum Proxy {
+    /// One of the grid's.
+    Grid(GridProxy),
+    /// One of the pool's.
+    Pool(PoolProxy),
 }
 
 impl Proxy {
@@ -300,34 +305,134 @@ impl Proxy {
 
     /// Returns the proxy `id`, if it is one.
     fn named(id: ParamID) -> Option<Proxy> {
-        let index = id.checked_sub(FIRST_PROXY).filter(|index| *index < GRID)?;
-        Proxy::from_index(index)
+        GridProxy::named(id)
+            .map(Proxy::Grid)
+            .or_else(|| PoolProxy::named(id).map(Proxy::Pool))
     }
 
-    /// Returns the `index`th proxy, listed after the plugin's own parameters.
+    /// Returns the `index`th proxy, listed after the plugin's own parameters:
+    /// the grid's, then the pool's.
     pub(super) fn at(index: usize) -> Option<Proxy> {
-        Proxy::from_index(u32::try_from(index).ok().filter(|index| *index < GRID)?)
+        let index = u32::try_from(index).ok()?;
+        match index.checked_sub(GRID) {
+            None => GridProxy::at(index).map(Proxy::Grid),
+            Some(slot) => PoolProxy::at(slot).map(Proxy::Pool),
+        }
     }
 
-    fn from_index(index: u32) -> Option<Proxy> {
-        Some(Proxy {
+    /// Returns its parameter id.
+    fn id(self) -> ParamID {
+        match self {
+            Proxy::Grid(grid) => grid.id(),
+            Proxy::Pool(pool) => pool.id(),
+        }
+    }
+
+    /// Returns its default, the centre for the pitch bend and 0 for the rest.
+    pub(super) fn default(self) -> f64 {
+        match self {
+            Proxy::Grid(grid) if grid.controller == BEND => 0.5,
+            Proxy::Grid(_) | Proxy::Pool(_) => 0.0,
+        }
+    }
+
+    /// Returns its largest value: 16383 for the pitch bend and 127 for the
+    /// rest of the grid, and 32 bits for the pool.
+    fn most(self) -> u32 {
+        match self {
+            Proxy::Grid(grid) => grid.most(),
+            Proxy::Pool(_) => u32::MAX,
+        }
+    }
+
+    /// Returns `normalized` as text, the value it stands for, rounded as the
+    /// engine rounds it.
+    pub(super) fn text(self, normalized: f64) -> String {
+        steps(normalized, self.most()).to_string()
+    }
+
+    /// Parses `text` as a value clamped to its range and returns it
+    /// normalized, or `None` if it isn't a whole number.
+    pub(super) fn parse(self, text: &str) -> Option<f64> {
+        let most = self.most();
+        let value = text.trim().parse::<i64>().ok()?;
+        Some(value.clamp(0, i64::from(most)) as f64 / f64::from(most))
+    }
+
+    /// Fills `info` for it as hidden, so a host shows no proxy, and not
+    /// automatable.
+    pub(super) fn fill(self, info: &mut ParameterInfo) {
+        let title = match self {
+            Proxy::Grid(grid) => grid.title(),
+            Proxy::Pool(pool) => pool.title(),
+        };
+        info.id = self.id();
+        copy_utf16(&title, &mut info.title);
+        copy_utf16(&title, &mut info.shortTitle);
+        copy_utf16("", &mut info.units);
+        info.stepCount = 0;
+        info.defaultNormalizedValue = self.default();
+        info.unitId = kRootUnitId;
+        info.flags = ParameterFlags_::kIsHidden;
+    }
+
+    /// Returns whether its controller can end a sound, which only a grid
+    /// proxy's can.
+    fn may_end_a_sound(self) -> bool {
+        match self {
+            Proxy::Grid(grid) => grid.may_end_a_sound(),
+            Proxy::Pool(_) => false,
+        }
+    }
+}
+
+/// A proxy of the grid, which carries a host's MIDI 1.0 controller on one
+/// channel, as JUCE's wrapper maps them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct GridProxy {
+    channel: u8,
+    controller: u8,
+}
+
+impl GridProxy {
+    /// Returns the grid proxy `id`, if it is one.
+    fn named(id: ParamID) -> Option<GridProxy> {
+        GridProxy::at(id.checked_sub(FIRST_PROXY)?)
+    }
+
+    /// Returns the `index`th grid proxy, or `None` past the grid.
+    pub(super) fn at(index: u32) -> Option<GridProxy> {
+        if index >= GRID {
+            return None;
+        }
+        Some(GridProxy {
             channel: u8::try_from(index.checked_div(CONTROLLERS)?).ok()?,
             controller: u8::try_from(index.checked_rem(CONTROLLERS)?).ok()?,
         })
     }
 
     /// Returns the proxy for `controller` on `channel`, as VST3 numbers them.
-    fn mapped(channel: int16, controller: int16) -> Option<Proxy> {
+    pub(super) fn mapped(channel: int16, controller: int16) -> Option<GridProxy> {
         let channel = u8::try_from(channel)
             .ok()
             .filter(|c| u32::from(*c) < CHANNELS)?;
         let controller = u8::try_from(controller)
             .ok()
             .filter(|c| u32::from(*c) < CONTROLLERS)?;
-        Some(Proxy {
+        Some(GridProxy {
             channel,
             controller,
         })
+    }
+
+    /// Returns its channel, 0 to 15.
+    pub(super) fn channel(self) -> u8 {
+        self.channel
+    }
+
+    /// Returns its controller, as VST3 numbers it.
+    pub(super) fn controller(self) -> u8 {
+        self.controller
     }
 
     /// Returns its parameter id.
@@ -339,15 +444,20 @@ impl Proxy {
         FIRST_PROXY.saturating_add(index)
     }
 
+    /// Returns its title, which names its controller and its channel.
+    fn title(self) -> String {
+        let channel = u32::from(self.channel).saturating_add(1);
+        match self.controller {
+            PRESSURE => format!("Channel Pressure, channel {channel}"),
+            BEND => format!("Pitch Bend, channel {channel}"),
+            number => format!("Controller {number}, channel {channel}"),
+        }
+    }
+
     /// Returns its largest MIDI 1.0 value, 16383 for the pitch bend and 127
     /// for the rest.
     fn most(self) -> u32 {
         if self.controller == BEND { 0x3FFF } else { 127 }
-    }
-
-    /// Returns its default, the centre for the pitch bend and 0 for the rest.
-    pub(super) fn default(self) -> f64 {
-        if self.controller == BEND { 0.5 } else { 0.0 }
     }
 
     /// Returns the MIDI 1.0 message for `value`, with the 7 bits (14 for the
@@ -383,39 +493,6 @@ impl Proxy {
             0..=31 => Role::HighByte,
             _ => Role::Rest,
         }
-    }
-
-    /// Returns `normalized` as text, the MIDI 1.0 value it stands for,
-    /// rounded as the engine rounds it.
-    pub(super) fn text(self, normalized: f64) -> String {
-        steps(normalized, self.most()).to_string()
-    }
-
-    /// Parses `text` as a MIDI 1.0 value clamped to its range and returns it
-    /// normalized, or `None` if it isn't a whole number.
-    pub(super) fn parse(self, text: &str) -> Option<f64> {
-        let most = self.most();
-        let value = text.trim().parse::<i64>().ok()?;
-        Some(value.clamp(0, i64::from(most)) as f64 / f64::from(most))
-    }
-
-    /// Fills `info` for it as hidden, so a host shows no proxy, and not
-    /// automatable.
-    pub(super) fn fill(self, info: &mut ParameterInfo) {
-        let channel = u32::from(self.channel).saturating_add(1);
-        let title = match self.controller {
-            PRESSURE => format!("Channel Pressure, channel {channel}"),
-            BEND => format!("Pitch Bend, channel {channel}"),
-            number => format!("Controller {number}, channel {channel}"),
-        };
-        info.id = self.id();
-        copy_utf16(&title, &mut info.title);
-        copy_utf16(&title, &mut info.shortTitle);
-        copy_utf16("", &mut info.units);
-        info.stepCount = 0;
-        info.defaultNormalizedValue = self.default();
-        info.unitId = kRootUnitId;
-        info.flags = ParameterFlags_::kIsHidden;
     }
 }
 
@@ -528,9 +605,11 @@ impl std::fmt::Debug for Notes {
     }
 }
 
-/// Pushes each proxy's points as its MIDI 1.0 controller, a packet per point
-/// at its offset, from at most `most` queues, ranked by its place in its
-/// queue at its frame and its controller's [`Proxy::role`], as [`Rank`] says.
+/// Pushes each proxy's points as its controller, a packet per point at its
+/// offset, from at most `most` queues, ranked by its place in its queue at its
+/// frame and its controller's [`GridProxy::role`], as [`Rank`] says. A grid
+/// proxy's controller is MIDI 1.0, and a pool proxy's is the MIDI 2.0
+/// assignable controller that `pool` binds it to.
 ///
 /// Every read, even a failed one, uses up a packet of the block's room less
 /// `keep` packets left for the event list, so a host whose reads fail is
@@ -551,6 +630,7 @@ pub(super) unsafe fn read_controllers(
     changes: ComRef<'_, IParameterChanges>,
     most: usize,
     keep: usize,
+    pool: &Pool,
     midi: &mut MidiIn<'_>,
 ) {
     let mut reads = midi.room().saturating_sub(keep);
@@ -578,7 +658,7 @@ pub(super) unsafe fn read_controllers(
         let mut place = None;
         for point in 0..earlier {
             // SAFETY: as above.
-            unsafe { push_point(queue, point, proxy, &mut place, midi) };
+            unsafe { push_point(queue, point, proxy, &mut place, pool, midi) };
         }
         if let Some(left) = reads.checked_sub(1) {
             reads = left;
@@ -587,7 +667,7 @@ pub(super) unsafe fn read_controllers(
             continue;
         }
         // SAFETY: as above.
-        unsafe { push_point(queue, last, proxy, &mut place, midi) };
+        unsafe { push_point(queue, last, proxy, &mut place, pool, midi) };
     }
 }
 
@@ -614,7 +694,8 @@ unsafe fn queue_at<'a>(
 /// Pushes `queue`'s `point` as `proxy`'s controller, ranked by its place
 /// among the points before it at its frame, which `place` tracks as the
 /// frame of the last point pushed and its place there. A point the host
-/// cannot give is passed over.
+/// cannot give is passed over, and so is one for a pool proxy that `pool`
+/// freed after the host sent it.
 ///
 /// # Safety
 ///
@@ -624,6 +705,7 @@ unsafe fn push_point(
     point: int32,
     proxy: Proxy,
     place: &mut Option<(u32, u32)>,
+    pool: &Pool,
     midi: &mut MidiIn<'_>,
 ) {
     let (mut offset, mut value) = (0, 0.0);
@@ -638,16 +720,28 @@ unsafe fn push_point(
         _ => 0,
     };
     *place = Some((frame, at));
-    let voice = Midi1Voice {
-        group: 0,
-        channel: proxy.channel,
-        message: proxy.message(value),
+    let (event, role) = match proxy {
+        Proxy::Grid(grid) => {
+            let voice = Midi1Voice {
+                group: 0,
+                channel: grid.channel,
+                message: grid.message(value),
+            };
+            (voice.event(frame), grid.role())
+        }
+        Proxy::Pool(slot) => {
+            let Some(controller) = pool.controller(slot) else {
+                return;
+            };
+            let voice = ChannelVoice {
+                group: 0,
+                channel: controller.channel,
+                message: controller.message(bits(value)),
+            };
+            (voice.event(frame), Role::Rest)
+        }
     };
-    let rank = Rank::Queued {
-        place: at,
-        role: proxy.role(),
-    };
-    midi.push_ranked(voice.event(frame), rank);
+    midi.push_ranked(event, Rank::Queued { place: at, role });
 }
 
 /// Rounds `value`, clamped to 0 to 1, to the nearest of `most` steps.
@@ -969,35 +1063,6 @@ pub(super) fn expression_of_volume(volume: f64) -> f64 {
 /// Converts a value from 0 to 1, clamped, to 32 bits.
 fn bits(value: f64) -> u32 {
     scale::unit_to_32(value)
-}
-
-/// The proxies that carry a host's MIDI 1.0 controllers, one for each
-/// channel and controller on the event bus, as JUCE's wrapper maps them, and
-/// none for a plugin that takes no MIDI.
-impl<P: Plugin> IMidiMappingTrait for Component<P> {
-    unsafe fn getMidiControllerAssignment(
-        &self,
-        bus: int32,
-        channel: int16,
-        controller: int16,
-        id: *mut ParamID,
-    ) -> tresult {
-        self.guard(kInternalError, || {
-            if !P::INFO.midi_input || bus != 0 {
-                return kResultFalse;
-            }
-            // SAFETY: by the SDK's contract, `id` is null or valid for
-            // writing one `ParamID` until this call returns.
-            match (Proxy::mapped(channel, controller), unsafe { id.as_mut() }) {
-                (Some(proxy), Some(id)) => {
-                    *id = proxy.id();
-                    kResultTrue
-                }
-                (None, _) => kResultFalse,
-                (_, None) => kInvalidArgument,
-            }
-        })
-    }
 }
 
 /// Returns whether the component offers note expressions on `bus` and

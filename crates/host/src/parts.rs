@@ -592,6 +592,15 @@ impl Driver {
         }
     }
 
+    /// Returns learn's main-thread side while the parts live and learn is
+    /// on, for an engine that tells its host which controllers learn listens
+    /// to.
+    ///
+    /// Thread: main.
+    pub(crate) fn learn(&self) -> Option<Rc<RefCell<Learn>>> {
+        self.ticked.upgrade()?.learn.get().cloned()
+    }
+
     /// Runs one main-thread tick of every part, in the one order that works.
     /// Once the parts are dropped, it does nothing.
     ///

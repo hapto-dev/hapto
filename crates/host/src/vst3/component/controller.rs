@@ -2,6 +2,7 @@
 //! lists, reads and writes them.
 
 use std::ffi::CStr;
+use std::sync::Arc;
 
 use ::vst3::ComRef;
 use ::vst3::Steinberg::Vst::{
@@ -15,7 +16,7 @@ use ::vst3::Steinberg::{
 use hapto_params::Kind;
 
 use super::midi::Proxy;
-use super::{Component, midi, view};
+use super::{Component, Handler, pool, view};
 use crate::Plugin;
 use crate::engine::Engine;
 use crate::vst3::text::{copy_utf16, read_utf16};
@@ -42,7 +43,7 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
     /// controller proxies.
     unsafe fn getParameterCount(&self) -> int32 {
         let count = self.engine().map_or(0, |engine| {
-            let proxies = if P::INFO.midi_input { midi::GRID } else { 0 };
+            let proxies = if P::INFO.midi_input { pool::PROXIES } else { 0 };
             engine.set().len().saturating_add(proxies as usize)
         });
         int32::try_from(count).unwrap_or(int32::MAX)
@@ -213,7 +214,10 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
             // SAFETY: the SDK's contract: `handler` is null or a live
             // `IComponentHandler` during this call; `to_com_ptr` adds a
             // reference, which keeps it alive after the call returns.
-            let handler = unsafe { ComRef::from_raw(handler) }.map(|handler| handler.to_com_ptr());
+            let handler = unsafe { ComRef::from_raw(handler) }.map(|handler| Handler {
+                host: handler.to_com_ptr(),
+                pool: Arc::clone(&self.pool),
+            });
             engine.connect(&main, handler);
             kResultOk
         })

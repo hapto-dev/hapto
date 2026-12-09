@@ -515,8 +515,9 @@ fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_o
         None,
         "no controller past the bend"
     );
-    // The listener has no parameter of its own, so the grid is all it lists.
-    assert_eq!(host.parameter_count(), 16 * 130);
+    // The listener has no parameter of its own, so it lists the grid and
+    // then the pool alone.
+    assert_eq!(host.parameter_count(), 16 * 130 + 128);
     let volume = host.parameter(7).expect("listed");
     assert_eq!(
         (volume.id, volume.title.as_str()),
@@ -526,7 +527,14 @@ fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_o
     let bend = host.parameter(16 * 130 - 1).expect("listed");
     assert_eq!(bend.title, "Pitch Bend, channel 16");
     assert_eq!(bend.default_normalized, 0.5, "the bend at rest");
-    assert_eq!(host.parameter(16 * 130), None);
+    let slot = host.parameter(16 * 130).expect("listed");
+    assert_eq!(
+        (slot.id, slot.title.as_str()),
+        (first + 16 * 130, "MIDI 2.0 controller slot 1")
+    );
+    assert!(slot.is_hidden && !slot.can_automate);
+    assert_eq!(slot.default_normalized, 0.0);
+    assert_eq!(host.parameter(16 * 130 + 128), None);
     // A proxy takes a write and keeps nothing.
     assert_eq!(host.set_normalized(first + 7, 1.0), Ok(()));
     assert_eq!(host.normalized(first + 7), 0.0);
@@ -536,8 +544,8 @@ fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_o
 fn the_grid_follows_the_plugin_s_own_parameters_under_ids_of_its_own() {
     let host = playing::<Parametered>();
     let first = *hapto_params::RESERVED_HOST_IDS.start();
-    // Gain, mode and bypass, then the grid.
-    assert_eq!(host.parameter_count(), 3 + 16 * 130);
+    // Gain, mode and bypass, then the grid and the pool.
+    assert_eq!(host.parameter_count(), 3 + 16 * 130 + 128);
     let bypass = host.parameter(2).expect("listed");
     assert_eq!(bypass.title, "Bypass");
     assert!(!bypass.is_hidden);
@@ -552,7 +560,12 @@ fn the_grid_follows_the_plugin_s_own_parameters_under_ids_of_its_own() {
         (bend.id, bend.title.as_str()),
         (first + 16 * 130 - 1, "Pitch Bend, channel 16")
     );
-    assert_eq!(host.parameter(3 + 16 * 130), None);
+    let last = host.parameter(3 + 16 * 130 + 127).expect("listed");
+    assert_eq!(
+        (last.id, last.title.as_str()),
+        (first + 16 * 130 + 127, "MIDI 2.0 controller slot 128")
+    );
+    assert_eq!(host.parameter(3 + 16 * 130 + 128), None);
     assert_eq!(host.midi_mapping(0, 7), Some(first + 7));
 }
 
@@ -656,6 +669,11 @@ fn a_plugin_that_takes_no_midi_maps_no_controller_and_lists_no_proxy() {
     assert_eq!(host.midi_mapping(0, 7), None);
     assert_eq!(host.note_expressions(0), []);
     assert_eq!(host.parameter_count(), 3, "the probe's own");
+    let input = ::vst3::Steinberg::Vst::BusDirections_::kInput;
+    assert_eq!(host.midi1_mappings(input), []);
+    assert_eq!(host.midi2_mappings(input), []);
+    let knob = ::vst3::Steinberg::Vst::Midi2Controller { byte1: 0, byte2: 9 };
+    assert_eq!(host.live_midi2(0, 0, knob), ::vst3::Steinberg::kResultFalse);
 }
 
 #[test]

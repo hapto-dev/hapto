@@ -1,0 +1,230 @@
+//! How a host maps its MIDI controllers to the proxies. `IMidiMapping` and
+//! `IMidiMapping2` list them, and `IMidiLearn2` receives each controller that
+//! the host reports as it plays, so the pool can carry a MIDI 2.0 controller
+//! for learn.
+//!
+//! Cubase asks only `IMidiMapping2` when a plugin has it, so the grid is
+//! listed through both. A host reads the lists at load, and again inside each
+//! `restartComponent(kMidiCCAssignmentChanged)`, which a tick sends after the
+//! pool changed. Its read of the MIDI 2.0 list frees the slots that the pool
+//! let go, since the host no longer sends to them.
+
+use ::vst3::Steinberg::Vst::{
+    BusDirections, BusDirections_, BusIndex, CtrlNumber, IMidiLearn2Trait, IMidiMapping2Trait,
+    IMidiMappingTrait, Midi1ControllerParamIDAssignment, Midi1ControllerParamIDAssignmentList,
+    Midi2Controller, Midi2ControllerParamIDAssignment, Midi2ControllerParamIDAssignmentList,
+    MidiChannel, ParamID,
+};
+use ::vst3::Steinberg::{
+    int16, int32, kInternalError, kInvalidArgument, kNotInitialized, kResultFalse, kResultTrue,
+    tresult, uint32,
+};
+
+use super::Component;
+use super::midi::{GRID, GridProxy};
+use super::pool::{Assignable, Reported, Sources};
+use crate::Plugin;
+
+/// The proxies that carry a host's MIDI 1.0 controllers, one for each
+/// channel and controller on the event bus, as JUCE's wrapper maps them, and
+/// none for a plugin that takes no MIDI.
+impl<P: Plugin> IMidiMappingTrait for Component<P> {
+    unsafe fn getMidiControllerAssignment(
+        &self,
+        bus: int32,
+        channel: int16,
+        controller: int16,
+        id: *mut ParamID,
+    ) -> tresult {
+        self.guard(kInternalError, || {
+            if !P::INFO.midi_input || bus != 0 {
+                return kResultFalse;
+            }
+            // SAFETY: by the SDK's contract, `id` is null or valid for
+            // writing one `ParamID` until this call returns.
+            match (GridProxy::mapped(channel, controller), unsafe {
+                id.as_mut()
+            }) {
+                (Some(proxy), Some(id)) => {
+                    *id = proxy.id();
+                    kResultTrue
+                }
+                (None, _) => kResultFalse,
+                (_, None) => kInvalidArgument,
+            }
+        })
+    }
+}
+
+/// The grid as the list of MIDI 1.0 controllers, and the pool's bound
+/// proxies as the list of MIDI 2.0 controllers, both on the event bus's
+/// input. A plugin that takes no MIDI lists none, and none goes out.
+impl<P: Plugin> IMidiMapping2Trait for Component<P> {
+    unsafe fn getNumMidi2ControllerAssignments(&self, direction: BusDirections) -> uint32 {
+        self.guard(0, || count(&self.midi2_list(direction)))
+    }
+
+    unsafe fn getMidi2ControllerAssignments(
+        &self,
+        direction: BusDirections,
+        list: *const Midi2ControllerParamIDAssignmentList,
+    ) -> tresult {
+        self.guard(kInternalError, || {
+            // SAFETY: by the SDK's contract, `list` is the host's list,
+            // readable until this call returns.
+            let Some(list) = (unsafe { list.as_ref() }) else {
+                return kInvalidArgument;
+            };
+            // SAFETY: by the SDK's contract, the host's list has room for
+            // `count` assignments at `map`.
+            let written = unsafe { write_list(list.map, list.count, &self.midi2_list(direction)) };
+            if written == kResultTrue && maps_input::<P>(direction) {
+                self.pool.read();
+            }
+            written
+        })
+    }
+
+    unsafe fn getNumMidi1ControllerAssignments(&self, direction: BusDirections) -> uint32 {
+        self.guard(0, || count(&midi1_list::<P>(direction)))
+    }
+
+    unsafe fn getMidi1ControllerAssignments(
+        &self,
+        direction: BusDirections,
+        list: *const Midi1ControllerParamIDAssignmentList,
+    ) -> tresult {
+        self.guard(kInternalError, || {
+            // SAFETY: by the SDK's contract, `list` is the host's list,
+            // readable until this call returns.
+            let Some(list) = (unsafe { list.as_ref() }) else {
+                return kInvalidArgument;
+            };
+            // SAFETY: by the SDK's contract, the host's list has room for
+            // `count` assignments at `map`.
+            unsafe { write_list(list.map, list.count, &midi1_list::<P>(direction)) }
+        })
+    }
+}
+
+/// The controllers that the host reports as it plays. A MIDI 2.0 assignable
+/// controller that a mapping listens to, or that armed learn may capture,
+/// takes a proxy of the pool, and the next tick tells the host. The grid
+/// carries every MIDI 1.0 controller already.
+impl<P: Plugin> IMidiLearn2Trait for Component<P> {
+    unsafe fn onLiveMidi2ControllerInput(
+        &self,
+        index: BusIndex,
+        channel: MidiChannel,
+        controller: Midi2Controller,
+    ) -> tresult {
+        self.guard(kInternalError, || {
+            if !P::INFO.midi_input || index != 0 {
+                return kResultFalse;
+            }
+            let Some(controller) = Assignable::of(channel, controller) else {
+                return kResultFalse;
+            };
+            let Some(engine) = self.engine() else {
+                return kNotInitialized;
+            };
+            let Some(main) = engine.main() else {
+                return kResultFalse;
+            };
+            let Some(sources) = engine.read_learn(&main, Sources::of) else {
+                return kResultFalse;
+            };
+            match self.pool.report(controller, &sources) {
+                Reported::Bound | Reported::Carried => kResultTrue,
+                Reported::Ignored => kResultFalse,
+                Reported::Full { newly } => {
+                    if newly {
+                        engine.pool_full();
+                    }
+                    kResultFalse
+                }
+            }
+        })
+    }
+
+    unsafe fn onLiveMidi1ControllerInput(
+        &self,
+        _index: BusIndex,
+        _channel: MidiChannel,
+        _controller: CtrlNumber,
+    ) -> tresult {
+        kResultFalse
+    }
+}
+
+impl<P: Plugin> Component<P> {
+    /// Returns the list of MIDI 2.0 controllers in `direction`: each proxy
+    /// that the pool binds, on the input of a plugin that takes MIDI.
+    fn midi2_list(&self, direction: BusDirections) -> Vec<Midi2ControllerParamIDAssignment> {
+        if !maps_input::<P>(direction) {
+            return Vec::new();
+        }
+        self.pool
+            .bound()
+            .map(|(proxy, controller)| Midi2ControllerParamIDAssignment {
+                pId: proxy.id(),
+                busIndex: 0,
+                channel: controller.channel,
+                controller: controller.into(),
+            })
+            .collect()
+    }
+}
+
+/// Returns the list of MIDI 1.0 controllers in `direction`: the grid, on the
+/// input of a plugin `P` that takes MIDI.
+fn midi1_list<P: Plugin>(direction: BusDirections) -> Vec<Midi1ControllerParamIDAssignment> {
+    let grid = if maps_input::<P>(direction) { GRID } else { 0 };
+    (0..grid)
+        .filter_map(GridProxy::at)
+        .map(|proxy| Midi1ControllerParamIDAssignment {
+            pId: proxy.id(),
+            busIndex: 0,
+            channel: proxy.channel(),
+            controller: CtrlNumber::from(proxy.controller()),
+        })
+        .collect()
+}
+
+/// Returns whether `direction` is the input, for a plugin `P` that takes
+/// MIDI, where its controllers are mapped.
+fn maps_input<P: Plugin>(direction: BusDirections) -> bool {
+    P::INFO.midi_input && direction == BusDirections_::kInput
+}
+
+/// Returns how many assignments `list` holds, as the host counts them.
+fn count<T>(list: &[T]) -> uint32 {
+    uint32::try_from(list.len()).unwrap_or(0)
+}
+
+/// Writes `assignments` into the host's list of `count` at `map`. Returns
+/// `kResultFalse`, writing nothing, when `count` isn't how many there are,
+/// because the list changed since the host counted it.
+///
+/// # Safety
+///
+/// `map` is null with `count` 0, or valid for writing `count` assignments
+/// until this call returns.
+unsafe fn write_list<T: Copy>(map: *mut T, count: uint32, assignments: &[T]) -> tresult {
+    if usize::try_from(count).ok() != Some(assignments.len()) {
+        return kResultFalse;
+    }
+    if map.is_null() {
+        return if assignments.is_empty() {
+            kResultTrue
+        } else {
+            kInvalidArgument
+        };
+    }
+    for (index, assignment) in assignments.iter().enumerate() {
+        // SAFETY: by the caller's contract, `map` has room for `count`
+        // assignments, and `index` is below `count`.
+        unsafe { map.add(index).write(*assignment) };
+    }
+    kResultTrue
+}

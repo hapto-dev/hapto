@@ -136,7 +136,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   keeps a host's note id in the packet's origin, and `MidiOut::thru` is MIDI
   thru: it sends the block's packets on as they came. The VST3 test host gains
   `BusEvent::Controller` and `parameters`, which lists those a host shows,
-  without the 2,080 hidden proxies for a plugin that takes MIDI.
+  without the 2,208 hidden proxies for a plugin that takes MIDI.
 - The VST3 exporter brings a host's MIDI in, for a plugin that takes MIDI:
   notes, a note's pressure and VST3's note expressions as MIDI 2.0, each note
   named by the host's `noteId`, and SysEx. A MIDI 1.0 controller, channel
@@ -224,6 +224,16 @@ Nothing is released yet. Not built: the CLAP exporter.
 - The VST3 exporter builds on `hapto-vst3`, Hapto's own VST3 bindings, in
   place of the `vst3` crate, and on VST 3 SDK 3.8.1, so a class's SDK version
   reads "VST 3.8.1". Cargo fetches the bindings from GitHub.
+- The VST3 exporter lists its proxies through `IMidiMapping2` too, which
+  Cubase asks in place of `IMidiMapping`, and learn takes MIDI 2.0 assignable
+  controllers in VST3. A controller that a host reports through `IMidiLearn2`
+  while learn is armed gets one of 128 hidden proxies, which the exporter
+  lists after the grid, and a mapping of it keeps the proxy, after a load
+  too. A mapping on any channel gets a proxy on each channel as the host first
+  reports its controller there, so that first movement is lost. A plugin that
+  takes MIDI now lists 2,208 hidden proxies. A plugin that reads assignable
+  controllers itself, rather than through learn, receives only the ones that
+  learn's mappings listen to.
 
 ### Added
 

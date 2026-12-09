@@ -152,7 +152,35 @@ through_every_shell!(
     changes_to_the_session_and_to_learned_mappings_in_one_tick_are_told_once,
     a_participant_of_the_plugin_s_own_is_told_at_the_tick_that_captures_it,
     a_load_is_never_told_and_drops_what_was_not_told_before_it,
+    a_mapping_of_an_assignable_controller_has_only_a_host_that_routes_controllers_read_them_again,
 );
+
+fn a_mapping_of_an_assignable_controller_has_only_a_host_that_routes_controllers_read_them_again<
+    S: Shell,
+>() {
+    let mut host = settled::<S>();
+    let knob = Source {
+        control: Control::Nrpn(300),
+        group: Some(0),
+        channel: Some(4),
+    };
+    kit(|kit| {
+        let parts = kit.parts.borrow();
+        parts
+            .learn()
+            .map(&kit.gain, Mapping::new(knob))
+            .expect("mapped");
+    });
+    host.tick();
+    let routed = Heard {
+        state: 1,
+        other: usize::from(S::ROUTES_CONTROLLERS),
+    };
+    assert_eq!(host.heard(), routed);
+    host.tick();
+    assert_eq!(host.heard(), NOTHING);
+    host.expect_faults(0);
+}
 
 fn changes_to_the_session_and_to_learned_mappings_in_one_tick_are_told_once<S: Shell>() {
     let mut host = settled::<S>();

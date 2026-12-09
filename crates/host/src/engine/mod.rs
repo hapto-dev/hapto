@@ -36,6 +36,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
+use hapto_learn::Learn;
 #[cfg(hapto_hosted)]
 use hapto_params::ParamId;
 use hapto_params::{AudioParams, HostEvent, HostEventDrain, ParamSet};
@@ -152,6 +153,9 @@ pub(crate) struct Restart {
     pub(crate) values: bool,
     /// The latency.
     pub(crate) latency: bool,
+    /// Which MIDI controllers the host routes to the plugin, after the
+    /// shell brought them in line with learn. Only VST3 has a call for it.
+    pub(crate) controllers: bool,
 }
 
 /// A shell's link to its host, on the main thread: how the plugin's edits
@@ -179,6 +183,15 @@ pub(crate) trait HostLink: Clone + 'static {
     /// for it, so its project counts as changed. A host with no call for
     /// it is told nothing.
     fn state_changed(&self);
+
+    /// Brings the controllers that the host routes to the plugin in line
+    /// with `learn` at a tick, and returns whether the host must read
+    /// them again. A fault found on the way goes into `faults`. Only VST3
+    /// routes controllers one by one, so the other shells keep this
+    /// default, which routes nothing.
+    fn sync_controllers(&self, _learn: &Learn, _faults: &Faults) -> bool {
+        false
+    }
 }
 
 /// What a shell does with the engine after [`Engine::release`].
@@ -995,18 +1008,21 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     }
 
     /// Tells the host of the edits the plugin made since the last call, of
-    /// a sync's request to re-read every value or a latency that moved, and
-    /// then of state it does not list that changed (the **Unlisted state**
-    /// rule above).
+    /// a sync's request to re-read every value, a latency that moved or the
+    /// controllers it routes after the shell brought them in line with
+    /// learn, and then of state it does not list that changed (the
+    /// **Unlisted state** rule above).
     fn tell_host(&self, main: &Main<P, H>) {
         if let Ok(mut drain) = main.drain.try_borrow_mut() {
             drain.drain(|event| self.emit(main, event));
         }
         // Taken only for a host to tell: with none linked yet, the request
         // waits for the tick after one is.
+        let linked = Self::linked(main).is_some();
         let mut restart = Restart {
-            values: Self::linked(main).is_some() && self.set.take_rescan(),
+            values: linked && self.set.take_rescan(),
             latency: false,
+            controllers: linked && self.sync_controllers(main),
         };
         if let Ok(plugin) = main.plugin.try_borrow() {
             let latency = self.answers.read(&*plugin);
@@ -1028,6 +1044,42 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         {
             host.state_changed();
         }
+    }
+
+    /// Brings what the host routes to the plugin in line with learn, and
+    /// returns whether the host must read it again. A learn that is held
+    /// is read at the next tick.
+    fn sync_controllers(&self, main: &Main<P, H>) -> bool {
+        let Some(host) = Self::linked(main) else {
+            return false;
+        };
+        let Some(learn) = main.on_thread.as_ref().and_then(|on| on.driver.learn()) else {
+            return false;
+        };
+        let Ok(learn) = learn.try_borrow() else {
+            return false;
+        };
+        host.sync_controllers(&learn, &self.faults)
+    }
+
+    /// Returns what `read` makes of learn's main-thread side, or `None` while
+    /// learn is off, or held, which it is only inside a tick.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn read_learn<R>(
+        &self,
+        main: &Main<P, H>,
+        read: impl FnOnce(&Learn) -> R,
+    ) -> Option<R> {
+        let learn = main.on_thread.as_ref()?.driver.learn()?;
+        let learn = learn.try_borrow().ok()?;
+        Some(read(&learn))
+    }
+
+    /// Counts a MIDI 2.0 controller that the shell couldn't bind for learn,
+    /// because all of the proxies that carry them were in use.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn pool_full(&self) {
+        self.faults.record(Fault::PoolFull);
     }
 
     /// Takes whether state a save writes changed, since the last call, with

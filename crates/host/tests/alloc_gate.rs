@@ -675,7 +675,15 @@ fn vst3_midi_blocks<P: Plugin>(what: &str) {
     ];
     let volume_points: &[(i32, f64)] = &[(1, 0.5), (6, 1.0)];
     let bend_points: &[(i32, f64)] = &[(0, 0.5)];
-    let queues = [(volume, volume_points), (bend, bend_points)];
+    // A proxy of the pool after the grid's 16 × 130, which carries no
+    // controller here, so its point is looked up and dropped.
+    let pool = *hapto_params::RESERVED_HOST_IDS.start() + 16 * 130;
+    let pool_points: &[(i32, f64)] = &[(2, 0.75)];
+    let queues = [
+        (volume, volume_points),
+        (bend, bend_points),
+        (pool, pool_points),
+    ];
     let (mut left, mut right) = (vec![0.25f32; 600], vec![-0.25f32; 600]);
     assert_no_allocations(what, || {
         for frames in [256, 256, 600, 1, 255] {

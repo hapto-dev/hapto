@@ -239,7 +239,13 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d22-controllers-reaching-learn-in-vst3)
 
-- `crates/host/src/vst3/component/midi.rs`: module, `Proxy`, `Proxy::fill`, `Proxy::role`, `read_controllers`, `Proxy::message`, `Proxy::text`, `Proxy::parse`
+- `crates/host/src/vst3/component/midi.rs`: module, `Proxy`, `Proxy::fill`, `GridProxy`, `GridProxy::role`, `read_controllers`, `push_point`, `GridProxy::message`, `Proxy::text`, `Proxy::parse`
+- `crates/host/src/vst3/component/pool.rs`: module, `POOL`, `PROXIES`, `Pool`, `Pool::sync`, `Pool::reconcile`, `Pool::report`, `Pool::read`, `Pool::controller`, `Slot`, `PoolProxy`, `Assignable`, `Sources`, `Sources::of`, `Reported`, `Changed`
+- `crates/host/src/vst3/component/mapping.rs`: module, `Component::getMidi1ControllerAssignments`, `Component::getMidi2ControllerAssignments`, `Component::onLiveMidi2ControllerInput`, `Component::midi2_list`, `midi1_list`, `write_list`
+- `crates/host/src/engine/mod.rs`: `Restart`, `HostLink`, `Engine::sync_controllers`, `Engine::read_learn`, `Engine::pool_full`
+- `crates/host/src/vst3/component.rs`: `Handler`, `Handler::sync_controllers`
+- `crates/host/src/faults.rs`: `Fault::PoolFull`
+- `crates/host/src/parts.rs`: `Driver::learn`
 - `crates/host/src/vst3/component/controller.rs`: `Component::getParameterCount`, `Component::getParameterInfo`, `Component::plainParamToNormalized`
 - `crates/host/src/engine/process.rs`: `MidiIn`, `MidiIn::push_ranked`, `Rank`, `Role`, `Arrivals`, `fill`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_controller_comes_through_its_proxy_as_midi_1_upgraded_and_before_a_note_at_its_frame`, `every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_own`, `the_grid_follows_the_plugin_s_own_parameters_under_ids_of_its_own`, `a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_room`, `a_parameter_s_address_comes_before_its_data_entry_at_one_frame_whatever_the_queues_order`, `a_data_entry_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_queues_order`, `a_bend_range_set_and_then_closed_with_the_null_number_at_one_frame_arrives`, `a_controller_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_queues_order`, `a_proxy_shows_its_midi_value_as_text_and_reads_one_back`, `a_proxy_s_value_is_the_same_plain_and_normalized`
@@ -248,6 +254,9 @@ move its line here; when a decision gains code, add one.
 - `crates/params/src/lib.rs`: module
 - `crates/params/src/set.rs`: `DeclError::ReservedHostId`
 - test `crates/params/tests/set.rs`: `a_key_whose_host_id_is_reserved_or_taken_is_refused`, `the_reserved_range_is_pinned_at_both_edges`
+- test `crates/host/src/vst3/component/pool/tests.rs`: module, `the_host_names_an_assignable_controller_by_its_bank_and_index`, `a_registered_controller_or_a_channel_past_15_names_none`, `a_slot_s_word_holds_its_state_and_its_controller`, `a_mapping_s_controller_is_bound_and_let_go_when_the_mapping_goes`, `a_slot_let_go_is_bound_again_only_after_the_host_reads_the_list`, `a_controller_reported_while_armed_waits_until_learn_captures_it_or_is_disarmed`, `a_captured_controller_is_let_go_with_its_mapping_even_while_learn_is_armed`, `a_controller_that_no_mapping_takes_and_no_armed_learn_captures_is_ignored`, `a_mapping_on_any_channel_binds_each_channel_as_the_host_reports_it`, `a_controller_reported_while_armed_is_kept_by_a_mapping_on_any_channel`, `a_full_pool_counts_once_until_it_has_room`, `a_full_pool_gives_a_controller_kept_for_armed_learn_to_the_one_reported_next`, `a_full_pool_takes_a_slot_that_no_mapping_keeps_before_one_kept_for_armed_learn`, `the_pool_s_proxies_follow_the_grid_s_in_the_reserved_range`
+- test `crates/host/src/vst3/tests/learn.rs`: module, `the_grid_is_listed_through_imidimapping2_as_through_imidimapping`, `a_controller_reported_while_learn_is_armed_gets_a_proxy_and_is_learned`, `a_controller_reported_while_armed_is_let_go_at_the_tick_after_learn_is_disarmed`, `a_controller_that_no_mapping_takes_and_no_armed_learn_captures_gets_no_proxy`, `a_mapping_s_controller_is_listed_for_the_host_and_again_after_a_load`, `a_load_before_the_first_tick_is_listed_at_that_tick`, `a_mapping_on_any_channel_gets_a_proxy_on_each_channel_the_host_reports`, `a_mapping_on_another_group_gets_no_proxy_and_tells_the_host_nothing`, `an_nrpn_learned_through_the_grid_gets_a_proxy_too`, `mappings_past_the_pool_s_room_count_one_fault_until_it_has_room`, `a_list_read_with_a_count_that_no_longer_matches_writes_nothing`, `a_point_for_a_proxy_that_carries_nothing_plays_nothing`, `a_slot_bound_again_plays_the_controller_it_carries_now`
+- test `crates/host/src/engine/tests/told.rs`: `a_mapping_of_an_assignable_controller_has_only_a_host_that_routes_controllers_read_them_again`
 
 ### D23. How the processor sends MIDI
 
