@@ -426,9 +426,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 - Learn in VST3 through MIDI 2.0: the proxy grid of 16 channels by 130, built
   and listed through `IMidiMapping`, is to be listed through `IMidiMapping2`
   too, since Cubase asks only the second when a plugin has it, with a pool of
-  proxies for MIDI 2.0 assignable controllers bound through it. The `vst3`
-  crate's `Midi2Controller` is four bytes where the SDK's is two, so the
-  exporter must define its own.
+  proxies for MIDI 2.0 assignable controllers bound through it.
 - Learn into a plain value: its target writes with `Origin::Learn` and opens
   no gesture, so a learned value is never an undo step and the target's
   `held` is `Value::gesture_open`. Hapto has no ready-made target for one.

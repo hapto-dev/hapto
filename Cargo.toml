@@ -58,9 +58,11 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # TypeScript declarations generated from Rust types: the bridge's, and those
 # of a plugin's commands.
 ts-rs = "12.0.1"
-# VST3 SDK 3.8.0 bindings (the VST3 exporter is to define the 3.8.1 additions
-# itself), generated from the SDK's MIT-licensed headers (THIRD-PARTY-NOTICES).
-vst3 = "0.3.0"
+# VST3 SDK 3.8.1 bindings, generated from the SDK's MIT-licensed headers
+# (THIRD-PARTY-NOTICES). hapto-vst3 is Hapto's own continuation of the `vst3`
+# crate, so a new SDK doesn't wait on another project. The dependency keeps
+# the name `vst3`, so the exporter's paths don't change.
+vst3 = { package = "hapto-vst3", git = "https://github.com/hapto-dev/hapto-vst3-rs", rev = "0c1eac6ce6186a087371141b606b245c658ac8b5" }
 # Win32, for the VST3 exporter's main-thread timer on Windows. Already in
 # the lockfile through other crates.
 windows-sys = "0.61.2"

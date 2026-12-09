@@ -20,7 +20,7 @@ use super::text::{copy_utf8, copy_utf16};
 use crate::Plugin;
 
 /// The SDK version a class reports.
-const SDK_VERSION: &str = "VST 3.8.0";
+const SDK_VERSION: &str = "VST 3.8.1";
 /// The category of an audio processor class.
 const AUDIO_MODULE: &str = "Audio Module Class";
 

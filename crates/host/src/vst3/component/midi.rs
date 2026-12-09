@@ -4,10 +4,9 @@
 //! Notes become MIDI 2.0, each packet with the host's `noteId` in its
 //! [`Origin::Note`], so the decoder identifies notes by that id too. A note
 //! expression gives only the id, so the component keeps each such note's
-//! channel and key. Open: VST3's note expression types for a note's MIDI 2.0
-//! controllers wait on the `vst3` crate's bindings, as `IMidiMapping2` does,
-//! so a host can send a note only the six expressions that the component
-//! lists.
+//! channel and key. Open: the component doesn't list VST3's note expression
+//! types for a note's MIDI 2.0 controllers yet, so a host can send a note only
+//! the six expressions that it lists.
 //!
 //! A note-on at velocity 0 ends the note on its key, as MIDI 1.0 reads one,
 //! because a host may turn MIDI 1.0's release into VST3 that way. MIDI 2.0

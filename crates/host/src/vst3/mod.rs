@@ -37,10 +37,6 @@
 //!
 //! With the `test-host` feature, `TestHost` drives a plugin through these
 //! interfaces in a test.
-//!
-//! Open: the `vst3` crate's 3.8.0 bindings are wrong for MIDI 2.0. Its
-//! `Midi2Controller` is four bytes where the SDK's is two, so
-//! `IMidiMapping2` cannot pass it across COM as they declare it.
 
 mod component;
 mod events;

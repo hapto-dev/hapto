@@ -345,7 +345,7 @@ fn the_factory_lists_one_class_that_is_its_own_controller() {
         assert_eq!(text_of(&class.category), "Audio Module Class");
         assert_eq!(text_of(&class.subCategories), "Fx|EQ|Delay");
         assert_eq!(text_of(&class.version), "1.2.3");
-        assert_eq!(text_of(&class.sdkVersion), "VST 3.8.0");
+        assert_eq!(text_of(&class.sdkVersion), "VST 3.8.1");
         assert_eq!(as_written(class.cid), Probe::INFO.vst3_class_id);
         assert_eq!(factory.getClassInfo2(1, &mut class), kInvalidArgument);
         let mut wide: PClassInfoW = std::mem::zeroed();

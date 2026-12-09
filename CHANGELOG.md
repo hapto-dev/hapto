@@ -221,6 +221,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   character is not found again. An id that `cargo hapto init` writes keeps
   every character. An empty `LOCALAPPDATA` now counts as unset, so the app
   fails as it does when the variable is unset.
+- The VST3 exporter builds on `hapto-vst3`, Hapto's own VST3 bindings, in
+  place of the `vst3` crate, and on VST 3 SDK 3.8.1, so a class's SDK version
+  reads "VST 3.8.1". Cargo fetches the bindings from GitHub.
 
 ### Added
 
