@@ -29,10 +29,9 @@
 //! host's main thread on async work freezes the host.
 //!
 //! The runtime's threads run the plugin's code until the process ends. So on
-//! Windows and Linux a VST3 module, or a build for the C interface such as
-//! the JUCE adapter's, stays loaded from when the runtime starts, as a VST3
-//! module does once an editor has opened, and macOS unloads no plugin's
-//! module.
+//! Windows and Linux the runtime's start pins a VST3 module, or a build for
+//! the C interface such as the JUCE adapter's, as a VST3 module is pinned
+//! once an editor has opened, and macOS unloads no plugin's module.
 
 use std::error::Error;
 use std::fmt;

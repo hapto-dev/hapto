@@ -409,8 +409,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   they start (`async_runtime.rs`). They never touch the plugin, which they reach
   through a handle whose closures run at the tick
   ([long work as async commands][async]). They run until the process ends, so
-  on Windows and Linux the runtime's start keeps a VST3 module or a build for
-  the C interface loaded (`engine/module.rs`).
+  on Windows and Linux the runtime's start pins a VST3 module or a build for
+  the C interface (`engine/module.rs`), which Windows would otherwise unload
+  under them.
 - Any but audio: the host's save and load, and its text and query calls. Save
   and load go through `SavedState`. Text and query calls read the declarations,
   the parameter store, and the latency, tail and layout the main thread last

@@ -3,11 +3,15 @@
 //! A VST3 module on Linux stays loaded from the host's first call into it
 //! until the process ends, and one on Windows once any editor has opened or a
 //! timer has leaked. On Windows and Linux, a VST3 module or a build for the C
-//! interface, such as the JUCE adapter's, stays loaded once the async runtime
-//! starts. A test binary or an app is never unloaded, so neither needs the
-//! pin. A macOS module needs none either, because dyld never unloads an
-//! image that has thread-local variables, and Rust's standard library gives
-//! every module some.
+//! interface, such as the JUCE adapter's, is pinned once the async runtime
+//! starts, because the runtime's threads run its code until the process ends.
+//! Without the pin, Windows unloads such a build under those threads. glibc
+//! keeps it loaded while a live thread has a thread-local destructor in it,
+//! as each of the runtime's threads does, so on Linux the pin guards a C
+//! library, or a version of one, that doesn't. A test binary or an app is
+//! never unloaded, so neither needs the pin. A macOS module needs none
+//! either, because dyld never unloads an image that has thread-local
+//! variables, and Rust's standard library gives every module some.
 
 #[cfg(all(windows, any(feature = "vst3", feature = "cabi"), not(miri)))]
 use windows_sys::Win32::Foundation::HINSTANCE;

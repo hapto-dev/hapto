@@ -6261,8 +6261,10 @@ streams progress through a channel that the page passes.
   converts into a `String`, so `?` passes it on. Tauri's `block_on` and its
   handle to the runtime are left out, because blocking the host's main thread on
   async work freezes the host, and a plugin that needs tokio's own types depends
-  on tokio. On Windows and Linux, starting the runtime keeps a VST3 module or a
-  build for the C interface loaded (D105).
+  on tokio. The runtime's threads run the plugin's code until the process ends,
+  so on Windows and Linux starting the runtime pins a VST3 module or a build for
+  the C interface, with the call that pins a module once an editor has opened
+  (D105).
 - **Async commands.** An `async fn` in the commands block is a command whose
   future runs on the runtime, as Tauri spawns an async command on its runtime.
   So the future is `Send`, the code between its awaits never runs on the host's
@@ -6347,6 +6349,35 @@ streams progress through a channel that the page passes.
 - **Sessions.** A page that reloads lets an async command finish, as Tauri's
   spawned task does, and only its answer and its channels' messages are dropped.
 
+On Windows 11, a DLL linked with MSVC from the static library of a build for the
+C interface stayed loaded after `FreeLibrary` once it had started the runtime,
+and its process was alive 15 seconds later. Without the pin the DLL was
+unloaded, and its process crashed within 15 seconds, as a blocking thread of the
+runtime went on in code that was no longer mapped.
+
+On Debian 12 in a container, with glibc 2.36 on x86_64, the static library of a
+debug build for the C interface, built with Rust 1.99.1, was linked into a
+shared library with the system's `cc` and the libraries that rustc's
+`native-static-libs` lists. A small C host loaded and unloaded it with `dlopen`
+and `dlclose`. After a call that started the runtime
+(`async_runtime::spawn_blocking`), the loader's own log (`LD_DEBUG=files`)
+showed the library opened a second time (`direct_opencount=2`), which is the
+pin's call. After `dlclose` the library was still mapped (`/proc/self/maps`),
+and the process lived 15 seconds more and exited with code 0. After a call that
+touched nothing, `dlclose` unmapped it, so the library is one that can be
+unloaded. `cargo test -p hapto-host --no-default-features --features cabi --lib
+--locked` passed there, 176 of 176.
+
+Without the pin, on the same system, the library also stayed mapped after
+`dlclose` once the runtime had started, and nothing crashed. glibc keeps a
+library loaded while a live thread has a thread-local destructor in it, and the
+runtime's threads do. The same held with no runtime at all. A call that only
+left a thread-local destructor and `std::thread::current`'s handle on the host's
+thread, or on a second thread that ended after the `dlclose`, kept the library
+mapped, and the process exited with code 0 each time. So the crash without the
+pin is a Windows one. On glibc 2.36 the pin makes explicit what the C library
+already does, and it guards a C library, or a version of glibc, that does not.
+
 Open: an author can't hand Hapto a runtime of their own, as
 `tauri::async_runtime::set` allows, because a plugin has no `main` to start one
 in. A channel that the page passes to a call that never opens it, such as a call
@@ -6356,11 +6387,13 @@ as in Tauri. A plain command or a `with` closure that shows a modal dialog holds
 the plugin while the dialog is open, and nothing yet says how a dialog gets the
 editor's window as its parent. Whether an async file dialog, such as the one
 from rfd that Tauri's dialog plugin uses, works inside every host on every
-system is not checked. Whether a build for the C interface, which the JUCE
-adapter links as a static library, stays loaded on Linux once the runtime starts
-is not checked. A panic in work that a command awaits through `spawn_blocking`
-reaches the page as the `JoinError`'s text, as in Tauri, and counts no fault,
-unlike a panic in the command's own code.
+system is not checked. On Linux the pin is checked only with glibc 2.36 on
+x86_64, in a debug build that a small C host loaded. Another C library, such as
+musl, another version of glibc, another architecture, a release build, the JUCE
+adapter's own build and a real Linux host are not checked. A panic in work that
+a command awaits through `spawn_blocking` reaches the page as the `JoinError`'s
+text, as in Tauri, and counts no fault, unlike a panic in the command's own
+code.
 
 To confirm, the choices made beyond the owner's: `post` beside `with`, a panic
 in a `with` closure raised again in the command that awaits it, `Ended`,
