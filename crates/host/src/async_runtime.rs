@@ -16,7 +16,12 @@
 //! host's own threads and every other plugin's. Work past the eighth waits in
 //! a queue for a free thread, so a kit of 300 files, each decoded with its own
 //! [`spawn_blocking`], loads eight files at a time on eight threads, not on
-//! 300.
+//! 300. Blocking work that waits for other blocking work stalls once eight
+//! such waiters run, because they hold every thread and what they wait for
+//! stays queued behind them. So the wait belongs in an async command, which
+//! awaits each piece without holding a thread. The functions of `tokio::fs`
+//! and tokio's `block_in_place` take threads from the same eight, so they
+//! wait behind long blocking work too.
 //!
 //! An async command runs on the runtime already, so its code may call tokio's
 //! own functions, such as `tokio::time::sleep`, and crates built on tokio work
