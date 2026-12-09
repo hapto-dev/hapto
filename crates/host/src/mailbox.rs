@@ -169,20 +169,25 @@ impl Mailbox {
         }
     }
 
-    /// Closes the mailbox as the instance ends. The closures that wait are
-    /// dropped, so each `with` that awaits one returns [`Ended`]. What waits
-    /// to go back is dropped, the async commands that run are aborted at
-    /// their next `.await`, and nothing more is taken.
-    pub(crate) fn close(&self) {
+    /// Closes the mailbox as the instance ends and returns the closures that
+    /// wait. Each `with` that awaits one returns [`Ended`] once the caller
+    /// drops it. What waits to go back is dropped, the async commands that
+    /// run are aborted at their next `.await`, and nothing more is taken.
+    ///
+    /// Both lists are closed and every command aborted before anything drops,
+    /// and the close runs none of the plugin's code. The caller drops each
+    /// closure in a guard of its own, because a drop that panics while
+    /// another drop's panic unwinds aborts the process.
+    #[must_use = "the closures must drop one at a time, each in a guard"]
+    pub(crate) fn close(&self) -> Vec<Step> {
         let steps = self.steps.close();
         let returned = self.returned.close();
         let tasks = lock(&self.tasks).take();
         for task in tasks.into_iter().flat_map(HashMap::into_values) {
             task.abort();
         }
-        // Dropped outside the locks, because a dropped closure wakes the task
-        // that awaits it.
-        drop((steps, returned));
+        drop(returned);
+        steps
     }
 
     /// Wakes the test's call that waits, if one does.

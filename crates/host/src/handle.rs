@@ -331,7 +331,7 @@ mod tests {
     fn a_closure_still_waiting_when_the_instance_ends_never_runs() {
         let (handle, mailbox) = handle();
         let waiting = handle.with(|counter| counter.0.push(1));
-        mailbox.close();
+        drop(mailbox.close());
         let mut counter = Counter::default();
         assert_eq!(run_posted(&mailbox, &mut counter, |_| {}), 0);
         assert_eq!(poll_once(waiting), Poll::Ready(Err(Ended)));

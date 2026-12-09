@@ -270,7 +270,7 @@ mod tests {
         ));
         assert_eq!(channel.send(HashMap::new()), Ok(()));
         assert!(!channel.is_closed());
-        mailbox.close();
+        drop(mailbox.close());
         assert_eq!(channel.send(HashMap::new()), Err(SendError::Ended));
         assert!(channel.is_closed());
     }
