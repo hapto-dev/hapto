@@ -5,17 +5,17 @@ for a standalone app, whose works an app built with `hapto-standalone`
 carries besides. Each notice is quoted from the work as it is used here.
 
 -------------------------------------------------------------------------------
-VST 3 SDK (Steinberg Media Technologies GmbH), version 3.8.0
+VST 3 SDK (Steinberg Media Technologies GmbH), version 3.8.1
 -------------------------------------------------------------------------------
 
-The `vst3` crate (0.3.0, https://github.com/coupler-rs/vst3-rs), which the
+The `hapto-vst3` crate (https://github.com/hapto-dev/hapto-vst3-rs), which the
 VST3 exporter builds on, holds Rust bindings generated from the SDK's
 `pluginterfaces` headers. Steinberg released the 3.8 SDK under the MIT
 licence on 2025-10-29. The notice, as the SDK's `LICENSE.txt` gives it:
 
 MIT License
 
-Copyright (c) 2025, Steinberg Media Technologies GmbH
+Copyright (c) 2026, Steinberg Media Technologies GmbH
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

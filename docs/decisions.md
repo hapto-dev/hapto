@@ -58,7 +58,7 @@ comments never cite an id: they state the reason in words, and
 | D19 | [Where do the restore counter and the applying-a-restore mark live? (U16, S6, S12)](#d19-the-restore-counter-and-the-applying-mark) | In a `RestoreClock` in `hapto-params`: a count of restores stored and a count completed. The applying mark is the applying thread's own, so only that thread's writes record nothing. | decided |
 | D20 | [What closes the window D13 opens between a restore's store and its apply? (U16, S5)](#d20-the-window-between-a-restores-store-and-its-apply) | Undo clears its history when either count has moved: at its first operation after a restore is stored, and again when that restore's apply completes. | decided |
 | D21 | [What does a learn binding record of where its MIDI came from? (L2, L9)](#d21-what-a-learn-binding-records-of-its-midi-source) | The UMP group and the channel, each with −1 meaning any, in the source and in every saved `midiLearn` entry from schema 1. | decided |
-| D22 | [How do controllers reach learn in VST3, which delivers them only as parameter changes? (L2, L3)](#d22-controllers-reaching-learn-in-vst3) | The VST3 exporter owns hidden proxy parameters in a reserved id range: a 16 × 130 grid listed through both `IMidiMapping` and `IMidiMapping2`, and a fixed pool for MIDI 2.0 assignable controllers. Checked in Cubase. The grid is built, through `IMidiMapping`; the second listing, `IMidiLearn2` and the pool wait on the bindings. | decided |
+| D22 | [How do controllers reach learn in VST3, which delivers them only as parameter changes? (L2, L3)](#d22-controllers-reaching-learn-in-vst3) | The VST3 exporter owns hidden proxy parameters in a reserved id range: a 16 × 130 grid listed through both `IMidiMapping` and `IMidiMapping2`, and a fixed pool for MIDI 2.0 assignable controllers. Checked in Cubase. The grid is built and listed through `IMidiMapping`, but the second listing, `IMidiLearn2` and the pool are to come. | decided |
 | D23 | [How does the processor send MIDI?](#d23-how-the-processor-sends-midi) | `Processor::process` takes one `Block`: its audio in place, `midi`, the block's MIDI decoded once into messages with the packets they came in, and `midi_out`, which sends messages or packets into a list whose capacity `ProcessSetup::max_out_events` fixes at activation. | decided |
 | D24 | [Who answers MIDI-CI when a plugin must answer for itself?](#d24-answering-midi-ci) | A VST3 host speaks MIDI-CI for the plugin, so the VST3 exporter projects declarations onto VST3's interfaces. Everywhere else a core-tier crate, `hapto-ci`, answers, later. | decided |
 | D25 | [Who owns the SysEx manufacturer ID that a MIDI-CI identity needs? (D24)](#d25-the-sysex-manufacturer-id) | None: a business answer. The working group's helper uses `0x7D`, which is reserved for non-commercial use. | held |
@@ -521,8 +521,7 @@ set and then closed with the null number at one frame keeps that order. Other
 controllers at one frame come in the queues' order. Open: a host that keeps one
 point a frame in each queue, the last, sends the null number alone there, so
 the data entry beside it finds no number, and no order can mend that. Open:
-`IMidiMapping2`'s lists, `IMidiLearn2` and the pool, which wait on the `vst3`
-crate's bindings for MIDI 2.0 (D59).
+`IMidiMapping2`'s lists, `IMidiLearn2` and the pool aren't built yet.
 
 A probe plugin checked the route in Cubase 16 on 2026-11-06. Cubase read both
 of `IMidiMapping2`'s lists at load and again inside every
@@ -1262,7 +1261,9 @@ local tree, so that half is unchecked.
 
 The component is a thin shell over an exporter core it shares with the C
 interface (`hapto_host`'s engine), so each rule of the plugin's life below is
-written once.
+written once. The exporter builds on `hapto-vst3`, Hapto's own continuation of
+the `vst3` crate's bindings, so a new SDK reaches it without waiting on another
+project.
 
 The plugin is built at `initialize`, on the thread that calls it, which becomes
 the instance's main thread, since the SDK does not say where a host creates a
@@ -1366,10 +1367,11 @@ until the next block, as the host reads its bytes until `process` returns. What
 VST3 has no event for is dropped, and counted inside the component for its
 tests, since no plugin or host reads the count: a note's pitch bend and its
 management, a note's own message for a note no host named, the timing clock and
-a reset, and a note's assignable controllers, whose note expression types wait
-on the `vst3` crate's bindings. So is a packet on a group other than the first,
-a SysEx counted once, since VST3's one event bus has no groups: merged, a second
-group's middle C would go out as a second C4 on the first.
+a reset, and a note's assignable controllers. So is a packet on a group other
+than the first, a SysEx counted once, since VST3's one event bus has no groups:
+merged, a second group's middle C would go out as a second C4 on the first.
+Open: VST3 has note expression types for a note's assignable controllers,
+which the exporter doesn't send yet.
 
 Edits reach the host right after each tick (C2), and so does a latency that
 moved, an activation's included, as `kLatencyChanged`. D53's timer is a
