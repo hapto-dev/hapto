@@ -176,6 +176,9 @@ trait Shell {
     /// Whether the shell has a processing state that holds controller
     /// writes off.
     const HOLDS_WRITES_WHILE_PROCESSING: bool;
+    /// Whether the shell's host routes MIDI controllers to the plugin one
+    /// by one, so it reads them again when learn's mappings of them move.
+    const ROUTES_CONTROLLERS: bool;
     /// A block of 8 frames of `input` in place; the left channel after it.
     fn play(&mut self, input: f32) -> [f32; 8];
     /// A write of the gain through the host's controller.
@@ -233,6 +236,7 @@ impl<P: Plugin> Elsewhere for crate::vst3::TestHost<P> {
 impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
     type Refused = crate::vst3::Refused;
     const HOLDS_WRITES_WHILE_PROCESSING: bool = true;
+    const ROUTES_CONTROLLERS: bool = true;
 
     fn create() -> Self {
         Self::new()
@@ -332,6 +336,7 @@ impl<P: Plugin + Send> Elsewhere for crate::cabi::TestHost<P> {
 impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
     type Refused = crate::cabi::Refused;
     const HOLDS_WRITES_WHILE_PROCESSING: bool = false;
+    const ROUTES_CONTROLLERS: bool = false;
 
     fn create() -> Self {
         Self::new()
@@ -376,7 +381,8 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
             match call {
                 HostCall::Restart(flags) => {
                     heard.state += usize::from(flags & RESTART_STATE != 0);
-                    heard.other += usize::from(flags & !RESTART_STATE != 0);
+                    // A restart that names nothing is still a call.
+                    heard.other += usize::from(flags & !RESTART_STATE != 0 || flags == 0);
                 }
                 _ => heard.other += 1,
             }
@@ -409,6 +415,7 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
 impl<P: Plugin> Shell for crate::au::TestHost<P> {
     type Refused = crate::au::Refused;
     const HOLDS_WRITES_WHILE_PROCESSING: bool = false;
+    const ROUTES_CONTROLLERS: bool = false;
 
     fn create() -> Self {
         let host = Self::new();

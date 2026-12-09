@@ -41,6 +41,7 @@ use crate::{
     ProcessSetup, Processor, Size, Status, Tail,
 };
 
+mod learn;
 mod midi;
 mod midi_out;
 mod run_loop;

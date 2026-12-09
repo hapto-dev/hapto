@@ -26,17 +26,18 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use ::vst3::Steinberg::Linux::IRunLoop;
 use ::vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_::BusFlags_, BusType, BusTypes_,
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandler2,
-    IComponentHandler2Trait, IComponentHandlerTrait, IComponentTrait, IEditController,
-    IMidiMapping, INoteExpressionController, IParamValueQueueTrait, IParameterChanges,
-    IParameterChangesTrait, IProcessContextRequirements, IProcessContextRequirementsTrait, IoMode,
-    MediaType, MediaTypes_, ParamID, ProcessData, ProcessSetup as VstSetup, RestartFlags_,
-    RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail, kNoTail,
+    IComponentHandler2Trait, IComponentHandlerTrait, IComponentTrait, IEditController, IMidiLearn2,
+    IMidiMapping, IMidiMapping2, INoteExpressionController, IParamValueQueueTrait,
+    IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
+    IProcessContextRequirementsTrait, IoMode, MediaType, MediaTypes_, ParamID, ProcessData,
+    ProcessSetup as VstSetup, RestartFlags_, RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_,
+    kInfiniteTail, kNoTail,
 };
 use ::vst3::Steinberg::{
     FIDString, FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, int32, kInternalError,
@@ -44,12 +45,15 @@ use ::vst3::Steinberg::{
     tresult, uint32,
 };
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
+use hapto_learn::Learn;
 use hapto_params::{HostEvent, ParamDecl, ParamId, ParamSet, audio_thread};
 
 mod buses;
 mod controller;
+mod mapping;
 mod midi;
 mod midi_out;
+mod pool;
 
 use super::view;
 
@@ -61,7 +65,7 @@ use crate::engine::{
     Engine, HostLink, MAX_SKIPPED_QUEUES, MidiIn, Outcome, Points, Release, Restart, Setup,
     TAIL_INFINITE, TAIL_NONE,
 };
-use crate::faults::report_line;
+use crate::faults::{Fault, Faults, report_line};
 use crate::layout::Width;
 use crate::{MAX_STATE_BYTES, Plugin, first_width, widths};
 use buses::{arrangement, bus_channels, channels_of, has_input, set_silence_flags, silence};
@@ -69,8 +73,14 @@ use buses::{arrangement, bus_channels, channels_of, has_input, set_silence_flags
 // The engine's tail answers are the SDK's.
 const _: () = assert!(kNoTail == TAIL_NONE && kInfiniteTail == TAIL_INFINITE);
 
-/// The host's component handler, as the engine reaches it.
-pub(crate) type Handler = ComPtr<IComponentHandler>;
+/// The host's component handler, as the engine reaches it, with the pool
+/// whose proxies the host routes MIDI 2.0 controllers to.
+#[derive(Clone)]
+pub(crate) struct Handler {
+    /// The host's own handler.
+    host: ComPtr<IComponentHandler>,
+    pool: Arc<pool::Pool>,
+}
 
 impl HostLink for Handler {
     /// A host may have read the latency before activating, as JUCE's
@@ -87,11 +97,11 @@ impl HostLink for Handler {
         // reach back into.
         unsafe {
             match event {
-                HostEvent::Begin(id) => self.beginEdit(set.host_id(id)),
+                HostEvent::Begin(id) => self.host.beginEdit(set.host_id(id)),
                 HostEvent::Value { id, normalized } => {
-                    self.performEdit(set.host_id(id), normalized)
+                    self.host.performEdit(set.host_id(id), normalized)
                 }
-                HostEvent::End(id) => self.endEdit(set.host_id(id)),
+                HostEvent::End(id) => self.host.endEdit(set.host_id(id)),
             };
         }
     }
@@ -104,19 +114,32 @@ impl HostLink for Handler {
         if restart.latency {
             flags |= RestartFlags_::kLatencyChanged;
         }
+        if restart.controllers {
+            flags |= RestartFlags_::kMidiCCAssignmentChanged;
+        }
         // SAFETY: as in `tell`: a live handler, called on the main thread
         // inside a tick, with no borrow held.
-        unsafe { self.restartComponent(flags) };
+        unsafe { self.host.restartComponent(flags) };
     }
 
     /// `IComponentHandler2::setDirty`, for a host whose handler has it.
     fn state_changed(&self) {
-        if let Some(handler) = self.cast::<IComponentHandler2>() {
+        if let Some(handler) = self.host.cast::<IComponentHandler2>() {
             // SAFETY: as in `tell`: the handler the cast answered is live
             // while `handler` holds its reference, and this is the main
             // thread, inside a tick, with no borrow held.
             unsafe { handler.setDirty(1) };
         }
+    }
+
+    /// Brings the pool in line with learn, so the host reads the list of
+    /// MIDI 2.0 controllers again whenever a slot changed.
+    fn sync_controllers(&self, learn: &Learn, faults: &Faults) -> bool {
+        let changed = self.pool.sync(learn);
+        if changed.newly_full {
+            faults.record(Fault::PoolFull);
+        }
+        changed.slots
     }
 }
 
@@ -171,6 +194,10 @@ pub(crate) struct Component<P: Plugin> {
     /// under a host's id and its SysEx room. The audio thread holds it in a
     /// block, and an activation clears it.
     midi_out: AudioSlot<midi_out::Out>,
+    /// The proxies that carry the MIDI 2.0 assignable controllers that learn
+    /// listens to, which the main thread binds and the audio thread reads.
+    /// The host's handler shares it, so each tick brings it in line.
+    pool: Arc<pool::Pool>,
 }
 
 /// The engine's box, freed in the component's `Drop` when the engine says
@@ -189,6 +216,8 @@ impl<P: Plugin> Class for Component<P> {
         IAudioProcessor,
         IEditController,
         IMidiMapping,
+        IMidiMapping2,
+        IMidiLearn2,
         INoteExpressionController,
         IProcessContextRequirements,
     );
@@ -208,6 +237,7 @@ impl<P: Plugin> Component<P> {
             this: OnceLock::new(),
             notes: AudioSlot::new(midi::Notes::new()),
             midi_out: AudioSlot::new(midi_out::Out::new(P::INFO.midi_output)),
+            pool: Arc::new(pool::Pool::new()),
         });
         if let Some(this) = component.as_com_ref::<IEditController>() {
             let _ = component.this.set(this.as_ptr() as usize);
@@ -369,11 +399,11 @@ impl<P: Plugin> Component<P> {
             return kResultFalse;
         }
         let events = data.inputEvents;
-        // As many queues as the automation's walk reads, plus the grid.
+        // As many queues as the automation's walk reads, plus the proxies.
         let most = engine
             .set()
             .len()
-            .saturating_add(midi::GRID as usize)
+            .saturating_add(pool::PROXIES as usize)
             .saturating_add(MAX_SKIPPED_QUEUES);
         let mut notes = self.notes.try_hold();
         let midi = |into: &mut MidiIn<'_>| {
@@ -392,7 +422,7 @@ impl<P: Plugin> Component<P> {
             // SAFETY: as for the automation above.
             if let Some(changes) = unsafe { ComRef::from_raw(changes) } {
                 // SAFETY: as above.
-                unsafe { midi::read_controllers(changes, most, keep, into) };
+                unsafe { midi::read_controllers(changes, most, keep, &self.pool, into) };
             }
             if let Some(events) = events {
                 // SAFETY: as above.

@@ -58,7 +58,7 @@ comments never cite an id: they state the reason in words, and
 | D19 | [Where do the restore counter and the applying-a-restore mark live? (U16, S6, S12)](#d19-the-restore-counter-and-the-applying-mark) | In a `RestoreClock` in `hapto-params`: a count of restores stored and a count completed. The applying mark is the applying thread's own, so only that thread's writes record nothing. | decided |
 | D20 | [What closes the window D13 opens between a restore's store and its apply? (U16, S5)](#d20-the-window-between-a-restores-store-and-its-apply) | Undo clears its history when either count has moved: at its first operation after a restore is stored, and again when that restore's apply completes. | decided |
 | D21 | [What does a learn binding record of where its MIDI came from? (L2, L9)](#d21-what-a-learn-binding-records-of-its-midi-source) | The UMP group and the channel, each with −1 meaning any, in the source and in every saved `midiLearn` entry from schema 1. | decided |
-| D22 | [How do controllers reach learn in VST3, which delivers them only as parameter changes? (L2, L3)](#d22-controllers-reaching-learn-in-vst3) | The VST3 exporter owns hidden proxy parameters in a reserved id range: a 16 × 130 grid listed through both `IMidiMapping` and `IMidiMapping2`, and a fixed pool for MIDI 2.0 assignable controllers. Checked in Cubase. The grid is built and listed through `IMidiMapping`, but the second listing, `IMidiLearn2` and the pool are to come. | decided |
+| D22 | [How do controllers reach learn in VST3, which delivers them only as parameter changes? (L2, L3)](#d22-controllers-reaching-learn-in-vst3) | The VST3 exporter owns hidden proxy parameters in a reserved id range: a 16 × 130 grid listed through both `IMidiMapping` and `IMidiMapping2`, and a fixed pool for MIDI 2.0 assignable controllers. The route was checked in Cubase with MIDI 1.0 controllers, and all of it is built. The pool holds 128 proxies, bound for learn's mappings and for what `IMidiLearn2` reports while learn is armed, and brought in line with learn at each tick, so the saved state gains nothing. Open: the pool hasn't been checked with a MIDI 2.0 source. | decided |
 | D23 | [How does the processor send MIDI?](#d23-how-the-processor-sends-midi) | `Processor::process` takes one `Block`: its audio in place, `midi`, the block's MIDI decoded once into messages with the packets they came in, and `midi_out`, which sends messages or packets into a list whose capacity `ProcessSetup::max_out_events` fixes at activation. | decided |
 | D24 | [Who answers MIDI-CI when a plugin must answer for itself?](#d24-answering-midi-ci) | A VST3 host speaks MIDI-CI for the plugin, so the VST3 exporter projects declarations onto VST3's interfaces. Everywhere else a core-tier crate, `hapto-ci`, answers, later. | decided |
 | D25 | [Who owns the SysEx manufacturer ID that a MIDI-CI identity needs? (D24)](#d25-the-sysex-manufacturer-id) | None: a business answer. The working group's helper uses `0x7D`, which is reserved for non-commercial use. | held |
@@ -520,8 +520,34 @@ high byte whatever order the host lists the queues in, and a parameter number
 set and then closed with the null number at one frame keeps that order. Other
 controllers at one frame come in the queues' order. Open: a host that keeps one
 point a frame in each queue, the last, sends the null number alone there, so
-the data entry beside it finds no number, and no order can mend that. Open:
-`IMidiMapping2`'s lists, `IMidiLearn2` and the pool aren't built yet.
+the data entry beside it finds no number, and no order can mend that.
+
+`IMidiMapping2` and the pool are built. `IMidiMapping2` lists the grid as its
+MIDI 1.0 controllers and the pool's bound proxies as its MIDI 2.0 ones. The
+pool holds 128 proxies, listed hidden after the grid, each carrying one
+MIDI 2.0 assignable controller on one channel. A slot is bound:
+
+- For each mapping of an assignable controller on one channel.
+- For a controller that `IMidiLearn2` reports while a target that takes
+  controllers is armed, until learn captures it or is disarmed.
+- For a mapping on any channel, on each channel where the host reports its
+  controller, even with learn disarmed. Its first movement on a new channel
+  is lost.
+
+Each tick brings the pool in line with learn's mappings and its arm, so a
+load needs no state of its own, and the host reads the lists again whenever a
+slot changed. Only VST3 routes controllers one by one, so only its host is
+told. A slot let go isn't bound again until the host has read the list,
+because until then the host may still send its old controller there. When no
+slot is free, a reported controller takes one that no mapping keeps, and then
+one held for armed learn. With none it isn't bound, which counts as one fault
+until the pool has room again. Learn binds no registered controller, so the
+pool takes none, and it binds MIDI 1.0's NRPNs as assignable controllers, so
+a mapping of one takes a slot too. A pool proxy's change reaches the engine as
+its controller's MIDI 2.0 packet at full width. Open: a plugin that reads
+assignable controllers itself, rather than through learn, receives only the
+ones in the pool. Open: whether Cubase also sends a MIDI 1.0 NRPN to the pool's
+proxy for its number, so learn would read it twice.
 
 A probe plugin checked the route in Cubase 16 on 2026-11-06. Cubase read both
 of `IMidiMapping2`'s lists at load and again inside every

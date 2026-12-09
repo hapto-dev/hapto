@@ -21,6 +21,12 @@ use ::vst3::Steinberg::Vst::{
 };
 #[cfg(test)]
 use ::vst3::Steinberg::Vst::{
+    BusDirections, IMidiLearn2, IMidiLearn2Trait, IMidiMapping2, IMidiMapping2Trait,
+    Midi1ControllerParamIDAssignment, Midi1ControllerParamIDAssignmentList, Midi2Controller,
+    Midi2ControllerParamIDAssignment, Midi2ControllerParamIDAssignmentList,
+};
+#[cfg(test)]
+use ::vst3::Steinberg::Vst::{
     INoteExpressionController, INoteExpressionControllerTrait, NoteExpressionTypeInfo,
 };
 use ::vst3::Steinberg::{
@@ -861,6 +867,101 @@ impl<P: Plugin> TestHost<P> {
         // interfaces, and `id` is valid for writing one id during the call.
         let found = unsafe { mapping.getMidiControllerAssignment(0, channel, controller, &mut id) };
         (found == kResultTrue).then_some(id)
+    }
+
+    /// Returns `IMidiMapping2`'s list of MIDI 1.0 controllers in
+    /// `direction`, read as a host reads it: each proxy's id, channel and
+    /// controller.
+    #[cfg(test)]
+    pub(crate) fn midi1_mappings(&self, direction: BusDirections) -> Vec<(u32, u8, i16)> {
+        let Some(mapping) = self.controller.cast::<IMidiMapping2>() else {
+            return Vec::new();
+        };
+        // SAFETY: the component is alive while this host holds its
+        // interfaces.
+        let count = unsafe { mapping.getNumMidi1ControllerAssignments(direction) };
+        let blank = Midi1ControllerParamIDAssignment {
+            pId: 0,
+            busIndex: 0,
+            channel: 0,
+            controller: 0,
+        };
+        let mut map = vec![blank; count as usize];
+        let list = Midi1ControllerParamIDAssignmentList {
+            count,
+            map: map.as_mut_ptr(),
+        };
+        // SAFETY: as above, and `list` has room for `count` assignments.
+        let filled = unsafe { mapping.getMidi1ControllerAssignments(direction, &list) };
+        assert_eq!(filled, kResultTrue, "a list as long as its count");
+        map.iter()
+            .map(|assigned| (assigned.pId, assigned.channel, assigned.controller))
+            .collect()
+    }
+
+    /// Returns `IMidiMapping2`'s list of MIDI 2.0 controllers in
+    /// `direction`, read as a host reads it: each proxy's id, channel and
+    /// assignable controller, numbered bank × 128 + index.
+    #[cfg(test)]
+    pub(crate) fn midi2_mappings(&self, direction: BusDirections) -> Vec<(u32, u8, u16)> {
+        let Some(mapping) = self.controller.cast::<IMidiMapping2>() else {
+            return Vec::new();
+        };
+        // SAFETY: the component is alive while this host holds its
+        // interfaces.
+        let count = unsafe { mapping.getNumMidi2ControllerAssignments(direction) };
+        let mut map = vec![blank_midi2(); count as usize];
+        let list = Midi2ControllerParamIDAssignmentList {
+            count,
+            map: map.as_mut_ptr(),
+        };
+        // SAFETY: as above, and `list` has room for `count` assignments.
+        let filled = unsafe { mapping.getMidi2ControllerAssignments(direction, &list) };
+        assert_eq!(filled, kResultTrue, "a list as long as its count");
+        map.iter()
+            .map(|assigned| {
+                let Midi2Controller { byte1, byte2 } = assigned.controller;
+                assert_eq!(byte1 & 0x80, 0, "an assignable controller");
+                let number = (u16::from(byte1) << 7) | u16::from(byte2 & 0x7F);
+                (assigned.pId, assigned.channel, number)
+            })
+            .collect()
+    }
+
+    /// Reads `IMidiMapping2`'s list of MIDI 2.0 controllers on the input into
+    /// a list of `count`, as a host that counted it earlier does, with no
+    /// room at all when `room` is false, and returns what the plugin
+    /// answered.
+    #[cfg(test)]
+    pub(crate) fn read_midi2_list(&self, count: u32, room: bool) -> tresult {
+        let Some(mapping) = self.controller.cast::<IMidiMapping2>() else {
+            return kResultFalse;
+        };
+        let mut map = vec![blank_midi2(); count as usize];
+        let list = Midi2ControllerParamIDAssignmentList {
+            count,
+            map: if room {
+                map.as_mut_ptr()
+            } else {
+                std::ptr::null_mut()
+            },
+        };
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and `list` has room for `count` assignments or none.
+        unsafe { mapping.getMidi2ControllerAssignments(BusDirections_::kInput, &list) }
+    }
+
+    /// Reports `controller` on `channel` of event bus `bus` as live MIDI 2.0
+    /// input through `IMidiLearn2`, as a host does while it plays, and
+    /// returns what the plugin answered.
+    #[cfg(test)]
+    pub(crate) fn live_midi2(&self, bus: i32, channel: u8, controller: Midi2Controller) -> tresult {
+        let Some(learn) = self.controller.cast::<IMidiLearn2>() else {
+            return kResultFalse;
+        };
+        // SAFETY: the component is alive while this host holds its
+        // interfaces.
+        unsafe { learn.onLiveMidi2ControllerInput(bus, channel, controller) }
     }
 
     /// Returns what the plugin sent in the last block, as the host's output
@@ -2051,5 +2152,17 @@ impl IBStreamTrait for Stream {
         // SAFETY: as above.
         unsafe { *position = self.position.get() as int64 };
         kResultOk
+    }
+}
+
+/// A blank MIDI 2.0 assignment, as a host's list holds before the plugin
+/// fills it.
+#[cfg(test)]
+fn blank_midi2() -> Midi2ControllerParamIDAssignment {
+    Midi2ControllerParamIDAssignment {
+        pId: 0,
+        busIndex: 0,
+        channel: 0,
+        controller: Midi2Controller { byte1: 0, byte2: 0 },
     }
 }
