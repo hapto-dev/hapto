@@ -6259,8 +6259,8 @@ streams progress through a channel that the page passes.
   converts into a `String`, so `?` passes it on. Tauri's `block_on` and its
   handle to the runtime are left out, because blocking the host's main thread on
   async work freezes the host, and a plugin that needs tokio's own types depends
-  on tokio. In a VST3 module on Windows or Linux, starting the runtime keeps the
-  module loaded (D105).
+  on tokio. On Windows and Linux, starting the runtime keeps a VST3 module or a
+  build for the C interface loaded (D105).
 - **Async commands.** An `async fn` in the commands block is a command whose
   future runs on the runtime, as Tauri spawns an async command on its runtime.
   So the future is `Send`, the code between its awaits never runs on the host's
@@ -6348,14 +6348,12 @@ as in Tauri. A plain command or a `with` closure that shows a modal dialog holds
 the plugin while the dialog is open, and nothing yet says how a dialog gets the
 editor's window as its parent. Whether an async file dialog, such as the one
 from rfd that Tauri's dialog plugin uses, works inside every host on every
-system is not checked. A build for the C interface alone, as the JUCE adapter's,
-doesn't keep its module loaded when the runtime starts, so a host on Windows or
-Linux that unloads such a module while the runtime's threads run would crash it,
-and that waits for the adapter's own rules for its module. A panic in work that
-a command awaits through `spawn_blocking` reaches the page as the `JoinError`'s
-text, as in Tauri, and counts no fault, unlike a panic in the command's own
-code. `Driver::call` waits without a bound, so a command that never ends hangs
-its test until the CI job's limit.
+system is not checked. Whether a build for the C interface, which the JUCE
+adapter links as a static library, stays loaded on Linux once the runtime starts
+is not checked. A panic in work that a command awaits through `spawn_blocking`
+reaches the page as the `JoinError`'s text, as in Tauri, and counts no fault,
+unlike a panic in the command's own code. `Driver::call` waits without a bound,
+so a command that never ends hangs its test until the CI job's limit.
 
 To confirm, the choices made beyond the owner's: `post` beside `with`, a panic
 in a `with` closure raised again in the command that awaits it, `Ended`,

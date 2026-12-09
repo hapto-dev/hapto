@@ -13,7 +13,7 @@
 mod automation;
 #[cfg(hapto_editor)]
 mod editor;
-#[cfg(hapto_editor)]
+#[cfg(hapto_exporter)]
 pub(crate) mod module;
 mod process;
 #[cfg(hapto_native_format)]

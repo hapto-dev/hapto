@@ -1949,6 +1949,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d127-long-work-as-async-commands)
 
 - `crates/host/src/async_runtime.rs`: module, `spawn`, `spawn_blocking`, `JoinHandle`, `JoinHandle::abort`, `JoinError`, `Why`, `enter`, `runtime`
+- `crates/host/src/engine/module.rs`: module, `keep_loaded`
 - `crates/host/src/mailbox.rs`: module, `Returned`, `Mailbox`, `Mailbox::check`, `Mailbox::post`, `Mailbox::send_back`, `Mailbox::take_steps`, `Mailbox::take_returned`, `Mailbox::number`, `Mailbox::track`, `Mailbox::untrack`, `Mailbox::is_closed`, `Mailbox::wake_on_arrival`, `Mailbox::close`, `WakeOnArrival`, `Closable`
 - `crates/host/src/handle.rs`: module, `run_posted`, `PluginHandle`, `PluginHandle::of`, `PluginHandle::with`, `PluginHandle::post`, `downcast`, `Ended`
 - test `crates/host/src/handle.rs`: `closures_run_in_the_order_sent_and_one_sent_while_they_run_waits`, `a_closure_still_waiting_when_the_instance_ends_never_runs`, `a_panic_with_nothing_waiting_for_it_is_the_ticks`, `a_handle_of_another_plugin_is_refused_where_it_is_made`

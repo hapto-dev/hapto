@@ -147,6 +147,7 @@ dependencies = [
  "hapto-session",
  "hapto-ump",
  "hapto-undo",
+ "libc",
  "loom",
  "objc2",
  "objc2-app-kit",
@@ -156,6 +157,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "ts-rs",
+ "windows-sys",
  "x11rb",
 ]
 

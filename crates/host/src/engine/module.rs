@@ -1,12 +1,14 @@
 //! The plugin's own module, the library that the host loaded the plugin from.
 //!
-//! On Linux the module stays loaded from the host's first call into it until
-//! the process ends, and on Windows once any editor has opened or a timer has
-//! leaked. Only a VST3 module on Windows or Linux needs the pin, because a
-//! test binary or an app is never unloaded. Open: whether a macOS module needs
-//! the pin at its first call is unchecked, and macOS opens no editor yet.
+//! A VST3 module on Linux stays loaded from the host's first call into it
+//! until the process ends, and one on Windows once any editor has opened or a
+//! timer has leaked. On Windows and Linux, a VST3 module or a build for the C
+//! interface, such as the JUCE adapter's, stays loaded once the async runtime
+//! starts. A test binary or an app is never unloaded, so neither needs the
+//! pin. Open: whether a macOS module needs the pin at its first call is
+//! unchecked, and macOS opens no editor yet.
 
-#[cfg(all(windows, feature = "vst3", not(miri)))]
+#[cfg(all(windows, any(feature = "vst3", feature = "cabi"), not(miri)))]
 use windows_sys::Win32::Foundation::HINSTANCE;
 
 /// Returns this module's handle. Window classes belong to the module that
@@ -35,7 +37,11 @@ pub(crate) fn handle() -> HINSTANCE {
 /// The cost is that the module's file stays in use until the host exits. The
 /// pin can't be tested in-process, because a test binary is never unloaded.
 pub(crate) fn keep_loaded() {
-    #[cfg(all(any(windows, target_os = "linux"), feature = "vst3", not(miri)))]
+    #[cfg(all(
+        any(windows, target_os = "linux"),
+        any(feature = "vst3", feature = "cabi"),
+        not(miri)
+    ))]
     {
         static PINNED: std::sync::Once = std::sync::Once::new();
         PINNED.call_once(pin);
@@ -61,7 +67,7 @@ pub(crate) fn on_entry() {
 }
 
 /// Pins the module with the loader's own flag.
-#[cfg(all(windows, feature = "vst3", not(miri)))]
+#[cfg(all(windows, any(feature = "vst3", feature = "cabi"), not(miri)))]
 fn pin() {
     use windows_sys::Win32::System::LibraryLoader::GET_MODULE_HANDLE_EX_FLAG_PIN;
 
@@ -75,7 +81,11 @@ fn pin() {
 /// unloaded. In an executable, which is never unloaded, and in a module
 /// loaded some other way, as with `dlmopen`, the call finds nothing and the
 /// module stays as it is.
-#[cfg(all(target_os = "linux", feature = "vst3", not(miri)))]
+#[cfg(all(
+    target_os = "linux",
+    any(feature = "vst3", feature = "cabi"),
+    not(miri)
+))]
 fn pin() {
     use std::ffi::c_void;
     use std::mem::MaybeUninit;
@@ -106,7 +116,7 @@ fn pin() {
 
 /// Returns this module's handle, found from the address of one of its own
 /// functions, with `flags` added.
-#[cfg(all(windows, feature = "vst3", not(miri)))]
+#[cfg(all(windows, any(feature = "vst3", feature = "cabi"), not(miri)))]
 fn find(flags: u32) -> HINSTANCE {
     use std::ffi::c_void;
 

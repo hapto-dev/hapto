@@ -21,9 +21,11 @@
 //! they started here. Tauri's `block_on` is left out, because blocking the
 //! host's main thread on async work freezes the host.
 //!
-//! The runtime's threads run the plugin's code until the process ends. A VST3
-//! module on Windows or Linux stays loaded from when the runtime starts, as it
-//! does once an editor has opened, and macOS unloads no plugin's module.
+//! The runtime's threads run the plugin's code until the process ends. So on
+//! Windows and Linux a VST3 module, or a build for the C interface such as
+//! the JUCE adapter's, stays loaded from when the runtime starts, as a VST3
+//! module does once an editor has opened, and macOS unloads no plugin's
+//! module.
 
 use std::error::Error;
 use std::fmt;
@@ -259,7 +261,7 @@ pub(crate) fn runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| {
         // The runtime's threads run the module's code until the process
         // ends, so the module must stay loaded under them.
-        #[cfg(hapto_editor)]
+        #[cfg(hapto_exporter)]
         crate::engine::module::keep_loaded();
         Builder::new_multi_thread()
             .worker_threads(2)
