@@ -5,8 +5,9 @@
 //! timer has leaked. On Windows and Linux, a VST3 module or a build for the C
 //! interface, such as the JUCE adapter's, stays loaded once the async runtime
 //! starts. A test binary or an app is never unloaded, so neither needs the
-//! pin. Open: whether a macOS module needs the pin at its first call is
-//! unchecked, and macOS opens no editor yet.
+//! pin. A macOS module needs none either, because dyld never unloads an
+//! image that has thread-local variables, and Rust's standard library gives
+//! every module some.
 
 #[cfg(all(windows, any(feature = "vst3", feature = "cabi"), not(miri)))]
 use windows_sys::Win32::Foundation::HINSTANCE;
