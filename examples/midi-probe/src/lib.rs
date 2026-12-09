@@ -7,6 +7,11 @@
 //!   volume is the note's own where MIDI 2.0 or a VST3 host sets one, and
 //!   otherwise the channel's.
 //! - Its pressure adds the octave above, and its pan places it.
+//! - Its modulation (controller 1) adds vibrato, up to half a semitone either
+//!   way. The modulation is the note's own where MIDI 2.0 or a VST3 host sets
+//!   one, and otherwise the channel's. The probe declares it as a per-note
+//!   controller, so a VST3 host lists it as a note expression. VST3's own
+//!   vibrato expression doesn't move it.
 //! - Its pitch follows the note's own bend, MIDI 2.0's per-note pitch, a
 //!   VST3 host's tuning expression, and the channel's pitch bend, scaled by
 //!   the channel's bend range (two semitones until a host sets another).
@@ -38,9 +43,11 @@ hapto_host::export_cabi!(MidiProbe);
 use std::f32::consts::TAU;
 
 use hapto_host::layout::StereoOut;
-use hapto_host::midi::controller::VOLUME;
+use hapto_host::midi::controller::{MOD_WHEEL, VOLUME, number};
 use hapto_host::midi::{Expression, NoteOff, NoteOn, Poly, Voice, VoiceAudio};
-use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+use hapto_host::{
+    Block, NoteController, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+};
 
 /// How many notes sound at once.
 const VOICES: usize = 16;
@@ -52,6 +59,10 @@ const RELEASE: f32 = 0.2;
 const SILENT: f32 = 1e-3;
 /// The level of a note at velocity 1 and full volume.
 const LEVEL: f32 = 0.25;
+/// How fast the vibrato swings, in hertz.
+const VIBRATO_RATE: f32 = 5.5;
+/// How far the vibrato swings either way at full modulation, in semitones.
+const VIBRATO_DEPTH: f32 = 0.5;
 
 /// The main-thread half of the plugin, which holds nothing.
 #[derive(Debug)]
@@ -61,6 +72,7 @@ impl Plugin for MidiProbe {
     const INFO: PluginInfo = hapto_host::manifest_info! {
         midi_input: true,
         midi_output: true,
+        note_controllers: &[NoteController::registered(number::MOD_WHEEL)],
     };
 
     type Params = ();
@@ -116,6 +128,8 @@ pub struct Tone {
     level: f32,
     released: bool,
     phase: f32,
+    /// Where the vibrato is in its swing, from 0 to 1.
+    vibrato: f32,
 }
 
 impl Tone {
@@ -128,6 +142,7 @@ impl Tone {
             level: 0.0,
             released: true,
             phase: 0.0,
+            vibrato: 0.0,
         }
     }
 }
@@ -135,7 +150,7 @@ impl Tone {
 impl Voice for Tone {
     fn start(&mut self, note: &NoteOn) {
         (self.velocity, self.level, self.released) = (note.velocity, 0.0, false);
-        self.phase = 0.0;
+        (self.phase, self.vibrato) = (0.0, 0.0);
     }
 
     fn release(&mut self, _: &NoteOff) {
@@ -146,6 +161,8 @@ impl Voice for Tone {
         let step = expression.pitch.hz() / self.sample_rate;
         let gain = LEVEL * self.velocity * expression.get(VOLUME);
         let octave = 0.5 * expression.pressure;
+        let depth = VIBRATO_DEPTH * expression.get(MOD_WHEEL);
+        let swing = VIBRATO_RATE / self.sample_rate;
         for frame in out.frames_mut() {
             if self.released {
                 self.level *= self.fade;
@@ -159,7 +176,9 @@ impl Voice for Tone {
             }
             let angle = self.phase * TAU;
             frame.add((angle.sin() + octave * (2.0 * angle).sin()) * gain * self.level);
-            self.phase = (self.phase + step).fract();
+            let bend = (depth * (self.vibrato * TAU).sin() / 12.0).exp2();
+            self.phase = (self.phase + step * bend).fract();
+            self.vibrato = (self.vibrato + swing).fract();
         }
     }
 

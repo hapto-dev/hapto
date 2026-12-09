@@ -129,6 +129,7 @@ use crate::routing::Filters;
 /// #         au_codes: AuCodes { subtype: *b"mypl", manufacturer: *b"Exmp" },
 /// #         category: Category::Effect, features: &[], layouts: &[],
 /// #         midi_input: false, midi_output: false,
+/// #         note_controllers: &[],
 /// #     };
 /// #     type Params = NoParams;
 /// #     type Processor = Pass;
@@ -194,6 +195,7 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// #         au_codes: AuCodes { subtype: *b"mypl", manufacturer: *b"Exmp" },
 /// #         category: Category::Effect, features: &[], layouts: &[],
 /// #         midi_input: true, midi_output: true,
+/// #         note_controllers: &[],
 /// #     };
 /// #     type Params = NoParams;
 /// #     type Processor = Pass;

@@ -78,6 +78,7 @@ impl Plugin for Mpe {
         layouts: &[],
         midi_input: true,
         midi_output: false,
+        note_controllers: &[],
     };
     type Params = ();
     type Processor = Voices;

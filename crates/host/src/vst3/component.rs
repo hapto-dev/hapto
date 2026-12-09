@@ -50,6 +50,7 @@ use hapto_params::{HostEvent, ParamDecl, ParamId, ParamSet, audio_thread};
 
 mod buses;
 mod controller;
+mod expression;
 mod mapping;
 mod midi;
 mod midi_out;
@@ -433,8 +434,9 @@ impl<P: Plugin> Component<P> {
                 unsafe { midi::read_controllers(changes, most, keep, &self.pool, into) };
             }
             if let Some(events) = events {
+                let declared = P::INFO.note_controllers;
                 // SAFETY: as above.
-                unsafe { midi::read_events(events, notes.as_deref_mut(), into) };
+                unsafe { midi::read_events(events, declared, notes.as_deref_mut(), into) };
             }
         };
         let frames = usize::try_from(data.numSamples).unwrap_or(0);

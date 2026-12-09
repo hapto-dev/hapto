@@ -97,6 +97,7 @@ use saved::{SavedValue, Synced};
 /// #       layouts: &[],
 /// #       midi_input: false,
 /// #       midi_output: false,
+/// #       note_controllers: &[],
 /// #   };
 ///     type Params = Level;
 /// #   type Processor = Silent;

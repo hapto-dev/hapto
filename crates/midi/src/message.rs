@@ -315,12 +315,14 @@ pub enum Message<'a> {
         /// From 0 to 1.
         value: f32,
     },
-    /// A registered per-note controller, numbered as a channel's are, so 74
-    /// is brightness and 10 pan.
+    /// A registered per-note controller, which
+    /// [`controller::per_note_name`] names. Most are numbered as a channel's
+    /// controllers are, so 74 is brightness and 10 pan, but 12 to 15 are
+    /// positions that no channel controller has.
     NoteControl {
         /// The key, and its note.
         note: NoteKey,
-        /// The controller, 0 to 255, which [`controller`] names.
+        /// The controller, 0 to 255.
         controller: u8,
         /// From 0 to 1.
         value: f32,
@@ -603,12 +605,24 @@ impl fmt::Display for NoteKey {
     }
 }
 
-/// A controller's number, with its name where MIDI 1.0 gives one.
-struct Named(u8);
+/// A controller's number, with its name where it has one.
+struct Named(u8, Option<&'static str>);
+
+impl Named {
+    /// Channel controller `number`, under its name in MIDI 1.0.
+    fn channel(number: u8) -> Named {
+        Named(number, controller::name(number))
+    }
+
+    /// Registered per-note controller `number`, under its name in MIDI 2.0.
+    fn per_note(number: u8) -> Named {
+        Named(number, controller::per_note_name(number))
+    }
+}
 
 impl fmt::Display for Named {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match controller::name(self.0) {
+        match self.1 {
             Some(name) => write!(f, "{} ({name})", self.0),
             None => write!(f, "{}", self.0),
         }
@@ -684,7 +698,7 @@ impl fmt::Display for Message<'_> {
             } => write!(
                 f,
                 "controller {} {value:.3}{}",
-                Named(controller),
+                Named::channel(controller),
                 On(group, channel)
             ),
             Message::Registered {
@@ -746,7 +760,11 @@ impl Message<'_> {
                 note,
                 controller,
                 value,
-            } => write!(f, "controller {} {value:.3} for {note}", Named(controller)),
+            } => write!(
+                f,
+                "controller {} {value:.3} for {note}",
+                Named::per_note(controller)
+            ),
             Message::NoteAssignable { note, index, value } => {
                 write!(f, "assignable controller {index} {value:.3} for {note}")
             }

@@ -411,6 +411,7 @@ impl Plugin for Mixer {
         layouts: &[Width::STEREO],
         midi_input: true,
         midi_output: false,
+        note_controllers: &[],
     };
 
     type Params = MixParams;

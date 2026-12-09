@@ -2,6 +2,8 @@
 
 #[cfg(all(doctest, feature = "manifest"))]
 mod manifest_refusals;
+#[cfg(doctest)]
+mod note_refusals;
 
 use crate::layout::{Layout, MAX_CHANNELS, Width};
 use crate::{Plugin, Processor};
@@ -192,6 +194,7 @@ pub struct AuCodes {
 ///     layouts: &[Width::STEREO, Width::MONO],
 ///     midi_input: true,
 ///     midi_output: false,
+///     note_controllers: &[],
 /// };
 /// assert_eq!(INFO.layouts[0], Width::STEREO);
 /// ```
@@ -251,6 +254,195 @@ pub struct PluginInfo {
     /// in a debug build its block then panics, so a test host reports the
     /// mistake as a fault.
     pub midi_output: bool,
+    /// The MIDI 2.0 per-note controllers that it reads from a note, which a
+    /// host may then set on a note; empty for none. `manifest_info!` leaves it
+    /// empty unless it is given.
+    ///
+    /// The VST3 exporter lists each one as a note expression. A plugin fails
+    /// to build if it declares one but doesn't take MIDI input, or declares
+    /// the same controller twice, and each [`NoteController`] constructor
+    /// refuses a mistake of its own.
+    pub note_controllers: &'static [NoteController],
+}
+
+/// A MIDI 2.0 per-note controller that a plugin reads from a note, which it
+/// declares in [`PluginInfo::note_controllers`].
+///
+/// A registered controller is one that MIDI 2.0 defines, under its number,
+/// and reaches the plugin as [`Message::NoteControl`]. An assignable
+/// controller is the plugin's own, under the plugin's title, and reaches the
+/// plugin as [`Message::NoteAssignable`].
+///
+/// The VST3 exporter lists each one as a note expression after the six that
+/// it lists for every plugin that takes MIDI: the volume, the pan, the
+/// tuning, the vibrato, the expression and the brightness. Those six stand
+/// for registered controllers 7, 10, 3, 77, 11 and 74, so a declaration of
+/// one of these adds nothing in VST3.
+///
+/// [`Message::NoteControl`]: crate::Message::NoteControl
+/// [`Message::NoteAssignable`]: crate::Message::NoteAssignable
+///
+/// # Examples
+///
+/// ```
+/// use hapto_host::NoteController;
+///
+/// // A bowed string's bow pressure, its bow position, which rests at the
+/// // centre, and MIDI 2.0's playing position.
+/// const READS: &[NoteController] = &[
+///     NoteController::assignable(0, "Bow Pressure"),
+///     NoteController::assignable(1, "Bow Position").with_default(0.5),
+///     NoteController::registered(12),
+/// ];
+/// assert_eq!(READS[2].title(), "Playing Position");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NoteController {
+    address: NoteAddress,
+    title: &'static str,
+    /// The value it rests at, from 0 to 1.
+    default: f32,
+}
+
+// Its constructors refuse a default that isn't from 0 to 1, so the default is
+// never NaN and equality is total.
+impl Eq for NoteController {}
+
+/// Which per-note controller a [`NoteController`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoteAddress {
+    /// A registered controller, by its number.
+    Registered(u8),
+    /// An assignable controller, by its index.
+    Assignable(u8),
+}
+
+impl NoteController {
+    /// Returns registered per-note controller `number`, under its name in
+    /// MIDI 2.0, which [`per_note_name`] gives, resting where
+    /// [`per_note_default`] says, or at 0 for the pitch (3).
+    ///
+    /// [`per_note_name`]: crate::midi::controller::per_note_name
+    /// [`per_note_default`]: crate::midi::controller::per_note_default
+    ///
+    /// # Panics
+    ///
+    /// If MIDI 2.0 reserves `number`. In a plugin's `INFO` the panic is a
+    /// compile error.
+    pub const fn registered(number: u8) -> NoteController {
+        let Some(title) = hapto_midi::controller::per_note_name(number) else {
+            panic!(
+                "MIDI 2.0 reserves this registered per-note controller's number, \
+                 so declare an assignable controller instead"
+            );
+        };
+        let default = match hapto_midi::controller::per_note_default(number) {
+            Some(default) => default,
+            None => 0.0,
+        };
+        NoteController {
+            address: NoteAddress::Registered(number),
+            title,
+            default,
+        }
+    }
+
+    /// Returns assignable per-note controller `index`, the plugin's own,
+    /// under `title`, resting at 0.
+    ///
+    /// # Panics
+    ///
+    /// If `title` is empty. In a plugin's `INFO` the panic is a compile
+    /// error.
+    pub const fn assignable(index: u8, title: &'static str) -> NoteController {
+        if title.is_empty() {
+            panic!("an assignable per-note controller needs a title for a host to show");
+        }
+        NoteController {
+            address: NoteAddress::Assignable(index),
+            title,
+            default: 0.0,
+        }
+    }
+
+    /// Returns the same controller resting at `default`, from 0 to 1. A
+    /// controller that rests at the centre (0.5) moves either way, so a host
+    /// draws it about the centre.
+    ///
+    /// # Panics
+    ///
+    /// If `default` isn't from 0 to 1. In a plugin's `INFO` the panic is a
+    /// compile error.
+    #[must_use]
+    pub const fn with_default(self, default: f32) -> NoteController {
+        if !(default >= 0.0 && default <= 1.0) {
+            panic!("a per-note controller rests at a value from 0 to 1");
+        }
+        NoteController { default, ..self }
+    }
+
+    /// Returns the title that a host shows for it.
+    pub const fn title(&self) -> &'static str {
+        self.title
+    }
+
+    /// Returns which per-note controller it is.
+    #[cfg(any(feature = "vst3", test))]
+    pub(crate) const fn address(&self) -> NoteAddress {
+        self.address
+    }
+
+    /// Returns the value it rests at, from 0 to 1.
+    #[cfg(any(feature = "vst3", test))]
+    pub(crate) const fn default(&self) -> f32 {
+        self.default
+    }
+}
+
+impl NoteAddress {
+    /// Returns whether `self` and `other` are the same controller, as `==`
+    /// does where a `const fn` can't call it.
+    const fn is(self, other: NoteAddress) -> bool {
+        match (self, other) {
+            (NoteAddress::Registered(one), NoteAddress::Registered(two))
+            | (NoteAddress::Assignable(one), NoteAddress::Assignable(two)) => one == two,
+            _ => false,
+        }
+    }
+}
+
+/// Checks plugin `P`'s [`note_controllers`](PluginInfo::note_controllers)
+/// by the rules that the field states. Every exporter evaluates it in a
+/// `const` block, so a plugin that breaks one fails to compile.
+///
+/// # Panics
+///
+/// If `P` breaks a rule.
+#[doc(hidden)]
+pub const fn check_note_controllers<P: Plugin>() {
+    check(P::INFO.midi_input, P::INFO.note_controllers);
+}
+
+/// Checks `controllers` as [`check_note_controllers`] does, for a plugin
+/// that takes MIDI input if `midi_input`.
+const fn check(midi_input: bool, controllers: &[NoteController]) {
+    if !midi_input && !controllers.is_empty() {
+        panic!("a plugin reads per-note controllers from MIDI, so set `midi_input`");
+    }
+    let mut index = 0;
+    while index < controllers.len() {
+        let mut earlier = 0;
+        while earlier < index {
+            if controllers[earlier].address.is(controllers[index].address) {
+                panic!(
+                    "a plugin declares the same per-note controller twice, \
+                     so remove one of the two from `note_controllers`"
+                );
+            }
+            earlier += 1;
+        }
+        index += 1;
+    }
 }
 
 impl PluginInfo {
@@ -335,5 +527,72 @@ mod tests {
     fn a_width_of_more_channels_than_audio_holds_is_refused() {
         const TOO_WIDE: &[Width] = &[Width::STEREO, Width::new(2, MAX_CHANNELS + 1)];
         let _ = offered(&[], TOO_WIDE);
+    }
+
+    #[test]
+    fn a_registered_note_controller_takes_its_name_and_rest_from_its_number() {
+        let balance = NoteController::registered(8);
+        assert_eq!((balance.title(), balance.default()), ("Balance", 0.5));
+        assert_eq!(NoteController::registered(11).default(), 1.0);
+        // The pitch rests at its note's own, which no one value holds.
+        assert_eq!(NoteController::registered(3).default(), 0.0);
+        let pressure = NoteController::assignable(0, "Bow Pressure");
+        assert_eq!(pressure.address(), NoteAddress::Assignable(0));
+        assert_eq!(pressure.default(), 0.0);
+        assert_eq!(pressure.with_default(0.5).default(), 0.5);
+    }
+
+    // An exporter evaluates `check_note_controllers` while compiling, and a
+    // plugin's info builds its controllers there, so these panics fail the
+    // build, as the doc tests in `note_refusals.rs` show.
+
+    #[test]
+    #[should_panic(expected = "MIDI 2.0 reserves this registered per-note controller's number")]
+    fn a_registered_note_controller_that_midi_2_0_reserves_is_refused() {
+        let _ = NoteController::registered(64);
+    }
+
+    #[test]
+    #[should_panic(expected = "needs a title for a host to show")]
+    fn an_assignable_note_controller_without_a_title_is_refused() {
+        let _ = NoteController::assignable(5, "");
+    }
+
+    #[test]
+    #[should_panic(expected = "rests at a value from 0 to 1")]
+    fn a_note_controller_that_rests_at_no_value_is_refused() {
+        let _ = NoteController::assignable(5, "Bow Pressure").with_default(f32::NAN);
+    }
+
+    #[test]
+    #[should_panic(expected = "so set `midi_input`")]
+    fn note_controllers_without_midi_input_are_refused() {
+        check(false, &[NoteController::registered(12)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "the same per-note controller twice")]
+    fn a_note_controller_declared_twice_is_refused() {
+        // The two are the last pair, side by side.
+        let twice = [
+            NoteController::registered(3),
+            NoteController::assignable(3, "Bow Pressure"),
+            NoteController::assignable(3, "Bow Position"),
+        ];
+        check(true, &twice);
+    }
+
+    #[test]
+    fn a_registered_and_an_assignable_controller_of_one_number_are_two() {
+        let both = [
+            NoteController::registered(12),
+            NoteController::assignable(12, "Bow Pressure"),
+        ];
+        check(true, &both);
+    }
+
+    #[test]
+    fn a_plugin_that_takes_no_midi_may_declare_no_note_controller() {
+        check(false, &[]);
     }
 }

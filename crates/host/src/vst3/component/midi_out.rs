@@ -13,12 +13,15 @@
 //!   is built.
 //!
 //! A note's pitch bend and management, a note's own message for a note
-//! without a host id, the timing clock and a reset have no VST3 event, and a
-//! note's assignable controllers none in the bindings the component builds
-//! on, so they are dropped, and counted for the exporter's tests. So is a
-//! packet on a group other than the first, a SysEx once, because VST3's one
-//! event bus has no groups, and merged, a second group's middle C would sound
-//! as a second C4.
+//! without a host id, the timing clock and a reset have no VST3 event, so
+//! they are dropped, and counted for the exporter's tests. So is a packet on
+//! a group other than the first, a SysEx once, because VST3's one event bus
+//! has no groups, and merged, a second group's middle C would sound as a
+//! second C4.
+//!
+//! Open: a note's per-note controllers that none of the six stands for are
+//! dropped and counted too, though VST3 has a type for each, because the out
+//! path doesn't write those types yet.
 //!
 //! Open: VST3 sets ids -10000 to -1000 aside for a plugin's own notes, so a
 //! note the plugin made up could go out under one, with its expressions, once
@@ -52,7 +55,8 @@ use hapto_ump::{
 use super::super::events::{
     DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
-use super::midi::{Expression, Named, Notes, SYSTEM, system_data};
+use super::expression::Expression;
+use super::midi::{Named, Notes, SYSTEM, system_data};
 use crate::engine::SYSEX_BYTES;
 
 /// VST3's numbers for the MIDI 1.0 messages it carries as controllers.
@@ -237,7 +241,8 @@ fn native(packet: &Event, notes: &mut Notes) -> Option<Native> {
                 None => Native::Lost,
             }
         }
-        // VST3 has no event for these.
+        // VST3 has no event for a note's bend or management, and the out path
+        // writes no type for an assignable controller yet.
         ChannelMessage::AssignablePerNoteController { .. }
         | ChannelMessage::PerNotePitchBend { .. }
         | ChannelMessage::PerNoteManagement { .. } => Native::Lost,

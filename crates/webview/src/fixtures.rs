@@ -35,6 +35,7 @@ const INFO: PluginInfo = PluginInfo {
     layouts: &[],
     midi_input: false,
     midi_output: false,
+    note_controllers: &[],
 };
 
 /// A page of one file.

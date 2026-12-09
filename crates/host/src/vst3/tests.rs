@@ -44,6 +44,7 @@ use crate::{
 mod learn;
 mod midi;
 mod midi_out;
+mod note_controllers;
 mod run_loop;
 mod told;
 
@@ -201,6 +202,7 @@ impl Plugin for Probe {
         layouts: &[Width::STEREO, Width::MONO],
         midi_input: false,
         midi_output: false,
+        note_controllers: &[],
     };
     type Params = Table;
     type Processor = ProbeProcessor;
@@ -824,6 +826,7 @@ impl<const INPUTS: usize, const OUTPUTS: usize> Plugin for Shaped<INPUTS, OUTPUT
         layouts: &[Width::new(INPUTS, OUTPUTS)],
         midi_input: false,
         midi_output: false,
+        note_controllers: &[],
     };
     type Params = Table;
     type Processor = ShapedProcessor;
@@ -870,6 +873,7 @@ impl<R: Processor<Layout = Stereo> + Default, const SENDS: bool> Plugin for Send
         layouts: &[],
         midi_input: true,
         midi_output: SENDS,
+        note_controllers: &[],
     };
     type Params = ();
     type Processor = R;

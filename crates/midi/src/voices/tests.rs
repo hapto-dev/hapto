@@ -1180,3 +1180,12 @@ fn a_reset_ends_every_note_and_keeps_what_a_sender_sets_once() {
     assert_eq!(playing(&mut voices, 3).pitch, 60.5 + 6.0 + 2.0);
     assert_eq!(playing(&mut voices, 4).pitch, 60.0, "not a member");
 }
+
+#[test]
+fn a_note_keeps_every_named_per_note_controller_but_the_pitch_and_the_positions() {
+    let named: Vec<u8> = (0..=255)
+        .filter(|&number| controller::per_note_name(number).is_some())
+        .filter(|number| !matches!(number, 3 | 12..=15))
+        .collect();
+    assert_eq!(named, super::state::NOTE_CONTROLS);
+}

@@ -232,6 +232,7 @@ impl Plugin for Effect {
         layouts: &[Width::STEREO, Width::MONO],
         midi_input: false,
         midi_output: false,
+        note_controllers: &[],
     };
     type Params = Table;
     type Processor = Player;

@@ -200,6 +200,8 @@ impl Message {
 /// It refuses to build for:
 ///
 /// - A plugin that declares no layout or a bus wider than stereo.
+/// - A plugin whose [`note_controllers`](crate::PluginInfo::note_controllers)
+///   break the field's rules.
 /// - A crate built with `panic = "abort"`, under which a panic ends the host.
 /// - Any platform but Windows, macOS and Linux.
 ///
@@ -215,6 +217,7 @@ impl Message {
 macro_rules! export_vst3 {
     ($plugin:ty) => {
         const _: () = $crate::vst3::check_layouts($crate::widths::<$plugin>());
+        const _: () = $crate::check_note_controllers::<$plugin>();
 
         #[cfg(not(panic = "unwind"))]
         ::std::compile_error!(

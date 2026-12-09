@@ -85,14 +85,25 @@ pub(crate) fn expand(input: Tokens) -> syn::Result<Tokens> {
     }
 }
 
-/// `layouts: &[],` when the fields leave `layouts` out: a processor in a
-/// typed layout runs at that layout's own width, so only a processor in
-/// `AnyLayout` lists any.
-fn default_layouts(fields: &Punctuated<FieldValue, Token![,]>) -> Option<Tokens> {
-    let given = fields
+/// The fields that a plugin may leave out, each then an empty list.
+///
+/// - `layouts`, because a processor in a typed layout runs at that layout's
+///   own width, so only a processor in `AnyLayout` lists any.
+/// - `note_controllers`, because most plugins read no per-note controller.
+const EMPTY_UNLESS_GIVEN: [&str; 2] = ["layouts", "note_controllers"];
+
+/// An empty list for each field of [`EMPTY_UNLESS_GIVEN`] that the fields
+/// leave out, such as `layouts: &[],`.
+fn left_out(fields: &Punctuated<FieldValue, Token![,]>) -> Tokens {
+    let missing = EMPTY_UNLESS_GIVEN
         .iter()
-        .any(|field| matches!(&field.member, Member::Named(name) if name == "layouts"));
-    (!given).then(|| quote! { layouts: &[], })
+        .filter(|&&name| {
+            !fields
+                .iter()
+                .any(|field| matches!(&field.member, Member::Named(given) if given == name))
+        })
+        .map(|name| format_ident!("{name}"));
+    quote! { #(#missing: &[],)* }
 }
 
 /// Refuses a field written in Rust that the manifest gives, so each is
@@ -161,7 +172,7 @@ fn info(
         .features
         .iter()
         .map(|feature| format_ident!("{}", feature));
-    let layouts = default_layouts(fields);
+    let left_out = left_out(fields);
     quote! {
         {
             // Cargo builds the crate again when a file it includes changes.
@@ -181,7 +192,7 @@ fn info(
                 },
                 category: ::hapto_host::Category::#category,
                 features: &[#(::hapto_host::Feature::#features),*],
-                #layouts
+                #left_out
                 #fields
             }
         }
@@ -740,20 +751,27 @@ category = "effect"
     }
 
     #[test]
-    fn layouts_left_out_are_empty() {
+    fn layouts_and_note_controllers_left_out_are_empty() {
         let typed: Punctuated<FieldValue, Token![,]> = syn::parse_quote! {
             midi_input: false,
             midi_output: false,
         };
         let listed: Punctuated<FieldValue, Token![,]> = syn::parse_quote! {
             layouts: &[Width::STEREO, Width::MONO],
-            midi_input: false,
+            midi_input: true,
+            note_controllers: &[NoteController::registered(12)],
         };
+        let reads: Punctuated<FieldValue, Token![,]> = syn::parse_quote! {
+            midi_input: true,
+            note_controllers: &[NoteController::registered(12)],
+        };
+        let left_out = |fields| left_out(fields).to_string();
         assert_eq!(
-            default_layouts(&typed).map(|tokens| tokens.to_string()),
-            Some(quote! { layouts: &[], }.to_string())
+            left_out(&typed),
+            quote! { layouts: &[], note_controllers: &[], }.to_string()
         );
-        assert!(default_layouts(&listed).is_none());
+        assert_eq!(left_out(&listed), "");
+        assert_eq!(left_out(&reads), quote! { layouts: &[], }.to_string());
     }
 
     #[test]

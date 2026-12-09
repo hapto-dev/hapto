@@ -555,6 +555,12 @@ fn each_message_is_one_line_in_musicians_numbers() {
             [0x40A0_3D00, 0],
             "pressure 0.000 for C#4, channel 1, group 1, no note",
         ),
+        // A note's controller takes its MIDI 2.0 name, which may not be
+        // MIDI 1.0's.
+        (
+            [0x4000_3C0C, 0x8000_0000],
+            "controller 12 (Playing Position) 0.500 for C4, channel 1, group 1, no note",
+        ),
         (
             sysex(2, Complete, &[0x7E, 0x7F]),
             "SysEx of 2 bytes: 7E 7F, group 3",

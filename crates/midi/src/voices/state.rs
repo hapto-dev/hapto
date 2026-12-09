@@ -182,9 +182,12 @@ impl Channels {
     }
 }
 
-/// The registered per-note controllers that a note keeps, by number, which
-/// are those that MIDI 2.0 defines a meaning for.
-const NOTE_CONTROLS: [u8; 21] = [
+/// The registered per-note controllers that a note keeps, by number. They are
+/// those that [`per_note_name`](crate::controller::per_note_name) names, but
+/// the pitch (3), which has its own place, and the positions (12 to 15),
+/// which [`Expression::get`](super::Expression::get) would read as the channel
+/// controllers of the same numbers.
+pub(super) const NOTE_CONTROLS: [u8; 21] = [
     1, 2, 7, 8, 10, 11, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 91, 92, 93, 94, 95,
 ];
 

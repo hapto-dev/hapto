@@ -170,6 +170,7 @@ impl Plugin for Probe {
         layouts: &[Width::STEREO, Width::MONO],
         midi_input: false,
         midi_output: false,
+        note_controllers: &[],
     };
     type Params = Table;
     type Processor = ProbeProcessor;

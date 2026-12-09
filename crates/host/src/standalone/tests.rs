@@ -158,6 +158,7 @@ impl Plugin for Amp {
         layouts: &[Width::STEREO],
         midi_input: false,
         midi_output: false,
+        note_controllers: &[],
     };
     type Params = Level;
     type Processor = Scale;
