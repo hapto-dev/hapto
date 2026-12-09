@@ -430,6 +430,9 @@ that something does not happen, or it runs a real timer.
 - `a_thread_that_never_ends_is_left_running_once_the_wait_is_over`
   (`crates/midi-devices/src/thread.rs`) waits 100 ms for a thread that never
   ends, to check that the wait gives up and leaves it running.
+- `a_command_that_never_ends_fails_its_call_once_the_wait_is_over`
+  (`crates/host/src/parts.rs`) waits 100 ms for a command whose future never
+  ends, to check that `Driver::call`'s wait gives up and names the command.
 - `the_timer_ends_a_wait_no_earlier_than_asked`
   (`crates/midi-devices/src/windows_backend/signal/tests.rs`) runs an output
   thread's high-resolution timer for 3 ms, twenty times, and checks that no

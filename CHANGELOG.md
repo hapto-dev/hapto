@@ -256,9 +256,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   Channel<T>()` from `@hapto/page`. Once the page is gone, a send succeeds and
   drops the message, as Tauri's does, and `Channel::is_closed` says so for a
   stream. The end of an instance aborts its async commands. `Driver::call` calls
-  a command in a test, an async one included, `Driver::messages` takes what its
-  channels sent, and `Driver::run_posted` runs the closures that a test's plugin
-  sent.
+  a command in a test, an async one included, and fails the test with a panic
+  that names a command that hasn't ended within ten seconds. `Driver::messages`
+  takes what its channels sent, and `Driver::run_posted` runs the closures that
+  a test's plugin sent.
 - `hapto-params`: parameters declared once and checked by a builder, with one
   atomic store per parameter in real units. Every write snaps to the parameter's
   kind, never stores a non-finite value, and names its origin, which alone

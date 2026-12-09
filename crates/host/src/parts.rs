@@ -10,6 +10,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll, Wake, Waker};
 use std::thread::{self, Thread};
+use std::time::{Duration, Instant};
 
 use hapto_learn::{Config, Learn, LearnAudio};
 use hapto_params::{DeclError, Declaration, ParamSet, Params, UiParams, Value};
@@ -141,6 +142,10 @@ pub struct Parts {
 fn raise(panic: Panic) {
     panic::resume_unwind(panic)
 }
+
+/// How long [`Driver::call`] waits for an async command to end before it
+/// fails the test. It only bounds a hang.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Wakes the thread that waits in [`Driver::call`].
 struct Unpark(Thread);
@@ -663,6 +668,11 @@ impl Driver {
     /// command that streams until its page is gone is a plain command that
     /// keeps its channel, whose messages a test reads after each tick.
     ///
+    /// The call waits ten seconds at most for an async command to end, so a
+    /// command that never ends fails its test instead of hanging the run. The
+    /// bound only catches a hang, so a slow machine never fails a test that
+    /// would pass.
+    ///
     /// It is for a test with no host. An editor's parts made from the same
     /// parts take the messages instead.
     ///
@@ -676,8 +686,9 @@ impl Driver {
     ///
     /// # Panics
     ///
-    /// When the command panics, or a closure that a handle sends does, and
-    /// when `P` isn't the plugin that the parts were made for.
+    /// When the command panics, or a closure that a handle sends does, when
+    /// an async command hasn't ended within ten seconds, with a message that
+    /// names it, and when `P` isn't the plugin that the parts were made for.
     ///
     /// # Examples
     ///
@@ -695,7 +706,7 @@ impl Driver {
         self.listen(cx.into_opened());
         let result = match begun {
             Begun::Done(result) => result,
-            Begun::Running(task) => self.drive(task, plugin),
+            Begun::Running(task) => self.drive(task, plugin, command, PATIENCE),
         };
         self.run_posted(plugin);
         result
@@ -802,18 +813,36 @@ impl Driver {
     /// entered, and runs each closure that a handle sends to the plugin's
     /// tick with `plugin` as it waits. The thread sleeps until the task or
     /// the mailbox wakes it.
-    fn drive<P: 'static>(&self, mut task: Task, plugin: &mut P) -> Result<Json, String> {
+    ///
+    /// # Panics
+    ///
+    /// When `task`, the future of `command`, hasn't ended within `patience`,
+    /// with a message that names it.
+    fn drive<P: 'static>(
+        &self,
+        mut task: Task,
+        plugin: &mut P,
+        command: &str,
+        patience: Duration,
+    ) -> Result<Json, String> {
         let _runtime = async_runtime::enter();
         let waker = Waker::from(Arc::new(Unpark(thread::current())));
         let _waiting = self.mailbox.wake_on_arrival(waker.clone());
         let mut context = TaskContext::from_waker(&waker);
+        let deadline = Instant::now() + patience;
         loop {
             if let Poll::Ready(result) = task.as_mut().poll(&mut context) {
                 return result;
             }
+            let now = Instant::now();
+            assert!(
+                now < deadline,
+                "the command `{command}` didn't end within {patience:?}"
+            );
             if handle::run_posted(&self.mailbox, plugin, raise) == 0 {
-                // `park` returns at once for a wake that came since the poll.
-                thread::park();
+                // `park_timeout` returns at once for a wake that came since
+                // the poll.
+                thread::park_timeout(deadline - now);
             }
         }
     }
@@ -908,5 +937,28 @@ impl Driver {
         let ticked = self.ticked.upgrade()?;
         let audio = ticked.learn.get()?.borrow_mut().replace_audio();
         Some(audio)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future;
+    use std::rc::{Rc, Weak};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::Driver;
+    use crate::mailbox::Mailbox;
+
+    #[test]
+    #[should_panic(expected = "the command `forever` didn't end within 100ms")]
+    fn a_command_that_never_ends_fails_its_call_once_the_wait_is_over() {
+        let driver = Driver {
+            ticked: Weak::new(),
+            mailbox: Arc::new(Mailbox::new::<u32>()),
+            heard: Rc::default(),
+        };
+        let forever = Box::pin(future::pending());
+        let _ = driver.drive(forever, &mut 0_u32, "forever", Duration::from_millis(100));
     }
 }

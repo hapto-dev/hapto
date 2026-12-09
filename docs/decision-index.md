@@ -1961,7 +1961,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/commands/private.rs`: `Task`, `Begun`, `Context`, `Opening`, `signature`, `HandleKind`, `OwnHandle`, `ChannelKind`, `JsonKind`, `AsHandle::take`, `AsChannel::take`, `AsJson::take`
 - `crates/host/src/commands/refusals.rs`: `HandleOfAnother`
 - `crates/host/src/commands.rs`: `Run`, `Commands::begin`
-- `crates/host/src/parts.rs`: `Parts::mailbox`, `Driver::call`, `Driver::messages`, `Driver::run_posted`, `Driver::listen`, `Driver::hear`, `Driver::drive`, `Heard`, `raise`, `Unpark`
+- `crates/host/src/parts.rs`: `Parts::mailbox`, `Driver::call`, `Driver::messages`, `Driver::run_posted`, `Driver::listen`, `Driver::hear`, `Driver::drive`, `Heard`, `raise`, `Unpark`, `PATIENCE`
+- test `crates/host/src/parts.rs`: `a_command_that_never_ends_fails_its_call_once_the_wait_is_over`
 - `crates/host/src/editor.rs`: `EditorParts::call`, `EditorParts::in_command`
 - `crates/host/src/engine/mod.rs`: `Engine::tick`, `Engine::run_posted`, `Engine::release`
 - `crates/host/src/faults.rs`: `Fault::PostedPanic`

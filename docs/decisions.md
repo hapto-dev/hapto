@@ -6333,7 +6333,10 @@ streams progress through a channel that the page passes.
   keeps, works as it does in a host and lives past the call. It drives an async
   command's future on the calling thread, with the runtime entered, and runs
   each closure that a handle sends as the future waits, so a test reads as the
-  plugin's ticks would run it. A test names a channel as the text
+  plugin's ticks would run it. It waits ten seconds at most, the tests' bound
+  on a hang, and then fails with a panic that names the command, so a command
+  that never ends fails its test instead of hanging the run until the CI job's
+  limit. A test names a channel as the text
   `"__CHANNEL__:1"`, and `Driver::messages(1)` takes what the command sent
   through it, in order. A test's channel never closes, so a command that streams
   until its page is gone is a plain command that keeps its channel, whose
@@ -6357,8 +6360,7 @@ system is not checked. Whether a build for the C interface, which the JUCE
 adapter links as a static library, stays loaded on Linux once the runtime starts
 is not checked. A panic in work that a command awaits through `spawn_blocking`
 reaches the page as the `JoinError`'s text, as in Tauri, and counts no fault,
-unlike a panic in the command's own code. `Driver::call` waits without a bound,
-so a command that never ends hangs its test until the CI job's limit.
+unlike a panic in the command's own code.
 
 To confirm, the choices made beyond the owner's: `post` beside `with`, a panic
 in a `with` closure raised again in the command that awaits it, `Ended`,
