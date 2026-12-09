@@ -2123,6 +2123,25 @@ audio-thread mark, and `Driver::call` fails a command that hasn't ended within
 ten seconds. The module's doc now says that macOS never unloads one, as a check
 on macOS 26.3 found (D120).
 
+An audit of those fixes, on 2026-12-09, found that a drop that panicked while
+another waiting closure's panic unwound still aborted the host's process. It
+found that `Driver::call`'s doc said a slow machine never fails a test, though
+its ten seconds count the command's own work, and that four docs stated as fact
+that a build for the C interface stays loaded on Linux, which the record kept
+unchecked. It found that the doc of the blocking threads' ceiling didn't say
+that blocking work which waits for other blocking work stalls behind it, and
+smaller things in the docs of the audio-thread check and in the changelog.
+Those were fixed. The close now hands back the waiting closures, and the
+release drops each in a guard of its own.
+
+The same day, the pin was checked on Linux, on Debian 12 with glibc 2.36. With
+the pin, a shared library that linked the static library stayed mapped after
+`dlclose` once the runtime had started. Without it, the library stayed mapped
+too, because glibc keeps a library loaded while a live thread has a
+thread-local destructor in it, as the runtime's threads do. So the crash that
+the review of the pull request found is a Windows one, and on glibc 2.36 the pin
+makes explicit what the C library already does.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
