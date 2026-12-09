@@ -248,10 +248,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   `#[hapto_host::commands]` block runs on a tokio runtime of two workers that
   Hapto starts once per plugin binary (`hapto_host::async_runtime`, with `spawn`
   and `spawn_blocking`, which runs at most eight pieces of work at once and
-  queues the rest). It takes a `PluginHandle<Self>` in place of `self`, whose
-  `with` runs a closure with the plugin at its next tick and whose `post` sends
-  one with nothing to wait for, and a thread of the plugin's own keeps one from
-  its parts (`PluginHandle::of`). A command that takes a
+  queues the rest). Once the runtime starts, the plugin's file stays in use
+  until the host exits, as it does once an editor has opened. An async command
+  takes a `PluginHandle<Self>` in place of `self`, whose `with` runs a closure
+  with the plugin at its next tick and whose `post` sends one with nothing to
+  wait for, and a thread of the plugin's own keeps one from its parts
+  (`PluginHandle::of`). A command that takes a
   `hapto_host::ipc::Channel<T>` streams messages to the page, which passes `new
   Channel<T>()` from `@hapto/page`. Once the page is gone, a send succeeds and
   drops the message, as Tauri's does, and `Channel::is_closed` says so for a
