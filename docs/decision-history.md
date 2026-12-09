@@ -2105,6 +2105,24 @@ built with the C interface alone. The owner chose these:
 - A test takes a channel's messages with `Driver::messages`, in place of a call
   that drops them.
 
+A review of the pull request, on 2026-12-09, found that a build for the C
+interface never pinned its module, so a host that unloaded it once the runtime
+had started would crash as the runtime's threads went on. It found that
+`spawn_blocking` could start up to 512 threads in the host's process, and that a
+panic in the drop of a value that a waiting closure captured skipped the rest of
+a release, so the plugin went on ticking and never dropped. It found that
+nothing checked that a handle's or a channel's sends stayed off the audio
+thread, that `Driver::call` waited without a bound, and that the runtime's doc
+stated that macOS unloads no module while the module's doc kept it open. All
+were fixed. Starting the runtime now pins a build for the C interface on Windows
+and Linux. On Windows a probe checked it: a DLL that linked the static library
+stayed loaded after `FreeLibrary`. Whether it stays loaded on Linux is not
+checked. Blocking work runs on at most eight threads, and the release closes the
+mailbox in a guard of its own. A debug build panics at a send under the
+audio-thread mark, and `Driver::call` fails a command that hasn't ended within
+ten seconds. The module's doc now says that macOS never unloads one, as a check
+on macOS 26.3 found (D120).
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
