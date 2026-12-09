@@ -3,9 +3,10 @@
 //!
 //! - A note goes out as note events under the host's `noteId`, or under -1 if
 //!   the plugin made it up, and its pressure as a poly pressure event.
-//! - A note's registered controllers that VST3's six note expressions stand
-//!   for go out as expressions, for a note with a host id, with absolute
-//!   pitch as the tuning from the note-on's pitch.
+//! - A note's per-note controllers that the component lists as note
+//!   expressions, VST3's six and those that the plugin declares, go out as
+//!   expressions, for a note with a host id, with absolute pitch as the
+//!   tuning from the note-on's pitch.
 //! - Everything else goes out as MIDI 1.0 controllers, downgraded by the
 //!   specification's Default Translation, and a system message as the legacy
 //!   controller event under VST3's number for it.
@@ -19,9 +20,9 @@
 //! has no groups, and merged, a second group's middle C would sound as a
 //! second C4.
 //!
-//! Open: a note's per-note controllers that none of the six stands for are
-//! dropped and counted too, though VST3 has a type for each, because the out
-//! path doesn't write those types yet.
+//! A note's per-note controller that the component doesn't list is dropped and
+//! counted too, because the component gives the host no title or default
+//! value for its type.
 //!
 //! Open: VST3 sets ids -10000 to -1000 aside for a plugin's own notes, so a
 //! note the plugin made up could go out under one, with its expressions, once
@@ -58,6 +59,7 @@ use super::super::events::{
 use super::expression::Expression;
 use super::midi::{Named, Notes, SYSTEM, system_data};
 use crate::engine::SYSEX_BYTES;
+use crate::info::{NoteAddress, NoteController};
 
 /// VST3's numbers for the MIDI 1.0 messages it carries as controllers.
 const PRESSURE: uint8 = ControllerNumbers_::kAfterTouch as uint8;
@@ -113,13 +115,19 @@ impl std::fmt::Debug for Out {
     }
 }
 
-/// Writes `sent`, the plugin's packets from a block, to `events` in order.
+/// Writes `sent`, the plugin's packets from a block, to `events` in order,
+/// for a plugin that declares the per-note controllers `declared`.
 ///
 /// # Safety
 ///
 /// `events` is alive until this call returns, as the SDK promises for the
 /// output events `process` receives.
-pub(super) unsafe fn write_events(events: ComRef<'_, IEventList>, sent: &[Event], out: &mut Out) {
+pub(super) unsafe fn write_events(
+    events: ComRef<'_, IEventList>,
+    sent: &[Event],
+    declared: &[NoteController],
+    out: &mut Out,
+) {
     out.block.clear();
     let mut add = |mut event: VstEvent| {
         // SAFETY: the caller's contract. The host copies the event, and a
@@ -147,7 +155,7 @@ pub(super) unsafe fn write_events(events: ComRef<'_, IEventList>, sent: &[Event]
                 dropped = dropped.saturating_add(1);
             }
         } else {
-            let not_sent = match native(packet, &mut out.notes) {
+            let not_sent = match native(packet, &mut out.notes, declared) {
                 Some(Native::Event(event)) => u32::from(!add(event)),
                 Some(Native::Lost) => 1,
                 None => {
@@ -195,7 +203,7 @@ enum Native {
 
 /// Converts a MIDI 2.0 note, a note's pressure or its own message to a VST3
 /// event, or returns `None` for another packet, which goes out downgraded.
-fn native(packet: &Event, notes: &mut Notes) -> Option<Native> {
+fn native(packet: &Event, notes: &mut Notes, declared: &[NoteController]) -> Option<Native> {
     let voice = packet.channel_voice()?;
     let (offset, channel, id) = (packet.offset, voice.channel, note_id(packet));
     Some(match voice.message {
@@ -232,20 +240,23 @@ fn native(packet: &Event, notes: &mut Notes) -> Option<Native> {
             Native::Event(poly_pressure(offset, channel, note, pressure, id))
         }
         ChannelMessage::RegisteredPerNoteController { note, index, value } => {
-            match expression(id, note, index, value, notes) {
-                Some(value) => {
-                    let mut event = blank(offset, EXPRESSION);
-                    event.__field0.noteExpressionValue = value;
-                    Native::Event(event)
-                }
-                None => Native::Lost,
-            }
+            let address = NoteAddress::Registered(index);
+            expressed(
+                offset,
+                expression(id, note, address, value, notes, declared),
+            )
         }
-        // VST3 has no event for a note's bend or management, and the out path
-        // writes no type for an assignable controller yet.
-        ChannelMessage::AssignablePerNoteController { .. }
-        | ChannelMessage::PerNotePitchBend { .. }
-        | ChannelMessage::PerNoteManagement { .. } => Native::Lost,
+        ChannelMessage::AssignablePerNoteController { note, index, value } => {
+            let address = NoteAddress::Assignable(index);
+            expressed(
+                offset,
+                expression(id, note, address, value, notes, declared),
+            )
+        }
+        // VST3 has no event for a note's bend or management.
+        ChannelMessage::PerNotePitchBend { .. } | ChannelMessage::PerNoteManagement { .. } => {
+            Native::Lost
+        }
         _ => return None,
     })
 }
@@ -310,19 +321,33 @@ fn legacy_cc(offset: u32, channel: u8, number: uint8, value: u8, value2: u8) -> 
     event
 }
 
-/// Converts a note's registered controller to its note expression, or
-/// returns `None` if the note has no host id or the controller no expression.
+/// Returns a note expression event at `offset` that carries `value`, or
+/// [`Native::Lost`] for none.
+fn expressed(offset: u32, value: Option<NoteExpressionValueEvent>) -> Native {
+    let Some(value) = value else {
+        return Native::Lost;
+    };
+    let mut event = blank(offset, EXPRESSION);
+    event.__field0.noteExpressionValue = value;
+    Native::Event(event)
+}
+
+/// Converts a note's per-note controller at `address` to its note
+/// expression, among those that the component lists for a plugin that
+/// declares `declared`. Returns `None` if the note has no host id or the
+/// component lists no expression for the controller.
 fn expression(
     id: int32,
     note: u8,
-    index: u8,
+    address: NoteAddress,
     value: u32,
     notes: &Notes,
+    declared: &[NoteController],
 ) -> Option<NoteExpressionValueEvent> {
     if id < 0 {
         return None;
     }
-    let expression = Expression::by_controller(index)?;
+    let expression = Expression::by_address(address, declared)?;
     let cents = notes.find(id).map_or(0.0, |named| named.cents);
     Some(NoteExpressionValueEvent {
         typeId: expression.id,

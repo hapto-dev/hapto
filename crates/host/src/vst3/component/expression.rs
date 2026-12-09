@@ -132,13 +132,14 @@ impl Expression {
         listed(declared).find(|expression| expression.id == id)
     }
 
-    /// Returns the one of VST3's six expressions that stands for registered
-    /// per-note controller `number`.
-    pub(super) fn by_controller(number: u8) -> Option<Expression> {
-        let address = NoteAddress::Registered(number);
-        EXPRESSIONS
-            .into_iter()
-            .find(|expression| expression.address == address)
+    /// Returns the expression for the per-note controller at `address`,
+    /// among those that the component lists for a plugin that declares
+    /// `declared`.
+    pub(super) fn by_address(
+        address: NoteAddress,
+        declared: &[NoteController],
+    ) -> Option<Expression> {
+        listed(declared).find(|expression| expression.address == address)
     }
 
     /// Returns the message that sets its controller to VST3's `value` on

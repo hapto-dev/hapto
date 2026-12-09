@@ -166,7 +166,7 @@ comments never cite an id: they state the reason in words, and
 | D127 | [How does a command do long work, such as loading a file, without blocking the page or the host, and bring its result back? (D99, D105, D126)](#d127-long-work-as-async-commands) | As Tauri does it. An `async fn` command runs on a tokio runtime of two workers that Hapto starts once per plugin binary, reaches the plugin through `PluginHandle::with`, which runs a closure at the plugin's next tick, and streams progress through an `ipc::Channel<T>` that the page passes, whose sends drop once the page is gone, as Tauri's do. The instance's end aborts its commands, and tests call through `Driver::call`. | to confirm |
 | D128 | [How does a page show the plugin's values and call its commands with types that follow the plugin's code, with nothing typed by hand? (D106, D126, D127)](#d128-generated-values-and-one-bindings-file) | As tauri-specta does it, through one generated file of bindings. A struct of the plugin's `Value<T>` fields derives `ValueFields`, each keyed by its field's name, and the plugin names it in `Plugin::VALUES`. The editor binds the struct with `Page::values`, which checks that it is the one named. The standalone app writes `hapto.ts`, which holds the parameter map, the `Commands` and `Values` types, the types they name and the page's hooks, whose client on the WebView is made when a hook first runs. | to confirm |
 | D129 | [How does a test render a page's component that imports its hooks from the page's bindings? (D128)](#d129-a-fake-webview-for-a-pages-tests) | As Tauri's mocks do it. The window holds its page's one client, which `clearMocks` closes, and `mockWebView` from `@hapto/page/mocks` fakes the window's `ipc`. The fake sends a snapshot of the test's parameters and values in reply to `ready`, and replies to each command through one handler, as Tauri's `mockIPC` does. | to confirm |
-| D130 | [Which MIDI 2.0 per-note controllers can a host send a plugin's notes? (D59, D116)](#d130-the-per-note-controllers-a-plugin-reads) | Those that the plugin declares in `PluginInfo::note_controllers`, beside VST3's six note expressions. A registered controller takes its name in MIDI 2.0, and an assignable one the plugin's title. The VST3 exporter lists each as a note expression after the six, under VST3's type for it, and doesn't list again a registered controller that one of the six stands for. Open: `Poly` keeps no assignable per-note controller, nor playing position or the piano profile's positions. | decided |
+| D130 | [Which MIDI 2.0 per-note controllers can a host send a plugin's notes? (D59, D116)](#d130-the-per-note-controllers-a-plugin-reads) | Those that the plugin declares in `PluginInfo::note_controllers`, beside VST3's six note expressions. A registered controller takes its name in MIDI 2.0, and an assignable one the plugin's title. The VST3 exporter lists each as a note expression after the six, under VST3's type for it, and doesn't list again a registered controller that one of the six stands for. A declared controller that the plugin sends goes out under the same type. Open: `Poly` keeps no assignable per-note controller, nor playing position or the piano profile's positions. | decided |
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
@@ -1383,9 +1383,9 @@ out as VST3's note events, under the host's `noteId` where the host named it and
 under none, -1, where the plugin made it up. Open: VST3 sets ids -10000 to -1000
 aside for a plugin's own notes, so a note the plugin made up could go out under
 one, with its note expressions, once hosts are seen to keep them. A note's
-pressure goes out as a poly pressure event, and a note's registered controllers
-that the six note expressions stand for go out as note expressions, for a note
-its host named: its absolute pitch as the tuning, from its note-on's pitch,
+pressure goes out as a poly pressure event, and a note's per-note controllers
+that the component lists (D130) go out as note expressions, for a note its host
+named, with its absolute pitch as the tuning, from its note-on's pitch,
 which the component keeps for each such note. VST3 carries everything else only
 as MIDI 1.0 controllers, so it is downgraded by the specification's Default
 Translation (D114): a controller, channel pressure, the bend, its low 7 bits
@@ -1399,12 +1399,9 @@ until the next block, as the host reads its bytes until `process` returns. What
 VST3 has no event for is dropped, and counted inside the component for its
 tests, since no plugin or host reads the count: a note's pitch bend and its
 management, a note's own message for a note no host named, the timing clock and
-a reset, and a note's assignable controllers. So is a packet on a group other
+a reset, and unlisted per-note controllers. So is a packet on a group other
 than the first, a SysEx counted once, since VST3's one event bus has no groups:
 merged, a second group's middle C would go out as a second C4 on the first.
-Open: VST3 has note expression types for a note's assignable controllers,
-and for the registered ones that the six don't stand for (D130), which the
-exporter doesn't send yet.
 
 Edits reach the host right after each tick (C2), and so does a latency that
 moved, an activation's included, as `kLatencyChanged`. D53's timer is a
@@ -6907,18 +6904,21 @@ a plugin's notes? (D59, D116) Not checked against C++.
   VST3. A declared controller's value, from 0 to 1, becomes its 32 bits and
   reads as percent, and one that rests at the centre is bipolar. An expression
   of a type that the component doesn't list is dropped.
+- **Out.** A per-note controller that the plugin sends goes out as its note
+  expression, under the same type, if the component lists the type and the
+  host named the note. So the six and the declared controllers go out, and
+  any other is dropped and counted, because the component gives the host no
+  title or default value for its type.
 - **The other formats.** Only the VST3 exporter reads the declaration so far.
 
 Open: `Poly` keeps no assignable per-note controller. It doesn't keep playing
 position or the piano profile's positions either, because `Expression::get`
 would read them as the channel controllers of the same numbers. So a voice
-can't read any of these through `Expression::get`. Open: a declared
-controller that the plugin sends is lost on the way out, though VST3 has a
-type for it. Open: VST 3.8 added `NoteExpressionIntValueEvent`, a note
-expression with a 64-bit value, which the component doesn't read, because no
-document says how a host scales it. Open: whether Cubase lists the declared
-controllers and sends them, because the route hasn't been checked in a host
-yet.
+can't read any of these through `Expression::get`. Open: VST 3.8 added
+`NoteExpressionIntValueEvent`, a note expression with a 64-bit value, which the
+component doesn't read, because no document says how a host scales it. Open:
+whether Cubase lists the declared controllers, sends them, and records the ones
+that the plugin sends, because the route hasn't been checked in a host yet.
 
 **Alternatives.** The component could list all 512 of VST3's types for
 MIDI 2.0's per-note controllers for every plugin that takes MIDI. It could
@@ -6931,6 +6931,9 @@ plugin takes between `PluginInfo` and the trait. A registered controller that
 one of the six stands for could be listed under MIDI 2.0's type too, so a host
 would show it twice, once on its own curve and once linear. A controller's
 rest could be a flag for the centre, which can't say that one rests at full.
+On the way out, the component could send each per-note controller under
+VST3's type for it, listed or not, but a host would then receive a type
+without a title or a default value.
 
 [History](decision-history.md#d130-the-per-note-controllers-a-plugin-reads)
 
