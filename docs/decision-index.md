@@ -1311,7 +1311,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/editor.rs`: `EditorParts::in_command`
 - `crates/webview/src/lib.rs`: module
 - `crates/webview/tests/fixtures/shell.json`: module
-- `examples/gain/page/src/main.tsx`: `LabelField`
+- `examples/gain/page/src/Gain.tsx`: `LabelField`
 - test `crates/webview/src/editor.rs`: `the_hand_back_reaches_no_dispatcher_and_any_other_text_does`, `a_hand_back_with_no_webview_open_does_nothing`, `a_hand_back_while_a_command_runs_is_dropped`
 - test `crates/host/tests/commands.rs`: `the_parts_say_a_command_runs_only_while_one_does`
 - test `crates/webview/tests/hidden_window/page.rs`: `a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard`, `the_hand_back_makes_the_host_s_view_the_first_responder`, `keyboard`
@@ -1908,7 +1908,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/template/page/src/main.tsx.tmpl`: `Knob`, `BypassSwitch`
 - `crates/cli/src/init.rs`: `KindTemplate`
 - test `crates/cli/src/init/tests.rs`: `each_kind_s_page_controls_parameters_that_it_declares`
-- `examples/gain/page/src/main.tsx`: `GainSlider`
+- `examples/gain/page/src/Gain.tsx`: `GainSlider`
 
 ### D126. Commands are the plugin's methods
 
@@ -2672,6 +2672,24 @@ move its line here; when a decision gains code, add one.
 - `examples/gain/src/lib.rs`: `LearnState`, `GainValues`, `Gain::editor`
 - `examples/gain/page/src/generated/hapto.ts`: `Values`, `LearnState`, `useValue`
 - test `crates/webview/tests/hidden_window/page.rs`: `ProbeValues`
+
+### D129. A fake WebView for a page's tests
+
+[Record section](decisions.md#d129-a-fake-webview-for-a-pages-tests)
+
+- `page/src/window.ts`: module, `WindowClient`, `WindowGlobals`, `windowClient`, `closeWindowClient`
+- `page/src/client.ts`: `AbandonableClient`, `openClient`, `abandon`
+- `page/src/transport.ts`: `WebViewTransport`, `NativeEnd`, `webviewTransport`
+- `page/src/hooks.ts`: `webviewHooks`, `hooksOn`
+- `page/src/mocks.ts`: module, `MockOptions`, `mockWebView`, `clearMocks`, `snapshot`, `reply`, `json`
+- `page/package.json`: `./mocks`
+- test `page/test/mocks.test.ts`: `replies to ready with a snapshot of its parameters and values`, `leaves a value given as undefined out of the snapshot`, `records what the page sends, and delivers what the test sends`, `replies to a command with what invoke returns, and with null for undefined`, `fails a command with what invoke throws or rejects with`, `fails a command whose result JSON can't carry, and goes on`, `fails every command when it has no invoke`, `leaves the keyboard's hand-back out of what the page sends`, `starts each fake with a new client, and a replaced fake delivers nothing`, `moves mounted hooks to the new client when they render again`, `closes the window's client and removes the fake`, `leaves a command in flight unsettled`, `stops the old client, which sends nothing to the next fake`, `leaves the next hook to make a new client, which sends ready again`, `does nothing in a window with no fake and no client`
+- test `page/test/webviewTransport.test.ts`: `closes by removing its own __hapto and its listeners, and no later transport's`, `stops watching the keyboard when it closes`, `shares the window's one client among every set of hooks made in it`, `makes a new client at the next render after the window's client closes`
+- test `page/test/keyScope.ts`: `click`
+- `examples/gain/page/src/Gain.tsx`: `Gain`
+- test `examples/gain/page/src/Gain.test.tsx`: `renderGain`, `labelsSent`, `shows the gain, the label and the plugin's version`, `Learn calls the plugin's command, and shows the state that the plugin reports`, `a renamed label goes to the plugin once the field loses the focus, then shows the plugin's`, `Enter stores the label being typed, once`, `Escape drops the label being typed`, `a label typed back to the plugin's stores nothing`, `Enter while an input method composes keeps the text being typed`
+- `examples/gain/page/vite.config.ts`: `jsdom`
+- `.github/workflows/ci.yml`: `The gain's page passes its tests`
 
 ## The page
 

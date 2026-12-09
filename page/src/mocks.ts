@@ -1,0 +1,130 @@
+// A fake of a plugin's window, for a test of a page's components. A component
+// imports its hooks from the page's bindings, whose client posts to
+// `window.ipc`, so a test installs a fake `ipc` in place of the plugin,
+// renders the component and checks what it shows and sends. Imported as
+// `@hapto/page/mocks`, so a page's own build never includes it.
+
+import type { CallResult, NativeMessage, PageMessage, ParamState } from "./generated/protocol";
+import { PROTOCOL_VERSION } from "./generated/protocol";
+import { HAND_BACK } from "./keys";
+import { memoryTransport, type NativeEnd } from "./transport";
+import { closeWindowClient, type WindowGlobals } from "./window";
+
+/** The test's window, where the bindings' hooks make their client. */
+const scope = globalThis as WindowGlobals;
+
+/** What the fake replies to the page. */
+export interface MockOptions {
+  /** Each parameter's state, by its id, in the snapshot that the fake sends
+      in reply to the page's `ready`. A parameter left out has no state, so
+      its hook shows the position 0 and no text. */
+  params?: Record<string, Omit<ParamState, "param">>;
+  /** Each value, by its key, in the snapshot. A value left out, or given as
+      `undefined`, is `undefined` on the page, as for a key that the plugin
+      doesn't bind. */
+  values?: Record<string, unknown>;
+  /** Returns the result of each command that the page calls, as the callback
+      of Tauri's `mockIPC` does. Its return value, or what its promise
+      resolves to, is the command's result, and `undefined` is `null`. What it
+      throws, or what its promise rejects with, is the command's error, and so
+      is a result that JSON can't carry. With no `invoke`, every command
+      fails. */
+  invoke?: (command: string, args: unknown) => unknown;
+}
+
+/**
+ * Fakes the plugin behind the test's window and returns the native side's
+ * end, which sends the page messages and records what the page sends. It
+ * first does what {@link clearMocks} does, so the next hook that renders makes
+ * a new client.
+ *
+ * The fake sends a snapshot of `options.params` and `options.values` in reply
+ * to each `ready`, so a component shows them before its first paint and a
+ * test reads them as soon as `render` returns. It replies to each command with
+ * what `options.invoke` returns. It replies to no write, so a test that checks
+ * how a control shows the plugin's reply to a write sends the parameter's or
+ * the value's state itself, inside React's `act`. Messages cross as JSON, as
+ * they do in a WebView. Render after this call, because a hook that renders
+ * with no fake installed makes a client whose messages reach nothing.
+ *
+ * ```tsx
+ * afterEach(() => {
+ *   cleanup();
+ *   clearMocks();
+ * });
+ *
+ * test("the page shows the gain", () => {
+ *   mockWebView({ params: { gain: { normalized: 0.5, text: "-24.0 dB" } } });
+ *   render(<GainKnob />);
+ *   expect(screen.getByText("-24.0 dB")).toBeTruthy();
+ * });
+ * ```
+ */
+export function mockWebView(options: MockOptions = {}): NativeEnd {
+  clearMocks();
+  const { page, native } = memoryTransport();
+  const ipc = {
+    postMessage(text: string) {
+      // The native side reads the keyboard's hand-back by its text.
+      if (text !== HAND_BACK) page.send(JSON.parse(text) as PageMessage);
+    },
+  };
+  // The fake delivers only while it is the window's `ipc`, so a reply that it
+  // sends after `clearMocks`, or after another fake took its place, reaches no
+  // client.
+  page.listen((message) => {
+    if (scope.ipc === ipc) scope.__hapto?.receive(JSON.stringify(message));
+  });
+  native.listen((message) => {
+    if (message.type === "ready") native.send(snapshot(options));
+    if (message.type === "invoke") reply(native, message, options.invoke);
+  });
+  scope.ipc = ipc;
+  return native;
+}
+
+/**
+ * Removes what {@link mockWebView} installed in the test's window. It closes
+ * the client that the page's hooks made there, with its keyboard watcher, and
+ * removes the fake `ipc`, so the next hook that renders makes a new client.
+ * A command still in flight never settles, as when a window closes. Call it
+ * after each test.
+ */
+export function clearMocks(): void {
+  closeWindowClient(scope);
+  delete scope.ipc;
+}
+
+/** The snapshot of `options`' parameters and values. */
+function snapshot(options: MockOptions): NativeMessage {
+  return {
+    type: "snapshot",
+    protocol: PROTOCOL_VERSION,
+    params: Object.entries(options.params ?? {}).map(([param, state]) => ({ param, ...state })),
+    values: Object.entries(options.values ?? {})
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => ({ key, value })),
+  };
+}
+
+/** Replies to `call` with what `invoke` returns or throws, after the page's
+    send, as a native side's reply comes after it. */
+function reply(native: NativeEnd, call: Extract<PageMessage, { type: "invoke" }>, invoke: MockOptions["invoke"]): void {
+  new Promise<unknown>((resolve) => {
+    if (!invoke) throw new Error(`mockWebView has no invoke for ${call.command}`);
+    resolve(invoke(call.command, call.args));
+  })
+    .then((value): CallResult => ({ status: "ok", value: json(value ?? null, call.command) }))
+    .catch((error: unknown): CallResult => ({
+      status: "err",
+      message: error instanceof Error ? error.message : String(error),
+    }))
+    .then((result) => native.send({ type: "reply", call: call.call, result }));
+}
+
+/** Returns `value`, the result of `command`, and throws when JSON can't carry
+    it, such as a function or a `bigint`. */
+function json(value: unknown, command: string): unknown {
+  if (JSON.stringify(value) === undefined) throw new Error(`the result of ${command} isn't JSON`);
+  return value;
+}

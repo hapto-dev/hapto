@@ -165,6 +165,7 @@ comments never cite an id: they state the reason in words, and
 | D126 | [How does a page call the plugin, so that the call reaches the plugin's state and the page's types follow its code? (B3, D99, D100)](#d126-commands-are-the-plugins-methods) | Through the plugin's own methods. `#[hapto_host::commands]` marks their impl block, and `Plugin::COMMANDS` names it. A page's call waits for the plugin's next tick, which runs it with `&mut self` before idle. The standalone app writes the commands' TypeScript, which `cargo hapto` checks, and a block that the plugin doesn't name fails to build. | to confirm |
 | D127 | [How does a command do long work, such as loading a file, without blocking the page or the host, and bring its result back? (D99, D105, D126)](#d127-long-work-as-async-commands) | As Tauri does it. An `async fn` command runs on a tokio runtime of two workers that Hapto starts once per plugin binary, reaches the plugin through `PluginHandle::with`, which runs a closure at the plugin's next tick, and streams progress through an `ipc::Channel<T>` that the page passes, whose sends drop once the page is gone, as Tauri's do. The instance's end aborts its commands, and tests call through `Driver::call`. | to confirm |
 | D128 | [How does a page show the plugin's values and call its commands with types that follow the plugin's code, with nothing typed by hand? (D106, D126, D127)](#d128-generated-values-and-one-bindings-file) | As tauri-specta does it, through one generated file of bindings. A struct of the plugin's `Value<T>` fields derives `ValueFields`, each keyed by its field's name, and the plugin names it in `Plugin::VALUES`. The editor binds the struct with `Page::values`, which checks that it is the one named. The standalone app writes `hapto.ts`, which holds the parameter map, the `Commands` and `Values` types, the types they name and the page's hooks, whose client on the WebView is made when a hook first runs. | to confirm |
+| D129 | [How does a test render a page's component that imports its hooks from the page's bindings? (D128)](#d129-a-fake-webview-for-a-pages-tests) | As Tauri's mocks do it. The window holds its page's one client, which `clearMocks` closes, and `mockWebView` from `@hapto/page/mocks` fakes the window's `ipc`. The fake sends a snapshot of the test's parameters and values in reply to `ready`, and replies to each command through one handler, as Tauri's `mockIPC` does. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -6539,10 +6540,7 @@ editor needs it. A page's `params.ts` and `commands.ts` from before stay on
 disk until its author deletes them. A page whose first render runs none of the
 hooks, such as one that shows a loading screen first, has no client until a
 hook renders, so until then it gives the keyboard back to the host only
-through the hand-back's backstop. A test can't render a component that
-imports the generated hooks on `memoryTransport`, because they are bound to
-the WebView's transport. A helper that fakes the WebView for such a test, as
-Tauri's `mockIPC` fakes its IPC, is queued as a change of its own. A `*/` in
+through the hand-back's backstop. A `*/` in
 the doc comment of a field of the plugin's own type ends ts-rs's comment
 early, so the bindings fail their type check. ts-rs writes those comments
 without escaping them, so the fix is ts-rs's.
@@ -6576,6 +6574,109 @@ the derive that the owner chose. The bridge's type could have kept its name,
 the word's two senses.
 
 [History](decision-history.md#d128-generated-values-and-one-bindings-file)
+
+### D129. A fake WebView for a page's tests
+
+**Question and C++ Seam.** How does a test render a page's component that
+imports its hooks from the page's bindings, which use the WebView's transport?
+(D128) Not checked against C++.
+
+**Rust.** As Tauri's `@tauri-apps/api/mocks` does it, a test installs a fake
+of the plugin's window and clears it after each test.
+
+- **The window's client.** `webviewHooks` keeps the window's one client on the
+  window, as `window.__haptoClient`, with the transport that it was made on, as
+  Tauri keeps its state on `window.__TAURI_INTERNALS__`. So every set of hooks
+  made in a window shares one client, and a test reaches the client that the
+  bindings made. Bindings that Vite's hot reload evaluates again reuse the
+  window's client, so a hot reload makes no second client or keyboard watcher.
+  Each hook lists its client among its effects' dependencies, so a mounted hook
+  that renders after the window's client changed binds to the new one.
+  `webviewTransport` returns a `WebViewTransport`, whose `close` stops its
+  keyboard watcher, drops its listeners and removes its `window.__hapto`.
+- **The fake.** `mockWebView(options)` from `@hapto/page/mocks` installs a fake
+  `window.ipc` and returns a `NativeEnd`, the type of
+  `memoryTransport().native`. Its `send` delivers a message to the page, and
+  its `received` holds what the page sent, without the keyboard's hand-back,
+  which it tells by its text, as the native side does. Messages cross as JSON,
+  as in a WebView. The fake sends a snapshot of `options.params` and
+  `options.values` in reply to each `ready`, as `mockIPC` replies to each call,
+  so a component shows them before its first paint and a test reads them as
+  soon as `render` returns. A value given as `undefined` is left out. The fake
+  replies to each command with what `options.invoke` returns, one handler for
+  every command, as `mockIPC`'s callback does. What the handler returns, or
+  what its promise resolves to, is the result, and what it throws or rejects
+  with is the error, as is a result that JSON can't carry. With no handler,
+  every command fails. The fake replies to no write, so a test that checks how
+  a control shows the plugin's reply sends the state itself. A fake delivers
+  only while it is the window's `ipc`, so a reply that it sends after its test
+  ends reaches no later test's client. A hook that renders with no fake
+  installed makes a client whose messages reach nothing, so a test renders
+  after `mockWebView`.
+- **The reset.** `clearMocks()` closes the window's client and removes the fake
+  `ipc`, so the next hook that renders makes a new client, which sends `ready`
+  again. The client is abandoned, not disposed. It stops, and a command still
+  in flight never settles, as Tauri's `clearMocks` leaves its calls and as a
+  page's promises are left when its window closes. So a page that runs a
+  command without catching its error fails no test. `Client.dispose` still
+  rejects the pending commands of a client that a page or a test makes itself.
+  A test file calls `clearMocks` after each test, as with Tauri. `mockWebView`
+  closes the client first too, so a test starts with a new client even when the
+  test before it left one.
+- **The example.** The example gain's page has component tests on its real
+  bindings, in `examples/gain/page/src/Gain.test.tsx`, which CI's `page` lane
+  runs. Its components move from `main.tsx` to `Gain.tsx`, so a test imports
+  them without mounting the page. The template's page has no tests, as
+  create-tauri-app's templates have none.
+
+Open: messages cross as JSON, so a command that takes a `Channel` gets the
+channel's id as text, `__CHANNEL__:<id>`, where Tauri's mock hands its callback
+the `Channel` itself, and a test sends the channel's messages through the
+native end by hand. Channel ids count on from test to test, so a test reads its
+channel's id from the arguments. The fake's options aren't typed by the page's
+bindings, as `mockIPC`'s aren't, so the type check misses a renamed parameter,
+value or command, and a test fails only where an assertion depends on it. A
+page that makes its own client on `webviewTransport` keeps it across tests,
+because `clearMocks` closes only the window's client, so such a page tests on
+`memoryTransport`. The window's client outlives a hot reload, so it keeps a
+protocol failure, and the code of `@hapto/page` that made it when the package's
+own code changes, and either needs a full reload of the page.
+
+To confirm, the choices made beyond the owner's:
+
+- the name `mockWebView`, with one options object, where Tauri has
+  `mockIPC(cb, options)`, and the entry point `@hapto/page/mocks`
+- the returned `NativeEnd`, where Tauri returns nothing and its docs spy on
+  `invoke`
+- `mockWebView` clearing first, which `mockIPC` doesn't do
+- no window parameter, as Tauri's mocks take none
+- messages that cross as JSON, and `received` without the hand-back
+- the name `__haptoClient`, and `WebViewTransport`'s `close`
+- the exported `NativeEnd`, `WebViewTransport` and `MockOptions`
+- the fake's options as records keyed by id and key
+- a result of `undefined` sent as `null`, and a value of `undefined` left out
+- a missing handler that fails every command
+- a fake that replies to no write
+- the snapshot sent at once inside the page's send, while a command's reply
+  comes after it
+- the gain's components in `Gain.tsx`, and its test environment in its
+  `vite.config.ts`
+
+**Alternatives.** Each was compared with Tauri's way first. `clearMocks` could
+have reached the client through a registry in the package, or each test could
+have reset its modules and imported its component again. The test could have
+sent the snapshot itself, with `PROTOCOL_VERSION`, which the package would then
+export. The fake could have taken Tauri's shape, `mockIPC(invoke, { params,
+values })`, which every test that calls no command would pass a handler to.
+Commands could have had a map of functions typed by the bindings' `Commands`,
+or replies sent through the native end alone. The fake could have replied to
+each write with the state that it set, as a plugin does. `clearMocks` could
+have rejected the commands in flight, as `Client.dispose` does, which fails a
+test whose page runs a command without catching its error. The template's page
+could have had tests too, with vitest, jsdom and Testing Library in every new
+plugin's `devDependencies`, or only the docs could have shown one.
+
+[History](decision-history.md#d129-a-fake-webview-for-a-pages-tests)
 
 ## How to read this
 

@@ -84,7 +84,7 @@ python3 scripts/check-core-deps.py
 python3 scripts/check-comment-tags.py
 python3 scripts/check-decision-index.py
 cd page && npm ci && npm run typecheck && npm test
-cd examples/gain/page && npm ci && npm run typecheck && npm run build
+cd examples/gain/page && npm ci && npm run typecheck && npm test && npm run build
 ```
 
 These are the checks a change most often trips. Run the scripts with `python3`

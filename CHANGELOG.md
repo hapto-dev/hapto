@@ -11,6 +11,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- `page`: the window holds its page's one client, so every set of hooks that
+  `webviewHooks` makes in a window shares it.
+  `webviewTransport` returns a `WebViewTransport`, whose `close` stops its
+  keyboard watcher and removes `window.__hapto`.
 - **Breaking.** A page's values are the fields of a struct that derives
   `hapto_host::ValueFields`, each keyed by its field's name, which the plugin
   names with `const VALUES: Values = Values::fields::<MyValues>();` in its
@@ -260,6 +264,15 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `@hapto/page/mocks`, a fake of a plugin's window for a test of a page's
+  components, as Tauri's `@tauri-apps/api/mocks` fakes its IPC.
+  `mockWebView({ params, values, invoke })` sends the page a snapshot of those
+  parameters and values in reply to its `ready`, and replies to each command
+  with what `invoke` returns, as the callback of Tauri's `mockIPC` does. It
+  returns a `NativeEnd`, the native side's end, which sends the page messages
+  and records what the page sends. `clearMocks()` closes the window's client,
+  leaving its commands in flight unsettled, so the next test starts with a new
+  client. The example gain's page has component tests on it.
 - Long work as async commands, as Tauri has them. An `async fn` in the
   `#[hapto_host::commands]` block runs on a tokio runtime of two workers that
   Hapto starts once per plugin binary (`hapto_host::async_runtime`, with `spawn`

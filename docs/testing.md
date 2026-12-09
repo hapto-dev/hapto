@@ -32,7 +32,7 @@ scripts/run-benches.sh               # pull request, against the base; Linux, wi
 scripts/run-sequencer-tests.sh       # pull request; Linux, with virtme-ng and QEMU: the ALSA backend's sequencer tests, in a VM with a kernel that has the sequencer
 xvfb-run -a scripts/run-audio-server-tests.sh   # pull request; Linux, with PipeWire, WirePlumber and valgrind: the app's PipeWire client against a PipeWire of the script's own, which leaves the user's alone
 cd page && npm ci && npm run typecheck && npm test                   # pull request
-cd examples/gain/page && npm ci && npm run typecheck && npm run build   # pull request: the gain's page
+cd examples/gain/page && npm ci && npm run typecheck && npm test && npm run build   # pull request: the gain's page
 cargo test -p hapto-webview --features helper --test hidden_window -- --ignored   # by hand on Windows, in the macOS leg of `rust`, and in the linux and coverage lanes under xvfb-run: the page in a real WebView2, in WKWebView on the main thread, or in WebKitGTK through the page's helper, in windows never shown, except that on Linux two tests map theirs to read the page's pixels and send it keys through XTest
 cargo test -p hapto-example-gain --test page -- --ignored              # by hand, Windows, with the gain's page built: the same, for its page
 cargo build -p hapto-webview --features helper --bin hapto-webview-helper && xvfb-run -a cargo test -p hapto-standalone --features dev-host --test app   # by hand on Linux, and in the linux lane: the app and its dev host in Xvfb, with the helper that the build puts in the target folder
@@ -119,7 +119,7 @@ real-time sanitizer, which needs Linux.
 | `protocol shape history` (pull requests) | `crates/bridge/protocol-shape.txt` only gains lines against the base revision (see [Repository checks](#repository-checks)). |
 | `loom models` | The lock-free hand-offs are correct under every interleaving their atomics allow, and `scripts/run-loom.py` fails unless every model ran (section 3). |
 | `page`: Typecheck, Test | The page compiles against the committed generated types, and its tests pass. |
-| `page`: the gain's page | The example gain's page installs, type-checks against the package and the gain's generated bindings, and builds the page that the gain embeds. No lane compiles the gain with its page embedded. |
+| `page`: the gain's page | The example gain's page installs, type-checks against the package and the gain's generated bindings, passes its component tests on the package's fake WebView (`mockWebView`), and builds the page that the gain embeds. No lane compiles the gain with its page embedded. |
 | `JUCE adapter` (macOS, started by hand) | The example EQ builds through the adapter as VST3 and AU, at the JUCE commit `bench/` pins, and both the Rust library and the plugin binaries hold arm64 and x86_64. It does not load the plugin. |
 | `JUCE adapter` (Windows, started by hand) | The example EQ's VST3 build through the adapter passes the Steinberg validator, built from the VST3 SDK at the pinned commit, as the native `plugin validators` lane passes Hapto's own. Open: no lane runs MIDI through the adapter's own code, its SysEx split and join among it; the C interface's tests stand in for the plugin's side, and the MIDI probe built through the adapter checks it in a real host by hand. |
 | Nightly: `miri` | `hapto-host`'s tests, on Linux and on Windows, the core crates' unit tests and some integration tests find no undefined behaviour under Stacked Borrows and Tree Borrows (see [Miri](#miri)). |

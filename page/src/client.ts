@@ -87,6 +87,14 @@ export interface Client {
   dispose(): void;
 }
 
+/** A client that can also be abandoned, which only the window's client is,
+    so that a test's `clearMocks` fails none of its commands. */
+export interface AbandonableClient extends Client {
+  /** Stops listening to the transport, as `dispose` does, and leaves pending
+      invokes unsettled, as a page's promises are when its window closes. */
+  abandon(): void;
+}
+
 interface Pending {
   resolve(value: unknown): void;
   reject(reason: Error): void;
@@ -142,6 +150,12 @@ const READY_RETRY_MS = 1000;
     listening yet, so `ready` is sent again every second until a snapshot or a
     reject arrives, the client fails or it is disposed. */
 export function createClient(transport: Transport): Client {
+  return openClient(transport);
+}
+
+/** Creates a client as {@link createClient} does, which can also be
+    abandoned. */
+export function openClient(transport: Transport): AbandonableClient {
   const cache = new Map<string, ParamState>();
   const paramHandlers = new Map<string, Set<(state: ParamState) => void>>();
   const values = new Map<string, unknown>();
@@ -289,6 +303,16 @@ export function createClient(transport: Transport): Client {
     );
   }
 
+  // Stops the client, once, and returns whether this call stopped it.
+  function stop(): boolean {
+    if (disposed) return false;
+    disposed = true;
+    held.clear();
+    stopReadyRetry();
+    unlisten();
+    return true;
+  }
+
   function write(message: ParamWrite | ValueWrite | ComputedWrite): void {
     if (failed || disposed) return;
     if (ready && !flushing) transport.send(message);
@@ -347,12 +371,10 @@ export function createClient(transport: Transport): Client {
       return () => failureHandlers.delete(handler);
     },
     dispose() {
-      if (disposed) return;
-      disposed = true;
-      held.clear();
-      stopReadyRetry();
-      unlisten();
-      rejectAll(new Error("client disposed"));
+      if (stop()) rejectAll(new Error("client disposed"));
+    },
+    abandon() {
+      if (stop()) pending.clear();
     },
   };
 }

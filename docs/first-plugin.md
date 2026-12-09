@@ -462,7 +462,7 @@ cargo test -p hapto-example-gain
 The gain's editor is a page: a slider on the gain, which the page draws on
 `useControl`, a field for the label, a Learn button and
 the plugin's version, a small Vite and React app in
-[`examples/gain/page`](../examples/gain/page/src/main.tsx) on the `@hapto/page`
+[`examples/gain/page`](../examples/gain/page/src/Gain.tsx) on the `@hapto/page`
 hooks. The page imports them from bindings that the gain's standalone app
 writes from the gain's code, for `cargo hapto` (section 11), so they are typed
 by the gain's parameters, commands and values. Its
@@ -625,6 +625,39 @@ In Ardour, the host's single-key shortcuts, such as the space bar and Return,
 reach Ardour before a field on the page, until the user turns on the keyboard
 button in the plugin's window. Ardour treats every plugin editor that isn't
 built with GTK this way, so the page needs nothing of its own for it.
+
+The page's components have tests of their own, which need no plugin, in
+[`Gain.test.tsx`](../examples/gain/page/src/Gain.test.tsx). `mockWebView`
+from `@hapto/page/mocks` fakes the plugin's window, as Tauri's `mockIPC` fakes
+a Tauri app's Rust side. It replies to the page with the parameters and
+values that the test gives, replies to each command with what the test's
+`invoke` returns, and records what the page sends. `clearMocks` after each
+test closes the page's client, so the next test starts with a new one:
+
+```tsx
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+test("shows the gain and the version", async () => {
+  mockWebView({
+    params: { gain: { normalized: 0.5, text: "-24.0 dB" } },
+    invoke: (command) => (command === "version" ? "1.2.0" : null),
+  });
+  render(<Gain />);
+  await screen.findByText("v1.2.0");
+  expect(screen.getByText("-24.0 dB")).toBeTruthy();
+});
+```
+
+`npm test` in the page's folder runs them in jsdom, which the page's
+`vite.config.ts` names. A crate that `cargo hapto init` writes has no page
+tests. Its author adds them as the gain's page does: vitest, jsdom and Testing
+Library in the page's `devDependencies`, a `test` script that runs
+`vitest run`, `test: { environment: "jsdom" }` in `vite.config.ts`, and the
+components in a module of their own, which `main.tsx` mounts.
+[Testing a page](../page/README.md#testing-a-page) has the details.
 
 ## 10. Build and bundle the module
 

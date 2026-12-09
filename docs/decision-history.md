@@ -2227,6 +2227,45 @@ or unclear. All were fixed, and the owner chose these:
   does, is queued as a change of its own, in place of building it here or only
   describing the pattern.
 
+### D129. A fake WebView for a page's tests
+
+[The decision](decisions.md#d129-a-fake-webview-for-a-pages-tests)
+
+Queued on 2026-12-07 as P14, when the owner chose, after D128's second audit,
+to build a fake of the WebView for a component's tests as a change of its own.
+On 2026-12-08, before the build, the owner chose with Tauri's answers in hand.
+Tauri's `@tauri-apps/api/mocks` replaces the functions on
+`window.__TAURI_INTERNALS__`, and its `clearMocks` deletes them, because
+Tauri's `invoke` reads them at each call and keeps no state. A page's client
+keeps its snapshot and its held writes, and its transport keeps a keyboard
+watcher, so the fake had to reach them. The owner chose these:
+
+- The window holds its one client, which `clearMocks` closes, in place of a
+  registry in the package or a reset of the test's modules.
+- The fake answers `ready` with a snapshot of the test's parameters and values,
+  in place of a snapshot that the test sends.
+- One handler answers every command, as `mockIPC`'s callback does, in place of
+  a map of functions typed by the bindings or replies sent through the native
+  end.
+- The example gain's page has the component tests, in place of the template's
+  page too or the docs alone.
+
+On 2026-12-08 three reviewers audited the change before its pull request, one
+each for correctness, design and docs, and code quality and tests. They found
+that a mounted hook kept a closed client, because the hooks didn't list their
+client among their effects' dependencies, and that `clearMocks` rejected the
+commands in flight, which failed a test whose page runs a command without
+catching its error. They found that a value of `undefined`, or a result that
+JSON can't carry, failed the client, and that the fake told the hand-back apart
+more loosely than the native side does. They found that no test checked that
+closing stopped the client, and that the gain's tests left most of its label
+field untested. They also found a line over the docs' width, the claim that the
+snapshot shows at a component's first render, and prose that says the code
+answers or asks. All were fixed, and the owner chose this:
+
+- `clearMocks` leaves the commands in flight unsettled, as Tauri's mocks and a
+  closed window do, in place of rejecting them as `Client.dispose` does.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

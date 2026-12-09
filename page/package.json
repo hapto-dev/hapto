@@ -8,6 +8,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./mocks": "./src/mocks.ts",
     "./vite": {
       "types": "./vite/index.d.ts",
       "default": "./vite/index.js"
