@@ -167,6 +167,7 @@ comments never cite an id: they state the reason in words, and
 | D128 | [How does a page show the plugin's values and call its commands with types that follow the plugin's code, with nothing typed by hand? (D106, D126, D127)](#d128-generated-values-and-one-bindings-file) | As tauri-specta does it, through one generated file of bindings. A struct of the plugin's `Value<T>` fields derives `ValueFields`, each keyed by its field's name, and the plugin names it in `Plugin::VALUES`. The editor binds the struct with `Page::values`, which checks that it is the one named. The standalone app writes `hapto.ts`, which holds the parameter map, the `Commands` and `Values` types, the types they name and the page's hooks, whose client on the WebView is made when a hook first runs. | to confirm |
 | D129 | [How does a test render a page's component that imports its hooks from the page's bindings? (D128)](#d129-a-fake-webview-for-a-pages-tests) | As Tauri's mocks do it. The window holds its page's one client, which `clearMocks` closes, and `mockWebView` from `@hapto/page/mocks` fakes the window's `ipc`. The fake sends a snapshot of the test's parameters and values in reply to `ready`, and replies to each command through one handler, as Tauri's `mockIPC` does. | to confirm |
 | D130 | [Which MIDI 2.0 per-note controllers can a host send a plugin's notes? (D59, D116)](#d130-the-per-note-controllers-a-plugin-reads) | Those that the plugin declares in `PluginInfo::note_controllers`, beside VST3's six note expressions. A registered controller takes its name in MIDI 2.0, and an assignable one the plugin's title. The VST3 exporter lists each as a note expression after the six, under VST3's type for it, and doesn't list again a registered controller that one of the six stands for. A declared controller that the plugin sends goes out under the same type. Open: `Poly` keeps no assignable per-note controller, nor playing position or the piano profile's positions. | decided |
+| D131 | [How does a note's MIDI 2.0 attribute pass between a VST3 host and a plugin? (D59, D130)](#d131-a-notes-attribute-through-vst3) | As VST 3.8's integer note expression for the note's id, both ways, of type 203000 plus the attribute type for a note-on and 204000 plus it for a note-off, with the attribute's 16 bits in the value's low bits. The component reads it as a VST3 plugin that isn't public reads what Cubase 16 sends. A note-on has one attribute, so the host's takes it, and a tuning beside it comes as the note's own pitch. Open: the component doesn't implement `NoteOnOrchestralArticulation::IInfo`, which lists the articulations that a plugin plays. | decided |
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
@@ -1338,7 +1339,7 @@ one there and the old one here until its next block. A block longer than the
 setup promised plays in pieces.
 
 **MIDI.** For a plugin that takes MIDI, the host's events become MIDI 2.0
-packets (C5): a note-on, its tuning as its pitch attribute, a note-off, a note's
+packets (C5): a note-on and a note-off, each with its attribute (D131), a note's
 pressure, and a whole SysEx as 7-bit SysEx packets. A note-on at velocity 0
 becomes a note-off at the centre velocity, as the upgrade makes of MIDI 1.0's,
 because a host may turn MIDI 1.0's release into VST3 that way, and MIDI 2.0's
@@ -1386,8 +1387,10 @@ one, with its note expressions, once hosts are seen to keep them. A note's
 pressure goes out as a poly pressure event, and a note's per-note controllers
 that the component lists (D130) go out as note expressions, for a note its host
 named, with its absolute pitch as the tuning, from its note-on's pitch,
-which the component keeps for each such note. VST3 carries everything else only
-as MIDI 1.0 controllers, so it is downgraded by the specification's Default
+which the component keeps for each such note. A note-on's attribute goes out
+right after it and a note-off's right before it, but a note-on's pitch goes out
+as its tuning (D131). VST3 carries everything else only as MIDI 1.0
+controllers, so it is downgraded by the specification's Default
 Translation (D114): a controller, channel pressure, the bend, its low 7 bits
 first, and a program change, each a legacy controller event, as are the system
 messages VST3 numbers: quarter frame, song position, its low 7 bits first, song
@@ -1398,7 +1401,8 @@ joined from its packets in room the component makes when it is built, and kept
 until the next block, as the host reads its bytes until `process` returns. What
 VST3 has no event for is dropped, and counted inside the component for its
 tests, since no plugin or host reads the count: a note's pitch bend and its
-management, a note's own message for a note no host named, the timing clock and
+management, a note's own message or attribute for a note no host named, the
+timing clock and
 a reset, and unlisted per-note controllers. So is a packet on a group other
 than the first, a SysEx counted once, since VST3's one event bus has no groups:
 merged, a second group's middle C would go out as a second C4 on the first.
@@ -6916,7 +6920,8 @@ position or the piano profile's positions either, because `Expression::get`
 would read them as the channel controllers of the same numbers. So a voice
 can't read any of these through `Expression::get`. Open: VST 3.8 added
 `NoteExpressionIntValueEvent`, a note expression with a 64-bit value, which the
-component doesn't read, because no document says how a host scales it. Open:
+component reads only for a note's attribute (D131), because no document says
+how a host scales a per-note controller in it. Open:
 whether Cubase lists the declared controllers, sends them, and records the ones
 that the plugin sends, because the route hasn't been checked in a host yet.
 
@@ -6936,6 +6941,61 @@ VST3's type for it, listed or not, but a host would then receive a type
 without a title or a default value.
 
 [History](decision-history.md#d130-the-per-note-controllers-a-plugin-reads)
+
+### D131. A note's attribute through VST3
+
+**Question and C++ Seam.** How does a note's MIDI 2.0 attribute, such as an
+orchestral articulation, pass between a VST3 host and a plugin? (D59, D130) Not
+checked against C++.
+
+**Rust.** As VST 3.8's integer note expression for the note's id, both ways.
+
+- **The encoding.** VST 3.8.1 reserves note expression types 203000 to 203255
+  for a note-on's attribute and 204000 to 204255 for a note-off's, each 203000
+  or 204000 plus the attribute type, but says neither which event carries them
+  nor how its value holds the attribute. The component reads a note-on's
+  attribute as a VST3 plugin that isn't public reads what Cubase 16 sends, from
+  a `NoteExpressionIntValueEvent` of that type for the note's id, whose value
+  holds the attribute's 16 bits of data in its low bits. It reads a note-off's
+  attribute the same way.
+- **In.** The expression may come before or after its note's event in the
+  block, so the component reads a block's attributes before its notes. It keeps
+  256, note-ons' and note-offs' together, and counts any past that as dropped.
+  Attribute type 0 is no attribute, which the component skips. Of the others,
+  the last one for a note's event wins. An attribute for no host id is lost,
+  and so is one that comes in another block than its note's event. A note-on at
+  velocity 0, which ends its note, takes the attribute that the host gives a
+  note-off.
+- **A tuning beside it.** A MIDI 2.0 note-on has one attribute. A tuned
+  note-on without the host's attribute takes its tuning as its pitch attribute.
+  With one, the host's attribute takes the slot, and the tuning comes right
+  after the note-on as the note's own pitch, Pitch 7.25 (3), so a voice hears
+  both. A plugin that reads only the note-on's pitch, or that sends the note-on
+  on alone, has the key without the tuning. A note's tuning expressions move it
+  from its tuning, or from the host's pitch attribute where it has none.
+- **Out.** A note-on's attribute other than a pitch goes out right after it, as
+  the same expression, and a note-off's attribute right before it, while its
+  note still sounds, for a note with a host id. A note-on's pitch goes out as
+  its tuning. An attribute for a note that the plugin made up is lost and
+  counted, because VST3 has no note to put it on.
+
+Open: the component doesn't implement `NoteOnOrchestralArticulation::IInfo`,
+which a host calls to list the articulations that a plugin plays. Whether a
+plugin's list is fixed or changes at run time is a decision of its own. Open:
+`hapto-midi` gives a plugin no way to set an attribute other than a pitch on a
+note that it makes, so only a note that a plugin passes on carries one out.
+Open: none of this has been checked with Cubase 16 and a Hapto plugin, so
+whether Cubase sends a note-off's attribute, and records the ones that a plugin
+sends, is open too.
+
+**Alternatives.** The tuning could keep the slot and the host's attribute be
+dropped, or the attribute take it and the tuning be dropped, and each loses
+what the host sent. The component could carry a note-on's attribute alone, but
+the SDK reserves a note-off's types beside it. `IInfo` could come with this,
+from a fixed list in `PluginInfo`, but a sampler's articulations follow what it
+has loaded.
+
+[History](decision-history.md#d131-a-notes-attribute-through-vst3)
 
 ## How to read this
 

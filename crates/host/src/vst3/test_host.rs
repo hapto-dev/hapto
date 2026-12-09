@@ -17,10 +17,10 @@ use ::vst3::Steinberg::Vst::{
     IComponentHandler2Trait, IComponentHandlerTrait, IComponentTrait, IEditController,
     IEditControllerTrait, IEventList, IEventListTrait, IMidiMapping, IMidiMappingTrait,
     IParamValueQueue, IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait,
-    LegacyMIDICCOutEvent, MediaTypes_, NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent,
-    ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_, PolyPressureEvent,
-    ProcessData, ProcessModes_, ProcessSetup as VstSetup, SpeakerArr, SpeakerArrangement,
-    String128, SymbolicSampleSizes_,
+    LegacyMIDICCOutEvent, MediaTypes_, NoteExpressionIntValueEvent, NoteExpressionValueEvent,
+    NoteOffEvent, NoteOnEvent, ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_,
+    PolyPressureEvent, ProcessData, ProcessModes_, ProcessSetup as VstSetup, SpeakerArr,
+    SpeakerArrangement, String128, SymbolicSampleSizes_,
 };
 #[cfg(test)]
 use ::vst3::Steinberg::Vst::{
@@ -47,7 +47,7 @@ use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 
 use super::component::{Clock, Component};
 use super::events::{
-    DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
+    DATA, EXPRESSION, INT_EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
 use super::factory::Factory;
 use super::text::{copy_utf16, read_utf16};
@@ -2098,6 +2098,19 @@ pub enum BusEvent<'a> {
         /// From 0 to 1, as VST3 normalizes it.
         value: f64,
     },
+    /// A note expression with an integer value, which VST 3.8 uses for a
+    /// note's MIDI 2.0 attribute.
+    IntExpression {
+        /// The frame of the block.
+        offset: i32,
+        /// The host's id for the note.
+        id: i32,
+        /// VST3's type, such as 203016 for a note-on's attribute of type
+        /// 0x10.
+        kind: u32,
+        /// Its value, whose low 16 bits hold an attribute's data.
+        value: u64,
+    },
     /// A whole SysEx message.
     SysEx {
         /// The frame of the block.
@@ -2176,6 +2189,16 @@ impl<'a> BusEvent<'a> {
                     value: value.value,
                 }
             }
+            INT_EXPRESSION => {
+                // SAFETY: the type says which of the union's fields is set.
+                let value = unsafe { event.__field0.noteExpressionIntValue };
+                BusEvent::IntExpression {
+                    offset,
+                    id: value.noteId,
+                    kind: value.typeId,
+                    value: value.value,
+                }
+            }
             DATA => {
                 // SAFETY: the type says which of the union's fields is set.
                 let size = unsafe { event.__field0.data }.size as usize;
@@ -2200,6 +2223,10 @@ impl<'a> BusEvent<'a> {
 
     /// Converts the event to VST3's form, with its bytes borrowed for as long
     /// as `self`'s are.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each arm builds one of VST3's event structs"
+    )]
     fn to_vst(self) -> Event {
         let mut event = blank(0, 0);
         match self {
@@ -2264,6 +2291,20 @@ impl<'a> BusEvent<'a> {
                 event.sampleOffset = offset;
                 event.r#type = EXPRESSION;
                 event.__field0.noteExpressionValue = NoteExpressionValueEvent {
+                    typeId: kind,
+                    noteId: id,
+                    value,
+                };
+            }
+            BusEvent::IntExpression {
+                offset,
+                id,
+                kind,
+                value,
+            } => {
+                event.sampleOffset = offset;
+                event.r#type = INT_EXPRESSION;
+                event.__field0.noteExpressionIntValue = NoteExpressionIntValueEvent {
                     typeId: kind,
                     noteId: id,
                     value,

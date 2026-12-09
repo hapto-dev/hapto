@@ -1,0 +1,140 @@
+//! A note's MIDI 2.0 attribute as VST 3.8 carries it, in an integer note
+//! expression for the note's host id.
+//!
+//! The expression's type is 203000 plus the attribute type for a note-on, or
+//! 204000 plus it for a note-off, and the low 16 bits of its value hold the
+//! attribute's data. VST 3.8.1 reserves the types, but says neither which
+//! event carries them nor how its value holds the data, so the component reads
+//! them as a VST3 plugin that isn't public reads what Cubase 16 sends.
+//!
+//! The expression may come before or after its note's event in the same
+//! block, so the component reads a block's attributes before its notes. Type
+//! 203000 is a note-on without an attribute, which the component skips. Of the
+//! others, the last one for a note's event wins. One that comes in another
+//! block than its note's event is lost.
+
+// A panic in audio-path code ends the host, so these lints reject indexing,
+// unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
+// its reason in an `#[expect]`.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::arithmetic_side_effects
+    )
+)]
+
+use ::vst3::Steinberg::Vst::{Event, NoteExpressionTypeIDs_};
+use ::vst3::Steinberg::int32;
+use hapto_ump::Attribute;
+
+use super::super::events::INT_EXPRESSION;
+
+/// How many attributes a block's notes can take, note-ons' and note-offs'
+/// together, which is as many as the notes that the decoder keeps.
+const ROOM: usize = hapto_midi::NOTES;
+
+/// Which of a note's events an attribute belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Edge {
+    /// The note-on.
+    On,
+    /// The note-off.
+    Off,
+}
+
+impl Edge {
+    /// Returns VST3's type for this event's attribute of type 0, where the
+    /// event's types start.
+    fn start(self) -> u32 {
+        match self {
+            Edge::On => NoteExpressionTypeIDs_::kMidi2NoteOnAttributeStart,
+            Edge::Off => NoteExpressionTypeIDs_::kMidi2NoteOffAttributeStart,
+        }
+    }
+}
+
+/// Returns the event and the attribute that an integer note expression of
+/// VST3's type `type_id` and `value` carries, or `None` for another type or
+/// for attribute type 0.
+pub(super) fn decode(type_id: u32, value: u64) -> Option<(Edge, Attribute)> {
+    let (edge, kind) = [Edge::On, Edge::Off].into_iter().find_map(|edge| {
+        let kind = u8::try_from(type_id.checked_sub(edge.start())?).ok()?;
+        Some((edge, kind))
+    })?;
+    let data = (value & 0xFFFF) as u16;
+    (kind != 0).then_some((edge, Attribute { kind, data }))
+}
+
+/// Returns VST3's type and the value of the integer note expression that
+/// carries `attribute` on a note's `edge`, or `None` for no attribute.
+pub(super) fn encode(edge: Edge, attribute: Attribute) -> Option<(u32, u64)> {
+    (attribute.kind != 0).then(|| {
+        let type_id = edge.start().saturating_add(u32::from(attribute.kind));
+        (type_id, u64::from(attribute.data))
+    })
+}
+
+/// The attributes that a block's integer note expressions give its notes,
+/// each under its note's host id and event.
+pub(super) struct Attributes {
+    found: [((int32, Edge), Attribute); ROOM],
+    len: usize,
+}
+
+impl Attributes {
+    /// Reads the attributes among a block's `events`, and returns them with
+    /// how many didn't fit.
+    pub(super) fn read(events: impl Iterator<Item = Event>) -> (Attributes, u32) {
+        let mut attributes = Attributes {
+            found: [((0, Edge::On), Attribute::NONE); ROOM],
+            len: 0,
+        };
+        let mut lost = 0_u32;
+        for event in events.filter(|event| event.r#type == INT_EXPRESSION) {
+            // SAFETY: the type says which of the union's fields is set.
+            let expression = unsafe { event.__field0.noteExpressionIntValue };
+            let Some((edge, attribute)) = decode(expression.typeId, expression.value) else {
+                continue;
+            };
+            if expression.noteId >= 0 && !attributes.keep(expression.noteId, edge, attribute) {
+                lost = lost.saturating_add(1);
+            }
+        }
+        (attributes, lost)
+    }
+
+    /// Keeps `attribute` for the `edge` of the note with host id `id`, in
+    /// place of an earlier one, or returns false if there is no room.
+    fn keep(&mut self, id: int32, edge: Edge, attribute: Attribute) -> bool {
+        let len = self.len;
+        if let Some(entry) = self
+            .found
+            .iter_mut()
+            .take(len)
+            .find(|(found, _)| *found == (id, edge))
+        {
+            entry.1 = attribute;
+            return true;
+        }
+        let Some(entry) = self.found.get_mut(len) else {
+            return false;
+        };
+        *entry = ((id, edge), attribute);
+        self.len = len.saturating_add(1);
+        true
+    }
+
+    /// Returns the attribute that the block gives the `edge` of the note with
+    /// host id `id`, if any.
+    pub(super) fn get(&self, id: int32, edge: Edge) -> Option<Attribute> {
+        self.found
+            .iter()
+            .take(self.len)
+            .find(|(found, _)| *found == (id, edge))
+            .map(|&(_, attribute)| attribute)
+    }
+}

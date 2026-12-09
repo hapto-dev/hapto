@@ -7,6 +7,9 @@
 //! channel and key, and the expression module says which per-note controller
 //! each type becomes.
 //!
+//! A note-on and a note-off take the MIDI 2.0 attributes that the attribute
+//! module reads from the block's integer note expressions.
+//!
 //! A note-on at velocity 0 ends the note on its key, as MIDI 1.0 reads one,
 //! because a host may turn MIDI 1.0's release into VST3 that way. MIDI 2.0
 //! reads it as a note, which would sound one that nobody played.
@@ -54,6 +57,7 @@ use hapto_ump::{Attribute, ChannelMessage, ChannelVoice, Midi1Message, Midi1Voic
 use super::super::events::{
     DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
+use super::attribute::{Attributes, Edge};
 use super::expression::Expression;
 use super::pool::{Pool, PoolProxy};
 use crate::Plugin;
@@ -590,7 +594,8 @@ pub(super) unsafe fn event_count(events: ComRef<'_, IEventList>) -> usize {
 /// Chords, scales, text and the rest carry nothing a plugin reads. `notes` is
 /// `None` while the main thread holds them, which no host causes during
 /// processing, and a note expression then finds no note. Once the block has
-/// no room, the events left are counted as dropped.
+/// no room, the events left are counted as dropped, and so are the attributes
+/// past those that a block keeps.
 ///
 /// # Safety
 ///
@@ -604,28 +609,45 @@ pub(super) unsafe fn read_events(
 ) {
     // SAFETY: the caller's contract, for each call below.
     let count = unsafe { event_count(events) };
+    let block = (0..count).filter_map(|index| {
+        // SAFETY: as above.
+        unsafe { event_at(events, index) }
+    });
+    let (attributes, lost) = Attributes::read(block);
+    midi.add_dropped(lost);
     for index in 0..count {
         if !midi.has_room() {
             midi.add_dropped(u32::try_from(count.saturating_sub(index)).unwrap_or(u32::MAX));
             break;
         }
         let after = count.saturating_sub(index).saturating_sub(1);
-        let mut event = blank(0, 0);
-        let Ok(index) = int32::try_from(index) else {
-            break;
-        };
-        // SAFETY: as above, and `event` has room for one event.
-        if unsafe { events.getEvent(index, &mut event) } != kResultOk || event.busIndex != 0 {
+        // SAFETY: as above.
+        let Some(event) = (unsafe { event_at(events, index) }) else {
             continue;
-        }
+        };
+        let notes = notes.as_deref_mut();
         // SAFETY: by the caller's contract, a SysEx event's bytes are alive
         // until this call returns.
-        unsafe { read_event(&event, after, declared, notes.as_deref_mut(), midi) };
+        unsafe { read_event(&event, after, &attributes, declared, notes, midi) };
     }
 }
 
+/// Returns the event at `index` of `events`, or `None` for one that the host
+/// doesn't give or that is on a bus other than the event bus.
+///
+/// # Safety
+///
+/// `events` is alive until this call returns.
+unsafe fn event_at(events: ComRef<'_, IEventList>, index: usize) -> Option<Event> {
+    let index = int32::try_from(index).ok()?;
+    let mut event = blank(0, 0);
+    // SAFETY: the caller's contract, and `event` has room for one event.
+    let got = unsafe { events.getEvent(index, &mut event) };
+    (got == kResultOk && event.busIndex == 0).then_some(event)
+}
+
 /// Reads one event, as [`read_events`] does, with `after` events still to
-/// read.
+/// read and the block's `attributes` for its notes.
 ///
 /// # Safety
 ///
@@ -634,6 +656,7 @@ pub(super) unsafe fn read_events(
 unsafe fn read_event(
     event: &Event,
     after: usize,
+    attributes: &Attributes,
     declared: &[NoteController],
     notes: Option<&mut Notes>,
     midi: &mut MidiIn<'_>,
@@ -643,14 +666,23 @@ unsafe fn read_event(
         NOTE_ON => {
             // SAFETY: the type says which of the union's fields is set.
             let on = unsafe { event.__field0.noteOn };
-            note_on(&on, offset, notes, midi);
+            note_on(&on, offset, attributes, notes, midi);
         }
         NOTE_OFF => {
             // SAFETY: as above.
             let off = unsafe { event.__field0.noteOff };
             if let Some((channel, key)) = place(off.channel, off.pitch) {
                 let velocity = sixteen(off.velocity);
-                note_off(offset, (channel, key), velocity, off.noteId, notes, midi);
+                let attribute = attributes.get(off.noteId, Edge::Off);
+                note_off(
+                    offset,
+                    (channel, key),
+                    velocity,
+                    attribute,
+                    off.noteId,
+                    notes,
+                    midi,
+                );
             }
         }
         POLY_PRESSURE => {
@@ -760,36 +792,52 @@ fn send(midi: &mut MidiIn<'_>, offset: u32, channel: u8, id: int32, message: Cha
     });
 }
 
-/// Pushes a note-on with its tuning as its pitch attribute, and keeps the
-/// note for its expressions.
-fn note_on(on: &NoteOnEvent, offset: u32, notes: Option<&mut Notes>, midi: &mut MidiIn<'_>) {
+/// Pushes a note-on with the host's attribute from `attributes`, or with its
+/// tuning as its pitch attribute where the host gave none, and keeps the note
+/// for its expressions.
+///
+/// A note-on has one attribute, so a tuning beside the host's attribute
+/// follows the note-on as the note's own pitch, at the same frame. A plugin
+/// that reads only the note-on's pitch, or that sends the note-on on alone,
+/// then has the key without the tuning.
+fn note_on(
+    on: &NoteOnEvent,
+    offset: u32,
+    attributes: &Attributes,
+    notes: Option<&mut Notes>,
+    midi: &mut MidiIn<'_>,
+) {
     let Some((channel, key)) = place(on.channel, on.pitch) else {
         return;
     };
     let velocity = sixteen(on.velocity);
     // A host may turn MIDI 1.0's release into a note-on at velocity 0, which
     // MIDI 2.0 reads as a note that nobody played, so it ends the note on its
-    // key as MIDI 1.0 reads it, with the velocity that the upgrade gives one.
+    // key as MIDI 1.0 reads it, with the velocity that the upgrade gives one
+    // and the attribute that the host gives a note-off.
     if velocity == 0 {
+        let attribute = attributes.get(on.noteId, Edge::Off);
         note_off(
             offset,
             (channel, key),
             RELEASE_VELOCITY,
+            attribute,
             on.noteId,
             notes,
             midi,
         );
         return;
     }
-    let cents = if on.tuning.is_finite() {
+    let tuning = if on.tuning.is_finite() {
         on.tuning
     } else {
         0.0
     };
-    let attribute = if cents == 0.0 {
-        Attribute::NONE
-    } else {
-        Attribute::pitch(f64::from(key) + f64::from(cents) / 100.0)
+    let tuned = (tuning != 0.0).then(|| f64::from(key) + f64::from(tuning) / 100.0);
+    let (attribute, pitch) = match (attributes.get(on.noteId, Edge::On), tuned) {
+        (Some(attribute), tuned) => (attribute, tuned),
+        (None, Some(tuned)) => (Attribute::pitch(tuned), None),
+        (None, None) => (Attribute::NONE, None),
     };
     let message = ChannelMessage::NoteOn {
         note: key,
@@ -797,6 +845,20 @@ fn note_on(on: &NoteOnEvent, offset: u32, notes: Option<&mut Notes>, midi: &mut 
         attribute,
     };
     send(midi, offset, channel, on.noteId, message);
+    if let Some(pitch) = pitch {
+        let message = ChannelMessage::RegisteredPerNoteController {
+            note: key,
+            index: ChannelMessage::PER_NOTE_PITCH,
+            value: scale::pitch_7_25(pitch),
+        };
+        send(midi, offset, channel, on.noteId, message);
+    }
+    // The note's expressions move it from its tuning, or from the host's pitch
+    // attribute where it has no tuning.
+    let cents = match attribute.semitones() {
+        Some(semitones) if tuned.is_none() => ((semitones - f64::from(key)) * 100.0) as f32,
+        _ => tuning,
+    };
     if let Some(notes) = notes.filter(|_| on.noteId >= 0) {
         notes.start(Named {
             id: on.noteId,
@@ -807,12 +869,14 @@ fn note_on(on: &NoteOnEvent, offset: u32, notes: Option<&mut Notes>, midi: &mut 
     }
 }
 
-/// Pushes a note-off for `place`, its channel and key, under the host's note
-/// `id`, and marks the note ended in the table.
+/// Pushes a note-off for `place`, its channel and key, at `velocity` and
+/// with the host's `attribute`, under the host's note `id`, and marks the
+/// note ended in the table.
 fn note_off(
     offset: u32,
     (channel, key): (u8, u8),
     velocity: u16,
+    attribute: Option<Attribute>,
     id: int32,
     notes: Option<&mut Notes>,
     midi: &mut MidiIn<'_>,
@@ -820,7 +884,7 @@ fn note_off(
     let message = ChannelMessage::NoteOff {
         note: key,
         velocity,
-        attribute: Attribute::NONE,
+        attribute: attribute.unwrap_or(Attribute::NONE),
     };
     send(midi, offset, channel, id, message);
     if let Some(notes) = notes {

@@ -288,8 +288,9 @@ attributes on the module or the function. The lints are `indexing_slicing`,
 are the UMP readers and event list, learn's dispatch, and the parameter store
 and its host event queue. The rest are the exporter core's process path,
 automation walk and channel staging (`crates/host/src/boundary/channels.rs`),
-the VST3 exporter's MIDI in and out, its note expressions and its pool, the
-Audio Units exporter's render (`crates/host/src/au/render.rs`) and MIDI queue
+the VST3 exporter's MIDI in and out, its note expressions, its pool and a
+note's attributes, the Audio Units exporter's render
+(`crates/host/src/au/render.rs`) and MIDI queue
 (`crates/host/src/boundary/queue.rs`), the MIDI crate's decoder, block lists and
 encoder, the devices crate's rings, reader and writer, and the example EQ's
 filters and block. A site that cannot fail says why in an `#[expect(..., reason

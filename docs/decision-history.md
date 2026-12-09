@@ -2438,6 +2438,46 @@ controller on already declares it to receive it. Built the same day, the out
 path finds each controller among the types that the component lists, so the
 six and the declared ones go out the same way.
 
+### D131. A note's attribute through VST3
+
+[The decision](decisions.md#d131-a-notes-attribute-through-vst3)
+
+Planned on 2026-12-08, after SDK 3.8.1 brought note expression types for a
+note's attributes. The plan was to probe Cubase first, because Steinberg
+documents neither the event that carries an attribute nor how its 16 bits are
+encoded. On 2026-12-09 the owner pointed instead to a VST3 plugin that isn't
+public, which reads what Cubase 16 sends. It reads a note-on's attribute from
+an integer note expression of type 203000 plus the attribute type, with the
+data in the value's low 16 bits, and finds a block's attributes first, because
+one may come after its note-on. Steinberg's Host Checker sample, in SDK 3.8.1,
+branches on the same types inside its case for that event. Before the build,
+the owner chose:
+
+- A tuned note-on with the host's attribute takes the attribute, and its tuning
+  comes as the note's per-note pitch, in place of the tuning keeping the slot or
+  being dropped.
+- `NoteOnOrchestralArticulation::IInfo` becomes a change of its own, because
+  Cubase sends attributes without it, and a sampler's articulations follow what
+  it has loaded, which a fixed list may not fit.
+- A note-off's attribute goes both ways too, under 204000 plus the attribute
+  type, though the private plugin carries a note-on's alone.
+
+Built the same day. A probe build that writes every raw VST3 event to a file
+was made for Cubase and not run, so the hand checks in Cubase stay open.
+
+An audit by three reviewers, the same day, found that a note-off's pitch
+attribute goes out, though the docs said that no pitch does, and that attribute
+type 0 doesn't clear an earlier attribute, as in the private plugin. The docs
+now say both. It found that a host's pitch attribute left a note's tuning
+expressions moving it from its key, so they now move it from that pitch, and
+that a note-on at velocity 0 dropped its attributes, so it now takes the host's
+note-off attribute. A note-off's attribute now goes out before it, while its
+note still sounds, and the record says that the encoding comes from the private
+plugin, not from a check in Cubase. The audit also found that a plugin that
+reads only a note-on's pitch, or sends the note-on on alone, loses a tuning
+that the host's attribute moved to the note's own pitch, which the record now
+states.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

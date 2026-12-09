@@ -281,6 +281,11 @@ Nothing is released yet. Not built: the CLAP exporter.
 - The VST3 exporter sends a plugin's declared per-note controllers to the host
   as note expressions, under the types that it lists, for a note that the host
   named. A per-note controller that it doesn't list is still dropped.
+- The VST3 exporter carries a note-on's and a note-off's MIDI 2.0 attribute,
+  such as an orchestral articulation, in and out as VST 3.8's integer note
+  expression, in the form that Cubase 16 sends a note-on's. A tuned note-on with
+  the host's attribute takes the attribute, and its tuning comes as the note's
+  per-note pitch. The VST3 test host's `BusEvent` gains `IntExpression`.
 - A note's registered controller shows its MIDI 2.0 name in its line, so
   controller 12 reads as playing position, not as MIDI 1.0's effect
   control 1.
