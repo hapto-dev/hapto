@@ -1948,7 +1948,8 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d127-long-work-as-async-commands)
 
-- `crates/host/src/async_runtime.rs`: module, `spawn`, `spawn_blocking`, `JoinHandle`, `JoinHandle::abort`, `JoinError`, `Why`, `enter`, `runtime`
+- `crates/host/src/async_runtime.rs`: module, `spawn`, `spawn_blocking`, `JoinHandle`, `JoinHandle::abort`, `JoinError`, `Why`, `enter`, `MAX_BLOCKING_THREADS`, `runtime`, `builder`
+- test `crates/host/src/async_runtime.rs`: `blocking_work_runs_on_at_most_eight_threads_at_once`
 - `crates/host/src/engine/module.rs`: module, `keep_loaded`
 - `crates/host/src/mailbox.rs`: module, `Returned`, `Mailbox`, `Mailbox::check`, `Mailbox::post`, `Mailbox::send_back`, `Mailbox::take_steps`, `Mailbox::take_returned`, `Mailbox::number`, `Mailbox::track`, `Mailbox::untrack`, `Mailbox::is_closed`, `Mailbox::wake_on_arrival`, `Mailbox::close`, `WakeOnArrival`, `Closable`
 - `crates/host/src/handle.rs`: module, `run_posted`, `PluginHandle`, `PluginHandle::of`, `PluginHandle::with`, `PluginHandle::post`, `downcast`, `Ended`

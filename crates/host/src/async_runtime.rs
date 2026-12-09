@@ -11,6 +11,13 @@
 //! workers until the process ends, so Hapto keeps their number small where
 //! Tauri takes one for each core.
 //!
+//! Blocking work runs on at most eight threads at once, where tokio allows
+//! 512, because the plugin is a guest in the host's process, beside the
+//! host's own threads and every other plugin's. Work past the eighth waits in
+//! a queue for a free thread, so a kit of 300 files, each decoded with its own
+//! [`spawn_blocking`], loads eight files at a time on eight threads, not on
+//! 300.
+//!
 //! An async command runs on the runtime already, so its code may call tokio's
 //! own functions, such as `tokio::time::sleep`, and crates built on tokio work
 //! in it. A plugin that calls tokio's functions depends on `tokio` itself,
@@ -255,6 +262,10 @@ pub(crate) fn enter() -> EnterGuard<'static> {
     runtime().enter()
 }
 
+/// The most threads that [`spawn_blocking`]'s work runs on at once, which
+/// the module's doc explains.
+const MAX_BLOCKING_THREADS: usize = 8;
+
 /// Returns the runtime, which the first call starts.
 pub(crate) fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
@@ -263,11 +274,73 @@ pub(crate) fn runtime() -> &'static Runtime {
         // ends, so the module must stay loaded under them.
         #[cfg(hapto_exporter)]
         crate::engine::module::keep_loaded();
-        Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .thread_name("hapto-async")
+        builder()
             .build()
             .expect("the system gives the async runtime its threads")
     })
+}
+
+/// Returns the builder of the runtime, with its threads set.
+fn builder() -> Builder {
+    let mut builder = Builder::new_multi_thread();
+    builder
+        .worker_threads(2)
+        .max_blocking_threads(MAX_BLOCKING_THREADS)
+        .enable_all()
+        .thread_name("hapto-async");
+    builder
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex, PoisonError};
+
+    use hapto_testkit::sync::PATIENCE;
+
+    use super::builder;
+
+    #[test]
+    fn blocking_work_runs_on_at_most_eight_threads_at_once() {
+        // The runtime names each thread on the thread that starts it, before
+        // the start returns, so the count of names is the count of threads.
+        let started = Arc::new(AtomicUsize::new(0));
+        let runtime = builder()
+            .thread_name_fn({
+                let started = Arc::clone(&started);
+                move || {
+                    started.fetch_add(1, Ordering::Relaxed);
+                    "hapto-async".to_owned()
+                }
+            })
+            .build()
+            .expect("the system gives the runtime its threads");
+        let workers = started.load(Ordering::Relaxed);
+
+        // Each piece of work holds its thread until the gate opens, so while
+        // they are started no thread is free to take a second piece, and a
+        // runtime with no ceiling starts a thread for each.
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let works: Vec<_> = (0..16)
+            .map(|_| {
+                let gate = Arc::clone(&gate);
+                runtime.spawn_blocking(move || {
+                    let (open, opened) = &*gate;
+                    let open = open.lock().unwrap_or_else(PoisonError::into_inner);
+                    let _ = opened.wait_timeout_while(open, PATIENCE, |open| !*open);
+                })
+            })
+            .collect();
+        let blocking = started.load(Ordering::Relaxed) - workers;
+
+        let (open, opened) = &*gate;
+        *open.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        opened.notify_all();
+        runtime.block_on(async {
+            for work in works {
+                work.await.expect("the work waited its turn and ran");
+            }
+        });
+        assert_eq!(blocking, 8, "the threads that 16 pieces of work started");
+    }
 }

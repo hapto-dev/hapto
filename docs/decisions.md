@@ -6253,7 +6253,9 @@ streams progress through a channel that the page passes.
   `async_runtime` is. Tauri takes a worker for each core, but a host runs many
   plugins in one process, and each plugin's runtime keeps its workers until the
   process ends, so Hapto keeps two. Blocking work goes to `spawn_blocking`'s
-  threads, which start as they are needed and end when they are idle. `spawn`
+  threads, which start as they are needed and end when they are idle. At most
+  eight run at once, where tokio allows 512, because a plugin is a guest in the
+  host's process, and work past them waits in a queue for a free thread. `spawn`
   and `spawn_blocking` start work on the runtime from code that doesn't run on
   it, and return a `JoinHandle`, whose `JoinError` holds a panic's message and
   converts into a `String`, so `?` passes it on. Tauri's `block_on` and its

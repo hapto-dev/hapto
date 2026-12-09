@@ -404,9 +404,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   write may arrive here, and so may the C interface's `get`, which the JUCE
   adapter's parameter reads call there ([the C interface][cabi]). The audio
   thread reads parameter values straight from the set's atomic cells.
-- Hapto's runtime: two worker threads and a pool of blocking threads for each
-  plugin binary, which run the async commands' futures and the work that they
-  start (`async_runtime.rs`). They never touch the plugin, which they reach
+- Hapto's runtime: two worker threads and at most eight blocking threads for
+  each plugin binary, which run the async commands' futures and the work that
+  they start (`async_runtime.rs`). They never touch the plugin, which they reach
   through a handle whose closures run at the tick
   ([long work as async commands][async]). They run until the process ends, so
   on Windows and Linux the runtime's start keeps a VST3 module or a build for
