@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 
+use hapto_params::audio_thread;
 use serde_json::Value as Json;
 use tokio::task::AbortHandle;
 
@@ -279,6 +280,12 @@ impl<T> Closable<T> {
 
 /// Locks `mutex`. Nothing panics while one of the mailbox's locks is held, so
 /// a poisoned lock still holds whole data.
+///
+/// # Panics
+///
+/// In a debug build, on the audio thread, which must not wait on a lock. A
+/// handle's send, a channel's send, `is_closed` and drop all lock here.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    audio_thread::assert_not_here("a PluginHandle or Channel call");
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

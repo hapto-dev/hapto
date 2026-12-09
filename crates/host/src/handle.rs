@@ -280,7 +280,14 @@ mod tests {
     use std::sync::Arc;
     use std::task::{Context, Poll, Waker};
 
+    #[cfg(debug_assertions)]
+    use hapto_params::audio_thread;
+    #[cfg(debug_assertions)]
+    use hapto_testkit::contract::expect_contract_panic;
+
     use super::{Ended, PluginHandle, run_posted};
+    #[cfg(debug_assertions)]
+    use crate::ipc::Channel;
     use crate::mailbox::Mailbox;
 
     /// Polls `future` once, as a test that must not wait does.
@@ -351,5 +358,25 @@ mod tests {
     fn a_handle_of_another_plugin_is_refused_where_it_is_made() {
         let mailbox = Arc::new(Mailbox::new::<Counter>());
         let _ = PluginHandle::<u32>::new(mailbox);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_handle_or_a_channel_is_refused_on_the_audio_thread() {
+        let (handle, mailbox) = handle();
+        let channel = Channel::<u32>::open(&mailbox);
+        let refused = "a PluginHandle or Channel call must not run on the audio thread";
+        let _audio = audio_thread::enter();
+        expect_contract_panic(refused, || {
+            let _ = handle.post(|counter| counter.0.push(1));
+        });
+        expect_contract_panic(refused, || drop(handle.with(|counter| counter.0.push(2))));
+        expect_contract_panic(refused, || {
+            let _ = channel.send(3);
+        });
+        expect_contract_panic(refused, || {
+            let _ = channel.is_closed();
+        });
+        expect_contract_panic(refused, || drop(channel));
     }
 }

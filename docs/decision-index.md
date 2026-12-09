@@ -1951,9 +1951,9 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/async_runtime.rs`: module, `spawn`, `spawn_blocking`, `JoinHandle`, `JoinHandle::abort`, `JoinError`, `Why`, `enter`, `MAX_BLOCKING_THREADS`, `runtime`, `builder`
 - test `crates/host/src/async_runtime.rs`: `blocking_work_runs_on_at_most_eight_threads_at_once`
 - `crates/host/src/engine/module.rs`: module, `keep_loaded`
-- `crates/host/src/mailbox.rs`: module, `Returned`, `Mailbox`, `Mailbox::check`, `Mailbox::post`, `Mailbox::send_back`, `Mailbox::take_steps`, `Mailbox::take_returned`, `Mailbox::number`, `Mailbox::track`, `Mailbox::untrack`, `Mailbox::is_closed`, `Mailbox::wake_on_arrival`, `Mailbox::close`, `WakeOnArrival`, `Closable`
+- `crates/host/src/mailbox.rs`: module, `Returned`, `Mailbox`, `Mailbox::check`, `Mailbox::post`, `Mailbox::send_back`, `Mailbox::take_steps`, `Mailbox::take_returned`, `Mailbox::number`, `Mailbox::track`, `Mailbox::untrack`, `Mailbox::is_closed`, `Mailbox::wake_on_arrival`, `Mailbox::close`, `WakeOnArrival`, `Closable`, `lock`
 - `crates/host/src/handle.rs`: module, `run_posted`, `PluginHandle`, `PluginHandle::of`, `PluginHandle::with`, `PluginHandle::post`, `downcast`, `Ended`
-- test `crates/host/src/handle.rs`: `closures_run_in_the_order_sent_and_one_sent_while_they_run_waits`, `a_closure_still_waiting_when_the_instance_ends_never_runs`, `a_panic_with_nothing_waiting_for_it_is_the_ticks`, `a_handle_of_another_plugin_is_refused_where_it_is_made`
+- test `crates/host/src/handle.rs`: `closures_run_in_the_order_sent_and_one_sent_while_they_run_waits`, `a_closure_still_waiting_when_the_instance_ends_never_runs`, `a_panic_with_nothing_waiting_for_it_is_the_ticks`, `a_handle_of_another_plugin_is_refused_where_it_is_made`, `a_handle_or_a_channel_is_refused_on_the_audio_thread`
 - `crates/host/src/ipc.rs`: module
 - `crates/host/src/commands/channel.rs`: module, `Channel`, `Channel::send`, `Channel::is_closed`, `Channel::open`, `Opened`, `Opened::close`, `SendError`, `ChannelArg`, `ChannelText`
 - test `crates/host/src/commands/channel.rs`: `a_message_that_does_not_encode_fails_and_the_end_of_the_instance_fails_the_rest`

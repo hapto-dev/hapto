@@ -6287,7 +6287,8 @@ streams progress through a channel that the page passes.
   wait for. A thread of the plugin's own keeps a handle from the parts
   (`PluginHandle::of`), for work such as a file watcher's, and the plugin stops
   and joins it when it drops. Neither suits the audio thread, because a send
-  allocates and takes a lock. The closures run in the order they were sent, one
+  allocates and takes a lock, and a debug build panics at one made under the
+  audio-thread mark (D67). The closures run in the order they were sent, one
   sent while they run waits for the next tick, and an engine bound to no thread,
   as the C interface makes for a `Send` plugin, runs them at its tick too.
   `EditorParts::in_command` is true while they run, as it is during a command,
@@ -6316,10 +6317,11 @@ streams progress through a channel that the page passes.
   has no `is_closed`, but a plugin's editor opens and closes while the instance
   lives, so a stream needs to stop. A send fails only once the instance has
   ended (`SendError::Ended`), or for a message that doesn't encode
-  (`SendError::Encode`). The generated TypeScript types it as `Channel<T>` and
-  imports the type. The protocol, at version 5, adds the `channel` and
-  `channelEnd` messages, which the dispatcher posts only to the page session
-  that made the call (D99).
+  (`SendError::Encode`). A channel stays off the audio thread too, and a debug
+  build checks it as it checks a handle. The generated TypeScript types it as
+  `Channel<T>` and imports the type. The protocol, at version 5, adds the
+  `channel` and `channelEnd` messages, which the dispatcher posts only to the
+  page session that made the call (D99).
 - **The editor's side.** `EditorParts::call` takes an `ipc::Reply`, which takes
   the call's result and the messages of its channels, and says whether its page
   still takes them. A closure that takes the result is one, and it closes the
