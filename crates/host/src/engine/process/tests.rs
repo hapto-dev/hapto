@@ -60,7 +60,7 @@ fn queued(role: Role) -> Rank {
 /// Room for 6 events in and 5 out, in pieces of up to 64 frames.
 fn audio() -> Active<Echo> {
     let max_frames = NonZeroUsize::new(64).expect("not 0");
-    Active::around(Echo::default(), Width::new(0, 0), max_frames, 6, 5)
+    Active::around(Echo::default(), Width::new(0, 0), max_frames, 6, 5, 16)
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn learning() -> (Learn, Active<Reads>, ParamId) {
         pieces: Vec::new(),
     };
     let max_frames = NonZeroUsize::new(64).expect("not 0");
-    let mut audio = Active::around(reads, Width::new(0, 0), max_frames, 4, 0);
+    let mut audio = Active::around(reads, Width::new(0, 0), max_frames, 4, 0, 16);
     audio.learn = Some(learn_audio);
     (learn, audio, gain)
 }
@@ -427,7 +427,7 @@ impl Processor for Late {
 #[test]
 fn what_a_piece_sends_past_its_end_goes_at_its_last_frame() {
     let max_frames = NonZeroUsize::new(4).expect("not 0");
-    let mut audio = Active::around(Late, Width::new(0, 0), max_frames, 0, 4);
+    let mut audio = Active::around(Late, Width::new(0, 0), max_frames, 0, 4, 16);
     // SAFETY: a layout of no channels, so no buffer is read or written.
     let status = unsafe { pieces(&mut audio, 10, &[], &[]) };
     assert_eq!(status, Status::Continue);
@@ -437,6 +437,68 @@ fn what_a_piece_sends_past_its_end_goes_at_its_last_frame() {
         [(3, 1), (7, 1), (9, 1)],
         "each in its own piece, in time order, none past the block"
     );
+}
+
+#[test]
+fn a_packet_on_a_group_past_the_plugin_s_is_dropped_and_a_sysex_counted_once() {
+    let max_frames = NonZeroUsize::new(64).expect("not 0");
+    let mut audio = Active::around(Echo::default(), Width::new(0, 0), max_frames, 6, 5, 2);
+    fill(&mut audio, |into| {
+        // A MIDI 2.0 note-on on each of the first three groups.
+        for group in 0..3_u32 {
+            into.push(Event::new(
+                0,
+                [0x4090_3C00 | group << 24, 0xFFFF_0000, 0, 0],
+            ));
+        }
+        // A SysEx of two packets on the third group.
+        into.push(Event::new(1, [0x3216_0102, 0x0304_0506, 0, 0]));
+        into.push(Event::new(1, [0x3236_0708, 0x090A_0B0C, 0, 0]));
+        // A groupless timestamp.
+        into.push(Event::new(2, [0x0020_0040, 0, 0, 0]));
+    });
+    assert_eq!(
+        heads(&audio),
+        [(0, 0x4090_3C00), (0, 0x4190_3C00), (2, 0x0020_0040)]
+    );
+    assert_eq!(audio.events.dropped(), 1, "the third group's note-on");
+    assert_eq!(audio.sysex_dropped, 1, "the third group's SysEx, once");
+}
+
+/// Sends middle C on the second group.
+struct Second;
+
+impl Processor for Second {
+    type Layout = AnyLayout;
+
+    fn process(&mut self, mut block: Block<'_, AnyLayout>) -> Status {
+        block
+            .midi_out
+            .extend([Event::new(0, [0x2190_3C64, 0, 0, 0])]);
+        Status::Continue
+    }
+}
+
+#[test]
+fn what_a_processor_sends_on_a_group_past_the_plugin_s_is_dropped_and_a_debug_build_says_so() {
+    let max_frames = NonZeroUsize::new(4).expect("not 0");
+    let mut audio = Active::around(Second, Width::new(0, 0), max_frames, 0, 4, 1);
+    let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: a layout of no channels, so no buffer is read or written.
+        unsafe { pieces(&mut audio, 4, &[], &[]) }
+    }));
+    assert_eq!(played.is_err(), cfg!(debug_assertions));
+    if let Err(panic) = played {
+        let message = panic
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
+        assert!(
+            message.is_some_and(|message| message.contains("`midi_groups`")),
+            "{message:?}"
+        );
+    }
+    assert!(audio.out_events.as_slice().is_empty(), "dropped");
 }
 
 #[test]

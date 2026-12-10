@@ -63,6 +63,7 @@
 #         layouts: &[],
 #         midi_input: false,
 #         midi_output: false,
+#         midi_groups: 1,
 #         note_controllers: &[],
 #     };
 #     type Params = GainParams;

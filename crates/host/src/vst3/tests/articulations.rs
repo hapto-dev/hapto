@@ -81,7 +81,7 @@ impl<const MIDI: bool> Plugin for Sampler<MIDI> {
         assert_eq!(
             group,
             Group::FIRST,
-            "VST3's event bus carries the first group"
+            "the plugin takes the first group alone"
         );
         READ.set(READ.get() + 1);
         PLAYS.get()[channel.index()]

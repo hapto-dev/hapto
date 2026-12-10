@@ -32,6 +32,8 @@ use ::vst3::Steinberg::Vst::{
     Midi1ControllerParamIDAssignment, Midi1ControllerParamIDAssignmentList, Midi2Controller,
     Midi2ControllerParamIDAssignment, Midi2ControllerParamIDAssignmentList,
 };
+#[cfg(test)]
+use ::vst3::Steinberg::Vst::{BusInfo, BusType, MediaType};
 use ::vst3::Steinberg::Vst::{
     IComponentHandler3, IComponentHandler3Trait, IContextMenu, IContextMenuItem,
     IContextMenuTarget, IContextMenuTargetTrait, IContextMenuTrait,
@@ -807,8 +809,8 @@ impl<P: Plugin> TestHost<P> {
         self.blocks.process_queues(channels, frames, queues)
     }
 
-    /// Processes `frames` frames in place with `events` on the event bus,
-    /// after `queues`, which it sends as
+    /// Processes `frames` frames in place with `events` on the first event
+    /// bus, after `queues`, which it sends as
     /// [`process_queues`](Self::process_queues) does, with a MIDI controller
     /// sent through the proxy that [`midi_mapping`](Self::midi_mapping)
     /// returns.
@@ -827,6 +829,22 @@ impl<P: Plugin> TestHost<P> {
         events: &[BusEvent<'_>],
         queues: &[(u32, &[(i32, f64)])],
     ) -> Result<(), Refused> {
+        let on_first = events.iter().map(|event| (0, *event));
+        self.blocks
+            .process_events(channels, frames, on_first, queues)
+    }
+
+    /// Processes one block as [`process_events`](Self::process_events)
+    /// does, with each event on the bus that it names.
+    #[cfg(test)]
+    pub(crate) fn process_bus_events(
+        &mut self,
+        channels: &mut [&mut [f32]],
+        frames: usize,
+        events: &[(i32, BusEvent<'_>)],
+        queues: &[(u32, &[(i32, f64)])],
+    ) -> Result<(), Refused> {
+        let events = events.iter().copied();
         self.blocks.process_events(channels, frames, events, queues)
     }
 
@@ -869,19 +887,14 @@ impl<P: Plugin> TestHost<P> {
             .process_claiming(channels, frames, queue, claimed)
     }
 
-    /// Returns the proxy that carries `controller` on `channel` (0 to 15),
-    /// found through `IMidiMapping` as a host does, or `None` for a plugin
-    /// that takes no MIDI.
+    /// Returns the proxy that carries `controller` on `channel` (0 to 15) of
+    /// the first event bus, found through `IMidiMapping` as a host does, or
+    /// `None` for a plugin that takes no MIDI.
     ///
     /// `controller` is a MIDI 1.0 controller (0 to 127), channel pressure
     /// (128) or the pitch bend (129), as VST3 numbers them.
     pub fn midi_mapping(&self, channel: i16, controller: i16) -> Option<u32> {
-        let mapping = self.controller.cast::<IMidiMapping>()?;
-        let mut id = 0;
-        // SAFETY: the component is alive while this host holds its
-        // interfaces, and `id` is valid for writing one id during the call.
-        let found = unsafe { mapping.getMidiControllerAssignment(0, channel, controller, &mut id) };
-        (found == kResultTrue).then_some(id)
+        self.midi_mapping_on(0, channel, controller)
     }
 
     /// Returns what the host's parameter menus saw.
@@ -948,6 +961,26 @@ impl<P: Plugin> TestHost<P> {
     /// controller.
     #[cfg(test)]
     pub(crate) fn midi1_mappings(&self, direction: BusDirections) -> Vec<(u32, u8, i16)> {
+        self.midi1_assignments(direction)
+            .iter()
+            .map(|assigned| (assigned.pId, assigned.channel, assigned.controller))
+            .collect()
+    }
+
+    /// Returns each proxy's id and bus in `IMidiMapping2`'s list of MIDI 1.0
+    /// controllers in `direction`.
+    #[cfg(test)]
+    pub(crate) fn midi1_buses(&self, direction: BusDirections) -> Vec<(u32, i32)> {
+        self.midi1_assignments(direction)
+            .iter()
+            .map(|assigned| (assigned.pId, assigned.busIndex))
+            .collect()
+    }
+
+    /// Returns `IMidiMapping2`'s list of MIDI 1.0 controllers in `direction`,
+    /// read as a host reads it.
+    #[cfg(test)]
+    fn midi1_assignments(&self, direction: BusDirections) -> Vec<Midi1ControllerParamIDAssignment> {
         let Some(mapping) = self.controller.cast::<IMidiMapping2>() else {
             return Vec::new();
         };
@@ -968,9 +1001,7 @@ impl<P: Plugin> TestHost<P> {
         // SAFETY: as above, and `list` has room for `count` assignments.
         let filled = unsafe { mapping.getMidi1ControllerAssignments(direction, &list) };
         assert_eq!(filled, kResultTrue, "a list as long as its count");
-        map.iter()
-            .map(|assigned| (assigned.pId, assigned.channel, assigned.controller))
-            .collect()
+        map
     }
 
     /// Returns `IMidiMapping2`'s list of MIDI 2.0 controllers in
@@ -1045,6 +1076,16 @@ impl<P: Plugin> TestHost<P> {
     /// a host does, so a block on an audio side since changes none of them.
     #[cfg(test)]
     pub(crate) fn sent(&mut self) -> Vec<BusEvent<'_>> {
+        self.sent_on_buses()
+            .into_iter()
+            .map(|(_, event)| event)
+            .collect()
+    }
+
+    /// Returns what the plugin sent in the last block, as
+    /// [`sent`](Self::sent) does, each with the bus that it went out on.
+    #[cfg(test)]
+    pub(crate) fn sent_on_buses(&mut self) -> Vec<(i32, BusEvent<'_>)> {
         let Blocks {
             sent, sent_sysex, ..
         } = &mut self.blocks;
@@ -1052,8 +1093,74 @@ impl<P: Plugin> TestHost<P> {
         let list = sent.list.borrow().clone();
         let mut sysex: &[u8] = sent_sysex;
         list.iter()
-            .filter_map(|event| BusEvent::from_vst(event, &mut sysex))
+            .filter_map(|event| Some((event.busIndex, BusEvent::from_vst(event, &mut sysex)?)))
             .collect()
+    }
+
+    /// Returns the proxy's id for `controller` on `channel` of event bus
+    /// `bus`, as [`midi_mapping`](Self::midi_mapping) does for the first.
+    pub(crate) fn midi_mapping_on(&self, bus: i32, channel: i16, controller: i16) -> Option<u32> {
+        let mapping = self.controller.cast::<IMidiMapping>()?;
+        let mut id = 0;
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and `id` is valid for writing one id during the call.
+        let found =
+            unsafe { mapping.getMidiControllerAssignment(bus, channel, controller, &mut id) };
+        (found == kResultTrue).then_some(id)
+    }
+
+    /// Returns the name and type of each event bus in `direction`, as a host
+    /// reads them.
+    #[cfg(test)]
+    pub(crate) fn event_buses(&self, direction: BusDirection) -> Vec<(String, BusType)> {
+        let event = MediaTypes_::kEvent as MediaType;
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and the call passes no pointer.
+        let count = unsafe { self.plugin.getBusCount(event, direction) };
+        (0..count)
+            .filter_map(|index| self.event_bus(direction, index).ok())
+            .collect()
+    }
+
+    /// Returns the name and type of event bus `index` in `direction`, or the
+    /// code that `getBusInfo` refuses it with.
+    #[cfg(test)]
+    pub(crate) fn event_bus(
+        &self,
+        direction: BusDirection,
+        index: i32,
+    ) -> Result<(String, BusType), tresult> {
+        let event = MediaTypes_::kEvent as MediaType;
+        // SAFETY: all zeros is a valid bus info, which the call overwrites.
+        let mut info: BusInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and `info` is valid for writing one bus info during
+        // the call.
+        let found = unsafe { self.plugin.getBusInfo(event, direction, index, &mut info) };
+        if found == kResultOk {
+            Ok((wide(&info.name), info.busType))
+        } else {
+            Err(found)
+        }
+    }
+
+    /// Activates event bus `index` in `direction`, or deactivates it, as a
+    /// host does before it processes, and returns what `activateBus`
+    /// answers.
+    #[cfg(test)]
+    pub(crate) fn activate_event_bus(
+        &self,
+        direction: BusDirection,
+        index: i32,
+        active: bool,
+    ) -> tresult {
+        let event = MediaTypes_::kEvent as MediaType;
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and the call passes no pointer.
+        unsafe {
+            self.plugin
+                .activateBus(event, direction, index, u8::from(active))
+        }
     }
 
     /// Returns the note expressions that the plugin offers on `channel`, as
@@ -1394,11 +1501,11 @@ impl Blocks {
         Ok(queues.first().map_or(0, |queue| queue.reads.get()))
     }
 
-    fn process_events(
+    fn process_events<'e>(
         &mut self,
         channels: &mut [&mut [f32]],
         frames: usize,
-        events: &[BusEvent<'_>],
+        events: impl Iterator<Item = (i32, BusEvent<'e>)>,
         queues: &[(u32, &[(i32, f64)])],
     ) -> Result<(), Refused> {
         let inputs = self.in_place(channels, frames);
@@ -1416,7 +1523,7 @@ impl Blocks {
         queues: &[(u32, &[(i32, f64)])],
     ) -> Result<(), Refused> {
         self.changes.fill(queues.iter().copied());
-        self.events.fill(events);
+        self.events.fill(events.iter().map(|event| (0, *event)));
         let sent = self.send_with(0, None);
         // The caller lends a SysEx message's bytes only for this call.
         self.events.clear();
@@ -2404,10 +2511,15 @@ impl Events {
         self.sysex.borrow_mut().clear();
     }
 
-    fn fill(&self, events: &[BusEvent<'_>]) {
+    /// Fills the list with `events`, each on the bus that it names.
+    fn fill<'e>(&self, events: impl Iterator<Item = (i32, BusEvent<'e>)>) {
         let mut list = self.list.borrow_mut();
         list.clear();
-        list.extend(events.iter().map(|event| event.to_vst()));
+        list.extend(events.map(|(bus, event)| {
+            let mut event = event.to_vst();
+            event.busIndex = bus;
+            event
+        }));
     }
 }
 

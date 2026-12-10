@@ -43,6 +43,7 @@ use crate::{
 
 mod articulations;
 mod attributes;
+mod groups;
 mod learn;
 mod midi;
 mod midi_out;
@@ -204,6 +205,7 @@ impl Plugin for Probe {
         layouts: &[Width::STEREO, Width::MONO],
         midi_input: false,
         midi_output: false,
+        midi_groups: 1,
         note_controllers: &[],
     };
     type Params = Table;
@@ -828,6 +830,7 @@ impl<const INPUTS: usize, const OUTPUTS: usize> Plugin for Shaped<INPUTS, OUTPUT
         layouts: &[Width::new(INPUTS, OUTPUTS)],
         midi_input: false,
         midi_output: false,
+        midi_groups: 1,
         note_controllers: &[],
     };
     type Params = Table;
@@ -875,6 +878,7 @@ impl<R: Processor<Layout = Stereo> + Default, const SENDS: bool> Plugin for Send
         layouts: &[],
         midi_input: true,
         midi_output: SENDS,
+        midi_groups: 1,
         note_controllers: &[],
     };
     type Params = ();

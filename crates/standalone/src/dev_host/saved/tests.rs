@@ -62,6 +62,7 @@ impl Plugin for Migrating {
         layouts: &[Width::STEREO],
         midi_input: false,
         midi_output: false,
+        midi_groups: 1,
         note_controllers: &[],
     };
     const SCHEMA_VERSION: u64 = 1;

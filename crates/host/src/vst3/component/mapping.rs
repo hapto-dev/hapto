@@ -21,13 +21,14 @@ use ::vst3::Steinberg::{
 };
 
 use super::Component;
+use super::expression::event_channel;
 use super::midi::{GRID, GridProxy};
 use super::pool::{Assignable, Reported, Sources};
 use crate::Plugin;
 
 /// The proxies that carry a host's MIDI 1.0 controllers, one for each
-/// channel and controller on the event bus, as JUCE's wrapper maps them, and
-/// none for a plugin that takes no MIDI.
+/// channel and controller on each group's event bus, as JUCE's wrapper maps
+/// them, and none for a plugin that takes no MIDI.
 impl<P: Plugin> IMidiMappingTrait for Component<P> {
     unsafe fn getMidiControllerAssignment(
         &self,
@@ -37,14 +38,11 @@ impl<P: Plugin> IMidiMappingTrait for Component<P> {
         id: *mut ParamID,
     ) -> tresult {
         self.guard(kInternalError, || {
-            if !P::INFO.midi_input || bus != 0 {
-                return kResultFalse;
-            }
+            let proxy = event_channel::<P>(bus, channel)
+                .and_then(|(group, channel)| GridProxy::mapped(group, channel, controller));
             // SAFETY: by the SDK's contract, `id` is null or valid for
             // writing one `ParamID` until this call returns.
-            match (GridProxy::mapped(channel, controller), unsafe {
-                id.as_mut()
-            }) {
+            match (proxy, unsafe { id.as_mut() }) {
                 (Some(proxy), Some(id)) => {
                     *id = proxy.id();
                     kResultTrue
@@ -56,9 +54,10 @@ impl<P: Plugin> IMidiMappingTrait for Component<P> {
     }
 }
 
-/// The grid as the list of MIDI 1.0 controllers, and the pool's bound
-/// proxies as the list of MIDI 2.0 controllers, both on the event bus's
-/// input. A plugin that takes no MIDI lists none, and none goes out.
+/// Each group's grid as the list of MIDI 1.0 controllers, on its group's
+/// bus, and the pool's bound proxies as the list of MIDI 2.0 controllers, on
+/// the first group's bus, all on the input. A plugin that takes no MIDI lists
+/// none, and none goes out.
 impl<P: Plugin> IMidiMapping2Trait for Component<P> {
     unsafe fn getNumMidi2ControllerAssignments(&self, direction: BusDirections) -> uint32 {
         self.guard(0, || count(&self.midi2_list(direction)))
@@ -176,15 +175,19 @@ impl<P: Plugin> Component<P> {
     }
 }
 
-/// Returns the list of MIDI 1.0 controllers in `direction`: the grid, on the
-/// input of a plugin `P` that takes MIDI.
+/// Returns the list of MIDI 1.0 controllers in `direction`: each group's
+/// grid, on the input of a plugin `P` that takes MIDI.
 fn midi1_list<P: Plugin>(direction: BusDirections) -> Vec<Midi1ControllerParamIDAssignment> {
-    let grid = if maps_input::<P>(direction) { GRID } else { 0 };
-    (0..grid)
-        .filter_map(GridProxy::at)
+    let groups = if maps_input::<P>(direction) {
+        P::INFO.midi_groups
+    } else {
+        0
+    };
+    (0..groups)
+        .flat_map(|group| (0..GRID).filter_map(move |index| GridProxy::at(group, index)))
         .map(|proxy| Midi1ControllerParamIDAssignment {
             pId: proxy.id(),
-            busIndex: 0,
+            busIndex: int32::from(proxy.group()),
             channel: proxy.channel(),
             controller: CtrlNumber::from(proxy.controller()),
         })

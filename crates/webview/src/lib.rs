@@ -122,6 +122,7 @@
 //! #       layouts: &[],
 //! #       midi_input: false,
 //! #       midi_output: false,
+//! #       midi_groups: 1,
 //! #       note_controllers: &[],
 //! #   };
 //!     const COMMANDS: Commands<Self> = Commands::methods();

@@ -14,8 +14,9 @@
 /// everywhere needs no `cfg` on the system for this line.
 ///
 /// On every system it refuses to build for a plugin whose
-/// [`note_controllers`](crate::PluginInfo::note_controllers) break the field's
-/// rules. On macOS it also refuses to build for:
+/// [`midi_groups`](crate::PluginInfo::midi_groups) or
+/// [`note_controllers`](crate::PluginInfo::note_controllers) break their
+/// fields' rules. On macOS it also refuses to build for:
 ///
 /// - A crate built with `panic = "abort"`, under which a panic ends the host.
 /// - An effect with no layout that has inputs, because Logic and `auval`
@@ -32,7 +33,7 @@
 macro_rules! export_au {
     ($plugin:ty) => {
         const _: &[$crate::layout::Width] = $crate::widths::<$plugin>();
-        const _: () = $crate::check_note_controllers::<$plugin>();
+        const _: () = $crate::check_info::<$plugin>();
 
         #[cfg(all(target_os = "macos", not(panic = "unwind")))]
         ::std::compile_error!(

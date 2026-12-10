@@ -104,6 +104,7 @@
 //!         layouts: &[],
 //!         midi_input: false,
 //!         midi_output: false,
+//!         midi_groups: 1,
 //!         note_controllers: &[],
 //!     };
 //!     type Params = GainParams;
@@ -461,10 +462,12 @@ pub use hapto_macros::commands;
 /// `pitch-shift`. The `url`, the `email` and the `features` may be left out,
 /// for none. The package's own `version` and `description` are the plugin's.
 /// The fields written in Rust are the rest of `PluginInfo`'s, the MIDI flags,
-/// the [`note_controllers`](PluginInfo::note_controllers) it reads and, for a
+/// the [`midi_groups`](PluginInfo::midi_groups) it takes, the
+/// [`note_controllers`](PluginInfo::note_controllers) it reads and, for a
 /// processor in [`AnyLayout`](layout::AnyLayout), the
 /// [`layouts`](PluginInfo::layouts) it runs at, beside the code that relies
-/// on them. Left out, `layouts` and `note_controllers` are empty.
+/// on them. Left out, `midi_groups` is 1, and `layouts` and
+/// `note_controllers` are empty.
 ///
 /// Cargo reads no `[package.metadata]` table, so the macro checks this one
 /// while compiling. It refuses a key the table does not take, a value of the
@@ -512,7 +515,7 @@ pub use hapto_midi as midi;
 pub use hapto_midi::{Message, Midi, MidiOut, Span, Spans};
 pub use info::{AuCodes, Category, Feature, NoteController, PluginInfo};
 #[doc(hidden)]
-pub use info::{check_note_controllers, first_width, widths};
+pub use info::{check_info, first_width, widths};
 pub use parts::{Driver, Maker, Parts};
 pub use plugin::{Plugin, Processor, Tail};
 pub use state::{LoadError, MAX_STATE_BYTES, STATE_VERSION, SavedState};

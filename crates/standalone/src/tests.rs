@@ -48,6 +48,7 @@ impl Plugin for Quiet {
         layouts: &[],
         midi_input: true,
         midi_output: true,
+        midi_groups: 1,
         note_controllers: &[],
     };
     type Params = NoParams;

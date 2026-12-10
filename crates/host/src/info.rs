@@ -1,5 +1,7 @@
 //! What a host reads about a plugin before creating it.
 
+#[cfg(doctest)]
+mod group_refusals;
 #[cfg(all(doctest, feature = "manifest"))]
 mod manifest_refusals;
 #[cfg(doctest)]
@@ -194,6 +196,7 @@ pub struct AuCodes {
 ///     layouts: &[Width::STEREO, Width::MONO],
 ///     midi_input: true,
 ///     midi_output: false,
+///     midi_groups: 1,
 ///     note_controllers: &[],
 /// };
 /// assert_eq!(INFO.layouts[0], Width::STEREO);
@@ -254,6 +257,22 @@ pub struct PluginInfo {
     /// in a debug build its block then panics, so a test host reports the
     /// mistake as a fault.
     pub midi_output: bool,
+    /// How many UMP groups of MIDI it takes and sends, each of 16 channels,
+    /// from 1 to 16. `manifest_info!` gives 1 unless it is given.
+    ///
+    /// Every exporter drops a packet on a group past them, in and out. A
+    /// processor that sends one has made a mistake, so in a debug build its
+    /// block then panics, and a test host reports the mistake as a fault.
+    ///
+    /// The VST3 exporter offers an event bus for each group, named Group 1
+    /// onward, and the plugin receives and sends each bus's MIDI on its
+    /// group. For a plugin that takes MIDI input, each group adds 2,080
+    /// hidden proxy parameters, one for each of its channels' MIDI 1.0
+    /// controllers, so declare only the groups that the plugin plays. The
+    /// standalone app carries the first group alone. A plugin fails to
+    /// build if it declares none or more than 16, or more than one without
+    /// taking or sending MIDI.
+    pub midi_groups: u8,
     /// The MIDI 2.0 per-note controllers that it reads from a note or sends
     /// on one, which a host may then set on a note; empty for none.
     /// `manifest_info!` leaves it empty unless it is given.
@@ -425,20 +444,37 @@ impl NoteAddress {
     }
 }
 
-/// Checks plugin `P`'s [`note_controllers`](PluginInfo::note_controllers)
-/// by the rules that the field states. Every exporter evaluates it in a
-/// `const` block, so a plugin that breaks one fails to compile.
+/// Checks plugin `P`'s [`midi_groups`](PluginInfo::midi_groups) and
+/// [`note_controllers`](PluginInfo::note_controllers) by the rules that
+/// the fields state. Every exporter evaluates it in a `const` block, so a
+/// plugin that breaks one fails to compile.
 ///
 /// # Panics
 ///
 /// If `P` breaks a rule.
 #[doc(hidden)]
-pub const fn check_note_controllers<P: Plugin>() {
+pub const fn check_info<P: Plugin>() {
+    let midi = P::INFO.midi_input || P::INFO.midi_output;
+    check_groups(P::INFO.midi_groups, midi);
     check(P::INFO.midi_input, P::INFO.note_controllers);
 }
 
-/// Checks `controllers` as [`check_note_controllers`] does, for a plugin
-/// that takes MIDI input if `midi_input`.
+/// Checks `groups` by the rules of [`PluginInfo::midi_groups`], for a
+/// plugin that takes or sends MIDI if `midi`.
+const fn check_groups(groups: u8, midi: bool) {
+    if groups == 0 || groups > 16 {
+        panic!("a plugin takes 1 to 16 groups of MIDI, so set `midi_groups` to one of them");
+    }
+    if groups > 1 && !midi {
+        panic!(
+            "a plugin with more than one group of MIDI takes or sends it, \
+             so set `midi_input` or `midi_output`, or set `midi_groups` to 1"
+        );
+    }
+}
+
+/// Checks `controllers` by the rules of [`PluginInfo::note_controllers`],
+/// for a plugin that takes MIDI input if `midi_input`.
 const fn check(midi_input: bool, controllers: &[NoteController]) {
     if !midi_input && !controllers.is_empty() {
         panic!("a plugin reads per-note controllers from MIDI, so set `midi_input`");
@@ -556,9 +592,9 @@ mod tests {
         assert_eq!(pressure.with_default(0.5).default(), 0.5);
     }
 
-    // An exporter evaluates `check_note_controllers` while compiling, and a
-    // plugin's info builds its controllers there, so these panics fail the
-    // build, as the doc tests in `note_refusals.rs` show.
+    // An exporter evaluates `check_info` while compiling, and a plugin's
+    // info builds its controllers there, so these panics fail the build, as
+    // the doc tests in `note_refusals.rs` and `group_refusals.rs` show.
 
     #[test]
     #[should_panic(expected = "MIDI 2.0 reserves this registered per-note controller's number")]
@@ -608,5 +644,29 @@ mod tests {
     #[test]
     fn a_plugin_that_takes_no_midi_may_declare_no_note_controller() {
         check(false, &[]);
+    }
+
+    #[test]
+    fn a_plugin_takes_1_to_16_groups_of_midi() {
+        check_groups(1, false);
+        check_groups(16, true);
+    }
+
+    #[test]
+    #[should_panic(expected = "a plugin takes 1 to 16 groups of MIDI")]
+    fn no_group_of_midi_is_refused() {
+        check_groups(0, true);
+    }
+
+    #[test]
+    #[should_panic(expected = "a plugin takes 1 to 16 groups of MIDI")]
+    fn more_than_16_groups_of_midi_are_refused() {
+        check_groups(17, true);
+    }
+
+    #[test]
+    #[should_panic(expected = "a plugin with more than one group of MIDI takes or sends it")]
+    fn more_than_one_group_without_midi_is_refused() {
+        check_groups(2, false);
     }
 }

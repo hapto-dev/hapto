@@ -26,6 +26,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use ::vst3::Steinberg::Linux::IRunLoop;
@@ -46,6 +47,7 @@ use ::vst3::Steinberg::{
 };
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 use hapto_learn::Learn;
+use hapto_midi::Group;
 use hapto_params::{HostEvent, ParamDecl, ParamId, ParamSet, audio_thread};
 
 mod articulations;
@@ -218,6 +220,24 @@ pub(crate) struct Component<P: Plugin> {
     /// listens to, which the main thread binds and the audio thread reads.
     /// The host's handler shares it, so each tick brings it in line.
     pool: Arc<pool::Pool>,
+    /// The event buses that the host has active, one bit for each group's
+    /// bus, the inputs' and then the outputs'. Each starts active, as its
+    /// flags say.
+    active: [AtomicU16; 2],
+}
+
+/// The event buses that a block reads or writes in one direction, one bit
+/// for each group's bus.
+#[derive(Debug, Clone, Copy)]
+struct Buses(u16);
+
+impl Buses {
+    /// Returns whether it holds the bus of `group`.
+    fn carry(self, group: u8) -> bool {
+        1_u16
+            .checked_shl(u32::from(group))
+            .is_some_and(|bit| self.0 & bit != 0)
+    }
 }
 
 /// The engine's box, freed in the component's `Drop` when the engine says
@@ -257,8 +277,13 @@ impl<P: Plugin> Component<P> {
             clock,
             this: OnceLock::new(),
             notes: AudioSlot::new(midi::Notes::new()),
-            midi_out: AudioSlot::new(midi_out::Out::new(P::INFO.midi_output)),
+            midi_out: AudioSlot::new(midi_out::Out::new(if P::INFO.midi_output {
+                P::INFO.midi_groups
+            } else {
+                0
+            })),
             pool: Arc::new(pool::Pool::new()),
+            active: [AtomicU16::new(u16::MAX), AtomicU16::new(u16::MAX)],
         });
         if let Some(this) = component.as_com_ref::<IEditController>() {
             let _ = component.this.set(this.as_ptr() as usize);
@@ -403,7 +428,11 @@ impl<P: Plugin> Component<P> {
             return kNotInitialized;
         };
         let changes = data.inputParameterChanges;
+        // A host may move every hidden proxy in a block, before the
+        // plugin's own parameters.
+        let hidden = midi::proxies::<P>() as usize;
         let writes = |points: &mut Points<'_>| {
+            points.pass_over_hidden(hidden);
             // SAFETY: the SDK makes `inputParameterChanges` null or the
             // host's `IParameterChanges`, alive with every queue it hands
             // out until `process` returns. `ComRef` borrows it without a
@@ -424,8 +453,10 @@ impl<P: Plugin> Component<P> {
         let most = engine
             .set()
             .len()
-            .saturating_add(pool::PROXIES as usize)
+            .saturating_add(hidden)
             .saturating_add(MAX_SKIPPED_QUEUES);
+        let in_buses = self.event_buses(BusDirections_::kInput as BusDirection);
+        let out_buses = self.event_buses(BusDirections_::kOutput as BusDirection);
         let mut notes = self.notes.try_hold();
         let midi = |into: &mut MidiIn<'_>| {
             if !P::INFO.midi_input {
@@ -442,13 +473,16 @@ impl<P: Plugin> Component<P> {
             // dense controllers drop no note-off.
             // SAFETY: as for the automation above.
             if let Some(changes) = unsafe { ComRef::from_raw(changes) } {
+                let groups = P::INFO.midi_groups;
                 // SAFETY: as above.
-                unsafe { midi::read_controllers(changes, most, keep, &self.pool, into) };
+                unsafe { midi::read_controllers(changes, groups, most, keep, &self.pool, into) };
             }
             if let Some(events) = events {
                 let declared = P::INFO.note_controllers;
                 // SAFETY: as above.
-                unsafe { midi::read_events(events, declared, notes.as_deref_mut(), into) };
+                unsafe {
+                    midi::read_events(events, in_buses, declared, notes.as_deref_mut(), into)
+                };
             }
         };
         let frames = usize::try_from(data.numSamples).unwrap_or(0);
@@ -465,7 +499,7 @@ impl<P: Plugin> Component<P> {
             if let (Some(list), Some(out)) = (list, sending.as_deref_mut()) {
                 let declared = P::INFO.note_controllers;
                 // SAFETY: as above.
-                unsafe { midi_out::write_events(list, packets, declared, out) };
+                unsafe { midi_out::write_events(list, packets, out_buses, declared, out) };
             }
         };
         // SAFETY: the caller's contract: `inputs` and `outputs` are null or
@@ -499,6 +533,24 @@ impl<P: Plugin> Component<P> {
         let set = self.engine()?.set();
         let id = set.by_host_id(host_id)?;
         Some((id, set.decl(id)))
+    }
+
+    /// Returns which of the event buses in `direction` the host has active.
+    fn active(&self, direction: BusDirection) -> Option<&AtomicU16> {
+        self.active.get(usize::try_from(direction).ok()?)
+    }
+
+    /// Returns the event buses in `direction` that a block reads or writes,
+    /// those of the plugin's groups that the host has active.
+    fn event_buses(&self, direction: BusDirection) -> Buses {
+        let groups = u32::from(P::INFO.midi_groups);
+        let declared = u16::MAX
+            .checked_shr(16_u32.saturating_sub(groups))
+            .unwrap_or(0);
+        let active = self
+            .active(direction)
+            .map_or(0, |active| active.load(Ordering::Relaxed));
+        Buses(declared & active)
     }
 }
 
@@ -623,20 +675,28 @@ impl<P: Plugin> IComponentTrait for Component<P> {
         kNotImplemented
     }
 
+    /// Counts an audio output bus, and an audio input bus for a plugin with
+    /// inputs. For a plugin that takes MIDI it counts an event input bus
+    /// for each of its groups, and for one that sends MIDI an event output
+    /// bus for each.
     unsafe fn getBusCount(&self, media: MediaType, direction: BusDirection) -> int32 {
         let input = direction == BusDirections_::kInput as BusDirection;
-        let count = if media == MediaTypes_::kAudio as MediaType {
-            !input || has_input::<P>()
+        if media == MediaTypes_::kAudio as MediaType {
+            int32::from(!input || has_input::<P>())
         } else if media == MediaTypes_::kEvent as MediaType {
-            if input {
+            let midi = if input {
                 P::INFO.midi_input
             } else {
                 P::INFO.midi_output
+            };
+            if midi {
+                int32::from(P::INFO.midi_groups)
+            } else {
+                0
             }
         } else {
-            false
-        };
-        int32::from(count)
+            0
+        }
     }
 
     unsafe fn getBusInfo(
@@ -654,27 +714,32 @@ impl<P: Plugin> IComponentTrait for Component<P> {
             };
             // SAFETY: `getBusCount` is this object's own method and reads no
             // pointer, so it has no precondition.
-            if index != 0 || unsafe { self.getBusCount(media, direction) } == 0 {
+            if !(0..unsafe { self.getBusCount(media, direction) }).contains(&index) {
                 return kInvalidArgument;
             }
             let input = direction == BusDirections_::kInput as BusDirection;
             let (channels, name) = if media == MediaTypes_::kAudio as MediaType {
                 let layout = self.layout();
                 if input {
-                    (layout.inputs, "Input")
+                    (layout.inputs, String::from("Input"))
                 } else {
-                    (layout.outputs, "Output")
+                    (layout.outputs, String::from("Output"))
                 }
-            } else if input {
-                (16, "MIDI In")
             } else {
-                (16, "MIDI Out")
+                // The count keeps the index within the 16 groups.
+                let group = Group::from_wire(u8::try_from(index).unwrap_or(0));
+                (16, format!("Group {group}"))
             };
             bus.mediaType = media;
             bus.direction = direction;
             bus.channelCount = channels as int32;
-            copy_utf16(name, &mut bus.name);
-            bus.busType = BusTypes_::kMain as BusType;
+            copy_utf16(&name, &mut bus.name);
+            // The SDK puts a main bus before any auxiliary one.
+            bus.busType = if index == 0 {
+                BusTypes_::kMain as BusType
+            } else {
+                BusTypes_::kAux as BusType
+            };
             bus.flags = BusFlags_::kDefaultActive as uint32;
             kResultOk
         })
@@ -684,20 +749,35 @@ impl<P: Plugin> IComponentTrait for Component<P> {
         kNotImplemented
     }
 
+    /// Accepts each bus that `getBusCount` counts, and keeps whether an
+    /// event bus is active, as JUCE's wrapper does. A block then reads no
+    /// event from an inactive input and writes none to an inactive output.
     unsafe fn activateBus(
         &self,
         media: MediaType,
         direction: BusDirection,
         index: int32,
-        _state: TBool,
+        state: TBool,
     ) -> tresult {
         // SAFETY: `getBusCount` is this object's own method and reads no
         // pointer, so it has no precondition.
-        if index == 0 && unsafe { self.getBusCount(media, direction) } == 1 {
-            kResultOk
-        } else {
-            kInvalidArgument
+        if !(0..unsafe { self.getBusCount(media, direction) }).contains(&index) {
+            return kInvalidArgument;
         }
+        let bit = u32::try_from(index)
+            .ok()
+            .and_then(|bus| 1_u16.checked_shl(bus))
+            .unwrap_or(0);
+        if let Some(active) = self.active(direction)
+            && media == MediaTypes_::kEvent as MediaType
+        {
+            if state != 0 {
+                active.fetch_or(bit, Ordering::Relaxed);
+            } else {
+                active.fetch_and(!bit, Ordering::Relaxed);
+            }
+        }
+        kResultOk
     }
 
     unsafe fn setActive(&self, state: TBool) -> tresult {

@@ -58,9 +58,10 @@ struct FieldTheManifestGives;
 /// };
 /// ```
 ///
-/// `layouts` and `note_controllers` may be left out, and each is empty then,
-/// because a processor in a typed layout lists no width and most plugins read
-/// no per-note controller.
+/// `layouts`, `midi_groups` and `note_controllers` may be left out. Then
+/// `layouts` and `note_controllers` are empty and `midi_groups` is 1, because
+/// a processor in a typed layout lists no width, and most plugins take one
+/// group of MIDI, or none, and read no per-note controller.
 ///
 /// ```
 /// use hapto_host::PluginInfo;
@@ -70,6 +71,7 @@ struct FieldTheManifestGives;
 ///     midi_output: false,
 /// };
 /// assert!(INFO.layouts.is_empty());
+/// assert_eq!(INFO.midi_groups, 1);
 /// assert!(INFO.note_controllers.is_empty());
 /// ```
 struct FieldInNeither;

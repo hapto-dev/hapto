@@ -240,7 +240,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d22-controllers-reaching-learn-in-vst3)
 
 - `crates/host/src/vst3/component/midi.rs`: module, `Proxy`, `Proxy::fill`, `GridProxy`, `GridProxy::role`, `read_controllers`, `push_point`, `GridProxy::message`, `Proxy::text`, `Proxy::parse`
-- `crates/host/src/vst3/component/pool.rs`: module, `POOL`, `PROXIES`, `Pool`, `Pool::sync`, `Pool::reconcile`, `Pool::report`, `Pool::read`, `Pool::controller`, `Slot`, `PoolProxy`, `Assignable`, `Sources`, `Sources::of`, `Reported`, `Changed`
+- `crates/host/src/vst3/component/pool.rs`: module, `POOL`, `Pool`, `Pool::sync`, `Pool::reconcile`, `Pool::report`, `Pool::read`, `Pool::controller`, `Slot`, `PoolProxy`, `Assignable`, `Sources`, `Sources::of`, `Reported`, `Changed`
 - `crates/host/src/vst3/component/mapping.rs`: module, `Component::getMidi1ControllerAssignments`, `Component::getMidi2ControllerAssignments`, `Component::onLiveMidi2ControllerInput`, `Component::midi2_list`, `midi1_list`, `write_list`
 - `crates/host/src/engine/mod.rs`: `Restart`, `HostLink`, `Engine::sync_controllers`, `Engine::read_learn`, `Engine::pool_full`
 - `crates/host/src/vst3/component.rs`: `Handler`, `Handler::sync_controllers`
@@ -654,9 +654,9 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d59-the-shape-of-the-vst3-exporter)
 
-- `crates/host/src/vst3/component/midi_out.rs`: module, `Out`, `write_events`, `off_the_first_group`, `native`, `expression`, `midi_1`, `system_event`, `midi_1_event`, `sysex`
+- `crates/host/src/vst3/component/midi_out.rs`: module, `Out`, `write_events`, `native`, `expression`, `midi_1`, `system_event`, `midi_1_event`, `sysex`
 - `crates/host/src/vst3/component/expression.rs`: module, `EXPRESSIONS`, `Expression`, `Expression::by_address`, `Expression::value`, `Curve`, `volume_of_expression`, `expression_of_volume`, `semitones_of_tuning`, `tuning_of_semitones`, `offers_expressions`
-- test `crates/host/src/vst3/tests/midi_out.rs`: module, `pan_vibrato_and_expression_go_back_out_as_they_came`, `what_a_plugin_sends_on_a_group_past_the_first_is_dropped_and_counted`, `what_the_host_was_sent_keeps_its_sysex_after_a_block_on_an_audio_side`
+- test `crates/host/src/vst3/tests/midi_out.rs`: module, `pan_vibrato_and_expression_go_back_out_as_they_came`, `what_the_host_was_sent_keeps_its_sysex_after_a_block_on_an_audio_side`
 - `crates/host/src/vst3/component/midi.rs`: module, `read_events`, `note_on`, `note_off`, `RELEASE_VELOCITY`, `expression`, `Notes`, `Notes::end`, `sysex`, `push_legacy`, `system_data`, `SYSTEM`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives`, `a_synth_s_bank_dump_arrives_and_the_longest_sysex_does_too`, `a_sysex_that_leaves_no_room_for_the_events_after_it_is_dropped_and_they_arrive`, `a_sysex_of_a_mebibyte_is_refused_before_a_packet_is_built`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_note_reaches_the_plugin_as_midi_2_named_by_the_hosts_id`, `a_note_on_s_tuning_is_its_pitch_and_its_expressions_name_it`, `pan_vibrato_and_expression_reach_the_plugin_on_their_controllers`, `a_volume_expression_reads_on_controller_7_s_curve`, `a_sysex_reaches_the_plugin_whole`, `every_channel_offers_the_note_expressions_a_plugin_reads`, `a_note_expression_from_before_an_activation_names_no_note`, `a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id`, `a_chord_held_under_many_later_notes_keeps_its_ids`, `past_the_exporter_s_room_the_oldest_sounding_note_gives_its_place_up`, `an_id_used_again_names_its_new_note`, `an_expression_for_an_id_never_seen_is_dropped_uncounted`, `a_legacy_controller_event_reaches_the_plugin_as_the_midi_1_it_carries`, `a_note_on_at_velocity_0_ends_the_note_sounding_on_its_key`, `a_stale_note_off_ends_the_key_s_sounding_note_in_the_exporter_s_table_too`
@@ -1490,11 +1490,11 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/process.rs`: `pieces`
 - `crates/host/src/info.rs`: `widths`, `offered`, `PluginInfo`
 - `crates/host/src/plugin.rs`: `Processor`
-- `crates/macros/src/manifest.rs`: `left_out`, `EMPTY_UNLESS_GIVEN`
+- `crates/macros/src/manifest.rs`: `defaults`, `left_out`
 - test `crates/audio/tests/audio.rs`: module, `stereo_frames_come_in_time_order_left_then_right`, `new_refuses_a_count_the_layout_does_not_fix`, `a_typed_layout_lends_its_audio_to_code_for_any_layout`, `peak_is_nan_when_a_sample_is`, `a_bus_hands_its_channels_out_by_place`, `a_bus_frame_holds_each_of_its_channels_in_order`, `the_widest_bus_s_frame_holds_all_sixteen_channels_in_order`, `a_bus_holds_the_larger_of_its_counts`
 - test `crates/audio/tests/alloc_gate.rs`: `walking_audio_allocates_nothing`
 - test `crates/audio/benches/iai.rs`: module, `gain_by_frame`, `gain_by_channel`, `gain_in_one_call`, `a_mono_source_into_every_channel`
-- test `crates/macros/src/manifest.rs`: `layouts_and_note_controllers_left_out_are_empty`
+- test `crates/macros/src/manifest.rs`: `fields_left_out_take_their_defaults`
 - test `crates/host/src/info/manifest_refusals.rs`: `FieldInNeither`
 - test `crates/host/src/info.rs`: `widths_listed_beside_a_typed_layout_are_refused`, `any_layout_with_no_width_listed_is_refused`, `a_width_of_more_channels_than_audio_holds_is_refused`
 - test `crates/host/src/cabi/tests.rs`: `a_typed_bus_wider_out_than_in_plays_at_its_own_width`
@@ -1988,11 +1988,11 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d130-the-per-note-controllers-a-plugin-reads)
 
-- `crates/host/src/info.rs`: `PluginInfo::note_controllers`, `NoteController`, `NoteController::registered`, `NoteController::assignable`, `NoteController::with_default`, `NoteAddress`, `NoteAddress::is`, `check_note_controllers`, `check`
+- `crates/host/src/info.rs`: `PluginInfo::note_controllers`, `NoteController`, `NoteController::registered`, `NoteController::assignable`, `NoteController::with_default`, `NoteAddress`, `NoteAddress::is`, `check_info`, `check`
 - `crates/host/src/vst3/mod.rs`: `export_vst3`
 - `crates/host/src/cabi/mod.rs`: `export_cabi`
 - `crates/host/src/au_export.rs`: `export_au`
-- `crates/macros/src/manifest.rs`: `left_out`, `EMPTY_UNLESS_GIVEN`
+- `crates/macros/src/manifest.rs`: `defaults`, `left_out`
 - `crates/midi/src/controller.rs`: `per_note_name`, `per_note_default`, `registered_per_note`
 - `crates/midi/src/message.rs`: `Message::NoteControl`, `Named::per_note`
 - `crates/midi/src/voices/state.rs`: `NOTE_CONTROLS`
@@ -2005,7 +2005,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/info/note_refusals.rs`: module, `Twice`, `WithoutMidi`, `Reserved`
 - test `crates/host/src/info/manifest_refusals.rs`: `FieldInNeither`
 - test `crates/host/src/vst3/tests/note_controllers.rs`: module, `a_plugin_s_note_controllers_are_listed_after_the_six_under_vst3_s_types_for_them`, `a_declared_controller_rests_where_it_says_and_is_bipolar_at_the_centre`, `a_host_asking_past_the_list_or_off_the_event_bus_is_refused`, `an_expression_of_a_declared_controller_reaches_the_plugin_as_that_per_note_controller`, `an_expression_of_a_type_that_the_plugin_doesn_t_list_is_dropped`, `a_declared_controller_that_the_plugin_sends_on_goes_back_out_as_its_note_expression`, `only_a_listed_controller_for_a_note_that_its_host_named_goes_out`, `a_declared_controller_reads_as_text_in_percent_and_back`
-- test `crates/macros/src/manifest.rs`: `layouts_and_note_controllers_left_out_are_empty`
+- test `crates/macros/src/manifest.rs`: `fields_left_out_take_their_defaults`
 - test `crates/midi/tests/controller.rs`: `every_registered_per_note_controller_midi_2_0_defines_has_a_name_and_no_other_does`, `a_registered_per_note_controller_rests_at_the_centre_full_or_0`
 - test `crates/midi/tests/decode.rs`: `each_message_is_one_line_in_musicians_numbers`
 - test `crates/midi/src/voices/tests.rs`: `a_note_keeps_every_named_per_note_controller_but_the_pitch_and_the_positions`
@@ -2040,6 +2040,37 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi/tests/articulation.rs`: module, `a_classification_is_the_attribute_type_that_carries_it`, `articulations_keep_each_subclass_s_variations_in_place_of_the_number_before`, `each_classification_keeps_its_own_subclasses`, `checked_with_returns_none_where_with_panics`, `a_custom_classification_past_6_is_refused`, `a_custom_classification_0_is_refused`, `a_subclass_past_0xf_is_refused`, `more_than_16_variations_are_refused`
 - test `crates/host/src/vst3/tests/articulations.rs`: module, `a_plugin_s_articulations_reach_the_host_on_each_channel_of_the_event_bus`, `a_call_off_the_event_bus_or_without_room_is_refused`, `a_change_of_articulations_on_any_channel_is_told_once_at_the_next_tick`, `a_latency_and_articulations_that_change_together_are_told_in_one_restart`, `a_plugin_that_takes_no_midi_has_no_articulations_read_or_told`, `a_host_that_reads_inside_the_restart_reads_the_new_articulations`, `a_change_made_with_no_host_linked_is_told_once_one_is`
 - test `examples/midi-probe/tests/articulations.rs`: module, `each_switch_of_the_probe_s_set_is_told_to_a_vst3_host`, `a_switch_of_the_probe_s_set_tells_a_c_interface_host_nothing`
+
+### D133. A plugin's groups as VST3 event buses
+
+[Record section](decisions.md#d133-a-plugins-groups-as-vst3-event-buses)
+
+- `crates/host/src/info.rs`: `PluginInfo::midi_groups`, `check_info`, `check_groups`
+- `crates/host/src/info/group_refusals.rs`: module
+- `crates/host/src/info/manifest_refusals.rs`: `FieldInNeither`
+- `crates/host/src/vst3/mod.rs`: `export_vst3`
+- `crates/host/src/cabi/mod.rs`: `export_cabi`
+- `crates/host/src/au_export.rs`: `export_au`
+- `crates/macros/src/manifest.rs`: `defaults`, `left_out`
+- `crates/params/src/host_id.rs`: `RESERVED_HOST_IDS`
+- `crates/ump/src/lib.rs`: `EventList::retain`
+- `crates/host/src/engine/process.rs`: `Active`, `Active::around`, `Arrivals`, `Arrivals::push`, `on_a_group`, `pieces`, `MidiIn::push_sysex`
+- `crates/host/src/engine/automation.rs`: `MAX_SKIPPED_QUEUES`, `Points::walking`, `Points::pass_over_hidden`
+- `crates/host/src/engine/mod.rs`: `Played`, `played_room`, `read_articulations`, `Main`, `Engine::articulations`, `Engine::tell_host`
+- `crates/host/src/vst3/component.rs`: `Component`, `Buses`, `Buses::carry`, `Component::active`, `Component::event_buses`, `Component::process_block`, `Component::getBusCount`, `Component::getBusInfo`, `Component::activateBus`
+- `crates/host/src/vst3/component/controller.rs`: `Component::getParameterCount`, `Component::getParameterInfo`
+- `crates/host/src/vst3/component/midi.rs`: module, `CHANNELS`, `LATER_GRIDS`, `proxies`, `Proxy::of`, `Proxy::within`, `Proxy::at`, `GridProxy`, `GridProxy::named`, `GridProxy::at`, `GridProxy::mapped`, `GridProxy::id`, `GridProxy::title`, `Notes`, `Named`, `Place`, `Place::of`, `Notes::start`, `Notes::end`, `Notes::find`, `read_controllers`, `queue_at`, `read_events`, `event_at`, `read_event`, `push_legacy`, `send`, `note_on`, `note_off`, `expression`, `sysex`
+- `crates/host/src/vst3/component/midi_out.rs`: module, `Out`, `Out::new`, `Out::clear`, `write_events`, `native`, `expression`
+- `crates/host/src/vst3/component/attribute.rs`: `Attributes`, `Attributes::read`, `Attributes::keep`, `Attributes::get`
+- `crates/host/src/vst3/component/expression.rs`: `event_channel`, `offers_expressions`
+- `crates/host/src/vst3/component/mapping.rs`: `Component::getMidiControllerAssignment`, `midi1_list`
+- `crates/host/src/vst3/component/articulations.rs`: module
+- `crates/host/src/vst3/test_host.rs`: `TestHost::process_bus_events`, `TestHost::sent_on_buses`, `TestHost::midi_mapping_on`, `TestHost::midi1_buses`, `TestHost::event_buses`, `TestHost::event_bus`, `TestHost::activate_event_bus`
+- test `crates/host/src/info.rs`: `a_plugin_takes_1_to_16_groups_of_midi`, `no_group_of_midi_is_refused`, `more_than_16_groups_of_midi_are_refused`, `more_than_one_group_without_midi_is_refused`
+- test `crates/macros/src/manifest.rs`: `fields_left_out_take_their_defaults`
+- test `crates/host/src/engine/process/tests.rs`: `a_packet_on_a_group_past_the_plugin_s_is_dropped_and_a_sysex_counted_once`, `what_a_processor_sends_on_a_group_past_the_plugin_s_is_dropped_and_a_debug_build_says_so`
+- test `crates/host/tests/cabi_midi.rs`: `what_arrives_on_a_group_past_the_plugin_s_is_dropped_and_counted`
+- test `crates/host/src/vst3/tests/groups.rs`: module, `a_plugin_offers_an_event_bus_for_each_of_its_groups`, `each_bus_s_notes_reach_the_plugin_on_its_own_group`, `an_input_bus_that_the_host_deactivated_is_not_read`, `a_note_s_expression_and_attribute_name_it_on_its_own_bus`, `a_controller_on_a_later_bus_comes_through_its_group_s_own_proxy`, `a_later_group_s_proxy_is_read_and_written_as_the_first_group_s_is`, `each_kind_of_message_on_a_later_bus_reaches_the_plugin_on_its_group`, `each_group_s_proxies_are_listed_after_the_pool`, `the_plugin_s_own_automation_lands_after_every_group_s_proxies`, `each_group_s_messages_go_out_on_its_own_bus_unless_the_host_deactivated_it`, `what_a_later_group_sends_goes_out_with_its_own_notes`, `two_groups_sysex_messages_may_interleave`, `each_group_s_articulations_reach_its_own_bus_and_a_change_is_told`
 
 ## Parameters
 

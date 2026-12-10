@@ -4,8 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// The host ids no parameter may take: the VST3 exporter's own proxy
-/// parameters, the grid of 16 channels by 130 controllers and the MIDI 2.0
-/// pool. The builder refuses a key whose id falls here.
+/// parameters, a grid of 16 channels by 130 controllers for each of up to 16
+/// groups and the MIDI 2.0 pool. The builder refuses a key whose id falls
+/// here.
 pub const RESERVED_HOST_IDS: RangeInclusive<u32> = 0x7FFF_0000..=0x7FFF_FFFF;
 
 /// The host id of `key`: 32-bit FNV-1a over its UTF-8 bytes, with the top
