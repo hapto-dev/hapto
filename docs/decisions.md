@@ -6821,8 +6821,11 @@ Open:
   parts that are alive are ticked. A later change is to have the engine keep
   them alive for the instance's life. Until then, a plugin that drops its
   parts with undo, learn or a saved value in them is a fault of its instance,
-  `Fault::LostParts`, whose line says to keep them. Parts with none of the
-  three need no tick, so dropping those is no fault.
+  `Fault::LostParts`, whose line says to keep them. A plugin that is `Send`
+  can't keep them, so it counts the fault as it is made. Parts with none of
+  the three count none. Open: a participant that the plugin registers itself
+  through `Parts::session` stops getting loads too once the parts drop, and
+  that isn't counted.
 
 To confirm, the choices made beyond the owner's:
 
@@ -6837,14 +6840,15 @@ To confirm, the choices made beyond the owner's:
 - `Driver::with_learn`
 - the option and the field `learnable`, in place of a flag word such as
   `no_learn`, whose method would be `as_no_learn`
-- the trait's name `ToTarget`, with `to_target`, and the error
-  `NotLearnable`
+- the error `NotLearnable`
 - the name `ContextMenu`, for the host's menu and the system's alike, and
   its item's variant `Separator` with no braces, where the protocol's has
   them
 - `EditorParts::with_learn` returning `None` while learn is borrowed, with
   `EditorParts::has_learn`, in place of a panic
 - the fake's `menu` that chooses by an item's text
+- a fault for parts dropped with learn, undo or a saved value in them, where
+  another mistake in a plugin's source panics
 
 **Alternatives.** A plugin could have kept learn off a parameter through a
 field of learn's `Config`, or a method of `Learn` that it calls in `new`.
@@ -6860,7 +6864,10 @@ have been disabled at the default, with the default's position in the protocol.
 A page could have told `off` from `unavailable` by no state of the protocol's,
 or the texts of Learn and Forget could have come in the page's `menu` message.
 The host's menu and the system's could have kept two shapes, with the webview
-joining them.
+joining them. Parts dropped with learn, undo or a saved value in them could
+have panicked as the instance is built, as other mistakes in a plugin's source
+do. But a plugin can drop its parts later too, where only a fault can say so,
+and one mistake then has one answer.
 
 [History](decision-history.md#d134-a-parameters-menu-and-midi-learn)
 

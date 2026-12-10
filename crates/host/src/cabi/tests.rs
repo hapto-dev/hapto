@@ -1580,6 +1580,36 @@ fn an_unbound_instance_holds_no_driver_and_no_timer() {
     assert_eq!(bound.release(), crate::engine::Release::Free);
 }
 
+/// A `Send` plugin that saves a label, whose parts it can't keep.
+struct Saver;
+
+impl Plugin for Saver {
+    const INFO: PluginInfo = Probe::INFO;
+    type Params = Table;
+    type Processor = Through;
+
+    fn new(_: Table, mut parts: Parts) -> Self {
+        parts
+            .saved_value("label", String::new())
+            .expect("a free key");
+        Saver
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Through {
+        Through
+    }
+}
+
+#[test]
+fn an_unbound_instance_counts_the_parts_its_plugin_dropped_with_a_saved_value() {
+    let unbound = Instance::<Saver>::new_unbound(None, &crate::engine::LOAN_WAIT);
+    assert_eq!(unbound.faults(), 1, "no tick reads the parts there");
+    assert_eq!(unbound.release(), crate::engine::Release::Free);
+    let unused = Instance::<Mover>::new_unbound(None, &crate::engine::LOAN_WAIT);
+    assert_eq!(unused.faults(), 0, "parts with nothing to tick");
+    assert_eq!(unused.release(), crate::engine::Release::Free);
+}
+
 #[test]
 fn an_unbound_instance_takes_no_audio_side_of_learn() {
     let unbound = Instance::<Mover>::new_unbound(None, &crate::engine::LOAN_WAIT);

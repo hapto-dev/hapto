@@ -232,7 +232,7 @@ impl Fault {
             Fault::PostedPanic => "a closure that the plugin sent to its tick panicked",
             Fault::LostParts => {
                 "the plugin dropped its parts with undo, MIDI learn or a saved value in them, \
-                 so nothing ticks those; keep the `Parts` in a field of the plugin"
+                 so nothing ticks those; keep the parts in a field of the plugin"
             }
         }
     }

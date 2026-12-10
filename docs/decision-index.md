@@ -2710,7 +2710,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/editor.rs`: `EditorParts::with_learn`, `EditorParts::has_learn`
 - `crates/host/src/parts.rs`: `Driver::with_learn`, `Driver::learn_link`, `LearnLink`, `LearnLink::with`, `Ticked::lost`, `Driver::take_lost`
 - `crates/host/src/faults.rs`: `Fault::LostParts`
-- test `crates/host/tests/plugin.rs`: `parts_dropped_with_a_saved_value_in_them_are_one_fault_and_unused_parts_are_none`
+- test `crates/host/tests/plugin.rs`: `parts_dropped_with_a_saved_value_in_them_are_one_fault_and_unused_parts_are_none`, `parts_dropped_after_new_are_one_fault_at_the_next_tick`
+- test `crates/host/src/cabi/tests.rs`: `an_unbound_instance_counts_the_parts_its_plugin_dropped_with_a_saved_value`
 - `crates/webview/src/lib.rs`: `Page::with_learn_texts`, `LearnTexts`
 - `crates/webview/src/menus.rs`: module, `Popups`, `ParamMenus`, `ParamMenus::answer`, `ParamMenus::runner`, `ParamMenus::learn_items`, `run_ours`, `own`, `page_item`
 - `crates/webview/src/native.rs`: `Native`, `Native::tick`, `ParamLearn`, `ParamLearn::state`, `PartsLearning`, `armed`

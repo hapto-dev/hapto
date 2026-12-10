@@ -519,6 +519,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         #[cfg(hapto_editor)]
         let editor_parts = EditorParts::of(&parts);
         let plugin = P::new(params, parts);
+        // Read here too, because an engine bound to no thread keeps no
+        // driver to read it at a tick.
+        let lost_parts = driver.take_lost();
         let layout = const { first_width::<P>() };
         let answers = Answers::new(layout, &plugin);
         let main = Main {
@@ -564,6 +567,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             main: bind(main),
         });
         assert_send_sync(&*engine);
+        if lost_parts {
+            engine.faults.record(Fault::LostParts);
+        }
         engine
     }
 

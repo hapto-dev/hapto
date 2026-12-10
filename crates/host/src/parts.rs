@@ -185,10 +185,10 @@ struct Ticked {
 
 impl Drop for Ticked {
     fn drop(&mut self) {
-        let ticked = self.history.get().is_some()
+        let needs_tick = self.history.get().is_some()
             || self.learn.get().is_some()
             || !self.values.get_mut().is_empty();
-        self.lost.set(ticked);
+        self.lost.set(needs_tick);
     }
 }
 
@@ -708,7 +708,7 @@ impl Driver {
     /// Returns whether the plugin dropped its parts, since the last call,
     /// with undo, learn or a saved value in them. Nothing ticks those from
     /// then on, so the engine counts it as a fault. Parts with none of the
-    /// three need no tick, and a plugin may drop them.
+    /// three count none.
     pub(crate) fn take_lost(&self) -> bool {
         self.lost.take()
     }

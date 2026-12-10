@@ -2375,6 +2375,13 @@ The owner chose these:
   parts alive. Three of the four examples drop parts that hold none of the
   three, so dropping those stays no fault.
 
+An audit of those changes the same day found that an instance bound to no
+thread, as the C interface builds for every `Send` plugin, never read the
+dropped parts, and that the to-confirm list still held the trait's name.
+Both were fixed. It also
+found that a participant registered through `Parts::session` stops with the
+parts and isn't counted, which D134's Open list now holds.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
