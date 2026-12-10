@@ -3,6 +3,9 @@
 //!
 //! - A note goes out as note events under the host's `noteId`, or under -1 if
 //!   the plugin made it up, and its pressure as a poly pressure event.
+//! - A note-on's attribute goes out right after it, and a note-off's right
+//!   before it, while its note still sounds, as an integer note expression
+//!   for a note with a host id. A note-on's pitch goes out as its tuning.
 //! - A note's per-note controllers that the component lists as note
 //!   expressions, VST3's six and those that the plugin declares, go out as
 //!   expressions, for a note with a host id, with absolute pitch as the
@@ -13,11 +16,11 @@
 //! - A SysEx message goes out whole, from room allocated when the component
 //!   is built.
 //!
-//! A note's pitch bend and management, a note's own message for a note
-//! without a host id, the timing clock and a reset have no VST3 event, so
-//! they are dropped, and counted for the exporter's tests. So is a packet on
-//! a group other than the first, a SysEx once, because VST3's one event bus
-//! has no groups, and merged, a second group's middle C would sound as a
+//! A note's pitch bend and management, a note's own message or attribute for
+//! a note without a host id, the timing clock and a reset have no VST3 event,
+//! so they are dropped, and counted for the exporter's tests. So is a packet
+//! on a group other than the first, a SysEx once, because VST3's one event
+//! bus has no groups, and merged, a second group's middle C would sound as a
 //! second C4.
 //!
 //! A note's per-note controller that the component doesn't list is dropped and
@@ -45,17 +48,19 @@
 use ::vst3::ComRef;
 use ::vst3::Steinberg::Vst::{
     ControllerNumbers_, DataEvent, Event as VstEvent, IEventList, IEventListTrait,
-    LegacyMIDICCOutEvent, NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent, PolyPressureEvent,
+    LegacyMIDICCOutEvent, NoteExpressionIntValueEvent, NoteExpressionValueEvent, NoteOffEvent,
+    NoteOnEvent, PolyPressureEvent,
 };
 use ::vst3::Steinberg::{int8, int32, kResultOk, uint8};
 use hapto_ump::{
-    ChannelMessage, Downgrade, Event, MessageType, Midi1Message, Midi1Voice, Origin, SysExJoin,
-    scale,
+    Attribute, ChannelMessage, Downgrade, Event, MessageType, Midi1Message, Midi1Voice, Origin,
+    SysExJoin, scale,
 };
 
 use super::super::events::{
-    DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
+    DATA, EXPRESSION, INT_EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
+use super::attribute::{self, Edge};
 use super::expression::Expression;
 use super::midi::{Named, Notes, SYSTEM, system_data};
 use crate::engine::SYSEX_BYTES;
@@ -157,6 +162,19 @@ pub(super) unsafe fn write_events(
         } else {
             let not_sent = match native(packet, &mut out.notes, declared) {
                 Some(Native::Event(event)) => u32::from(!add(event)),
+                Some(Native::Attributed {
+                    event,
+                    expression,
+                    edge,
+                }) => {
+                    let order = match edge {
+                        Edge::On => [Some(event), expression],
+                        Edge::Off => [expression, Some(event)],
+                    };
+                    order.into_iter().fold(0_u32, |lost, event| {
+                        lost.saturating_add(event.map_or(1, |event| u32::from(!add(event))))
+                    })
+                }
                 Some(Native::Lost) => 1,
                 None => {
                     let mut refused = 0_u32;
@@ -197,6 +215,15 @@ fn note_id(packet: &Event) -> int32 {
 enum Native {
     /// VST3's event for it.
     Event(VstEvent),
+    /// A note-on or note-off on its `edge`, and the integer note expression
+    /// that carries its attribute, or `None` if the note has no host id to
+    /// put the attribute on. A note-on's attribute goes out after it, and a
+    /// note-off's before it.
+    Attributed {
+        event: VstEvent,
+        expression: Option<VstEvent>,
+        edge: Edge,
+    },
     /// Nothing, because VST3 has no event for it or no note to put it on.
     Lost,
 }
@@ -212,9 +239,12 @@ fn native(packet: &Event, notes: &mut Notes, declared: &[NoteController]) -> Opt
             velocity,
             attribute,
         } => {
-            let cents = attribute
-                .semitones()
-                .map_or(0.0, |pitch| ((pitch - f64::from(note)) * 100.0) as f32);
+            // A pitch goes out as the note-on's tuning, and another attribute
+            // in an expression of its own.
+            let (cents, attribute) = match attribute.semitones() {
+                Some(pitch) => (((pitch - f64::from(note)) * 100.0) as f32, Attribute::NONE),
+                None => (0.0, attribute),
+            };
             if id >= 0 {
                 notes.start(Named {
                     id,
@@ -227,13 +257,19 @@ fn native(packet: &Event, notes: &mut Notes, declared: &[NoteController]) -> Opt
             // half a step to 0, a note-off, so the velocity goes out at least
             // at MIDI 1.0's lowest step, as the Default Translation does.
             let velocity = (scale::unit_of_16(velocity) as f32).max(1.0 / 127.0);
-            Native::Event(note_on(offset, channel, note, velocity, cents, id))
+            let event = note_on(offset, channel, note, velocity, cents, id);
+            attributed(event, offset, id, Edge::On, attribute)
         }
-        ChannelMessage::NoteOff { note, velocity, .. } => {
+        ChannelMessage::NoteOff {
+            note,
+            velocity,
+            attribute,
+        } => {
             let cents = notes.find(id).map_or(0.0, |named| named.cents);
             notes.end(id, channel, note);
             let velocity = scale::unit_of_16(velocity) as f32;
-            Native::Event(note_off(offset, channel, note, velocity, cents, id))
+            let event = note_off(offset, channel, note, velocity, cents, id);
+            attributed(event, offset, id, Edge::Off, attribute)
         }
         ChannelMessage::PolyPressure { note, value } => {
             let pressure = scale::unit_of_32(value) as f32;
@@ -259,6 +295,34 @@ fn native(packet: &Event, notes: &mut Notes, declared: &[NoteController]) -> Opt
         }
         _ => return None,
     })
+}
+
+/// Returns a note's `event` at `offset` alone for no attribute, or with the
+/// integer note expression that carries `attribute` on the note's `edge`,
+/// for the note with host id `id`. An attribute for a note without a host id
+/// is lost, because VST3 has no note to put it on.
+fn attributed(event: VstEvent, offset: u32, id: int32, edge: Edge, attribute: Attribute) -> Native {
+    let Some((type_id, value)) = attribute::encode(edge, attribute) else {
+        return Native::Event(event);
+    };
+    let expression = (id >= 0).then(|| int_expression(offset, id, type_id, value));
+    Native::Attributed {
+        event,
+        expression,
+        edge,
+    }
+}
+
+/// Returns an integer note expression of VST3's type `type_id` at `value`,
+/// for the note with host id `id`.
+fn int_expression(offset: u32, id: int32, type_id: u32, value: u64) -> VstEvent {
+    let mut event = blank(offset, INT_EXPRESSION);
+    event.__field0.noteExpressionIntValue = NoteExpressionIntValueEvent {
+        typeId: type_id,
+        noteId: id,
+        value,
+    };
+    event
 }
 
 /// Returns a note-on with velocity from 0 to 1, tuning in cents from its

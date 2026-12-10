@@ -48,6 +48,7 @@ use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 use hapto_learn::Learn;
 use hapto_params::{HostEvent, ParamDecl, ParamId, ParamSet, audio_thread};
 
+mod attribute;
 mod buses;
 mod controller;
 mod expression;

@@ -11,6 +11,9 @@ pub(crate) const NOTE_OFF: u16 = EventTypes_::kNoteOffEvent as u16;
 pub(crate) const DATA: u16 = EventTypes_::kDataEvent as u16;
 pub(crate) const POLY_PRESSURE: u16 = EventTypes_::kPolyPressureEvent as u16;
 pub(crate) const EXPRESSION: u16 = EventTypes_::kNoteExpressionValueEvent as u16;
+/// VST 3.8's note expression with an integer value, which carries a note's
+/// MIDI 2.0 attribute.
+pub(crate) const INT_EXPRESSION: u16 = EventTypes_::kNoteExpressionIntValueEvent as u16;
 /// VST3's legacy controller output event, for MIDI 1.0's controllers and
 /// system messages.
 pub(crate) const LEGACY_CC_OUT: u16 = EventTypes_::kLegacyMIDICCOutEvent as u16;

@@ -2011,6 +2011,17 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi/src/voices/tests.rs`: `a_note_keeps_every_named_per_note_controller_but_the_pitch_and_the_positions`
 - test `examples/midi-probe/tests/probe.rs`: `a_note_s_modulation_swings_its_pitch_by_half_a_semitone_at_most`
 
+### D131. A note's attribute through VST3
+
+[Record section](decisions.md#d131-a-notes-attribute-through-vst3)
+
+- `crates/host/src/vst3/component/attribute.rs`: module, `ROOM`, `Edge`, `Edge::start`, `decode`, `encode`, `Attributes`, `Attributes::read`, `Attributes::keep`, `Attributes::get`
+- `crates/host/src/vst3/component/midi.rs`: module, `read_events`, `event_at`, `read_event`, `note_on`, `note_off`
+- `crates/host/src/vst3/component/midi_out.rs`: module, `write_events`, `Native`, `native`, `attributed`, `int_expression`
+- `crates/host/src/vst3/events.rs`: `INT_EXPRESSION`
+- `crates/host/src/vst3/test_host.rs`: `BusEvent::IntExpression`
+- test `crates/host/src/vst3/tests/attributes.rs`: module, `a_host_s_attribute_reaches_its_note_on_before_or_after_it_from_the_value_s_low_bits`, `the_last_attribute_for_a_note_wins_and_type_0_another_type_or_no_id_is_skipped`, `a_tuned_note_on_with_an_attribute_reaches_the_plugin_with_its_tuning_as_its_own_pitch`, `a_note_s_expressions_move_it_from_the_pitch_that_the_host_s_attribute_gives_it`, `a_note_on_and_its_note_off_each_take_their_own_attribute`, `a_note_on_at_velocity_0_ends_its_note_with_the_host_s_note_off_attribute`, `attributes_past_the_256_that_a_block_keeps_are_dropped_and_counted`, `a_note_s_attributes_go_back_out_with_it_and_a_note_on_s_pitch_as_its_tuning`, `a_tuned_note_with_an_attribute_goes_back_out_with_its_tuning_as_an_expression`, `an_attribute_for_a_note_that_the_plugin_made_up_is_lost_and_counted`
+
 ## Parameters
 
 ### P1. One store per parameter
