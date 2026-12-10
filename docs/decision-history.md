@@ -2160,6 +2160,12 @@ thread ended, as D105 says. A call that started the runtime on a thread that
 ended before the `dlclose` showed that the runtime's threads alone keep the
 library loaded, with the pin and without it.
 
+A third audit, the same day, found that the guarded close still left the
+mailbox open in that debug build. The release went on, but the closures that
+waited dropped later, with the mailbox's last reference and outside any guard.
+The close now makes no check for the audio thread, so a release closes the
+mailbox on whatever thread the host runs it.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
