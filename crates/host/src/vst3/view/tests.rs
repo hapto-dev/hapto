@@ -351,9 +351,8 @@ fn a_group_that_the_host_leaves_open_ends_with_the_menu() {
 }
 
 #[test]
-fn the_editor_s_items_go_after_the_host_s_at_the_view_s_scale() {
-    let (host, view, menus, gain) = gain_menus();
-    assert_eq!(view.set_scale(2.0), Ok(()));
+fn the_editor_s_items_go_after_the_host_s_with_their_flags() {
+    let (host, _view, menus, gain) = gain_menus();
     let menu = menus.menu(gain).expect("the gain's menu");
     let learn = MenuItem::Item {
         id: "learn".to_owned(),
@@ -372,7 +371,7 @@ fn the_editor_s_items_go_after_the_host_s_at_the_view_s_scale() {
         items: vec![item("copy", "Copy value")],
     };
     menu.popup(10.0, 20.0, &[learn, forget, more], |_| {});
-    assert_eq!(host.host_menu().popped, Some((20, 40)));
+    assert_eq!(host.host_menu().popped, Some((10, 20)));
     let entries = [
         ("", kIsSeparator as int32),
         ("Learn MIDI controller", kIsChecked as int32),
@@ -387,6 +386,22 @@ fn the_editor_s_items_go_after_the_host_s_at_the_view_s_scale() {
         entries,
         "a separator after the host's own, and the submenu as a group"
     );
+}
+
+/// macOS refuses a host's scale, so a view there keeps its points.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_host_s_menu_pops_up_at_the_view_s_scale() {
+    let (host, view, menus, gain) = gain_menus();
+    assert_eq!(view.set_scale(2.0), Ok(()));
+    let menu = menus.menu(gain).expect("the gain's menu");
+    menu.popup(
+        10.0,
+        20.0,
+        &[item("learn", "Learn MIDI controller")],
+        |_| {},
+    );
+    assert_eq!(host.host_menu().popped, Some((20, 40)));
 }
 
 #[test]
