@@ -171,6 +171,7 @@ comments never cite an id: they state the reason in words, and
 | D132 | [How does a plugin tell a host which orchestral articulations it plays, when those change with the sound it loads? (D24, D58, D131)](#d132-the-articulations-a-plugin-plays) | Through `Plugin::articulations(&self, group, channel)`, which returns a `hapto_midi::Articulations`, the Orchestral Articulation Profile's table of variations by classification and subclass. For a shell whose host reads them, the engine reads them at creation and at each tick, as it reads the latency, and tells the host when they changed. VST3's `NoteOnOrchestralArticulation::IInfo` returns them, and a change sets `kNoteExpressionChanged` and `kKeyswitchChanged`, because VST3 names no flag of its own. | decided |
 | D133 | [How many UMP groups of MIDI does a plugin take and send, and how does VST3 carry them? (D22, D59, D116)](#d133-a-plugins-groups-as-vst3-event-buses) | As many as `PluginInfo::midi_groups` declares, 1 to 16, which `manifest_info!` makes 1 unless it is given. Every format drops a packet on a group past them. The VST3 exporter offers an event bus for each group, in and out as the plugin takes and sends MIDI, named Group 1 onward, carries each bus's MIDI on its group, and gives each group 2,080 hidden controller proxies of its own, the first group's at the ids that a host saved. Learn's MIDI 2.0 assignable controllers take the pool's proxies on each group, and a mapping on one channel of any group takes one on each of the plugin's groups. | decided |
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
+| D135 | [How does the dev host play the computer's MIDI devices into the plugin in each format, and show each message? (D111, D114, D115)](#d135-midi-in-the-dev-host) | As the app opens them, with a host's translation in each format. In VST3 the dev host turns MIDI into note events, points on the plugin's MIDI mapping and data events, and turns the plugin's events back into UMP. The C interface gets UMP as the devices sent it, or with MIDI 1.0 upgraded by a switch. The MIDI tab switches each device, the session keeps the switches, and Activity shows each message in and out. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -3986,8 +3987,8 @@ hosts, in process, linked into the app.
   the plugin gives its value and the MIDI learn mappings in the saved block
   that name it, matched by
   the host id a mapping's key hashes to; the Activity log; the saved block; the
-  faults; and MIDI and MIDI-CI, marked planned, since the dev host hands the
-  formats no MIDI yet. Its header switches the format and shows whether the
+  faults; MIDI, with the computer's devices (D135); and MIDI-CI, marked
+  planned. Its header switches the format and shows whether the
   plugin processes, its latency and its faults; AU, AUv3 and CLAP show there
   too, out of reach. It opens beside the main window, and a close hides it, so
   it opens again as it was. Its page says when it has loaded, and is told
@@ -4000,7 +4001,8 @@ hosts, in process, linked into the app.
   format with what it carried, and what the dev host did to the plugin, such
   as a reactivation, a new cut or processing stopped, each stamped with the
   time since the run began, up to the last 1,000. While it follows, it snaps
-  to the newest entry; scrolled up, it stays where it is.
+  to the newest entry; scrolled up, it stays where it is. It shows each MIDI
+  message in and out too (D135).
 - **The saved block** shows as the plugin last saved it, with how the run's
   first load went: loaded, upgraded from an older `pluginStateVersion`,
   refused, unreadable, or none to load. The plugin saves at most once a
@@ -6931,6 +6933,77 @@ do. But a plugin can drop its parts later too, where only a fault can say so,
 and one mistake then has one answer.
 
 [History](decision-history.md#d134-a-parameters-menu-and-midi-learn)
+### D135. MIDI in the dev host
+
+**Question and C++ Seam.** How does the dev host play the computer's MIDI
+devices into the plugin in each format, as a host does, and show each message
+that goes in and out? (D111, D114, D115) Not checked against C++.
+
+**Rust.** The dev host opens the devices as the app does, and translates MIDI
+for each format as a host of that format does.
+
+- **Devices.** The dev host opens the computer's MIDI devices through the
+  app's own code (D115), with the plugin's filters and its choice of API, and
+  merges the inputs on group 1. The MIDI tab lists each device in a direction
+  that the plugin uses, with a switch, whether the device is open, and why it
+  did not open. A switch overrides the plugin's filter and names the device by
+  its direction and name, so two devices of one name share it. The session
+  keeps the switches for the next run. Rescan reads the system's list at the
+  next tick. The devices close while processing is stopped and open again for
+  the next stream, as they do when the app's stream stops.
+- **VST3** carries no MIDI, so the dev host turns each block's packets into
+  what a VST3 host sends. Notes and poly pressure become events on the event
+  bus, and keep MIDI 2.0's 16-bit velocity and a pitch attribute's tuning. A
+  controller, channel pressure and the pitch bend become points on the proxy
+  parameters that the plugin names through `IMidiMapping`, at the packet's
+  frame. A program change becomes an event, as a host built on JUCE sends one,
+  and a SysEx message, joined from its packets, becomes a data event. The
+  plugin's events go out as UMP on group 1. Its notes and pressure go out as
+  MIDI 2.0, so nothing of them is lost, its controllers as MIDI 1.0, because
+  VST3 carries them as MIDI 1.0 data, and its SysEx as SysEx7 packets. MIDI
+  2.0's registered, assignable and per-note controllers, per-note pitch bend
+  and per-note management have no VST3 form here, so they are counted and
+  dropped. A block carries at most 256 events and 256 points, and the rest are
+  counted and dropped too.
+- **The C interface** takes UMP, so it gets each packet as the device sent it,
+  or with MIDI 1.0 upgraded to MIDI 2.0 while the MIDI tab's switch is on, as
+  some hosts pass it. The switch starts off, and the session keeps it. The
+  engine upgrades MIDI 1.0 as it arrives (D114), so the processor reads the
+  same messages either way, and the switch changes only what the C interface
+  gets. In VST3 the switch is disabled, and the tab says why.
+- **Activity** shows each message in and out, laid out as the Windows MIDI
+  Services monitor shows one. Each row has where the message went, which is
+  the plugin or out to the devices, its packet's words, its group and channel
+  counted from 1, its message type, its fields with notes named so that middle
+  C is C4, and its frame. A message is stamped with its block's start and its
+  frame's time after that, but never before the entry logged before it. The
+  audio thread hands each message to the main thread through a channel that
+  holds 4,096 of them and allocates nothing. Past that the channel counts
+  them, and the log says how many it missed, and how many packets had no form
+  in the format or no room in their block.
+- **The VST3 test host** holds as many events in a block as the engine takes
+  and sends, which is 2,048, and its queues share a pool of 4,096 points, so a
+  block of real MIDI allocates nothing. The allocation gate plays the dev
+  host's callback with MIDI in and out in both formats, with the switch on and
+  off.
+
+Open: the virtual MIDI endpoint and MIDI-CI stay planned. The translation in
+VST3 is one host's, and real hosts differ. Some send a note expression for
+MPE in place of points on the proxies, and Cubase reads MIDI 2.0 controllers
+through `IMidiMapping2`, so a real host still comes before a release. No test
+lists real devices, because the device layer has no fake backend.
+
+**Alternatives.** MIDI in the C interface alone would have been less work, but
+VST3 is the format that most hosts load, so the dev host would have shown the
+format least like a host's. One switch for every input, or the plugin's filters
+alone, were the other ways to choose devices, but an author who tests with one
+keyboard among several devices wants that one. The switch from MIDI 1.0 to
+MIDI 2.0 could have shown in VST3 too, but a VST3 host turns MIDI into events
+and controllers, so there is no protocol there to choose. The test host's
+queues could each have held more points, but each would then hold its room
+alone, and one pool holds a block's points wherever they fall.
+
+[History](decision-history.md#d135-midi-in-the-dev-host)
 
 ### D130. The per-note controllers a plugin reads
 

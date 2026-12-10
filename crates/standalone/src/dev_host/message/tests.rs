@@ -3,11 +3,14 @@
 
 use std::time::{Duration, Instant};
 
-use super::{About, AudioChange, AudioShown, BarShown, Message, Shown};
+use hapto_ump::{Midi1Message, Midi1Voice};
+
+use super::{About, AudioChange, AudioShown, BarShown, Message, MidiShown, Shown};
 use crate::app::EditorShown;
 use crate::dev_host::activity::Activity;
 use crate::dev_host::format::{Call, Format};
 use crate::dev_host::hosted::Param;
+use crate::dev_host::midi::{DeviceShown, Seen};
 use crate::dev_host::saved::FirstLoad;
 use crate::settings::{Blocks, Settings};
 use crate::signal::Signal;
@@ -108,6 +111,31 @@ fn a_page_says_when_it_is_ready() {
 }
 
 #[test]
+fn the_midi_tab_s_switches_and_rescan_are_read() {
+    assert_eq!(
+        Message::read(r#"{"kind":"midiDevice","direction":"input","name":"Keys","on":false}"#),
+        Some(Message::MidiDevice {
+            input: true,
+            name: "Keys".into(),
+            on: false
+        })
+    );
+    assert_eq!(
+        Message::read(r#"{"kind":"midiDevice","direction":"output","name":"Synth","on":true}"#),
+        Some(Message::MidiDevice {
+            input: false,
+            name: "Synth".into(),
+            on: true
+        })
+    );
+    assert_eq!(Message::read(r#"{"kind":"rescan"}"#), Some(Message::Rescan));
+    assert_eq!(
+        Message::read(r#"{"kind":"upgrade","on":true}"#),
+        Some(Message::Upgrade(true))
+    );
+}
+
+#[test]
 fn anything_else_is_passed_over() {
     for text in [
         "not json",
@@ -115,6 +143,9 @@ fn anything_else_is_passed_over() {
         r#"{"kind":"set","index":0}"#,
         r#"{"kind":"format","name":"clap"}"#,
         r#"{"kind":"quit"}"#,
+        r#"{"kind":"midiDevice","direction":"both","name":"Keys","on":true}"#,
+        r#"{"kind":"midiDevice","direction":"input","on":true}"#,
+        r#"{"kind":"upgrade"}"#,
         "[]",
     ] {
         assert_eq!(Message::read(text), None, "{text}");
@@ -172,6 +203,7 @@ fn what_is_shown_reaches_the_page_as_one_update() {
             recent: vec![480, 0, 513],
             note: Some("refused"),
         },
+        midi: MidiShown::default(),
     };
     let state = handed(&shown.script());
     let later = Shown {
@@ -211,6 +243,85 @@ fn what_is_shown_reaches_the_page_as_one_update() {
     assert_eq!(audio["processing"], true);
     assert_eq!(audio["recent"][2], 513);
     assert_eq!(audio["note"], "refused");
+}
+
+#[test]
+fn the_midi_tab_and_each_midi_message_reach_the_page() {
+    let start = Instant::now();
+    let mut activity = Activity::new(start);
+    let note = Midi1Voice {
+        group: 0,
+        channel: 0,
+        message: Midi1Message::NoteOn {
+            note: 60,
+            velocity: 100,
+        },
+    };
+    activity.midi(vec![Seen {
+        incoming: true,
+        at: start + Duration::from_millis(3),
+        frame: 5,
+        words: note.words(),
+    }]);
+    let shown = Shown {
+        plugin: About {
+            name: "Keys",
+            id: "dev.test.keys",
+            version: "0.1.0",
+            midi_in: true,
+            midi_out: true,
+        },
+        format: Format::Cabi,
+        params: &[],
+        values: Vec::new(),
+        learned: None,
+        activity: activity.since(0).collect(),
+        faults: 0,
+        latency: 0,
+        saved: None,
+        first_load: None,
+        started: 0,
+        audio: AudioShown {
+            device: "Speakers",
+            device_rate: 48_000,
+            channels: 2,
+            rates: &[48_000],
+            settings: Settings::starting(48_000),
+            signal: Signal::Silence,
+            processing: true,
+            played: 0,
+            recent: Vec::new(),
+            note: None,
+        },
+        midi: MidiShown {
+            devices: vec![DeviceShown {
+                input: true,
+                name: "Keys".into(),
+                on: true,
+                open: false,
+                why: Some("another app holds it".into()),
+                picked: true,
+            }],
+            upgrade: true,
+        },
+    };
+    let state = handed(&shown.script());
+    let midi = &state["midi"];
+    assert_eq!(midi["upgrade"], true);
+    assert_eq!(midi["devices"][0]["direction"], "input");
+    assert_eq!(midi["devices"][0]["on"], true);
+    assert_eq!(midi["devices"][0]["open"], false);
+    assert_eq!(midi["devices"][0]["why"], "another app holds it");
+    assert_eq!(midi["devices"][0]["picked"], true);
+    let entry = &state["activity"][0];
+    assert_eq!(entry["kind"], "midi");
+    assert_eq!(entry["incoming"], true);
+    assert_eq!(entry["at"], 3_000, "in microseconds");
+    assert_eq!(entry["frame"], 5);
+    assert_eq!(entry["data"], "20903C64");
+    assert_eq!((&entry["group"], &entry["channel"]), (&1.into(), &1.into()));
+    assert_eq!(entry["name"], "MIDI 1.0 Note On");
+    assert_eq!(entry["fields"][0][1], "60 (C4)");
 }
 
 #[test]

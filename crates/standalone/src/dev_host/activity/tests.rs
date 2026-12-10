@@ -1,10 +1,11 @@
 //! The Activity log stamps each entry from the run's start, numbers them so
-//! the page takes each once, and keeps the latest.
+//! the page takes each once, keeps them in time order, and keeps the latest.
 
 use std::time::{Duration, Instant};
 
 use super::{Activity, KEPT, What};
 use crate::dev_host::format::Call;
+use crate::dev_host::midi::Seen;
 
 #[test]
 fn entries_are_stamped_from_the_start_and_numbered_in_order() {
@@ -37,4 +38,33 @@ fn the_log_keeps_the_latest_entries() {
     assert_eq!(numbers.len(), KEPT);
     assert_eq!(numbers.first(), Some(&6));
     assert_eq!(log.last(), u64::try_from(KEPT + 5).expect("small"));
+}
+
+#[test]
+fn a_midi_message_is_stamped_at_its_block_s_time_but_never_before_the_entry_before_it() {
+    let start = Instant::now();
+    let mut log = Activity::new(start);
+    let words = [0x2090_3C40, 0, 0, 0];
+    let seen = |ms, frame| Seen {
+        incoming: true,
+        at: start + Duration::from_millis(ms),
+        frame,
+        words,
+    };
+    log.midi(vec![seen(7, 3), seen(4, 0)]);
+    log.note("reactivated".into(), start + Duration::from_millis(9));
+    let entries: Vec<_> = log.since(0).cloned().collect();
+    let at: Vec<u64> = entries
+        .iter()
+        .map(|entry| u64::try_from(entry.at.as_millis()).expect("small"))
+        .collect();
+    assert_eq!(at, [7, 7, 9], "the second message's block came earlier");
+    assert_eq!(
+        entries[0].what,
+        What::Midi {
+            incoming: true,
+            frame: 3,
+            words
+        }
+    );
 }

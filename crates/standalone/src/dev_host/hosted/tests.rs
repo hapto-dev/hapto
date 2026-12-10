@@ -5,16 +5,21 @@
 
 use std::cell::RefCell;
 
+use hapto_host::Event;
 use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::standalone::StandaloneBlock;
 use hapto_host::{
     AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
 use hapto_params::{Declarer, Kind, ParamDecl, Params, host_id};
+use hapto_ump::{ChannelMessage, ChannelVoice, Midi1Message, Midi1Voice};
 
 use super::host;
 use crate::block::Render;
+use crate::dev_host::DevMidi;
 use crate::dev_host::format::Format;
+use crate::dev_host::midi::MidiPlay;
+use crate::routing::Filters;
 
 thread_local! {
     /// Each activation's sample rate and most frames, on the thread that
@@ -137,14 +142,16 @@ fn a_change_of_rate_and_maximum_reactivates_the_plugin_in_each_format() {
     for format in Format::ALL {
         ACTIVATIONS.with_borrow_mut(Vec::clear);
         let hosted = host::<Probe>(format);
-        let mut render = hosted.start(48_000.0, 512, Width::STEREO).expect("started");
+        let mut render = hosted
+            .start(48_000.0, 512, Width::STEREO, &no_midi())
+            .expect("started");
         play(&mut *render, 512);
         // As the dev host changes a setting: the device's blocks end, then
         // the plugin stops.
         drop(render);
         hosted.stop();
         let mut render = hosted
-            .start(96_000.0, 256, Width::STEREO)
+            .start(96_000.0, 256, Width::STEREO, &no_midi())
             .expect("started again");
         play(&mut *render, 256);
         drop(render);
@@ -191,7 +198,11 @@ fn each_format_lists_the_parameters_by_kind_with_hapto_s_host_ids() {
 fn a_control_moved_while_processing_is_stopped_lands_in_each_format() {
     for format in Format::ALL {
         let hosted = host::<Knobs>(format);
-        drop(hosted.start(48_000.0, 64, Width::STEREO).expect("started"));
+        drop(
+            hosted
+                .start(48_000.0, 64, Width::STEREO, &no_midi())
+                .expect("started"),
+        );
         hosted.stop();
         // No block runs to carry the change, as a host's own control sends
         // one while it processes.
@@ -220,12 +231,16 @@ fn a_block_that_is_not_a_saved_one_is_refused_in_each_format() {
 fn a_plugin_stopped_twice_starts_again_with_no_fault_in_each_format() {
     for format in Format::ALL {
         let hosted = host::<Probe>(format);
-        drop(hosted.start(48_000.0, 64, Width::STEREO).expect("started"));
+        drop(
+            hosted
+                .start(48_000.0, 64, Width::STEREO, &no_midi())
+                .expect("started"),
+        );
         // Stopped by the author, then reactivated, which stops it first.
         hosted.stop();
         hosted.stop();
         let mut render = hosted
-            .start(48_000.0, 64, Width::STEREO)
+            .start(48_000.0, 64, Width::STEREO, &no_midi())
             .expect("started again");
         play(&mut *render, 64);
         drop(render);
@@ -237,11 +252,148 @@ fn a_plugin_stopped_twice_starts_again_with_no_fault_in_each_format() {
 fn awkward_blocks_play_with_no_fault_in_each_format() {
     for format in Format::ALL {
         let hosted = host::<Probe>(format);
-        let mut render = hosted.start(48_000.0, 64, Width::STEREO).expect("started");
+        let mut render = hosted
+            .start(48_000.0, 64, Width::STEREO, &no_midi())
+            .expect("started");
         for frames in [1, 0, 64, 65, 3, 0] {
             play(&mut *render, frames);
         }
         drop(render);
         assert_eq!(hosted.faults(), 0, "{format:?}");
     }
+}
+
+/// The MIDI of a dev host that opens no device.
+fn no_midi() -> MidiPlay {
+    DevMidi::none(Filters::default()).play().clone()
+}
+
+/// A processor that sends each message back out at its frame.
+struct Forwarding;
+
+impl Processor for Forwarding {
+    type Layout = AnyLayout;
+
+    fn process(&mut self, block: Block<'_, AnyLayout>) -> Status {
+        let Block {
+            midi, mut midi_out, ..
+        } = block;
+        for (frame, message) in midi {
+            midi_out.send(frame, message);
+        }
+        Status::Continue
+    }
+}
+
+/// A plugin that takes MIDI and sends it back out.
+struct Thru;
+
+impl Plugin for Thru {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Thru",
+        id: "dev.test.thru",
+        midi_input: true,
+        midi_output: true,
+        ..Probe::INFO
+    };
+    type Params = NoParams;
+    type Processor = Forwarding;
+
+    fn new(_params: NoParams, _parts: Parts) -> Self {
+        Thru
+    }
+
+    fn activate(&mut self, _setup: &ProcessSetup) -> Forwarding {
+        Forwarding
+    }
+}
+
+/// Plays `midi` through `render` in one stereo block of 64 frames, and
+/// returns what the plugin sent.
+fn play_midi(render: &mut dyn Render, midi: &[Event]) -> Vec<Event> {
+    let input = [0.0_f32; 64];
+    let (mut left, mut right) = ([0.0_f32; 64], [0.0_f32; 64]);
+    let outputs = &mut [&mut left[..], &mut right[..]];
+    let mut sent = Vec::new();
+    render.render(
+        StandaloneBlock::new(&[&input, &input], outputs).with_midi(64, midi),
+        &mut |events| sent.extend_from_slice(events),
+    );
+    sent
+}
+
+/// Returns the key of a note-on in either protocol.
+fn note_on(event: &Event) -> Option<u8> {
+    if let Some(Midi1Voice {
+        message: Midi1Message::NoteOn { note, .. },
+        ..
+    }) = Midi1Voice::decode(event.words)
+    {
+        return Some(note);
+    }
+    match ChannelVoice::decode(event.words)?.message {
+        ChannelMessage::NoteOn { note, .. } => Some(note),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_note_goes_through_the_plugin_and_back_out_at_its_frame_in_each_format() {
+    let note = Midi1Voice {
+        group: 0,
+        channel: 3,
+        message: Midi1Message::NoteOn {
+            note: 60,
+            velocity: 100,
+        },
+    }
+    .event(5);
+    for format in Format::ALL {
+        let hosted = host::<Thru>(format);
+        let mut render = hosted
+            .start(48_000.0, 64, Width::STEREO, &no_midi())
+            .expect("started");
+        let sent = play_midi(&mut *render, &[note]);
+        let [back] = sent[..] else {
+            panic!("{format:?}: one message back, not {sent:?}");
+        };
+        assert_eq!(back.offset, 5, "{format:?}");
+        assert_eq!(note_on(&back), Some(60), "{format:?}: {back:?}");
+    }
+}
+
+#[test]
+fn the_plugin_reads_midi_1_0_alike_whether_the_c_interface_gets_it_upgraded_or_not() {
+    let note = Midi1Voice {
+        group: 0,
+        channel: 0,
+        message: Midi1Message::NoteOn {
+            note: 64,
+            velocity: 127,
+        },
+    }
+    .event(0);
+    let mut midi = DevMidi::none(Filters::default());
+    let hosted = host::<Thru>(Format::Cabi);
+    let mut render = hosted
+        .start(48_000.0, 64, Width::STEREO, midi.play())
+        .expect("started");
+    let as_it_came = play_midi(&mut *render, &[note]);
+    midi.set_upgrade(true);
+    let upgraded = play_midi(&mut *render, &[note]);
+    assert_eq!(as_it_came, upgraded);
+    // Hapto upgrades MIDI 1.0 as it arrives, so the plugin sent MIDI 2.0
+    // back either way.
+    let back = ChannelVoice::decode(upgraded[0].words).map(|voice| voice.message);
+    assert!(
+        matches!(
+            back,
+            Some(ChannelMessage::NoteOn {
+                note: 64,
+                velocity: u16::MAX,
+                ..
+            })
+        ),
+        "{back:?}"
+    );
 }

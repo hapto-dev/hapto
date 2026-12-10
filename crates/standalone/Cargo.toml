@@ -21,6 +21,7 @@ dev-host = [
     "hapto-host/cabi",
     "hapto-host/test-host",
     "dep:hapto-learn",
+    "dep:hapto-ump",
     "dep:hapto-webview",
     "dep:serde_json",
 ]
@@ -42,6 +43,9 @@ hapto-midi-devices.workspace = true
 # The dev host's Parameters tab: which parameter a MIDI learn mapping in the
 # saved block names, by the host id its key hashes to.
 hapto-learn = { workspace = true, optional = true }
+# The dev host's MIDI: what a VST3 host makes of the MIDI that it plays into
+# a plugin, and of what the plugin sends.
+hapto-ump = { workspace = true, optional = true }
 # The dev host's bar and settings window, shown as a plugin's page is, and the
 # JSON that their pages speak.
 hapto-webview = { workspace = true, optional = true }

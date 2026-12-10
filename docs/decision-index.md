@@ -2082,6 +2082,32 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/cabi_midi.rs`: `what_arrives_on_a_group_past_the_plugin_s_is_dropped_and_counted`
 - test `crates/host/src/vst3/tests/groups.rs`: module, `a_plugin_offers_an_event_bus_for_each_of_its_groups`, `each_bus_s_notes_reach_the_plugin_on_its_own_group`, `an_input_bus_that_the_host_deactivated_is_not_read`, `a_note_s_expression_and_attribute_name_it_on_its_own_bus`, `a_controller_on_a_later_bus_comes_through_its_group_s_own_proxy`, `a_later_group_s_proxy_is_read_and_written_as_the_first_group_s_is`, `each_kind_of_message_on_a_later_bus_reaches_the_plugin_on_its_group`, `each_group_s_proxies_are_listed_after_the_pool`, `the_plugin_s_own_automation_lands_after_every_group_s_proxies`, `each_group_s_messages_go_out_on_its_own_bus_unless_the_host_deactivated_it`, `what_a_later_group_sends_goes_out_with_its_own_notes`, `two_groups_sysex_messages_may_interleave`, `each_group_s_articulations_reach_its_own_bus_and_a_change_is_told`
 
+### D135. MIDI in the dev host
+
+[Record section](decisions.md#d135-midi-in-the-dev-host)
+
+- `crates/standalone/src/dev_host/midi.rs`: module, `Seen`, `MidiPlay`, `MidiPlay::upgrades`, `MidiPlay::unpassed`, `MidiPlay::see`, `Logged`, `Picks`, `Picks::over`, `MidiSettings`, `MidiSettings::read`, `MidiSettings::write`, `DeviceShown`, `DevMidi`, `DevMidi::new`, `DevMidi::none`, `DevMidi::logged`, `DevMidi::wire`, `DevMidi::stop`, `DevMidi::take`, `DevMidi::shown`, `DevMidi::pick`, `DevMidi::set_upgrade`, `DevMidi::rescan`, `DevMidi::settings`, `Described`, `describe`, `note_name`, `LOG_ROOM`
+- test `crates/standalone/src/dev_host/midi/tests.rs`: `the_settings_read_back_as_they_were_written_and_a_line_they_cant_read_is_passed_over`, `the_author_s_choice_of_a_device_wins_over_the_plugin_s_filter`, `a_plugin_s_kept_settings_come_back_with_its_midi`, `each_message_in_and_out_reaches_the_log_at_its_frame_s_time`, `a_log_with_no_room_counts_what_it_missed_and_says_so_once`, `a_message_is_described_as_the_monitor_shows_it`, `a_note_is_named_with_middle_c_as_c4`
+- `crates/standalone/src/dev_host/vst3_midi.rs`: module, `ToVst3`, `ToVst3::new`, `ToVst3::block`, `ToVst3::take_dropped`, `from_vst3`, `ROOM`
+- test `crates/standalone/src/dev_host/vst3_midi/tests.rs`: `midi_1_notes_become_events_and_a_note_on_at_velocity_0_ends_the_note`, `a_midi_2_note_keeps_its_velocity_and_its_pitch_attribute_as_tuning`, `controllers_pressure_and_the_bend_move_their_proxies_at_their_frames`, `a_controller_with_no_proxy_and_a_midi_2_controller_with_no_vst3_form_are_counted`, `a_sysex_message_joined_from_its_packets_is_one_data_event`, `events_go_in_frame_order_and_those_at_one_frame_keep_their_order`, `a_block_past_the_room_drops_and_counts_the_rest`, `the_plugin_s_notes_go_out_as_midi_2_and_its_controllers_as_midi_1`, `the_plugin_s_sysex_goes_out_as_sysex7_packets_and_a_note_expression_has_no_message`
+- `crates/standalone/src/dev_host/hosted.rs`: `Vst3Audio`, `CabiAudio`
+- test `crates/standalone/src/dev_host/hosted/tests.rs`: `a_note_goes_through_the_plugin_and_back_out_at_its_frame_in_each_format`, `the_plugin_reads_midi_1_0_alike_whether_the_c_interface_gets_it_upgraded_or_not`
+- `crates/standalone/src/dev_host/audio.rs`: `Audio::midi`, `Audio::midi_mut`
+- `crates/standalone/src/dev_host/mod.rs`: `DevHost::keep_midi`
+- `crates/standalone/src/dev_host/message.rs`: `Message::MidiDevice`, `Message::Rescan`, `Message::Upgrade`, `MidiShown`, `device`
+- test `crates/standalone/src/dev_host/message/tests.rs`: `the_midi_tab_s_switches_and_rescan_are_read`, `the_midi_tab_and_each_midi_message_reach_the_page`
+- `crates/standalone/src/dev_host/activity.rs`: `Activity::midi`, `What::Midi`
+- test `crates/standalone/src/dev_host/activity/tests.rs`: `a_midi_message_is_stamped_at_its_block_s_time_but_never_before_the_entry_before_it`
+- `crates/standalone/src/dev_host/settings.html`: `showMidi`, `showDevices`, `deviceStatus`
+- `crates/standalone/src/midi.rs`: `Listed`, `Midi::listed`, `Midi::rescan`, `Midi::look_again`, `Said::failure`
+- `crates/standalone/src/session.rs`: `Session::midi`, `Session::set_midi`
+- test `crates/standalone/src/session/tests.rs`: `the_dev_hosts_midi_settings_are_kept`
+- `crates/midi-devices/src/devices.rs`: `Devices::rescan`
+- `crates/host/src/vst3/test_host.rs`: `AudioSide::process_events`, `AudioSide::sent`, `Blocks::process_events_apart`, `Changes::new`, `Pool`, `QUEUES`, `POINTS`, `EVENTS`
+- `crates/host/src/cabi/test_host.rs`: `AudioSide::process_midi`
+- `crates/standalone/src/gate.rs`: `DevHost::start_with_midi`, `DevHost::upgrade`
+- test `crates/standalone/tests/alloc_gate.rs`: `the_dev_hosts_callback_with_midi_in_and_out_does_not_allocate`
+
 ## Parameters
 
 ### P1. One store per parameter

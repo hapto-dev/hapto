@@ -69,6 +69,12 @@ pub(crate) struct Midi {
     /// The line that last said that no input passes its filter, and the
     /// same for the outputs, until one passes.
     none: [Option<String>; 2],
+    /// Whether the next tick reads the system's list, whether or not it
+    /// changed.
+    rescan: bool,
+    /// Whether the next tick asks the filters again, as after a filter's
+    /// answer changed.
+    again: bool,
     filters: Filters,
     takes: bool,
     sends: bool,
@@ -113,6 +119,8 @@ impl Midi {
             dropped: None,
             next_drops: Instant::now(),
             none: [None, None],
+            rescan: false,
+            again: false,
             filters,
             takes,
             sends,
@@ -189,8 +197,12 @@ impl Midi {
         for line in look_at_drops(self.name, now, &mut self.next_drops, dropped) {
             eprintln!("{line}");
         }
-        let changes = self.devices.tick();
-        let mut moved = !changes.is_empty();
+        let changes = if std::mem::take(&mut self.rescan) {
+            self.devices.rescan()
+        } else {
+            self.devices.tick()
+        };
+        let mut moved = !changes.is_empty() || std::mem::take(&mut self.again);
         // A device that was added again, or whose wait is over, can open.
         let kept = self.departed.len();
         self.departed.retain(|(id, left)| {
@@ -241,6 +253,79 @@ impl Midi {
             closed |= follow(self.name, &listed, outputs, &mut self.said);
         }
         self.retry.after(now, closed);
+    }
+}
+
+/// A device as the dev host's MIDI tab shows it.
+#[cfg(hapto_dev_host)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Listed {
+    /// The device.
+    pub(crate) device: Device,
+    /// Whether its filter passes it.
+    pub(crate) wanted: bool,
+    /// Whether it is open now.
+    pub(crate) open: bool,
+    /// Why it did not open, for one that its filter passes.
+    pub(crate) why: Option<String>,
+}
+
+#[cfg(hapto_dev_host)]
+impl Midi {
+    /// Returns each device that the system lists in a direction that the
+    /// plugin uses, inputs first, with whether its filter passes it and
+    /// whether it is open.
+    pub(crate) fn listed(&self) -> Vec<Listed> {
+        let mut shown = Vec::new();
+        let ways = [
+            (Direction::Input, self.takes, &self.filters.inputs),
+            (Direction::Output, self.sends, &self.filters.outputs),
+        ];
+        for (direction, used, filter) in ways {
+            if !used {
+                continue;
+            }
+            let open: Vec<&DeviceId> = match direction {
+                Direction::Input => self
+                    .inputs
+                    .iter()
+                    .flat_map(Inputs::devices)
+                    .map(Device::id)
+                    .collect(),
+                Direction::Output => self
+                    .outputs
+                    .iter()
+                    .flat_map(Outputs::devices)
+                    .map(Device::id)
+                    .collect(),
+            };
+            for (device, wanted) in listed(self.devices.all(), &self.departed, direction, &**filter)
+            {
+                let is_open = open.contains(&device.id());
+                let why = (wanted && !is_open)
+                    .then(|| self.said.failure(device.id()))
+                    .flatten();
+                shown.push(Listed {
+                    device: device.clone(),
+                    wanted,
+                    open: is_open,
+                    why,
+                });
+            }
+        }
+        shown
+    }
+
+    /// Reads the system's list at the next tick, whether or not it changed,
+    /// and follows it.
+    pub(crate) fn rescan(&mut self) {
+        self.rescan = true;
+    }
+
+    /// Asks the filters again at the next tick, because an answer changed,
+    /// and opens and closes devices to match.
+    pub(crate) fn look_again(&mut self) {
+        self.again = true;
     }
 }
 
@@ -434,6 +519,13 @@ impl<K: PartialEq + Clone> Said<K> {
     /// its own.
     fn forget(&mut self, id: &K) {
         self.0.retain(|(said, _)| said != id);
+    }
+
+    /// Returns why `id` did not open, if the last line for it said so.
+    #[cfg(hapto_dev_host)]
+    fn failure(&self, id: &K) -> Option<String> {
+        let (_, opened) = self.0.iter().find(|(said, _)| said == id)?;
+        opened.as_ref().err().map(ToString::to_string)
     }
 }
 

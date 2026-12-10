@@ -27,6 +27,9 @@ const FORMAT: &str = "format";
 /// The dev host's audio settings' file.
 #[cfg(any(hapto_dev_host, test))]
 const AUDIO: &str = "audio";
+/// The dev host's MIDI settings' file.
+#[cfg(any(hapto_dev_host, test))]
+const MIDI: &str = "midi";
 
 /// The folder the app keeps its session in, and what it knows of the saved
 /// block there.
@@ -179,6 +182,22 @@ impl Session {
     #[cfg(any(hapto_dev_host, test))]
     pub(crate) fn set_audio(&self, text: &str) -> Result<()> {
         write_whole(&self.dir, AUDIO, text.as_bytes())
+    }
+
+    /// Returns the dev host's MIDI settings as it last kept them.
+    #[cfg(any(hapto_dev_host, test))]
+    pub(crate) fn midi(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join(MIDI)).ok()
+    }
+
+    /// Keeps the dev host's MIDI settings for the next run.
+    ///
+    /// # Errors
+    ///
+    /// Returns why they could not be written.
+    #[cfg(any(hapto_dev_host, test))]
+    pub(crate) fn set_midi(&self, text: &str) -> Result<()> {
+        write_whole(&self.dir, MIDI, text.as_bytes())
     }
 }
 

@@ -134,6 +134,28 @@
   }
   .help { font-size: 12px; color: var(--muted); }
 
+  .devices {
+    display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px;
+    overflow: hidden;
+  }
+  .device { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--panel); }
+  .device + .device { border-top: 1px solid var(--line); }
+  .device .name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .device .name b { font-weight: 500; overflow-wrap: anywhere; }
+  .device .name span { font-size: 12px; color: var(--muted); }
+  .device .name span.open { color: var(--ok-ink); }
+  .device .name span.warn { color: var(--warn-ink); }
+  .switch {
+    flex: none; width: 34px; height: 20px; padding: 2px; border-radius: 99px; cursor: pointer;
+    border: 1px solid var(--edge); background: var(--field); display: flex; align-items: center;
+  }
+  .switch::before {
+    content: ""; width: 14px; height: 14px; border-radius: 99px; background: var(--idle);
+    transition: transform 0.12s;
+  }
+  .switch[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  .switch[aria-checked="true"]::before { transform: translateX(14px); background: var(--accent); }
+
   .plans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
   .plan {
     display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 8px;
@@ -187,6 +209,10 @@
   .log .index { color: #767676; }
   .log .time { color: #8fbc8f; }
   .log .host { color: #c9a8ff; }
+  .log .in { color: #7fc8ff; }
+  .log .out { color: #ffb86b; }
+  .log .gc { display: inline-block; width: 2ch; text-align: right; }
+  .log .gc + .gc { margin-left: 1ch; }
   .log .field { margin-right: 2ch; }
   .log .field b { font-weight: 400; color: #767676; margin-right: 1ch; }
   .log .field i { font-style: normal; color: #8fbc8f; }
@@ -287,11 +313,12 @@
           <span class="pill" id="midi-in"></span>
           <span class="pill" id="midi-out"></span>
           <span class="pill">UMP: MIDI 1.0 and 2.0</span>
+          <button type="button" class="action small" id="rescan" title="Read the system's list of MIDI devices again">Rescan</button>
         </div>
       </div>
-      <div class="callout note" role="note">
+      <div class="callout plain" role="note">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4 M8 4.8v.2"/></svg>
-        <span>The dev host hands the plugin no MIDI yet, though its exporters pass MIDI in a real host. Until it does, nothing reaches the plugin here, and Activity shows only host calls.</span>
+        <span id="midi-path"></span>
       </div>
       <section class="tab" style="gap: 10px" aria-labelledby="midi-own-h">
         <h3 id="midi-own-h">This dev host's device</h3>
@@ -301,15 +328,15 @@
         <div class="row">
           <h3 id="midi-in-h">Into the plugin</h3>
           <div class="group">
-            <button type="button" class="action small" disabled aria-label="Translate MIDI 1.0 up to MIDI 2.0" title="Hosts differ: some pass MIDI 1.0 on as it came, some translate it up to MIDI 2.0. The plugin reads either.">MIDI 1.0 &#8594; MIDI 2.0</button>
-            <button type="button" class="action small" disabled>Rescan</button>
+            <button type="button" class="action small" id="upgrade" aria-label="Upgrade MIDI 1.0 to MIDI 2.0">MIDI 1.0 &#8594; MIDI 2.0</button>
           </div>
         </div>
-        <div class="empty">The dev host opens no MIDI devices yet.</div>
+        <span class="help" id="upgrade-help"></span>
+        <div id="midi-inputs"></div>
       </section>
       <section class="tab" style="gap: 10px" aria-labelledby="midi-out-h">
         <h3 id="midi-out-h">Out of the plugin</h3>
-        <div class="empty" id="midi-out-text"></div>
+        <div id="midi-outputs"></div>
       </section>
     </section>
 
@@ -413,7 +440,7 @@
     midici: "M6.5 9.5 9.5 6.5M7 4.5l1.2-1.2a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5l-1.2 1.2a2.5 2.5 0 0 1-3.5-3.5L5.5 8",
   };
   const TABS = [
-    ["audio", "Audio"], ["midi", "MIDI", true], ["params", "Parameters"], ["activity", "Activity"],
+    ["audio", "Audio"], ["midi", "MIDI"], ["params", "Parameters"], ["activity", "Activity"],
     ["state", "State"], ["faults", "Faults"], ["midici", "MIDI-CI", true],
   ];
   // The formats a host meets, in order; the dev host runs those it lists.
@@ -530,9 +557,96 @@
   function buildMidi(plugin) {
     $("midi-in").textContent = plugin.midiIn ? "takes MIDI in" : "takes no MIDI in";
     $("midi-out").textContent = plugin.midiOut ? "sends MIDI out" : "sends no MIDI";
-    $("midi-out-text").textContent = plugin.midiOut
-      ? "Nothing leaves the plugin yet."
-      : "This plugin declares no MIDI output, so there is nothing to send.";
+    $("midi-path").textContent = state.format === "vst3"
+      ? "In VST3 the dev host plays MIDI into the plugin as a host does. Notes and poly pressure go in as note "
+        + "events, controllers, channel pressure and pitch bend through the plugin's MIDI mapping, program "
+        + "changes as events, and SysEx as data events. The plugin's events go out as MIDI. Activity shows "
+        + "each message."
+      : "In the C interface the plugin gets each device's MIDI as UMP, as it came or upgraded to MIDI 2.0, "
+        + "and what it sends goes out to the outputs that are switched on. Activity shows each message.";
+    const rescan = $("rescan");
+    rescan.disabled = !plugin.midiIn && !plugin.midiOut;
+    rescan.addEventListener("click", () => post({ kind: "rescan" }));
+    const upgrade = $("upgrade");
+    if (state.format === "cabi") {
+      upgrade.title = "Hosts differ: some pass MIDI 1.0 on as it came, some upgrade it to MIDI 2.0. The plugin reads either.";
+      upgrade.addEventListener("click", () => post({ kind: "upgrade", on: !state.midi.upgrade }));
+    } else {
+      upgrade.disabled = true;
+      $("upgrade-help").textContent = "In VST3 the host turns MIDI into events and controllers, so MIDI 1.0 "
+        + "and MIDI 2.0 reach the plugin alike. The switch is for the C interface, which takes UMP.";
+    }
+  }
+
+  // The device lists, drawn again only when they change, so that a switch
+  // keeps its focus between updates.
+  let devicesShown = "";
+
+  function showMidi(midi) {
+    if (state.format === "cabi") {
+      press($("upgrade"), midi.upgrade);
+      $("upgrade-help").textContent = midi.upgrade
+        ? "On: the C interface gets MIDI 1.0 from a device as MIDI 2.0, as some hosts pass it. "
+          + "The plugin reads MIDI 2.0 either way, because Hapto upgrades MIDI 1.0 as it arrives."
+        : "Off: the C interface gets MIDI as the device sent it, as other hosts pass it. "
+          + "The plugin reads MIDI 2.0 either way, because Hapto upgrades MIDI 1.0 as it arrives.";
+    }
+    const drawn = JSON.stringify([midi.devices, state.audio.processing]);
+    if (drawn === devicesShown) return;
+    devicesShown = drawn;
+    const focused = document.activeElement?.closest(".device")?.dataset.key;
+    const plugin = state.plugin;
+    const inputs = midi.devices.filter((device) => device.direction === "input");
+    const outputs = midi.devices.filter((device) => device.direction === "output");
+    showDevices($("midi-inputs"), inputs, plugin.midiIn
+      ? "The system lists no MIDI inputs."
+      : "This plugin declares no MIDI input, so the dev host opens none.");
+    showDevices($("midi-outputs"), outputs, plugin.midiOut
+      ? "The system lists no MIDI outputs."
+      : "This plugin declares no MIDI output, so there is nothing to send.");
+    if (focused !== undefined) {
+      document.querySelector(`.device[data-key="${CSS.escape(focused)}"] .switch`)?.focus();
+    }
+  }
+
+  function showDevices(box, devices, none) {
+    if (devices.length === 0) {
+      box.className = "empty";
+      box.replaceChildren(none);
+      return;
+    }
+    box.className = "devices";
+    box.replaceChildren(...devices.map((device) => {
+      const [look, status] = deviceStatus(device);
+      const name = make("div", { class: "name" }, [
+        make("b", { text: device.name }),
+        make("span", { class: look, text: status }),
+      ]);
+      const row = make("div", { class: "device", "data-key": `${device.direction} ${device.name}` }, [
+        make("button", {
+          type: "button", class: "switch", role: "switch", "aria-checked": String(device.on),
+          "aria-label": device.name,
+          onclick: () => post({ kind: "midiDevice", direction: device.direction, name: device.name, on: !device.on }),
+        }),
+        name,
+      ]);
+      if (device.picked) {
+        row.append(make("span", {
+          class: "badge plain", text: "your choice",
+          title: `The plugin's own filter has this device ${device.on ? "off" : "on"}. The dev host keeps your switch for the next run.`,
+        }));
+      }
+      return row;
+    }));
+  }
+
+  // A device's state in words, and how it looks.
+  function deviceStatus(device) {
+    if (!device.on) return ["", "Off"];
+    if (device.open) return ["open", "Open"];
+    if (device.why !== null) return ["warn", `Not open: ${device.why}`];
+    if (!state.audio.processing) return ["", "Closed while processing is stopped"];
+    return ["", "Opening"];
   }
 
   function buildParams(params) {
@@ -724,23 +838,25 @@
     shown(entry) {
       if (entry.number <= this.cleared) return false;
       if (entry.kind === "note") return true;
+      if (entry.kind === "midi") return this.show !== "host";
       return this.show !== "midi";
     },
 
     columns() {
       const columns = [["Index", 40, "right"]];
       if (this.verbose) columns.push(["Timestamp", 120, "right"]);
-      columns.push(["From Last", 92, "right"], ["To", 44], ["Data", 124], ["Gr Ch", 44],
-        ["Message Type", 150], ["Decoded Data"], ["Frame", 52, "right"]);
+      columns.push(["From Last", 84, "right"], ["To", 56], ["Data", 136], ["Gr Ch", 48],
+        ["Message Type", 140], ["Decoded Data"], ["Frame", 48, "right"]);
       return columns;
     },
 
     redraw() {
       for (const button of $("show").children) press(button, button.dataset.show === this.show);
       const head = $("log-head");
-      // Decoded Data takes what is left, at least 220 pixels: narrower, the
-      // log scrolls sideways.
-      const least = this.columns().reduce((sum, [, width]) => sum + (width ?? 220) + 12, 0);
+      // Decoded Data takes what is left, at least 200 pixels, so that every
+      // column fits the window as it opens. Narrower, the log scrolls
+      // sideways.
+      const least = this.columns().reduce((sum, [, width]) => sum + (width ?? 200) + 12, 0);
       head.closest("table").style.minWidth = `${least}px`;
       head.replaceChildren(...this.columns().map(([label, width, align]) =>
         make("th", { scope: "col", class: align ?? "", style: width ? `width: ${width}px` : "", text: label })));
@@ -773,14 +889,24 @@
       }
       const decoded = entry.fields.map(([label, value]) =>
         make("span", { class: "field" }, [make("b", { text: label }), make("i", { text: value })]));
+      const midi = entry.kind === "midi";
+      // A message into the plugin goes to the plugin, and one it sends goes
+      // out to the devices.
+      const to = midi
+        ? make("td", { class: entry.incoming ? "in" : "out", text: entry.incoming ? "Plugin" : "Out" })
+        : make("td", { class: "host", text: "Host" });
+      const groupChannel = midi
+        ? [make("span", { class: "gc", text: String(entry.group ?? "") }),
+          make("span", { class: "gc", text: String(entry.channel ?? "") })]
+        : [];
       cells.push(
         fromLast,
-        make("td", { class: "host", text: "Host" }),
-        make("td"),
-        make("td"),
-        make("td", { class: "host", text: entry.name, title: entry.name }),
+        to,
+        make("td", midi ? { text: entry.data, title: entry.data } : {}),
+        make("td", {}, groupChannel),
+        make("td", { class: midi ? "" : "host", text: entry.name, title: entry.name }),
         make("td", { title: entry.fields.map(([l, v]) => `${l} ${v}`).join("  ") }, decoded),
-        make("td", { class: "right" }),
+        make("td", { class: "right", text: midi ? String(entry.frame) : "" }),
       );
       $("log-rows").append(make("tr", { "data-number": String(entry.number) }, cells));
     },
@@ -803,6 +929,7 @@
     if (first) build();
     showHeader();
     showAudio(state.audio);
+    showMidi(state.midi);
     showParams();
     showState();
     log.take(state.activity);

@@ -14,13 +14,17 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use hapto_host::cabi::{HaptoPacket, MidiBlock};
 use hapto_host::layout::Width;
 use hapto_host::standalone::StandaloneBlock;
 use hapto_host::vst3::{HostCall, RESTART_LATENCY, RESTART_VALUES, TestView};
-use hapto_host::{Event, Plugin, cabi, vst3};
+use hapto_host::{Event, EventList, MAX_EVENTS, Plugin, cabi, vst3};
+use hapto_ump::Upgrade;
 
 use super::format::{Call, Format};
+use super::midi::MidiPlay;
 use super::pending::Pending;
+use super::vst3_midi::{ToVst3, from_vst3};
 use crate::block::Render;
 
 /// The most changes one block carries: the VST3 test host's audio side sends
@@ -102,12 +106,20 @@ pub(crate) trait Hosted {
     /// meanwhile.
     fn stop(&self);
     /// Activates for `sample_rate`, blocks of up to `max_frames` and
-    /// `layout`, starts processing, and returns the audio side.
+    /// `layout`, starts processing, and returns the audio side, which plays
+    /// each block's MIDI into the plugin as the format's host does, and
+    /// shares `play` with the main thread.
     ///
     /// # Errors
     ///
     /// Returns which call the plugin refused.
-    fn start(&self, sample_rate: f64, max_frames: usize, layout: Width) -> Result<Box<dyn Render>>;
+    fn start(
+        &self,
+        sample_rate: f64,
+        max_frames: usize,
+        layout: Width,
+        play: &MidiPlay,
+    ) -> Result<Box<dyn Render>>;
 }
 
 /// Makes the plugin in `format`.
@@ -256,7 +268,13 @@ impl<P: Plugin> Hosted for Vst3<P> {
         let _deactivated = self.host.deactivate();
     }
 
-    fn start(&self, sample_rate: f64, max_frames: usize, layout: Width) -> Result<Box<dyn Render>> {
+    fn start(
+        &self,
+        sample_rate: f64,
+        max_frames: usize,
+        layout: Width,
+        play: &MidiPlay,
+    ) -> Result<Box<dyn Render>> {
         self.host
             .arrange(layout)
             .context("VST3 setBusArrangements")?;
@@ -270,32 +288,62 @@ impl<P: Plugin> Hosted for Vst3<P> {
             side: self.host.audio_side(),
             pending: Arc::clone(&self.pending),
             changes: [(0, 0.0); MAX_CHANGES],
+            to: ToVst3::new(|channel, controller| {
+                self.host
+                    .midi_mapping(i16::from(channel), i16::from(controller))
+            }),
+            out: Vec::with_capacity(MAX_EVENTS),
+            play: play.clone(),
         }))
     }
 }
 
-/// The VST3 host's audio side, with the settings window's changes for each
-/// block.
+/// The VST3 host's audio side, with the settings window's changes and the
+/// block's MIDI, as a VST3 host makes them, for each block.
 struct Vst3Audio {
     side: vst3::AudioSide<'static>,
     pending: Arc<Pending>,
     changes: [(u32, f64); MAX_CHANGES],
+    to: ToVst3,
+    /// The packets that the plugin's events became, for the block.
+    out: Vec<Event>,
+    play: MidiPlay,
 }
 
 impl Render for Vst3Audio {
-    // Open: the dev host passes the formats no MIDI yet.
-    fn render(&mut self, block: StandaloneBlock<'_, '_>, _sent: &mut dyn FnMut(&[Event])) {
+    fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
         let StandaloneBlock {
             inputs,
             outputs,
             frames,
+            midi,
             ..
         } = block;
         let count = self.pending.take(&mut self.changes);
         let changes = self.changes.get(..count).unwrap_or_default();
+        let side = &mut self.side;
         // A refusal is the exporter's to count as a fault, which the
         // settings window shows.
-        let _played = self.side.process(inputs, outputs, frames, changes);
+        let _played = self.to.block(midi, changes, |events, queues| {
+            side.process_events(inputs, outputs, frames, events, queues)
+        });
+        let mut unpassed = self.to.take_dropped();
+        let out = &mut self.out;
+        out.clear();
+        side.sent(|event| {
+            let sent = from_vst3(event, |packet| {
+                if out.len() < out.capacity() {
+                    out.push(packet);
+                } else {
+                    unpassed += 1;
+                }
+            });
+            if !sent {
+                unpassed += 1;
+            }
+        });
+        self.play.unpassed(unpassed);
+        sent(out);
     }
 }
 
@@ -410,29 +458,92 @@ impl<P: Plugin> Hosted for Cabi<P> {
         self.host.deactivate();
     }
 
-    fn start(&self, sample_rate: f64, max_frames: usize, layout: Width) -> Result<Box<dyn Render>> {
+    fn start(
+        &self,
+        sample_rate: f64,
+        max_frames: usize,
+        layout: Width,
+        play: &MidiPlay,
+    ) -> Result<Box<dyn Render>> {
         self.host
             .activate(sample_rate, max_frames, layout)
             .context("the C interface's activate")?;
+        let blank = HaptoPacket {
+            frame: 0,
+            words: [0; 4],
+        };
         Ok(Box::new(CabiAudio {
             side: self.host.audio_side(),
+            play: play.clone(),
+            upgrade: Upgrade::new(),
+            upgraded: EventList::with_capacity(MAX_EVENTS),
+            upgrading: false,
+            midi_in: Vec::with_capacity(MAX_EVENTS),
+            midi_out: vec![blank; MAX_EVENTS],
+            out: Vec::with_capacity(MAX_EVENTS),
         }))
     }
 }
 
-/// The C interface host's audio side.
+/// The C interface host's audio side, with the block's MIDI as it came, or
+/// upgraded to MIDI 2.0 while the MIDI tab's switch asks, as some hosts
+/// do.
 struct CabiAudio {
     side: cabi::AudioSide<'static>,
+    play: MidiPlay,
+    upgrade: Upgrade,
+    upgraded: EventList,
+    /// Whether the last block was upgraded, so the upgrade starts afresh
+    /// when the switch turns it on.
+    upgrading: bool,
+    midi_in: Vec<HaptoPacket>,
+    /// The room for the plugin's packets out.
+    midi_out: Vec<HaptoPacket>,
+    /// The plugin's packets out, as the app sends them.
+    out: Vec<Event>,
 }
 
 impl Render for CabiAudio {
-    fn render(&mut self, block: StandaloneBlock<'_, '_>, _sent: &mut dyn FnMut(&[Event])) {
+    fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
         let StandaloneBlock {
             inputs,
             outputs,
             frames,
+            midi,
             ..
         } = block;
-        let _status = self.side.process(inputs, outputs, frames);
+        let upgrading = self.play.upgrades();
+        if upgrading && !self.upgrading {
+            self.upgrade.reset();
+        }
+        self.upgrading = upgrading;
+        let midi = if upgrading {
+            self.upgraded.clear();
+            self.upgrade.block(midi, &mut self.upgraded);
+            self.upgraded.as_slice()
+        } else {
+            midi
+        };
+        self.midi_in.clear();
+        self.midi_in
+            .extend(midi.iter().take(MAX_EVENTS).map(|event| HaptoPacket {
+                frame: event.offset,
+                words: event.words,
+            }));
+        let block = MidiBlock {
+            midi_in: &self.midi_in,
+            midi_out: &mut self.midi_out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        let (_status, count) = self.side.process_midi(inputs, outputs, frames, block);
+        self.out.clear();
+        self.out.extend(
+            self.midi_out
+                .iter()
+                .take(count)
+                .map(|packet| Event::new(packet.frame, packet.words)),
+        );
+        sent(&self.out);
     }
 }

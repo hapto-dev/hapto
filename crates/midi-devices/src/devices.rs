@@ -214,6 +214,14 @@ impl Devices {
         }
     }
 
+    /// Reads the list now, whether or not it may have changed, and returns
+    /// what came and went since the last read, as a person's Rescan asks.
+    ///
+    /// Thread: main.
+    pub fn rescan(&mut self) -> Changes {
+        self.refresh()
+    }
+
     /// Reads the list now, and returns what came and went since the last read.
     fn refresh(&mut self) -> Changes {
         let list = self

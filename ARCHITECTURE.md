@@ -170,7 +170,8 @@ reading how Hapto works inside, start with
   feature) runs the plugin through the VST3 or C interface test host instead,
   below a bar that names the format, with a settings window of what the host
   sees. The bar and the settings window are pages that `hapto-webview` shows
-  (`dev_host/panel.rs`).
+  (`dev_host/panel.rs`). It plays the computer's MIDI devices into the plugin
+  as a host of its format does (`dev_host/midi.rs`, `dev_host/vst3_midi.rs`).
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved

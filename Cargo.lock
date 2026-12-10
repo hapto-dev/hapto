@@ -1410,6 +1410,7 @@ dependencies = [
  "hapto-midi-devices",
  "hapto-params",
  "hapto-testkit",
+ "hapto-ump",
  "hapto-webview",
  "objc2-app-kit 0.3.2",
  "pipewire",

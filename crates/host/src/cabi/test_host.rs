@@ -682,6 +682,24 @@ impl AudioSide<'_> {
     /// With more than 16 channels either way, or a buffer shorter than
     /// `frames`.
     pub fn process(&self, inputs: &[&[f32]], outputs: &mut [&mut [f32]], frames: usize) -> u32 {
+        self.process_midi(inputs, outputs, frames, MidiBlock::default())
+            .0
+    }
+
+    /// As [`process`](Self::process), with `midi` in and out, as
+    /// [`process_with_midi`](Self::process_with_midi) takes it. Returns the
+    /// plugin's status and how many packets it sent.
+    ///
+    /// # Panics
+    ///
+    /// As [`process`](Self::process).
+    pub fn process_midi(
+        &self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        midi: MidiBlock<'_>,
+    ) -> (u32, usize) {
         assert!(inputs.len() <= MAX_CHANNELS && outputs.len() <= MAX_CHANNELS);
         assert!(inputs.iter().all(|channel| channel.len() >= frames));
         assert!(outputs.iter().all(|channel| channel.len() >= frames));
@@ -699,9 +717,8 @@ impl AudioSide<'_> {
             output_list.as_ptr(),
             outputs.len(),
             frames,
-            MidiBlock::default(),
+            midi,
         )
-        .0
     }
 
     /// As [`TestHost::process_in_place`], on this side's thread.

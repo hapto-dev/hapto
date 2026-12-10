@@ -321,6 +321,21 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- The dev host plays the computer's MIDI devices into the plugin as the app
+  opens them, and sends the plugin's MIDI out to them. In VST3 it turns MIDI
+  into what a host sends, with notes as events, controllers, channel pressure
+  and the pitch bend as points on the plugin's MIDI mapping, and SysEx as data
+  events, and it turns the plugin's events back into MIDI. The C interface
+  gets UMP as the devices sent it, or with MIDI 1.0 upgraded to MIDI 2.0 by a
+  switch on the MIDI tab. The MIDI tab switches each device on or off and
+  rescans the list, and the session keeps its switches. Activity shows each
+  message in and out. For it, `hapto_midi_devices::Devices::rescan` reads the
+  system's list at once, the VST3 test host's `AudioSide::process_events`
+  plays a block with events and `AudioSide::sent` hands over what the plugin
+  sent, and the C interface test host's `AudioSide::process_midi` plays a
+  block with UMP in and out. The VST3 test host holds as many events in a
+  block as the engine takes, and 4,096 points across its queues, without
+  allocating.
 - `hapto_host::cabi_test_host!` makes a C interface test host whose instance
   comes from the table that `export_cabi!` answers for the plugin, as the JUCE
   adapter makes it, where `cabi::TestHost::new` binds every plugin to its

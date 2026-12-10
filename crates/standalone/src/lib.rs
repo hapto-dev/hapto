@@ -353,7 +353,7 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
     options.audio = options.audio.or(app.audio);
     if options.host {
         #[cfg(hapto_dev_host)]
-        return dev_host::run::<P>(&options);
+        return dev_host::run::<P>(&options, &app.filters, app.midi_api);
         #[cfg(not(hapto_dev_host))]
         anyhow::bail!("--host needs hapto-standalone's dev-host feature");
     }
