@@ -152,7 +152,11 @@ impl std::fmt::Debug for ContextMenu {
 /// from one past `after`, because a tag of 0 names no item, and a host's own
 /// items may hold the tags up to `after`. The default tags start at 1.
 #[cfg_attr(
-    not(any(feature = "vst3", all(hapto_editor, any(windows, target_os = "macos")))),
+    not(any(
+        test,
+        feature = "vst3",
+        all(hapto_editor, any(windows, target_os = "macos"))
+    )),
     expect(
         dead_code,
         reason = "only VST3's menus and the system's number their items"
@@ -165,11 +169,19 @@ pub(crate) struct Tags<Id> {
 }
 
 #[cfg_attr(
-    not(any(feature = "vst3", all(hapto_editor, any(windows, target_os = "macos")))),
+    not(any(
+        test,
+        feature = "vst3",
+        all(hapto_editor, any(windows, target_os = "macos"))
+    )),
     expect(dead_code, reason = "as for the type")
 )]
 impl<Id> Tags<Id> {
     /// Tags that start one past `after`.
+    #[cfg_attr(
+        not(any(test, feature = "vst3")),
+        expect(dead_code, reason = "only a VST3 host's menu has tags of its own")
+    )]
     pub(crate) fn after(after: usize) -> Self {
         Tags {
             after,
