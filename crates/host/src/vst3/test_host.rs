@@ -1009,6 +1009,31 @@ impl<P: Plugin> TestHost<P> {
     /// assignable controller, numbered bank × 128 + index.
     #[cfg(test)]
     pub(crate) fn midi2_mappings(&self, direction: BusDirections) -> Vec<(u32, u8, u16)> {
+        self.midi2_assignments(direction)
+            .iter()
+            .map(|assigned| {
+                let Midi2Controller { byte1, byte2 } = assigned.controller;
+                assert_eq!(byte1 & 0x80, 0, "an assignable controller");
+                let number = (u16::from(byte1) << 7) | u16::from(byte2 & 0x7F);
+                (assigned.pId, assigned.channel, number)
+            })
+            .collect()
+    }
+
+    /// Returns each proxy's id and bus in `IMidiMapping2`'s list of MIDI 2.0
+    /// controllers in `direction`.
+    #[cfg(test)]
+    pub(crate) fn midi2_buses(&self, direction: BusDirections) -> Vec<(u32, i32)> {
+        self.midi2_assignments(direction)
+            .iter()
+            .map(|assigned| (assigned.pId, assigned.busIndex))
+            .collect()
+    }
+
+    /// Returns `IMidiMapping2`'s list of MIDI 2.0 controllers in `direction`,
+    /// read as a host reads it.
+    #[cfg(test)]
+    fn midi2_assignments(&self, direction: BusDirections) -> Vec<Midi2ControllerParamIDAssignment> {
         let Some(mapping) = self.controller.cast::<IMidiMapping2>() else {
             return Vec::new();
         };
@@ -1023,14 +1048,7 @@ impl<P: Plugin> TestHost<P> {
         // SAFETY: as above, and `list` has room for `count` assignments.
         let filled = unsafe { mapping.getMidi2ControllerAssignments(direction, &list) };
         assert_eq!(filled, kResultTrue, "a list as long as its count");
-        map.iter()
-            .map(|assigned| {
-                let Midi2Controller { byte1, byte2 } = assigned.controller;
-                assert_eq!(byte1 & 0x80, 0, "an assignable controller");
-                let number = (u16::from(byte1) << 7) | u16::from(byte2 & 0x7F);
-                (assigned.pId, assigned.channel, number)
-            })
-            .collect()
+        map
     }
 
     /// Reads `IMidiMapping2`'s list of MIDI 2.0 controllers on the input into

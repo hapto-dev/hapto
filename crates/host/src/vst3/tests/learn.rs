@@ -1,7 +1,8 @@
 //! Tests of learn's MIDI 2.0 controllers through the VST3 exporter: the grid
 //! listed through `IMidiMapping2`, and the pool, whose proxies carry the
 //! assignable controllers that learn listens to, bound as the host reports
-//! them through `IMidiLearn2` and brought in line with learn at each tick.
+//! them through `IMidiLearn2` and brought in line with learn at each tick,
+//! each on its own group's bus.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -30,9 +31,9 @@ thread_local! {
     static PARTS: RefCell<Option<Rc<RefCell<Parts>>>> = const { RefCell::new(None) };
 }
 
-/// A plugin that takes MIDI, turns learn on, and keeps its parts where a
-/// test reaches them.
-struct Learner {
+/// A plugin that takes `GROUPS` groups of MIDI, turns learn on, and keeps
+/// its parts where a test reaches them.
+struct Learner<const GROUPS: u8 = 1> {
     _parts: Rc<RefCell<Parts>>,
 }
 
@@ -48,10 +49,11 @@ impl Processor for Quiet {
     }
 }
 
-impl Plugin for Learner {
+impl<const GROUPS: u8> Plugin for Learner<GROUPS> {
     const INFO: PluginInfo = PluginInfo {
         id: "dev.hapto.learner",
         vst3_class_id: [11; 16],
+        midi_groups: GROUPS,
         ..<Sender<Quiet, false> as Plugin>::INFO
     };
     type Params = Table;
@@ -79,12 +81,17 @@ fn pool(slot: u32) -> u32 {
     first() + GRID + slot
 }
 
-/// A learner, ticked once, with nothing left to tell.
-fn learner() -> TestHost<Learner> {
-    let host = playing::<Learner>();
+/// A host of `P`, playing and ticked once, with nothing left to tell.
+fn ticked<P: Plugin>() -> TestHost<P> {
+    let host = playing::<P>();
     host.tick();
     let _ = host.calls();
     host
+}
+
+/// A learner, ticked once, with nothing left to tell.
+fn learner() -> TestHost<Learner> {
+    ticked()
 }
 
 /// Runs `f` on the last learner's learn, with its gain parameter.
@@ -117,7 +124,7 @@ fn nrpn(number: u16, channel: u8) -> Source {
 
 /// Whether `host` was asked since the last look to read the controllers it
 /// maps again.
-fn remapped(host: &TestHost<Learner>) -> bool {
+fn remapped<P: Plugin>(host: &TestHost<P>) -> bool {
     host.calls().iter().any(|call| {
         matches!(call, HostCall::Restart(flags)
             if flags & RestartFlags_::kMidiCCAssignmentChanged != 0)
@@ -125,17 +132,19 @@ fn remapped(host: &TestHost<Learner>) -> bool {
 }
 
 /// The pool's list of MIDI 2.0 controllers on the input.
-fn listed(host: &TestHost<Learner>) -> Vec<(u32, u8, u16)> {
+fn listed<P: Plugin>(host: &TestHost<P>) -> Vec<(u32, u8, u16)> {
     host.midi2_mappings(INPUT)
 }
 
 /// The words of each MIDI 2.0 assignable controller that the last block
-/// held, with its frame.
-fn assignables_heard(host: &TestHost<Learner>) -> Vec<(u32, [u32; 2])> {
+/// held, on any group, with its frame.
+fn assignables_heard<P: Plugin>(host: &TestHost<P>) -> Vec<(u32, [u32; 2])> {
     host.component()
         .heard(|midi| {
             midi.packets()
-                .filter(|packet| packet.words[0] >> 20 == 0x403)
+                // Message type 4 and status 3, an assignable controller, on
+                // any group.
+                .filter(|packet| (packet.words[0] >> 20) & 0xF0F == 0x403)
                 .map(|packet| (packet.offset, [packet.words[0], packet.words[1]]))
                 .collect()
         })
@@ -163,6 +172,8 @@ fn the_grid_is_listed_through_imidimapping2_as_through_imidimapping() {
 fn a_controller_reported_while_learn_is_armed_gets_a_proxy_and_is_learned() {
     let mut host = learner();
     learn(|learn, gain| learn.arm(gain, Takes::CONTROLLER)).expect("armed");
+    assert_eq!(host.live_midi2(0, 2, assignable(1, 5)), kResultTrue);
+    // Reported again, it keeps the one proxy.
     assert_eq!(host.live_midi2(0, 2, assignable(1, 5)), kResultTrue);
     host.tick();
     assert!(remapped(&host), "the host reads the lists again");
@@ -274,7 +285,76 @@ fn a_mapping_on_any_channel_gets_a_proxy_on_each_channel_the_host_reports() {
 }
 
 #[test]
-fn a_mapping_on_another_group_gets_no_proxy_and_tells_the_host_nothing() {
+fn a_controller_reported_on_a_later_bus_gets_a_proxy_on_its_group_and_is_learned_there() {
+    let mut host = ticked::<Learner<3>>();
+    learn(|learn, gain| learn.arm(gain, Takes::CONTROLLER)).expect("armed");
+    assert_eq!(
+        host.live_midi2(3, 2, assignable(1, 5)),
+        kResultFalse,
+        "past the plugin's groups"
+    );
+    assert_eq!(host.live_midi2(1, 2, assignable(1, 5)), kResultTrue);
+    host.tick();
+    assert!(remapped(&host));
+    assert_eq!(host.midi2_buses(INPUT), [(pool(0), 1)]);
+    // The host sends it through the proxy, and it reaches the plugin on the
+    // second group.
+    play(&mut host, &[], &[(pool(0), &[(3, 1.0)])]);
+    assert_eq!(assignables_heard(&host), [(3, [0x4132_0105, 0xFFFF_FFFF])]);
+    host.tick();
+    let source = learn(|learn, gain| learn.mapping(gain).map(|mapping| mapping.source));
+    let second = Source {
+        group: Some(1),
+        ..nrpn(128 + 5, 2)
+    };
+    assert_eq!(source, Some(second));
+    assert_eq!(
+        host.midi2_buses(INPUT),
+        [(pool(0), 1)],
+        "kept by the mapping"
+    );
+}
+
+#[test]
+fn a_mapping_on_any_group_gets_a_proxy_on_each_of_the_plugin_s_groups() {
+    let host = ticked::<Learner<3>>();
+    let any_group = Source {
+        group: None,
+        ..nrpn(300, 4)
+    };
+    learn(|learn, gain| learn.map(gain, Mapping::new(any_group))).expect("mapped");
+    host.tick();
+    assert!(remapped(&host));
+    assert_eq!(
+        host.midi2_buses(INPUT),
+        [(pool(0), 0), (pool(1), 1), (pool(2), 2)]
+    );
+    assert_eq!(
+        listed(&host),
+        [(pool(0), 4, 300), (pool(1), 4, 300), (pool(2), 4, 300)]
+    );
+}
+
+#[test]
+fn the_output_lists_no_controller_and_its_read_frees_no_slot() {
+    let host = learner();
+    let output = BusDirections_::kOutput;
+    learn(|learn, gain| learn.map(gain, Mapping::new(nrpn(300, 4)))).expect("mapped");
+    host.tick();
+    assert_eq!(listed(&host), [(pool(0), 4, 300)]);
+    assert_eq!(host.midi2_mappings(output), []);
+    // The mapping goes, and the host reads only the output's list.
+    learn(Learn::unmap).expect("unmapped");
+    host.tick();
+    assert_eq!(host.midi2_mappings(output), []);
+    // So the slot let go still waits for the input's read.
+    learn(|learn, gain| learn.map(gain, Mapping::new(nrpn(301, 4)))).expect("mapped");
+    host.tick();
+    assert_eq!(listed(&host), [(pool(1), 4, 301)]);
+}
+
+#[test]
+fn a_mapping_on_a_group_past_the_plugin_s_gets_no_proxy_and_tells_the_host_nothing() {
     let host = learner();
     let elsewhere = Source {
         group: Some(1),

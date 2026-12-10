@@ -281,6 +281,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   Each group's MIDI goes on its own bus, each group has 2,080 hidden
   controller proxies of its own, and an event bus that the host deactivated
   is neither read nor written.
+- In VST3, learn takes MIDI 2.0 assignable controllers on every group that a
+  plugin takes, and the exporter lists each proxy on its group's bus. A
+  mapping on one channel of any group gets a proxy on each of the plugin's
+  groups, out of the same 128. A proxy that a mapping let go carries no other
+  controller until the host has read the list again, even when every proxy
+  is in use.
 - **Breaking.** `PluginInfo` gains `note_controllers`, the MIDI 2.0 per-note
   controllers that a plugin reads, each a `NoteController`: a registered one by
   its number, or an assignable one with the plugin's title. `with_default` sets

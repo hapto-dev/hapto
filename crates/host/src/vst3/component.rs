@@ -282,7 +282,11 @@ impl<P: Plugin> Component<P> {
             } else {
                 0
             })),
-            pool: Arc::new(pool::Pool::new()),
+            pool: Arc::new(pool::Pool::new(if P::INFO.midi_input {
+                P::INFO.midi_groups
+            } else {
+                0
+            })),
             active: [AtomicU16::new(u16::MAX), AtomicU16::new(u16::MAX)],
         });
         if let Some(this) = component.as_com_ref::<IEditController>() {

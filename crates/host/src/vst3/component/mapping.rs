@@ -23,7 +23,7 @@ use ::vst3::Steinberg::{
 use super::Component;
 use super::expression::event_channel;
 use super::midi::{GRID, GridProxy};
-use super::pool::{Assignable, Reported, Sources};
+use super::pool::{Assignable, Reported};
 use crate::Plugin;
 
 /// The proxies that carry a host's MIDI 1.0 controllers, one for each
@@ -54,10 +54,9 @@ impl<P: Plugin> IMidiMappingTrait for Component<P> {
     }
 }
 
-/// Each group's grid as the list of MIDI 1.0 controllers, on its group's
-/// bus, and the pool's bound proxies as the list of MIDI 2.0 controllers, on
-/// the first group's bus, all on the input. A plugin that takes no MIDI lists
-/// none, and none goes out.
+/// Each group's grid as the list of MIDI 1.0 controllers, and the pool's
+/// bound proxies as the list of MIDI 2.0 controllers, each on its group's
+/// input bus. A plugin that takes no MIDI lists none, and none goes out.
 impl<P: Plugin> IMidiMapping2Trait for Component<P> {
     unsafe fn getNumMidi2ControllerAssignments(&self, direction: BusDirections) -> uint32 {
         self.guard(0, || count(&self.midi2_list(direction)))
@@ -118,10 +117,9 @@ impl<P: Plugin> IMidiLearn2Trait for Component<P> {
         controller: Midi2Controller,
     ) -> tresult {
         self.guard(kInternalError, || {
-            if !P::INFO.midi_input || index != 0 {
-                return kResultFalse;
-            }
-            let Some(controller) = Assignable::of(channel, controller) else {
+            let Some(controller) = event_channel::<P>(index, int16::from(channel))
+                .and_then(|(group, channel)| Assignable::of(group, channel, controller))
+            else {
                 return kResultFalse;
             };
             let Some(engine) = self.engine() else {
@@ -130,10 +128,11 @@ impl<P: Plugin> IMidiLearn2Trait for Component<P> {
             let Some(main) = engine.main() else {
                 return kResultFalse;
             };
-            let Some(sources) = engine.read_learn(&main, Sources::of) else {
+            let reported = engine.read_learn(&main, |learn| self.pool.report(controller, learn));
+            let Some(reported) = reported else {
                 return kResultFalse;
             };
-            match self.pool.report(controller, &sources) {
+            match reported {
                 Reported::Bound | Reported::Carried => kResultTrue,
                 Reported::Ignored => kResultFalse,
                 Reported::Full { newly } => {
@@ -167,7 +166,7 @@ impl<P: Plugin> Component<P> {
             .bound()
             .map(|(proxy, controller)| Midi2ControllerParamIDAssignment {
                 pId: proxy.id(),
-                busIndex: 0,
+                busIndex: int32::from(controller.group),
                 channel: controller.channel,
                 controller: controller.into(),
             })
