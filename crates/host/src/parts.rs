@@ -671,11 +671,11 @@ impl Driver {
     ///
     /// The call waits ten seconds at most for an async command to end, so a
     /// command that never ends fails its test instead of hanging the run. The
-    /// ten seconds are wall time for the whole call, which counts the
-    /// command's own work, the blocking work it awaits and the closures it
-    /// sends to the tick. So a command whose real work runs longer, as a large
-    /// load may in a debug build on a busy machine, fails its test too, and a
-    /// test keeps that work small.
+    /// ten seconds are wall time from the first poll of the command's future
+    /// to its end, which counts the command's own work, the blocking work it
+    /// awaits and the closures it sends to the tick as it waits. So a command
+    /// whose real work runs longer, as a large load may in a debug build on a
+    /// busy machine, fails its test too, and a test keeps that work small.
     ///
     /// It is for a test with no host. An editor's parts made from the same
     /// parts take the messages instead.
