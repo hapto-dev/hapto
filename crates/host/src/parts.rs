@@ -270,6 +270,12 @@ impl Parts {
         self.values
     }
 
+    /// Returns a weak link to learn, which its editor's parts keep, because
+    /// the plugin may turn learn on after they are made.
+    pub(crate) fn learn_link(&self) -> LearnLink {
+        LearnLink(Rc::downgrade(&self.ticked))
+    }
+
     /// Returns the handle that writes the parameters as a user's, which undo
     /// records. An editor gets a clone of it from its
     /// [`EditorParts`](crate::EditorParts).
@@ -636,6 +642,29 @@ pub struct Driver {
     heard: Rc<RefCell<Heard>>,
 }
 
+/// A weak link to the parts' learn. It returns learn once the plugin has
+/// turned it on, while the parts are alive.
+#[derive(Debug, Clone)]
+pub(crate) struct LearnLink(Weak<Ticked>);
+
+impl LearnLink {
+    /// Returns learn's main-thread side while the parts live and learn is
+    /// on.
+    pub(crate) fn get(&self) -> Option<Rc<RefCell<Learn>>> {
+        self.0.upgrade()?.learn.get().cloned()
+    }
+
+    /// Runs `f` on learn's main-thread side and returns its result, or
+    /// returns `None` if the plugin hasn't turned learn on, its parts are
+    /// gone, or learn is borrowed, as while the plugin holds the guard
+    /// that [`Parts::learn`] returns.
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut Learn) -> R) -> Option<R> {
+        let learn = self.get()?;
+        let mut learn = learn.try_borrow_mut().ok()?;
+        Some(f(&mut learn))
+    }
+}
+
 /// What the channels of the commands that a [`Driver`] called sent, until a
 /// test takes it.
 #[derive(Debug, Default)]
@@ -867,7 +896,12 @@ impl Driver {
     ///
     /// Thread: main.
     pub(crate) fn learn(&self) -> Option<Rc<RefCell<Learn>>> {
-        self.ticked.upgrade()?.learn.get().cloned()
+        self.learn_link().get()
+    }
+
+    /// Returns a weak link to learn.
+    fn learn_link(&self) -> LearnLink {
+        LearnLink(Weak::clone(&self.ticked))
     }
 
     /// Runs one main-thread tick of every part, in the one order that works.
@@ -951,6 +985,18 @@ impl Driver {
         let ticked = self.ticked.upgrade()?;
         let audio = ticked.learn.get()?.borrow_mut().replace_audio();
         Some(audio)
+    }
+
+    /// Runs `f` on learn's main-thread side and returns its result, or
+    /// returns `None` if the plugin hasn't turned learn on, its parts are
+    /// gone, or learn is borrowed, as while the plugin holds the guard that
+    /// [`Parts::learn`] returns. A test arms learn and reads a mapping this
+    /// way, as the page does through
+    /// [`EditorParts::with_learn`](crate::EditorParts::with_learn).
+    ///
+    /// Thread: main.
+    pub fn with_learn<R>(&self, f: impl FnOnce(&mut Learn) -> R) -> Option<R> {
+        self.learn_link().with(f)
     }
 }
 

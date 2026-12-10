@@ -44,7 +44,7 @@ pub(crate) const PAGE: &[Asset] = &[Asset {
 }];
 
 /// The page's first message, which asks for a snapshot.
-pub(crate) const READY: &str = r#"{"type":"ready","protocol":5}"#;
+pub(crate) const READY: &str = r#"{"type":"ready","protocol":6}"#;
 
 /// A plugin with one parameter, `bypass`, whose editor is a page.
 pub(crate) struct Panel;
@@ -159,6 +159,52 @@ impl Plugin for Plain {
     fn activate(&mut self, _setup: &ProcessSetup) -> Through {
         Through
     }
+}
+
+/// The listener's parameters: the panel's bypass, and a mode that learn
+/// can't drive.
+#[derive(Clone)]
+pub(crate) struct Listening;
+
+impl Params for Listening {
+    fn declare(p: &mut Declarer) -> Self {
+        p.extend([
+            ParamDecl::new("bypass", "Bypass", Kind::Bool, 0.0),
+            ParamDecl::new("mode", "Mode", Kind::Bool, 0.0).with_learnable(false),
+        ]);
+        Listening
+    }
+}
+
+/// A plugin that takes MIDI, so learn can be on.
+pub(crate) struct Listener;
+
+impl Plugin for Listener {
+    const INFO: PluginInfo = PluginInfo {
+        midi_input: true,
+        ..INFO
+    };
+    type Params = Listening;
+    type Processor = Through;
+
+    fn new(_params: Listening, _parts: Parts) -> Self {
+        Listener
+    }
+
+    fn activate(&mut self, _setup: &ProcessSetup) -> Through {
+        Through
+    }
+}
+
+/// Returns a listener's parts with learn on, its editor's parts, made
+/// before learn was turned on as an exporter makes them, and the id of its
+/// bypass.
+pub(crate) fn listener() -> (Parts, EditorParts, ParamId) {
+    let (_, mut parts) = Parts::for_plugin::<Listener>().expect("valid declarations");
+    let editor_parts = EditorParts::of(&parts);
+    parts.midi_learn(hapto_learn::Config::default());
+    let bypass = parts.set().id("bypass").expect("declared");
+    (parts, editor_parts, bypass)
 }
 
 /// Returns the editor's parts of a [`Plain`], which a page is made from.

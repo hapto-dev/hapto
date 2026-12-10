@@ -51,14 +51,14 @@ struct Derived {
     gain: Float,
     #[param(
         CUTOFF_KEY, "Cutoff", 20.0..=TOP, 1_000.0,
-        skew_centre = 1_000.0, unit = "Hz", group = "Filter",
+        skew_centre = 1_000.0, unit = "Hz", group = "Filter", learnable = false,
     )]
     cutoff: Hertz,
-    #[param("on", "On", true, group = "Filter")]
+    #[param("on", "On", true, group = "Filter", learnable = false)]
     on: Bool,
     #[param("bypass", "Bypass", false, bypass)]
     bypass: Bool,
-    #[param("mode", "Mode", Mode::Warm, group = "Drive")]
+    #[param("mode", "Mode", Mode::Warm, group = "Drive", learnable = false)]
     mode: Choice<Mode>,
     band: DerivedBand,
 }
@@ -91,11 +91,20 @@ impl Params for ByHand {
                 FloatDecl::new("cutoff", "Cutoff", 20.0..=20_000.0, 1_000.0)
                     .with_skew_centre(1_000.0)
                     .with_unit("Hz")
-                    .with_group("Filter"),
+                    .with_group("Filter")
+                    .with_learnable(false),
             ),
-            on: p.add(BoolDecl::new("on", "On", true).with_group("Filter")),
+            on: p.add(
+                BoolDecl::new("on", "On", true)
+                    .with_group("Filter")
+                    .with_learnable(false),
+            ),
             bypass: p.add(BoolDecl::new("bypass", "Bypass", false).as_bypass()),
-            mode: p.add(ChoiceDecl::new("mode", "Mode", Mode::Warm).with_group("Drive")),
+            mode: p.add(
+                ChoiceDecl::new("mode", "Mode", Mode::Warm)
+                    .with_group("Drive")
+                    .with_learnable(false),
+            ),
             band: ByHandBand::declare(p),
         }
     }
@@ -127,6 +136,13 @@ fn a_derived_struct_declares_what_the_one_written_by_hand_declares() {
     assert_eq!(derived_set.len(), 6);
     assert_eq!(derived_set.bypass(), Some(derived.bypass.id()));
     assert_eq!(by_hand_set.bypass(), Some(by_hand.bypass.id()));
+    // Learn can drive a parameter unless its declaration says otherwise.
+    let learnable = |id| derived_set.decl(id).learnable;
+    assert!(learnable(derived.gain.id()));
+    assert!(!learnable(derived.cutoff.id()));
+    assert!(!learnable(derived.on.id()));
+    assert!(!learnable(derived.mode.id()));
+    assert!(learnable(derived.bypass.id()));
 
     // Each field holds the parameter its own declaration made.
     let ids = |gain: &Float, cutoff: &Float, on: &Bool, mode: &Choice<Mode>, low: &Bool| {

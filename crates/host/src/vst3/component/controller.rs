@@ -239,10 +239,12 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
             let Some(main) = engine.main() else {
                 return std::ptr::null_mut();
             };
+            // Hosts link their handler before they make a view.
+            let menu_handler = Engine::linked(&main).and_then(|host| host.menu_handler());
             match engine.editor(&main) {
                 // The plugin's borrow ended with `editor`; the view's calls
                 // take the main-thread state again for themselves.
-                Some(slot) => view::create(component, engine, slot),
+                Some(slot) => view::create(component, engine, slot, menu_handler),
                 None => std::ptr::null_mut(),
             }
         })

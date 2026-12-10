@@ -31,7 +31,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use hapto_host::Size;
+use hapto_host::{Chosen, ContextMenu, Menu, MenuItem, Size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{Load, WebEngine};
@@ -42,8 +42,48 @@ pub(crate) struct WebKitGtk {
     helper: Rc<Helper>,
     id: PageId,
     receive: Box<dyn Fn(String)>,
+    /// The serial number of the page's newest menu, and what takes the item
+    /// that the user chooses in it.
+    chosen: RefCell<Option<(u32, Chosen)>>,
+    /// The serial number of the page's last menu.
+    menus: Cell<u32>,
     /// Whether `poll` has said that the page is gone.
     gone: Cell<bool>,
+}
+
+/// A page's menu, which its helper pops up as a GTK menu at `x`, `y`, in
+/// logical pixels from the page's top left corner. It returns at once, and
+/// the item that the user chose reaches `chosen` at the tick after the
+/// menu closes. A menu that a newer one replaces before its answer arrives
+/// chooses nothing, because each menu's serial number comes back with its
+/// answer.
+struct HelperMenu(Weak<WebKitGtk>);
+
+impl Menu for HelperMenu {
+    fn items(&self) -> Vec<MenuItem> {
+        Vec::new()
+    }
+
+    fn choose(&self, _id: &str) -> bool {
+        false
+    }
+
+    fn popup(self: Box<Self>, x: f64, y: f64, items: &[MenuItem], chosen: Chosen) {
+        let Some(view) = self.0.upgrade() else {
+            return;
+        };
+        let serial = view.menus.get().wrapping_add(1);
+        view.menus.set(serial);
+        let menu = wire::Menu {
+            serial,
+            x,
+            y,
+            items: items.to_vec(),
+        };
+        if view.send(&Request::Menu(view.id, menu)).is_ok() {
+            *view.chosen.borrow_mut() = Some((serial, chosen));
+        }
+    }
 }
 
 /// The name of the thread that reads what a helper sends.
@@ -126,6 +166,8 @@ impl WebEngine for WebKitGtk {
             helper,
             id,
             receive: load.receive,
+            chosen: RefCell::new(None),
+            menus: Cell::new(0),
             gone: Cell::new(false),
         })
     }
@@ -148,13 +190,23 @@ impl WebEngine for WebKitGtk {
     }
 
     /// Passes on the messages that had arrived from the page when `poll`
-    /// started. Messages that arrive while it runs wait for the next tick, so
-    /// a page that posts without pause can't hold the host's thread.
+    /// started, and the item chosen in its menu. Messages that arrive while
+    /// it runs wait for the next tick, so a page that posts without pause
+    /// can't hold the host's thread.
     fn poll(&self) -> Option<String> {
         let connection = &self.helper.connection;
         connection.receive();
         for message in connection.take_inbox(self.id) {
             (self.receive)(message);
+        }
+        if let Some((serial, id)) = connection.take_choice(self.id) {
+            let newest = self.chosen.borrow().as_ref().map(|&(newest, _)| newest);
+            if newest == Some(serial)
+                && let Some((_, mut chosen)) = self.chosen.take()
+                && let Some(id) = id
+            {
+                chosen(&id);
+            }
         }
         if connection.ended() && !self.gone.replace(true) {
             return Some("the connection to the page's helper ended".to_owned());
@@ -164,6 +216,12 @@ impl WebEngine for WebKitGtk {
 }
 
 impl WebKitGtk {
+    /// Returns the page's menu, which the helper pops up as a GTK menu. It
+    /// has no items of its own.
+    pub(crate) fn menu(self: &Rc<Self>) -> ContextMenu {
+        ContextMenu::new(HelperMenu(Rc::downgrade(self)))
+    }
+
     fn send(&self, request: &Request<'_>) -> Result<(), String> {
         self.helper
             .connection
@@ -333,6 +391,9 @@ struct Connection {
     /// The messages that each open page posted and its editor hasn't passed
     /// on yet.
     inboxes: RefCell<HashMap<PageId, Vec<String>>>,
+    /// The serial number of each open page's menu that closed last, and the
+    /// item chosen in it, which its editor hasn't passed on yet.
+    choices: RefCell<HashMap<PageId, (u32, Option<String>)>>,
     /// The id of the next page to open.
     next: Cell<u32>,
 }
@@ -350,6 +411,7 @@ impl Connection {
             reader: Some(reader),
             ended: Cell::new(false),
             inboxes: RefCell::default(),
+            choices: RefCell::default(),
             next: Cell::new(0),
         };
         Ok((connection, helper_end))
@@ -433,13 +495,19 @@ impl Connection {
         }
     }
 
-    /// Puts a message in its page's inbox. A reply to an open or a close is
-    /// dropped here, because only `answer` waits for one.
+    /// Puts a message in its page's inbox, and keeps the item chosen in an
+    /// open page's menu. A reply to an open or a close is dropped here,
+    /// because only `answer` waits for one.
     fn route(&self, frame: FromHelper) {
         match frame {
             FromHelper::Message(page, message) => {
                 if let Some(inbox) = self.inboxes.borrow_mut().get_mut(&page) {
                     inbox.push(message);
+                }
+            }
+            FromHelper::Chosen(page, serial, chosen) => {
+                if self.inboxes.borrow().contains_key(&page) {
+                    self.choices.borrow_mut().insert(page, (serial, chosen));
                 }
             }
             FromHelper::Stopped(_) => self.end(),
@@ -464,12 +532,19 @@ impl Connection {
             .unwrap_or_default()
     }
 
+    /// Returns the serial number of the page `id`'s menu that closed last,
+    /// and the item chosen in it, if one has closed since the last call.
+    fn take_choice(&self, id: PageId) -> Option<(u32, Option<String>)> {
+        self.choices.borrow_mut().remove(&id)
+    }
+
     /// Closes the page `id`, waiting up to [`CLOSE_TIMEOUT`] for the helper's
     /// answer, and returns the messages that the page posted before it
     /// closed.
     fn close_page(&self, id: PageId) -> Vec<String> {
         let deadline = Instant::now() + CLOSE_TIMEOUT;
         let _ = self.ask(&Request::Close(id), Answer::Closed, deadline);
+        self.choices.borrow_mut().remove(&id);
         self.inboxes.borrow_mut().remove(&id).unwrap_or_default()
     }
 
@@ -639,6 +714,34 @@ mod tests {
         );
         assert_eq!(connection.take_inbox(open), ["other"]);
         assert_eq!(connection.take_inbox(closing), ["last"]);
+    }
+
+    #[test]
+    fn a_menu_s_choice_waits_for_its_open_page_and_a_closed_page_s_is_dropped() {
+        let (connection, helper_end) = Connection::new().expect("a socket");
+        let (closing, open) = (connection.add_page(), connection.add_page());
+        for frame in [
+            FromHelper::Chosen(open, 1, Some(String::from("page:old"))),
+            FromHelper::Chosen(open, 2, Some(String::from("page:reset"))),
+            FromHelper::Chosen(closing, 1, None),
+            FromHelper::Closed(closing),
+            FromHelper::Chosen(closing, 2, Some(String::from("page:late"))),
+            // The close's own answer, after a choice that came too late.
+            FromHelper::Closed(closing),
+        ] {
+            frame.write(&mut &helper_end).expect("a frame");
+        }
+        let deadline = Instant::now() + TIMEOUT;
+        assert_eq!(connection.answer(closing, Answer::Closed, deadline), Ok(()));
+        assert_eq!(connection.close_page(closing), Vec::<String>::new());
+        connection.receive();
+        assert_eq!(
+            connection.take_choice(open),
+            Some((2, Some(String::from("page:reset")))),
+            "the newest menu's choice, with its serial number"
+        );
+        assert_eq!(connection.take_choice(open), None, "taken once");
+        assert_eq!(connection.take_choice(closing), None, "the page closed");
     }
 
     #[test]

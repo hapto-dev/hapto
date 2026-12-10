@@ -6,9 +6,10 @@
 //! saved state, undo, the session, learn and the VST3 and Audio Units
 //! exports. The guide `docs/first-plugin.md` walks through it.
 //!
-//! The page's Learn button calls the plugin's `learn_gain` command, which
-//! arms learn on the gain, and from then on the next controller that a host
-//! or the app's MIDI inputs send drives it.
+//! The plugin turns learn on, and the page does the rest. Its Learn button
+//! and Learn in the gain slider's menu arm learn on the gain, and from then
+//! on the next controller that a host or the app's MIDI inputs send drives
+//! it.
 
 #[cfg(feature = "vst3")]
 hapto_host::export_vst3!(Gain);
@@ -20,26 +21,12 @@ use hapto_host::{
     Block, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size,
     Status, ValueFields, Values,
 };
-use hapto_learn::{Config, LearnError, Takes};
+use hapto_learn::Config;
 use hapto_params::{Bool, Changes, Choice, Choices, Float, Params, Value};
 use hapto_undo::{Bound, History};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 const LABEL_KEY: &str = "label";
 const DEFAULT_LABEL: &str = "Untitled";
-
-/// The gain's MIDI learn state, as the page shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "lowercase")]
-pub enum LearnState {
-    /// No controller drives the gain.
-    Off,
-    /// Learn waits for the next controller.
-    Armed,
-    /// A controller drives the gain.
-    Learned,
-}
 
 /// What each mode does to the sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
@@ -70,7 +57,9 @@ pub struct GainParams {
 /// The plugin, on the main thread.
 #[derive(Debug)]
 pub struct Gain {
-    parts: Parts,
+    /// Kept for the plugin's life, because the engine ticks the parts, and
+    /// with them learn, undo and the saved label, only while they're alive.
+    _parts: Parts,
     params: GainParams,
     history: History,
     values: GainValues,
@@ -82,25 +71,12 @@ struct GainValues {
     /// The instance's name, which the page renames. It is saved, and a rename
     /// is one undo step.
     label: Value<String>,
-    /// The gain's MIDI learn state.
-    learn: Value<LearnState>,
 }
 
 /// The commands that the page calls, which run at the plugin's next tick,
 /// before its idle.
 #[hapto_host::commands]
 impl Gain {
-    /// Arms the gain for MIDI learn, so the next controller that a block
-    /// brings drives it once the next tick commits it.
-    ///
-    /// # Errors
-    ///
-    /// As [`Learn::arm`](hapto_learn::Learn::arm).
-    pub fn learn_gain(&mut self) -> Result<(), LearnError> {
-        let gain = self.params.gain.id();
-        self.parts.learn().arm(gain, Takes::CONTROLLER)
-    }
-
     /// The plugin's version, which the page shows in its header.
     pub fn version(&self) -> &'static str {
         Self::INFO.version
@@ -122,16 +98,6 @@ impl Gain {
     /// The undo history of the parameters and the label.
     pub fn history(&self) -> &History {
         &self.history
-    }
-
-    /// Whether a controller is learned to the gain.
-    pub fn gain_is_learned(&self) -> bool {
-        self.parts.learn().mapping(self.params.gain.id()).is_some()
-    }
-
-    /// Returns the gain's MIDI learn state, as the page shows it.
-    pub fn learn_state(&self) -> LearnState {
-        self.values.learn.get()
     }
 }
 
@@ -158,12 +124,11 @@ impl Plugin for Gain {
             .expect("a free key");
         history.enroll(&label, "Rename").expect("a new value");
 
-        let learn = Value::new(LearnState::Off, parts.set());
         Gain {
-            parts,
+            _parts: parts,
             params,
             history,
-            values: GainValues { label, learn },
+            values: GainValues { label },
         }
     }
 
@@ -171,10 +136,10 @@ impl Plugin for Gain {
         GainProcessor::new(self.params.clone())
     }
 
-    /// The page: a slider on the gain, a field for the label, a button that
-    /// arms MIDI learn on the gain, and the plugin's version, the last two
-    /// through the plugin's commands. Its source is `page/`, a Vite and React
-    /// app, and `build.rs` embeds it.
+    /// The page: a slider on the gain, whose menu has Learn and Forget, a
+    /// field for the label, a button that arms MIDI learn on the gain, and
+    /// the plugin's version, through the plugin's command. Its source is
+    /// `page/`, a Vite and React app, and `build.rs` embeds it.
     ///
     /// The page binds the plugin's values, so it shows the label a load or an
     /// undo brings, and a rename from the page is the user's write, which undo
@@ -187,21 +152,6 @@ impl Plugin for Gain {
             })
             .values(&self.values)
             .into_editor()
-    }
-
-    /// Writes learn's state for the page, after the tick's commands, so a
-    /// Learn the page asked for shows as armed at once.
-    fn idle(&mut self) {
-        let state = if self.parts.learn().armed().is_some() {
-            LearnState::Armed
-        } else if self.gain_is_learned() {
-            LearnState::Learned
-        } else {
-            LearnState::Off
-        };
-        if self.values.learn.get() != state {
-            self.values.learn.set(state);
-        }
     }
 }
 

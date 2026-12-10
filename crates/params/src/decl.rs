@@ -727,16 +727,20 @@ pub struct ParamDecl {
     /// Whether it is the plugin's bypass, which the host may drive as such.
     /// At most one parameter is, and it is a bool.
     pub bypass: bool,
+    /// Whether MIDI learn can drive it, so a controller can be learned to it
+    /// and its menu on the page offers Learn and Forget. It is true unless
+    /// [`with_learnable`](Self::with_learnable) turns it off.
+    pub learnable: bool,
 }
 
 impl ParamDecl {
     /// A declaration with the four things every parameter has: its key, its
     /// display name, what it holds and where it starts.
     ///
-    /// It has no unit, sits at the top level and is not the bypass; the
-    /// `with_` methods and [`as_bypass`](Self::as_bypass) set those. Outside
-    /// this crate these are the only way to make one. [`ParamDecl`] shows one
-    /// built and read.
+    /// It has no unit, sits at the top level, isn't the bypass, and is
+    /// learnable. The `with_` methods and [`as_bypass`](Self::as_bypass) set
+    /// those. Outside this crate these are the only way to make one.
+    /// [`ParamDecl`] shows one built and read.
     pub const fn new(key: &'static str, name: &'static str, kind: Kind, default: f32) -> ParamDecl {
         ParamDecl {
             key,
@@ -746,6 +750,7 @@ impl ParamDecl {
             kind,
             default,
             bypass: false,
+            learnable: true,
         }
     }
 
@@ -771,6 +776,25 @@ impl ParamDecl {
     #[must_use]
     pub const fn as_bypass(mut self) -> ParamDecl {
         self.bypass = true;
+        self
+    }
+
+    /// Sets whether MIDI learn can drive it ([`learnable`](Self::learnable)).
+    /// Turn it off for a parameter that no controller should move, and
+    /// learn then refuses to arm it, map it or load a mapping of it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_params::{Kind, ParamDecl};
+    ///
+    /// let mode = ParamDecl::new("mode", "Mode", Kind::Bool, 0.0);
+    /// assert!(mode.learnable);
+    /// assert!(!mode.with_learnable(false).learnable);
+    /// ```
+    #[must_use]
+    pub const fn with_learnable(mut self, learnable: bool) -> ParamDecl {
+        self.learnable = learnable;
         self
     }
 }

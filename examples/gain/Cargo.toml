@@ -49,9 +49,6 @@ hapto-params = { workspace = true, features = ["derive"] }
 hapto-standalone = { workspace = true, optional = true }
 hapto-undo.workspace = true
 hapto-webview.workspace = true
-# The learn state's JSON and TypeScript, for the page.
-serde.workspace = true
-ts-rs.workspace = true
 
 # Embeds the page (`build.rs`).
 [build-dependencies]
@@ -61,8 +58,6 @@ hapto-build.workspace = true
 hapto-host = { workspace = true, features = ["vst3", "test-host"] }
 hapto-ump.workspace = true
 hapto-testkit.workspace = true
-# Calls a command as the page does, with JSON arguments.
-serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -26,10 +26,12 @@ use std::rc::{Rc, Weak};
 use std::time::Instant;
 
 use hapto_bridge::Outbox;
-use hapto_host::{Editor, NoDataFolder, ParentWindow, Size};
+use hapto_host::{ContextMenu, Editor, HostMenus, NoDataFolder, ParentWindow, Size, SystemMenu};
+use hapto_params::ParamId;
 
 use crate::Page;
 use crate::assets::dev_url;
+use crate::menus::{Popups, SharedPopups};
 use crate::native::{HAND_BACK, Native, script};
 use crate::platform::{Engine, Load, WebEngine as _};
 
@@ -61,17 +63,62 @@ impl Outbox for ToPage {
     }
 }
 
+/// Where the page's parameter menus pop up: in the host's menus and the
+/// system's menu of the window that the editor is open in. On Linux the
+/// WebView's helper draws the system's menu.
+struct EditorPopups {
+    host: RefCell<Option<HostMenus>>,
+    system: RefCell<Option<SystemMenu>>,
+    /// The host's last scale, which the editor shares.
+    scale: Rc<Cell<f64>>,
+    #[cfg(target_os = "linux")]
+    target: Rc<RefCell<Weak<Engine>>>,
+}
+
+impl Popups for EditorPopups {
+    fn menu(&self, param: ParamId) -> Option<ContextMenu> {
+        // Cloned out, so no borrow is held while the host makes its menu.
+        let host = self.host.borrow().clone();
+        host.and_then(|host| host.menu(param))
+            .or_else(|| self.system_menu())
+    }
+}
+
+impl EditorPopups {
+    /// Returns the system's menu over the editor's window, or `None` while
+    /// the editor isn't open.
+    fn system_menu(&self) -> Option<ContextMenu> {
+        if let Some(menu) = self.system.borrow().as_ref() {
+            return Some(menu.menu(self.scale.get()));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(view) = self.target.borrow().upgrade() {
+            return Some(view.menu());
+        }
+        None
+    }
+
+    /// Keeps the menus of the window `parent` while the editor is open in
+    /// it, and none with `None`.
+    fn open_in(&self, parent: Option<&ParentWindow>) {
+        *self.host.borrow_mut() = parent.and_then(|parent| parent.host_menus().cloned());
+        *self.system.borrow_mut() = parent.and_then(ParentWindow::system_menu);
+    }
+}
+
 /// The editor: one WebView at a time, made at each open.
 pub(crate) struct PageEditor {
     name: &'static str,
     folder: Result<PathBuf, NoDataFolder>,
     assets: &'static [crate::Asset],
     size: Size,
-    scale: f64,
+    /// The host's last scale, which the popups share.
+    scale: Rc<Cell<f64>>,
     native: Rc<Native<ToPage>>,
     target: Rc<RefCell<Weak<Engine>>>,
     opened: Rc<Cell<Option<Instant>>>,
     view: Option<Rc<Engine>>,
+    popups: Rc<EditorPopups>,
     #[cfg(target_os = "linux")]
     accelerated: bool,
 }
@@ -80,6 +127,14 @@ impl PageEditor {
     pub(crate) fn new(page: Page) -> Self {
         let target = Rc::new(RefCell::new(Weak::new()));
         let opened = Rc::new(Cell::new(None));
+        let scale = Rc::new(Cell::new(1.0));
+        let popups = Rc::new(EditorPopups {
+            host: RefCell::new(None),
+            system: RefCell::new(None),
+            scale: Rc::clone(&scale),
+            #[cfg(target_os = "linux")]
+            target: Rc::clone(&target),
+        });
         let outbox = ToPage {
             name: page.name,
             target: Rc::clone(&target),
@@ -90,15 +145,18 @@ impl PageEditor {
             folder: engine_folder(page.id),
             assets: page.assets,
             size: page.size,
-            scale: 1.0,
+            scale,
             native: Rc::new(Native::new(
                 page.parts,
                 page.values.unwrap_or_default(),
                 outbox,
+                Rc::clone(&popups) as SharedPopups,
+                page.texts,
             )),
             target,
             opened,
             view: None,
+            popups,
             #[cfg(target_os = "linux")]
             accelerated: page.accelerated,
         }
@@ -106,7 +164,7 @@ impl PageEditor {
 
     fn place(&self) {
         if let Some(view) = &self.view {
-            view.place(self.size, self.scale);
+            view.place(self.size, self.scale.get());
         }
     }
 
@@ -140,7 +198,8 @@ impl Editor for PageEditor {
     fn open(&mut self, parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
         let load = self.load()?;
         self.opened.set(Some(Instant::now()));
-        match Engine::open(load, parent, self.size, self.scale) {
+        self.popups.open_in(Some(parent));
+        match Engine::open(load, parent, self.size, self.scale.get()) {
             Ok(view) => {
                 let view = Rc::new(view);
                 *self.target.borrow_mut() = Rc::downgrade(&view);
@@ -149,6 +208,7 @@ impl Editor for PageEditor {
             }
             Err(reason) => {
                 self.opened.set(None);
+                self.popups.open_in(None);
                 Err(reason.into())
             }
         }
@@ -156,6 +216,7 @@ impl Editor for PageEditor {
 
     fn close(&mut self) {
         *self.target.borrow_mut() = Weak::new();
+        self.popups.open_in(None);
         // The view drops before the session ends, because dropping it
         // delivers the messages that the page posted before it closed.
         self.view = None;
@@ -169,7 +230,7 @@ impl Editor for PageEditor {
     }
 
     fn set_scale(&mut self, scale: f64) {
-        self.scale = scale;
+        self.scale.set(scale);
         self.place();
     }
 

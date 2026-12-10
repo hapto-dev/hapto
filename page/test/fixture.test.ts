@@ -54,6 +54,21 @@ describe("the shared message fixture", () => {
           expect(message.key).toBe("label");
           label.set(message.value);
           break;
+        case "learn":
+          bound.learn();
+          break;
+        case "forget":
+          bound.forget();
+          break;
+        case "menu":
+          bound.menu(message.x, message.y, message.items, () => {});
+          break;
+        case "listMenu":
+          bound.listMenu(() => {});
+          break;
+        case "choose":
+          bound.choose(message.item);
+          break;
         default: {
           const unhandled: never = message;
           void unhandled;
@@ -75,7 +90,14 @@ describe("the shared message fixture", () => {
     const states: unknown[] = [];
     const values: unknown[] = [];
     const events: unknown[] = [];
-    client.bindParam("gain", (state) => states.push(state));
+    const gain = client.bindParam("gain", (state) => states.push(state));
+    // A menu, and two lists of a menu's items, for the fixture's answers.
+    const chosen: string[] = [];
+    const copy = { kind: "item", id: "copy", text: "Copy value", enabled: true, checked: false } as const;
+    gain.menu(1, 1, [copy], (item) => chosen.push(item));
+    const lists: unknown[] = [];
+    gain.listMenu((items) => lists.push(items));
+    gain.listMenu((items) => lists.push(items));
     client.bindValue("label", (value) => values.push(value));
     client.onEvent("learned", (payload) => events.push(payload));
     const calls = [1, 2, 3].map((n) => client.invoke(`command${n}`, null).then(
@@ -111,6 +133,12 @@ describe("the shared message fixture", () => {
           break;
         case "reply":
           break;
+        case "menuChosen":
+          expect(chosen).toEqual([message.item]);
+          break;
+        case "menuItems":
+          expect(lists.at(-1)).toEqual(message.items);
+          break;
         case "channel":
         case "channelEnd":
           // A channel that the page didn't open takes nothing, and the client
@@ -129,6 +157,8 @@ describe("the shared message fixture", () => {
       "channel",
       "channelEnd",
       "event",
+      "menuChosen",
+      "menuItems",
       "param",
       "reject",
       "reply",

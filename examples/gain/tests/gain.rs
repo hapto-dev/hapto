@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use hapto_example_gain::{Gain, LearnState};
+use hapto_example_gain::Gain;
 use hapto_host::layout::Width;
 use hapto_host::midi::MidiList;
 use hapto_host::vst3::TestHost;
@@ -12,9 +12,9 @@ use hapto_host::{
     AuCodes, Audio, Block, Category, Driver, EditorParts, EventList, MidiOut, Parts, Plugin,
     PluginInfo, ProcessSetup, Processor, SavedState,
 };
-use hapto_params::host_id;
+use hapto_learn::Takes;
+use hapto_params::{ParamId, host_id};
 use hapto_ump::{Midi1Message, Midi1Voice, Upgrade};
-use serde_json::Value as Json;
 
 const GAIN: &str = "gain";
 const MODE: &str = "mode";
@@ -28,6 +28,23 @@ fn built() -> (Gain, Driver, Arc<SavedState>) {
     let driver = Driver::of(&parts);
     let saved = Arc::clone(parts.saved());
     (Gain::new(params, parts), driver, saved)
+}
+
+/// The gain's id.
+fn gain_id() -> ParamId {
+    let (_, parts) = Parts::for_plugin::<Gain>().expect("valid declarations");
+    parts.set().id(GAIN).expect("declared")
+}
+
+/// Arms learn on the gain, as the page's Learn does.
+fn learn_gain(driver: &Driver) {
+    let armed = driver.with_learn(|learn| learn.arm(gain_id(), Takes::CONTROLLER));
+    assert_eq!(armed, Some(Ok(())));
+}
+
+/// Whether a controller drives the gain.
+fn gain_is_learned(driver: &Driver) -> bool {
+    driver.with_learn(|learn| learn.mapping(gain_id()).is_some()) == Some(true)
 }
 
 fn running() -> TestHost<Gain> {
@@ -219,10 +236,10 @@ fn a_learned_controller_drives_the_gain() {
         left[0]
     };
 
-    plugin.learn_gain().expect("armed");
+    learn_gain(&driver);
     run(&mut processor, &cc(7, 64));
     driver.tick(); // The tick commits what the block staged.
-    assert!(plugin.gain_is_learned());
+    assert!(gain_is_learned(&driver));
 
     // Controller 7 at 0 is the bottom of the range, -60 dB, in its own block.
     let level = run(&mut processor, &cc(7, 0));
@@ -230,51 +247,9 @@ fn a_learned_controller_drives_the_gain() {
 
     // The mapping is saved with the plugin.
     let block = saved.save();
-    let (reopened, driver, saved) = built();
+    let (_reopened, driver, saved) = built();
     saved.load(&block).expect("a saved block");
     driver.tick();
-    assert!(reopened.gain_is_learned());
-    plugin.deactivate(processor);
-}
-
-#[test]
-fn the_page_s_learn_command_arms_learn_and_idle_shows_it() {
-    let (mut plugin, driver, _saved) = built();
-    let mut setup = ProcessSetup::new(48_000.0, 8, Width::STEREO);
-    setup.max_events = 4;
-    let processor = plugin.activate(&setup);
-    let mut learn = driver.learn_audio().expect("learn is on");
-    let tick = |plugin: &mut Gain| {
-        driver.tick();
-        plugin.idle();
-    };
-    tick(&mut plugin);
-    assert_eq!(plugin.learn_state(), LearnState::Off);
-
-    // The page's button calls the command, which the tick runs after the
-    // parts' tick and before idle.
-    driver.tick();
-    let armed = driver.call(&mut plugin, "learn_gain", Json::Null);
-    assert_eq!(armed, Ok(Json::Null));
-    plugin.idle();
-    assert_eq!(plugin.learn_state(), LearnState::Armed);
-
-    // A controller in a block, then the tick that commits it.
-    let mut events = EventList::with_capacity(1);
-    let message = Midi1Message::ControlChange {
-        controller: 7,
-        value: 64,
-    };
-    let sent = Midi1Voice {
-        group: 0,
-        channel: 0,
-        message,
-    }
-    .event(0);
-    Upgrade::new().block(&[sent], &mut events);
-    learn.process(&events);
-    tick(&mut plugin);
-    assert_eq!(plugin.learn_state(), LearnState::Learned);
-    assert!(plugin.gain_is_learned());
+    assert!(gain_is_learned(&driver));
     plugin.deactivate(processor);
 }

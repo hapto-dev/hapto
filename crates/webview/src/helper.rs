@@ -3,7 +3,7 @@
 //! (`build_as_child`) ends the process when it closes.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt::Display;
@@ -21,12 +21,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gtk::gdk::EventMask;
-use gtk::glib::{self, ControlFlow, IOCondition, WeakRef};
+use gtk::gdk::{EventMask, Gravity};
+use gtk::glib::{self, ControlFlow, IOCondition, SignalHandlerId, WeakRef};
 use gtk::prelude::{
-    EventControllerExt as _, GtkSettingsExt as _, GtkWindowExt as _, ObjectExt as _, PlugExt as _,
-    WidgetExt as _,
+    Cast as _, CheckMenuItemExt as _, ContainerExt as _, EventControllerExt as _, GestureExt as _,
+    GestureSingleExt as _, GtkMenuExt as _, GtkMenuItemExt as _, GtkSettingsExt as _,
+    GtkWindowExt as _, MenuShellExt as _, ObjectExt as _, PlugExt as _, WidgetExt as _,
 };
+use hapto_bridge::MenuItem;
 use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilderExtUnix as _};
 use x11rb::connection::Connection as _;
 use x11rb::cookie::VoidCookie;
@@ -35,7 +37,7 @@ use x11rb::rust_connection::RustConnection;
 
 use crate::Asset;
 use crate::wire::{
-    self, Frame as _, FromHelper, HELPER, Open, PageId, Place, Request, Setup, Start,
+    self, Frame as _, FromHelper, HELPER, Menu, Open, PageId, Place, Request, Setup, Start,
 };
 use crate::wry_page;
 
@@ -416,6 +418,12 @@ impl Pages {
                     self.keyboard.give_to_host(&page.plug, page.window);
                 }
             }
+            Request::Menu(id, menu) => match self.pages.get(&id) {
+                Some(page) => page.popup_menu(id, menu, self.to_editor.clone()),
+                None => self
+                    .to_editor
+                    .send(&FromHelper::Chosen(id, menu.serial, None)),
+            },
             Request::Close(id) => {
                 if let Some(page) = self.pages.remove(&id) {
                     self.keyboard.forget(page.window);
@@ -467,12 +475,18 @@ impl Pages {
             format!("the WebView did not start: {error}")
         })?;
         let click = take_keys_at_a_click(&plug, window, Rc::clone(&self.keyboard));
+        let (right_click, last_right_click) = keep_right_clicks(&plug);
         show(&plug);
         let page = OpenPage {
             webview,
             plug,
             window,
+            zoom: Cell::new(1.0),
+            menu: gtk::Menu::new(),
+            answer: RefCell::new(None),
+            last_right_click,
             _click: click,
+            _right_click: right_click,
         };
         page.place(open.place);
         // The editor's open returns once the plug is in the host's window,
@@ -488,9 +502,22 @@ struct OpenPage {
     plug: gtk::Plug,
     /// The plug's X11 window.
     window: NonZeroU32,
+    /// The page's zoom, which turns its CSS pixels into GDK's units.
+    zoom: Cell<f64>,
+    /// The page's one menu, which each of its menus reuses, so the helper
+    /// makes one menu for each page. GTK keeps it until the helper exits,
+    /// because only `destroy` frees a menu, and gtk-rs marks it unsafe.
+    menu: gtk::Menu,
+    /// The handler that answers the editor about the menu that is up.
+    answer: RefCell<Option<SignalHandlerId>>,
+    /// The press of the last right-click on the page, which the next menu
+    /// pops up for.
+    last_right_click: Rc<RefCell<Option<gtk::gdk::Event>>>,
     /// Gives the page the keyboard at each click. GTK 3 doesn't keep a
     /// widget's gestures alive, so the page does.
     _click: gtk::GestureMultiPress,
+    /// Keeps each right-click's press.
+    _right_click: gtk::GestureMultiPress,
 }
 
 impl OpenPage {
@@ -512,12 +539,60 @@ impl OpenPage {
             window.move_resize(0, 0, width, height);
         }
         let _ = self.webview.zoom(zoom);
+        self.zoom.set(zoom);
+    }
+
+    /// Pops a GTK menu up with `menu`'s items, and sends the editor the
+    /// item that the user chose, or none, once the menu closes. A menu that
+    /// is still up closes first, without an answer, because the editor
+    /// waits only for the newest.
+    fn popup_menu(&self, id: PageId, menu: Menu, to_editor: ToEditor) {
+        self.close_menu();
+        let serial = menu.serial;
+        let Some(window) = self.plug.window() else {
+            to_editor.send(&FromHelper::Chosen(id, serial, None));
+            return;
+        };
+        // Removed, the last menu's items are freed, their submenus with
+        // them.
+        for item in self.menu.children() {
+            self.menu.remove(&item);
+        }
+        let chosen = Rc::new(RefCell::new(None));
+        add_items(&self.menu, &menu.items, &chosen);
+        // GTK emits it once the menu closes, after the chosen item's
+        // `activate`.
+        let done = self.menu.connect_selection_done(move |_| {
+            to_editor.send(&FromHelper::Chosen(id, serial, chosen.take()));
+        });
+        self.menu.show_all();
+        let zoom = self.zoom.get();
+        let units = |pixels: f64| (pixels * zoom).round() as i32;
+        let point = gtk::gdk::Rectangle::new(units(menu.x), units(menu.y), 1, 1);
+        let click = self.last_right_click.take();
+        self.menu.popup_at_rect(
+            &window,
+            &point,
+            Gravity::NorthWest,
+            Gravity::NorthWest,
+            click.as_ref(),
+        );
+        *self.answer.borrow_mut() = Some(done);
+    }
+
+    /// Closes the menu that is up, if one is, without an answer.
+    fn close_menu(&self) {
+        if let Some(done) = self.answer.take() {
+            self.menu.disconnect(done);
+            self.menu.popdown();
+        }
     }
 
     /// Takes the page out of the host's window before it returns, which
     /// [`Request::Close`] needs. The plug's window is unmapped at once, and
     /// GTK destroys the plug in an idle callback.
     fn close(self) {
+        self.close_menu();
         let OpenPage { webview, plug, .. } = self;
         // Dropped, wry's WebView destroys its widget.
         drop(webview);
@@ -587,6 +662,60 @@ fn take_keys_at_a_click(
     });
     select_keys(plug, false);
     click
+}
+
+/// Returns a gesture that keeps the press of each right-click on the plug,
+/// and where it keeps it. GTK grabs the pointer for a menu with the click
+/// that the menu pops up for. The gesture runs in the capture phase, so it
+/// sees the press before the page takes it.
+fn keep_right_clicks(
+    plug: &gtk::Plug,
+) -> (gtk::GestureMultiPress, Rc<RefCell<Option<gtk::gdk::Event>>>) {
+    let gesture = gtk::GestureMultiPress::new(plug);
+    gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+    gesture.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let last = Rc::new(RefCell::new(None));
+    let kept = Rc::clone(&last);
+    gesture.connect_pressed(move |gesture, _, _, _| {
+        *kept.borrow_mut() = gesture.last_event(gesture.current_sequence().as_ref());
+    });
+    (gesture, last)
+}
+
+/// Adds `items` to `menu`. An item that the user activates puts its `id` in
+/// `chosen`.
+fn add_items(menu: &gtk::Menu, items: &[MenuItem], chosen: &Rc<RefCell<Option<String>>>) {
+    for item in items {
+        let entry: gtk::MenuItem = match item {
+            MenuItem::Item {
+                id,
+                text,
+                enabled,
+                checked,
+            } => {
+                let entry = if *checked {
+                    let check = gtk::CheckMenuItem::with_label(text);
+                    check.set_active(true);
+                    check.upcast()
+                } else {
+                    gtk::MenuItem::with_label(text)
+                };
+                entry.set_sensitive(*enabled);
+                let (id, chosen) = (id.clone(), Rc::clone(chosen));
+                entry.connect_activate(move |_| *chosen.borrow_mut() = Some(id.clone()));
+                entry
+            }
+            MenuItem::Separator {} => gtk::SeparatorMenuItem::new().upcast(),
+            MenuItem::Submenu { text, items } => {
+                let entry = gtk::MenuItem::with_label(text);
+                let submenu = gtk::Menu::new();
+                add_items(&submenu, items, chosen);
+                entry.set_submenu(Some(&submenu));
+                entry
+            }
+        };
+        menu.append(&entry);
+    }
 }
 
 /// Selects key events on the plug's window, or stops selecting them. X sends

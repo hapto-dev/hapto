@@ -2,6 +2,8 @@
 
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 
+use crate::{HostMenus, SystemMenu};
+
 /// The host's window an [`Editor`](crate::Editor) opens inside, as a
 /// toolkit takes it: through [`HasWindowHandle`].
 ///
@@ -33,6 +35,8 @@ use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHan
 #[derive(Debug)]
 pub struct ParentWindow {
     raw: RawWindowHandle,
+    /// The host's menus for the plugin's parameters, where it offers them.
+    menus: Option<HostMenus>,
 }
 
 impl ParentWindow {
@@ -62,7 +66,36 @@ impl ParentWindow {
             // retained here, and `drop` releases it.
             unsafe { objc_retain(view.ns_view.as_ptr()) };
         }
-        ParentWindow { raw }
+        ParentWindow { raw, menus: None }
+    }
+}
+
+impl ParentWindow {
+    /// Returns the host's menus for the plugin's parameters, which an editor
+    /// keeps while it is open, or `None` where the host offers none. Only a
+    /// VST3 host that offers `IComponentHandler3` does.
+    pub fn host_menus(&self) -> Option<&HostMenus> {
+        self.menus.as_ref()
+    }
+
+    /// Returns the system's context menu over the window, which an editor
+    /// keeps while it is open, or `None` where the system has none to offer,
+    /// as on Linux, where an editor's own toolkit draws its menus.
+    pub fn system_menu(&self) -> Option<SystemMenu> {
+        SystemMenu::over(self.raw)
+    }
+
+    /// The window, with the host's `menus`.
+    #[cfg_attr(
+        not(all(
+            any(windows, target_os = "linux", target_os = "macos"),
+            feature = "vst3"
+        )),
+        expect(dead_code, reason = "only VST3 hosts offer menus")
+    )]
+    pub(crate) fn with_host_menus(mut self, menus: HostMenus) -> Self {
+        self.menus = Some(menus);
+        self
     }
 }
 

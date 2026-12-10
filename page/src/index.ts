@@ -3,6 +3,7 @@ export { createClient } from "./client";
 export type { BoundParam, BoundValue, Client } from "./client";
 export { useControl } from "./control";
 export type { ControlOptions, ControlProps } from "./control";
+export type { ParamMenuItem } from "./menu";
 export { createHooks, webviewHooks } from "./hooks";
 export type {
   AnyParam,
@@ -22,4 +23,11 @@ export type {
 } from "./hooks";
 export { memoryTransport, webviewTransport } from "./transport";
 export type { MemoryTransport, NativeEnd, Transport, WebViewGlobals, WebViewTransport } from "./transport";
-export type { NativeMessage, PageMessage, ParamState, ValueState } from "./generated/protocol";
+export type {
+  LearnState,
+  MenuItem,
+  NativeMessage,
+  PageMessage,
+  ParamState,
+  ValueState,
+} from "./generated/protocol";

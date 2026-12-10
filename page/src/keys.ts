@@ -95,6 +95,9 @@ export function watchKeys(scope: KeyScope, send: () => void): () => void {
     ],
     ["pointerup", released],
     ["pointercancel", released],
+    // A right-click's menu takes the release on macOS and Linux, where the
+    // menu opens at the press, so the page never sees it.
+    ["contextmenu", released],
     [
       "focusin",
       () => {

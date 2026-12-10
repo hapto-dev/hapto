@@ -19,6 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 hapto-bridge.workspace = true
 hapto-host.workspace = true
+hapto-learn.workspace = true
 hapto-params.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true

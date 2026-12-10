@@ -32,7 +32,8 @@ import sys
 from pathlib import Path
 
 # A crate may depend only on crates of a lower layer. Learn is above session,
-# because it reads the session's saved block. The WebView shell joins the
+# because it reads the session's saved block. The host takes a parameter
+# menu's item from the bridge. The WebView shell joins the
 # bridge to the host, and the device layer reads the computer's MIDI devices
 # for the app. The standalone app runs a plugin with no host, and it is above
 # the WebView shell, because its dev host shows its pages through that shell.

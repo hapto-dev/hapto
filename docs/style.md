@@ -141,7 +141,9 @@ A field's doc starts with a label:
 - **Names.** `take_*` hands out what exists once, `None` while it lives. A
   getter has no `get_` prefix and no side effect. A key is the stable string a
   thing is declared under; an id is a cheap handle looked up from it once.
-  `with_*` sets an option, `is_*` answers yes or no, and `tick` and `poll` are
+  `with_*` sets an option, or passes a borrow to the closure that it takes, as
+  std's `LocalKey::with_borrow_mut` does. `is_*` answers yes or no, and `tick`
+  and `poll` are
   the once-per-UI-tick calls. A word the [glossary](glossary.md) defines keeps
   that sense; a new one goes in the glossary.
 - **Width.** Prose wraps at 80 columns, in comments and Markdown alike. Tables,

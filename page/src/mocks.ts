@@ -4,17 +4,19 @@
 // renders the component and checks what it shows and sends. Imported as
 // `@hapto/page/mocks`, so a page's own build never includes it.
 
-import type { CallResult, NativeMessage, PageMessage, ParamState } from "./generated/protocol";
+import type { CallResult, LearnState, MenuItem, NativeMessage, PageMessage, ParamState } from "./generated/protocol";
 import { PROTOCOL_VERSION } from "./generated/protocol";
 import { HAND_BACK } from "./keys";
+import { flags } from "./menu";
 import { memoryTransport, type NativeEnd } from "./transport";
 import { closeWindowClient, type WindowGlobals } from "./window";
 
 /** The test's window, where the bindings' hooks make their client. */
 const scope = globalThis as WindowGlobals;
 
-/** A parameter's state as a test gives it, beside the parameter's id. */
-export type MockParam = Omit<ParamState, "param">;
+/** A parameter's state as a test gives it, beside the parameter's id. Its
+    `learn` is "off" unless it says otherwise. */
+export type MockParam = Omit<ParamState, "param" | "learn"> & { learn?: LearnState };
 
 /** What the fake replies to the page. */
 export interface MockOptions {
@@ -33,6 +35,18 @@ export interface MockOptions {
       is a result that JSON can't carry. With no `invoke`, every command
       fails. */
   invoke?: (command: string, args: unknown) => unknown;
+  /** Chooses in each menu that the page opens, given the parameter and the
+      page's own items, as the protocol names them. It returns the `text`
+      of the page's item that the user chooses, or `undefined` for
+      none. A disabled item can't be chosen. The fake adds no Learn or
+      Forget, so it can't choose them. With no `menu`, the user chooses
+      none. */
+  menu?: (param: string, items: readonly MenuItem[]) => string | undefined;
+  /** Returns the items of a parameter's menu besides the page's own, as the
+      protocol names them, which the fake gives a page that draws its own
+      menu. An item is enabled and not checked unless it says otherwise.
+      With no `listMenu`, it gives none. */
+  listMenu?: (param: string) => MenuItem[];
 }
 
 /** The fake's end, which a test drives in place of the plugin. It is the
@@ -56,12 +70,14 @@ export interface MockWebView extends NativeEnd {
  * The fake sends a snapshot of `options.params` and `options.values` in reply
  * to each `ready`, so a component shows them before its first paint and a
  * test reads them as soon as `render` returns. It replies to each command with
- * what `options.invoke` returns. It replies to no write, so a test that checks
- * how a control shows the plugin's reply to a write sends the parameter's or
- * the value's state itself, with the end's `param` or `value`, inside React's
- * `act`. Messages cross as JSON, as they do in a WebView. Render after this
- * call, because a hook that renders with no fake installed makes a client
- * whose messages reach nothing.
+ * what `options.invoke` returns, to each menu with the item that
+ * `options.menu` chooses, and to each list of a menu's items with
+ * `options.listMenu`. It replies to no write, and a learn is a write, so a
+ * test that checks how a control shows the plugin's reply to a write sends the
+ * parameter's or the value's state itself, with the end's `param` or `value`,
+ * inside React's `act`. Messages cross as JSON, as they do in a WebView.
+ * Render after this call, because a hook that renders with no fake installed
+ * makes a client whose messages reach nothing.
  *
  * ```tsx
  * afterEach(() => {
@@ -101,6 +117,11 @@ export function mockWebView(options: MockOptions = {}): MockWebView {
   native.listen((message) => {
     if (message.type === "ready") native.send(snapshot(options));
     if (message.type === "invoke") reply(native, message, options.invoke);
+    if (message.type === "menu") choose(native, message, options.menu);
+    if (message.type === "listMenu") {
+      const items = filled(options.listMenu?.(message.param) ?? []);
+      native.send({ type: "menuItems", param: message.param, items });
+    }
   });
   scope.ipc = ipc;
   return {
@@ -136,7 +157,7 @@ function snapshot(options: MockOptions): NativeMessage {
 
 /** The protocol's state of the parameter `param`, from a test's `state`. */
 function paramState(param: string, state: MockParam): ParamState {
-  return { param, ...state };
+  return { param, ...state, learn: state.learn ?? "off" };
 }
 
 /** Replies to `call` with what `invoke` returns or throws, after the page's
@@ -152,6 +173,37 @@ function reply(native: NativeEnd, call: Extract<PageMessage, { type: "invoke" }>
       message: error instanceof Error ? error.message : String(error),
     }))
     .then((result) => native.send({ type: "reply", call: call.call, result }));
+}
+
+/** Sends the page the item of `menu`'s own that `chooser` chooses, if it
+    chooses one. */
+function choose(native: NativeEnd, menu: Extract<PageMessage, { type: "menu" }>, chooser: MockOptions["menu"]): void {
+  const text = chooser?.(menu.param, menu.items);
+  const item = text === undefined ? undefined : find(menu.items, text);
+  if (item !== undefined) native.send({ type: "menuChosen", param: menu.param, item });
+}
+
+/** Returns `items` with each item's `enabled` and `checked` written out, as
+    the native side writes them. */
+function filled(items: readonly MenuItem[]): MenuItem[] {
+  return items.map((item): MenuItem => {
+    if (item.kind === "item") return { ...item, ...flags(item) };
+    if (item.kind === "submenu") return { ...item, items: filled(item.items) };
+    return item;
+  });
+}
+
+/** Returns the `id` of the first enabled item of `items` whose text is
+    `text`, looking into each submenu in its place. */
+function find(items: readonly MenuItem[], text: string): string | undefined {
+  for (const item of items) {
+    if (item.kind === "item" && item.text === text && item.enabled !== false) return item.id;
+    if (item.kind === "submenu") {
+      const found = find(item.items, text);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
 }
 
 /** Returns `value`, the result of `command`, and throws when JSON can't carry

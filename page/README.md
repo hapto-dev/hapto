@@ -50,7 +50,7 @@ maps the key of each field of the struct that the plugin names in
 `Plugin::VALUES` (`Page::values` in `hapto-webview` binds it) to the type that
 serde writes for it. A value that an editor binds by key with the bridge's
 `BoundValues::value` has no generated type. Components call
-`useParam("gain")`, `useValue("label")` and `useCommand("learn_gain")`, and on
+`useParam("gain")`, `useValue("label")` and `useCommand("version")`, and on
 a page made with `createHooks`, `useEvent("clipWarning", handler)`. An id that
 is not in its map is a compile error, so a renamed method fails the page's
 type check.
@@ -86,7 +86,8 @@ and its text, and the calls that write it, typed by its kind. Every kind has
 `step(n)`, `reset()` and `enter(text)`, which the native side answers by the
 parameter's own step, default and units, so a page needs none of them. A bool
 adds `on` and `setOn`, and a choice adds `choice`, `choices` and `setChoice`,
-typed by its labels.
+typed by its labels. Every kind has its MIDI learn and its menu too, which
+[Menus and MIDI learn](#menus-and-midi-learn) covers.
 
 `useControl(param, options)` turns a drawn element into a control of that
 parameter. Spread what it returns on the element, and pass a ref of your own as
@@ -107,6 +108,8 @@ a slider:
 - The wheel moves it by one step for each event.
 - A double-click resets it.
 
+A right-click on either kind opens the parameter's menu.
+
 The steps of a held key and of a run of wheel events are one gesture, so one
 undo step. It ends when the keys are released and the wheel has been quiet for
 a moment. The keys and the wheel do nothing during a drag. A slider gets the CSS
@@ -114,6 +117,46 @@ a moment. The keys and the wheel do nothing during a drag. A slider gets the CSS
 adds the ARIA role, state and name, and keeps the keyboard only while the
 control has the focus from the keyboard and no pointer has pressed it. A text
 field stays an `<input>` that calls `enter`.
+
+## Menus and MIDI learn
+
+A parameter's state carries its MIDI learn, which `useParam` gives as
+`learn`: `"armed"` while learn waits for a controller to drive the parameter,
+`"learned"` while one drives it, `"unavailable"` for a plugin that doesn't
+turn learn on and for a parameter declared with `learnable = false`, and
+`"off"` otherwise. `learnController()` arms learn on the
+parameter, and `forgetController()` forgets its controller and stops learn
+waiting for one. The plugin writes no code for either.
+
+A right-click on a control made with `useControl`, or the keyboard's menu key,
+opens the parameter's menu at the point that the browser gives, as
+`openMenu(x, y, items)` does. It is the host's own menu, with the host's items
+first, where the host offers one through VST3, and the system's menu
+elsewhere. Learn and Forget come next where learn can drive the parameter,
+with the labels that the plugin's `Page::with_learn_texts` sets, then the
+page's own items, which `options.menu` gives. An item's `action` runs when the
+user chooses it:
+
+```tsx
+const control = useControl(gain, {
+  menu: [
+    { text: "Reset", action: gain.reset },
+    { separator: true },
+    { text: "Curve", items: [{ text: "Linear", action: setLinear, checked: true }] },
+  ],
+});
+```
+
+A page that draws its own menu passes its own `onContextMenu` after the
+spread, and reads the rest of the menu from `listMenu()`. It resolves with
+the native side's items in the same shape, Learn and Forget after the host's
+own, and calling an item's `action` runs that item, so the page draws all the
+items alike, with a separator only between two groups that have items:
+
+```tsx
+const native = await gain.listMenu();
+const items = native.length > 0 ? [...native, { separator: true }, ...pageItems] : pageItems;
+```
 
 ## The Vite plugin
 
@@ -183,9 +226,11 @@ and `values` in reply to the page's `ready`, so a component shows them before
 its first paint and a test reads them as soon as `render` returns. It replies
 to each command with what `invoke` returns, one handler for every command.
 What the handler returns, or what its promise resolves to, is the result, and
-what it throws or rejects with is the error. The fake replies to no write, so
-a test that checks how a control shows the plugin's reply sends the state
-itself, with `param` or `value`, inside React's `act`:
+what it throws or rejects with is the error. In each menu that the page opens,
+it chooses the item of the page's whose text `menu` returns, and it lists a
+menu's items with what `listMenu` returns. The fake replies to no write, a
+learn among them, so a test that checks how a control shows the plugin's reply
+sends the state itself, with `param` or `value`, inside React's `act`:
 
 ```tsx
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -200,9 +245,9 @@ afterEach(() => {
 });
 
 test("Learn shows the state that the plugin reports", () => {
-  const plugin = mockWebView({ values: { learn: "off" } });
+  const plugin = mockWebView({ params: { gain: { normalized: 0.5, text: "-24 dB" } } });
   render(<LearnButton />);
-  act(() => plugin.value("learn", "armed"));
+  act(() => plugin.param("gain", { normalized: 0.5, text: "-24 dB", learn: "armed" }));
   expect(screen.getByText("Move a controller on your MIDI device")).toBeTruthy();
 });
 ```
@@ -224,6 +269,3 @@ Each needs a protocol message the Rust side does not have today.
   writable ones.
 - `useMeter` (streamed meter batches): a `meter` native message with a sequence
   number and a batch of values, and a subscribe/unsubscribe page message.
-- `useMenu` and `HaptoContextMenu` (native context menus): a page `menuGather`
-  or `menuShow` message naming the target, and a native reply listing the
-  entries and a `menuInvoke` page message for the pick.

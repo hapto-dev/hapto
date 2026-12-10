@@ -92,12 +92,12 @@ pub struct RunTimeId(u64);
 /// # Examples
 ///
 /// ```
-/// use hapto_learn::{Config, Control, Learn, Learnable, Mapping, Source};
+/// use hapto_learn::{Config, Control, Learn, IntoTarget, Mapping, Source};
 /// use hapto_params::Float;
 #[doc = include_str!("../doc/setup.rs")]
 #[doc = include_str!("../doc/run_time.rs")]
 /// /// Maps controller 7 to any target.
-/// fn on_seven(learn: &mut Learn, target: impl Learnable) -> bool {
+/// fn on_seven(learn: &mut Learn, target: impl IntoTarget) -> bool {
 ///     learn.map(target, Mapping::new(Source::any(Control::Cc(7)))).is_ok()
 /// }
 ///
@@ -110,15 +110,15 @@ pub struct RunTimeId(u64);
 /// assert_eq!(learn.len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub trait Learnable: sealed::Sealed {
+pub trait IntoTarget: sealed::Sealed {
     /// The target, and for a parameter made at run time the parameter
     /// itself.
     #[doc(hidden)]
-    fn learnable(&self) -> (TargetId, Option<ParamRef>);
+    fn to_target(&self) -> (TargetId, Option<ParamRef>);
 }
 
 mod sealed {
-    /// Keeps [`Learnable`](super::Learnable) to the types this crate gives
+    /// Keeps [`IntoTarget`](super::IntoTarget) to the types this crate gives
     /// it.
     pub trait Sealed {}
 }
@@ -131,44 +131,44 @@ impl sealed::Sealed for &Float {}
 impl sealed::Sealed for &Bool {}
 impl<E> sealed::Sealed for &Choice<E> {}
 
-impl Learnable for TargetId {
-    fn learnable(&self) -> (TargetId, Option<ParamRef>) {
+impl IntoTarget for TargetId {
+    fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         (*self, None)
     }
 }
 
-impl Learnable for ParamId {
-    fn learnable(&self) -> (TargetId, Option<ParamRef>) {
+impl IntoTarget for ParamId {
+    fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         (TargetId::Param(*self), None)
     }
 }
 
-impl Learnable for CustomId {
-    fn learnable(&self) -> (TargetId, Option<ParamRef>) {
+impl IntoTarget for CustomId {
+    fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         (TargetId::Custom(*self), None)
     }
 }
 
-impl Learnable for &ParamRef {
-    fn learnable(&self) -> (TargetId, Option<ParamRef>) {
+impl IntoTarget for &ParamRef {
+    fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         erased((*self).clone())
     }
 }
 
-impl Learnable for &Float {
-    fn learnable(&self) -> (TargetId, Option<ParamRef>) {
+impl IntoTarget for &Float {
+    fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         erased(self.erased())
     }
 }
 
-impl Learnable for &Bool {
-    fn learnable(&self) -> (TargetId, Option<ParamRef>) {
+impl IntoTarget for &Bool {
+    fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         erased(self.erased())
     }
 }
 
-impl<E> Learnable for &Choice<E> {
-    fn learnable(&self) -> (TargetId, Option<ParamRef>) {
+impl<E> IntoTarget for &Choice<E> {
+    fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         erased(self.erased())
     }
 }

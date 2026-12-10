@@ -1132,7 +1132,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 
     /// The host linked now, cloned, so no borrow is held while it runs. Read
     /// for each call to it: a release from inside one unlinks it.
-    fn linked(main: &Main<P, H>) -> Option<H> {
+    pub(crate) fn linked(main: &Main<P, H>) -> Option<H> {
         main.host.borrow().clone()
     }
 

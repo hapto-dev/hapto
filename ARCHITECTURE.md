@@ -10,7 +10,8 @@ through a transport the page does not choose.
 
 Three [tiers](docs/glossary.md#tier), dependencies pointing down only. The core
 is `params`, `undo`, `session`, `learn`, `ump` and `audio`. The projections are
-`bridge` (the page) and `host` (plugin formats). Shells (a plugin crate, the
+`bridge` (the page) and `host` (plugin formats), and `host` takes a parameter
+menu's item from `bridge`. Shells (a plugin crate, the
 JUCE adapter) sit on top and may depend on both. Each rule below links the entry
 of [the decision record](docs/decisions.md) that says why it exists, where the
 record has one, and [docs/decision-index.md](docs/decision-index.md) leads from
@@ -98,7 +99,10 @@ reading how Hapto works inside, start with
   `engine/editor.rs` drives an editor for
   each view a host asks for, and the VST3 exporter's view is `vst3/view.rs`,
   with each system's
-  window type in a file of its own in `vst3/view/`. The Audio Units
+  window type in a file of its own in `vst3/view/`. A parameter's menu is a
+  `ContextMenu` (`menu.rs`), the host's menu where a VST3 host offers one
+  (`vst3/menu.rs`), and the system's elsewhere
+  (`boundary/system_menu.rs`). The Audio Units
   exporter's view is `au/view.rs`. The `standalone` exporter (`standalone.rs`)
   drives the same engine for an app with no host, and `Play` (`play.rs`, under
   `test-host`) drives it for a plugin's tests.
@@ -115,12 +119,14 @@ reading how Hapto works inside, start with
   and `page!` hands to `Page` with the editor's parts (`assets.rs`), and joins
   it to a `Dispatcher` (`editor.rs`). Every engine
   builds the WebView through `wry_page.rs`. The page's native side is in
-  `native.rs`. `platform.rs` defines the `WebEngine`
+  `native.rs`, which answers a parameter's MIDI learn at once and its menu at
+  the editor's tick, through `menus.rs`. `platform.rs` defines the `WebEngine`
   trait, and each system's engine implements it in `platform/`. On Linux the
   engine is a helper program, `hapto-webview-helper` (`helper.rs` and
   `src/bin/`), which shows every open page of a plugin in the host's process.
   The first editor to open starts it, and the editors talk to it over a socket
-  in `wire.rs`'s frames. The dev host shows its own pages through the same
+  in `wire.rs`'s frames, which carry a page's menu too, because the helper
+  draws it with GTK. The dev host shows its own pages through the same
   engines, as a `Panel` (`panel.rs`).
 - `crates/midi-devices`: `hapto-midi-devices`, the computer's MIDI devices as
   UMP, for the app: the system's list and its changes (`devices.rs`), what names
@@ -183,7 +189,8 @@ reading how Hapto works inside, start with
   client holds writes made before the native side answers in `src/held.ts`,
   and limits a position to 0 to 1, which the bridge's decoding refuses
   outside. `useControl` (`src/control.ts`) turns an element that the page draws
-  into a control. `vite/` is the Vite plugin, `@hapto/page/vite`, that a page's
+  into a control, whose right-click opens the parameter's menu
+  (`src/menu.ts`). `vite/` is the Vite plugin, `@hapto/page/vite`, that a page's
   config holds. `src/window.ts` makes and closes the window's one client, and
   `src/mocks.ts`, `@hapto/page/mocks`, fakes a plugin's window for a test of
   a page's components.
@@ -219,7 +226,8 @@ Read these in order to change what happens to a block.
    `Params`, `new`, which takes the parameters and the `Parts` Hapto built from
    them (`parts.rs`), and `activate`, which builds the `Processor`.
    `examples/eq/src/lib.rs` is a whole one, `examples/eq/src/params.rs` its
-   parameters; `examples/gain/src/lib.rs` adds undo, a saved value and learn.
+   parameters; `examples/gain/src/lib.rs` adds undo, a saved value and learn,
+   which its page arms through the protocol.
 2. An exporter (`vst3/component.rs`, `cabi/instance.rs`, `au/selectors.rs`)
    turns the host's calls into calls on `Engine`
    (`crates/host/src/engine/mod.rs`), which holds the instance's life: building

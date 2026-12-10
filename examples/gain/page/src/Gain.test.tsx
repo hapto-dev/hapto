@@ -1,6 +1,6 @@
 // The gain's page on a fake of the plugin's window.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { clearMocks, mockWebView, type MockOptions, type MockWebView } from "@hapto/page/mocks";
 import { afterEach, expect, test } from "vitest";
 
@@ -42,14 +42,33 @@ test("shows the gain, the label and the plugin's version", async () => {
   expect(labelField()).toHaveProperty("value", "Lead");
 });
 
-test("Learn calls the plugin's command, and shows the state that the plugin reports", async () => {
-  const { plugin, commands } = await renderGain({ values: { learn: "off" } });
+test("Learn arms learn on the gain, and shows the state that the plugin reports", async () => {
+  const { plugin } = await renderGain({ params: { gain: { normalized: 0.5, text: "-24.0 dB" } } });
   const learn = screen.getByRole("button", { name: "Learn" });
   fireEvent.click(learn);
-  await waitFor(() => expect(commands).toContain("learn_gain"));
-  act(() => plugin.value("learn", "armed"));
+  expect(plugin.received).toContainEqual({ type: "learn", param: "gain" });
+  act(() => plugin.param("gain", { normalized: 0.5, text: "-24.0 dB", learn: "armed" }));
   expect(learn).toHaveProperty("disabled", true);
   expect(screen.getByText("Move a controller on your MIDI device")).toBeTruthy();
+});
+
+test("Learn is off where learn can't drive the gain", async () => {
+  await renderGain({ params: { gain: { normalized: 0.5, text: "-24.0 dB", learn: "unavailable" } } });
+  expect(screen.getByRole("button", { name: "Learn" })).toHaveProperty("disabled", true);
+  expect(screen.getByText("MIDI learn can't drive the gain")).toBeTruthy();
+});
+
+test("a right-click on the gain opens its menu, whose Reset resets the gain", async () => {
+  const plugin = mockWebView({
+    params: { gain: { normalized: 0.5, text: "-24.0 dB" } },
+    invoke: () => "1.2.0",
+    menu: (param, items) => (param === "gain" && items.length === 1 ? "Reset" : undefined),
+  });
+  render(<Gain />);
+  await screen.findByText("v1.2.0");
+  fireEvent.contextMenu(screen.getByRole("slider", { name: "Gain" }), { clientX: 10, clientY: 20 });
+  expect(plugin.received).toContainEqual(expect.objectContaining({ type: "menu", param: "gain", x: 10, y: 20 }));
+  expect(plugin.received).toContainEqual({ type: "reset", param: "gain" });
 });
 
 test("a renamed label goes to the plugin once the field loses the focus, then shows the plugin's", async () => {

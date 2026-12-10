@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { position, type BoundParam, type BoundValue, type Client } from "./client";
+import type { LearnState } from "./generated/protocol";
+import { fromProtocol, toProtocol, type ParamMenuItem } from "./menu";
 import type { WebViewGlobals } from "./transport";
 import { windowClient } from "./window";
 
@@ -79,6 +81,36 @@ export interface UseParamBase {
       can't read changes nothing, and `text` then shows the value as it
       was. */
   enter: (text: string) => void;
+  /** The parameter's MIDI learn, as the plugin reports it: "armed" while
+      learn waits for a controller to drive the parameter, "learned" while
+      one drives it, "unavailable" where learn can't drive it, in a plugin
+      with learn off or for a parameter declared without learn, and "off"
+      otherwise. It is "off" before the snapshot. */
+  learn: LearnState;
+  /** Arms the plugin's MIDI learn on the parameter, so the next controller
+      that reaches the plugin drives it. `learn` shows "armed" once the
+      native side answers. Where learn can't drive the parameter it
+      changes nothing. */
+  learnController: () => void;
+  /** Forgets the controller that drives the parameter, and stops learn
+      waiting for one. */
+  forgetController: () => void;
+  /** Pops the parameter's menu up at `x`, `y`, in CSS pixels from the
+      page's top left corner, as a right-click on `useControl`'s element
+      does. It is the host's menu where the host offers one, with the
+      host's own items first, and the system's elsewhere. Learn and Forget
+      come next where learn can drive the parameter, then the page's own
+      `items`.
+      The `action` of the item that the user chose runs once the menu
+      closes. If the page opens another menu of the parameter before the
+      user chooses, only the newer menu's actions run. */
+  openMenu: (x: number, y: number, items?: readonly ParamMenuItem[]) => void;
+  /** Returns the items of the parameter's menu besides the page's own, for
+      a page that draws its own menu: Learn and Forget where learn can drive
+      the parameter, after the host's own items where the host offers a
+      menu. Calling an item's `action` runs that item. It resolves with none
+      once the client has failed. */
+  listMenu: () => Promise<ParamMenuItem[]>;
   /** Set once the client has failed (protocol mismatch). Writes are then dropped. */
   failure: Error | undefined;
 }
@@ -163,6 +195,16 @@ export interface Hooks<Params extends ParamMap<Params>, Events, Commands extends
 }
 
 const NO_LABELS: readonly string[] = [];
+
+/** What `useParam` shows of a parameter. */
+interface Shown {
+  value: number;
+  text: string;
+  learn: LearnState;
+}
+
+/** What `useParam` shows before the snapshot. */
+const NOTHING_SHOWN: Shown = { value: 0, text: "", learn: "off" };
 
 /** The index of a choice's last label, which sits at position 1. It is at
     least 1, as `hapto-params` makes it, so that a position never divides by
@@ -289,7 +331,7 @@ function hooksOn<
   Values = Empty,
 >(getClient: () => Client, params: Params): Hooks<Params, Events, Commands, Values> {
   function useParam<K extends Extract<keyof Params, string>>(id: K): UseParamResult<Params[K]> {
-    const [shown, setShown] = useState({ value: 0, text: "" });
+    const [shown, setShown] = useState<Shown>(NOTHING_SHOWN);
     const draggingRef = useRef(false);
     // Whether the value shown is the drag's own, so a native state waits.
     const holdingRef = useRef(false);
@@ -306,18 +348,24 @@ function hooksOn<
       const bound = client.bindParam(id, (state) => {
         if (holdingRef.current) {
           heldRef.current = state;
-          setShown((prev) => (prev.text === state.text ? prev : { ...prev, text: state.text }));
+          setShown((prev) =>
+            prev.text === state.text && prev.learn === state.learn
+              ? prev
+              : { ...prev, text: state.text, learn: state.learn },
+          );
           return;
         }
         setShown((prev) =>
-          prev.value === state.normalized && prev.text === state.text
+          prev.value === state.normalized && prev.text === state.text && prev.learn === state.learn
             ? prev
-            : { value: state.normalized, text: state.text },
+            : { value: state.normalized, text: state.text, learn: state.learn },
         );
       });
       boundRef.current = bound;
       const cached = bound.current();
-      setShown(cached ? { value: cached.normalized, text: cached.text } : { value: 0, text: "" });
+      setShown(
+        cached ? { value: cached.normalized, text: cached.text, learn: cached.learn } : NOTHING_SHOWN,
+      );
 
       return () => {
         // An open gesture would otherwise leave the host recording automation.
@@ -360,7 +408,7 @@ function hooksOn<
       holdingRef.current = false;
       const held = heldRef.current;
       heldRef.current = undefined;
-      if (held) setShown({ value: held.normalized, text: held.text });
+      if (held) setShown((prev) => ({ ...prev, value: held.normalized, text: held.text }));
       boundRef.current?.gestureEnd();
     }, []);
 
@@ -385,6 +433,21 @@ function hooksOn<
       release();
       boundRef.current?.enter(text);
     }, []);
+    const learnController = useCallback(() => boundRef.current?.learn(), []);
+    const forgetController = useCallback(() => boundRef.current?.forget(), []);
+    const openMenu = useCallback((x: number, y: number, items: readonly ParamMenuItem[] = []) => {
+      const actions = new Map<string, () => void>();
+      boundRef.current?.menu(x, y, toProtocol(items, actions), (id) => actions.get(id)?.());
+    }, []);
+    const listMenu = useCallback(
+      () =>
+        new Promise<ParamMenuItem[]>((resolve) => {
+          const bound = boundRef.current;
+          if (!bound) resolve([]);
+          else bound.listMenu((items) => resolve(fromProtocol(items, (id) => bound.choose(id))));
+        }),
+      [],
+    );
 
     // A key that the map lacks, as when the plugin declared a parameter after
     // the map was last written, reads as a continuous parameter named by its
@@ -412,6 +475,11 @@ function hooksOn<
       step,
       reset,
       enter,
+      learn: shown.learn,
+      learnController,
+      forgetController,
+      openMenu,
+      listMenu,
       failure,
     };
     // The map's type and the map are one object, so the kind read here is the

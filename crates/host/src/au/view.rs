@@ -18,15 +18,12 @@
 //! engine.
 
 use std::any::TypeId;
-use std::ffi::{CStr, CString, c_void};
+use std::ffi::{CStr, c_void};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
-use std::sync::{Mutex, PoisonError};
 
 use objc2::rc::{Allocated, Retained};
-use objc2::runtime::{
-    AnyClass, AnyObject, AnyProtocol, ClassBuilder, NSObject, ProtocolBuilder, Sel,
-};
+use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, NSObject, ProtocolBuilder, Sel};
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::NSView;
 use objc2_audio_toolbox::{AudioComponentInstance, AudioUnitCocoaViewInfo, kAudioUnitScope_Global};
@@ -35,7 +32,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use super::data::{AnyBitPattern, unit_property};
 use super::instance::Instance;
-use crate::boundary::{ParentWindow, guard};
+use crate::boundary::{ParentWindow, class, guard, module_token};
 use crate::engine::{EditorSlot, Opened};
 use crate::{Plugin, Size};
 
@@ -56,9 +53,6 @@ const PROTOCOL: &CStr = c"AUCocoaUIBase";
 const BUSY: &str = "the host asked for a view while the editor was still in a call, so it \
                     stays closed until the next view";
 
-/// A byte whose address differs in each loaded copy of the plugin's binary.
-static MODULE: u8 = 0;
-
 /// The prototype of `NSView`'s `dealloc`, which the view overrides.
 type DeallocImp = unsafe extern "C-unwind" fn(*mut AnyObject, Sel);
 
@@ -74,12 +68,12 @@ pub(super) struct Owner {
 // SAFETY: a raw pointer and a number, which have no invalid bit pattern.
 unsafe impl AnyBitPattern for Owner {}
 
-/// Returns `P`'s token: its type and the address of [`MODULE`], which
+/// Returns `P`'s token: its type and the loaded binary's token, which
 /// distinguish one plugin from another and one loaded binary from another.
 fn token<P: Plugin>() -> u64 {
     let mut hasher = DefaultHasher::new();
     TypeId::of::<P>().hash(&mut hasher);
-    std::ptr::from_ref(&MODULE).addr().hash(&mut hasher);
+    module_token().hash(&mut hasher);
     hasher.finish()
 }
 
@@ -123,20 +117,6 @@ pub(super) fn cocoa_view_info<P: Plugin>() -> Option<AudioUnitCocoaViewInfo> {
         mCocoaAUViewBundleLocation: CFRetained::into_raw(bundle),
         mCocoaAUViewClass: [CFRetained::into_raw(name)],
     })
-}
-
-/// Returns the class of `kind` named for `token`, made with `make` the first
-/// time it is asked for.
-fn class(
-    kind: &str,
-    token: u64,
-    superclass: &AnyClass,
-    make: impl FnOnce(ClassBuilder) -> &'static AnyClass,
-) -> Option<&'static AnyClass> {
-    static MAKING: Mutex<()> = Mutex::new(());
-    let name = CString::new(format!("Hapto{kind}_{token:016x}")).ok()?;
-    let _making = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
-    AnyClass::get(&name).or_else(|| ClassBuilder::new(&name, superclass).map(make))
 }
 
 /// Returns the protocol that a view factory conforms to. A host that checks
@@ -193,8 +173,7 @@ fn factory_class<P: Plugin>() -> Option<&'static AnyClass> {
 
 /// Returns the view class.
 fn view_class() -> Option<&'static AnyClass> {
-    let token = std::ptr::from_ref(&MODULE).addr() as u64;
-    class("View", token, NSView::class(), |mut builder| {
+    class("View", module_token(), NSView::class(), |mut builder| {
         builder.add_ivar::<*const c_void>(SLOT);
         // SAFETY: each function has the prototype of the `NSView` method that
         // it overrides.

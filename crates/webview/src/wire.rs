@@ -15,6 +15,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 
+use hapto_bridge::MenuItem;
 use hapto_host::Size;
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +28,7 @@ pub(crate) const HELPER: &str = "hapto-webview-helper";
 /// the editor sends, and the helper refuses any other version, because a
 /// plugin and a helper from different builds may frame their messages
 /// differently.
-const PROTOCOL: u32 = 1;
+const PROTOCOL: u32 = 2;
 
 /// A message that crosses the socket as one frame.
 pub(crate) trait Frame: Sized {
@@ -99,6 +100,9 @@ pub(crate) enum Request<'a> {
     Place(PageId, Place),
     /// Gives the keyboard back to the host's window.
     FocusHost(PageId),
+    /// Pops a menu up over the page. The helper answers
+    /// [`FromHelper::Chosen`] once the menu closes.
+    Menu(PageId, Menu),
     /// Takes the page out of the host's window. The helper answers
     /// [`FromHelper::Closed`] once the page is out, and the editor's close
     /// waits for that, because the host may destroy its window as soon as
@@ -114,6 +118,7 @@ impl Request<'_> {
             | Request::Script(page, _)
             | Request::Place(page, _)
             | Request::FocusHost(page)
+            | Request::Menu(page, _)
             | Request::Close(page) => *page,
         }
     }
@@ -125,6 +130,17 @@ pub(crate) struct Open {
     /// The host's X11 window, which the helper shows the page in.
     pub(crate) window: c_ulong,
     pub(crate) place: Place,
+}
+
+/// A menu over a page, at a point of the page in CSS pixels from its top
+/// left corner. Its `serial` comes back with its answer, so the editor
+/// tells it from an older menu's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Menu {
+    pub(crate) serial: u32,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) items: Vec<MenuItem>,
 }
 
 /// The page's size in logical pixels, at the host's scale.
@@ -156,6 +172,9 @@ pub(crate) enum FromHelper {
     Closed(PageId),
     /// A message that the page posted.
     Message(PageId, String),
+    /// The page's menu of the serial number closed, and the `id` of the
+    /// item that the user chose, or `None`.
+    Chosen(PageId, u32, Option<String>),
     /// The helper couldn't start, and why. It exits after this.
     Stopped(String),
 }
@@ -166,11 +185,13 @@ const OPEN: u8 = b'o';
 const SCRIPT: u8 = b's';
 const PLACE: u8 = b'p';
 const FOCUS_HOST: u8 = b'k';
+const MENU: u8 = b'm';
 const CLOSE: u8 = b'c';
 const OPENED: u8 = b'O';
 const FAILED: u8 = b'F';
 const CLOSED: u8 = b'C';
 const MESSAGE: u8 = b'M';
+const CHOSEN: u8 = b'H';
 const STOPPED: u8 = b'X';
 
 impl Frame for Setup<'_> {
@@ -227,6 +248,7 @@ impl Frame for Request<'_> {
                 write_frame(to, PLACE, &[&page, &serde_json::to_vec(place)?])
             }
             Request::FocusHost(_) => write_frame(to, FOCUS_HOST, &[&page]),
+            Request::Menu(_, menu) => write_frame(to, MENU, &[&page, &serde_json::to_vec(menu)?]),
             Request::Close(_) => write_frame(to, CLOSE, &[&page]),
         }
     }
@@ -238,6 +260,7 @@ impl Frame for Request<'_> {
             SCRIPT => Ok(Request::Script(page, Cow::Owned(text(rest)?))),
             PLACE => Ok(Request::Place(page, serde_json::from_slice(rest)?)),
             FOCUS_HOST => Ok(Request::FocusHost(page)),
+            MENU => Ok(Request::Menu(page, serde_json::from_slice(rest)?)),
             CLOSE => Ok(Request::Close(page)),
             other => Err(unknown(other)),
         }
@@ -255,6 +278,15 @@ impl Frame for FromHelper {
             FromHelper::Message(page, message) => {
                 write_frame(to, MESSAGE, &[&page.0.to_le_bytes(), message.as_bytes()])
             }
+            FromHelper::Chosen(page, serial, chosen) => write_frame(
+                to,
+                CHOSEN,
+                &[
+                    &page.0.to_le_bytes(),
+                    &serial.to_le_bytes(),
+                    &serde_json::to_vec(chosen)?,
+                ],
+            ),
             FromHelper::Stopped(reason) => write_frame(to, STOPPED, &[reason.as_bytes()]),
         }
     }
@@ -269,6 +301,14 @@ impl Frame for FromHelper {
             FAILED => Ok(FromHelper::Failed(page, text(rest)?)),
             CLOSED => Ok(FromHelper::Closed(page)),
             MESSAGE => Ok(FromHelper::Message(page, text(rest)?)),
+            CHOSEN => {
+                let (serial, chosen) = split_u32(rest)?;
+                Ok(FromHelper::Chosen(
+                    page,
+                    serial,
+                    serde_json::from_slice(chosen)?,
+                ))
+            }
             other => Err(unknown(other)),
         }
     }
@@ -430,12 +470,35 @@ mod tests {
             Request::Script(page, Cow::Borrowed("window.__hapto.receive('{}')")),
             Request::Place(page, place),
             Request::FocusHost(page),
+            Request::Menu(
+                page,
+                Menu {
+                    serial: 3,
+                    x: 12.5,
+                    y: 40.25,
+                    items: vec![
+                        MenuItem::Item {
+                            id: String::from("hapto:learn"),
+                            text: String::from("Learn MIDI controller"),
+                            enabled: true,
+                            checked: true,
+                        },
+                        MenuItem::Separator {},
+                        MenuItem::Submenu {
+                            text: String::from("Curve"),
+                            items: Vec::new(),
+                        },
+                    ],
+                },
+            ),
             Request::Close(page),
         ]);
         round_trip(&[
             FromHelper::Opened(page),
             FromHelper::Failed(page, String::from("the host's window is gone")),
-            FromHelper::Message(page, String::from(r#"{"type":"ready","protocol":5}"#)),
+            FromHelper::Message(page, String::from(r#"{"type":"ready","protocol":6}"#)),
+            FromHelper::Chosen(page, 3, Some(String::from("page:reset"))),
+            FromHelper::Chosen(page, 4, None),
             FromHelper::Closed(page),
             FromHelper::Stopped(String::from("GTK did not start")),
         ]);

@@ -171,8 +171,9 @@ pub use watch::Watch;
 ///
 /// - the leading items are the arguments of the declaration's `new`, as
 ///   written: the key, the name, a float's range, and the default;
-/// - `name = value` is its `with_name(value)`: `step`, `skew_centre`, `unit`
-///   and `group`;
+/// - `name = value` is its `with_name(value)`: `step`, `skew_centre`, `unit`,
+///   `group` and `learnable`, so `learnable = false` keeps MIDI learn off
+///   it;
 /// - a lone lowercase word is its `as_word()`: `bypass`. `true` and `false`
 ///   are values, and a constant is written in capitals.
 ///

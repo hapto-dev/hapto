@@ -1267,9 +1267,6 @@ dependencies = [
  "hapto-ump",
  "hapto-undo",
  "hapto-webview",
- "serde",
- "serde_json",
- "ts-rs",
 ]
 
 [[package]]
@@ -1296,6 +1293,7 @@ name = "hapto-host"
 version = "0.1.0"
 dependencies = [
  "hapto-audio",
+ "hapto-bridge",
  "hapto-learn",
  "hapto-macros",
  "hapto-midi",
@@ -1461,6 +1459,7 @@ dependencies = [
  "hapto-bridge",
  "hapto-build",
  "hapto-host",
+ "hapto-learn",
  "hapto-params",
  "hapto-testkit",
  "libtest-mimic",

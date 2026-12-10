@@ -24,8 +24,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
 use crate::{
-    CallResult, NativeMessage, Outbox, PROTOCOL_VERSION, PageMessage, ParamState, Position,
-    ValueState,
+    CallResult, LearnState, MenuItem, NativeMessage, Outbox, PROTOCOL_VERSION, PageMessage,
+    ParamState, Position, ValueState,
 };
 
 /// A page's call of one of the plugin's commands, as a [`Dispatcher`] hands
@@ -51,7 +51,7 @@ use crate::{
 /// let into = Rc::clone(&kept);
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_calls(move |call: Call| into.borrow_mut().push(call));
-/// native.receive(r#"{"type":"ready","protocol":5}"#);
+/// native.receive(r#"{"type":"ready","protocol":6}"#);
 /// native.receive(r#"{"type":"invoke","call":1,"command":"rename","args":{"name":"Lead"}}"#);
 ///
 /// let call = kept.borrow_mut().remove(0);
@@ -115,7 +115,7 @@ struct Outgoing {
 /// # let ui = set.take_ui().expect("the first UI handle");
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_calls(|call: Call| call.answer.send(Err("learn is armed already".into())));
-/// native.receive(r#"{"type":"ready","protocol":5}"#);
+/// native.receive(r#"{"type":"ready","protocol":6}"#);
 /// native.receive(r#"{"type":"invoke","call":3,"command":"learn"}"#);
 /// native.tick();
 /// let posted = native.outbox_mut().last().expect("the reply");
@@ -141,20 +141,18 @@ impl Answer {
     }
 
     fn put(&mut self, result: Result<Json, String>) {
-        let Some(outgoing) = self.outgoing.take().and_then(|weak| weak.upgrade()) else {
+        let Some(outgoing) = self.outgoing.take() else {
             return;
         };
         let result = match result {
             Ok(value) => CallResult::Ok { value },
             Err(message) => CallResult::Err { message },
         };
-        outgoing.borrow_mut().answered.push(Answered {
-            session: self.session,
-            message: NativeMessage::Reply {
-                call: self.call,
-                result,
-            },
-        });
+        let reply = NativeMessage::Reply {
+            call: self.call,
+            result,
+        };
+        queue(&outgoing, self.session, reply);
     }
 }
 
@@ -186,7 +184,7 @@ impl Answer {
 ///         call.channels.end(7);
 ///     },
 /// );
-/// native.receive(r#"{"type":"ready","protocol":5}"#);
+/// native.receive(r#"{"type":"ready","protocol":6}"#);
 /// native.receive(r#"{"type":"invoke","call":1,"command":"load","args":{"progress":"__CHANNEL__:7"}}"#);
 /// native.outbox_mut().clear();
 /// native.tick();
@@ -227,18 +225,283 @@ impl Channels {
     /// Queues `message` for the page that made the call, and returns whether
     /// that page still listens.
     fn post(&self, message: NativeMessage) -> bool {
-        let Some(outgoing) = self.outgoing.upgrade() else {
-            return false;
-        };
-        let mut outgoing = outgoing.borrow_mut();
-        if outgoing.live != Some(self.session) {
-            return false;
+        queue(&self.outgoing, self.session, message)
+    }
+}
+
+/// Queues `message` in `outgoing` for the page session `session`, and
+/// returns whether that session is still live. Once it isn't, or the
+/// dispatcher is gone, the message is dropped.
+fn queue(outgoing: &Weak<RefCell<Outgoing>>, session: u64, message: NativeMessage) -> bool {
+    let Some(outgoing) = outgoing.upgrade() else {
+        return false;
+    };
+    let mut outgoing = outgoing.borrow_mut();
+    if outgoing.live != Some(session) {
+        return false;
+    }
+    outgoing.answered.push(Answered { session, message });
+    true
+}
+
+/// How a [`Dispatcher`] reaches the plugin's MIDI learn, which
+/// `hapto-webview` gives it from the editor's parts
+/// ([`Dispatcher::with_learning`]).
+///
+/// Thread: UI, as the dispatcher's.
+///
+/// # Examples
+///
+/// A learn that only keeps which parameter is armed, as a test's might:
+///
+/// ```
+/// use std::cell::Cell;
+/// use std::rc::Rc;
+///
+/// use hapto_bridge::{BoundValues, Dispatcher, LearnState, Learning};
+/// use hapto_params::{Kind, ParamDecl, ParamId, ParamSet};
+///
+/// #[derive(Clone, Default)]
+/// struct Armed(Rc<Cell<Option<ParamId>>>);
+///
+/// impl Learning for Armed {
+///     fn changes(&mut self) -> u64 {
+///         u64::from(self.0.get().is_some())
+///     }
+///
+///     fn state(&self, param: ParamId) -> Option<LearnState> {
+///         let armed = self.0.get() == Some(param);
+///         Some(if armed { LearnState::Armed } else { LearnState::Off })
+///     }
+///
+///     fn learn(&mut self, param: ParamId) {
+///         self.0.set(Some(param));
+///     }
+///
+///     fn forget(&mut self, _param: ParamId) {
+///         self.0.set(None);
+///     }
+/// }
+///
+/// let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
+/// let ui = set.take_ui().expect("the first UI handle");
+/// let armed = Armed::default();
+/// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
+///     .with_learning(armed.clone());
+/// native.receive(r#"{"type":"ready","protocol":6}"#);
+/// native.receive(r#"{"type":"learn","param":"gain"}"#);
+/// assert!(armed.0.get().is_some());
+/// let posted = native.outbox_mut().last().cloned().unwrap_or_default();
+/// assert!(posted.contains(r#""learn":"armed""#), "{posted}");
+/// # Ok::<(), hapto_params::DeclError>(())
+/// ```
+pub trait Learning {
+    /// Returns a count that goes up whenever a parameter's learn state may
+    /// have changed, so a tick reads each state again only then.
+    fn changes(&mut self) -> u64;
+
+    /// Returns `param`'s learn state now, or `None` while learn can't be
+    /// read, as while the plugin holds it. The page then keeps the state
+    /// that it has, and the next tick reads it again.
+    fn state(&self, param: ParamId) -> Option<LearnState>;
+
+    /// Arms learn on `param`, so the next controller that arrives drives it.
+    /// Where learn can't drive `param`, it arms nothing.
+    fn learn(&mut self, param: ParamId);
+
+    /// Forgets the controller that drives `param`, if one does, and stops
+    /// learn waiting for one on it.
+    fn forget(&mut self, param: ParamId);
+}
+
+/// The [`Learning`] of a dispatcher that was given none, under which learn
+/// can drive no parameter.
+#[derive(Debug, Clone, Copy, Default)]
+struct NoLearning;
+
+impl Learning for NoLearning {
+    fn changes(&mut self) -> u64 {
+        0
+    }
+
+    fn state(&self, _param: ParamId) -> Option<LearnState> {
+        Some(LearnState::Unavailable)
+    }
+
+    fn learn(&mut self, _param: ParamId) {}
+
+    fn forget(&mut self, _param: ParamId) {}
+}
+
+/// A page's request about a parameter's menu, as a [`Dispatcher`] hands it
+/// to the plugin's side ([`Dispatcher::with_menus`]), which `hapto-webview`
+/// answers with the host's menu or the system's.
+///
+/// # Examples
+///
+/// A plugin's side that chooses the page's first item in every menu, as a
+/// test's might:
+///
+/// ```
+/// use hapto_bridge::{BoundValues, Dispatcher, MenuCall, MenuItem};
+/// # use hapto_params::{Kind, ParamDecl, ParamSet};
+/// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
+/// # let ui = set.take_ui().expect("the first UI handle");
+///
+/// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
+///     .with_menus(|call| match call {
+///         MenuCall::Open { items, choice, .. } => {
+///             if let Some(MenuItem::Item { id, .. }) = items.into_iter().next() {
+///                 choice.send(id);
+///             }
+///         }
+///         MenuCall::List { list, .. } => list.send(Vec::new()),
+///         MenuCall::Choose { .. } => {}
+///     });
+/// native.receive(r#"{"type":"ready","protocol":6}"#);
+/// native.receive(
+///     r#"{"type":"menu","param":"gain","x":1.5,"y":2.5,"items":[{"kind":"item","id":"copy","text":"Copy"}]}"#,
+/// );
+/// native.tick();
+/// assert_eq!(
+///     native.outbox_mut().last().map(String::as_str),
+///     Some(r#"{"type":"menuChosen","param":"gain","item":"copy"}"#),
+/// );
+/// # Ok::<(), hapto_params::DeclError>(())
+/// ```
+#[derive(Debug)]
+pub enum MenuCall {
+    /// Open `param`'s menu at a point of the page, with the host's items
+    /// where the host offers a menu, then Learn and Forget, then the page's
+    /// own `items`, and run what the user chooses. A choice of one of `items`
+    /// goes to `choice`, so the page runs it.
+    Open {
+        /// The parameter.
+        param: ParamId,
+        /// The point's distance from the page's left edge, in CSS pixels.
+        x: f64,
+        /// The point's distance from the page's top edge, in CSS pixels.
+        y: f64,
+        /// The page's own items.
+        items: Vec<MenuItem>,
+        /// What takes the page's item that the user chose.
+        choice: MenuChoice,
+    },
+    /// List the items of `param`'s menu besides the page's own, for a page
+    /// that draws its own menu.
+    List {
+        /// The parameter.
+        param: ParamId,
+        /// What takes the items.
+        list: MenuList,
+    },
+    /// Run the item `item` of the ones that a [`List`](Self::List) gave.
+    Choose {
+        /// The parameter.
+        param: ParamId,
+        /// The item's `id`.
+        item: String,
+    },
+}
+
+/// Takes the page's own item that the user chose in a parameter's menu,
+/// which the dispatcher's next [`tick`](Dispatcher::tick) posts to the page
+/// as a [`NativeMessage::MenuChosen`], so the page runs it. A choice for a
+/// page session that has ended is dropped, and nothing is posted when the
+/// user chose none.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_bridge::{MenuCall, MenuItem};
+///
+/// /// Chooses the page's first item, as a user who clicks it at once does.
+/// fn choose_first(call: MenuCall) {
+///     if let MenuCall::Open { items, choice, .. } = call {
+///         if let Some(MenuItem::Item { id, .. }) = items.into_iter().next() {
+///             choice.send(id);
+///         }
+///     }
+/// }
+/// ```
+#[derive(Debug)]
+pub struct MenuChoice {
+    session: u64,
+    param: String,
+    outgoing: Weak<RefCell<Outgoing>>,
+}
+
+impl MenuChoice {
+    /// Tells the page that the user chose its item `item`.
+    pub fn send(self, item: String) {
+        let param = self.param;
+        queue(
+            &self.outgoing,
+            self.session,
+            NativeMessage::MenuChosen { param, item },
+        );
+    }
+}
+
+/// Takes the items of a parameter's menu besides the page's own, which the
+/// dispatcher's next [`tick`](Dispatcher::tick) posts to the page as a
+/// [`NativeMessage::MenuItems`]. If it's dropped unsent, it posts an empty
+/// list, so the page never waits forever.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_bridge::{MenuCall, MenuItem};
+///
+/// /// Lists one item of the plugin's for every parameter's menu.
+/// fn list(call: MenuCall) {
+///     if let MenuCall::List { list, .. } = call {
+///         list.send(vec![MenuItem::Item {
+///             id: "copy".to_owned(),
+///             text: "Copy value".to_owned(),
+///             enabled: true,
+///             checked: false,
+///         }]);
+///     }
+/// }
+/// ```
+pub struct MenuList {
+    session: u64,
+    param: String,
+    /// Where the dispatcher reads it, or `None` once it is sent.
+    outgoing: Option<Weak<RefCell<Outgoing>>>,
+}
+
+impl MenuList {
+    /// Answers with `items`, in the menu's order.
+    pub fn send(mut self, items: Vec<MenuItem>) {
+        self.put(items);
+    }
+
+    fn put(&mut self, items: Vec<MenuItem>) {
+        if let Some(outgoing) = self.outgoing.take() {
+            let param = std::mem::take(&mut self.param);
+            queue(
+                &outgoing,
+                self.session,
+                NativeMessage::MenuItems { param, items },
+            );
         }
-        outgoing.answered.push(Answered {
-            session: self.session,
-            message,
-        });
-        true
+    }
+}
+
+impl Drop for MenuList {
+    fn drop(&mut self) {
+        self.put(Vec::new());
+    }
+}
+
+impl std::fmt::Debug for MenuList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MenuList")
+            .field("param", &self.param)
+            .field("sent", &self.outgoing.is_none())
+            .finish()
     }
 }
 
@@ -337,7 +600,7 @@ where
 /// let values = BoundValues::new().value("label", &label);
 /// let mut native = Dispatcher::new(ui, values, Vec::<String>::new());
 ///
-/// native.receive(r#"{"type":"ready","protocol":5}"#);
+/// native.receive(r#"{"type":"ready","protocol":6}"#);
 /// native.receive(r#"{"type":"setValue","key":"label","value":"Lead"}"#);
 /// assert_eq!(label.get(), "Lead");
 ///
@@ -438,6 +701,8 @@ pub struct Refusals {
 struct Listed {
     id: ParamId,
     watch: Watch,
+    /// Its learn state as last posted.
+    learn: LearnState,
     /// The gestures the page opened on it in this session, one per begin,
     /// so a page's two controls on one parameter each close their own.
     gestures: Vec<Gesture>,
@@ -520,7 +785,7 @@ struct Shown {
 ///         .collect::<Result<Vec<_>, _>>()
 /// };
 ///
-/// native.receive(r#"{"type":"ready","protocol":5}"#);
+/// native.receive(r#"{"type":"ready","protocol":6}"#);
 /// assert!(matches!(answers(&mut native)?[..], [NativeMessage::Snapshot { .. }]));
 ///
 /// // A drag: its set is answered with the snapped value, as text in its unit.
@@ -558,6 +823,14 @@ pub struct Dispatcher<O> {
     /// knows the session it belongs to.
     session: u64,
     refusals: Refusals,
+    learning: Box<dyn Learning>,
+    /// What `learning` said its changes were when the states were last
+    /// read.
+    learned: u64,
+    /// Whether a learn state couldn't be read since, so the next tick reads
+    /// the states again.
+    unread: bool,
+    menus: Box<dyn FnMut(MenuCall)>,
 }
 
 impl<O: Outbox> Dispatcher<O> {
@@ -579,6 +852,7 @@ impl<O: Outbox> Dispatcher<O> {
             .map(|id| Listed {
                 id,
                 watch: ui.watch(id),
+                learn: LearnState::Off,
                 gestures: Vec::new(),
             })
             .collect();
@@ -604,6 +878,10 @@ impl<O: Outbox> Dispatcher<O> {
             value_keys: by_key,
             session: 0,
             refusals: Refusals::default(),
+            learning: Box::new(NoLearning),
+            learned: 0,
+            unread: false,
+            menus: Box::new(|_| {}),
         }
     }
 
@@ -623,7 +901,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
     ///     .with_calls(|call: Call| call.answer.send(Ok(serde_json::json!("1.0.0"))));
-    /// native.receive(r#"{"type":"ready","protocol":5}"#);
+    /// native.receive(r#"{"type":"ready","protocol":6}"#);
     /// native.receive(r#"{"type":"invoke","call":1,"command":"version"}"#);
     /// native.tick();
     /// assert_eq!(
@@ -634,6 +912,23 @@ impl<O: Outbox> Dispatcher<O> {
     /// ```
     pub fn with_calls(mut self, calls: impl FnMut(Call) + 'static) -> Self {
         self.calls = Box::new(calls);
+        self
+    }
+
+    /// Reaches the plugin's MIDI learn through `learning`, so each
+    /// parameter's state carries its learn, and the page's `learn` and
+    /// `forget` arm it and forget it. Until it is given, every parameter's
+    /// learn is off.
+    pub fn with_learning(mut self, learning: impl Learning + 'static) -> Self {
+        self.learning = Box::new(learning);
+        self
+    }
+
+    /// Hands each of the page's requests about a parameter's menu to
+    /// `menus`, as a [`MenuCall`]. Until it is given, a menu opens nothing
+    /// and a list holds no items.
+    pub fn with_menus(mut self, menus: impl FnMut(MenuCall) + 'static) -> Self {
+        self.menus = Box::new(menus);
         self
     }
 
@@ -680,6 +975,56 @@ impl<O: Outbox> Dispatcher<O> {
                 args,
             } => self.invoke(call, command, args),
             PageMessage::SetValue { key, value } => self.set_value(&key, value),
+            PageMessage::Learn { param } => {
+                if let Some(index) = self.listed(&param) {
+                    self.learning.learn(self.params[index].id);
+                    self.answer(index);
+                }
+            }
+            PageMessage::Forget { param } => {
+                if let Some(index) = self.listed(&param) {
+                    self.learning.forget(self.params[index].id);
+                    self.answer(index);
+                }
+            }
+            PageMessage::Menu { param, x, y, items } => {
+                if let Some(index) = self.listed(&param) {
+                    let choice = MenuChoice {
+                        session: self.session,
+                        param,
+                        outgoing: Rc::downgrade(&self.outgoing),
+                    };
+                    let param = self.params[index].id;
+                    (self.menus)(MenuCall::Open {
+                        param,
+                        x,
+                        y,
+                        items,
+                        choice,
+                    });
+                }
+            }
+            PageMessage::ListMenu { param } => {
+                let index = self.listed(&param);
+                let list = MenuList {
+                    session: self.session,
+                    param,
+                    outgoing: Some(Rc::downgrade(&self.outgoing)),
+                };
+                // A parameter that isn't listed has no menu. Its list drops
+                // unsent and posts no items, so the page's request is
+                // answered all the same.
+                if let Some(index) = index {
+                    let param = self.params[index].id;
+                    (self.menus)(MenuCall::List { param, list });
+                }
+            }
+            PageMessage::Choose { param, item } => {
+                if let Some(index) = self.listed(&param) {
+                    let param = self.params[index].id;
+                    (self.menus)(MenuCall::Choose { param, item });
+                }
+            }
         }
     }
 
@@ -695,8 +1040,22 @@ impl<O: Outbox> Dispatcher<O> {
         if !self.live() {
             return;
         }
+        // Learn states are read again only when learn says that one moved.
+        let changes = self.learning.changes();
+        let learned = std::mem::replace(&mut self.learned, changes) != changes
+            || std::mem::take(&mut self.unread);
         for index in 0..self.params.len() {
-            if self.params[index].watch.poll().is_some() {
+            let listed = &mut self.params[index];
+            let moved = listed.watch.poll().is_some();
+            let relearned = learned
+                && match self.learning.state(listed.id) {
+                    Some(state) => state != listed.learn,
+                    None => {
+                        self.unread = true;
+                        false
+                    }
+                };
+            if moved || relearned {
                 self.post_state(index);
             }
         }
@@ -731,7 +1090,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert!(native.outbox_mut().is_empty(), "no page yet");
     ///
-    /// native.receive(r#"{"type":"ready","protocol":5}"#);
+    /// native.receive(r#"{"type":"ready","protocol":6}"#);
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert_eq!(
     ///     native.outbox_mut().last().map(String::as_str),
@@ -768,7 +1127,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let gain = set.id("gain").expect("declared");
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui.clone(), BoundValues::new(), Vec::<String>::new());
-    /// native.receive(r#"{"type":"ready","protocol":5}"#);
+    /// native.receive(r#"{"type":"ready","protocol":6}"#);
     /// native.receive(r#"{"type":"gestureBegin","param":"gain"}"#);
     /// assert!(ui.is_open(gain));
     ///
@@ -828,6 +1187,7 @@ impl<O: Outbox> Dispatcher<O> {
         for listed in &mut self.params {
             listed.watch = self.ui.watch(listed.id);
         }
+        self.learned = self.learning.changes();
         self.set_live(true);
         let params = (0..self.params.len())
             .map(|index| self.state(index))
@@ -943,15 +1303,23 @@ impl<O: Outbox> Dispatcher<O> {
         }
     }
 
-    /// What the page shows for a listed parameter: its watch's value.
-    fn state(&self, index: usize) -> ParamState {
-        let listed = &self.params[index];
-        let decl = self.decl(listed.id);
-        let value = listed.watch.value();
+    /// Returns the listed parameter's state now, as the page shows it, and
+    /// keeps its learn state as the one posted. Where learn can't be read,
+    /// the state keeps the learn state last posted, and the next tick reads
+    /// it again.
+    fn state(&mut self, index: usize) -> ParamState {
+        let listed = &mut self.params[index];
+        match self.learning.state(listed.id) {
+            Some(learn) => listed.learn = learn,
+            None => self.unread = true,
+        }
+        let (learn, id, value) = (listed.learn, listed.id, listed.watch.value());
+        let decl = self.decl(id);
         ParamState {
             param: decl.key.to_owned(),
             normalized: Position::clamped(decl.kind.normalize(value)),
             text: text(decl, value),
+            learn,
         }
     }
 

@@ -2274,6 +2274,89 @@ parameter's state would break each of them. The owner chose this:
   that the test gives, in place of recording that a change to the protocol
   breaks a page's tests.
 
+### D134. A parameter's menu and MIDI learn
+
+[The decision](decisions.md#d134-a-parameters-menu-and-midi-learn)
+
+Queued on 2026-12-05 as P11, when the example gain spent about 90 lines on one
+Learn button. On 2026-12-09, before the build, the owner chose these:
+
+- A right-click opens a native menu, which is the host's own where a VST3 host
+  offers one, with Learn and Forget added, and the system's elsewhere, in place
+  of a menu that the page draws or the host's alone.
+- A page that draws its own menu gets the same items, the host's among them.
+- The system's menus are drawn by hand on each system, in place of muda.
+- `useControl` takes the page's own items.
+- The C interface would get the system's menu at once, and the JUCE adapter's
+  host menu later. The adapter shows no editor yet, so neither was built, and
+  D134 says that the C interface has no menu.
+- A parameter's declaration keeps learn off it, in place of a field of
+  learn's `Config` or a method of `Learn`. The queue held this as a task of
+  P11's, and the owner chose it once the rest was built.
+
+On 2026-12-09 four reviewers audited the change before its pull request, one
+each for the Rust code's correctness, the page's correctness, design and docs,
+and code quality and tests. They found that the VST3 menu released a target
+that the host only lent, and gave an item the tag 0 that a separator shares,
+so a JUCE host could run nothing. They found that two menus asked for in one
+tick both popped up and that a choice from the older one ran the newer one's
+item, on Linux too, and that a list dropped before the snapshot or asked for
+a parameter that the plugin doesn't list was never answered. They found that
+a control inside another opened two menus, that a Ctrl+click on macOS also
+started a drag, and that a Win32 label lost its `&`. They found tests that
+missed a dispatcher borrowed across a menu, the host's menu inside the
+webview, a scale, flags and a separator in the host's menu, and a submenu read
+back on the page. They also found docs that said what the code doesn't do,
+duplicated code, and names that broke the style rules. All were fixed, and
+the owner chose these:
+
+- The gain's Reset stays always enabled, and D134 says that M3's rule is for
+  a Reset of Hapto's own, in place of the default's position in the protocol
+  or no Reset in the example.
+- Having the engine keep a plugin's parts alive, so that a plugin needs no
+  field it never reads, is a change of its own, in place of making it in P11
+  or leaving it.
+- `docs/style.md` lets a `with_*` method that takes a closure run it with a
+  borrow, as std's `with_borrow_mut` does, in place of renaming
+  `EditorParts::with_learn` and `Driver::with_learn`.
+
+While it was built, the system's Win32 menu moved from the webview to
+`hapto-host`, because the webview has no unsafe code. The menus moved to the
+editor's tick, because a tick inside a menu's own message loop would have
+borrowed the dispatcher a second time.
+
+On 2026-12-09 four reviewers audited the change a second time, with the same
+four parts. They found that an Audio Units view and its editor kept each other
+alive through the system's menu, which held the view, so the editor never
+closed. They found that a page's message panicked while a command held learn
+across a dialog, that a choice of a host's item by a place past the menu's
+end reached the host, and that Hapto's tags could match the host's own. They
+found that a page couldn't tell learn that is off from learn that can't drive
+a parameter, that the word `learnable` meant two things, that the texts of
+Learn and Forget had no hook, that the host's menu and the system's had two
+shapes and two item types, and that a press with Ctrl held did nothing on
+Windows and Linux. They found that a release build's page cancels every
+right-click, so a control read every menu as opened inside another, and that
+each GTK menu stayed in the helper. They found tests that missed armed over
+learned, a parameter made at run time without learn, a learn state changed
+elsewhere, an empty host menu, a group that the host left open, and two
+bindings of one parameter. They also found that the host's window, which owns
+the Win32 menu, gets the menu's notifications, and that no test runs the
+AppKit menu or the GTK menu. All were fixed but three, which D134's Open list
+holds. The helper still keeps a GTK menu, but one for each page in place of
+one for each menu. The host's window still owns the Win32 menu, and no test
+runs the AppKit menu or the GTK menu yet. The owner chose these:
+
+- A fourth learn state, `unavailable`, in place of `off` for both.
+- `Page::with_learn_texts` sets the texts, in place of the page's `menu`
+  message carrying them.
+- The trait of the things that name a target is renamed `IntoTarget`, in place
+  of renaming the declaration's `learnable` or giving the error a variant
+  alone.
+- The host's menu and the system's share one type, `ContextMenu`, and
+  `hapto-host` uses the bridge's `MenuItem`, in place of joining two shapes in
+  the webview.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

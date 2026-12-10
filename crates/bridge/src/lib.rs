@@ -64,7 +64,7 @@
 //! [`Outbox`], here a test's buffer:
 //!
 //! ```
-//! use hapto_bridge::{BoundValues, Dispatcher, NativeMessage, ParamState, Position};
+//! use hapto_bridge::{BoundValues, Dispatcher, LearnState, NativeMessage, ParamState, Position};
 //! use hapto_params::{Kind, ParamDecl, ParamSet};
 //!
 //! let set = ParamSet::from_decls([
@@ -75,15 +75,18 @@
 //! let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
 //!
 //! // The page is listening, then sets the mix.
-//! native.receive(r#"{"type":"ready","protocol":5}"#);
+//! native.receive(r#"{"type":"ready","protocol":6}"#);
 //! native.receive(r#"{"type":"set","param":"mix","normalized":0.5}"#);
 //!
 //! // The native side answered the ready with a snapshot, and the set with the
-//! // store's value and its text.
+//! // store's value and its text. This dispatcher has no learn, so learn
+//! // can't drive the mix.
 //! let posted = std::mem::take(native.outbox_mut());
 //! let answer: NativeMessage = serde_json::from_str(&posted[1])?;
 //! let normalized = Position::new(0.5).ok_or("in range")?;
-//! let state = ParamState { param: "mix".into(), normalized, text: "50 %".into() };
+//! let text = "50 %".into();
+//! let learn = LearnState::Unavailable;
+//! let state = ParamState { param: "mix".into(), normalized, text, learn };
 //! assert_eq!(answer, NativeMessage::Param { state });
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -104,9 +107,15 @@ pub mod protocol;
 #[cfg_attr(docsrs, doc(cfg(feature = "typescript")))]
 pub mod typescript;
 
-pub use dispatcher::{Answer, BoundValues, Call, Channels, Dispatcher, Refusals};
+pub use dispatcher::{
+    Answer, BoundValues, Call, Channels, Dispatcher, Learning, MenuCall, MenuChoice, MenuList,
+    Refusals,
+};
 pub use param_map::param_map;
-pub use protocol::{CallResult, DecodeError, PROTOCOL_VERSION, ParamState, Position, ValueState};
+pub use protocol::{
+    CallResult, DecodeError, LearnState, MenuItem, PROTOCOL_VERSION, ParamState, Position,
+    ValueState,
+};
 #[doc(inline)]
 pub use protocol::{NativeMessage, PageMessage};
 
@@ -116,7 +125,7 @@ pub use protocol::{NativeMessage, PageMessage};
 /// # Examples
 ///
 /// ```
-/// use hapto_bridge::{NativeMessage, Outbox, ParamState, Position};
+/// use hapto_bridge::{LearnState, NativeMessage, Outbox, ParamState, Position};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// // The buffer a test reads back what the page would have received from.
@@ -127,6 +136,7 @@ pub use protocol::{NativeMessage, PageMessage};
 ///         param: "mix".into(),
 ///         normalized: Position::new(0.5).ok_or("in range")?,
 ///         text: "50 %".into(),
+///         learn: LearnState::Off,
 ///     },
 /// };
 /// page.post(&changed.encode());

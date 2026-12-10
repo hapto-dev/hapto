@@ -15,7 +15,7 @@ use crate::snapshot::{Publisher, snapshot};
 use crate::table::{Route, Table};
 use crate::target::{BURST_IDLE_TICKS, Staging};
 use crate::{
-    CcReservation, Curve, CustomId, LearnAudio, Learnable, NrpnReservation, RunTimeId, Source,
+    CcReservation, Curve, CustomId, IntoTarget, LearnAudio, NrpnReservation, RunTimeId, Source,
     Target, TargetId,
 };
 
@@ -174,13 +174,17 @@ impl Default for Config {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum LearnError {
-    /// No such target: a parameter index past this set's, or a custom
-    /// target not registered here.
+    /// No such target: a parameter index past this set's, a parameter made
+    /// at run time by another instance, or a custom target not registered
+    /// here.
     ///
-    /// Only a parameter's index is checked: a
-    /// [`ParamId`](hapto_params::ParamId) carries no set identity, so one from
-    /// another set with an index in range names this set's parameter there.
+    /// A [`ParamId`](hapto_params::ParamId) carries no set identity, so one
+    /// from another set with an index in range names this set's parameter
+    /// there.
     UnknownTarget(TargetId),
+    /// A parameter declared without learn
+    /// ([`ParamDecl::learnable`](hapto_params::ParamDecl::learnable)).
+    NotLearnable(TargetId),
     /// A number in the source is out of range for its kind.
     BadSource(Source),
     /// The source can never be bound, because it is a controller that sets
@@ -200,6 +204,7 @@ impl fmt::Display for LearnError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LearnError::UnknownTarget(target) => write!(f, "{target:?} is not a target here"),
+            LearnError::NotLearnable(target) => write!(f, "{target:?} is declared without learn"),
             LearnError::BadSource(source) => write!(f, "{source:?} is out of range"),
             LearnError::Blocked(source) => write!(f, "{source:?} can never be bound"),
             LearnError::Full => write!(f, "the mapping table is full"),
@@ -520,7 +525,8 @@ impl Learn {
     /// # Errors
     ///
     /// Returns [`LearnError::UnknownTarget`] when `target` is not a target
-    /// here: a parameter made at run time by another instance included.
+    /// here, a parameter made at run time by another instance included, and
+    /// [`LearnError::NotLearnable`] for a parameter declared without learn.
     ///
     /// # Examples
     ///
@@ -542,11 +548,9 @@ impl Learn {
     /// assert!(!learn.cancel());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn arm(&mut self, target: impl Learnable, takes: Takes) -> Result<(), LearnError> {
+    pub fn arm(&mut self, target: impl IntoTarget, takes: Takes) -> Result<(), LearnError> {
         let target = self.take_in(&target);
-        if !self.known(target) {
-            return Err(LearnError::UnknownTarget(target));
-        }
+        self.takes(target)?;
         self.arm.arm(target, takes);
         Ok(())
     }
@@ -650,8 +654,8 @@ impl Learn {
     /// The target `target` names, keeping a parameter made at run time it
     /// hands over, so the table can route to its store. One another instance
     /// made is not kept, so learn does not know it.
-    fn take_in(&mut self, target: &impl Learnable) -> TargetId {
-        let (id, param) = target.learnable();
+    fn take_in(&mut self, target: &impl IntoTarget) -> TargetId {
+        let (id, param) = target.to_target();
         if let (TargetId::RunTime(run_time), Some(param)) = (id, param)
             && param.made_by(&self.set)
         {
@@ -731,7 +735,7 @@ impl Learn {
     /// ```
     pub fn map(
         &mut self,
-        target: impl Learnable,
+        target: impl IntoTarget,
         mapping: Mapping,
     ) -> Result<Option<Mapping>, LearnError> {
         let target = self.take_in(&target);
@@ -773,8 +777,8 @@ impl Learn {
     /// assert!(learn.is_empty());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn unmap(&mut self, target: impl Learnable) -> Option<Mapping> {
-        let target = target.learnable().0;
+    pub fn unmap(&mut self, target: impl IntoTarget) -> Option<Mapping> {
+        let target = target.to_target().0;
         self.edited(target);
         let removed = self.mappings.remove(&target)?;
         // The poll never writes the target again.
@@ -803,8 +807,8 @@ impl Learn {
     ///
     /// A parameter made at run time is known while it is armed or mapped,
     /// and its key is its declaration's, which the plugin's owners share.
-    pub fn key(&self, target: impl Learnable) -> Option<&str> {
-        match target.learnable().0 {
+    pub fn key(&self, target: impl IntoTarget) -> Option<&str> {
+        match target.to_target().0 {
             TargetId::Param(id) => (id.index() < self.set.len()).then(|| self.set.decl(id).key),
             TargetId::Custom(id) => self.customs.get(&id).map(|custom| custom.key.as_str()),
             TargetId::RunTime(id) => self.run_time.get(&id).map(|param| param.decl().key),
@@ -819,8 +823,8 @@ impl Learn {
     }
 
     /// Returns `target`'s mapping, or `None` while it is unmapped.
-    pub fn mapping(&self, target: impl Learnable) -> Option<&Mapping> {
-        self.mappings.get(&target.learnable().0)
+    pub fn mapping(&self, target: impl IntoTarget) -> Option<&Mapping> {
+        self.mappings.get(&target.to_target().0)
     }
 
     /// Returns every mapping: parameters in declaration order, then custom
@@ -852,8 +856,46 @@ impl Learn {
         self.mappings.is_empty()
     }
 
-    fn known(&self, target: TargetId) -> bool {
-        self.key(target).is_some()
+    /// Checks that learn takes `target`: a declared parameter or one made at
+    /// run time that learn holds, either of them learnable, or a registered
+    /// target.
+    fn takes(&self, target: TargetId) -> Result<(), LearnError> {
+        let learnable = match target {
+            TargetId::Param(id) => {
+                (id.index() < self.set.len()).then(|| self.set.decl(id).learnable)
+            }
+            TargetId::Custom(id) => self.customs.contains_key(&id).then_some(true),
+            TargetId::RunTime(id) => self.run_time.get(&id).map(|param| param.decl().learnable),
+        };
+        match learnable {
+            Some(true) => Ok(()),
+            Some(false) => Err(LearnError::NotLearnable(target)),
+            None => Err(LearnError::UnknownTarget(target)),
+        }
+    }
+
+    /// Returns whether [`arm`](Self::arm) and [`map`](Self::map) take
+    /// `target`. They take a parameter that learn can drive
+    /// ([`ParamDecl::learnable`](hapto_params::ParamDecl::learnable)) and a
+    /// registered target, but not a parameter that another instance made at
+    /// run time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_learn::{Config, Learn};
+    #[doc = include_str!("../doc/setup.rs")]
+    /// let (learn, _audio) = Learn::new(&set, Config::default());
+    /// assert!(learn.is_target(gain));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn is_target(&self, target: impl IntoTarget) -> bool {
+        match target.to_target() {
+            (TargetId::RunTime(_), Some(param)) => {
+                param.made_by(&self.set) && param.decl().learnable
+            }
+            (target, _) => self.takes(target).is_ok(),
+        }
     }
 
     /// The target registered or declared under `key`.
@@ -868,9 +910,7 @@ impl Learn {
     }
 
     fn check(&self, target: TargetId, mapping: &Mapping) -> Result<(), LearnError> {
-        if !self.known(target) {
-            return Err(LearnError::UnknownTarget(target));
-        }
+        self.takes(target)?;
         let source = mapping.source;
         if !source.is_valid() {
             return Err(LearnError::BadSource(source));

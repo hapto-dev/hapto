@@ -21,6 +21,7 @@ import {
   valueCensus,
   type HeldQueue,
   type ComputedWrite,
+  type LearnMenuWrite,
   type ParamWrite,
   type ValueWrite,
 } from "../src/held";
@@ -43,14 +44,24 @@ function generator(seed: number): () => number {
   };
 }
 
-type Op = ParamWrite | ValueWrite | ComputedWrite | { type: "invoke"; args: number };
+type Op = ParamWrite | ValueWrite | ComputedWrite | LearnMenuWrite | { type: "invoke"; args: number };
 
-/** Whether a message or an op is a barrier: a call, a step, a reset or an
-    enter. */
+/** Whether a message or an op is a barrier: a call, a step, a reset, an
+    enter, or a request about learn or a menu. */
 const isBarrier = <M extends PageMessage | Op>(
   message: M,
-): message is Extract<M, { type: "invoke" | "step" | "reset" | "enter" }> =>
-  message.type === "invoke" || message.type === "step" || message.type === "reset" || message.type === "enter";
+): message is Extract<M, { type: "invoke" | "step" | "reset" | "enter" | LearnType }> =>
+  message.type === "invoke" ||
+  message.type === "step" ||
+  message.type === "reset" ||
+  message.type === "enter" ||
+  LEARN_TYPES.has(message.type);
+
+/** The types of the requests about learn and menus, which wait as
+    barriers. */
+const LEARN_TYPE_LIST = ["learn", "forget", "menu", "listMenu", "choose"] as const;
+type LearnType = (typeof LEARN_TYPE_LIST)[number];
+const LEARN_TYPES: ReadonlySet<string> = new Set(LEARN_TYPE_LIST);
 
 function randomOps(random: () => number): Op[] {
   // Each case draws its parameters, the weight of each kind and the sets in a
@@ -89,10 +100,11 @@ function randomOps(random: () => number): Op[] {
     else if ((pick -= edit) < 0) {
       // Unique counts and texts, so each step or enter that goes out names the
       // one it was.
-      const kind = Math.floor(random() * 3);
+      const kind = Math.floor(random() * 4);
       if (kind === 0) ops.push({ type: "step", param, steps: ++edits });
       else if (kind === 1) ops.push({ type: "reset", param });
-      else ops.push({ type: "enter", param, text: `${++edits}` });
+      else if (kind === 2) ops.push({ type: "enter", param, text: `${++edits}` });
+      else ops.push({ type: "choose", param, item: `${++edits}` });
     } else {
       ops.push({ type: "gestureBegin", param });
       for (let i = Math.floor(random() * (dragSets + 1)); i > 0; i--) ops.push(setOf(param));
@@ -358,7 +370,8 @@ test("held writes and barriers keep their order, gestures, values at each barrie
       else if (op.type === "set") param?.set(op.normalized);
       else if (op.type === "step") param?.step(op.steps);
       else if (op.type === "reset") param?.reset();
-      else param?.enter(op.text);
+      else if (op.type === "enter") param?.enter(op.text);
+      else if (op.type === "choose") param?.choose(op.item);
     }
     t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
     client.dispose();

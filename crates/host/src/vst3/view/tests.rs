@@ -6,9 +6,13 @@
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::ffi::CStr;
+use std::rc::Rc;
 
+use ::vst3::Steinberg::Vst::IContextMenuItem_::Flags_::{
+    kIsChecked, kIsDisabled, kIsGroupEnd, kIsGroupStart, kIsSeparator,
+};
 use ::vst3::Steinberg::Vst::IEditControllerTrait;
-use ::vst3::Steinberg::{IPlugView, IPlugViewTrait, ViewRect, kInternalError, kResultFalse};
+use ::vst3::Steinberg::{IPlugView, IPlugViewTrait, ViewRect, int32, kInternalError, kResultFalse};
 use ::vst3::{ComPtr, ComRef};
 
 use crate::faults::written;
@@ -16,9 +20,10 @@ use crate::layout::{AnyLayout, Width};
 use crate::vst3::test_host::stub_window;
 use crate::vst3::{ChildWindow, HiddenWindow, Refused, TestHost, TestView};
 use crate::{
-    AuCodes, Block, Category, Editor, EditorParts, ParentWindow, Parts, Plugin, PluginInfo,
-    ProcessSetup, Processor, Size, Status,
+    AuCodes, Block, Category, Editor, EditorParts, HostMenus, MenuItem, ParentWindow, Parts,
+    Plugin, PluginInfo, ProcessSetup, Processor, Size, Status,
 };
+use hapto_params::{Declarer, Kind, ParamDecl, ParamId, Params, host_id};
 
 /// What the stub editor was asked to do, in order.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,6 +61,10 @@ thread_local! {
     static PANICS_IN_CLOSE: Cell<bool> = const { Cell::new(false) };
     /// Whether the next stub to tick panics in its tick.
     static PANICS_IN_TICK: Cell<bool> = const { Cell::new(false) };
+    /// The host's menus that the last stub to open was given.
+    static MENUS: RefCell<Option<HostMenus>> = const { RefCell::new(None) };
+    /// The parameter of the last plugin with one to make its editor.
+    static GAIN: Cell<Option<ParamId>> = const { Cell::new(None) };
 }
 
 fn calls() -> Vec<Call> {
@@ -91,8 +100,9 @@ impl Editor for Stub {
         }
     }
 
-    fn open(&mut self, _parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
+    fn open(&mut self, parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
         record(Call::Open);
+        MENUS.with(|menus| *menus.borrow_mut() = parent.host_menus().cloned());
         if let Some(during) = DURING_OPEN.with(|slot| slot.borrow_mut().take()) {
             during();
         }
@@ -200,6 +210,44 @@ impl Drop for WithEditor {
     }
 }
 
+/// A gain parameter.
+#[derive(Clone)]
+struct Gain;
+
+impl Params for Gain {
+    fn declare(p: &mut Declarer) -> Self {
+        p.extend([ParamDecl::new(
+            "gain",
+            "Gain",
+            Kind::continuous(0.0, 1.0, 0.0, None),
+            0.5,
+        )]);
+        Gain
+    }
+}
+
+/// A plugin with a gain and the stub editor.
+struct WithGain;
+
+impl Plugin for WithGain {
+    const INFO: PluginInfo = info("With gain");
+    type Params = Gain;
+    type Processor = Through;
+
+    fn new(_params: Gain, _parts: Parts) -> Self {
+        WithGain
+    }
+
+    fn activate(&mut self, _setup: &ProcessSetup) -> Through {
+        Through
+    }
+
+    fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
+        GAIN.with(|gain| gain.set(parts.ui().set().id("gain")));
+        Some(Box::new(Stub))
+    }
+}
+
 /// A plugin with no editor.
 struct Bare;
 
@@ -224,6 +272,175 @@ fn viewed() -> (TestHost<WithEditor>, TestView) {
     let view = host.view().expect("an editor");
     calls();
     (host, view)
+}
+
+fn item(id: &str, text: &str) -> MenuItem {
+    MenuItem::Item {
+        id: id.to_owned(),
+        text: text.to_owned(),
+        enabled: true,
+        checked: false,
+    }
+}
+
+/// A host with the gain's editor open in a view, the host's menus that the
+/// editor was given, and the gain's id.
+fn gain_menus() -> (TestHost<WithGain>, TestView, HostMenus, ParamId) {
+    OPENS.with(|opens| opens.set(Opens::Fine));
+    let host = TestHost::<WithGain>::new();
+    let view = host.view().expect("an editor");
+    assert_eq!(view.attach_raw(1), Ok(()));
+    let menus = MENUS
+        .with(|menus| menus.borrow().clone())
+        .expect("the host offers menus");
+    let gain = GAIN.with(Cell::get).expect("the gain's id");
+    (host, view, menus, gain)
+}
+
+/// Returns the plugin's entries in the host's last menu, as each one's label
+/// and flags.
+fn added(host: &TestHost<WithGain>) -> Vec<(String, int32)> {
+    host.host_menu().added
+}
+
+#[test]
+fn the_host_s_menu_lists_its_own_items_with_a_group_as_a_submenu_and_runs_them() {
+    let (host, _view, menus, gain) = gain_menus();
+    let menu = menus.menu(gain).expect("the gain's menu");
+    assert_eq!(host.host_menu().param, Some(host_id("gain")));
+    let quick = MenuItem::Submenu {
+        text: "Quick Controls".to_owned(),
+        items: vec![item("host:3", "Assign to QC 1")],
+    };
+    assert_eq!(
+        menu.items(),
+        [
+            item("host:0", "Edit Automation"),
+            MenuItem::Separator {},
+            quick
+        ]
+    );
+    assert!(menu.choose("host:3"));
+    assert_eq!(host.host_items_ran(), [2], "the host's own target ran it");
+}
+
+#[test]
+fn a_host_item_past_the_menu_s_end_or_one_that_can_t_be_chosen_runs_nothing() {
+    let (host, _view, menus, gain) = gain_menus();
+    let menu = menus.menu(gain).expect("the gain's menu");
+    for id in ["host:99", "host:-1", "host:1", "host:2", "learn"] {
+        assert!(!menu.choose(id), "{id}");
+    }
+    assert!(host.host_items_ran().is_empty());
+}
+
+#[test]
+fn a_group_that_the_host_leaves_open_ends_with_the_menu() {
+    let (host, _view, menus, gain) = gain_menus();
+    host.offer_menu_items(&[
+        ("Edit Automation", 0, 1),
+        ("Quick Controls", kIsGroupStart as int32, 0),
+        ("Assign to QC 1", 0, 2),
+    ]);
+    let menu = menus.menu(gain).expect("the gain's menu");
+    let quick = MenuItem::Submenu {
+        text: "Quick Controls".to_owned(),
+        items: vec![item("host:2", "Assign to QC 1")],
+    };
+    assert_eq!(menu.items(), [item("host:0", "Edit Automation"), quick]);
+}
+
+#[test]
+fn the_editor_s_items_go_after_the_host_s_at_the_view_s_scale() {
+    let (host, view, menus, gain) = gain_menus();
+    assert_eq!(view.set_scale(2.0), Ok(()));
+    let menu = menus.menu(gain).expect("the gain's menu");
+    let learn = MenuItem::Item {
+        id: "learn".to_owned(),
+        text: "Learn MIDI controller".to_owned(),
+        enabled: true,
+        checked: true,
+    };
+    let forget = MenuItem::Item {
+        id: "forget".to_owned(),
+        text: "Forget MIDI controller".to_owned(),
+        enabled: false,
+        checked: false,
+    };
+    let more = MenuItem::Submenu {
+        text: "More".to_owned(),
+        items: vec![item("copy", "Copy value")],
+    };
+    menu.popup(10.0, 20.0, &[learn, forget, more], |_| {});
+    assert_eq!(host.host_menu().popped, Some((20, 40)));
+    let entries = [
+        ("", kIsSeparator as int32),
+        ("Learn MIDI controller", kIsChecked as int32),
+        ("Forget MIDI controller", kIsDisabled as int32),
+        ("More", kIsGroupStart as int32),
+        ("Copy value", 0),
+        ("More", kIsGroupEnd as int32),
+    ]
+    .map(|(text, flags)| (text.to_owned(), flags));
+    assert_eq!(
+        added(&host),
+        entries,
+        "a separator after the host's own, and the submenu as a group"
+    );
+}
+
+#[test]
+fn a_choice_of_the_editor_s_item_comes_back_by_its_id_and_runs_none_of_the_host_s() {
+    let (host, _view, menus, gain) = gain_menus();
+    let menu = menus.menu(gain).expect("the gain's menu");
+    let chosen: Rc<RefCell<Vec<String>>> = Rc::default();
+    let into = Rc::clone(&chosen);
+    let more = MenuItem::Submenu {
+        text: "More".to_owned(),
+        items: vec![item("copy", "Copy value")],
+    };
+    let items = [item("learn", "Learn MIDI controller"), more];
+    menu.popup(0.0, 0.0, &items, move |id| {
+        into.borrow_mut().push(id.to_owned())
+    });
+    // Chosen as JUCE's host chooses, by the first entry of the item's tag,
+    // which is never one of the host's own tags 1 and 2.
+    assert!(host.choose_in_host_menu("Learn MIDI controller"));
+    assert!(host.choose_in_host_menu("Copy value"));
+    assert_eq!(*chosen.borrow(), ["learn", "copy"]);
+    assert!(
+        host.host_items_ran().is_empty(),
+        "no item of the host's ran"
+    );
+}
+
+#[test]
+fn a_separator_goes_between_the_host_s_items_and_the_editor_s_only_when_both_have_some() {
+    let (host, _view, menus, gain) = gain_menus();
+    menus
+        .menu(gain)
+        .expect("the gain's menu")
+        .popup(0.0, 0.0, &[], |_| {});
+    assert!(added(&host).is_empty(), "no items of the editor's");
+    host.offer_menu_items(&[]);
+    let learn = item("learn", "Learn MIDI controller");
+    menus
+        .menu(gain)
+        .expect("the gain's menu")
+        .popup(0.0, 0.0, &[learn], |_| {});
+    assert_eq!(
+        added(&host),
+        [("Learn MIDI controller".to_owned(), 0)],
+        "no items of the host's"
+    );
+}
+
+#[test]
+fn once_the_view_goes_its_menus_make_none() {
+    let (_host, view, menus, gain) = gain_menus();
+    assert_eq!(view.remove(), Ok(()));
+    drop(view);
+    assert!(menus.menu(gain).is_none());
 }
 
 #[test]

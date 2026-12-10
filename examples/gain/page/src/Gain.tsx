@@ -1,7 +1,7 @@
-// The gain's page: a slider on the gain, which drags it as a user would, a
-// field for the plugin's label, a value the plugin binds, a button that arms
-// MIDI learn on the gain, and the plugin's version. The button and the
-// version go through the plugin's commands.
+// The gain's page: a slider on the gain, which drags it as a user would and
+// whose right-click opens the gain's menu, a field for the plugin's label, a
+// value the plugin binds, a button that arms MIDI learn on the gain, and the
+// plugin's version, through the plugin's command.
 
 import { useEffect, useRef, useState } from "react";
 import { useControl } from "@hapto/page";
@@ -15,8 +15,13 @@ const TRACK = 200;
 function GainSlider() {
   const gain = useParam("gain");
   // A horizontal drag along the track, the keys and the wheel move the gain,
-  // as `useControl` says, by the gain's own step.
-  const control = useControl(gain, { drag: "horizontal", travel: TRACK });
+  // as `useControl` says, by the gain's own step. A right-click opens the
+  // gain's menu, with Learn and Forget, then the page's own Reset.
+  const control = useControl(gain, {
+    drag: "horizontal",
+    travel: TRACK,
+    menu: [{ text: "Reset", action: gain.reset }],
+  });
   return (
     <div className="row">
       <span className="name">{gain.name}</span>
@@ -64,23 +69,25 @@ function LabelField() {
   );
 }
 
-/** What the page says of the gain's MIDI learn, as the plugin reports it. */
+/** What the page says of the gain's MIDI learn. */
 const LEARN_SAYS = {
   off: "No controller drives the gain",
   armed: "Move a controller on your MIDI device",
   learned: "A controller drives the gain",
+  unavailable: "MIDI learn can't drive the gain",
 } as const;
 
 /** MIDI learn on the gain: the button arms it, and the next controller moved
  * drives the gain. */
 function LearnButton() {
-  const state = useValue("learn").value ?? "off";
-  const { run } = useCommand("learn_gain");
+  const gain = useParam("gain");
+  // Learn can be armed while it isn't already, where it can drive the gain.
+  const armable = gain.learn === "off" || gain.learn === "learned";
   return (
     <div className="row">
       <span className="name">MIDI</span>
-      <span className="note">{LEARN_SAYS[state]}</span>
-      <button type="button" disabled={state === "armed"} onClick={() => run().catch(() => {})}>
+      <span className="note">{LEARN_SAYS[gain.learn]}</span>
+      <button type="button" disabled={!armable} onClick={gain.learnController}>
         Learn
       </button>
     </div>

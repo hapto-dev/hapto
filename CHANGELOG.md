@@ -11,6 +11,14 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** The protocol is at version 6, so a page must be built again
+  with the plugin. A parameter's state carries its MIDI learn, `learn`, which
+  `hapto_bridge::ParamState` holds as a `LearnState`, which is `Off`, `Armed`,
+  `Learned` or `Unavailable`. Rust code that makes a state adds `learn`, and a
+  page's test that sends a `param` message adds `learn: "off"`, because the
+  page refuses a state without it. `PageMessage` has `Learn`, `Forget`, `Menu`,
+  `ListMenu` and `Choose`, and `NativeMessage` has `MenuChosen` and
+  `MenuItems`, so an exhaustive match of either needs arms for them.
 - `page`: the window holds its page's one client, so every set of hooks that
   `webviewHooks` makes in a window shares it.
   `webviewTransport` returns a `WebViewTransport`, whose `close` stops its
@@ -264,6 +272,30 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- MIDI learn and a menu on every control that a page makes with
+  `useControl`, and a plugin's only code for either is `parts.midi_learn` in
+  `new`. `useParam`'s result has `learn`, `learnController()`,
+  `forgetController()`, `openMenu(x, y, items)` and `listMenu()`, and
+  `useControl` opens the parameter's menu at a right-click, with the page's
+  own `options.menu`. The menu has Learn and Forget while learn can drive the
+  parameter, then the page's items. It is the host's own menu where a VST3
+  host offers one through `IComponentHandler3`, with the host's items, and the
+  system's menu elsewhere, Win32's on Windows, AppKit's on macOS and GTK's on
+  Linux. A page that draws its own menu reads the same items from
+  `listMenu()`, and `Page::with_learn_texts` sets the labels of Learn and
+  Forget. `hapto_host::ParentWindow` gives the host's menus (`host_menus`) and
+  the system's (`system_menu`), each parameter's menu is a `ContextMenu`, and
+  `hapto_host::MenuItem` is the bridge's. `EditorParts::with_learn` and
+  `Driver::with_learn` reach the plugin's learn, and return `None` while
+  learn is borrowed, and `EditorParts::has_learn` says whether learn is on.
+  `hapto_bridge` has `Learning`, `MenuCall`, `MenuChoice`, `MenuList` and
+  `MenuItem`, with `Dispatcher::with_learning` and `with_menus`, and
+  `mockWebView` takes `menu` and `listMenu`. A parameter declared with
+  `learnable = false` (`with_learnable(false)`, `ParamDecl::learnable`) is no
+  learn target, so its menu has no Learn or Forget, its state's learn is
+  `unavailable`, and learn refuses it with `LearnError::NotLearnable`.
+  `Learn::is_target` says which parameters learn takes. The example gain
+  drops its learn command, its learn value and its idle.
 - `@hapto/page/mocks`, a fake of a plugin's window for a test of a page's
   components, as Tauri's `@tauri-apps/api/mocks` fakes its IPC.
   `mockWebView({ params, values, invoke })` sends the page a snapshot of those
@@ -356,7 +388,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   `midiLearn` section. Half of a 14-bit pair waits at least a UI tick and a
   whole audio block for its other half. `Mapping` and `Config` are
   `non_exhaustive`, built with `Mapping::new`, `with_curve` and `as_coarse`.
-  `arm`, `map`, `unmap`, `mapping` and `key` take anything `Learnable`: a
+  `arm`, `map`, `unmap`, `mapping` and `key` take anything `IntoTarget`: a
   `TargetId`, a `ParamId`, a `CustomId` or a typed parameter. A parameter made
   at run time is a target of its own, `TargetId::RunTime`, named by an opaque
   `RunTimeId`.

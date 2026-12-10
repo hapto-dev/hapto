@@ -49,7 +49,7 @@ describe("mockWebView", () => {
     const native = mockWebView({ params: { gain: { normalized: 0.5, text: "-24 dB" } } });
     const { result } = renderHook(() => ({ gain: useParam("gain"), label: useValue("label") }));
     act(() => result.current.label.set("Bass"));
-    act(() => native.send({ type: "param", state: { param: "gain", normalized: 0.25, text: "-30 dB" } }));
+    act(() => native.send({ type: "param", state: { param: "gain", normalized: 0.25, text: "-30 dB", learn: "off" } }));
     expect(native.received).toEqual([ready, { type: "setValue", key: "label", value: "Bass" }]);
     expect(result.current.gain.text).toBe("-30 dB");
   });
@@ -122,6 +122,72 @@ describe("mockWebView", () => {
     });
   });
 
+  test("gives a parameter's learn as the test says, and off otherwise", () => {
+    mockWebView({ params: { gain: { normalized: 0.5, text: "-24 dB", learn: "learned" }, pan: { normalized: 0.5, text: "C" } } });
+    const { result } = renderHook(() => ({ gain: useParam("gain"), pan: useParam("pan") }));
+    expect(result.current.gain.learn).toBe("learned");
+    expect(result.current.pan.learn).toBe("off");
+  });
+
+  test("chooses in a menu the item of the page's whose text menu returns", () => {
+    const asked: [string, string[]][] = [];
+    mockWebView({
+      menu(param, items) {
+        asked.push([param, items.map((item) => item.kind)]);
+        return "Wide";
+      },
+    });
+    const { result } = renderHook(() => useParam("gain"));
+    const ran: string[] = [];
+    act(() =>
+      result.current.openMenu(1, 2, [
+        { text: "Copy", action: () => ran.push("copy") },
+        { text: "Range", items: [{ text: "Wide", action: () => ran.push("wide") }] },
+      ]),
+    );
+    expect(asked).toEqual([["gain", ["item", "submenu"]]]);
+    expect(ran).toEqual(["wide"]);
+  });
+
+  test("chooses no disabled item, and fills in what a listed item leaves out", async () => {
+    mockWebView({
+      menu: () => "Copy",
+      listMenu: () => [{ kind: "item", id: "host:0", text: "Edit" }],
+    });
+    const { result } = renderHook(() => useParam("gain"));
+    const ran: string[] = [];
+    act(() => result.current.openMenu(0, 0, [{ text: "Copy", action: () => ran.push("copy"), enabled: false }]));
+    expect(ran).toEqual([]);
+    const items = await act(() => result.current.listMenu());
+    expect(result.current.failure).toBeUndefined();
+    expect(items).toEqual([{ text: "Edit", action: expect.any(Function), enabled: true, checked: false }]);
+  });
+
+  test("chooses nothing in a menu when it has no menu, or menu returns no text of the page's", () => {
+    const ran: string[] = [];
+    const items = [{ text: "Copy", action: () => ran.push("copy") }];
+    mockWebView();
+    const first = renderHook(() => useParam("gain"));
+    act(() => first.result.current.openMenu(0, 0, items));
+    first.unmount();
+    mockWebView({ menu: () => "Learn MIDI controller" });
+    const second = renderHook(() => useParam("gain"));
+    act(() => second.result.current.openMenu(0, 0, items));
+    expect(ran).toEqual([]);
+  });
+
+  test("lists a menu's items with what listMenu returns, and none without it", async () => {
+    mockWebView({
+      listMenu: (param) => [{ kind: "item", id: `${param}:learn`, text: "Learn MIDI controller", enabled: true, checked: false }],
+    });
+    const { result } = renderHook(() => useParam("gain"));
+    const items = await act(() => result.current.listMenu());
+    expect(items.map((item) => ("text" in item ? item.text : "-"))).toEqual(["Learn MIDI controller"]);
+    mockWebView();
+    const bare = renderHook(() => useParam("gain"));
+    expect(await act(() => bare.result.current.listMenu())).toEqual([]);
+  });
+
   test("leaves the keyboard's hand-back out of what the page sends", () => {
     vi.useFakeTimers();
     const native = mockWebView();
@@ -167,7 +233,7 @@ describe("mockWebView", () => {
     rerender();
     expect(result.current.gain.text).toBe("-12 dB");
     expect(result.current.label.value).toBe("Bass");
-    act(() => second.send({ type: "param", state: { param: "gain", normalized: 1, text: "0 dB" } }));
+    act(() => second.send({ type: "param", state: { param: "gain", normalized: 1, text: "0 dB", learn: "off" } }));
     expect(result.current.gain.text).toBe("0 dB");
     await act(async () => {
       await expect(result.current.version.run()).resolves.toBe("2.0.0");
@@ -184,7 +250,7 @@ describe("clearMocks", () => {
     expect(scope.__haptoClient).toBeUndefined();
     expect(scope.__hapto).toBeUndefined();
     expect(scope.ipc).toBeUndefined();
-    act(() => native.send({ type: "param", state: { param: "gain", normalized: 1, text: "0 dB" } }));
+    act(() => native.send({ type: "param", state: { param: "gain", normalized: 1, text: "0 dB", learn: "off" } }));
     expect(native.received).toEqual([ready]);
   });
 

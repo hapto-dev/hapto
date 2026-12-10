@@ -22,13 +22,21 @@ use std::time::{Duration, Instant};
 use crate::faults::{Fault, record_fault};
 
 mod channels;
+// The Objective-C classes that the Audio Units view and the system's menu
+// make at run time.
+#[cfg(all(target_os = "macos", hapto_editor))]
+mod classes;
 // The Audio Units exporter's MIDI queue, which its unit tests and loom model
 // build on every system.
 #[cfg(any(hapto_au, loom, test))]
 pub(crate) mod queue;
+mod system_menu;
 mod window;
 
 pub(crate) use channels::Channels;
+#[cfg(all(target_os = "macos", hapto_editor))]
+pub(crate) use classes::{class, module_token};
+pub use system_menu::SystemMenu;
 pub use window::ParentWindow;
 
 /// Runs an entry point's body outside any instance, answering `refused` if

@@ -25,10 +25,10 @@ const SNAPSHOT: NativeMessage = {
   type: "snapshot",
   protocol: PROTOCOL_VERSION,
   params: [
-    { param: "gain", normalized: 0.5, text: "-24 dB" },
-    { param: "pan", normalized: 0.1, text: "L" },
-    { param: "bypass", normalized: 0, text: "Off" },
-    { param: "mode", normalized: 0, text: "Clean" },
+    { param: "gain", normalized: 0.5, text: "-24 dB", learn: "off" },
+    { param: "pan", normalized: 0.1, text: "L", learn: "off" },
+    { param: "bypass", normalized: 0, text: "Off", learn: "off" },
+    { param: "mode", normalized: 0, text: "Clean", learn: "off" },
   ],
   values: [],
 };
@@ -167,7 +167,7 @@ describe("a slider", () => {
     const { t, element, sent } = setup("gain");
     fireEvent.keyDown(element, { key: "ArrowUp" });
     fireEvent.keyDown(element, { key: "ArrowUp", repeat: true });
-    act(() => t.native.send({ type: "param", state: { param: "gain", normalized: 0.52, text: "-23 dB" } }));
+    act(() => t.native.send({ type: "param", state: { param: "gain", normalized: 0.52, text: "-23 dB", learn: "off" } }));
     expect(element.getAttribute("aria-valuenow")).toBe("0.52");
     fireEvent.keyDown(element, { key: "ArrowUp", repeat: true });
     fireEvent.keyUp(element, { key: "ArrowUp" });
@@ -326,7 +326,7 @@ describe("a slider", () => {
     fireEvent.pointerMove(knob, { ...pointer, clientY: 80 });
     act(() => hide());
     expect(sent()).toEqual(["gestureBegin", "set:0.6", "gestureEnd"]);
-    act(() => t.native.send({ type: "param", state: { param: "gain", normalized: 0.9, text: "x" } }));
+    act(() => t.native.send({ type: "param", state: { param: "gain", normalized: 0.9, text: "x", learn: "off" } }));
     expect(shown).toBe(0.9);
   });
 
@@ -446,5 +446,72 @@ describe("the keyboard", () => {
     fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
     fireEvent.pointerUp(element, pointer);
     expect(element.hasAttribute("data-hapto-keys")).toBe(false);
+  });
+});
+
+describe("a control's menu", () => {
+  test("a right-click opens the parameter's menu at the pointer, with the page's items", () => {
+    const ran: string[] = [];
+    const { t, element } = setup("gain", { menu: [{ text: "Copy", action: () => ran.push("copy") }] });
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 30, clientY: 45 });
+    act(() => {
+      element.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    const sent = t.native.received.at(-1);
+    expect(sent).toEqual({
+      type: "menu",
+      param: "gain",
+      x: 30,
+      y: 45,
+      items: [{ kind: "item", id: expect.any(String), text: "Copy", enabled: true, checked: false }],
+    });
+    const copy = sent?.type === "menu" && sent.items[0]?.kind === "item" ? sent.items[0].id : "";
+    act(() => t.native.send({ type: "menuChosen", param: "gain", item: copy }));
+    expect(ran).toEqual(["copy"]);
+  });
+
+  test("a control inside another opens its own menu alone", () => {
+    const t = connected();
+    function Strip() {
+      const gain = useControl(t.useParam("gain"));
+      const bypass = useControl(t.useParam("bypass"));
+      return (
+        <div {...gain}>
+          <button type="button" data-testid="inner" {...bypass} />
+        </div>
+      );
+    }
+    const view = render(<Strip />);
+    fireEvent.contextMenu(view.getByTestId("inner"));
+    expect(t.sent().filter((message) => message === "menu")).toHaveLength(1);
+    expect(t.t.native.received.at(-1)).toMatchObject({ type: "menu", param: "bypass" });
+  });
+
+  test("a right-click ends the drag that its press began, as a Ctrl press does on macOS", () => {
+    const { element, sent } = setup("gain");
+    fireEvent.pointerDown(element, { ...pointer, ctrlKey: true, clientY: 100 });
+    fireEvent.pointerMove(element, { ...pointer, ctrlKey: true, clientY: 90 });
+    fireEvent.contextMenu(element, { ctrlKey: true });
+    fireEvent.pointerMove(element, { ...pointer, ctrlKey: true, clientY: 60 });
+    expect(sent()).toEqual(["gestureBegin", "set:0.55", "gestureEnd", "menu"]);
+  });
+
+  test("a page's listener that cancels every right-click, as a release build's does, still lets the menu open", () => {
+    const cancel = (event: Event) => event.preventDefault();
+    document.addEventListener("contextmenu", cancel, true);
+    try {
+      const { t, element } = setup("gain");
+      fireEvent.contextMenu(element, { clientX: 3, clientY: 4 });
+      expect(t.native.received.at(-1)).toMatchObject({ type: "menu", param: "gain", x: 3, y: 4 });
+    } finally {
+      document.removeEventListener("contextmenu", cancel, true);
+    }
+  });
+
+  test("a switch's right-click opens its menu too, with no items of the page's", () => {
+    const { t, element } = setup("bypass");
+    fireEvent.contextMenu(element, { clientX: 5, clientY: 6 });
+    expect(t.native.received.at(-1)).toEqual({ type: "menu", param: "bypass", x: 5, y: 6, items: [] });
   });
 });

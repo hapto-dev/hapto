@@ -42,7 +42,7 @@ describe("webviewTransport", () => {
     const stop = transport.listen((message) => second.push(message));
     const param = (normalized: number): NativeMessage => ({
       type: "param",
-      state: { param: "gain", normalized, text: `${normalized}` },
+      state: { param: "gain", normalized, text: `${normalized}`, learn: "off" },
     });
     deliver(param(0.25));
     stop();
@@ -89,7 +89,7 @@ describe("webviewTransport", () => {
     deliver({
       type: "snapshot",
       protocol: PROTOCOL_VERSION,
-      params: [{ param: "gain", normalized: 0.5, text: "-24 dB" }],
+      params: [{ param: "gain", normalized: 0.5, text: "-24 dB", learn: "off" }],
       values: [],
     });
     const gain = client.bindParam("gain", () => {});
