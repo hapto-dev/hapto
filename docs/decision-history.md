@@ -2533,9 +2533,9 @@ hidden proxies. The owner chose, all as recommended:
 - Proxies on every declared group, in place of the first group alone.
 - Buses named Group 1 onward, in place of MIDI In 1 onward.
 
-The pool of MIDI 2.0 assignable controllers stays on the first group for now,
-because binding learn's mappings on later groups is a change of its own. It was
-built the same day.
+The pool of MIDI 2.0 assignable controllers stayed on the first group then,
+because binding learn's mappings on later groups was a change of its own. The
+event buses were built the same day.
 
 Three reviewers audited it the same day. They found that the automation walk's
 bound of 4,096 queues no longer covered the proxies of two or more groups, so a
@@ -2547,6 +2547,21 @@ in every format, in place of saying that only VST3 does. The walk now passes
 over the hidden proxies beyond its bound, each group joins its own SysEx, and
 the component keeps which event buses the host has active, as JUCE's wrapper
 does.
+
+The pool on every group was built on 2026-12-09. Its slots carry a
+group, and the pool binds the controllers of learn's mappings on each of the
+plugin's groups. A mapping on one channel of any group had bound on the first
+group alone. The owner chose, as recommended, to bind it on each of the
+plugin's groups at load, in place of binding each group where the host first
+reports its controller, as a mapping on any channel does.
+
+Three reviewers audited it the same day. They found that a full pool bound a
+slot let go before the host had read the list, which #114 had built and the
+rule in D22 forbids, so a stale movement of the old controller could reach the
+new one. A mapping on any group made a full pool easier to reach. A controller
+now waits for such a slot, is bound at the tick after the host's read and isn't
+counted as a fault. They also found that each report built the pool's sources
+before it checked whether the pool already carried the controller.
 
 ## Rules
 

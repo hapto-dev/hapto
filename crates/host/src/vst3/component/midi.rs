@@ -23,8 +23,8 @@
 //! MIDI 1.0 value by 127, or 16383 for the pitch bend. The component rounds
 //! it back, and the engine upgrades it like any MIDI 1.0, so learn narrows it
 //! back exactly. A MIDI 2.0 assignable controller comes through a proxy of
-//! the pool, which carries only the ones that learn listens to, on the first
-//! group.
+//! the pool, which carries only the ones that learn listens to, each on its
+//! own group.
 //!
 //! A legacy controller event on the input list comes in as the MIDI 1.0 it
 //! carries, which is how a host built on JUCE sends a program change. Open: a
@@ -644,7 +644,7 @@ unsafe fn push_point(
                 return;
             };
             let voice = ChannelVoice {
-                group: 0,
+                group: controller.group,
                 channel: controller.channel,
                 message: controller.message(bits(value)),
             };

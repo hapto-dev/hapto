@@ -1,25 +1,29 @@
 //! The pool: hidden proxies for the host's MIDI 2.0 assignable controllers,
-//! each carrying one controller on one channel, which `IMidiMapping2` lists.
+//! each carrying one controller on one channel of one group, which
+//! `IMidiMapping2` lists on that group's event bus.
 //!
 //! The grid carries every MIDI 1.0 controller, but MIDI 2.0 has 16,384
 //! assignable controllers on each channel, so the pool carries only the ones
 //! that learn listens to. A slot carries a controller in three cases:
 //!
 //! - A mapping listens to the controller on one channel, so a load binds what
-//!   it restored.
+//!   it restored. A mapping on any group binds it on each group that the
+//!   plugin takes.
 //! - The host reported the controller through `IMidiLearn2` while a target
 //!   that takes controllers was armed. The slot keeps it until learn captures
 //!   it or is disarmed.
-//! - A mapping listens to the controller on any channel, and the host reported
-//!   it on this channel.
+//! - A mapping listens to the controller on any channel of this group, and
+//!   the host reported it on this channel.
 //!
 //! Each tick brings the pool in line with learn, so a slot that none of these
 //! keeps is let go, and the host reads the list again whenever a slot
 //! changed. A slot let go isn't bound again until the host has read the list,
-//! because until then the host may still send its old controller there. When
-//! no slot is free, a reported controller takes one that no mapping keeps,
-//! and with none it isn't bound, which counts as one fault until the pool has
-//! room again.
+//! because until then the host may still send its old controller there. A
+//! controller that waits for such a slot is bound at the tick after the
+//! host's read. When no slot is free and none is let go, a reported
+//! controller takes one that no mapping keeps, and with none it isn't bound,
+//! which counts as one fault until the pool has room again. Every group
+//! shares the pool's slots.
 //!
 //! Learn binds no registered controller, so the pool takes none. Learn binds
 //! MIDI 1.0's NRPNs as assignable controllers, so a mapping of one takes a
@@ -50,10 +54,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use ::vst3::Steinberg::Vst::{Midi2Controller, ParamID};
 use hapto_learn::{Control, Learn, Source};
+use hapto_midi::{Channel, Group};
 use hapto_params::RESERVED_HOST_IDS;
 use hapto_ump::ChannelMessage;
 
-use super::midi::{CHANNELS, FIRST_PROXY, GRID};
+use super::midi::{FIRST_PROXY, GRID};
 
 #[cfg(test)]
 mod tests;
@@ -67,10 +72,11 @@ const _: () = assert!(FIRST + (POOL - 1) <= *RESERVED_HOST_IDS.end());
 /// The largest assignable controller, bank 127 and index 127.
 const MOST_NUMBER: u16 = 0x3FFF;
 
-/// A MIDI 2.0 assignable controller on one channel of the first group's
-/// event bus.
+/// A MIDI 2.0 assignable controller on one channel of one group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Assignable {
+    /// The group, 0 to 15, whose event bus carries it.
+    pub(super) group: u8,
     /// The channel, 0 to 15.
     pub(super) channel: u8,
     /// The controller, numbered bank × 128 + index, 0 to 16383, as learn
@@ -80,12 +86,16 @@ pub(super) struct Assignable {
 
 impl Assignable {
     /// Returns the assignable controller that the host names with
-    /// `controller` on `channel`, or `None` for a registered one or a
-    /// channel past the first group's 16.
-    pub(super) fn of(channel: u8, controller: Midi2Controller) -> Option<Assignable> {
+    /// `controller` on `channel` of `group`, or `None` for a registered one.
+    pub(super) fn of(
+        group: Group,
+        channel: Channel,
+        controller: Midi2Controller,
+    ) -> Option<Assignable> {
         let registered = controller.byte1 & 0x80 != 0;
-        (!registered && u32::from(channel) < CHANNELS).then(|| Assignable {
-            channel,
+        (!registered).then(|| Assignable {
+            group: group.wire(),
+            channel: channel.wire(),
             number: (u16::from(controller.byte1 & 0x7F) << 7) | u16::from(controller.byte2 & 0x7F),
         })
     }
@@ -143,10 +153,13 @@ impl Slot {
     /// Where a word's channel starts. The controller's number takes the 14
     /// bits below.
     const CHANNEL_SHIFT: u32 = 14;
+    /// Where a word's group starts, above the channel's 4 bits.
+    const GROUP_SHIFT: u32 = Slot::CHANNEL_SHIFT + 4;
 
     fn word(self) -> u32 {
         let carried = |controller: Assignable| {
-            (u32::from(controller.channel & 0x0F) << Slot::CHANNEL_SHIFT)
+            (u32::from(controller.group & 0x0F) << Slot::GROUP_SHIFT)
+                | (u32::from(controller.channel & 0x0F) << Slot::CHANNEL_SHIFT)
                 | u32::from(controller.number & MOST_NUMBER)
         };
         match self {
@@ -160,6 +173,7 @@ impl Slot {
     fn from_word(word: u32) -> Slot {
         let controller = Assignable {
             // Each is masked to its width.
+            group: ((word >> Slot::GROUP_SHIFT) & 0x0F) as u8,
             channel: ((word >> Slot::CHANNEL_SHIFT) & 0x0F) as u8,
             number: (word & u32::from(MOST_NUMBER)) as u16,
         };
@@ -216,24 +230,26 @@ impl PoolProxy {
     }
 }
 
-/// The controllers that learn's mappings listen to, and whether a target
-/// that takes controllers is armed, read on the main thread.
+/// The controllers that learn's mappings listen to on the plugin's groups,
+/// and whether a target that takes controllers is armed, read on the main
+/// thread. A mapping on any group stands for one on each group that the
+/// plugin takes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Sources {
     /// The controllers of the mappings on one channel, sorted, each once.
     exact: Vec<Assignable>,
-    /// The numbers of the controllers of the mappings on any channel,
-    /// sorted, each once.
-    any: Vec<u16>,
+    /// The group and number of each controller of the mappings on any
+    /// channel, sorted, each once.
+    any: Vec<(u8, u16)>,
     /// Whether a target that takes controllers is armed.
     armed: bool,
 }
 
 impl Sources {
     /// Returns the sources of `learn`'s mappings of assignable controllers on
-    /// the first group or on any group, and whether its armed target takes
-    /// controllers.
-    pub(super) fn of(learn: &Learn) -> Sources {
+    /// the first `groups` groups or on any group, and whether its armed
+    /// target takes controllers.
+    fn of(learn: &Learn, groups: u8) -> Sources {
         let mut sources = Sources {
             armed: armed_for_controllers(learn),
             ..Sources::default()
@@ -247,12 +263,16 @@ impl Sources {
             else {
                 continue;
             };
-            if group.is_some_and(|group| group != 0) {
-                continue;
-            }
+            // The plugin's groups that the mapping names: its own, or all of
+            // them for a mapping on any group.
+            let on = (0..groups).filter(|on| group.is_none_or(|group| group == *on));
             match channel {
-                Some(channel) => sources.exact.push(Assignable { channel, number }),
-                None => sources.any.push(number),
+                Some(channel) => sources.exact.extend(on.map(|group| Assignable {
+                    group,
+                    channel,
+                    number,
+                })),
+                None => sources.any.extend(on.map(|group| (group, number))),
             }
         }
         sources.exact.sort_unstable();
@@ -265,7 +285,10 @@ impl Sources {
     /// Returns whether a mapping listens to `controller`.
     fn maps(&self, controller: Assignable) -> bool {
         self.exact.binary_search(&controller).is_ok()
-            || self.any.binary_search(&controller.number).is_ok()
+            || self
+                .any
+                .binary_search(&(controller.group, controller.number))
+                .is_ok()
     }
 
     /// Returns whether a slot that holds `slot` stays as it is.
@@ -281,7 +304,7 @@ impl Sources {
 #[cfg(test)]
 impl Sources {
     /// Returns sources with these mappings, for a test.
-    pub(super) fn with(exact: &[Assignable], any: &[u16], armed: bool) -> Sources {
+    pub(super) fn with(exact: &[Assignable], any: &[(u8, u16)], armed: bool) -> Sources {
         let mut sources = Sources {
             exact: exact.to_vec(),
             any: any.to_vec(),
@@ -331,7 +354,8 @@ pub(super) enum Reported {
     },
 }
 
-/// The pool's slots.
+/// The pool's slots, which carry controllers on the groups that the plugin
+/// takes.
 pub(super) struct Pool {
     /// Each slot's word, as [`Slot::word`] packs it.
     slots: [AtomicU32; POOL as usize],
@@ -343,17 +367,21 @@ pub(super) struct Pool {
     reported: AtomicBool,
     /// Whether the last pass left a controller without a slot.
     full: AtomicBool,
+    /// How many groups of MIDI the plugin takes.
+    groups: u8,
 }
 
 impl Pool {
-    /// Returns a pool with every slot free.
-    pub(super) fn new() -> Pool {
+    /// Returns a pool with every slot free, for a plugin that takes `groups`
+    /// groups of MIDI.
+    pub(super) fn new(groups: u8) -> Pool {
         Pool {
             slots: [const { AtomicU32::new(0) }; POOL as usize],
             synced: AtomicU64::new(u64::MAX),
             synced_armed: AtomicBool::new(false),
             reported: AtomicBool::new(false),
             full: AtomicBool::new(false),
+            groups,
         }
     }
 
@@ -393,17 +421,17 @@ impl Pool {
         if same_revision && same_arm && !reported {
             return Changed::default();
         }
-        let mut changed = self.reconcile(&Sources::of(learn));
+        let mut changed = self.reconcile(&Sources::of(learn, self.groups));
         changed.slots |= reported;
         changed
     }
 
     /// Lets go of each slot that `sources` no longer keeps, makes a pending
     /// slot that a mapping listens to a mapped one, and then binds each
-    /// mapping's controller that no slot carries.
+    /// mapping's controller that no slot carries, in a free slot.
     ///
     /// Thread: main.
-    pub(super) fn reconcile(&self, sources: &Sources) -> Changed {
+    fn reconcile(&self, sources: &Sources) -> Changed {
         let mut slots = false;
         for slot in &self.slots {
             let next = match self.slot(slot) {
@@ -431,20 +459,26 @@ impl Pool {
         }
         Changed {
             slots,
-            newly_full: self.note_full(unbound),
+            newly_full: self.note_full(unbound && !self.waits()),
         }
     }
 
-    /// Binds `controller`, which the host reported, when a mapping listens
-    /// to it or a target that takes controllers is armed. With no slot free,
-    /// it takes one that `sources` no longer keeps, and then one held for
-    /// armed learn.
+    /// Binds `controller`, which the host reported, when one of `learn`'s
+    /// mappings listens to it or a target that takes controllers is armed.
     ///
     /// Thread: main.
-    pub(super) fn report(&self, controller: Assignable, sources: &Sources) -> Reported {
+    pub(super) fn report(&self, controller: Assignable, learn: &Learn) -> Reported {
         if self.carries(controller) {
             return Reported::Carried;
         }
+        self.bind_reported(controller, &Sources::of(learn, self.groups))
+    }
+
+    /// Binds `controller`, which the host reported and no slot carries, as
+    /// [`report`](Self::report) says, by `sources`. With no slot free, it
+    /// takes one that `sources` no longer keeps, and then one held for armed
+    /// learn.
+    fn bind_reported(&self, controller: Assignable, sources: &Sources) -> Reported {
         let next = if sources.maps(controller) {
             Slot::Mapped(controller)
         } else if sources.armed {
@@ -463,19 +497,26 @@ impl Pool {
                 Reported::Bound
             }
             None => Reported::Full {
-                newly: self.note_full(true),
+                newly: self.note_full(!self.waits()),
             },
         }
     }
 
-    /// Frees each slot let go, once the host has read the list.
+    /// Frees each slot let go, once the host has read the list. A slot freed
+    /// makes the next tick bind what waited for one.
     ///
     /// Thread: main.
     pub(super) fn read(&self) {
+        let mut freed = false;
         for slot in &self.slots {
             if self.slot(slot) == Slot::Released {
                 self.set(slot, Slot::Free);
+                freed = true;
             }
+        }
+        if freed {
+            // No revision of learn's is this one, so the next sync binds.
+            self.synced.store(u64::MAX, Ordering::Relaxed);
         }
     }
 
@@ -495,10 +536,17 @@ impl Pool {
             .any(|slot| self.slot(slot).controller() == Some(controller))
     }
 
-    /// Returns a free slot, or one let go when none is free.
+    /// Returns a free slot. A slot let go isn't one until the host has read
+    /// the list.
     fn free(&self) -> Option<&AtomicU32> {
         self.find(|held| held == Slot::Free)
-            .or_else(|| self.find(|held| held == Slot::Released))
+    }
+
+    /// Returns whether a slot let go waits for the host's read, which then
+    /// frees it, so a controller without a slot waits for it rather than
+    /// finding the pool full.
+    fn waits(&self) -> bool {
+        self.find(|held| held == Slot::Released).is_some()
     }
 
     fn find(&self, matches: impl Fn(Slot) -> bool) -> Option<&AtomicU32> {
