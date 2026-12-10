@@ -158,12 +158,15 @@ pub(crate) enum Fault {
     /// [`PluginHandle`](crate::PluginHandle) panicked, with nothing waiting
     /// for its result.
     PostedPanic,
+    /// The plugin dropped its [`Parts`](crate::Parts) with undo, learn or a
+    /// saved value in them, which nothing ticks from then on.
+    LostParts,
 }
 
 impl Fault {
     /// Every kind, each once, in the order a report lists them. Up to 16 fit
     /// the `u16`s the kinds are kept in.
-    const ALL: [Fault; 13] = [
+    const ALL: [Fault; 14] = [
         Fault::Panic,
         Fault::AudioPanic,
         Fault::WrongThread,
@@ -177,6 +180,7 @@ impl Fault {
         Fault::CommandPanic,
         Fault::PoolFull,
         Fault::PostedPanic,
+        Fault::LostParts,
     ];
 
     fn bit(self) -> u16 {
@@ -226,6 +230,10 @@ impl Fault {
                  that carry them were in use"
             }
             Fault::PostedPanic => "a closure that the plugin sent to its tick panicked",
+            Fault::LostParts => {
+                "the plugin dropped its parts with undo, MIDI learn or a saved value in them, \
+                 so nothing ticks those; keep the `Parts` in a field of the plugin"
+            }
         }
     }
 }
@@ -237,7 +245,7 @@ impl Fault {
 // until the match reads its new place too. The assertion keeps each kind's
 // bit inside the `u16`s that hold them.
 const _: () = {
-    const ALL: [Fault; 13] = Fault::ALL;
+    const ALL: [Fault; 14] = Fault::ALL;
     const FIRST: Fault = ALL[0];
     const SECOND: Fault = ALL[1];
     const THIRD: Fault = ALL[2];
@@ -251,10 +259,11 @@ const _: () = {
     const ELEVENTH: Fault = ALL[10];
     const TWELFTH: Fault = ALL[11];
     const THIRTEENTH: Fault = ALL[12];
+    const FOURTEENTH: Fault = ALL[13];
     assert!(Fault::ALL.len() <= u16::BITS as usize);
     match Fault::Panic {
         FIRST | SECOND | THIRD | FOURTH | FIFTH | SIXTH | SEVENTH | EIGHTH | NINTH | TENTH
-        | ELEVENTH | TWELFTH | THIRTEENTH => {}
+        | ELEVENTH | TWELFTH | THIRTEENTH | FOURTEENTH => {}
     }
 };
 

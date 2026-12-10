@@ -295,7 +295,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   learn target, so its menu has no Learn or Forget, its state's learn is
   `unavailable`, and learn refuses it with `LearnError::NotLearnable`.
   `Learn::is_target` says which parameters learn takes. The example gain
-  drops its learn command, its learn value and its idle.
+  drops its learn command, its learn value and its idle. A plugin that drops
+  its `Parts` with undo, learn or a saved value in them is a fault of its
+  instance, reported once, where it used to stop all three with no word.
 - `@hapto/page/mocks`, a fake of a plugin's window for a test of a page's
   components, as Tauri's `@tauri-apps/api/mocks` fakes its IPC.
   `mockWebView({ params, values, invoke })` sends the page a snapshot of those

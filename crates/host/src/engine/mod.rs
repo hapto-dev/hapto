@@ -862,6 +862,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 match &main.on_thread {
                     Some(on_thread) => {
                         on_thread.driver.tick();
+                        if on_thread.driver.take_lost() {
+                            self.faults.record(Fault::LostParts);
+                        }
                         // The calls run the closures that the plugin's
                         // handles sent, after them.
                         #[cfg(hapto_editor)]

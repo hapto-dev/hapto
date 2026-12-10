@@ -2360,14 +2360,20 @@ runs the AppKit menu or the GTK menu yet. The owner chose these:
 On 2026-12-10 a review before the merge found that the trait's name read as a
 conversion that takes its value, where `to_target` borrows it, and that
 `hapto-host` depended on the bridge for the menu's item, so a change to the
-protocol would have changed a public type of the host's. The owner chose
-these:
+protocol would have changed a public type of the host's. It found that a
+plugin whose page arms learn has no reason of its own to keep its parts, and
+that one that drops them loses learn, undo and its saved values with no word.
+The owner chose these:
 
 - The trait is `ToTarget`, as std's `ToString` and `ToOwned` name a call that
   borrows, in place of `IntoTarget`.
 - `hapto-host` has a `MenuItem` of its own, which the webview turns into the
   protocol's and back, in place of the bridge's item under the host's name,
   shown or hidden.
+- Parts dropped with undo, learn or a saved value in them are a fault of the
+  instance, reported once, in place of waiting for the engine to keep the
+  parts alive. Three of the four examples drop parts that hold none of the
+  three, so dropping those stays no fault.
 
 ## Rules
 

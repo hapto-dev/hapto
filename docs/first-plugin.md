@@ -396,6 +396,10 @@ never reads, because a tick reaches only parts that are alive:
 _parts: Parts,
 ```
 
+A plugin that drops its parts with learn, undo or a saved value in them still
+loads, but none of the three works from then on, and Hapto reports that once
+as a fault of the instance.
+
 ## 8. Test it through a host
 
 `hapto_host::vst3::TestHost` drives the plugin through the VST3 exporter's own

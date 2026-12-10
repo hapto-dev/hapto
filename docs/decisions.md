@@ -6819,7 +6819,10 @@ Open:
   could, with a timer that chooses an item, as the Win32 test does.
 - The gain keeps its `Parts` in a field that it never reads, because only
   parts that are alive are ticked. A later change is to have the engine keep
-  them alive for the instance's life.
+  them alive for the instance's life. Until then, a plugin that drops its
+  parts with undo, learn or a saved value in them is a fault of its instance,
+  `Fault::LostParts`, whose line says to keep them. Parts with none of the
+  three need no tick, so dropping those is no fault.
 
 To confirm, the choices made beyond the owner's:
 

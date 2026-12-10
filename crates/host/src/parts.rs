@@ -178,6 +178,18 @@ struct Ticked {
     /// Learn's revision when the tick last handed a save the mappings of
     /// the parameters made at run time.
     learned_at: Cell<Option<u64>>,
+    /// Set as the parts are dropped with undo, learn or a saved value in
+    /// them, for the [`Driver`] that outlives them.
+    lost: Rc<Cell<bool>>,
+}
+
+impl Drop for Ticked {
+    fn drop(&mut self) {
+        let ticked = self.history.get().is_some()
+            || self.learn.get().is_some()
+            || !self.values.get_mut().is_empty();
+        self.lost.set(ticked);
+    }
 }
 
 impl Ticked {
@@ -240,6 +252,7 @@ impl Parts {
                 values: RefCell::new(Vec::new()),
                 saved,
                 learned_at: Cell::new(None),
+                lost: Rc::default(),
             }),
             set,
             info: P::INFO,
@@ -640,6 +653,9 @@ pub struct Driver {
     mailbox: Arc<Mailbox>,
     /// What the channels of the commands that it called sent.
     heard: Rc<RefCell<Heard>>,
+    /// Whether the parts were dropped with undo, learn or a saved value in
+    /// them, until [`take_lost`](Self::take_lost) reads it.
+    lost: Rc<Cell<bool>>,
 }
 
 /// A weak link to the parts' learn. It returns learn once the plugin has
@@ -685,7 +701,16 @@ impl Driver {
             ticked: Rc::downgrade(&parts.ticked),
             mailbox: Arc::clone(&parts.mailbox),
             heard: Rc::default(),
+            lost: Rc::clone(&parts.ticked.lost),
         }
+    }
+
+    /// Returns whether the plugin dropped its parts, since the last call,
+    /// with undo, learn or a saved value in them. Nothing ticks those from
+    /// then on, so the engine counts it as a fault. Parts with none of the
+    /// three need no tick, and a plugin may drop them.
+    pub(crate) fn take_lost(&self) -> bool {
+        self.lost.take()
     }
 
     /// Calls the plugin's command `command` with `args`, as a page's call
@@ -905,8 +930,10 @@ impl Driver {
     }
 
     /// Runs one main-thread tick of every part, in the one order that works.
-    /// Once the parts are dropped, it does nothing. It runs none of the
-    /// closures that the plugin's handles sent, which
+    /// Once the parts are dropped, it does nothing. So a plugin that drops
+    /// its parts with undo, learn or a saved value in them stops all three,
+    /// which an exporter's engine counts as a fault of the instance, once.
+    /// It runs none of the closures that the plugin's handles sent, which
     /// [`run_posted`](Self::run_posted) runs.
     ///
     /// The order:
@@ -1017,6 +1044,7 @@ mod tests {
             ticked: Weak::new(),
             mailbox: Arc::new(Mailbox::new::<u32>()),
             heard: Rc::default(),
+            lost: Rc::default(),
         };
         let forever = Box::pin(future::pending());
         let _ = driver.drive(forever, &mut 0_u32, "forever", Duration::from_millis(100));
