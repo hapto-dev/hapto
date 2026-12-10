@@ -273,6 +273,13 @@ pub struct PluginInfo {
 /// controller is the plugin's own, under the plugin's title, and reaches the
 /// plugin as [`Message::NoteAssignable`].
 ///
+/// `hapto-midi`'s [`Poly`] keeps a note's registered controllers, other than
+/// the positions (12 to 15). A voice reads one with [`Expression::get`] under
+/// the control change of the same number, such as [`controller::MOD_WHEEL`]
+/// for 1. The pitch (3) comes as [`Message::NotePitch`] and is the note's
+/// pitch. `Poly` keeps no assignable controller, so a plugin that declares
+/// one, or a position, reads it from the message in its own MIDI loop.
+///
 /// The VST3 exporter lists each one as a note expression after the six that
 /// it lists for every plugin that takes MIDI: the volume, the pan, the
 /// tuning, the vibrato, the expression and the brightness. Those six stand
@@ -281,6 +288,10 @@ pub struct PluginInfo {
 ///
 /// [`Message::NoteControl`]: crate::Message::NoteControl
 /// [`Message::NoteAssignable`]: crate::Message::NoteAssignable
+/// [`Message::NotePitch`]: crate::Message::NotePitch
+/// [`Poly`]: hapto_midi::Poly
+/// [`Expression::get`]: hapto_midi::Expression::get
+/// [`controller::MOD_WHEEL`]: hapto_midi::controller::MOD_WHEEL
 ///
 /// # Examples
 ///
