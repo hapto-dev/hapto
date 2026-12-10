@@ -294,9 +294,9 @@ impl<T> Closable<T> {
 /// # Panics
 ///
 /// In a debug build, on the audio thread, which must not wait on a lock. A
-/// handle's sends lock here, and so do a channel's sends of a message that
-/// encodes, its `is_closed` until its page is gone, and its last clone's
-/// drop.
+/// handle's sends and its `Debug` lock here, and so do a channel's sends of a
+/// message that encodes, its `is_closed` until its page is gone, and its last
+/// clone's drop.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     audio_thread::assert_not_here("a PluginHandle or Channel call");
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
