@@ -200,8 +200,9 @@ impl Message {
 /// It refuses to build for:
 ///
 /// - A plugin that declares no layout or a bus wider than stereo.
-/// - A plugin whose [`note_controllers`](crate::PluginInfo::note_controllers)
-///   break the field's rules.
+/// - A plugin whose [`midi_groups`](crate::PluginInfo::midi_groups) or
+///   [`note_controllers`](crate::PluginInfo::note_controllers) break their
+///   fields' rules.
 /// - A crate built with `panic = "abort"`, under which a panic ends the host.
 /// - Any platform but Windows, macOS and Linux.
 ///

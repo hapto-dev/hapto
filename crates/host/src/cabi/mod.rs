@@ -144,8 +144,9 @@ const fn table<P: Plugin>(create: Create) -> HaptoPlugin {
 ///   symbol, so a tool that needs a plugin's facts runs the plugin's own
 ///   test, as `cargo hapto juce` does.
 /// - It rejects a plugin that declares no layout, a plugin whose
-///   [`note_controllers`](crate::PluginInfo::note_controllers) break the
-///   field's rules, and a crate built with `panic = "abort"`, under which a
+///   [`midi_groups`](crate::PluginInfo::midi_groups) or
+///   [`note_controllers`](crate::PluginInfo::note_controllers) break their
+///   fields' rules, and a crate built with `panic = "abort"`, under which a
 ///   panic ends the host.
 ///
 /// # Examples
