@@ -45,6 +45,7 @@ struct Link;
 impl HostLink for Link {
     const ACTIVATION_TELLS_LATENCY: bool = true;
     const QUEUES: bool = false;
+    const READS_ARTICULATIONS: bool = false;
 
     fn tell(&self, _set: &ParamSet, _event: HostEvent) {}
 

@@ -41,6 +41,7 @@ use crate::{
     PluginInfo, ProcessSetup, Processor, Size, Status, Tail,
 };
 
+mod articulations;
 mod attributes;
 mod learn;
 mod midi;

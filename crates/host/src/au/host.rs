@@ -130,6 +130,8 @@ impl HostLink for Host {
     const ACTIVATION_TELLS_LATENCY: bool = false;
     /// The host sets each parameter on its own, not in queues with a block.
     const QUEUES: bool = false;
+    /// Audio Units has no property that carries them.
+    const READS_ARTICULATIONS: bool = false;
 
     /// Sends the host's listeners one edit, as a gesture's begin, a value
     /// or its end. The event carries no value, because a listener

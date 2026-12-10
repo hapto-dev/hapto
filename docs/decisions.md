@@ -167,7 +167,8 @@ comments never cite an id: they state the reason in words, and
 | D128 | [How does a page show the plugin's values and call its commands with types that follow the plugin's code, with nothing typed by hand? (D106, D126, D127)](#d128-generated-values-and-one-bindings-file) | As tauri-specta does it, through one generated file of bindings. A struct of the plugin's `Value<T>` fields derives `ValueFields`, each keyed by its field's name, and the plugin names it in `Plugin::VALUES`. The editor binds the struct with `Page::values`, which checks that it is the one named. The standalone app writes `hapto.ts`, which holds the parameter map, the `Commands` and `Values` types, the types they name and the page's hooks, whose client on the WebView is made when a hook first runs. | to confirm |
 | D129 | [How does a test render a page's component that imports its hooks from the page's bindings? (D128)](#d129-a-fake-webview-for-a-pages-tests) | As Tauri's mocks do it. The window holds its page's one client, which `clearMocks` closes, and `mockWebView` from `@hapto/page/mocks` fakes the window's `ipc`. The fake sends a snapshot of the test's parameters and values in reply to `ready`, and replies to each command through one handler, as Tauri's `mockIPC` does. | to confirm |
 | D130 | [Which MIDI 2.0 per-note controllers can a host send a plugin's notes? (D59, D116)](#d130-the-per-note-controllers-a-plugin-reads) | Those that the plugin declares in `PluginInfo::note_controllers`, beside VST3's six note expressions. A registered controller takes its name in MIDI 2.0, and an assignable one the plugin's title. The VST3 exporter lists each as a note expression after the six, under VST3's type for it, and doesn't list again a registered controller that one of the six stands for. A declared controller that the plugin sends goes out under the same type. Open: `Poly` keeps no assignable per-note controller, nor playing position or the piano profile's positions. | decided |
-| D131 | [How does a note's MIDI 2.0 attribute pass between a VST3 host and a plugin? (D59, D130)](#d131-a-notes-attribute-through-vst3) | As VST 3.8's integer note expression for the note's id, both ways, of type 203000 plus the attribute type for a note-on and 204000 plus it for a note-off, with the attribute's 16 bits in the value's low bits. The component reads it as a VST3 plugin that isn't public reads what Cubase 16 sends. A note-on has one attribute, so the host's takes it, and a tuning beside it comes as the note's own pitch. Open: the component doesn't implement `NoteOnOrchestralArticulation::IInfo`, which lists the articulations that a plugin plays. | decided |
+| D131 | [How does a note's MIDI 2.0 attribute pass between a VST3 host and a plugin? (D59, D130)](#d131-a-notes-attribute-through-vst3) | As VST 3.8's integer note expression for the note's id, both ways, of type 203000 plus the attribute type for a note-on and 204000 plus it for a note-off, with the attribute's 16 bits in the value's low bits. The component reads it as a VST3 plugin that isn't public reads what Cubase 16 sends. A note-on has one attribute, so the host's takes it, and a tuning beside it comes as the note's own pitch. | decided |
+| D132 | [How does a plugin tell a host which orchestral articulations it plays, when those change with the sound it loads? (D24, D58, D131)](#d132-the-articulations-a-plugin-plays) | Through `Plugin::articulations(&self, group, channel)`, which returns a `hapto_midi::Articulations`, the Orchestral Articulation Profile's table of variations by classification and subclass. For a shell whose host reads them, the engine reads them at creation and at each tick, as it reads the latency, and tells the host when they changed. VST3's `NoteOnOrchestralArticulation::IInfo` returns them, and a change sets `kNoteExpressionChanged` and `kKeyswitchChanged`, because VST3 names no flag of its own. | decided |
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
@@ -6979,9 +6980,8 @@ checked against C++.
   its tuning. An attribute for a note that the plugin made up is lost and
   counted, because VST3 has no note to put it on.
 
-Open: the component doesn't implement `NoteOnOrchestralArticulation::IInfo`,
-which a host calls to list the articulations that a plugin plays. Whether a
-plugin's list is fixed or changes at run time is a decision of its own. Open:
+A host reads which articulations a plugin plays through
+`NoteOnOrchestralArticulation::IInfo` (D132). Open:
 `hapto-midi` gives a plugin no way to set an attribute other than a pitch on a
 note that it makes, so only a note that a plugin passes on carries one out.
 Open: none of this has been checked with Cubase 16 and a Hapto plugin, so
@@ -6991,11 +6991,68 @@ sends, is open too.
 **Alternatives.** The tuning could keep the slot and the host's attribute be
 dropped, or the attribute take it and the tuning be dropped, and each loses
 what the host sent. The component could carry a note-on's attribute alone, but
-the SDK reserves a note-off's types beside it. `IInfo` could come with this,
-from a fixed list in `PluginInfo`, but a sampler's articulations follow what it
-has loaded.
+the SDK reserves a note-off's types beside it.
 
 [History](decision-history.md#d131-a-notes-attribute-through-vst3)
+
+### D132. The articulations a plugin plays
+
+**Question and C++ Seam.** How does a plugin tell a host which orchestral
+articulations it plays, when those change with the sound it loads? (D24, D58,
+D131) Not checked against C++.
+
+**Rust.** Through `Plugin::articulations`, which the engine reads at each
+tick, as it reads the latency.
+
+- **The declaration.** `hapto_midi::Articulations` holds what a receiver plays
+  on a channel, by the number of variations, 0 to 16, of each of the 16
+  subclasses in each classification, which is what the Orchestral Articulation
+  Profile's details reply carries. `Classification` names the profile's eight
+  classifications, attribute types 0x10 to 0x17, and its six custom ones, 0x1A
+  to 0x1F. `with` panics on a subclass past 0xF or more than 16 variations, so
+  a table that the code spells out fails to compile, and `checked_with`
+  returns `None` for them, for a table built from a patch's data.
+- **The method.** `Plugin::articulations(&self, group, channel)` returns what
+  the plugin plays on that channel now, and `Articulations::NONE` by default. A
+  plugin that loads another sound returns the new list, and never signals the
+  change itself.
+- **The engine.** For a shell whose host reads them
+  (`HostLink::READS_ARTICULATIONS`) and a plugin that takes MIDI input, the
+  engine reads the first group's 16 channels at creation and at each tick. At
+  a tick it reads them, and the latency, before it takes or keeps anything
+  else, so a panic in the plugin leaves the rest for the next tick. It keeps a
+  change only while a host is linked, and tells the host of it, so a host that
+  links later is told at its first tick.
+- **VST3.** Only the VST3 exporter's host reads them today. The component
+  implements `NoteOnOrchestralArticulation::IInfo`, whose `getVariationsInfo`
+  returns what the engine kept for each channel of the event bus, or
+  `kResultFalse` for a call that the threading rule refuses. VST3 numbers its
+  classifications from 0 for attribute type 0x10, so the reserved ones and
+  VST3's seventeenth stay empty. VST3 names no restart flag for it, so a change
+  sets `kNoteExpressionChanged`, because note expressions carry a note's
+  articulation, and `kKeyswitchChanged`, because key switches are VST3's older
+  articulations.
+- **The MIDI probe.** Its one parameter picks which of two sets of
+  articulations it offers on every channel, so a check by hand can watch a host
+  read them again.
+
+Open: whether Cubase 16 reads `IInfo`, and which of the two flags makes it read
+it again, because neither has been checked in a host. Open: `hapto-midi`
+decodes no articulation from a note-on, so a plugin reads the bits of a note's
+attribute to learn which one the note asks for. Open: the profile also declares
+optional features beside its sounds, such as its mute controllers and playing
+position, which no declaration carries yet. Open: no MIDI-CI responder returns
+the profile's details reply from the declaration yet (D24).
+
+**Alternatives.** A fixed list in `PluginInfo` can't follow a sampler whose
+patches change what it plays. A handle that the plugin sets as a patch loads
+would tell the host at once, but a plugin that forgets to set it offers an old
+list, where a method that Hapto reads is right by construction, as the latency
+is. The declaration could name a channel alone, but Hapto addresses MIDI 2.0 by
+group and channel, so an exporter that reads another group needs no new
+signature. One restart flag alone would miss a host that reads only the other.
+
+[History](decision-history.md#d132-the-articulations-a-plugin-plays)
 
 ## How to read this
 
