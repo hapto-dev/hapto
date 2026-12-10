@@ -2170,12 +2170,12 @@ mailbox on whatever thread the host runs it.
 
 [The decision](decisions.md#d128-generated-values-and-one-bindings-file)
 
-Queued on 2026-12-07 as P13, after D126 and D127, with a values file and a
-module that binds the hooks beside the parameter map and the commands' types.
-Before the build, the owner chose with Tauri's and tauri-specta's answers in
-hand. Tauri has no state that it keeps in step with the page, but tauri-specta
-declares its typed events with a derive and a list, writes one `bindings.ts`,
-and binds its commands to Tauri's global `invoke`. The owner chose these:
+Queued on 2026-12-07, after D126 and D127, with a values file and a module that
+binds the hooks beside the parameter map and the commands' types. Before the
+build, the owner chose with Tauri's and tauri-specta's answers in hand. Tauri
+has no state that it keeps in step with the page, but tauri-specta declares its
+typed events with a derive and a list, writes one `bindings.ts`, and binds its
+commands to Tauri's global `invoke`. The owner chose these:
 
 - A struct of the plugin's `Value<T>` fields derives `ValueFields`, and the
   plugin names it in `Plugin::VALUES`, in place of keys bound in the editor
