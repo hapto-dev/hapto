@@ -178,6 +178,11 @@ impl Mailbox {
     /// and the close runs none of the plugin's code. The caller drops each
     /// closure in a guard of its own, because a drop that panics while
     /// another drop's panic unwinds aborts the process.
+    ///
+    /// # Panics
+    ///
+    /// In a debug build, on the audio thread, before it closes anything, as
+    /// [`lock`] does. The caller runs the close in a guard too.
     #[must_use = "the closures must drop one at a time, each in a guard"]
     pub(crate) fn close(&self) -> Vec<Step> {
         let steps = self.steps.close();

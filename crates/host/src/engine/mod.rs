@@ -1156,10 +1156,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.guard(Release::Leak, || {
             // The instance ends on every path below, even one that leaks, so
             // what other threads send to it goes nowhere from now on, and its
-            // async commands are aborted. Each closure still waiting for the
-            // tick drops in a guard of its own, so a panic in the drop of
-            // what one captured is caught and the release goes on.
-            for step in self.mailbox.close() {
+            // async commands are aborted. The close runs in a guard, and each
+            // closure still waiting for the tick drops in a guard of its own,
+            // so a panic in the close or in the drop of what one captured is
+            // caught and the release goes on. In a debug build on the audio
+            // thread the close panics before it closes anything, so the
+            // mailbox stays open.
+            for step in self.guard(Vec::new(), || self.mailbox.close()) {
                 self.guard((), move || drop(step));
             }
             let main = match self.main.lend() {

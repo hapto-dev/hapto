@@ -1,9 +1,9 @@
 //! Tests the engine's timer on a host's run loop, through a component: a timer
 //! that runs until release, a second start, a tick on the wrong thread, a
 //! release inside a tick or on another thread, a release past panics as
-//! waiting closures drop, and a run loop that refuses the timer. Then where a
-//! Linux host passes its run loop: in the factory's context, in
-//! `initialize`'s, only in views' frames, or nowhere.
+//! waiting closures drop or as the mailbox closes, and a run loop that refuses
+//! the timer. Then where a Linux host passes its run loop: in the factory's
+//! context, in `initialize`'s, only in views' frames, or nowhere.
 
 use std::cell::{Cell, RefCell};
 
@@ -194,6 +194,35 @@ fn panics_as_two_waiting_closures_drop_each_count_and_the_release_still_runs() {
     assert_eq!(thread_faults(), faults + 2, "each drop's panic, caught");
     assert_eq!(probe(|state| state.drops), 1, "the plugin dropped");
     assert_eq!(handle.post(|_| ()), Err(Ended), "the mailbox closed");
+    assert!(
+        run_loop.intervals().is_empty(),
+        "the release unregistered the timer"
+    );
+    let idles = probe(|state| state.idles);
+    run_loop.fire();
+    assert_eq!(probe(|state| state.idles), idles, "and nothing ticks it");
+}
+
+/// In a debug build the mailbox's close panics on the audio thread, so the
+/// test releases under the audio thread's mark. The rest of the release still
+/// runs: the timer stops and the plugin drops. The engine's free runs under
+/// the mark too, so `AudioParams`' own check panics there, and the plugin
+/// drops as that panic unwinds.
+#[cfg(debug_assertions)]
+#[test]
+fn a_panic_in_the_mailbox_s_close_leaves_the_rest_of_the_release_to_run() {
+    let (component, run_loop) = on_a_run_loop();
+    let faults = thread_faults();
+    {
+        let _audio = hapto_params::audio_thread::enter();
+        drop(component);
+    }
+    assert_eq!(
+        thread_faults(),
+        faults + 2,
+        "the close's panic and the free's, each caught"
+    );
+    assert_eq!(probe(|state| state.drops), 1, "the plugin dropped");
     assert!(
         run_loop.intervals().is_empty(),
         "the release unregistered the timer"
