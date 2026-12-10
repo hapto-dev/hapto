@@ -1,9 +1,9 @@
 //! Tests of the per-note controllers that a plugin declares, which the VST3
 //! exporter lists as note expressions after VST3's six, under VST3's types
-//! for MIDI 2.0's per-note controllers.
+//! for MIDI 2.0's per-note controllers, and sends back out under those types.
 
 use ::vst3::Steinberg::{kInvalidArgument, kResultOk};
-use hapto_midi::{Message, NoteId};
+use hapto_midi::{Message, NoteId, NoteKey};
 use hapto_ump::scale::unit_to_32;
 
 use super::super::{BusEvent, TestHost};
@@ -54,6 +54,65 @@ impl Processor for Thru {
             midi, mut midi_out, ..
         } = block;
         midi_out.thru(midi);
+        Status::Continue
+    }
+}
+
+/// A processor that sends these per-note controllers for each note-on, at
+/// its frame:
+///
+/// - Bow pressure at 0.25 and playing position at 0.75, which the plugin
+///   declares.
+/// - Assignable controller 5 and the modulation, which it doesn't.
+/// - Bow pressure for every note on the key, which names no note.
+#[derive(Default)]
+struct Bows;
+
+impl Processor for Bows {
+    type Layout = Stereo;
+
+    fn process(&mut self, block: Block<'_, Stereo>) -> Status {
+        let Block {
+            midi, mut midi_out, ..
+        } = block;
+        for (frame, message) in midi.iter() {
+            let Message::NoteOn(on) = message else {
+                continue;
+            };
+            let Some(note) = message.note() else {
+                continue;
+            };
+            let key = NoteKey::new(on.key);
+            for answer in [
+                Message::NoteAssignable {
+                    note,
+                    index: 0,
+                    value: 0.25,
+                },
+                Message::NoteControl {
+                    note,
+                    controller: 12,
+                    value: 0.75,
+                },
+                Message::NoteAssignable {
+                    note,
+                    index: 5,
+                    value: 0.5,
+                },
+                Message::NoteControl {
+                    note,
+                    controller: 1,
+                    value: 0.5,
+                },
+                Message::NoteAssignable {
+                    note: key,
+                    index: 0,
+                    value: 0.5,
+                },
+            ] {
+                midi_out.send(frame, answer);
+            }
+        }
         Status::Continue
     }
 }
@@ -249,8 +308,28 @@ fn an_expression_of_a_type_that_the_plugin_doesn_t_list_is_dropped() {
     assert_eq!(quiet.note_expressions(0).len(), 6);
 }
 
+/// Returns each note expression in what the plugin sent, as its type, its
+/// note's id and its value, after checking that it came at frame 4.
+fn sent_expressions<P: Plugin>(host: &mut TestHost<P>) -> Vec<(u32, i32, f64)> {
+    host.sent()
+        .into_iter()
+        .filter_map(|event| match event {
+            BusEvent::Expression {
+                offset,
+                id,
+                kind,
+                value,
+            } => {
+                assert_eq!(offset, 4, "{event:?}");
+                Some((kind, id, value))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
-fn a_declared_controller_that_the_plugin_sends_on_is_lost_and_counted() {
+fn a_declared_controller_that_the_plugin_sends_on_goes_back_out_as_its_note_expression() {
     let mut host = playing::<Bowed<Thru, true>>();
     play(
         &mut host,
@@ -258,15 +337,51 @@ fn a_declared_controller_that_the_plugin_sends_on_is_lost_and_counted() {
             note_on(0, 60, 1.0, 0.0, 3),
             expression(ASSIGNABLE, 0.25),
             expression(REGISTERED + 12, 0.75),
+            expression(ASSIGNABLE + 7, 1.0),
+            // The volume, which the plugin declares, goes out under VST3's
+            // own type, not MIDI 2.0's.
+            expression(0, 0.0625),
         ],
         &[],
     );
-    let sent = host.sent();
-    assert!(
-        matches!(sent[..], [BusEvent::NoteOn { id: 3, .. }]),
-        "{sent:?}"
+    let sent = sent_expressions(&mut host);
+    assert_eq!(
+        sent.iter()
+            .map(|&(kind, id, _)| (kind, id))
+            .collect::<Vec<_>>(),
+        [
+            (ASSIGNABLE, 3),
+            (REGISTERED + 12, 3),
+            (ASSIGNABLE + 7, 3),
+            (0, 3)
+        ]
     );
-    assert_eq!(host.component().lost_out(), 2);
+    for ((_, _, out), sent) in sent.iter().zip([0.25, 0.75, 1.0, 0.0625]) {
+        assert!((out - sent).abs() < 1e-9, "{out} for {sent}");
+    }
+    assert_eq!(host.component().lost_out(), 0);
+}
+
+#[test]
+fn only_a_listed_controller_for_a_note_that_its_host_named_goes_out() {
+    let mut host = playing::<Bowed<Bows, true>>();
+    // VST3 lets a host name a note 0, like any other id that isn't
+    // negative.
+    let mut on = note_on(0, 60, 1.0, 0.0, 0);
+    if let BusEvent::NoteOn { offset, .. } = &mut on {
+        *offset = 4;
+    }
+    play(&mut host, &[on], &[]);
+    let sent: Vec<(u32, i32)> = sent_expressions(&mut host)
+        .into_iter()
+        .map(|(kind, id, _)| (kind, id))
+        .collect();
+    assert_eq!(sent, [(ASSIGNABLE, 0), (REGISTERED + 12, 0)]);
+    assert_eq!(
+        host.component().lost_out(),
+        3,
+        "assignable 5, the modulation, and bow pressure for the key"
+    );
 }
 
 #[test]

@@ -254,19 +254,22 @@ pub struct PluginInfo {
     /// in a debug build its block then panics, so a test host reports the
     /// mistake as a fault.
     pub midi_output: bool,
-    /// The MIDI 2.0 per-note controllers that it reads from a note, which a
-    /// host may then set on a note; empty for none. `manifest_info!` leaves it
-    /// empty unless it is given.
+    /// The MIDI 2.0 per-note controllers that it reads from a note or sends
+    /// on one, which a host may then set on a note; empty for none.
+    /// `manifest_info!` leaves it empty unless it is given.
     ///
-    /// The VST3 exporter lists each one as a note expression. A plugin fails
-    /// to build if it declares one but doesn't take MIDI input, or declares
-    /// the same controller twice, and each [`NoteController`] constructor
-    /// refuses a mistake of its own.
+    /// The VST3 exporter lists each one as a note expression, so a host can
+    /// set it on a note and receive it when the plugin sends it. The
+    /// exporter drops a per-note controller that the plugin sends without
+    /// declaring it, unless one of VST3's six note expressions stands for
+    /// it. A plugin fails to build if it declares one but doesn't take MIDI
+    /// input, or declares the same controller twice, and each
+    /// [`NoteController`] constructor refuses a mistake of its own.
     pub note_controllers: &'static [NoteController],
 }
 
-/// A MIDI 2.0 per-note controller that a plugin reads from a note, which it
-/// declares in [`PluginInfo::note_controllers`].
+/// A MIDI 2.0 per-note controller that a plugin reads from a note or sends
+/// on one, which it declares in [`PluginInfo::note_controllers`].
 ///
 /// A registered controller is one that MIDI 2.0 defines, under its number,
 /// and reaches the plugin as [`Message::NoteControl`]. An assignable

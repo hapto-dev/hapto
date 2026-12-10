@@ -451,8 +451,9 @@ impl<P: Plugin> Component<P> {
             // it for no longer than that.
             let list = unsafe { ComRef::from_raw(output_events) };
             if let (Some(list), Some(out)) = (list, sending.as_deref_mut()) {
+                let declared = P::INFO.note_controllers;
                 // SAFETY: as above.
-                unsafe { midi_out::write_events(list, packets, out) };
+                unsafe { midi_out::write_events(list, packets, declared, out) };
             }
         };
         // SAFETY: the caller's contract: `inputs` and `outputs` are null or

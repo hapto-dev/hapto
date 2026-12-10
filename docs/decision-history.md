@@ -2429,6 +2429,15 @@ The build found that `Poly` keeps no assignable per-note controller, nor
 playing position or the piano profile's positions, so a voice can't read them,
 which the record leaves open.
 
+On 2026-12-09 the owner chose that beside the six, only the per-note
+controllers that a plugin declares go back out as note expressions, in place
+of every assignable controller and every registered one that MIDI 2.0
+defines. Every type that a host receives is then one that the component
+lists, with a title and a default value, and a plugin that passes a
+controller on already declares it to receive it. Built the same day, the out
+path finds each controller among the types that the component lists, so the
+six and the declared ones go out the same way.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

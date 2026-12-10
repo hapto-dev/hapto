@@ -278,6 +278,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   a host can set any of them on a note. A reserved number, an empty title, a
   rest outside 0 to 1, a controller declared twice and a declaration in a plugin
   that takes no MIDI each fail the build.
+- The VST3 exporter sends a plugin's declared per-note controllers to the host
+  as note expressions, under the types that it lists, for a note that the host
+  named. A per-note controller that it doesn't list is still dropped.
 - A note's registered controller shows its MIDI 2.0 name in its line, so
   controller 12 reads as playing position, not as MIDI 1.0's effect
   control 1.
