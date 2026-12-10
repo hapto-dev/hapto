@@ -2231,14 +2231,14 @@ or unclear. All were fixed, and the owner chose these:
 
 [The decision](decisions.md#d129-a-fake-webview-for-a-pages-tests)
 
-Queued on 2026-12-07 as P14, when the owner chose, after D128's second audit,
-to build a fake of the WebView for a component's tests as a change of its own.
-On 2026-12-08, before the build, the owner chose with Tauri's answers in hand.
+Queued on 2026-12-07, when the owner chose, after D128's second audit, to build
+a fake of the WebView for a component's tests as a change of its own. On
+2026-12-08, before the build, the owner chose with Tauri's answers in hand.
 Tauri's `@tauri-apps/api/mocks` replaces the functions on
-`window.__TAURI_INTERNALS__`, and its `clearMocks` deletes them, because
-Tauri's `invoke` reads them at each call and keeps no state. A page's client
-keeps its snapshot and its held writes, and its transport keeps a keyboard
-watcher, so the fake had to reach them. The owner chose these:
+`window.__TAURI_INTERNALS__`, and its `clearMocks` deletes them, because Tauri's
+`invoke` reads them at each call and keeps no state. A page's client keeps its
+snapshot and its held writes, and its transport keeps a keyboard watcher, so the
+fake had to reach them. The owner chose these:
 
 - The window holds its one client, which `clearMocks` closes, in place of a
   registry in the package or a reset of the test's modules.
