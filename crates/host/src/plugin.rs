@@ -53,8 +53,8 @@ use crate::values::Values;
 ///   the parameters and the [`Parts`] to [`new`](Self::new). The host lists
 ///   that set, and saves and loads through that saved state. A declaration
 ///   refused fails the instance's creation, with the reason in the fault
-///   report. While the plugin keeps the parts, Hapto ticks them before each
-///   [`idle`](Self::idle) and each [`activate`](Self::activate).
+///   report. Hapto ticks the parts before each [`idle`](Self::idle) and
+///   each [`activate`](Self::activate), as [`Parts`] says.
 /// - **Learn.** When the plugin turned learn on
 ///   ([`Parts::midi_learn`]), each activation takes a fresh audio side of
 ///   learn, and each block runs it over the block's MIDI before the
@@ -210,8 +210,8 @@ pub trait Plugin: Sized + 'static {
     /// Creates an instance from what Hapto built for it: the parameters its
     /// [`Params`](Self::Params) declared, and its [`Parts`].
     ///
-    /// The plugin keeps what it uses. Hapto ticks the parts for as long as
-    /// the plugin keeps them.
+    /// The plugin keeps what it uses, and [`Parts`] says when it keeps the
+    /// parts.
     ///
     /// Thread: main, or for a plugin that is `Send` the thread that calls
     /// the C interface's `create`.
@@ -245,8 +245,8 @@ pub trait Plugin: Sized + 'static {
     /// Builds the processor for `setup`.
     ///
     /// Everything the audio thread will touch is allocated here, at a fixed
-    /// capacity. When the plugin keeps its [`Parts`], Hapto
-    /// [ticks](crate::Driver::tick) them first, so a session the host loaded
+    /// capacity. Hapto [ticks](crate::Driver::tick) the instance's
+    /// [`Parts`] first, so a session the host loaded
     /// before it activates is applied by now, and the processor can be built
     /// from it. A participant that was busy then is the exception, as at
     /// any [tick](hapto_session::SessionUi::tick): it takes its section at
@@ -381,9 +381,10 @@ pub trait Plugin: Sized + 'static {
     /// destruction, editor open or not, for the plugin's own work. By
     /// default it does nothing.
     ///
-    /// Hapto's own work comes first, in the same tick: when the plugin keeps
-    /// its [`Parts`], Hapto [ticks](crate::Driver::tick) them, which applies a
-    /// session the host's load restored and runs undo and learn. Then it runs
+    /// Hapto's own work comes first, in the same tick. It
+    /// [ticks](crate::Driver::tick) the instance's [`Parts`], which applies a
+    /// session that the host's load restored and runs undo and learn. Then it
+    /// runs
     /// the calls of the plugin's [commands](Self::COMMANDS) that its editors
     /// made, and the closures that the plugin's
     /// [handles](crate::PluginHandle) sent. So `idle` sees a restore applied,

@@ -1,8 +1,7 @@
 //! A plugin for the fuzz targets that load saved state: parameters of every
 //! kind and two session participants, one that takes strings only and one
-//! that takes anything. The plugin keeps its parts, and Hapto ticks them, so
-//! a target that ticks after a load makes the restored sections reach the
-//! participants.
+//! that takes anything. Hapto ticks the plugin's parts, so a target that
+//! ticks after a load makes the restored sections reach the participants.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -112,7 +111,7 @@ impl<P: Participant + 'static> Held<P> {
 
 /// The fuzzed plugin.
 pub struct Fuzzed {
-    /// Kept, so Hapto ticks them.
+    /// Kept for the saved state that the targets load through.
     parts: Parts,
     notes: Held<Notes>,
     _anything: Held<Anything>,

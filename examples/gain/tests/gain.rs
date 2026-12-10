@@ -56,6 +56,47 @@ fn running() -> TestHost<Gain> {
 }
 
 #[test]
+fn a_mapping_that_a_project_saved_drives_the_gain_in_a_host() {
+    let (_plugin, driver, saved) = built();
+    let mut learn = driver.learn_audio().expect("learn is on");
+    learn_gain(&driver);
+    let mut events = EventList::with_capacity(1);
+    let message = Midi1Message::ControlChange {
+        controller: 7,
+        value: 64,
+    };
+    let sent = Midi1Voice {
+        group: 0,
+        channel: 0,
+        message,
+    }
+    .event(0);
+    Upgrade::new().block(&[sent], &mut events);
+    learn.process(&events);
+    driver.tick();
+    let block = saved.save();
+
+    // A host opens the project, and the engine's tick applies the mapping.
+    let mut host = running();
+    assert_eq!(host.load(&block), Ok(()));
+    host.tick();
+    // Controller 7 at 0, through the proxy the host routes it to: -60 dB.
+    let proxy = host
+        .midi_mapping(0, 7)
+        .expect("every controller has a proxy");
+    let (mut left, mut right) = ([0.5_f32; 8], [0.5_f32; 8]);
+    assert_eq!(
+        host.process_in_place(&mut [&mut left, &mut right], 8, &[(proxy, 0.0)]),
+        Ok(())
+    );
+    assert!(
+        (left[7] - 0.0005).abs() < 1e-6,
+        "the mapping drove the gain: {}",
+        left[7]
+    );
+}
+
+#[test]
 fn the_manifest_gives_the_identity_hosts_know_the_gain_by() {
     // A host takes a plugin whose ids change for another plugin, and its
     // sessions lose this one.

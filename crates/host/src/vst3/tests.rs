@@ -128,7 +128,7 @@ fn probe<R>(f: impl FnOnce(&mut ProbeState) -> R) -> R {
     PROBE.with(|state| f(&mut state.borrow_mut()))
 }
 
-/// Keeps its parts, and ticks them.
+/// Keeps its parts, which it reads.
 struct Probe {
     parts: Parts,
     program: ProgramParams,
@@ -1790,7 +1790,6 @@ thread_local! {
 
 /// A plugin with one session participant, which Hapto's tick applies.
 struct WithSession {
-    _parts: Parts,
     _participant: Rc<RefCell<Kept>>,
     _registration: hapto_session::Registration,
 }
@@ -1807,7 +1806,6 @@ impl Plugin for WithSession {
             .register("kept", &participant)
             .expect("registered");
         WithSession {
-            _parts: parts,
             _participant: participant,
             _registration: registration,
         }

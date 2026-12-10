@@ -72,6 +72,8 @@ use crate::boundary::Patience;
 use crate::boundary::{AudioSlot, Lent, MainThread, Refused};
 #[cfg(hapto_editor)]
 use crate::commands::run_calls;
+#[cfg(feature = "cabi")]
+use crate::faults::report_unticked_parts;
 use crate::faults::{Fault, Faults, report_refused_declarations};
 use crate::handle;
 use crate::layout::Width;
@@ -345,7 +347,8 @@ pub(crate) struct Main<P: Plugin, H> {
 /// thread holds none of it.
 struct OnThread {
     /// Ticks the plugin's parts before each of its idles and each of its
-    /// activations, and gives each activation learn's audio side.
+    /// activations, and gives each activation learn's audio side. It keeps
+    /// them for the instance's life, so the plugin may drop them.
     driver: Driver,
     /// The timer that ticks the instance.
     #[cfg(hapto_native_format)]
@@ -514,7 +517,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     ///
     /// # Panics
     ///
-    /// As [`new`](Self::new).
+    /// As [`new`](Self::new), and when the plugin dropped parts that have
+    /// work for a tick ([`Driver::has_work`]), because an engine bound to
+    /// no thread holds no driver to tick them. The line it writes first
+    /// tells the author to keep the parts, which makes the plugin one that
+    /// is bound to its thread.
     #[cfg(feature = "cabi")]
     pub(crate) fn new_unbound(host: Option<H>, patience: &'static dyn Patience) -> Box<Self>
     where
@@ -522,6 +529,15 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         H: Send,
     {
         Self::build(host, |main| {
+            let on_thread = main.on_thread.as_ref();
+            if on_thread.is_some_and(|on_thread| on_thread.driver.has_work()) {
+                report_unticked_parts(P::INFO.name);
+                panic!(
+                    "{}: nothing would tick the parts that the plugin dropped, so keep the \
+                     `Parts` in a field",
+                    P::INFO.name
+                );
+            }
             let main = Main {
                 on_thread: None,
                 ..main
@@ -535,13 +551,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             // driver, the editor's parts, the timer slot and the editors, is
             // in `on_thread`, which is `None` here and stays so:
             // `start_timer` starts no timer without it, and `editor` hands
-            // out none. The driver and the editor's parts that `build` made
-            // stay in the shadowed `main` above and drop as this closure
-            // returns, on the thread that made them. `build` hands the parts
-            // to the plugin on this thread and keeps only the editor's
-            // parts, a clone of their UI handle. The state goes from thread
-            // to thread one loan at a time, and drops wherever the engine
-            // does.
+            // out none. `build` hands the parts to the plugin on this thread.
+            // It keeps the driver, which holds what the tick needs of them,
+            // and the editor's parts, which hold a clone of their UI handle.
+            // Both stay in the shadowed `main` above and drop as this closure
+            // returns, on the thread that made them, and what the driver held
+            // of the parts drops with it. The state goes from thread to
+            // thread one loan at a time, and drops wherever the engine does.
             unsafe { MainThread::unbound(main, patience) }
         })
     }
@@ -554,7 +570,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             report_refused_declarations(P::INFO.name, &error);
             panic!("{}: a declaration was refused: {error}", P::INFO.name)
         });
-        // Only what is `Send` is kept here: the parts go to the plugin.
+        // The set, the saved state and the mailbox are `Send`, so the engine
+        // keeps them however it is bound. The driver keeps what the tick
+        // needs of the parts, and the plugin gets the parts themselves.
         let set = Arc::clone(parts.set());
         let saved = Arc::clone(parts.saved());
         let mailbox = Arc::clone(parts.mailbox());
@@ -566,9 +584,6 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         #[cfg(hapto_editor)]
         let editor_parts = EditorParts::of(&parts);
         let plugin = P::new(params, parts);
-        // Read here too, because an engine bound to no thread keeps no
-        // driver to read it at a tick.
-        let lost_parts = driver.take_lost();
         let layout = const { first_width::<P>() };
         let answers = Answers::new(layout, &plugin);
         let mut played = played_room::<P, H>();
@@ -618,9 +633,6 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             main: bind(main),
         });
         assert_send_sync(&*engine);
-        if lost_parts {
-            engine.faults.record(Fault::LostParts);
-        }
         engine
     }
 
@@ -930,9 +942,6 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 match &main.on_thread {
                     Some(on_thread) => {
                         on_thread.driver.tick();
-                        if on_thread.driver.take_lost() {
-                            self.faults.record(Fault::LostParts);
-                        }
                         // The calls run the closures that the plugin's
                         // handles sent, after them.
                         #[cfg(hapto_editor)]

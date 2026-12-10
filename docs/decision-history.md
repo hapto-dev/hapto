@@ -845,6 +845,40 @@ processor.
 The owner confirmed the decision on 2026-11-12 as built, the line a refused
 declaration writes included.
 
+On 2026-12-09, after the audit of the page's learn menu (D134) found that the
+example gain kept its parts in a field that it never read, the owner chose to
+have the engine keep the parts alive, in place of the weak link agreed on
+2026-11-11. A plugin that dropped its parts, or kept them in no field, had lost
+learn, undo and its saved values with no error. Built the same day. The driver
+now holds what the tick needs, and the engine keeps its driver for the
+instance's life, so that state lives as long as the instance. In a test it
+lives as long as the test's driver.
+
+Three reviewers audited the change the same day, one each for the Rust code's
+correctness, design and docs, and tests. They found that a `Send` plugin that
+dropped its parts was still not ticked through the C interface, because its
+engine is bound to no thread and holds no driver, while the docs now said that
+every plugin's parts are ticked. They found copies of the old rule in the docs,
+a wrong reason for the weak `Maker`, test plugins that kept their parts only
+for the old rule, and tests that missed the engine's ticks of dropped parts, a
+leak at the instance's end and a cycle through learn's targets. All were
+fixed, and the owner chose these:
+
+- The C interface refuses a `Send` plugin whose dropped parts have work for a
+  tick, with a line that tells the author to keep the parts, in place of
+  binding its engine to the creating thread or only documenting the loss.
+- The test plugins that kept their parts only for the old rule drop them, in
+  place of a later change.
+
+Before the change reached `main`, the learn menu's pull request (#123) merged
+with a stopgap from its other reviewer: until the engine kept the parts alive,
+a plugin that dropped parts with undo, learn or a saved value in them was a
+fault of its instance, `Fault::LostParts`, and a `Send` plugin under the C
+interface counted it as the instance was made. On 2026-12-10 the owner kept the
+C interface's refusal and dropped the fault, because no other plugin can lose
+its parts once the engine keeps them, and a mistake in a plugin's source fails
+the first time it runs.
+
 ### D92. When a saved plain value is captured
 
 [The decision](decisions.md#d92-when-a-saved-plain-value-is-captured)
@@ -986,6 +1020,9 @@ join the parts only through a weak link, because the parts are made before
 Changed on 2026-12-07, when commands became the plugin's methods (D126). The
 editor's parts came to carry the calls that wait for the plugin's tick, so a
 page calls the plugin's methods through them.
+
+On 2026-12-09 the record's Open item on learn in the editor's parts closed,
+because D134 put learn there.
 
 ### D101. The VST3 editor view
 

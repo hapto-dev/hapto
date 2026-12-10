@@ -93,7 +93,7 @@ fn probe<R>(f: impl FnOnce(&mut ProbeState) -> R) -> R {
     PROBE.with(|state| f(&mut state.borrow_mut()))
 }
 
-/// Keeps its parts, and ticks them.
+/// Keeps its parts, which it reads.
 struct Probe {
     parts: Parts,
     program: ProgramParams,
@@ -1582,19 +1582,20 @@ fn an_unbound_instance_holds_no_driver_and_no_timer() {
     assert_eq!(bound.release(), crate::engine::Release::Free);
 }
 
-/// A `Send` plugin that saves a label, whose parts it can't keep.
-struct Saver;
+/// Turns learn on and drops its parts, so it is `Send`.
+struct SendLearner;
 
-impl Plugin for Saver {
-    const INFO: PluginInfo = Probe::INFO;
+impl Plugin for SendLearner {
+    const INFO: PluginInfo = PluginInfo {
+        midi_input: true,
+        ..Probe::INFO
+    };
     type Params = Table;
     type Processor = Through;
 
     fn new(_: Table, mut parts: Parts) -> Self {
-        parts
-            .saved_value("label", String::new())
-            .expect("a free key");
-        Saver
+        parts.midi_learn(hapto_learn::Config::default());
+        SendLearner
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Through {
@@ -1603,30 +1604,65 @@ impl Plugin for Saver {
 }
 
 #[test]
-fn an_unbound_instance_counts_the_parts_its_plugin_dropped_with_a_saved_value() {
-    let unbound = Instance::<Saver>::new_unbound(None, &crate::engine::LOAN_WAIT);
-    assert_eq!(unbound.faults(), 1, "no tick reads the parts there");
-    assert_eq!(unbound.release(), crate::engine::Release::Free);
-    let unused = Instance::<Mover>::new_unbound(None, &crate::engine::LOAN_WAIT);
-    assert_eq!(unused.faults(), 0, "parts with nothing to tick");
-    assert_eq!(unused.release(), crate::engine::Release::Free);
+fn the_c_interface_refuses_a_send_plugin_whose_dropped_parts_have_work() {
+    written();
+    // The table that `export_cabi!` picks for a `Send` plugin, as the JUCE
+    // adapter calls it.
+    let table = super::plugin_moving::<SendLearner>();
+    // SAFETY: the table's own entry point, with no host, which it allows.
+    let instance = unsafe { (table.create)(std::ptr::null()) };
+    assert!(instance.is_null(), "the instance is refused");
+    let lines = written();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Keep the `Parts` in a field")),
+        "the line says what to change: {lines:?}"
+    );
+    // Bound to its thread, as a plugin that keeps its parts is, the same
+    // plugin's learn works.
+    let bound = Instance::<SendLearner>::new(None);
+    let main = bound.main().expect("bound here");
+    assert!(bound.activate(&main, crate::engine::Setup::FALLBACK, Width::STEREO));
+    drop(main);
+    assert_eq!(
+        bound.holds_learn_audio(),
+        Some(true),
+        "the driver keeps the parts"
+    );
+    assert_eq!(bound.release(), crate::engine::Release::Free);
 }
 
 #[test]
-fn an_unbound_instance_takes_no_audio_side_of_learn() {
-    let unbound = Instance::<Mover>::new_unbound(None, &crate::engine::LOAN_WAIT);
-    let main = unbound.main().expect("lent here");
-    assert!(unbound.activate(&main, crate::engine::Setup::FALLBACK, Width::STEREO));
-    drop(main);
-    assert_eq!(unbound.holds_learn_audio(), Some(false));
-    assert_eq!(unbound.release(), crate::engine::Release::Free);
+fn learn_undo_a_saved_value_or_a_parameter_made_at_run_time_is_work_for_a_tick() {
+    let parts = || {
+        Parts::for_plugin::<SendLearner>()
+            .expect("valid declarations")
+            .1
+    };
+    let has_work = |parts: &Parts| crate::Driver::of(parts).has_work();
+    assert!(!has_work(&parts()), "nothing turned on");
+    let mut learn = parts();
+    learn.midi_learn(hapto_learn::Config::default());
+    assert!(has_work(&learn), "learn");
+    let mut undo = parts();
+    let _history = undo.undo(hapto_undo::Bound::default());
+    assert!(has_work(&undo), "undo");
+    let mut saved = parts();
+    let _label = saved
+        .saved_value("label", String::from("Untitled"))
+        .expect("a free key");
+    assert!(has_work(&saved), "a saved value");
+    let made = parts();
+    let _trim = made.add(
+        "",
+        hapto_params::FloatDecl::new("trim", "Trim", 0.0..=1.0, 1.0),
+    );
+    assert!(has_work(&made), "a parameter made at run time");
 }
 
-/// Keeps its parts with learn on, so each activation takes learn's audio
-/// side.
-struct Learner {
-    _parts: Parts,
-}
+/// Turns learn on, so each activation takes learn's audio side.
+struct Learner;
 
 impl Plugin for Learner {
     const INFO: PluginInfo = PluginInfo {
@@ -1638,7 +1674,7 @@ impl Plugin for Learner {
 
     fn new(_: Table, mut parts: Parts) -> Self {
         parts.midi_learn(hapto_learn::Config::default());
-        Learner { _parts: parts }
+        Learner
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Through {
@@ -1697,11 +1733,9 @@ impl hapto_session::Participant for Restored {
     }
 }
 
-/// Keeps its parts and a participant, and has its host load a block and
-/// tick it from inside its activation, as a host's nested message loop
-/// would.
+/// Keeps a participant, and has its host load a block and tick it from
+/// inside its activation, as a host's nested message loop would.
 struct Busy {
-    _parts: Parts,
     _participant: Rc<RefCell<Restored>>,
     _registration: hapto_session::Registration,
 }
@@ -1718,7 +1752,6 @@ impl Plugin for Busy {
             .register("zoom", &participant)
             .expect("registered");
         Busy {
-            _parts: parts,
             _participant: participant,
             _registration: registration,
         }
@@ -1776,11 +1809,9 @@ thread_local! {
     static SELF_ACTIVATING_ZOOM: Rc<RefCell<Option<Json>>> = Rc::default();
 }
 
-/// Keeps its parts and a participant, and has its host load a block and
-/// activate it from inside its first idle, as a host's nested message loop
-/// would.
+/// Keeps a participant, and has its host load a block and activate it from
+/// inside its first idle, as a host's nested message loop would.
 struct SelfActivating {
-    _parts: Parts,
     _participant: Rc<RefCell<Restored>>,
     _registration: hapto_session::Registration,
 }
@@ -1797,7 +1828,6 @@ impl Plugin for SelfActivating {
             .register("zoom", &participant)
             .expect("registered");
         SelfActivating {
-            _parts: parts,
             _participant: participant,
             _registration: registration,
         }

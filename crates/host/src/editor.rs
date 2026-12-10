@@ -237,9 +237,9 @@ impl EditorParts {
     }
 
     /// Returns whether the plugin has turned learn on
-    /// ([`Parts::midi_learn`]), while its parts are alive. It tells learn
-    /// that is off from learn that is borrowed, for which
-    /// [`with_learn`](Self::with_learn) also returns `None`.
+    /// ([`Parts::midi_learn`]). It tells learn that is off from learn that is
+    /// borrowed, for which [`with_learn`](Self::with_learn) also returns
+    /// `None`.
     ///
     /// Thread: main.
     pub fn has_learn(&self) -> bool {
@@ -248,10 +248,11 @@ impl EditorParts {
 
     /// Runs `f` on learn's main-thread side and returns its result, or
     /// returns `None` if the plugin hasn't turned learn on
-    /// ([`Parts::midi_learn`]), its parts are gone, or learn is borrowed, as
-    /// while the plugin holds the guard that [`Parts::learn`] returns. An
-    /// editor arms learn on a control, forgets the control's mapping and
-    /// shows its state this way.
+    /// ([`Parts::midi_learn`]) or learn is borrowed, as while the plugin
+    /// holds the guard that [`Parts::learn`] returns. An editor arms learn on
+    /// a control, forgets the control's mapping and shows its state this way.
+    /// In a test that keeps neither the parts nor a [`Driver`](crate::Driver),
+    /// it also returns `None` once the parts are gone.
     ///
     /// Thread: main.
     ///

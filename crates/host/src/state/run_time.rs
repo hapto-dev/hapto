@@ -240,6 +240,12 @@ impl RunTimeSaved {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether no parameter made at run time has a path here.
+    #[cfg(feature = "cabi")]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lock().paths.is_empty()
+    }
+
     /// The values the last load holds under `scope`, for a declare there,
     /// and the count of loads they come from, which the declare's
     /// [`name`](Self::name) records. The lookup owns what it reads, since

@@ -215,15 +215,13 @@ fn an_idle_tick_with_ten_thousand_parameters_made_at_run_time_does_not_allocate(
     );
 }
 
-/// A plugin that keeps its parts, with undo and learn on, so the engine
-/// ticks them.
+/// A plugin with undo and learn on, so each tick of the engine has their
+/// work to do.
 #[cfg(any(all(feature = "cabi", feature = "test-host"), feature = "standalone"))]
-struct Kept {
-    _parts: Parts,
-}
+struct UndoAndLearn;
 
 #[cfg(any(all(feature = "cabi", feature = "test-host"), feature = "standalone"))]
-impl Plugin for Kept {
+impl Plugin for UndoAndLearn {
     const INFO: PluginInfo = Listening::INFO;
     type Params = Gain;
     type Processor = Silent;
@@ -231,7 +229,7 @@ impl Plugin for Kept {
     fn new(_: Gain, mut parts: Parts) -> Self {
         parts.undo(Bound::default());
         parts.midi_learn(Config::default());
-        Kept { _parts: parts }
+        UndoAndLearn
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Silent {
@@ -242,23 +240,20 @@ impl Plugin for Kept {
 #[cfg(all(feature = "cabi", feature = "test-host"))]
 #[test]
 fn an_idle_tick_through_the_engine_does_not_allocate() {
-    let host = hapto_host::cabi::TestHost::<Kept>::new();
+    let host = hapto_host::cabi::TestHost::<UndoAndLearn>::new();
     host.idle();
-    assert_no_allocations(
-        "the engine's idle ticks of a plugin that keeps its parts",
-        || {
-            for _ in 0..64 {
-                host.idle();
-            }
-        },
-    );
+    assert_no_allocations("the engine's idle ticks with undo and learn on", || {
+        for _ in 0..64 {
+            host.idle();
+        }
+    });
     assert_eq!(host.faults(), 0);
 }
 
 #[cfg(all(feature = "cabi", feature = "test-host"))]
 #[test]
 fn a_block_through_the_engine_with_learn_on_does_not_allocate() {
-    let host = hapto_host::cabi::TestHost::<Kept>::new();
+    let host = hapto_host::cabi::TestHost::<UndoAndLearn>::new();
     assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
     let (mut left, mut right) = (vec![0.25f32; 600], vec![-0.25f32; 600]);
     host.process_in_place(&mut [&mut left, &mut right], 256);
@@ -276,9 +271,7 @@ fn a_block_through_the_engine_with_learn_on_does_not_allocate() {
 /// A plugin with learn on, a controller mapped and its target armed, which
 /// sends what it reads back out.
 #[cfg(all(feature = "cabi", feature = "test-host"))]
-struct Learned {
-    _parts: Parts,
-}
+struct Learned;
 
 #[cfg(all(feature = "cabi", feature = "test-host"))]
 impl Plugin for Learned {
@@ -296,7 +289,7 @@ impl Plugin for Learned {
         let volume = Mapping::new(Source::any(Control::Cc(7)));
         parts.learn().map(gain, volume).expect("legal");
         parts.learn().arm(gain, Takes::CONTROLLER).expect("known");
-        Learned { _parts: parts }
+        Learned
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Echo {
@@ -702,7 +695,7 @@ fn vst3_midi_blocks<P: Plugin>(what: &str) {
 fn a_block_through_the_standalone_exporter_does_not_allocate() {
     use hapto_host::standalone::{MAX_CHANNELS, Standalone, StandaloneBlock};
 
-    let app = Standalone::<Kept>::new();
+    let app = Standalone::<UndoAndLearn>::new();
     let mut audio = app.audio();
     let input = vec![0.25f32; 600];
     let (mut left, mut right) = (vec![0.0f32; 600], vec![0.0f32; 600]);

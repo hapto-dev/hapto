@@ -57,9 +57,6 @@ pub struct GainParams {
 /// The plugin, on the main thread.
 #[derive(Debug)]
 pub struct Gain {
-    /// Kept for the plugin's life, because the engine ticks the parts, and
-    /// with them learn, undo and the saved label, only while they're alive.
-    _parts: Parts,
     params: GainParams,
     history: History,
     values: GainValues,
@@ -124,8 +121,9 @@ impl Plugin for Gain {
             .expect("a free key");
         history.enroll(&label, "Rename").expect("a new value");
 
+        // Hapto keeps the parts for the instance's life, so the gain keeps
+        // only the handles that it reads.
         Gain {
-            _parts: parts,
             params,
             history,
             values: GainValues { label },
