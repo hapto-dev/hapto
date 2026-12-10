@@ -152,6 +152,7 @@ mod view {
             layouts: &[Width::STEREO],
             midi_input: false,
             midi_output: false,
+            note_controllers: &[],
         };
         type Params = ();
         type Processor = Silent;

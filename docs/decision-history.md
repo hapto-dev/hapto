@@ -2382,6 +2382,53 @@ Both were fixed. It also
 found that a participant registered through `Parts::session` stops with the
 parts and isn't counted, which D134's Open list now holds.
 
+### D130. The per-note controllers a plugin reads
+
+[The decision](decisions.md#d130-the-per-note-controllers-a-plugin-reads)
+
+Planned on 2026-12-08, once Hapto's own VST3 bindings had brought in SDK 3.8.1
+(#111). Its note expression types include MIDI 2.0's per-note controllers, and
+until then a host could send a note only VST3's six note expressions. Before
+the build, the owner chose:
+
+- Only the per-note controllers that a plugin declares are listed, in place of
+  all 512 of VST3's types, or every controller that MIDI 2.0 defines and the
+  six don't stand for with all 256 assignable ones.
+- The declaration is a field of `PluginInfo`, beside `midi_input`, in place of
+  a const of `Plugin` with a default, so what a plugin takes is declared in one
+  place, though a `PluginInfo` written out field by field must add it.
+- The six keep the registered controllers that they stand for, so none is
+  listed twice.
+
+Built the same day. The names of the registered controllers come from the UMP
+specification's table and, for playing position (12), from the orchestral
+articulation profile, which VST3 3.8.1 names too. They went into `hapto-midi`
+as `controller::per_note_name`, and a note's controller now shows that name in
+its line, since MIDI 1.0's controller 12 is effect control 1. A reserved
+number, an empty title, a controller declared twice and a declaration without
+MIDI input fail the build, as a layout that no exporter takes does. The MIDI
+probe declares the modulation and turns it into vibrato, so a check by hand
+can hear it.
+
+An audit by three reviewers, the same day, found that the piano profile
+defines registered per-note controllers 13 to 15, the key, hammer and damper
+positions, which the build refused as reserved. It found that the rests sat
+in `hapto-host`, apart from the names, and that their rule left sound
+controllers 71 to 78 at 0, where General MIDI 2 reads the centre as the sound
+unchanged and Hapto's brightness already rests. Both were fixed:
+`per_note_default` in `hapto-midi` holds each rest beside its name, and
+`NoteController::with_default`, after Hapto's other options, replaced a flag
+for the centre that couldn't say that a controller rests at full. The audit
+also found that nothing compiled a refusal through an exporter's macro, so
+doc tests now do, and that the out path's comments still said that VST3 has
+no type for an assignable controller. A declared controller that the plugin
+sends is still lost on the way out, which the record leaves open, as it does
+VST 3.8's note expression with a 64-bit value.
+
+The build found that `Poly` keeps no assignable per-note controller, nor
+playing position or the piano profile's positions, so a voice can't read them,
+which the record leaves open.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

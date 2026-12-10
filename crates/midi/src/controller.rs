@@ -526,3 +526,94 @@ pub fn name(number: u8) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// Returns a registered per-note controller's name in MIDI 2.0, or `None` if
+/// MIDI 2.0 reserves its number.
+///
+/// The names come from the UMP specification's table of registered per-note
+/// controllers, the orchestral articulation profile's playing position (12),
+/// and the piano profile's key, hammer and damper positions (13 to 15). Most
+/// mean what MIDI 1.0's controller of the same number means, as brightness
+/// (74) does, but the pitch (3) and 12 to 15 don't.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_midi::controller;
+///
+/// assert_eq!(controller::per_note_name(74), Some("Brightness"));
+/// assert_eq!(controller::per_note_name(12), Some("Playing Position"));
+/// // MIDI 1.0's controller 64 is the sustain pedal, which no note has.
+/// assert_eq!(controller::per_note_name(64), None);
+/// ```
+pub const fn per_note_name(number: u8) -> Option<&'static str> {
+    match registered_per_note(number) {
+        Some((name, _)) => Some(name),
+        None => None,
+    }
+}
+
+/// Returns the value from 0 to 1 that a registered per-note controller rests
+/// at before a message sets it, or `None` if MIDI 2.0 reserves its number or
+/// the controller is the pitch (3), which rests at its note's own pitch.
+///
+/// - Balance (8) and pan (10) rest at the centre.
+/// - Playing position (12) rests at the centre, as the orchestral
+///   articulation profile sets it.
+/// - Sound controllers 71 to 78 rest at the centre, which General MIDI 2
+///   reads as the sound unchanged, as [`BRIGHTNESS`] does.
+/// - Volume (7) and expression (11) rest at full.
+/// - The others rest at 0.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_midi::controller;
+///
+/// assert_eq!(controller::per_note_default(12), Some(0.5));
+/// assert_eq!(controller::per_note_default(1), Some(0.0));
+/// assert_eq!(controller::per_note_default(3), None);
+/// ```
+pub const fn per_note_default(number: u8) -> Option<f32> {
+    match registered_per_note(number) {
+        Some((_, default)) => default,
+        None => None,
+    }
+}
+
+/// Returns a registered per-note controller's name and the value it rests
+/// at, or `None` for a number that MIDI 2.0 reserves.
+const fn registered_per_note(number: u8) -> Option<(&'static str, Option<f32>)> {
+    const ZERO: Option<f32> = Some(0.0);
+    const CENTRE: Option<f32> = Some(0.5);
+    const FULL: Option<f32> = Some(1.0);
+    Some(match number {
+        1 => ("Modulation", ZERO),
+        2 => ("Breath", ZERO),
+        3 => ("Pitch 7.25", None),
+        7 => ("Volume", FULL),
+        8 => ("Balance", CENTRE),
+        10 => ("Pan", CENTRE),
+        11 => ("Expression", FULL),
+        12 => ("Playing Position", CENTRE),
+        13 => ("Key Position", ZERO),
+        14 => ("Hammer Position", ZERO),
+        15 => ("Damper Position", ZERO),
+        70 => ("Sound Variation", ZERO),
+        71 => ("Timbre", CENTRE),
+        72 => ("Release Time", CENTRE),
+        73 => ("Attack Time", CENTRE),
+        74 => ("Brightness", CENTRE),
+        75 => ("Decay Time", CENTRE),
+        76 => ("Vibrato Rate", CENTRE),
+        77 => ("Vibrato Depth", CENTRE),
+        78 => ("Vibrato Delay", CENTRE),
+        79 => ("Sound Controller 10", ZERO),
+        91 => ("Reverb Send", ZERO),
+        92 => ("Effects 2 Depth", ZERO),
+        93 => ("Chorus Send", ZERO),
+        94 => ("Effects 4 Depth", ZERO),
+        95 => ("Effects 5 Depth", ZERO),
+        _ => return None,
+    })
+}

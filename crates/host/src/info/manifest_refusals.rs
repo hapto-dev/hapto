@@ -58,8 +58,9 @@ struct FieldTheManifestGives;
 /// };
 /// ```
 ///
-/// `layouts` is the one field that may be left out: it is empty then, as a
-/// processor in a typed layout needs it.
+/// `layouts` and `note_controllers` may be left out, and each is empty then,
+/// because a processor in a typed layout lists no width and most plugins read
+/// no per-note controller.
 ///
 /// ```
 /// use hapto_host::PluginInfo;
@@ -69,5 +70,6 @@ struct FieldTheManifestGives;
 ///     midi_output: false,
 /// };
 /// assert!(INFO.layouts.is_empty());
+/// assert!(INFO.note_controllers.is_empty());
 /// ```
 struct FieldInNeither;

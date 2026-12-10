@@ -128,3 +128,75 @@ fn a_keys_pressure_that_no_host_named_reaches_the_note_on_it() {
     let (_, pressed, _) = play(&host, &[packet(0, 0x20A0_3C7F)]);
     assert!(pressed > unpressed * 1.2, "{unpressed} then {pressed}");
 }
+
+/// Plays `blocks` blocks, `midi_in` in the first, and returns the left
+/// channel's samples.
+fn render(host: &TestHost<MidiProbe>, midi_in: &[HaptoPacket], blocks: usize) -> Vec<f32> {
+    let mut samples = Vec::with_capacity(blocks * FRAMES);
+    for block in 0..blocks {
+        let (mut left, mut right) = ([0.0_f32; FRAMES], [0.0_f32; FRAMES]);
+        let mut out = [HaptoPacket::NONE; 16];
+        let midi = MidiBlock {
+            midi_in: if block == 0 { midi_in } else { &[] },
+            midi_out: &mut out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        host.process_with_midi(&mut [&mut left[..], &mut right[..]], FRAMES, midi);
+        samples.extend_from_slice(&left);
+    }
+    samples
+}
+
+/// Returns the frames between each pair of the sine's rising zero
+/// crossings, each crossing placed between its samples.
+fn periods(samples: &[f32]) -> Vec<f64> {
+    let crossings: Vec<f64> = samples
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[0] < 0.0 && pair[1] >= 0.0)
+        .map(|(at, pair)| at as f64 + f64::from(pair[0] / (pair[0] - pair[1])))
+        .collect();
+    crossings.windows(2).map(|pair| pair[1] - pair[0]).collect()
+}
+
+#[test]
+fn a_note_s_modulation_swings_its_pitch_by_half_a_semitone_at_most() {
+    // A4 at 48 kHz, a cycle every 109.09 frames, for half a second, long
+    // enough for the vibrato to swing both ways twice.
+    let cycle = 48_000.0 / 440.0;
+    let a4 = packets([(0, NoteOn::new(Key::A4, 1.0).into())]);
+    let plain = periods(&render(&running(), &a4, 100));
+    assert!(plain.len() > 200, "{} cycles", plain.len());
+    assert!(
+        plain.iter().all(|period| (period - cycle).abs() < 0.05),
+        "no vibrato without modulation"
+    );
+    // The key's own modulation (registered per-note controller 1) at full.
+    let modulated = [
+        a4[0],
+        HaptoPacket {
+            frame: 0,
+            words: [0x4000_4501, u32::MAX, 0, 0],
+        },
+    ];
+    let swung = periods(&render(&running(), &modulated, 100));
+    let (shortest, longest) = swung
+        .iter()
+        .fold((f64::MAX, 0.0_f64), |(low, high), &period| {
+            (low.min(period), high.max(period))
+        });
+    let reach = 2.0_f64.powf(0.5 / 12.0);
+    assert!(
+        shortest < cycle / reach * 1.005,
+        "the pitch rises: {shortest}"
+    );
+    assert!(
+        longest > cycle * reach / 1.005,
+        "the pitch falls: {longest}"
+    );
+    assert!(
+        shortest > cycle / reach - 0.1 && longest < cycle * reach + 0.1,
+        "half a semitone at most: {shortest} to {longest}"
+    );
+}

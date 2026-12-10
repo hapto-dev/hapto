@@ -125,6 +125,7 @@ impl Plugin for Probe {
         layouts: &[],
         midi_input: false,
         midi_output: false,
+        note_controllers: &[],
     };
     type Params = Gain;
     type Processor = Adder;

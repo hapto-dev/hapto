@@ -78,6 +78,7 @@ impl Plugin for Tone {
         layouts: &[],
         midi_input: false,
         midi_output: false,
+        note_controllers: &[],
     };
     const COMMANDS: Commands<Self> = Commands::methods();
     const VALUES: Values = Values::fields::<ToneValues>();

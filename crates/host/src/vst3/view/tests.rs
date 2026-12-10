@@ -180,6 +180,7 @@ const fn info(name: &'static str) -> PluginInfo {
         layouts: &[Width::STEREO],
         midi_input: false,
         midi_output: false,
+        note_controllers: &[],
     }
 }
 

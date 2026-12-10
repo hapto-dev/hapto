@@ -35,6 +35,7 @@ use ::vst3::Steinberg::Vst::{
 #[cfg(test)]
 use ::vst3::Steinberg::Vst::{
     INoteExpressionController, INoteExpressionControllerTrait, NoteExpressionTypeInfo,
+    NoteExpressionTypeInfo_::NoteExpressionTypeFlags_,
 };
 use ::vst3::Steinberg::{
     FIDString, IBStream, IBStreamTrait, IPluginBaseTrait, TBool, int8, int32, int64,
@@ -1052,6 +1053,58 @@ impl<P: Plugin> TestHost<P> {
     /// VST3 type and title.
     #[cfg(test)]
     pub(crate) fn note_expressions(&self, channel: i16) -> Vec<(u32, String)> {
+        self.expression_infos(channel)
+            .iter()
+            .map(|info| (info.typeId, wide(&info.title)))
+            .collect()
+    }
+
+    /// Returns where each note expression that the plugin offers on
+    /// `channel` rests, as VST3 type, default value and whether it is
+    /// bipolar.
+    #[cfg(test)]
+    pub(crate) fn note_expression_rests(&self, channel: i16) -> Vec<(u32, f64, bool)> {
+        let bipolar = NoteExpressionTypeFlags_::kIsBipolar as int32;
+        self.expression_infos(channel)
+            .iter()
+            .map(|info| {
+                let centred = info.flags & bipolar != 0;
+                (info.typeId, info.valueDesc.defaultValue, centred)
+            })
+            .collect()
+    }
+
+    /// Returns the plugin's answer when the host asks for the info of note
+    /// expression `index` on `bus` and `channel`, with room for the info or,
+    /// without `room`, a null pointer.
+    #[cfg(test)]
+    pub(crate) fn note_expression_answer(
+        &self,
+        bus: i32,
+        channel: i16,
+        index: i32,
+        room: bool,
+    ) -> tresult {
+        let Some(expressions) = self.controller.cast::<INoteExpressionController>() else {
+            return kNoInterface;
+        };
+        // SAFETY: all zeros is a valid info, which the call may overwrite.
+        let mut info: NoteExpressionTypeInfo = unsafe { std::mem::zeroed() };
+        let pointer = if room {
+            &raw mut info
+        } else {
+            std::ptr::null_mut()
+        };
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and `pointer` is null or valid for writing one info
+        // during the call.
+        unsafe { expressions.getNoteExpressionInfo(bus, channel, index, pointer) }
+    }
+
+    /// Returns the info of each note expression that the plugin offers on
+    /// `channel`.
+    #[cfg(test)]
+    fn expression_infos(&self, channel: i16) -> Vec<NoteExpressionTypeInfo> {
         let Some(expressions) = self.controller.cast::<INoteExpressionController>() else {
             return Vec::new();
         };
@@ -1067,7 +1120,7 @@ impl<P: Plugin> TestHost<P> {
                 // during the call.
                 let read =
                     unsafe { expressions.getNoteExpressionInfo(0, channel, index, &mut info) };
-                (read == kResultOk).then(|| (info.typeId, wide(&info.title)))
+                (read == kResultOk).then_some(info)
             })
             .collect()
     }

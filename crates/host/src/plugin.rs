@@ -152,6 +152,7 @@ use crate::values::Values;
 ///         layouts: &[],
 ///         midi_input: false,
 ///         midi_output: false,
+///         note_controllers: &[],
 ///     };
 ///     type Params = GainParams;
 ///     type Processor = Level;
@@ -381,6 +382,7 @@ pub trait Plugin: Sized + 'static {
     /// #       layouts: &[],
     /// #       midi_input: true,
     /// #       midi_output: false,
+    /// #       note_controllers: &[],
     /// #   };
     ///     type Params = SynthParams;
     ///     type Processor = Voices;
@@ -533,6 +535,7 @@ pub trait Plugin: Sized + 'static {
     /// #       layouts: &[],
     /// #       midi_input: false,
     /// #       midi_output: false,
+    /// #       note_controllers: &[],
     /// #   };
     ///     type Params = GainParams;
     ///     type Processor = Level;
@@ -621,6 +624,7 @@ pub trait Plugin: Sized + 'static {
     /// #       layouts: &[],
     /// #       midi_input: false,
     /// #       midi_output: false,
+    /// #       note_controllers: &[],
     /// #   };
     ///     const COMMANDS: Commands<Self> = Commands::methods();
     ///     type Params = ();

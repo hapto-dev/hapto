@@ -655,7 +655,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d59-the-shape-of-the-vst3-exporter)
 
 - `crates/host/src/vst3/component/midi_out.rs`: module, `Out`, `write_events`, `off_the_first_group`, `native`, `expression`, `midi_1`, `system_event`, `midi_1_event`, `sysex`
-- `crates/host/src/vst3/component/midi.rs`: `volume_of_expression`, `expression_of_volume`
+- `crates/host/src/vst3/component/expression.rs`: module, `EXPRESSIONS`, `Expression`, `Expression::by_controller`, `Expression::value`, `Curve`, `volume_of_expression`, `expression_of_volume`, `semitones_of_tuning`, `tuning_of_semitones`, `offers_expressions`
 - test `crates/host/src/vst3/tests/midi_out.rs`: module, `pan_vibrato_and_expression_go_back_out_as_they_came`, `what_a_plugin_sends_on_a_group_past_the_first_is_dropped_and_counted`, `what_the_host_was_sent_keeps_its_sysex_after_a_block_on_an_audio_side`
 - `crates/host/src/vst3/component/midi.rs`: module, `read_events`, `note_on`, `note_off`, `RELEASE_VELOCITY`, `expression`, `Notes`, `Notes::end`, `sysex`, `push_legacy`, `system_data`, `SYSTEM`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives`, `a_synth_s_bank_dump_arrives_and_the_longest_sysex_does_too`, `a_sysex_that_leaves_no_room_for_the_events_after_it_is_dropped_and_they_arrive`, `a_sysex_of_a_mebibyte_is_refused_before_a_packet_is_built`
@@ -1490,11 +1490,11 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/process.rs`: `pieces`
 - `crates/host/src/info.rs`: `widths`, `offered`, `PluginInfo`
 - `crates/host/src/plugin.rs`: `Processor`
-- `crates/macros/src/manifest.rs`: `default_layouts`
+- `crates/macros/src/manifest.rs`: `left_out`, `EMPTY_UNLESS_GIVEN`
 - test `crates/audio/tests/audio.rs`: module, `stereo_frames_come_in_time_order_left_then_right`, `new_refuses_a_count_the_layout_does_not_fix`, `a_typed_layout_lends_its_audio_to_code_for_any_layout`, `peak_is_nan_when_a_sample_is`, `a_bus_hands_its_channels_out_by_place`, `a_bus_frame_holds_each_of_its_channels_in_order`, `the_widest_bus_s_frame_holds_all_sixteen_channels_in_order`, `a_bus_holds_the_larger_of_its_counts`
 - test `crates/audio/tests/alloc_gate.rs`: `walking_audio_allocates_nothing`
 - test `crates/audio/benches/iai.rs`: module, `gain_by_frame`, `gain_by_channel`, `gain_in_one_call`, `a_mono_source_into_every_channel`
-- test `crates/macros/src/manifest.rs`: `layouts_left_out_are_empty`
+- test `crates/macros/src/manifest.rs`: `layouts_and_note_controllers_left_out_are_empty`
 - test `crates/host/src/info/manifest_refusals.rs`: `FieldInNeither`
 - test `crates/host/src/info.rs`: `widths_listed_beside_a_typed_layout_are_refused`, `any_layout_with_no_width_listed_is_refused`, `a_width_of_more_channels_than_audio_holds_is_refused`
 - test `crates/host/src/cabi/tests.rs`: `a_typed_bus_wider_out_than_in_plays_at_its_own_width`
@@ -1983,6 +1983,33 @@ move its line here; when a decision gains code, add one.
 - test `page/test/channel.test.ts`: `takes the command's messages in order, before the call resolves`, `stays open after the call until the native side ends it`, `a message before the snapshot is an earlier page's, and reaches no channel`
 - `.github/workflows/ci.yml`: `The engine with the C interface alone`
 - test `crates/host/tests/async_commands.rs`: `a_load_streams_its_progress_decodes_away_and_keeps_at_a_tick`, `a_plain_commands_messages_reach_the_page_before_its_result`, `a_channel_kept_past_the_result_still_reaches_the_page`, `a_channel_whose_page_is_gone_closes_and_its_sends_fail`, `a_closure_at_the_tick_runs_as_a_command_does`, `a_reply_that_is_a_closure_closes_the_channels_it_cannot_take`, `a_panic_before_a_wait_in_a_closure_or_in_a_posted_closure_counts_a_fault`, `a_closure_sent_after_the_instance_ended_returns_ended`, `the_end_of_the_instance_aborts_its_async_commands`, `a_thread_of_the_plugins_own_sends_its_tick_a_closure`, `a_test_drives_an_async_command_through_the_instances_own_mailbox`, `a_closures_panic_reaches_the_test_that_runs_it`, `a_handle_is_no_argument_and_a_channel_is_typed_by_its_messages`, `a_channel_argument_that_is_no_channel_fails_the_call_and_says_so`, `a_handle_made_for_another_plugin_is_refused_with_both_names`
+
+### D130. The per-note controllers a plugin reads
+
+[Record section](decisions.md#d130-the-per-note-controllers-a-plugin-reads)
+
+- `crates/host/src/info.rs`: `PluginInfo::note_controllers`, `NoteController`, `NoteController::registered`, `NoteController::assignable`, `NoteController::with_default`, `NoteAddress`, `NoteAddress::is`, `check_note_controllers`, `check`
+- `crates/host/src/vst3/mod.rs`: `export_vst3`
+- `crates/host/src/cabi/mod.rs`: `export_cabi`
+- `crates/host/src/au_export.rs`: `export_au`
+- `crates/macros/src/manifest.rs`: `left_out`, `EMPTY_UNLESS_GIVEN`
+- `crates/midi/src/controller.rs`: `per_note_name`, `per_note_default`, `registered_per_note`
+- `crates/midi/src/message.rs`: `Message::NoteControl`, `Named::per_note`
+- `crates/midi/src/voices/state.rs`: `NOTE_CONTROLS`
+- `crates/host/src/vst3/component/expression.rs`: module, `Expression::by_type`, `Expression::message`, `listed`
+- `crates/host/src/vst3/component/midi.rs`: `read_events`, `expression`
+- `crates/host/src/vst3/component.rs`: `Component::process_block`
+- `crates/host/src/vst3/component/midi_out.rs`: module
+- `examples/midi-probe/src/lib.rs`: `MidiProbe`, `Tone::render`
+- test `crates/host/src/info.rs`: `a_registered_note_controller_takes_its_name_and_rest_from_its_number`, `a_registered_note_controller_that_midi_2_0_reserves_is_refused`, `an_assignable_note_controller_without_a_title_is_refused`, `a_note_controller_that_rests_at_no_value_is_refused`, `note_controllers_without_midi_input_are_refused`, `a_note_controller_declared_twice_is_refused`, `a_registered_and_an_assignable_controller_of_one_number_are_two`, `a_plugin_that_takes_no_midi_may_declare_no_note_controller`
+- test `crates/host/src/info/note_refusals.rs`: module, `Twice`, `WithoutMidi`, `Reserved`
+- test `crates/host/src/info/manifest_refusals.rs`: `FieldInNeither`
+- test `crates/host/src/vst3/tests/note_controllers.rs`: module, `a_plugin_s_note_controllers_are_listed_after_the_six_under_vst3_s_types_for_them`, `a_declared_controller_rests_where_it_says_and_is_bipolar_at_the_centre`, `a_host_asking_past_the_list_or_off_the_event_bus_is_refused`, `an_expression_of_a_declared_controller_reaches_the_plugin_as_that_per_note_controller`, `an_expression_of_a_type_that_the_plugin_doesn_t_list_is_dropped`, `a_declared_controller_that_the_plugin_sends_on_is_lost_and_counted`, `a_declared_controller_reads_as_text_in_percent_and_back`
+- test `crates/macros/src/manifest.rs`: `layouts_and_note_controllers_left_out_are_empty`
+- test `crates/midi/tests/controller.rs`: `every_registered_per_note_controller_midi_2_0_defines_has_a_name_and_no_other_does`, `a_registered_per_note_controller_rests_at_the_centre_full_or_0`
+- test `crates/midi/tests/decode.rs`: `each_message_is_one_line_in_musicians_numbers`
+- test `crates/midi/src/voices/tests.rs`: `a_note_keeps_every_named_per_note_controller_but_the_pitch_and_the_positions`
+- test `examples/midi-probe/tests/probe.rs`: `a_note_s_modulation_swings_its_pitch_by_half_a_semitone_at_most`
 
 ## Parameters
 

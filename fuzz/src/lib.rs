@@ -164,6 +164,7 @@ impl Plugin for Fuzzed {
         layouts: &[],
         midi_input: false,
         midi_output: false,
+        note_controllers: &[],
     };
     type Params = Table;
     type Processor = Silent;

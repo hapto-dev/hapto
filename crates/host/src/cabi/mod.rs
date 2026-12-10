@@ -143,8 +143,10 @@ const fn table<P: Plugin>(create: Create) -> HaptoPlugin {
 /// - A binary links one plugin's exports, because two would define the same
 ///   symbol, so a tool that needs a plugin's facts runs the plugin's own
 ///   test, as `cargo hapto juce` does.
-/// - It rejects a plugin that declares no layout, and a crate built with
-///   `panic = "abort"`, under which a panic ends the host.
+/// - It rejects a plugin that declares no layout, a plugin whose
+///   [`note_controllers`](crate::PluginInfo::note_controllers) break the
+///   field's rules, and a crate built with `panic = "abort"`, under which a
+///   panic ends the host.
 ///
 /// # Examples
 ///
@@ -157,6 +159,7 @@ const fn table<P: Plugin>(create: Create) -> HaptoPlugin {
 macro_rules! export_cabi {
     ($plugin:ty) => {
         const _: &[$crate::layout::Width] = $crate::widths::<$plugin>();
+        const _: () = $crate::check_note_controllers::<$plugin>();
 
         #[cfg(not(panic = "unwind"))]
         ::std::compile_error!(

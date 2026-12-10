@@ -4,9 +4,8 @@
 //! Notes become MIDI 2.0, each packet with the host's `noteId` in its
 //! [`Origin::Note`], so the decoder identifies notes by that id too. A note
 //! expression gives only the id, so the component keeps each such note's
-//! channel and key. Open: the component doesn't list VST3's note expression
-//! types for a note's MIDI 2.0 controllers yet, so a host can send a note only
-//! the six expressions that it lists.
+//! channel and key, and the expression module says which per-note controller
+//! each type becomes.
 //!
 //! A note-on at velocity 0 ends the note on its key, as MIDI 1.0 reads one,
 //! because a host may turn MIDI 1.0's release into VST3 that way. MIDI 2.0
@@ -42,16 +41,12 @@
 
 use ::vst3::ComRef;
 use ::vst3::Steinberg::Vst::{
-    ControllerNumbers_, Event, IEventList, IEventListTrait, INoteExpressionControllerTrait,
-    IParamValueQueue, IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait,
-    LegacyMIDICCOutEvent, NoteExpressionTypeIDs_, NoteExpressionTypeInfo,
-    NoteExpressionTypeInfo_::NoteExpressionTypeFlags_, NoteExpressionValue,
+    ControllerNumbers_, Event, IEventList, IEventListTrait, IParamValueQueue,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, LegacyMIDICCOutEvent,
     NoteExpressionValueEvent, NoteOnEvent, ParamID, ParameterInfo, ParameterInfo_::ParameterFlags_,
-    String128, TChar, kRootUnitId,
+    kRootUnitId,
 };
-use ::vst3::Steinberg::{
-    int16, int32, kInternalError, kInvalidArgument, kResultFalse, kResultOk, tresult, uint32,
-};
+use ::vst3::Steinberg::{int16, int32, kResultOk, uint32};
 use hapto_midi::controller;
 use hapto_params::RESERVED_HOST_IDS;
 use hapto_ump::{Attribute, ChannelMessage, ChannelVoice, Midi1Message, Midi1Voice, Origin, scale};
@@ -59,11 +54,12 @@ use hapto_ump::{Attribute, ChannelMessage, ChannelVoice, Midi1Message, Midi1Voic
 use super::super::events::{
     DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
-use super::Component;
+use super::expression::Expression;
 use super::pool::{Pool, PoolProxy};
 use crate::Plugin;
 use crate::engine::{MidiIn, Rank, Role, sysex_data};
-use crate::vst3::text::{copy_utf16, read_utf16};
+use crate::info::NoteController;
+use crate::vst3::text::copy_utf16;
 use hapto_ump::controller::{NRPN_LSB, RPN_MSB};
 
 /// The channels of the event bus, which the grid covers.
@@ -110,180 +106,6 @@ const RELEASE_VELOCITY: u16 = 0x8000;
 /// The most events read from one block's list, far more than a block has
 /// room for, so a host that claims millions is read only this far.
 const MOST_EVENTS: int32 = 1 << 16;
-
-/// MIDI 2.0's registered per-note controller for a note's absolute pitch
-/// (Pitch 7.25).
-pub(super) const PER_NOTE_PITCH: u8 = ChannelMessage::PER_NOTE_PITCH;
-/// MIDI 1.0's controller for vibrato depth (sound controller 8), which a
-/// note's vibrato becomes.
-const VIBRATO_DEPTH: u8 = 77;
-/// How far VST3's tuning expression reaches either way, in semitones.
-pub(super) const TUNING_REACH: f64 = 120.0;
-
-/// The note expressions that the component offers, in the order it lists
-/// them.
-pub(super) const EXPRESSIONS: [Expression; 6] = [
-    Expression {
-        id: NoteExpressionTypeIDs_::kVolumeTypeID,
-        title: "Volume",
-        controller: controller::number::VOLUME,
-        default: 0.25,
-        flags: 0,
-        curve: Curve::Volume,
-    },
-    Expression {
-        id: NoteExpressionTypeIDs_::kPanTypeID,
-        title: "Pan",
-        controller: controller::number::PAN,
-        default: 0.5,
-        flags: NoteExpressionTypeFlags_::kIsBipolar as int32,
-        curve: Curve::Linear,
-    },
-    Expression {
-        id: NoteExpressionTypeIDs_::kTuningTypeID,
-        title: "Tuning",
-        controller: PER_NOTE_PITCH,
-        default: 0.5,
-        flags: NoteExpressionTypeFlags_::kIsBipolar as int32,
-        curve: Curve::Tuning,
-    },
-    Expression {
-        id: NoteExpressionTypeIDs_::kVibratoTypeID,
-        title: "Vibrato",
-        controller: VIBRATO_DEPTH,
-        default: 0.0,
-        flags: 0,
-        curve: Curve::Linear,
-    },
-    Expression {
-        id: NoteExpressionTypeIDs_::kExpressionTypeID,
-        title: "Expression",
-        controller: controller::number::EXPRESSION,
-        default: 1.0,
-        flags: 0,
-        curve: Curve::Linear,
-    },
-    Expression {
-        id: NoteExpressionTypeIDs_::kBrightnessTypeID,
-        title: "Brightness",
-        controller: controller::number::BRIGHTNESS,
-        default: 0.5,
-        flags: 0,
-        curve: Curve::Linear,
-    },
-];
-
-/// A note expression the component offers.
-pub(super) struct Expression {
-    pub(super) id: u32,
-    title: &'static str,
-    /// The registered per-note controller it becomes, such as absolute pitch
-    /// (3) for the tuning.
-    pub(super) controller: u8,
-    default: f64,
-    flags: int32,
-    curve: Curve,
-}
-
-/// How a note expression's value (0 to 1) maps to its controller's and
-/// reads to a musician.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Curve {
-    /// The tuning, as absolute pitch up to [`TUNING_REACH`] semitones either
-    /// side of the note-on's.
-    Tuning,
-    /// The volume, on controller 7's curve.
-    Volume,
-    /// The value as it is.
-    Linear,
-}
-
-impl Expression {
-    /// Returns the expression whose VST3 type id is `id`.
-    fn by_type(id: u32) -> Option<&'static Expression> {
-        EXPRESSIONS.iter().find(|expression| expression.id == id)
-    }
-
-    /// Returns the expression for registered per-note controller `index`.
-    pub(super) fn by_controller(index: u8) -> Option<&'static Expression> {
-        EXPRESSIONS
-            .iter()
-            .find(|expression| expression.controller == index)
-    }
-
-    /// Returns the controller's 32 bits for VST3's `value` on `note`.
-    fn bits(&self, value: f64, note: &Named) -> u32 {
-        match self.curve {
-            Curve::Tuning => {
-                let tuned = f64::from(note.key) + f64::from(note.cents) / 100.0;
-                scale::pitch_7_25(tuned + semitones_of_tuning(value))
-            }
-            Curve::Volume => bits(volume_of_expression(value)),
-            Curve::Linear => bits(value),
-        }
-    }
-
-    /// Returns VST3's value for 32 `bits` on a note at `key` whose note-on
-    /// was tuned by `cents`.
-    pub(super) fn value(&self, bits: u32, key: u8, cents: f32) -> f64 {
-        match self.curve {
-            Curve::Tuning => {
-                let pitch = scale::semitones_7_25(bits);
-                tuning_of_semitones(pitch - f64::from(key) - f64::from(cents) / 100.0)
-            }
-            Curve::Volume => expression_of_volume(scale::unit_of_32(bits)),
-            Curve::Linear => scale::unit_of_32(bits),
-        }
-        .clamp(0.0, 1.0)
-    }
-
-    /// Returns the value as text, in semitones for the tuning and percent for
-    /// the rest.
-    fn text(&self, value: f64) -> String {
-        match self.curve {
-            Curve::Tuning => format!("{:+.2}", semitones_of_tuning(value)),
-            Curve::Volume | Curve::Linear => format!("{:.0}%", value * 100.0),
-        }
-    }
-
-    /// Parses `text` as [`text`](Self::text) writes it, clamped to 0 to 1, or
-    /// returns `None` if it isn't a number.
-    fn parse(&self, text: &str) -> Option<f64> {
-        let number = text
-            .trim()
-            .trim_end_matches('%')
-            .trim()
-            .parse::<f64>()
-            .ok()?;
-        Some(
-            match self.curve {
-                Curve::Tuning => tuning_of_semitones(number),
-                Curve::Volume | Curve::Linear => number / 100.0,
-            }
-            .clamp(0.0, 1.0),
-        )
-    }
-
-    /// Returns its text's units.
-    fn units(&self) -> &'static str {
-        match self.curve {
-            Curve::Tuning => "semitones",
-            Curve::Volume | Curve::Linear => "",
-        }
-    }
-}
-
-/// Converts a tuning value (0 to 1) to semitones, up to [`TUNING_REACH`]
-/// either way.
-fn semitones_of_tuning(value: f64) -> f64 {
-    TUNING_REACH * (value.clamp(0.0, 1.0) * 2.0 - 1.0)
-}
-
-/// Converts `semitones` to a tuning value, the inverse of
-/// [`semitones_of_tuning`].
-fn tuning_of_semitones(semitones: f64) -> f64 {
-    (semitones / TUNING_REACH + 1.0) / 2.0
-}
 
 /// A proxy: a hidden parameter that carries a host's controller. The grid's
 /// carry MIDI 1.0's controllers, and the pool's carry the MIDI 2.0 assignable
@@ -762,7 +584,8 @@ pub(super) unsafe fn event_count(events: ComRef<'_, IEventList>) -> usize {
 }
 
 /// Pushes the host's notes, a note's pressure and expression, and SysEx on
-/// the plugin's event bus as packets.
+/// the plugin's event bus as packets, for a plugin that declares the
+/// per-note controllers `declared`.
 ///
 /// Chords, scales, text and the rest carry nothing a plugin reads. `notes` is
 /// `None` while the main thread holds them, which no host causes during
@@ -775,6 +598,7 @@ pub(super) unsafe fn event_count(events: ComRef<'_, IEventList>) -> usize {
 /// as the SDK promises for the events that `process` receives.
 pub(super) unsafe fn read_events(
     events: ComRef<'_, IEventList>,
+    declared: &[NoteController],
     mut notes: Option<&mut Notes>,
     midi: &mut MidiIn<'_>,
 ) {
@@ -796,7 +620,7 @@ pub(super) unsafe fn read_events(
         }
         // SAFETY: by the caller's contract, a SysEx event's bytes are alive
         // until this call returns.
-        unsafe { read_event(&event, after, notes.as_deref_mut(), midi) };
+        unsafe { read_event(&event, after, declared, notes.as_deref_mut(), midi) };
     }
 }
 
@@ -810,6 +634,7 @@ pub(super) unsafe fn read_events(
 unsafe fn read_event(
     event: &Event,
     after: usize,
+    declared: &[NoteController],
     notes: Option<&mut Notes>,
     midi: &mut MidiIn<'_>,
 ) {
@@ -844,7 +669,7 @@ unsafe fn read_event(
             // SAFETY: as above.
             let value = unsafe { event.__field0.noteExpressionValue };
             if let Some(notes) = notes {
-                expression(&value, offset, notes, midi);
+                expression(&value, offset, notes, declared, midi);
             }
         }
         DATA => {
@@ -1003,21 +828,26 @@ fn note_off(
     }
 }
 
-/// Pushes a note expression as its registered per-note controller, with the
-/// tuning as absolute pitch from the key and the note-on's tuning.
+/// Pushes a note expression as its per-note controller, among the note
+/// expressions that the component lists for a plugin that declares
+/// `declared`.
 ///
-/// An expression for a note without a host id is dropped.
-fn expression(value: &NoteExpressionValueEvent, offset: u32, notes: &Notes, midi: &mut MidiIn<'_>) {
-    let (Some(note), Some(expression)) =
-        (notes.find(value.noteId), Expression::by_type(value.typeId))
-    else {
+/// An expression for a note without a host id, or of a type that the
+/// component doesn't list, is dropped.
+fn expression(
+    value: &NoteExpressionValueEvent,
+    offset: u32,
+    notes: &Notes,
+    declared: &[NoteController],
+    midi: &mut MidiIn<'_>,
+) {
+    let (Some(note), Some(expression)) = (
+        notes.find(value.noteId),
+        Expression::by_type(value.typeId, declared),
+    ) else {
         return;
     };
-    let message = ChannelMessage::RegisteredPerNoteController {
-        note: note.key,
-        index: expression.controller,
-        value: expression.bits(value.value, &note),
-    };
+    let message = expression.message(value.value, &note);
     send(midi, offset, note.channel, value.noteId, message);
 }
 
@@ -1044,128 +874,7 @@ fn sixteen(value: f32) -> u16 {
     scale::unit_to_16(f64::from(value))
 }
 
-/// Converts a volume note expression's value to its per-note volume.
-///
-/// VST3's gain is four times its value, so 0 dB is at 0.25. The volume
-/// follows controller 7's curve, whose gain is the value squared, so 0 dB
-/// becomes 1 and −12 dB about controller 7's 64. VST3's boost above 0 dB is
-/// clamped to 1.
-pub(super) fn volume_of_expression(value: f64) -> f64 {
-    (4.0 * value.clamp(0.0, 1.0)).sqrt().min(1.0)
-}
-
-/// Converts a per-note volume to a volume expression's value, the inverse of
-/// [`volume_of_expression`].
-pub(super) fn expression_of_volume(volume: f64) -> f64 {
-    volume.clamp(0.0, 1.0).powi(2) / 4.0
-}
-
 /// Converts a value from 0 to 1, clamped, to 32 bits.
-fn bits(value: f64) -> u32 {
+pub(super) fn bits(value: f64) -> u32 {
     scale::unit_to_32(value)
-}
-
-/// Returns whether the component offers note expressions on `bus` and
-/// `channel`, as it does on the event bus's 16 channels for a plugin that
-/// takes MIDI.
-fn offers_expressions<P: Plugin>(bus: int32, channel: int16) -> bool {
-    P::INFO.midi_input && bus == 0 && u32::try_from(channel).is_ok_and(|channel| channel < CHANNELS)
-}
-
-/// The note expressions that a host may send on every channel of the event
-/// bus. Each reaches the plugin as a registered per-note controller, and a
-/// plugin that takes no MIDI has none.
-impl<P: Plugin> INoteExpressionControllerTrait for Component<P> {
-    unsafe fn getNoteExpressionCount(&self, bus: int32, channel: int16) -> int32 {
-        if offers_expressions::<P>(bus, channel) {
-            EXPRESSIONS.len() as int32
-        } else {
-            0
-        }
-    }
-
-    unsafe fn getNoteExpressionInfo(
-        &self,
-        bus: int32,
-        channel: int16,
-        index: int32,
-        info: *mut NoteExpressionTypeInfo,
-    ) -> tresult {
-        self.guard(kInternalError, || {
-            let expression = usize::try_from(index)
-                .ok()
-                .filter(|_| offers_expressions::<P>(bus, channel))
-                .and_then(|index| EXPRESSIONS.get(index));
-            // SAFETY: by the SDK's contract, `info` is null or valid for
-            // writing one `NoteExpressionTypeInfo` until this call returns.
-            let (Some(expression), Some(info)) = (expression, unsafe { info.as_mut() }) else {
-                return kInvalidArgument;
-            };
-            info.typeId = expression.id;
-            copy_utf16(expression.title, &mut info.title);
-            copy_utf16(expression.title, &mut info.shortTitle);
-            copy_utf16(expression.units(), &mut info.units);
-            info.unitId = kRootUnitId;
-            info.valueDesc.defaultValue = expression.default;
-            info.valueDesc.minimum = 0.0;
-            info.valueDesc.maximum = 1.0;
-            info.valueDesc.stepCount = 0;
-            info.associatedParameterId = 0;
-            info.flags = expression.flags;
-            kResultOk
-        })
-    }
-
-    unsafe fn getNoteExpressionStringByValue(
-        &self,
-        bus: int32,
-        channel: int16,
-        id: u32,
-        value: NoteExpressionValue,
-        string: *mut String128,
-    ) -> tresult {
-        self.guard(kInternalError, || {
-            let expression =
-                Expression::by_type(id).filter(|_| offers_expressions::<P>(bus, channel));
-            // SAFETY: by the SDK's contract, `string` is null or valid for
-            // writing one `String128` until this call returns.
-            let (Some(expression), Some(string)) = (expression, unsafe { string.as_mut() }) else {
-                return kInvalidArgument;
-            };
-            copy_utf16(&expression.text(value), string);
-            kResultOk
-        })
-    }
-
-    unsafe fn getNoteExpressionValueByString(
-        &self,
-        bus: int32,
-        channel: int16,
-        id: u32,
-        string: *const TChar,
-        value: *mut NoteExpressionValue,
-    ) -> tresult {
-        self.guard(kInternalError, || {
-            let expression =
-                Expression::by_type(id).filter(|_| offers_expressions::<P>(bus, channel));
-            // SAFETY: by the SDK's contract, `value` is null or valid for
-            // writing one value until this call returns.
-            let (Some(expression), Some(value)) = (expression, unsafe { value.as_mut() }) else {
-                return kInvalidArgument;
-            };
-            // SAFETY: by the SDK's contract, `string` is null or a
-            // NUL-terminated string of at most a `String128`, readable until
-            // this call returns, as `read_utf16` requires.
-            let Some(text) = (unsafe { read_utf16(string, 128) }) else {
-                return kInvalidArgument;
-            };
-            match expression.parse(&text) {
-                Some(parsed) => {
-                    *value = parsed;
-                    kResultOk
-                }
-                None => kResultFalse,
-            }
-        })
-    }
 }

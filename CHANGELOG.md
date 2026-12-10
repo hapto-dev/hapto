@@ -269,9 +269,27 @@ Nothing is released yet. Not built: the CLAP exporter.
   takes MIDI now lists 2,208 hidden proxies. A plugin that reads assignable
   controllers itself, rather than through learn, receives only the ones that
   learn's mappings listen to.
+- **Breaking.** `PluginInfo` gains `note_controllers`, the MIDI 2.0 per-note
+  controllers that a plugin reads, each a `NoteController`: a registered one by
+  its number, or an assignable one with the plugin's title. `with_default` sets
+  where one rests. A `PluginInfo` written out field by field adds
+  `note_controllers: &[]`, and `manifest_info!` leaves it empty unless it is
+  given. The VST3 exporter lists each as a note expression after VST3's six, so
+  a host can set any of them on a note. A reserved number, an empty title, a
+  rest outside 0 to 1, a controller declared twice and a declaration in a plugin
+  that takes no MIDI each fail the build.
+- A note's registered controller shows its MIDI 2.0 name in its line, so
+  controller 12 reads as playing position, not as MIDI 1.0's effect
+  control 1.
+- The MIDI probe turns the modulation, a note's own or its channel's, into
+  vibrato, and declares it as a per-note controller.
 
 ### Added
 
+- `hapto-midi`'s `controller::per_note_name` and `controller::per_note_default`
+  give each registered per-note controller that MIDI 2.0 defines its name and
+  the value it rests at, the piano profile's key, hammer and damper positions
+  included.
 - MIDI learn and a menu on every control that a page makes with
   `useControl`, and a plugin's only code for either is `parts.midi_learn` in
   `new`. `useParam`'s result has `learn`, `learnController()`,

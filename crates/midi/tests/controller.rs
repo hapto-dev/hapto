@@ -230,6 +230,42 @@ fn every_controller_midi_1_0_defines_has_a_name_and_no_other_does() {
 }
 
 #[test]
+fn every_registered_per_note_controller_midi_2_0_defines_has_a_name_and_no_other_does() {
+    // The UMP specification's numbers, the orchestral articulation profile's
+    // playing position and the piano profile's key, hammer and damper.
+    let defined = |number: u8| matches!(number, 1..=3 | 7 | 8 | 10..=15 | 70..=79 | 91..=95);
+    let mut names = std::collections::HashSet::new();
+    for number in 0..=255 {
+        let name = controller::per_note_name(number);
+        assert_eq!(
+            name.is_some(),
+            defined(number),
+            "controller {number}: {name:?}"
+        );
+        if let Some(name) = name {
+            assert!(names.insert(name), "{name} names two controllers");
+        }
+    }
+}
+
+#[test]
+fn a_registered_per_note_controller_rests_at_the_centre_full_or_0() {
+    let rests: Vec<(u8, f32)> = (0..=255)
+        .filter_map(|number| controller::per_note_default(number).map(|rest| (number, rest)))
+        .filter(|&(_, rest)| rest != 0.0)
+        .collect();
+    let centre = [8, 10, 12, 71, 72, 73, 74, 75, 76, 77, 78].map(|number| (number, 0.5));
+    let full = [(7, 1.0), (11, 1.0)];
+    let mut expected = [centre.as_slice(), full.as_slice()].concat();
+    expected.sort_by_key(|&(number, _)| number);
+    assert_eq!(rests, expected);
+    // The pitch rests at its note's own, and a reserved number has no rest.
+    assert_eq!(controller::per_note_default(3), None);
+    assert_eq!(controller::per_note_default(64), None);
+    assert_eq!(controller::per_note_default(15), Some(0.0));
+}
+
+#[test]
 fn each_typed_controller_is_at_its_address_with_its_default() {
     use controller::*;
     let control = Address::Control;
