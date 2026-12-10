@@ -2142,6 +2142,24 @@ too, because glibc keeps a library loaded while a live thread has a
 crash that the review of the pull request found is a Windows one, and on glibc
 2.36 the pin makes explicit what the C library already does.
 
+A second audit of those fixes, the same day, found that the close had left its
+own guard when the waiting closures began to drop one at a time. So a close
+that panicked, as a debug build's does on the audio thread, ended the whole
+release, and the timer went on ticking a plugin that never dropped. It found
+that the docs said glibc keeps a library loaded for any thread-local destructor
+in it, though the run behind that had left both of std's kinds. It found that no
+run showed the runtime's threads keeping the library loaded on their own, and
+smaller things in the docs of `block_in_place`, of `Driver::call`'s ten seconds
+and of the calls that lock. Those were fixed, and the close runs in a guard
+again.
+
+The audit's own runs, on the same system, left std's two kinds of destructor
+apart. A `thread_local!` value's kept the library loaded. The one behind std's
+handle to a thread let `dlclose` unmap it, and the process then crashed as the
+thread ended, as D105 says. A call that started the runtime on a thread that
+ended before the `dlclose` showed that the runtime's threads alone keep the
+library loaded, with the pin and without it.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
