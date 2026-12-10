@@ -6370,14 +6370,33 @@ unloaded. `cargo test -p hapto-host --no-default-features --features cabi --lib
 --locked` passed there, 176 of 176.
 
 Without the pin, on the same system, the library also stayed mapped after
-`dlclose` once the runtime had started, and nothing crashed. glibc keeps a
-library loaded while a live thread has a thread-local destructor in it, and the
-runtime's threads do. The same held with no runtime at all. A call that only
-left a thread-local destructor and `std::thread::current`'s handle on the host's
-thread, or on a second thread that ended after the `dlclose`, kept the library
-mapped, and the process exited with code 0 each time. So the crash without the
-pin is a Windows one. On glibc 2.36 the pin makes explicit what the C library
-already does, and it guards a C library, or a version of glibc, that does not.
+`dlclose` once the runtime had started, and nothing crashed. That call ran on
+the host's main thread, which was still alive at the `dlclose`. A later run, on
+the same system with the same two debug builds, made the call on a second
+thread of the host, which ended before the `dlclose`. Only the host's main
+thread and the three threads that the library had started were left. Both
+libraries stayed mapped, and 15 seconds later the process had three threads and
+exited with code 0. So the runtime's threads alone keep the library loaded.
+
+A call that left a `thread_local!` value with a destructor and
+`std::thread::current`'s handle, with no runtime, kept the library mapped too,
+on the host's main thread or on a second thread that ended after the `dlclose`,
+and the process exited with code 0 each time. A later run, on the same system,
+left the two apart, in a debug build of a library that uses only Rust's
+standard library, built with Rust 1.99.1. Each was left on a second thread that
+ended after the `dlclose`. With only the `thread_local!` value, the library
+stayed mapped, and the process exited with code 0. With only the handle,
+`dlclose` unmapped the library, and the process died of a segmentation fault,
+with exit code 139, as the host let the thread end. With the handle alone on the
+host's main thread, `dlclose` unmapped the library too, and the process exited
+with code 0. So on glibc 2.36 a live thread with a `thread_local!` value's
+destructor in a library keeps the library loaded, and tokio keeps such a value,
+its runtime's context, on each of the runtime's threads. The destructor behind
+std's handle to a thread keeps nothing loaded, and runs code that is no longer
+mapped once the library is gone (D105). The crash that the pin is for, the
+runtime's, is a Windows one. On glibc 2.36 the pin makes explicit what the C
+library already does, and it guards a C library, or a version of glibc, that
+does not.
 
 Open: an author can't hand Hapto a runtime of their own, as
 `tauri::async_runtime::set` allows, because a plugin has no `main` to start one

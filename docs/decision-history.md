@@ -2138,9 +2138,9 @@ The same day, the pin was checked on Linux, on Debian 12 with glibc 2.36. With
 the pin, a shared library that linked the static library stayed mapped after
 `dlclose` once the runtime had started. Without it, the library stayed mapped
 too, because glibc keeps a library loaded while a live thread has a
-thread-local destructor in it, as the runtime's threads do. So the crash that
-the review of the pull request found is a Windows one, and on glibc 2.36 the pin
-makes explicit what the C library already does.
+`thread_local!` value's destructor in it, as the runtime's threads do. So the
+crash that the review of the pull request found is a Windows one, and on glibc
+2.36 the pin makes explicit what the C library already does.
 
 ## Rules
 
