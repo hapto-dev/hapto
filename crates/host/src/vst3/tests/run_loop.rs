@@ -204,10 +204,12 @@ fn panics_as_two_waiting_closures_drop_each_count_and_the_release_still_runs() {
     assert_eq!(probe(|state| state.idles), idles, "and nothing ticks it");
 }
 
-/// A host that releases an instance under the audio thread's mark still ends
-/// it whole: the mailbox closes, the timer stops and the plugin drops. The
-/// engine's free runs under the mark too, so in a debug build `AudioParams`'
-/// own check panics there, and the plugin drops as that panic unwinds.
+/// A host that releases an inactive instance under the audio thread's mark
+/// still ends it whole: the mailbox closes, the timer stops and the plugin
+/// drops. The engine's free runs under the mark too, so in a debug build
+/// `AudioParams`' own check panics there, and the plugin drops as that panic
+/// unwinds. An active instance leaks at its deactivation, with its mailbox
+/// closed and its timer stopped.
 #[cfg(debug_assertions)]
 #[test]
 fn a_release_under_the_audio_thread_s_mark_closes_the_mailbox_and_runs_on() {
