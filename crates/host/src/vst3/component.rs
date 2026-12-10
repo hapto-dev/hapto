@@ -32,9 +32,9 @@ use ::vst3::Steinberg::Linux::IRunLoop;
 use ::vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_::BusFlags_, BusType, BusTypes_,
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandler2,
-    IComponentHandler2Trait, IComponentHandlerTrait, IComponentTrait, IEditController, IMidiLearn2,
-    IMidiMapping, IMidiMapping2, INoteExpressionController, IParamValueQueueTrait,
-    IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
+    IComponentHandler2Trait, IComponentHandler3, IComponentHandlerTrait, IComponentTrait,
+    IEditController, IMidiLearn2, IMidiMapping, IMidiMapping2, INoteExpressionController,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
     IProcessContextRequirementsTrait, IoMode, MediaType, MediaTypes_, ParamID, ProcessData,
     ProcessSetup as VstSetup, RestartFlags_, RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_,
     kInfiniteTail, kNoTail,
@@ -80,6 +80,14 @@ pub(crate) struct Handler {
     /// The host's own handler.
     host: ComPtr<IComponentHandler>,
     pool: Arc<pool::Pool>,
+}
+
+impl Handler {
+    /// Returns the host's handler as `IComponentHandler3`, whose menus the
+    /// editor's views offer, if the host offers it.
+    pub(crate) fn menu_handler(&self) -> Option<ComPtr<IComponentHandler3>> {
+        self.host.cast()
+    }
 }
 
 impl HostLink for Handler {

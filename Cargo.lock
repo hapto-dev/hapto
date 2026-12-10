@@ -1267,9 +1267,6 @@ dependencies = [
  "hapto-ump",
  "hapto-undo",
  "hapto-webview",
- "serde",
- "serde_json",
- "ts-rs",
 ]
 
 [[package]]
@@ -1461,6 +1458,7 @@ dependencies = [
  "hapto-bridge",
  "hapto-build",
  "hapto-host",
+ "hapto-learn",
  "hapto-params",
  "hapto-testkit",
  "libtest-mimic",

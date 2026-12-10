@@ -14,6 +14,7 @@ use hapto_host::vst3::TestHost;
 use hapto_host::{
     Audio, Block, Driver, EventList, MidiOut, Parts, Plugin, ProcessSetup, Processor,
 };
+use hapto_learn::Takes;
 use hapto_params::host_id;
 use hapto_testkit::alloc::assert_no_allocations;
 use hapto_ump::{Midi1Message, Midi1Voice, Upgrade};
@@ -54,7 +55,9 @@ fn learning_and_a_learned_controller_never_allocate() {
     let mut out = EventList::with_capacity(0);
     let (mut left, mut right) = (vec![0.25f32; 256], vec![-0.25f32; 256]);
 
-    plugin.learn_gain().expect("armed");
+    // The page's Learn on the gain.
+    let armed = driver.with_learn(|learn| learn.arm(gain, Takes::CONTROLLER));
+    assert_eq!(armed, Some(Ok(())));
     control_change(&mut events, 7, 64);
     assert_no_allocations("the first block, capturing a controller to learn", || {
         learn.process(&events);
@@ -68,7 +71,7 @@ fn learning_and_a_learned_controller_never_allocate() {
     });
     driver.tick();
     assert!(
-        plugin.gain_is_learned(),
+        driver.with_learn(|learn| learn.mapping(gain).is_some()) == Some(true),
         "the tick committed what the block captured"
     );
 

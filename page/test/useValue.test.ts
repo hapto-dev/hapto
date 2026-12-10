@@ -62,7 +62,7 @@ describe("useValue", () => {
     act(() => t.native.send(label("Loaded")));
     expect(result.current.value).toBe("Loaded");
     // A parameter of the same name is not the value.
-    act(() => t.native.send({ type: "param", state: { param: "label", normalized: 0.5, text: "x" } }));
+    act(() => t.native.send({ type: "param", state: { param: "label", normalized: 0.5, text: "x", learn: "off" } }));
     expect(result.current.value).toBe("Loaded");
   });
 

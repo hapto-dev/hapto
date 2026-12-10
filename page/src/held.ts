@@ -5,7 +5,8 @@
 // plugin runs a call at its next tick, so a write that goes out after a call
 // and before that tick takes effect before it. A held step, reset or enter is
 // a barrier too, because the native side works out its value from the value
-// before it.
+// before it. So is a request about a parameter's MIDI learn or its menu,
+// because the native side must apply the writes made before it first.
 // Between two barriers each parameter has a run of pieces, in the order they
 // were made:
 //
@@ -44,9 +45,20 @@ export type ValueWrite = Extract<PageMessage, { type: "setValue" }>;
     step, default or units. */
 export type ComputedWrite = Extract<PageMessage, { type: "step" | "reset" | "enter" }>;
 
-/** Whether `write` is a computed one, which waits as a barrier. */
-const isComputed = (write: ParamWrite | ValueWrite | ComputedWrite): write is ComputedWrite =>
-  write.type === "step" || write.type === "reset" || write.type === "enter";
+/** A request about a parameter's MIDI learn or its menu. */
+export type LearnMenuWrite = Extract<PageMessage, { type: (typeof LEARN_MENU)[number] }>;
+/** A write that waits as a barrier. */
+type BarrierWrite = ComputedWrite | LearnMenuWrite;
+
+/** The types of the requests about learn and menus. */
+const LEARN_MENU = ["learn", "forget", "menu", "listMenu", "choose"] as const;
+/** The types of the writes that wait as barriers. */
+const BARRIERS: ReadonlySet<string> = new Set(["step", "reset", "enter", ...LEARN_MENU]);
+
+/** Whether `write` waits as a barrier: a computed one, or a request about
+    learn or a menu. */
+const isBarrier = (write: ParamWrite | ValueWrite | BarrierWrite): write is BarrierWrite =>
+  BARRIERS.has(write.type);
 /** A call to a native command. */
 export type InvokeMessage = Extract<PageMessage, { type: "invoke" }>;
 
@@ -64,8 +76,9 @@ export type InvokeMessage = Extract<PageMessage, { type: "invoke" }>;
     end the page made. A value's key keeps one write per interval it was
     written in, so at most `HELD_BARRIERS + 1`. */
 export const HELD_PER_PARAM = 16;
-/** The most barriers that wait: calls, steps, resets and enters. Past it the
-    next call is refused, and the next step, reset or enter is dropped. */
+/** The most barriers that wait: calls, steps, resets, enters and requests
+    about learn and menus. Past it the next call is refused, and the next
+    of the others is dropped. */
 export const HELD_BARRIERS = 256;
 
 /** A set, whose value the parameter's later sets replace until a begin or an
@@ -99,7 +112,7 @@ interface Interval {
   /** Each value's write, by key. */
   values: Map<string, HeldValue>;
   /** Undefined for the newest interval, which takes the writes. */
-  barrier: InvokeMessage | ComputedWrite | undefined;
+  barrier: InvokeMessage | BarrierWrite | undefined;
 }
 
 /** Adds `write` to its parameter's run, a new piece taking `started`. Returns
@@ -186,9 +199,10 @@ export interface Census {
 export interface HeldQueue {
   /** Holds a write. Past the cap it drops a whole piece, as `HELD_PER_PARAM`
       states; a value's write replaces the key's held one until a barrier
-      comes between. A step, reset or enter is a barrier, which is dropped
-      when `HELD_BARRIERS` barriers wait already. */
-  write(write: ParamWrite | ValueWrite | ComputedWrite): void;
+      comes between. A step, reset, enter or request about learn or a menu
+      is a barrier, which is dropped when `HELD_BARRIERS` barriers wait
+      already. Returns false when it dropped the write. */
+  write(write: ParamWrite | ValueWrite | BarrierWrite): boolean;
   /** Holds a call, a barrier after every write held so far. Holds nothing
       and returns false when `HELD_BARRIERS` barriers wait already. */
   call(message: InvokeMessage): boolean;
@@ -254,7 +268,7 @@ export function heldQueue(): HeldQueue {
   }
 
   // Ends the newest interval with `message`, unless `HELD_BARRIERS` wait.
-  function barrier(message: InvokeMessage | ComputedWrite): boolean {
+  function barrier(message: InvokeMessage | BarrierWrite): boolean {
     if (intervals.length - 1 >= HELD_BARRIERS) return false;
     intervals[intervals.length - 1]!.barrier = message;
     intervals.push(fresh());
@@ -263,20 +277,18 @@ export function heldQueue(): HeldQueue {
 
   const queue: HeldQueue = {
     write(write) {
-      if (isComputed(write)) {
-        barrier(write);
-        return;
-      }
+      if (isBarrier(write)) return barrier(write);
       const { runs, values } = intervals[intervals.length - 1]!;
       if (write.type === "setValue") {
         const held = values.get(write.key);
         if (held) held.value = write.value;
         else values.set(write.key, { value: write.value, started: started++ });
-        return;
+        return true;
       }
       let run = runs.get(write.param);
       if (!run) runs.set(write.param, (run = []));
       if (hold(run, write, started++)) trim(write.param);
+      return true;
     },
     call: barrier,
     take() {

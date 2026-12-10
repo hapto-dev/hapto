@@ -519,6 +519,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         #[cfg(hapto_editor)]
         let editor_parts = EditorParts::of(&parts);
         let plugin = P::new(params, parts);
+        // Read here too, because an engine bound to no thread keeps no
+        // driver to read it at a tick.
+        let lost_parts = driver.take_lost();
         let layout = const { first_width::<P>() };
         let answers = Answers::new(layout, &plugin);
         let main = Main {
@@ -564,6 +567,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             main: bind(main),
         });
         assert_send_sync(&*engine);
+        if lost_parts {
+            engine.faults.record(Fault::LostParts);
+        }
         engine
     }
 
@@ -862,6 +868,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 match &main.on_thread {
                     Some(on_thread) => {
                         on_thread.driver.tick();
+                        if on_thread.driver.take_lost() {
+                            self.faults.record(Fault::LostParts);
+                        }
                         // The calls run the closures that the plugin's
                         // handles sent, after them.
                         #[cfg(hapto_editor)]
@@ -1132,7 +1141,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 
     /// The host linked now, cloned, so no borrow is held while it runs. Read
     /// for each call to it: a release from inside one unlinks it.
-    fn linked(main: &Main<P, H>) -> Option<H> {
+    pub(crate) fn linked(main: &Main<P, H>) -> Option<H> {
         main.host.borrow().clone()
     }
 

@@ -2,8 +2,14 @@
 // sends writes as protocol messages, and correlates invoke replies.
 
 import { deliverToChannel, endChannel } from "./channel";
-import { PROTOCOL_VERSION, type NativeMessage, type ParamState, type ValueState } from "./generated/protocol";
-import { heldQueue, type ComputedWrite, type ParamWrite, type ValueWrite } from "./held";
+import {
+  PROTOCOL_VERSION,
+  type MenuItem,
+  type NativeMessage,
+  type ParamState,
+  type ValueState,
+} from "./generated/protocol";
+import { heldQueue, type ComputedWrite, type LearnMenuWrite, type ParamWrite, type ValueWrite } from "./held";
 import { nextFreeId } from "./ids";
 import { malformed, reasonOf, versionOf } from "./native";
 import type { Transport } from "./transport";
@@ -34,9 +40,37 @@ export interface BoundParam {
       reads in the parameter's units, and waits as `step` does. Text that the
       native side can't read changes nothing. */
   enter(text: string): void;
+  /** Arms the plugin's MIDI learn on the parameter, so the next controller
+      that reaches the plugin drives it. The native side answers with the
+      parameter's state, whose `learn` is then "armed". Where learn can't
+      drive the parameter it changes nothing. It waits until the snapshot
+      as `step` does. */
+  learn(): void;
+  /** Forgets the controller that drives the parameter, and stops learn
+      waiting for one. It waits as `learn` does. */
+  forget(): void;
+  /** Pops the parameter's menu up at `x`, `y`, in CSS pixels from the
+      page's top left corner, with the host's items where the host offers
+      a menu, then Learn and Forget, then `items`. It is the host's menu
+      where the host offers one, and the system's elsewhere. `onChosen`
+      takes the `id` of the item of `items` that the
+      user chose, and runs at most once. If the page opens another menu of
+      the parameter before the user chooses, only the newer menu's
+      `onChosen` runs. A point that isn't finite opens none. It waits as
+      `learn` does, and opens none when too much waits already. */
+  menu(x: number, y: number, items: readonly MenuItem[], onChosen: (item: string) => void): void;
+  /** Asks for the items of the parameter's menu besides the page's own, for
+      a page that draws its own menu, and hands them to `onItems` once.
+      Once the client has failed or is disposed, or when too much waits
+      before the snapshot, `onItems` gets none. It waits as `learn` does. */
+  listMenu(onItems: (items: MenuItem[]) => void): void;
+  /** Runs the item whose `id` a `listMenu` gave. It waits as `learn`
+      does. */
+  choose(item: string): void;
   /** The latest state the native side sent, or undefined before the snapshot. */
   current(): ParamState | undefined;
-  /** Stops `onState`. Does not close an open gesture. */
+  /** Stops `onState`, and the `onChosen` of this binding's menu. Does not
+      close an open gesture. */
   dispose(): void;
 }
 
@@ -93,6 +127,26 @@ export interface AbandonableClient extends Client {
   /** Stops listening to the transport, as `dispose` does, and leaves pending
       invokes unsettled, as a page's promises are when its window closes. */
   abandon(): void;
+}
+
+/** What takes the item chosen in a parameter's menu, and the ids of the
+    menu's items. */
+interface MenuTaker {
+  ids: ReadonlySet<string>;
+  onChosen(item: string): void;
+}
+
+/** Returns the ids of `items`, submenus' included. */
+function itemIds(items: readonly MenuItem[]): Set<string> {
+  const ids = new Set<string>();
+  const walk = (entries: readonly MenuItem[]) => {
+    for (const entry of entries) {
+      if (entry.kind === "item") ids.add(entry.id);
+      else if (entry.kind === "submenu") walk(entry.items);
+    }
+  };
+  walk(items);
+  return ids;
 }
 
 interface Pending {
@@ -161,6 +215,12 @@ export function openClient(transport: Transport): AbandonableClient {
   const values = new Map<string, unknown>();
   const valueHandlers = new Map<string, Set<(value: unknown) => void>>();
   const eventHandlers = new Map<string, Set<(payload: unknown) => void>>();
+  // What takes the item chosen in each parameter's newest menu, with the
+  // ids of that menu's items.
+  const menuTakers = new Map<string, MenuTaker>();
+  // What takes each parameter's lists of menu items, oldest first, because
+  // the native side answers each `listMenu` once, in order.
+  const listTakers = new Map<string, ((items: MenuItem[]) => void)[]>();
   const failureHandlers = new Set<(failure: Error) => void>();
   const pending = new Map<number, Pending>();
   let nextCall = 0;
@@ -206,11 +266,20 @@ export function openClient(transport: Transport): AbandonableClient {
     for (const call of calls) call.reject(reason);
   }
 
+  // Hands every list still asked for none, and forgets the menus' takers.
+  function endMenus(): void {
+    menuTakers.clear();
+    const takers = [...listTakers.values()].flat();
+    listTakers.clear();
+    for (const taker of takers) isolate(() => taker([]));
+  }
+
   function fail(reason: Error): void {
     failed = reason;
     stopReadyRetry();
     held.clear();
     rejectAll(reason);
+    endMenus();
     for (const handler of [...failureHandlers]) isolate(() => handler(reason));
   }
 
@@ -273,6 +342,23 @@ export function openClient(transport: Transport): AbandonableClient {
           isolate(() => handler(message.payload));
         }
         return;
+      // A menu's answer that arrives before the snapshot belongs to the page
+      // that was here before a reload, as a reply then does.
+      case "menuChosen": {
+        // A choice in an older menu names none of the newest menu's items.
+        const taker = ready ? menuTakers.get(message.param) : undefined;
+        if (!taker?.ids.has(message.item)) return;
+        menuTakers.delete(message.param);
+        isolate(() => taker.onChosen(message.item));
+        return;
+      }
+      case "menuItems": {
+        const takers = ready ? listTakers.get(message.param) : undefined;
+        const taker = takers?.shift();
+        if (takers?.length === 0) listTakers.delete(message.param);
+        if (taker) isolate(() => taker(message.items));
+        return;
+      }
       default: {
         // A new NativeMessage variant fails the typecheck here until handled.
         const unhandled: never = message;
@@ -310,18 +396,24 @@ export function openClient(transport: Transport): AbandonableClient {
     held.clear();
     stopReadyRetry();
     unlisten();
+    endMenus();
     return true;
   }
 
-  function write(message: ParamWrite | ValueWrite | ComputedWrite): void {
-    if (failed || disposed) return;
-    if (ready && !flushing) transport.send(message);
-    else held.write(message);
+  // Sends `message`, or holds it until the snapshot, and returns whether it
+  // went or waits.
+  function write(message: ParamWrite | ValueWrite | ComputedWrite | LearnMenuWrite): boolean {
+    if (failed || disposed) return false;
+    if (!ready || flushing) return held.write(message);
+    transport.send(message);
+    return true;
   }
 
   return {
     bindParam(id, onState) {
       const remove = add(paramHandlers, id, onState);
+      // What takes the item chosen in this binding's newest menu.
+      let taker: MenuTaker | undefined;
       return {
         gestureBegin: () => write({ type: "gestureBegin", param: id }),
         set: (normalized) => {
@@ -335,8 +427,40 @@ export function openClient(transport: Transport): AbandonableClient {
         },
         reset: () => write({ type: "reset", param: id }),
         enter: (text) => write({ type: "enter", param: id, text }),
+        learn: () => write({ type: "learn", param: id }),
+        forget: () => write({ type: "forget", param: id }),
+        menu: (x, y, items, onChosen) => {
+          if (failed || disposed || !Number.isFinite(x) || !Number.isFinite(y)) return;
+          // Kept before the send, since a transport may deliver the answer
+          // inside it.
+          const before = menuTakers.get(id);
+          const mine = { ids: itemIds(items), onChosen };
+          menuTakers.set(id, mine);
+          if (write({ type: "menu", param: id, x, y, items: [...items] })) {
+            taker = mine;
+          } else if (before) menuTakers.set(id, before);
+          else menuTakers.delete(id);
+        },
+        listMenu: (onItems) => {
+          if (failed || disposed) {
+            isolate(() => onItems([]));
+            return;
+          }
+          const takers = listTakers.get(id) ?? [];
+          listTakers.set(id, [...takers, onItems]);
+          if (write({ type: "listMenu", param: id })) return;
+          // Unanswered, a later list's answer would reach this one.
+          if (takers.length > 0) listTakers.set(id, takers);
+          else listTakers.delete(id);
+          isolate(() => onItems([]));
+        },
+        choose: (item) => write({ type: "choose", param: id, item }),
         current: () => cache.get(id),
-        dispose: remove,
+        dispose: () => {
+          remove();
+          if (taker && menuTakers.get(id) === taker) menuTakers.delete(id);
+          taker = undefined;
+        },
       };
     },
     bindValue(key, onValue) {

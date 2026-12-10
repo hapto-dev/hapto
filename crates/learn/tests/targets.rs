@@ -650,3 +650,23 @@ fn a_capture_for_a_parameter_the_plugin_let_go_of_maps_nothing() {
     assert_eq!(learn.armed(), None);
     assert!(learn.is_empty());
 }
+
+#[test]
+fn a_parameter_made_at_run_time_without_learn_is_no_target() {
+    let set = set();
+    let decl = FloatDecl::new("volume", "Volume", -60.0..=12.0, 0.0).with_learnable(false);
+    let volume = Declarer::run_time_one(&set, Box::new(|_| None), decl).0;
+    let (mut learn, _audio) = Learn::new(&set, Config::default());
+    assert!(!learn.is_target(&volume));
+    let armed = learn.arm(&volume, Takes::CONTROLLER);
+    assert!(
+        matches!(armed, Err(LearnError::NotLearnable(TargetId::RunTime(_)))),
+        "{armed:?}"
+    );
+    let mapped = learn.map(&volume, Mapping::new(Source::any(Control::Cc(7))));
+    assert!(
+        matches!(mapped, Err(LearnError::NotLearnable(TargetId::RunTime(_)))),
+        "{mapped:?}"
+    );
+    assert!(learn.is_empty());
+}

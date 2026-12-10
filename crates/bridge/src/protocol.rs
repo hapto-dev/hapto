@@ -13,7 +13,7 @@ use ts_rs::TS;
 /// [crate overview](crate) describes the handshake. A test fails when the
 /// message shapes change and this does not (`tests/protocol_version.rs`); a
 /// change to what decodes has no such test, so it is raised by hand.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// A message from the page.
 ///
@@ -36,8 +36,8 @@ pub const PROTOCOL_VERSION: u32 = 5;
 ///
 /// // Except in a `ready`, so a newer page can always say which version it
 /// // speaks, and be told this side's.
-/// let ready = PageMessage::decode(r#"{"type":"ready","protocol":5,"features":[]}"#)?;
-/// assert_eq!(ready, PageMessage::Ready { protocol: 5 });
+/// let ready = PageMessage::decode(r#"{"type":"ready","protocol":6,"features":[]}"#)?;
+/// assert_eq!(ready, PageMessage::Ready { protocol: 6 });
 /// # Ok(())
 /// # }
 /// ```
@@ -130,6 +130,53 @@ pub enum PageMessage {
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
         value: serde_json::Value,
     },
+    /// Arms MIDI learn on a parameter, so the next controller that arrives
+    /// drives it. The native side answers with a [`NativeMessage::Param`],
+    /// armed or not, because a plugin without learn, or a parameter
+    /// declared without learn, arms nothing.
+    Learn {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+    },
+    /// Forgets the controller that drives a parameter, and stops learn
+    /// waiting for one on it. Answered as a `learn` is.
+    Forget {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+    },
+    /// Opens a parameter's native menu at a point of the page. Where the
+    /// host offers a menu for the parameter, it is the host's own, with the
+    /// host's items first. Elsewhere it is the system's. Learn and Forget
+    /// come next, then the page's own `items`. The native side runs any other
+    /// item itself, and answers with a
+    /// [`NativeMessage::MenuChosen`] when the user chooses one of `items`.
+    Menu {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+        /// The point's distance from the page's left edge, in CSS pixels.
+        x: f64,
+        /// The point's distance from the page's top edge, in CSS pixels.
+        y: f64,
+        /// The page's own items, after the native side's. Absent decodes
+        /// as none.
+        #[serde(default)]
+        items: Vec<MenuItem>,
+    },
+    /// Asks for the items of a parameter's menu besides the page's own, for
+    /// a page that draws its own menu. The native side answers with a
+    /// [`NativeMessage::MenuItems`].
+    ListMenu {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+    },
+    /// Runs one of the items that a [`NativeMessage::MenuItems`] listed for
+    /// a parameter.
+    Choose {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+        /// The item's `id`, as the list gave it.
+        item: String,
+    },
 }
 
 /// A message to the page.
@@ -137,7 +184,7 @@ pub enum PageMessage {
 /// # Examples
 ///
 /// ```
-/// use hapto_bridge::{NativeMessage, ParamState, Position};
+/// use hapto_bridge::{LearnState, NativeMessage, ParamState, Position};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let message = NativeMessage::Param {
@@ -145,11 +192,12 @@ pub enum PageMessage {
 ///         param: "gain".into(),
 ///         normalized: Position::new(0.5).ok_or("in range")?,
 ///         text: "0.0 dB".into(),
+///         learn: LearnState::Off,
 ///     },
 /// };
 /// assert_eq!(
 ///     message.encode(),
-///     r#"{"type":"param","state":{"param":"gain","normalized":0.5,"text":"0.0 dB"}}"#,
+///     r#"{"type":"param","state":{"param":"gain","normalized":0.5,"text":"0.0 dB","learn":"off"}}"#,
 /// );
 /// # Ok(())
 /// # }
@@ -228,6 +276,23 @@ pub enum NativeMessage {
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
         payload: serde_json::Value,
     },
+    /// The page's own item that the user chose in a parameter's menu,
+    /// which the page then runs.
+    MenuChosen {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+        /// The item's `id`, as the page gave it.
+        item: String,
+    },
+    /// The answer to a [`PageMessage::ListMenu`]: the items of the
+    /// parameter's menu besides the page's own, each of which a
+    /// [`PageMessage::Choose`] runs.
+    MenuItems {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+        /// The items, in the menu's order.
+        items: Vec<MenuItem>,
+    },
 }
 
 /// A parameter as the page shows it.
@@ -235,7 +300,7 @@ pub enum NativeMessage {
 /// # Examples
 ///
 /// ```
-/// use hapto_bridge::{ParamState, Position};
+/// use hapto_bridge::{LearnState, ParamState, Position};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// // The page gets the position and the text Rust formatted, never the range.
@@ -243,6 +308,7 @@ pub enum NativeMessage {
 ///     param: "gain".into(),
 ///     normalized: Position::new(0.75).ok_or("in range")?,
 ///     text: "6.0 dB".into(),
+///     learn: LearnState::Learned,
 /// };
 /// assert_eq!(state.text, "6.0 dB");
 ///
@@ -262,6 +328,102 @@ pub struct ParamState {
     pub normalized: Position,
     /// Its value as text, in its unit ("-6.0 dB").
     pub text: String,
+    /// Its MIDI learn.
+    pub learn: LearnState,
+}
+
+/// A parameter's MIDI learn, as the page shows it.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_bridge::LearnState;
+///
+/// assert_eq!(LearnState::default(), LearnState::Off);
+/// assert_eq!(serde_json::to_string(&LearnState::Armed)?, r#""armed""#);
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(rename_all = "camelCase")]
+pub enum LearnState {
+    /// No controller drives it.
+    #[default]
+    Off,
+    /// Learn waits for the next controller, which will then drive it.
+    Armed,
+    /// A controller drives it.
+    Learned,
+    /// Learn can't drive it, because the plugin has learn off or the
+    /// parameter is declared without learn.
+    Unavailable,
+}
+
+/// An item of a parameter's menu: one that a user can choose, a line
+/// between items, or a submenu.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_bridge::{MenuItem, PageMessage};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// // A page's own item, which the page runs when the user chooses it.
+/// let menu = PageMessage::decode(
+///     r#"{"type":"menu","param":"gain","x":40,"y":12,
+///         "items":[{"kind":"item","id":"copy","text":"Copy value"}]}"#,
+/// )?;
+/// let PageMessage::Menu { items, .. } = menu else {
+///     return Err("a menu".into());
+/// };
+/// // An item is enabled and unchecked unless it says otherwise.
+/// assert_eq!(
+///     items,
+///     [MenuItem::Item {
+///         id: "copy".into(),
+///         text: "Copy value".into(),
+///         enabled: true,
+///         checked: false,
+///     }],
+/// );
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum MenuItem {
+    /// One that a user can choose.
+    Item {
+        /// Its id, which the side that made it reads back when the user
+        /// chooses it.
+        id: String,
+        /// Its label.
+        text: String,
+        /// Whether a user can choose it. Absent decodes as true.
+        #[serde(default = "enabled")]
+        #[cfg_attr(feature = "typescript", ts(optional = nullable))]
+        enabled: bool,
+        /// Whether it shows a check mark. Absent decodes as false.
+        #[serde(default)]
+        #[cfg_attr(feature = "typescript", ts(optional = nullable))]
+        checked: bool,
+    },
+    /// A line between items. It has no fields, and one that names any is
+    /// refused.
+    Separator {},
+    /// A submenu.
+    Submenu {
+        /// Its label.
+        text: String,
+        /// Its items.
+        items: Vec<MenuItem>,
+    },
+}
+
+/// The default of a menu item's `enabled`.
+fn enabled() -> bool {
+    true
 }
 
 /// A value the plugin binds for its page, as the page shows it: plugin state

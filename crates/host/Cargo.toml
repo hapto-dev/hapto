@@ -32,7 +32,14 @@ features = ["equalizer"]
 [features]
 # VST3, natively in Rust: parameters, automation, state, bus layouts, MIDI in
 # and out, and a main-thread timer, for Windows, macOS and Linux.
-vst3 = ["dep:vst3", "dep:windows-sys", "dep:libc"]
+vst3 = [
+    "dep:vst3",
+    "dep:windows-sys",
+    "dep:libc",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+]
 # The C ABI and generated header the JUCE adapter (AU, AUv3, AAX, hosting)
 # is driven by.
 cabi = ["dep:windows-sys", "dep:libc"]
@@ -48,7 +55,12 @@ au = [
 ]
 # The standalone exporter, `standalone::Standalone`: a plugin as an app of its
 # own, which `hapto-standalone` makes.
-standalone = []
+standalone = [
+    "dep:windows-sys",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+]
 # The test hosts, `vst3::TestHost`, `cabi::TestHost` and, with `au` on macOS,
 # `au::TestHost`, which drive a plugin through an exporter in tests, and
 # `play::Play`, which plays one through the standalone exporter: for a plugin
@@ -99,10 +111,15 @@ windows-sys = { workspace = true, optional = true, features = [
 x11rb = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
 
-# The test host's windows on macOS, and the Audio Units exporter.
+# The test host's windows on macOS, the Audio Units exporter, and the
+# system's menu over an editor.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true, optional = true }
-objc2-app-kit = { workspace = true, optional = true }
+objc2-app-kit = { workspace = true, optional = true, features = [
+    "NSCell",
+    "NSMenu",
+    "NSMenuItem",
+] }
 objc2-foundation = { workspace = true, optional = true, features = ["NSString"] }
 objc2-audio-toolbox = { workspace = true, optional = true, features = [
     "AUComponent",

@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 use ::vst3::Steinberg::IPlugViewContentScaleSupport_::ScaleFactor;
 use ::vst3::Steinberg::Linux::IRunLoop;
-use ::vst3::Steinberg::Vst::IEditController;
+use ::vst3::Steinberg::Vst::{IComponentHandler3, IEditController};
 use ::vst3::Steinberg::{
     FIDString, IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewContentScaleSupport,
     IPlugViewContentScaleSupportTrait, IPlugViewTrait, TBool, ViewRect, char16, int16,
@@ -39,9 +39,10 @@ use ::vst3::com_scrape_types::Unknown;
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 
 use super::component::Handler;
+use super::menu::ViewMenus;
 use crate::boundary::MainThread;
 use crate::engine::{EditorSlot, Engine, Opened};
-use crate::{Plugin, Size};
+use crate::{HostMenus, Plugin, Size};
 
 #[cfg(target_os = "macos")]
 mod appkit;
@@ -89,6 +90,9 @@ pub(crate) struct View<P: Plugin> {
     engine: NonNull<Engine<P, Handler>>,
     /// A reference to the component, released last.
     component: ComponentRef,
+    /// The host's handler, whose parameter menus the editor offers, if the
+    /// host offers them.
+    menu_handler: Option<ComPtr<IComponentHandler3>>,
 }
 
 /// A view's reference to its component: released as the view drops, or at
@@ -124,8 +128,9 @@ struct ViewState {
     slot: RefCell<Option<Rc<EditorSlot>>>,
     frame: RefCell<Option<ComPtr<IPlugFrame>>>,
     /// This view as the host holds it, without a reference of its own:
-    /// what a resize request names, and what a call holds the view by.
-    this: Cell<*mut IPlugView>,
+    /// what a resize request names, what a call holds the view by, and what
+    /// the host's menus pop up over. It is cleared as the view retires.
+    this: Rc<Cell<*mut IPlugView>>,
 }
 
 impl<P: Plugin> Class for View<P> {
@@ -133,22 +138,25 @@ impl<P: Plugin> Class for View<P> {
 }
 
 /// Makes a view of `slot`'s editor that holds `component`, whose engine is
-/// `engine`, and hands the host one reference to it.
+/// `engine`, and offers the editor the parameter menus of `menu_handler`,
+/// the host's handler. It hands the host one reference to it.
 ///
 /// Thread: main, which the view is bound to.
 pub(crate) fn create<P: Plugin>(
     component: ComPtr<IEditController>,
     engine: &Engine<P, Handler>,
     slot: Rc<EditorSlot>,
+    menu_handler: Option<ComPtr<IComponentHandler3>>,
 ) -> *mut IPlugView {
     let view = ComWrapper::new(View {
         state: MainThread::bound(ViewState {
             slot: RefCell::new(Some(slot)),
             frame: RefCell::new(None),
-            this: Cell::new(std::ptr::null_mut()),
+            this: Rc::new(Cell::new(std::ptr::null_mut())),
         }),
         engine: NonNull::from(engine),
         component: ComponentRef::new(component),
+        menu_handler,
     });
     let Some(this) = view.as_com_ref::<IPlugView>() else {
         return std::ptr::null_mut();
@@ -262,8 +270,18 @@ impl<P: Plugin> View<P> {
             self.engine().set_frame_run_loop(slot, None);
             drop(state.slot.take());
             drop(state.frame.take());
+            state.this.set(std::ptr::null_mut());
             kResultOk
         });
+    }
+
+    /// Returns the host's menus over this view, for the editor in `slot`, if
+    /// the host offers them.
+    fn host_menus(&self, state: &ViewState, slot: &Rc<EditorSlot>) -> Option<HostMenus> {
+        let host = self.menu_handler.clone()?;
+        let set = std::sync::Arc::clone(self.engine().set());
+        let menus = ViewMenus::new(host, Rc::clone(&state.this), set, slot);
+        Some(HostMenus::new(menus))
     }
 
     /// The view's size in the screen's pixels, for `size` at `scale`.
@@ -331,13 +349,17 @@ impl<P: Plugin> IPlugViewTrait for View<P> {
     unsafe fn attached(&self, parent: *mut c_void, r#type: FIDString) -> tresult {
         // Held: the editor's `open` may run the message loop, and the host
         // may release the view inside it.
-        self.call_held(kResultFalse, |_, slot| {
+        self.call_held(kResultFalse, |state, slot| {
             // SAFETY: as in `isPlatformTypeSupported`.
             if !unsafe { is_platform_type(r#type) } {
                 return kResultFalse;
             }
             let Some(parent) = system::parent_window(parent) else {
                 return kInvalidArgument;
+            };
+            let parent = match self.host_menus(state, slot) {
+                Some(menus) => parent.with_host_menus(menus),
+                None => parent,
             };
             let busy = "the host attached the view again while the editor was still in a \
                         call, so it stays closed until the next attach";

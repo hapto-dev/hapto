@@ -50,9 +50,6 @@ hapto-params = { workspace = true, features = ["derive"] }
 hapto-standalone = { workspace = true, optional = true }
 hapto-undo.workspace = true
 hapto-webview.workspace = true
-# The learn state's JSON and TypeScript, for the page.
-serde.workspace = true
-ts-rs.workspace = true
 
 # Embeds the page (`build.rs`).
 [build-dependencies]
@@ -364,16 +361,20 @@ block's MIDI before the processor. Learned writes then land before the
 parameters are read, in the block the controller arrived in, and the
 processor holds nothing of learn.
 
-To learn, the plugin calls `Learn::arm`, through `parts.learn()`, on the
-gain's id, the parameter's `id()`, with `Takes::CONTROLLER`. The next
-controller a block brings is captured on the audio thread, and the next tick
-commits it.
+To learn, the page asks the native side to arm learn on the gain, and the
+native side calls `Learn::arm` on the gain's id with `Takes::CONTROLLER`, as
+the plugin's own code can through `parts.learn()`. The next controller a
+block brings is captured on the audio thread, and the next tick commits it.
+
+To keep controllers off a parameter, write `learnable = false` in its
+`#[param]` mark, and learn then refuses it.
 
 The plugin declares `midi_input: true` in its `INFO`; learn refuses a plugin
-that does not. The page's Learn button calls the plugin's `learn_gain` command
-(section 9), which arms learn on the gain at the next tick. A controller then
-moved in the host, or on one of the app's MIDI inputs,
-drives the gain from then on, and the page says so through the `learn` value.
+that does not. The gain writes nothing more for learn, because the page
+protocol carries it (section 9). The page's Learn button arms learn on the
+gain, and so does Learn in a control's menu. A controller
+then moved in the host, or on one of the app's MIDI inputs,
+drives the gain from then on, and the gain's state tells the page so.
 
 ## 7. The idle tick
 
@@ -383,39 +384,21 @@ the history and the saved values in the one order that works, and owns the
 reasons for it. The plugin writes nothing for it. `Plugin::idle` is for a
 plugin's own main-thread work, and runs right after Hapto's tick and the page's
 commands, so it sees a restore applied, a learned mapping committed and what the
-commands did. The gain's idle tells the page where learn is, as one of the
-states of an enum that the page's TypeScript names (section 9):
+commands did. The gain has no work of its own there, so it leaves `idle` as
+the trait gives it.
+
+The plugin still keeps its parts for as long as it lives, in a field that it
+never reads, because a tick reaches only parts that are alive:
 
 ```rust
-/// The gain's MIDI learn state, as the page shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "lowercase")]
-pub enum LearnState {
-    /// No controller drives the gain.
-    Off,
-    /// Learn waits for the next controller.
-    Armed,
-    /// A controller drives the gain.
-    Learned,
-}
+/// Kept for the plugin's life, because the engine ticks the parts, and
+/// with them learn, undo and the saved label, only while they're alive.
+_parts: Parts,
 ```
 
-The idle sets it:
-
-```rust
-fn idle(&mut self) {
-    let state = if self.parts.learn().armed().is_some() {
-        LearnState::Armed
-    } else if self.gain_is_learned() {
-        LearnState::Learned
-    } else {
-        LearnState::Off
-    };
-    if self.values.learn.get() != state {
-        self.values.learn.set(state);
-    }
-}
-```
+A plugin that drops its parts with learn, undo or a saved value in them still
+loads, but none of the three works from then on, and Hapto reports that once
+as a fault of the instance.
 
 ## 8. Test it through a host
 
@@ -446,7 +429,18 @@ fn built() -> (Gain, Driver, Arc<SavedState>) {
 ```
 
 Then it activates the plugin and takes learn's audio side from the driver,
-as an activation does, arms the gain, runs a controller through learn's audio
+as an activation does, and arms the gain through the driver, as the page's
+Learn does:
+
+```rust
+/// Arms learn on the gain, as the page's Learn does.
+fn learn_gain(driver: &Driver) {
+    let armed = driver.with_learn(|learn| learn.arm(gain_id(), Takes::CONTROLLER));
+    assert_eq!(armed, Some(Ok(())));
+}
+```
+
+It runs a controller through learn's audio
 side and then the processor, ticks the driver, and saves and reloads to check
 the mapping survives. Run the example's
 tests, this guide's check among them, with:
@@ -508,8 +502,6 @@ struct GainValues {
     /// The instance's name, which the page renames. It is saved, and a rename
     /// is one undo step.
     label: Value<String>,
-    /// The gain's MIDI learn state.
-    learn: Value<LearnState>,
 }
 ```
 
@@ -519,39 +511,28 @@ The plugin names the struct in its `impl Plugin`:
 const VALUES: Values = Values::fields::<GainValues>();
 ```
 
-`values` binds both fields for the page. The label is the same value that
+`values` binds the field for the page. The label is the same value that
 the plugin saves and undo records, which the page reads with
 `useValue("label")`. The page shows
 it as the plugin holds it, whatever changed it, a load or an undo included,
 and a rename from the page is the user's write, which undo records as it does
 the plugin's own sets and the plugin saves. A value crosses as the JSON
 serde writes for its type, and the generated bindings give each key that type,
-so the learn state, an enum that derives `ts_rs::TS`, reaches the page as
-`"off" | "armed" | "learned"`. The field keeps the text being typed only until
+so the label reaches the page as a `string`. The field keeps the text being
+typed only until
 Enter or the field loses the focus, and stores it only when it differs from
 the label, so a load while the field is idle shows at once and a click into
 the field and out stores nothing. Escape drops the text typed and shows the
 label again.
 
 A command is for what is not state, such as the version that the page asks for
-once and shows beside its title, a write that the plugin must check or refuse,
-or arming learn. The page's commands are the plugin's own methods, in an impl
+once and shows beside its title, or a write that the plugin must check or
+refuse. The page's commands are the plugin's own methods, in an impl
 block marked `#[hapto_host::commands]`:
 
 ```rust
 #[hapto_host::commands]
 impl Gain {
-    /// Arms the gain for MIDI learn, so the next controller that a block
-    /// brings drives it once the next tick commits it.
-    ///
-    /// # Errors
-    ///
-    /// As [`Learn::arm`](hapto_learn::Learn::arm).
-    pub fn learn_gain(&mut self) -> Result<(), LearnError> {
-        let gain = self.params.gain.id();
-        self.parts.learn().arm(gain, Takes::CONTROLLER)
-    }
-
     /// The plugin's version, which the page shows in its header.
     pub fn version(&self) -> &'static str {
         Self::INFO.version
@@ -567,10 +548,10 @@ methods sit in another impl block. The plugin names the block in its
 const COMMANDS: Commands<Self> = Commands::methods();
 ```
 
-The page calls one with `useCommand("learn_gain")`, and sends its arguments as
+The page calls one with `useCommand("version")`, and sends its arguments as
 an object keyed by the parameter names. The call waits for the plugin's next
 tick, which runs the method with the plugin borrowed mutably, before `idle`, so
-the `learn` value shows armed in the same tick. A parameter or a value that the
+`idle` sees what the command did. A parameter or a value that the
 page writes doesn't wait, so a write that the page sends after a call and before
 that tick takes effect before the command runs, and a page that needs the write
 to come second awaits the call. An `Err` rejects the page's call with its text.
@@ -590,6 +571,28 @@ streams its progress to the page, which passes `new Channel<T>()` from
 one. A plain command, or a `with` closure, that shows a modal dialog holds the
 plugin while the dialog is open, so the host's calls that need the plugin are
 refused meanwhile, as they are during `idle`.
+
+MIDI learn needs no command. A parameter's state carries its learn, which
+`useParam` gives as `learn`: `"armed"` while learn waits for a controller,
+`"learned"` while one drives the parameter, `"unavailable"` where learn can't
+drive it, and `"off"` otherwise. Its
+`learnController` arms learn on the parameter, as the gain's Learn button
+does, and `forgetController` forgets the controller. A right-click on a
+control made with `useControl` opens the parameter's menu. It is the host's
+own menu where the host offers one through VST3, as Cubase does, with the
+host's items first, and the system's elsewhere. Learn and Forget come next,
+then the page's own items, such as the gain slider's Reset:
+
+```tsx
+const control = useControl(gain, {
+  drag: "horizontal",
+  travel: TRACK,
+  menu: [{ text: "Reset", action: gain.reset }],
+});
+```
+
+A page that draws its own menu reads the same items from `listMenu`, as
+[the page's README](../page/README.md#menus-and-midi-learn) shows.
 
 A command has the same signature on every system, because the page's types must
 match on each, so the macro refuses a `#[cfg]` on a command. Code that differs

@@ -5,9 +5,12 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::marker::PhantomData;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use ::vst3::Steinberg::IPlugView;
 use ::vst3::Steinberg::Linux::IRunLoop;
+use ::vst3::Steinberg::Vst::IContextMenuItem_::Flags_::{kIsGroupEnd, kIsGroupStart, kIsSeparator};
 use ::vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, BusDirection, BusDirections_, DataEvent, Event,
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandler2,
@@ -25,6 +28,10 @@ use ::vst3::Steinberg::Vst::{
     Midi1ControllerParamIDAssignment, Midi1ControllerParamIDAssignmentList, Midi2Controller,
     Midi2ControllerParamIDAssignment, Midi2ControllerParamIDAssignmentList,
 };
+use ::vst3::Steinberg::Vst::{
+    IComponentHandler3, IComponentHandler3Trait, IContextMenu, IContextMenuItem,
+    IContextMenuTarget, IContextMenuTargetTrait, IContextMenuTrait,
+};
 #[cfg(test)]
 use ::vst3::Steinberg::Vst::{
     INoteExpressionController, INoteExpressionControllerTrait, NoteExpressionTypeInfo,
@@ -35,14 +42,14 @@ use ::vst3::Steinberg::{
     kResultFalse, kResultOk, kResultTrue, tresult,
 };
 use ::vst3::Steinberg::{FUnknown, IPluginFactory3Trait};
-use ::vst3::{Class, ComPtr, ComWrapper};
+use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 
 use super::component::{Clock, Component};
 use super::events::{
     DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
 use super::factory::Factory;
-use super::text::copy_utf16;
+use super::text::{copy_utf16, read_utf16};
 use crate::Plugin;
 use crate::engine::timer::pump;
 use crate::layout::Width;
@@ -869,6 +876,65 @@ impl<P: Plugin> TestHost<P> {
         (found == kResultTrue).then_some(id)
     }
 
+    /// Returns what the host's parameter menus saw.
+    #[cfg(test)]
+    pub(crate) fn host_menu(&self) -> HostMenuSeen {
+        let log = self.handler.menus.borrow();
+        let added = log
+            .added
+            .iter()
+            .map(|(text, flags, ..)| (text.clone(), *flags))
+            .collect();
+        HostMenuSeen {
+            param: log.param,
+            added,
+            popped: log.popped,
+        }
+    }
+
+    /// Gives each parameter's menu `items` as the host's own, in place of
+    /// the test host's usual ones: a label, its flags and its tag each.
+    #[cfg(test)]
+    pub(crate) fn offer_menu_items(&self, items: &[(&'static str, int32, int32)]) {
+        self.handler.menus.borrow_mut().own = items.to_vec();
+    }
+
+    /// Chooses the plugin's item `text` in the last menu, as a user does,
+    /// and returns whether a target ran it. As JUCE's host does, it runs the
+    /// target of the first entry whose tag is the chosen item's, which may
+    /// be one of the host's own.
+    #[cfg(test)]
+    pub(crate) fn choose_in_host_menu(&self, text: &str) -> bool {
+        let chosen = {
+            let mut log = self.handler.menus.borrow_mut();
+            let tag = log
+                .added
+                .iter()
+                .find(|(label, ..)| label == text)
+                .map(|&(_, _, tag, _)| tag);
+            let Some(tag) = tag else {
+                return false;
+            };
+            if log.own.iter().any(|&(_, _, own)| own == tag) {
+                log.ran.push(tag);
+                return true;
+            }
+            let first = log.added.iter().find(|&&(_, _, first, _)| first == tag);
+            first.and_then(|(.., target)| Some((tag, target.clone()?)))
+        };
+        let Some((tag, target)) = chosen else {
+            return false;
+        };
+        // SAFETY: the plugin's target is alive while the menu holds it.
+        unsafe { target.executeMenuItem(tag) == kResultOk }
+    }
+
+    /// Returns the tags of the host's own menu items that ran.
+    #[cfg(test)]
+    pub(crate) fn host_items_ran(&self) -> Vec<i32> {
+        self.handler.menus.borrow().ran.clone()
+    }
+
     /// Returns `IMidiMapping2`'s list of MIDI 1.0 controllers in
     /// `direction`, read as a host reads it: each proxy's id, channel and
     /// controller.
@@ -1512,14 +1578,17 @@ fn wide(text: &[u16]) -> String {
     String::from_utf16_lossy(&text[..end])
 }
 
-/// The host's component handler: records each call.
+/// The host's component handler: records each call, and offers a menu for
+/// each parameter, as `IComponentHandler3` does.
 #[derive(Default)]
 pub(super) struct Recorder {
     pub(super) calls: RefCell<Vec<HostCall>>,
+    /// What its parameter menus saw.
+    pub(super) menus: Rc<RefCell<MenuLog>>,
 }
 
 impl Class for Recorder {
-    type Interfaces = (IComponentHandler, IComponentHandler2);
+    type Interfaces = (IComponentHandler, IComponentHandler2, IComponentHandler3);
 }
 
 impl IComponentHandler2Trait for Recorder {
@@ -1562,6 +1631,188 @@ impl IComponentHandlerTrait for Recorder {
     unsafe fn restartComponent(&self, flags: int32) -> tresult {
         self.calls.borrow_mut().push(HostCall::Restart(flags));
         kResultOk
+    }
+}
+
+/// The test host's usual items in each parameter's menu: a label, its flags
+/// and its tag. The last is in a group.
+const HOST_ITEMS: [(&str, int32, int32); 5] = [
+    ("Edit Automation", 0, 1),
+    ("", kIsSeparator as int32, 0),
+    ("Quick Controls", kIsGroupStart as int32, 0),
+    ("Assign to QC 1", 0, 2),
+    ("Quick Controls", kIsGroupEnd as int32, 0),
+];
+
+/// What the host's parameter menus saw, as a test reads it.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct HostMenuSeen {
+    /// The last menu's parameter.
+    pub(crate) param: Option<u32>,
+    /// The plugin's items in it, as each one's label and flags.
+    pub(crate) added: Vec<(String, i32)>,
+    /// Where it popped up.
+    pub(crate) popped: Option<(i32, i32)>,
+}
+
+/// What the test host's parameter menus offer and saw: the host's own
+/// items, the last menu's parameter, the plugin's items in it, where it
+/// popped up, and the host's own items that ran in any menu.
+pub(super) struct MenuLog {
+    /// The host's own items in each menu: a label, its flags and its tag.
+    pub(super) own: Vec<(&'static str, int32, int32)>,
+    pub(super) param: Option<ParamID>,
+    /// Each of the plugin's items as it added it: its label, flags and tag,
+    /// and the target that runs it.
+    pub(super) added: Vec<(String, int32, int32, Option<ComPtr<IContextMenuTarget>>)>,
+    pub(super) popped: Option<(int32, int32)>,
+    /// The tags of the host's own items that ran.
+    pub(super) ran: Vec<int32>,
+}
+
+impl Default for MenuLog {
+    fn default() -> Self {
+        MenuLog {
+            own: HOST_ITEMS.to_vec(),
+            param: None,
+            added: Vec::new(),
+            popped: None,
+            ran: Vec::new(),
+        }
+    }
+}
+
+/// One parameter's menu, as the test host offers it.
+struct FakeMenu {
+    log: Rc<RefCell<MenuLog>>,
+    /// What runs the host's own items, which `getItem` lends without a
+    /// reference, as JUCE's host does.
+    host_target: Option<ComPtr<IContextMenuTarget>>,
+}
+
+impl Class for FakeMenu {
+    type Interfaces = (IContextMenu,);
+}
+
+impl IContextMenuTrait for FakeMenu {
+    unsafe fn getItemCount(&self) -> int32 {
+        let log = self.log.borrow();
+        let count = log.own.len() + log.added.len();
+        int32::try_from(count).unwrap_or(int32::MAX)
+    }
+
+    unsafe fn getItem(
+        &self,
+        index: int32,
+        item: *mut IContextMenuItem,
+        target: *mut *mut IContextMenuTarget,
+    ) -> tresult {
+        let Ok(index) = usize::try_from(index) else {
+            return kInvalidArgument;
+        };
+        // SAFETY: the SDK's contract: both are valid for writing one value.
+        let (Some(item), Some(target)) = (unsafe { item.as_mut() }, unsafe { target.as_mut() })
+        else {
+            return kInvalidArgument;
+        };
+        let log = self.log.borrow();
+        let (text, flags, tag, runs) = if let Some(&(text, flags, tag)) = log.own.get(index) {
+            let runs = self.host_target.as_ref().filter(|_| flags == 0);
+            (text.to_owned(), flags, tag, runs.map(ComPtr::as_ptr))
+        } else if let Some((text, flags, tag, runs)) = log.added.get(index - log.own.len()) {
+            (
+                text.clone(),
+                *flags,
+                *tag,
+                runs.as_ref().map(ComPtr::as_ptr),
+            )
+        } else {
+            return kInvalidArgument;
+        };
+        item.name = [0; 128];
+        copy_utf16(&text, &mut item.name);
+        item.flags = flags;
+        item.tag = tag;
+        // Lent, with no reference of the caller's, as JUCE's host lends it.
+        *target = runs.unwrap_or(std::ptr::null_mut());
+        kResultOk
+    }
+
+    unsafe fn addItem(
+        &self,
+        item: *const IContextMenuItem,
+        target: *mut IContextMenuTarget,
+    ) -> tresult {
+        // SAFETY: the SDK's contract: `item` is valid for reading one item.
+        let Some(item) = (unsafe { item.as_ref() }) else {
+            return kInvalidArgument;
+        };
+        // SAFETY: the name is NUL-terminated within its 128 units.
+        let text = unsafe { read_utf16(item.name.as_ptr(), item.name.len()) }.unwrap_or_default();
+        // SAFETY: a target is null or one the plugin keeps alive, and the
+        // menu takes a reference to it, as a host does.
+        let runs = unsafe { ComRef::from_raw(target) }.map(|target| target.to_com_ptr());
+        self.log
+            .borrow_mut()
+            .added
+            .push((text, item.flags, item.tag, runs));
+        kResultOk
+    }
+
+    unsafe fn removeItem(
+        &self,
+        _item: *const IContextMenuItem,
+        _target: *mut IContextMenuTarget,
+    ) -> tresult {
+        kNotImplemented
+    }
+
+    unsafe fn popup(&self, x: int32, y: int32) -> tresult {
+        self.log.borrow_mut().popped = Some((x, y));
+        kResultOk
+    }
+}
+
+/// What runs the test host's own menu items. It records the tag of each one
+/// that runs.
+struct HostTarget {
+    log: Rc<RefCell<MenuLog>>,
+}
+
+impl Class for HostTarget {
+    type Interfaces = (IContextMenuTarget,);
+}
+
+impl IContextMenuTargetTrait for HostTarget {
+    unsafe fn executeMenuItem(&self, tag: int32) -> tresult {
+        self.log.borrow_mut().ran.push(tag);
+        kResultOk
+    }
+}
+
+impl IComponentHandler3Trait for Recorder {
+    unsafe fn createContextMenu(
+        &self,
+        _view: *mut IPlugView,
+        param: *const ParamID,
+    ) -> *mut IContextMenu {
+        {
+            let mut log = self.menus.borrow_mut();
+            // SAFETY: the SDK's contract: `param` is null or valid for reading.
+            log.param = unsafe { param.as_ref() }.copied();
+            log.added.clear();
+            log.popped = None;
+        }
+        let host_target = ComWrapper::new(HostTarget {
+            log: Rc::clone(&self.menus),
+        });
+        let menu = ComWrapper::new(FakeMenu {
+            log: Rc::clone(&self.menus),
+            host_target: host_target.to_com_ptr::<IContextMenuTarget>(),
+        });
+        menu.to_com_ptr::<IContextMenu>()
+            .map_or(std::ptr::null_mut(), ComPtr::into_raw)
     }
 }
 

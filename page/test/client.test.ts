@@ -7,7 +7,7 @@ import { nextFreeId } from "../src/ids";
 import { memoryTransport } from "../src/transport";
 import { answeredSetup, catchUncaught, setup } from "./clients";
 
-const gain = (normalized: number, text = `${normalized}`) => ({ param: "gain", normalized, text });
+const gain = (normalized: number, text = `${normalized}`) => ({ param: "gain", normalized, text, learn: "off" as const });
 
 describe("seed", () => {
   test("sends ready only after the listener is installed", () => {
@@ -48,7 +48,7 @@ describe("bindParam", () => {
     const { t, client } = setup();
     const seen: number[] = [];
     client.bindParam("gain", (s) => seen.push(s.normalized));
-    t.native.send({ type: "param", state: { param: "pan", normalized: 0.1, text: "" } });
+    t.native.send({ type: "param", state: { param: "pan", normalized: 0.1, text: "", learn: "off" } });
     t.native.send({ type: "param", state: gain(0.3) });
     t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [gain(0.4)], values: [] });
     expect(seen).toEqual([0.3, 0.4]);
@@ -166,7 +166,7 @@ describe("bindValue", () => {
     const seen: unknown[] = [];
     client.bindValue("label", (value) => seen.push(value));
     t.native.send({ type: "value", state: { key: "sample", value: "kick.wav" } });
-    t.native.send({ type: "param", state: { param: "label", normalized: 0.5, text: "x" } });
+    t.native.send({ type: "param", state: { param: "label", normalized: 0.5, text: "x", learn: "off" } });
     t.native.send(label("Lead"));
     t.native.send(label("Lead"));
     expect(seen).toEqual(["Lead", "Lead"]);
@@ -310,6 +310,162 @@ describe("invoke", () => {
     t.native.send({ type: "reply", call: sent.call, result: { status: "ok", value: 1 } });
     t.native.send({ type: "reply", call: sent.call, result: { status: "err", message: "late" } });
     await expect(p).resolves.toBe(1);
+  });
+});
+
+describe("learn and menus", () => {
+  const copy = { kind: "item", id: "copy", text: "Copy value", enabled: true, checked: false } as const;
+
+  test("learn, forget, a menu, a list and a choice become protocol messages", () => {
+    const { t, client } = answeredSetup();
+    const bound = client.bindParam("gain", () => {});
+    bound.learn();
+    bound.forget();
+    bound.menu(40.5, 12.25, [copy], () => {});
+    bound.listMenu(() => {});
+    bound.choose("hapto:learn");
+    expect(t.native.received.slice(1)).toEqual([
+      { type: "learn", param: "gain" },
+      { type: "forget", param: "gain" },
+      { type: "menu", param: "gain", x: 40.5, y: 12.25, items: [copy] },
+      { type: "listMenu", param: "gain" },
+      { type: "choose", param: "gain", item: "hapto:learn" },
+    ]);
+  });
+
+  test("a menu at a point that isn't finite opens none", () => {
+    const { t, client } = answeredSetup();
+    const bound = client.bindParam("gain", () => {});
+    bound.menu(Number.NaN, 0, [copy], () => {});
+    bound.menu(0, Number.POSITIVE_INFINITY, [copy], () => {});
+    expect(t.native.received.slice(1)).toEqual([]);
+  });
+
+  test("the item chosen goes to the parameter's newest menu, once", () => {
+    const { t, client } = answeredSetup();
+    const bound = client.bindParam("gain", () => {});
+    const chosen: string[] = [];
+    bound.menu(0, 0, [copy], (item) => chosen.push(`first ${item}`));
+    bound.menu(0, 0, [copy], (item) => chosen.push(`second ${item}`));
+    t.native.send({ type: "menuChosen", param: "pan", item: "copy" });
+    t.native.send({ type: "menuChosen", param: "gain", item: "copy" });
+    t.native.send({ type: "menuChosen", param: "gain", item: "copy" });
+    expect(chosen).toEqual(["second copy"]);
+  });
+
+  test("each list of a parameter's menu is answered in order, and a failure answers the rest with none", () => {
+    const { t, client } = answeredSetup();
+    const bound = client.bindParam("gain", () => {});
+    const lists: string[][] = [];
+    const take = (items: { kind: string }[]) => lists.push(items.map((item) => item.kind));
+    bound.listMenu(take);
+    bound.listMenu(take);
+    bound.listMenu(take);
+    t.native.send({ type: "menuItems", param: "gain", items: [copy] });
+    t.native.send({ type: "menuItems", param: "gain", items: [{ kind: "separator" }] });
+    expect(lists).toEqual([["item"], ["separator"]]);
+    t.native.send({ type: "reject", protocol: 0, message: "gone" });
+    expect(lists).toEqual([["item"], ["separator"], []]);
+    // A failed client answers a new list at once.
+    bound.listMenu(take);
+    expect(lists).toHaveLength(4);
+  });
+
+  test("a menu's answer before the snapshot is an earlier page's, and reaches nothing", () => {
+    const { t, client } = setup();
+    const bound = client.bindParam("gain", () => {});
+    const chosen: string[] = [];
+    bound.menu(0, 0, [copy], (item) => chosen.push(item));
+    const lists: unknown[] = [];
+    bound.listMenu((items) => lists.push(items));
+    t.native.send({ type: "menuChosen", param: "gain", item: "copy" });
+    t.native.send({ type: "menuItems", param: "gain", items: [] });
+    expect(chosen).toEqual([]);
+    expect(lists).toEqual([]);
+    // They waited for the snapshot, and went out after it.
+    t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
+    expect(t.native.received.slice(1).map((message) => message.type)).toEqual(["menu", "listMenu"]);
+  });
+
+  test("a list or a menu that doesn't fit among the held barriers is answered with none at once", () => {
+    const { t, client } = setup();
+    const bound = client.bindParam("gain", () => {});
+    for (let i = 0; i < HELD_BARRIERS; i++) bound.step(1);
+    const lists: string[] = [];
+    bound.listMenu((items) => lists.push(`dropped ${items.length}`));
+    const chosen: string[] = [];
+    bound.menu(0, 0, [copy], (item) => chosen.push(item));
+    expect(lists).toEqual(["dropped 0"]);
+    t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
+    // The next list's answer reaches the next list, and no menu waits.
+    bound.listMenu((items) => lists.push(`next ${items.length}`));
+    t.native.send({ type: "menuItems", param: "gain", items: [copy] });
+    t.native.send({ type: "menuChosen", param: "gain", item: "copy" });
+    expect(lists).toEqual(["dropped 0", "next 1"]);
+    expect(chosen).toEqual([]);
+  });
+
+  test("a choice from an older menu leaves the newer menu's taker for its own choice", () => {
+    const { t, client } = answeredSetup();
+    const bound = client.bindParam("gain", () => {});
+    const chosen: string[] = [];
+    const item = (id: string) => ({ kind: "item", id, text: id, enabled: true, checked: false }) as const;
+    bound.menu(0, 0, [item("old")], (id) => chosen.push(id));
+    bound.menu(0, 0, [item("new")], (id) => chosen.push(id));
+    t.native.send({ type: "menuChosen", param: "gain", item: "old" });
+    t.native.send({ type: "menuChosen", param: "gain", item: "new" });
+    expect(chosen).toEqual(["new"]);
+  });
+
+  test("disposing one of two bindings of a parameter keeps the other's menu", () => {
+    const { t, client } = answeredSetup();
+    const [first, second] = [client.bindParam("gain", () => {}), client.bindParam("gain", () => {})];
+    const chosen: string[] = [];
+    first.menu(0, 0, [copy], (id) => chosen.push(`first ${id}`));
+    second.menu(0, 0, [copy], (id) => chosen.push(`second ${id}`));
+    first.dispose();
+    t.native.send({ type: "menuChosen", param: "gain", item: "copy" });
+    expect(chosen).toEqual(["second copy"]);
+  });
+
+  test("a menu that doesn't fit among the held barriers leaves the menu held before it", () => {
+    const { t, client } = setup();
+    const bound = client.bindParam("gain", () => {});
+    const chosen: string[] = [];
+    bound.menu(0, 0, [copy], (id) => chosen.push(id));
+    for (let i = 1; i < HELD_BARRIERS; i++) bound.step(1);
+    bound.menu(0, 0, [{ ...copy, id: "dropped" }], (id) => chosen.push(id));
+    t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
+    t.native.send({ type: "menuChosen", param: "gain", item: "copy" });
+    expect(chosen).toEqual(["copy"]);
+  });
+
+  test("a held learn goes out in order, between the sets on either side of it", () => {
+    const { t, client } = setup();
+    const bound = client.bindParam("gain", () => {});
+    bound.set(0.25);
+    bound.learn();
+    bound.set(0.5);
+    t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
+    expect(t.native.received.slice(1)).toEqual([
+      { type: "set", param: "gain", normalized: 0.25 },
+      { type: "learn", param: "gain" },
+      { type: "set", param: "gain", normalized: 0.5 },
+    ]);
+  });
+
+  test("a disposed binding's menu takes no item, and a disposed client answers its lists with none", () => {
+    const { t, client } = answeredSetup();
+    const bound = client.bindParam("gain", () => {});
+    const chosen: string[] = [];
+    bound.menu(0, 0, [copy], (item) => chosen.push(item));
+    const lists: unknown[] = [];
+    bound.listMenu((items) => lists.push(items));
+    bound.dispose();
+    t.native.send({ type: "menuChosen", param: "gain", item: "copy" });
+    expect(chosen).toEqual([]);
+    client.dispose();
+    expect(lists).toEqual([[]]);
   });
 });
 
@@ -753,7 +909,7 @@ describe("a malformed native message", () => {
     const { t, client } = answeredSetup();
     const seen: number[] = [];
     client.bindParam("gain", (state) => seen.push(state.normalized));
-    sendRaw(t, { type: "param", state: { param: "gain", normalized: Number.NaN, text: "" } });
+    sendRaw(t, { type: "param", state: { param: "gain", normalized: Number.NaN, text: "", learn: "off" } });
     expect(client.failure()?.message).toBe("malformed native message: a param message with a state of another shape");
     t.native.send({ type: "param", state: gain(0.5) });
     expect(seen).toEqual([]);

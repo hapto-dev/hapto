@@ -41,6 +41,7 @@
 mod component;
 mod events;
 mod factory;
+mod menu;
 mod stream;
 #[cfg(any(test, feature = "test-host"))]
 mod test_host;

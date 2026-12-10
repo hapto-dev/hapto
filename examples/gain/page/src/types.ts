@@ -7,14 +7,14 @@
 import { useCommand, useParam, useValue } from "./generated/hapto";
 
 export function typeChecks(): void {
-  const learn = useValue("learn");
-  learn.set("armed");
-  // @ts-expect-error a state that the plugin's `LearnState` doesn't have
-  learn.set("waiting");
+  const label = useValue("label");
+  label.set("Lead");
+  // @ts-expect-error a label is text
+  label.set(7);
   // @ts-expect-error a value that the plugin's `GainValues` doesn't have
   useValue("name");
   // @ts-expect-error a command that the plugin doesn't have
-  useCommand("learn");
+  useCommand("learn_gain");
   // @ts-expect-error a parameter that the plugin doesn't declare
   useParam("volume");
 }

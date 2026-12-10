@@ -143,6 +143,7 @@ mod handle;
 mod info;
 pub mod ipc;
 mod mailbox;
+mod menu;
 mod parts;
 mod plugin;
 mod spans;
@@ -190,7 +191,7 @@ pub mod vst3;
 // crate's, so a plugin needs no `hapto_ump` import for its blocks.
 #[doc(inline)]
 pub use audio::{Block, Event, EventList, MAX_EVENTS, MAX_FRAMES, ProcessSetup, Status};
-pub use boundary::ParentWindow;
+pub use boundary::{ParentWindow, SystemMenu};
 pub use commands::{CommandMethods, Commands};
 pub use handle::{Ended, PluginHandle};
 // Public only so that the standalone app and the WebView use the same data
@@ -202,6 +203,9 @@ pub use editor::{Editor, EditorParts, Size};
 pub use faults::boundary_faults;
 #[doc(hidden)]
 pub use faults::report_line;
+#[doc(hidden)]
+pub use menu::{Chosen, Menu, Menus};
+pub use menu::{ContextMenu, HostMenus, MenuItem};
 // Public only so that the standalone app writes the page's bindings.
 #[doc(hidden)]
 pub use typescript::page_bindings;
@@ -302,25 +306,25 @@ pub use hapto_macros::ValueFields;
 ///
 /// # Examples
 ///
-/// The gain example's commands: one that arms MIDI learn, which can fail,
-/// and one that returns the plugin's version.
+/// Two commands: one that locks the panel, which can fail, and one that
+/// returns the plugin's version.
 ///
 /// ```
 #[doc = include_str!("../doc/commands.rs")]
 /// use hapto_host::{Commands, Plugin};
 ///
 /// struct Panel {
-///     armed: bool,
+///     locked: bool,
 /// }
 ///
 /// #[hapto_host::commands]
 /// impl Panel {
-///     /// Arms the gain for MIDI learn.
-///     pub fn learn_gain(&mut self) -> Result<(), String> {
-///         if self.armed {
-///             return Err("learn is armed already".into());
+///     /// Locks the panel's controls.
+///     pub fn lock(&mut self) -> Result<(), String> {
+///         if self.locked {
+///             return Err("the panel is locked already".into());
 ///         }
-///         self.armed = true;
+///         self.locked = true;
 ///         Ok(())
 ///     }
 ///
@@ -333,11 +337,11 @@ pub use hapto_macros::ValueFields;
 /// impl Plugin for Panel {
 ///     const COMMANDS: Commands<Self> = Commands::methods();
 ///     // ...
-/// #   rest_of_plugin!(Panel { armed: false });
+/// #   rest_of_plugin!(Panel { locked: false });
 /// }
 ///
 /// let names = Panel::COMMANDS.names().collect::<Vec<_>>();
-/// assert_eq!(names, ["learn_gain", "version"]);
+/// assert_eq!(names, ["lock", "version"]);
 /// ```
 ///
 /// A command whose code differs between systems, here the folder that a sample

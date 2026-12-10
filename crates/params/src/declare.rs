@@ -61,6 +61,7 @@ pub struct FloatDecl {
     skew_centre: Option<f32>,
     unit: &'static str,
     group: &'static str,
+    learnable: bool,
 }
 
 impl FloatDecl {
@@ -85,6 +86,7 @@ impl FloatDecl {
             skew_centre: None,
             unit: "",
             group: "",
+            learnable: true,
         }
     }
 
@@ -114,6 +116,14 @@ impl FloatDecl {
     #[must_use]
     pub const fn with_group(mut self, group: &'static str) -> Self {
         self.group = group;
+        self
+    }
+
+    /// Sets whether MIDI learn can drive it, as [`ParamDecl::with_learnable`]
+    /// does.
+    #[must_use]
+    pub const fn with_learnable(mut self, learnable: bool) -> Self {
+        self.learnable = learnable;
         self
     }
 
@@ -210,6 +220,7 @@ pub struct BoolDecl {
     default: bool,
     group: &'static str,
     bypass: bool,
+    learnable: bool,
 }
 
 impl BoolDecl {
@@ -222,6 +233,7 @@ impl BoolDecl {
             default,
             group: "",
             bypass: false,
+            learnable: true,
         }
     }
 
@@ -237,6 +249,14 @@ impl BoolDecl {
     #[must_use]
     pub const fn as_bypass(mut self) -> Self {
         self.bypass = true;
+        self
+    }
+
+    /// Sets whether MIDI learn can drive it, as [`ParamDecl::with_learnable`]
+    /// does.
+    #[must_use]
+    pub const fn with_learnable(mut self, learnable: bool) -> Self {
+        self.learnable = learnable;
         self
     }
 
@@ -316,6 +336,7 @@ pub struct ChoiceDecl<E> {
     name: &'static str,
     default: E,
     group: &'static str,
+    learnable: bool,
 }
 
 impl<E: Choices> ChoiceDecl<E> {
@@ -327,6 +348,7 @@ impl<E: Choices> ChoiceDecl<E> {
             name,
             default,
             group: "",
+            learnable: true,
         }
     }
 
@@ -334,6 +356,14 @@ impl<E: Choices> ChoiceDecl<E> {
     #[must_use]
     pub const fn with_group(mut self, group: &'static str) -> Self {
         self.group = group;
+        self
+    }
+
+    /// Sets whether MIDI learn can drive it, as [`ParamDecl::with_learnable`]
+    /// does.
+    #[must_use]
+    pub const fn with_learnable(mut self, learnable: bool) -> Self {
+        self.learnable = learnable;
         self
     }
 
@@ -422,7 +452,8 @@ impl Declaration for FloatDecl {
         };
         let decl = ParamDecl::new(self.key, self.name, kind, self.default)
             .with_unit(self.unit)
-            .with_group(self.group);
+            .with_group(self.group)
+            .with_learnable(self.learnable);
         Float::from_cell(p.store(decl, refused))
     }
 }
@@ -432,7 +463,9 @@ impl Declaration for BoolDecl {
 
     fn declare(self, p: &mut Declarer, _: Token) -> Bool {
         let default = if self.default { 1.0 } else { 0.0 };
-        let decl = ParamDecl::new(self.key, self.name, Kind::Bool, default).with_group(self.group);
+        let decl = ParamDecl::new(self.key, self.name, Kind::Bool, default)
+            .with_group(self.group)
+            .with_learnable(self.learnable);
         let decl = if self.bypass { decl.as_bypass() } else { decl };
         Bool::from_cell(p.store(decl, self.check().err()))
     }
@@ -447,7 +480,8 @@ impl<E: Choices> Declaration for ChoiceDecl<E> {
             (index >= E::LABELS.len()).then_some(DeclError::DefaultOutsideRange(self.key))
         });
         let decl = ParamDecl::new(self.key, self.name, Kind::Choice(E::LABELS), index as f32)
-            .with_group(self.group);
+            .with_group(self.group)
+            .with_learnable(self.learnable);
         Choice::from_cell(p.store(decl, refused))
     }
 }

@@ -7,11 +7,13 @@ use std::error::Error;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use hapto_learn::Learn;
 use hapto_params::UiParams;
 use serde_json::Value as Json;
 
 use crate::commands::CallQueue;
 use crate::ipc::Reply;
+use crate::parts::LearnLink;
 use crate::values::Values;
 use crate::values::private::BindValue;
 use crate::{ParentWindow, Parts, PluginInfo, ValueFields};
@@ -203,6 +205,9 @@ pub struct EditorParts {
     calls: Rc<CallQueue>,
     /// The values of the plugin's page.
     values: Values,
+    /// The plugin's MIDI learn, which the plugin may turn on after these
+    /// parts were made.
+    learn: LearnLink,
 }
 
 impl EditorParts {
@@ -216,6 +221,7 @@ impl EditorParts {
             ui: parts.ui().clone(),
             calls: Rc::new(CallQueue::new(Arc::clone(parts.mailbox()))),
             values: parts.values(),
+            learn: parts.learn_link(),
         }
     }
 
@@ -228,6 +234,43 @@ impl EditorParts {
     /// Its writes are a user's, so undo records them when it is on.
     pub fn ui(&self) -> &UiParams {
         &self.ui
+    }
+
+    /// Returns whether the plugin has turned learn on
+    /// ([`Parts::midi_learn`]), while its parts are alive. It tells learn
+    /// that is off from learn that is borrowed, for which
+    /// [`with_learn`](Self::with_learn) also returns `None`.
+    ///
+    /// Thread: main.
+    pub fn has_learn(&self) -> bool {
+        self.learn.get().is_some()
+    }
+
+    /// Runs `f` on learn's main-thread side and returns its result, or
+    /// returns `None` if the plugin hasn't turned learn on
+    /// ([`Parts::midi_learn`]), its parts are gone, or learn is borrowed, as
+    /// while the plugin holds the guard that [`Parts::learn`] returns. An
+    /// editor arms learn on a control, forgets the control's mapping and
+    /// shows its state this way.
+    ///
+    /// Thread: main.
+    ///
+    /// # Examples
+    ///
+    /// Whether a controller drives a parameter, for a control to show:
+    ///
+    /// ```
+    /// use hapto_host::EditorParts;
+    /// use hapto_params::ParamId;
+    ///
+    /// fn learned(parts: &EditorParts, param: ParamId) -> bool {
+    ///     parts
+    ///         .with_learn(|learn| learn.mapping(param).is_some())
+    ///         .unwrap_or(false)
+    /// }
+    /// ```
+    pub fn with_learn<R>(&self, f: impl FnOnce(&mut Learn) -> R) -> Option<R> {
+        self.learn.with(f)
     }
 
     /// Hands each field of `values` to `to`, keyed by its name. An editor

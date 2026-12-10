@@ -1112,7 +1112,7 @@ move its line here; when a decision gains code, add one.
 - `crates/learn/src/mappings.rs`: `Learn::take_in`, `Learn::let_go`, `Learn::key`, `Learn::mappings`, `Learn::run_time_mappings`, `Learn::revision`, `Learn::publish`
 - `crates/learn/src/mappings/session.rs`: `Learn::save`, `Learn::restore`
 - `crates/learn/src/table.rs`: `Route`
-- `crates/learn/src/target.rs`: `TargetId`, `RunTimeId`, `Learnable`, `erased`
+- `crates/learn/src/target.rs`: `TargetId`, `RunTimeId`, `ToTarget`, `erased`
 - `crates/params/src/clock.rs`: `RestoreWriter::stored_count`
 - `crates/params/src/declare.rs`: `HeldValues`, `RunTime`, `RunTime::store`, `Declarer::run_time`, `Declarer::run_time_one`, `Declarer::extend`
 - `crates/params/src/events.rs`: `RunTimeRecord`
@@ -1897,7 +1897,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/bridge/tests/dispatcher.rs`: `a_step_moves_by_the_parameters_own_step_and_is_answered`, `a_step_outside_a_drag_is_one_host_gesture_and_one_undo_step`, `a_step_a_reset_and_an_entry_inside_a_drag_join_it`, `a_step_or_an_entry_inside_a_drag_starts_from_the_value_the_drag_shows`, `a_reset_returns_to_the_default`, `an_entry_is_read_in_the_parameters_units_and_unreadable_text_changes_nothing`, `a_write_naming_a_key_the_plugin_does_not_list_is_dropped_and_counted`
 - `crates/bridge/tests/fixtures/messages.json`: `step up`, `reset`, `enter`, `fractional steps`
 - `page/src/client.ts`: `BoundParam`, `stepCount`
-- `page/src/held.ts`: `ComputedWrite`, `isComputed`, `HELD_BARRIERS`, `barrier`
+- `page/src/held.ts`: `ComputedWrite`, `isBarrier`, `HELD_BARRIERS`, `barrier`
 - `page/src/hooks.ts`: `ParamInfo`, `ParamMap`, `Empty`, `UseParamBase`, `ContinuousParam`, `BoolParam`, `ChoiceParam`, `AnyParam`, `UseParamResult`, `roundHalfEven`, `withKind`, `createHooks`, `useParam`
 - `page/src/control.ts`: module, `useControl`, `ControlOptions`, `ControlProps`, `switchProps`, `sliderProps`, `attach`, `KEY_STEPS`, `WHEEL_QUIET`, `openSteps`, `settleSteps`, `endSteps`, `heldKey`, `claimKeys`, `releaseKeys`
 - test `page/test/useControl.test.tsx`: module
@@ -1937,13 +1937,12 @@ move its line here; when a decision gains code, add one.
 - test `page/test/client.test.ts`: `a reply before the snapshot, to an earlier page's call of the same id, settles no call`
 - `crates/standalone/src/page_bindings.rs`: `write`
 - `crates/cli/src/page_bindings.rs`: `FILE`
-- `examples/gain/src/lib.rs`: `Gain::learn_gain`, `Gain::version`, `Gain::idle`
+- `examples/gain/src/lib.rs`: `Gain::version`
 - `examples/gain/page/src/generated/hapto.ts`: `Commands`
 - test `crates/host/tests/commands.rs`: `a_call_waits_for_the_tick_and_runs_before_idle`, `an_error_reaches_the_page_as_its_text_and_an_ok_as_its_value`, `arguments_that_do_not_fit_fail_the_call_and_run_nothing`, `a_panic_in_a_command_fails_its_call_and_is_a_fault`, `a_test_calls_a_command_as_the_page_does`, `a_call_made_while_calls_run_waits_for_the_next_tick`, `an_option_may_be_left_out_and_a_raw_or_clashing_name_is_a_plain_key`, `only_a_doc_comments_first_paragraph_reaches_the_typescript_and_its_star_slash_is_escaped`, `two_types_with_one_typescript_name_are_refused`, `a_type_that_names_itself_is_declared_once`, `a_generic_block_lists_its_commands_for_each_type`, `a_call_that_never_runs_drops_its_answer`, `the_typescript_types_each_command_with_its_docs_and_declares_the_plugins_own_types`
 - test `crates/host/src/commands/refusals.rs`: module
 - test `crates/bridge/tests/dispatcher.rs`: `a_call_goes_to_the_plugins_side_and_its_answer_is_posted_at_the_next_tick`, `an_answer_comes_after_the_changes_that_its_tick_posts`, `with_no_calls_each_call_is_answered_with_an_error`
 - test `crates/webview/tests/hidden_window/page.rs`: `Probe::seen`
-- test `examples/gain/tests/gain.rs`: `the_page_s_learn_command_arms_learn_and_idle_shows_it`
 
 ### D127. Long work as async commands
 
@@ -2571,6 +2570,7 @@ move its line here; when a decision gains code, add one.
 
 - `crates/learn/src/snapshot.rs`: module
 - test `crates/learn/tests/alloc_gate.rs`: `staging_ui_targets_and_polling_neither_allocate_nor_free`
+- `crates/webview/src/menus.rs`: `learn_items`, `runner`
 
 ### L11. A learning plugin declares MIDI input
 
@@ -2669,8 +2669,8 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/init.rs`: `KindTemplate::knob_name`
 - test `crates/cli/src/init/tests.rs`: `each_kind_s_page_controls_parameters_that_it_declares`
 - `crates/cli/template/page/src/main.tsx.tmpl`: module
-- `examples/gain/src/lib.rs`: `LearnState`, `GainValues`, `Gain::editor`
-- `examples/gain/page/src/generated/hapto.ts`: `Values`, `LearnState`, `useValue`
+- `examples/gain/src/lib.rs`: `GainValues`, `Gain::editor`
+- `examples/gain/page/src/generated/hapto.ts`: `Values`, `useValue`
 - test `crates/webview/tests/hidden_window/page.rs`: `ProbeValues`
 
 ### D129. A fake WebView for a page's tests
@@ -2687,9 +2687,64 @@ move its line here; when a decision gains code, add one.
 - test `page/test/webviewTransport.test.ts`: `closes by removing its own __hapto and its listeners, and no later transport's`, `stops watching the keyboard when it closes`, `shares the window's one client among every set of hooks made in it`, `makes a new client at the next render after the window's client closes`
 - test `page/test/keyScope.ts`: `click`
 - `examples/gain/page/src/Gain.tsx`: `Gain`
-- test `examples/gain/page/src/Gain.test.tsx`: `renderGain`, `labelsSent`, `shows the gain, the label and the plugin's version`, `Learn calls the plugin's command, and shows the state that the plugin reports`, `a renamed label goes to the plugin once the field loses the focus, then shows the plugin's`, `Enter stores the label being typed, once`, `Escape drops the label being typed`, `a label typed back to the plugin's stores nothing`, `Enter while an input method composes keeps the text being typed`
+- test `examples/gain/page/src/Gain.test.tsx`: `renderGain`, `labelsSent`, `shows the gain, the label and the plugin's version`, `Learn arms learn on the gain, and shows the state that the plugin reports`, `a renamed label goes to the plugin once the field loses the focus, then shows the plugin's`, `Enter stores the label being typed, once`, `Escape drops the label being typed`, `a label typed back to the plugin's stores nothing`, `Enter while an input method composes keeps the text being typed`
 - `examples/gain/page/vite.config.ts`: `jsdom`
 - `.github/workflows/ci.yml`: `The gain's page passes its tests`
+
+### D134. A parameter's menu and MIDI learn
+
+[Record section](decisions.md#d134-a-parameters-menu-and-midi-learn)
+
+- `crates/bridge/src/protocol.rs`: `LearnState`, `MenuItem`, `ParamState::learn`, `PageMessage::Learn`, `PageMessage::Forget`, `PageMessage::Menu`, `PageMessage::ListMenu`, `PageMessage::Choose`, `NativeMessage::MenuChosen`, `NativeMessage::MenuItems`
+- `crates/bridge/src/dispatcher.rs`: `Learning`, `NoLearning`, `MenuCall`, `MenuChoice`, `MenuList`, `Dispatcher::with_learning`, `Dispatcher::with_menus`, `Dispatcher::tick`, `Dispatcher::state`
+- `crates/bridge/src/typescript.rs`: `declarations`
+- `crates/params/src/decl.rs`: `ParamDecl::learnable`, `ParamDecl::with_learnable`
+- `crates/params/src/declare.rs`: `FloatDecl::with_learnable`, `BoolDecl::with_learnable`, `ChoiceDecl::with_learnable`
+- `crates/macros/src/lib.rs`: `OPTIONS`
+- `crates/learn/src/mappings.rs`: `Learn::is_target`, `Learn::takes`, `LearnError::NotLearnable`
+- `crates/host/src/menu.rs`: module, `HostMenus`, `ContextMenu`, `ContextMenu::popup`, `MenuItem`, `Menus`, `Menu`, `Tags`
+- `crates/host/src/vst3/menu.rs`: module, `ViewMenus`, `HostMenu`, `HostMenu::item`, `HostMenu::count`, `entry`, `item_flags`, `Target`
+- `crates/host/src/boundary/system_menu.rs`: module, `SystemMenu`, `SystemMenu::menu`, `Popup`, `Window`, `append`, `flags`, `label`, `make_menu`
+- `crates/host/src/boundary/classes.rs`: module, `class`, `module_token`
+- `crates/host/src/boundary/window.rs`: `ParentWindow::host_menus`, `ParentWindow::system_menu`
+- `crates/host/src/editor.rs`: `EditorParts::with_learn`, `EditorParts::has_learn`
+- `crates/host/src/parts.rs`: `Driver::with_learn`, `Driver::learn_link`, `LearnLink`, `LearnLink::with`, `Ticked::lost`, `Driver::take_lost`
+- `crates/host/src/faults.rs`: `Fault::LostParts`
+- test `crates/host/tests/plugin.rs`: `parts_dropped_with_a_saved_value_in_them_are_one_fault_and_unused_parts_are_none`, `parts_dropped_after_new_are_one_fault_at_the_next_tick`
+- test `crates/host/src/cabi/tests.rs`: `an_unbound_instance_counts_the_parts_its_plugin_dropped_with_a_saved_value`
+- `crates/webview/src/lib.rs`: `Page::with_learn_texts`, `LearnTexts`
+- `crates/webview/src/menus.rs`: module, `Popups`, `ParamMenus`, `ParamMenus::answer`, `ParamMenus::runner`, `ParamMenus::learn_items`, `run_ours`, `own`, `page_item`
+- `crates/webview/src/native.rs`: `Native`, `Native::tick`, `ParamLearn`, `ParamLearn::state`, `PartsLearning`, `armed`
+- `crates/webview/src/editor.rs`: `EditorPopups`, `EditorPopups::system_menu`, `EditorPopups::open_in`
+- `crates/webview/src/wire.rs`: `Request::Menu`, `FromHelper::Chosen`, `Menu`
+- `crates/webview/src/helper.rs`: `OpenPage::menu`, `OpenPage::popup_menu`, `OpenPage::close_menu`, `keep_right_clicks`, `add_items`
+- `crates/webview/src/platform/linux.rs`: `WebKitGtk::menu`, `HelperMenu`, `WebKitGtk::menus`, `Connection::take_choice`
+- `page/src/menu.ts`: module, `ParamMenuItem`, `named`, `toProtocol`, `fromProtocol`
+- `page/src/hooks.ts`: `learnController`, `forgetController`, `openMenu`, `listMenu`
+- `page/src/control.ts`: `onContextMenu`
+- `page/src/client.ts`: `menuTakers`, `listTakers`, `endMenus`
+- `page/src/held.ts`: `LearnMenuWrite`, `BARRIERS`, `isBarrier`
+- `page/src/native.ts`: `isLearnState`, `isMenuItem`
+- `page/src/mocks.ts`: `MockOptions`, `choose`, `filled`, `find`
+- `docs/style.md`: `with_borrow_mut`
+- `examples/gain/src/lib.rs`: `Gain::new`
+- `examples/gain/page/src/Gain.tsx`: `LEARN_SAYS`, `LearnButton`, `GainSlider`
+- test `crates/bridge/tests/learn_menus.rs`: module, `a_learn_or_a_menu_for_a_parameter_that_isn_t_listed_is_counted_and_a_list_of_it_is_empty`, `a_learn_armed_from_the_page_and_ended_elsewhere_reaches_the_page_as_off`, `a_learn_state_that_can_t_be_read_keeps_the_one_the_page_has`, `a_snapshot_taken_while_learn_can_t_be_read_gets_the_state_at_the_next_tick`
+- test `crates/params/tests/derive.rs`: `a_derived_struct_declares_what_the_one_written_by_hand_declares`
+- test `crates/learn/tests/saved.rs`: `a_parameter_declared_without_learn_is_no_target_and_its_saved_mapping_is_dropped`
+- test `crates/learn/tests/targets.rs`: `a_parameter_made_at_run_time_without_learn_is_no_target`
+- test `crates/webview/src/native.rs`: `a_parameter_s_menu_pops_up_at_the_tick_and_a_chosen_item_of_the_page_s_goes_back_to_it`, `learn_and_forget_in_a_parameter_s_menu_reach_the_plugin_s_learn`, `a_page_that_draws_its_own_menu_lists_learn_and_forget_and_runs_them`, `a_plugin_with_learn_off_shows_only_the_page_s_items`, `a_menu_asked_for_before_the_session_ended_never_pops_up`, `a_page_s_learn_and_forget_reach_the_plugin_s_learn_and_its_state_comes_back`, `a_parameter_declared_without_learn_has_no_learn_or_forget_in_its_menu`, `a_page_s_message_while_a_menu_is_up_reaches_the_dispatcher`, `a_host_s_menu_pops_up_with_learn_forget_and_the_page_s_items_and_takes_the_choice`, `a_page_drawn_menu_lists_the_host_s_items_first_and_runs_each_side_s`, `a_host_with_no_menu_for_the_parameter_and_no_items_of_ours_pops_nothing_up`, `only_the_newest_of_the_menus_asked_for_in_one_tick_pops_up`, `a_learned_parameter_armed_again_is_armed`, `a_page_s_learn_does_nothing_for_a_plugin_with_learn_off`, `a_page_s_message_while_the_plugin_holds_learn_is_answered_and_learn_is_read_after`, `the_texts_that_the_page_sets_label_learn_and_forget`, `a_menu_asked_for_while_the_plugin_holds_learn_has_only_the_page_s_items`
+- test `crates/webview/src/platform/linux.rs`: `a_menu_s_choice_waits_for_its_open_page_and_a_closed_page_s_is_dropped`
+- test `crates/webview/src/wire.rs`: `every_frame_reads_back_as_it_was_written`
+- test `crates/host/src/boundary/system_menu.rs`: `the_system_menu_returns_the_id_of_the_item_chosen_in_a_submenu`, `an_item_after_a_submenu_is_numbered_past_the_submenu_s_items`, `a_system_menu_closed_without_a_choice_chooses_nothing`, `an_item_s_flags_gray_it_and_check_it_and_its_label_keeps_each_ampersand`
+- test `crates/host/src/menu.rs`: `a_tag_names_the_item_it_was_given_for_and_no_other`
+- test `crates/host/src/vst3/view/tests.rs`: `gain_menus`, `the_host_s_menu_lists_its_own_items_with_a_group_as_a_submenu_and_runs_them`, `a_host_item_past_the_menu_s_end_or_one_that_can_t_be_chosen_runs_nothing`, `a_group_that_the_host_leaves_open_ends_with_the_menu`, `the_editor_s_items_go_after_the_host_s_with_their_flags`, `a_host_s_menu_pops_up_at_the_view_s_scale`, `a_choice_of_the_editor_s_item_comes_back_by_its_id_and_runs_none_of_the_host_s`, `a_separator_goes_between_the_host_s_items_and_the_editor_s_only_when_both_have_some`, `once_the_view_goes_its_menus_make_none`
+- test `crates/host/src/vst3/test_host.rs`: `TestHost::offer_menu_items`, `TestHost::choose_in_host_menu`, `MenuLog`
+- test `page/test/client.test.ts`: `learn, forget, a menu, a list and a choice become protocol messages`, `the item chosen goes to the parameter's newest menu, once`, `each list of a parameter's menu is answered in order, and a failure answers the rest with none`, `a list or a menu that doesn't fit among the held barriers is answered with none at once`
+- test `page/test/useParam.test.ts`: `shows the parameter's learn, and arms and forgets it`, `a menu sends the page's items, and the chosen one's action runs`, `a menu's items come from the native side, and each one's action chooses it`, `a choice from an older menu of the parameter runs none of a newer menu's items`
+- test `page/test/useControl.test.tsx`: `a right-click opens the parameter's menu at the pointer, with the page's items`, `a control inside another opens its own menu alone`, `a right-click ends the drag that its press began, as a Ctrl press does on macOS`, `a page's listener that cancels every right-click, as a release build's does, still lets the menu open`, `a switch's right-click opens its menu too, with no items of the page's`
+- test `page/test/mocks.test.ts`: `chooses in a menu the item of the page's whose text menu returns`, `lists a menu's items with what listMenu returns, and none without it`, `chooses no disabled item, and fills in what a listed item leaves out`
+- test `examples/gain/page/src/Gain.test.tsx`: `a right-click on the gain opens its menu, whose Reset resets the gain`, `Learn is off where learn can't drive the gain`
 
 ## The page
 
@@ -2739,19 +2794,21 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#m1-to-m3-menus)
 
-- no code site
+- `crates/bridge/src/protocol.rs`: `MenuItem`
+- `page/src/menu.ts`: `ParamMenuItem`
 
 ### M2. Menus: Contributors are asked in registration order and append items only for targets they recognise.
 
 [Record section](decisions.md#m1-to-m3-menus)
 
 - test `crates/params/tests/snap.rs`: `the_step_count_is_the_number_of_values_snapping_reaches`
+- `crates/webview/src/menus.rs`: `LEARN`, `FORGET`, `PAGE`, `answer`
 
 ### M3. Menus: Reset to default is a user edit inside one gesture (one host begin and end, one undo step), offered disabled when the value is already at its default.
 
 [Record section](decisions.md#m1-to-m3-menus)
 
-- no code site
+- `crates/webview/src/menus.rs`: `learn_items`, `runner`
 
 ## Properties the tests check
 

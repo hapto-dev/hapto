@@ -166,6 +166,7 @@ comments never cite an id: they state the reason in words, and
 | D127 | [How does a command do long work, such as loading a file, without blocking the page or the host, and bring its result back? (D99, D105, D126)](#d127-long-work-as-async-commands) | As Tauri does it. An `async fn` command runs on a tokio runtime of two workers that Hapto starts once per plugin binary, reaches the plugin through `PluginHandle::with`, which runs a closure at the plugin's next tick, and streams progress through an `ipc::Channel<T>` that the page passes, whose sends drop once the page is gone, as Tauri's do. The instance's end aborts its commands, and tests call through `Driver::call`. | to confirm |
 | D128 | [How does a page show the plugin's values and call its commands with types that follow the plugin's code, with nothing typed by hand? (D106, D126, D127)](#d128-generated-values-and-one-bindings-file) | As tauri-specta does it, through one generated file of bindings. A struct of the plugin's `Value<T>` fields derives `ValueFields`, each keyed by its field's name, and the plugin names it in `Plugin::VALUES`. The editor binds the struct with `Page::values`, which checks that it is the one named. The standalone app writes `hapto.ts`, which holds the parameter map, the `Commands` and `Values` types, the types they name and the page's hooks, whose client on the WebView is made when a hook first runs. | to confirm |
 | D129 | [How does a test render a page's component that imports its hooks from the page's bindings? (D128)](#d129-a-fake-webview-for-a-pages-tests) | As Tauri's mocks do it. The window holds its page's one client, which `clearMocks` closes, and `mockWebView` from `@hapto/page/mocks` fakes the window's `ipc`. The fake sends a snapshot of the test's parameters and values in reply to `ready`, and replies to each command through one handler, as Tauri's `mockIPC` does. | to confirm |
+| D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -6684,6 +6685,192 @@ plugin's `devDependencies`, or only the docs could have shown one.
 
 [History](decision-history.md#d129-a-fake-webview-for-a-pages-tests)
 
+### D134. A parameter's menu and MIDI learn
+
+**Question and C++ Seam.** How does a page arm and forget MIDI learn on a
+parameter, and what menu does a right-click on a control open? (M1 to M3, L10,
+D125) In the C++ Seam, contributors added items to a parameter's menu, learn's
+among them, and the page drew the menu.
+
+**Rust.** Through the page protocol, which carries learn and the menu, so a
+plugin's only code for either is `midi_learn` in `new`. The menu pops up in
+the host's own menu where a VST3 host offers one, as JUCE's VST3 wrapper does
+through `getContextMenuForParameter`, and in the system's menu elsewhere, as a
+Tauri app pops a native menu up from its page.
+
+- **The protocol.** It is version 6. A parameter's state carries its `learn`,
+  which is `armed` while learn waits for a controller, `learned` while one
+  drives the parameter, `unavailable` where learn can't drive it, and `off`
+  otherwise. The page sends `learn` and `forget` for a parameter, and the
+  native side answers at once with the parameter's state. The page sends
+  `menu` with a point in CSS pixels and its own items, and the native side
+  answers `menuChosen` with the page's item that the user chose, or sends
+  nothing. A page that draws its own menu sends `listMenu`, and the native side
+  answers it once with `menuItems`, even for a parameter that it doesn't list.
+  The page then sends `choose` with the chosen item's `id`. An entry is a
+  separator, a submenu with entries of its own, or an item with an `id`, a
+  `text`, `enabled` and `checked`.
+- **Learn and Forget.** The native side reaches the plugin's learn through
+  `EditorParts::with_learn`, which returns `None` while learn is borrowed, as
+  while a command holds it across a dialog, so a page's message never panics
+  on it. `EditorParts::has_learn` tells that from learn being off. While learn
+  can't be read, a parameter's state keeps the learn state last posted, and
+  the dispatcher reads it again at the next tick. Learn arms learn on the
+  parameter for a controller, and Forget forgets its controller, which also
+  cancels an arm on it. They are in a parameter's menu while learn can drive
+  it, after the host's own items in a host's menu, and before the page's items.
+  Learn is checked while it waits, and Forget can be chosen while a controller
+  drives the parameter or learn waits for one. They are bound to the parameter
+  whose menu they are in (L10). Their labels are "Learn MIDI controller" and
+  "Forget MIDI controller", and `Page::with_learn_texts` sets others, as for a
+  plugin in another language.
+- **A parameter without learn.** A declaration keeps learn off its parameter
+  with `learnable = false` in its `#[param]` mark, which is
+  `with_learnable(false)` on the declaration, and its `ParamDecl` says so in
+  `learnable`. Learn then refuses to arm it or map it with
+  `LearnError::NotLearnable`, and drops a saved mapping of it as a load reads
+  it, so a version of the plugin that turns learn off for a parameter loads an
+  older project without the mapping. `Learn::is_target` says which parameters
+  learn takes. The trait of the things that name a target is `ToTarget`,
+  with `to_target`, so that `learnable` has one meaning.
+- **One menu type.** Each parameter's menu is a `ContextMenu` of
+  `hapto-host`, whichever menu it is. It has its own items, `choose` runs one
+  of them, and `popup` pops it up at a point in logical pixels with the
+  editor's items, whose ids reach one callback as the user chooses them. Its
+  item is `hapto-host`'s own `MenuItem`, which has the shape of the
+  protocol's and which the webview turns into the protocol's and back, so a
+  change to the protocol changes no type of `hapto-host`, and the native side
+  answers each of the page's requests about a menu the same way whichever
+  menu it is.
+- **The host's menu.** In a VST3 host that offers `IComponentHandler3`,
+  `HostMenus::menu` gives the host's own menu for the parameter, from
+  `createContextMenu`, with the host's items, then a separator, then Hapto's
+  and the page's. The plugin's entries have tags past the host's highest, and
+  an entry that runs nothing has the tag 0, because JUCE's host runs the first
+  entry whose tag is the chosen one's. A target that the host's `getItem`
+  gives is taken as lent, as JUCE's host lends it. A host's item runs only
+  when its place is in the menu and a user can choose it.
+- **The system's menu.** Elsewhere `SystemMenu::menu` gives the system's menu,
+  which has no items of its own and is drawn by hand on each system rather
+  than through muda. On Windows it is Win32's `TrackPopupMenuEx`, and on macOS
+  AppKit's `NSMenu`, over the host's window. `hapto-host` has both, because it
+  holds Hapto's platform code and the webview has no unsafe code. The AppKit
+  menu holds the host's view weakly, because an Audio Units view owns the
+  editor that keeps the menu. Each numbers its items through one `Tags` type,
+  as the VST3 menu does, and the Win32 menu doubles each `&` in a label, so
+  Win32 shows it instead of reading it as a shortcut mark. On Linux the host's
+  process loads no GTK, so the WebView's helper draws a GTK menu, one for each
+  page that each of the page's menus reuses, and the choice crosses its socket
+  with the menu's serial number.
+- **When it pops up.** The native side keeps the page's requests about menus
+  and answers them at the editor's tick, outside the dispatcher's borrow,
+  because a menu runs a message loop of its own while it is up. Meanwhile the
+  editor slot skips the editor's ticks and keeps a close until the tick
+  returns, as it does while a command shows a dialog. Only the newest of the
+  menus asked for since the last tick pops up, because a newer menu takes an
+  older one's place. A session that ends drops the requests that it left.
+- **Ids.** Hapto's items are `hapto:learn` and `hapto:forget`, the page's own
+  are `page:` and the page's `id`, and the host's are `host:` and the item's
+  place in the host's menu, so a choice goes by its prefix to one side (M2).
+  `@hapto/page` gives each of the page's items an `id` that no other item of
+  the page has, so a choice from an older menu can't run a newer menu's item.
+  The protocol carries a menu as a tree, as the host's menu and the system's
+  are, where M1 has a flat list with parent ids.
+- **The page.** `useParam`'s result has `learn`, `learnController`,
+  `forgetController`, `openMenu` and `listMenu`. Calling an item's `action`
+  runs that item, for the page's own items and for the native side's items
+  that `listMenu` gives in the same shape, so a page that draws its own menu
+  draws both alike. `useControl` opens the menu at a right-click with
+  `options.menu`, on a switch as on a slider, and a control inside another
+  opens its own menu alone. A right-click ends a drag that its press began, as
+  a press with Ctrl held does on macOS, where the right-click comes after the
+  press, so Ctrl changes nothing on Windows and Linux. `mockWebView` chooses
+  in a menu the enabled item whose text its `menu` returns, and lists a menu's
+  items with what its `listMenu` returns.
+- **The example.** The gain drops its learn command, its learn value and its
+  idle, so its only learn code is `midi_learn` in `new`. Its page's Learn
+  button calls `learnController`, and is disabled while learn waits or can't
+  drive the gain. Its slider's menu adds a Reset of the page's, which is always
+  enabled. M3's rule applies to a Reset of Hapto's own. Hapto has none, so the
+  page decides when its own Reset is enabled. Its tests arm learn through
+  `Driver::with_learn`, as the page does through the editor's parts.
+- **The C interface.** The JUCE adapter shows no editor yet, so it has no menu.
+
+Open:
+
+- A host's item is named by its place in the host's menu, so a host whose menu
+  changes between a page's list and its choice runs the item now in that
+  place.
+- L10's item that sets a controller by hand isn't offered.
+- A menu pops up at the editor's next tick, up to one tick after the
+  right-click.
+- The JUCE adapter's host menu waits for its editor.
+- Audio Units hosts offer no menu, so an Audio Unit's page shows the system's.
+- The Win32 menu runs in the thread's DPI awareness, not the host window's,
+  which JUCE sets around its own menus, so a host that hosts plugins in another
+  DPI mode may place the menu off the point.
+- The Win32 menu's owner is the host's window, which gets `WM_INITMENUPOPUP`
+  even with `TPM_NONOTIFY`, so an MFC host's command updates could disable
+  Hapto's items, whose ids start at 1. A window of Hapto's own as the owner
+  would avoid that.
+- The helper keeps each page's GTK menu until it exits, because only `destroy`
+  frees a menu, and gtk-rs marks it unsafe.
+- No test runs the AppKit menu or the GTK menu. The macOS and Linux lanes
+  could, with a timer that chooses an item, as the Win32 test does.
+- The gain keeps its `Parts` in a field that it never reads, because only
+  parts that are alive are ticked. A later change is to have the engine keep
+  them alive for the instance's life. Until then, a plugin that drops its
+  parts with undo, learn or a saved value in them is a fault of its instance,
+  `Fault::LostParts`, whose line says to keep them. A plugin that is `Send`
+  can't keep them, so it counts the fault as it is made. Parts with none of
+  the three count none. Open: a participant that the plugin registers itself
+  through `Parts::session` stops getting loads too once the parts drop, and
+  that isn't counted.
+
+To confirm, the choices made beyond the owner's:
+
+- the names `learnController`, `forgetController`, `openMenu`, `listMenu`
+  and `ParamMenuItem`, and an entry of the page's told by `separator` or
+  `items` in place of a `kind`
+- the texts "Learn MIDI controller" and "Forget MIDI controller" as the
+  default
+- Forget cancelling an arm on its parameter as well
+- the menus answered at the editor's tick, the newest alone
+- a tree in the protocol, where M1 has a flat list
+- `Driver::with_learn`
+- the option and the field `learnable`, in place of a flag word such as
+  `no_learn`, whose method would be `as_no_learn`
+- the error `NotLearnable`
+- the name `ContextMenu`, for the host's menu and the system's alike, and
+  its item's variant `Separator` with no braces, where the protocol's has
+  them
+- `EditorParts::with_learn` returning `None` while learn is borrowed, with
+  `EditorParts::has_learn`, in place of a panic
+- the fake's `menu` that chooses by an item's text
+- a fault for parts dropped with learn, undo or a saved value in them, where
+  another mistake in a plugin's source panics
+
+**Alternatives.** A plugin could have kept learn off a parameter through a
+field of learn's `Config`, or a method of `Learn` that it calls in `new`.
+The system's menus could have come from muda, Tauri's menu
+crate, which builds them for an app that owns its event loop and window. The
+page could have drawn every menu, as the C++ Seam's did, or the menu could have
+been the host's alone, with nothing where a host offers none. The protocol
+could have carried M1's flat list with parent ids. The webview could have drawn
+the Win32 menu itself, with unsafe code of its own. The menus could have popped
+up while the dispatcher handled the page's message, but a tick during the menu
+would then have borrowed the dispatcher a second time. The page's Reset could
+have been disabled at the default, with the default's position in the protocol.
+A page could have told `off` from `unavailable` by no state of the protocol's,
+or the texts of Learn and Forget could have come in the page's `menu` message.
+The host's menu and the system's could have kept two shapes, with the webview
+joining them. Parts dropped with learn, undo or a saved value in them could
+have panicked as the instance is built, as other mistakes in a plugin's source
+do. But a plugin can drop its parts later too, where only a fault can say so,
+and one mistake then has one answer.
+
+[History](decision-history.md#d134-a-parameters-menu-and-midi-learn)
+
 ## How to read this
 
 Each rule has an id, the **invariant**, **why** it exists, and its **Rust**
@@ -8106,8 +8293,10 @@ steady tick allocates nothing.
 **Rust.** With `triple_buffer` (D9) no snapshot awaits reclaim: a replaced table
 drops at a later publish. `Learn::poll` runs whenever the plugin calls it, once
 per UI tick; idle, it is one check per mapped UI-tier target and allocates
-nothing, which meets the rule. The menu half waits for the menus of M1 to M3,
-which arrive with the first page that needs a context menu.
+nothing, which meets the rule. The menu half is D134's. A parameter's menu
+has Learn and Forget while learn can drive the parameter, each bound to the
+parameter whose menu it is in, and learn's item that sets a controller by
+hand isn't offered.
 
 Pinned by: `midi_menu_test` "The engine contributes nothing for a target it
 never enrolled"; `perf_alloc_gate_test` "midi: an idle poll tick with mapped
@@ -8404,8 +8593,13 @@ reload.
 **Why.** A right-click menu that works the same on the page and natively, and
 that a stale click cannot misroute.
 
-**Rust.** Menus cross the bridge as data and come back as an invoke. They arrive
-with the first page that needs a context menu.
+**Rust.** Menus cross the bridge as data, and a choice comes back by its id, as
+D134 says. The page's items have ids that no other item of the page has, but
+a host's items are named by their place in the host's menu. The protocol
+carries a menu as a tree, where M1 has a flat list, because the host's menu
+and the system's are trees. Hapto's own items are Learn and Forget, and a
+Reset is the page's own item, so M3's Reset, offered disabled at the default,
+is left to the page.
 
 ---
 

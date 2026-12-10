@@ -13,18 +13,21 @@ use std::fmt::Write as _;
 use ts_rs::{Config, TS};
 
 use crate::protocol::{
-    CallResult, NativeMessage, PROTOCOL_VERSION, PageMessage, ParamState, ValueState,
+    CallResult, LearnState, MenuItem, NativeMessage, PROTOCOL_VERSION, PageMessage, ParamState,
+    ValueState,
 };
 
 /// The protocol's message types as TypeScript declarations, in a fixed order.
-fn declarations() -> [String; 5] {
+fn declarations() -> [String; 7] {
     let cfg = Config::new();
     [
         PageMessage::decl(&cfg),
         NativeMessage::decl(&cfg),
         ParamState::decl(&cfg),
+        LearnState::decl(&cfg),
         ValueState::decl(&cfg),
         CallResult::decl(&cfg),
+        MenuItem::decl(&cfg),
     ]
 }
 

@@ -38,11 +38,6 @@ export type Params = typeof PARAMS;
 
 /** The plugin's commands, by name: what each takes and what it returns. */
 export interface Commands {
-  /**
-   * Arms the gain for MIDI learn, so the next controller that a block
-   * brings drives it once the next tick commits it.
-   */
-  learn_gain: { args: void; returns: null };
   /** The plugin's version, which the page shows in its header. */
   version: { args: void; returns: string };
 }
@@ -54,14 +49,7 @@ export interface Values {
    * is one undo step.
    */
   label: string;
-  /** The gain's MIDI learn state. */
-  learn: LearnState;
 }
-
-/**
- * The gain's MIDI learn state, as the page shows it.
- */
-export type LearnState = "off" | "armed" | "learned";
 
 /** The page's hooks, typed by the plugin's parameters, commands and values. Their
     client on the WebView is made when a hook first runs. */

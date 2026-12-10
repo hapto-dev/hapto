@@ -165,7 +165,7 @@ fn value(key: &str, value: Value) -> NativeMessage {
 /// The state of `param` the page was sent, as `normalized` and `text`.
 fn param(param: &str, normalized: f64, text: &str) -> NativeMessage {
     let state: ParamState = serde_json::from_value(json!({
-        "param": param, "normalized": normalized, "text": text,
+        "param": param, "normalized": normalized, "text": text, "learn": "unavailable",
     }))
     .expect("a parameter state");
     NativeMessage::Param { state }
@@ -202,8 +202,8 @@ fn a_ready_of_this_version_is_answered_with_every_parameter_and_value_in_order()
         "type": "snapshot",
         "protocol": PROTOCOL_VERSION,
         "params": [
-            { "param": "gain", "normalized": 48.0 / 72.0, "text": "-12 dB" },
-            { "param": "mode", "normalized": 0.0, "text": "Clean" },
+            { "param": "gain", "normalized": 48.0 / 72.0, "text": "-12 dB", "learn": "unavailable" },
+            { "param": "mode", "normalized": 0.0, "text": "Clean", "learn": "unavailable" },
         ],
         // In the order they were bound, not by key.
         "values": [
@@ -1027,6 +1027,8 @@ fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
                     NativeMessage::Channel { .. } => "channel",
                     NativeMessage::ChannelEnd { .. } => "channelEnd",
                     NativeMessage::Event { .. } => "event",
+                    NativeMessage::MenuChosen { .. } => "menuChosen",
+                    NativeMessage::MenuItems { .. } => "menuItems",
                 })
                 .collect();
             (name.as_str(), kinds)
@@ -1046,6 +1048,15 @@ fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
             ("invoke with arguments", vec!["reply"]),
             ("invoke with null arguments", vec!["reply"]),
             ("set value", vec!["value"]),
+            // A plugin without learn answers with the state, still off.
+            ("learn", vec!["param"]),
+            ("forget", vec!["param"]),
+            // With no menus given, a menu opens nothing and a list holds
+            // no items.
+            ("menu with the page's items", vec![]),
+            ("menu with no items of the page's", vec![]),
+            ("list menu", vec!["menuItems"]),
+            ("choose", vec![]),
         ]
     );
     assert_eq!(plugin.native.refusals(), Refusals::default());

@@ -2,8 +2,9 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 
 import { createClient, type Client } from "../src/client";
-import { PROTOCOL_VERSION } from "../src/generated/protocol";
+import { PROTOCOL_VERSION, type MenuItem, type PageMessage } from "../src/generated/protocol";
 import { createHooks, type ChoiceParam } from "../src/hooks";
+import type { ParamMenuItem } from "../src/menu";
 import { memoryTransport, type MemoryTransport } from "../src/transport";
 import { PARAMS } from "./generated/params";
 
@@ -23,7 +24,12 @@ function setup(wrap: (client: Client) => Client = (client) => client) {
   return { t, useParam, writes };
 }
 
-const state = (normalized: number, text = `t${normalized}`, param = "gain") => ({ param, normalized, text });
+const state = (normalized: number, text = `t${normalized}`, param = "gain") => ({
+  param,
+  normalized,
+  text,
+  learn: "off" as const,
+});
 
 // A native side that answers as the protocol requires: every set with the
 // snapped value (tenths here), every gesture end with whatever `store()`
@@ -386,5 +392,125 @@ describe("useParam by kind", () => {
     for (const call of ["step", "reset", "enter", "setValue", "setChoice"] as const) {
       expect(result.current[call], call).toBe(first[call]);
     }
+  });
+});
+
+/** Returns the `id` of the item `text` in the menu that `sent` opened. */
+function idOf(sent: PageMessage | undefined, text: string): string {
+  const find = (items: readonly MenuItem[]): string | undefined => {
+    for (const item of items) {
+      if (item.kind === "item" && item.text === text) return item.id;
+      const inside = item.kind === "submenu" ? find(item.items) : undefined;
+      if (inside !== undefined) return inside;
+    }
+    return undefined;
+  };
+  const id = sent?.type === "menu" ? find(sent.items) : undefined;
+  if (id === undefined) throw new Error(`no item ${text} in ${JSON.stringify(sent)}`);
+  return id;
+}
+
+describe("useParam's learn and menu", () => {
+  test("shows the parameter's learn, and arms and forgets it", () => {
+    const { t, useParam, writes } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    expect(result.current.learn).toBe("off");
+    act(() => result.current.learnController());
+    act(() => t.native.send({ type: "param", state: { ...state(0.5), learn: "armed" } }));
+    expect(result.current.learn).toBe("armed");
+    act(() => t.native.send({ type: "param", state: { ...state(0.5), learn: "learned" } }));
+    expect(result.current.learn).toBe("learned");
+    act(() => result.current.forgetController());
+    expect(writes()).toEqual(["learn", "forget"]);
+  });
+
+  test("a learn that changes during a drag shows at once, and the drag keeps its value", () => {
+    const { t, useParam } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    act(() => result.current.onDragStart());
+    act(() => result.current.onDrag(0.8));
+    act(() => t.native.send({ type: "param", state: { ...state(0.3), learn: "learned" } }));
+    expect(result.current.learn).toBe("learned");
+    expect(result.current.value).toBe(0.8);
+    act(() => result.current.onDragEnd());
+    expect(result.current.value).toBe(0.3);
+    expect(result.current.learn).toBe("learned");
+  });
+
+  test("a menu sends the page's items, and the chosen one's action runs", () => {
+    const { t, useParam } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    const ran: string[] = [];
+    act(() =>
+      result.current.openMenu(12.5, 40, [
+        { text: "Copy", action: () => ran.push("copy") },
+        { separator: true },
+        { text: "Range", items: [{ text: "Wide", action: () => ran.push("wide"), checked: true }] },
+      ]),
+    );
+    const sent = t.native.received.at(-1);
+    expect(sent).toEqual({
+      type: "menu",
+      param: "gain",
+      x: 12.5,
+      y: 40,
+      items: [
+        { kind: "item", id: expect.any(String), text: "Copy", enabled: true, checked: false },
+        { kind: "separator" },
+        {
+          kind: "submenu",
+          text: "Range",
+          items: [{ kind: "item", id: expect.any(String), text: "Wide", enabled: true, checked: true }],
+        },
+      ],
+    });
+    act(() => t.native.send({ type: "menuChosen", param: "gain", item: idOf(sent, "Wide") }));
+    expect(ran).toEqual(["wide"]);
+  });
+
+  test("a choice from an older menu of the parameter runs none of a newer menu's items", () => {
+    const { t, useParam } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    const ran: string[] = [];
+    act(() => result.current.openMenu(0, 0, [{ text: "Copy", action: () => ran.push("copy") }]));
+    const older = idOf(t.native.received.at(-1), "Copy");
+    act(() => result.current.openMenu(0, 0, [{ text: "Delete", action: () => ran.push("delete") }]));
+    act(() => t.native.send({ type: "menuChosen", param: "gain", item: older }));
+    expect(ran).toEqual([]);
+  });
+
+  test("a menu's items come from the native side, and each one's action chooses it", async () => {
+    const { t, useParam } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    const listed = result.current.listMenu();
+    expect(t.native.received.at(-1)).toEqual({ type: "listMenu", param: "gain" });
+    t.native.send({
+      type: "menuItems",
+      param: "gain",
+      items: [
+        {
+          kind: "submenu",
+          text: "Automation",
+          items: [{ kind: "item", id: "host:1", text: "Edit", enabled: true, checked: false }],
+        },
+        { kind: "separator" },
+        { kind: "item", id: "hapto:learn", text: "Learn MIDI controller", enabled: true, checked: true },
+      ],
+    });
+    const items = await listed;
+    expect(items).toEqual([
+      { text: "Automation", items: [{ text: "Edit", action: expect.any(Function), enabled: true, checked: false }] },
+      { separator: true },
+      { text: "Learn MIDI controller", action: expect.any(Function), enabled: true, checked: true },
+    ]);
+    const run = (item: ParamMenuItem | undefined) => {
+      if (!item || !("action" in item) || !item.action) throw new Error("an item");
+      item.action();
+    };
+    run(items[2]);
+    expect(t.native.received.at(-1)).toEqual({ type: "choose", param: "gain", item: "hapto:learn" });
+    const automation = items[0];
+    run(automation && "items" in automation ? automation.items?.[0] : undefined);
+    expect(t.native.received.at(-1)).toEqual({ type: "choose", param: "gain", item: "host:1" });
   });
 });

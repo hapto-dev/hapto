@@ -9,6 +9,7 @@ import {
   type FocusEvent,
   type HTMLAttributes,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   type Ref,
   type RefCallback,
@@ -17,6 +18,7 @@ import {
 
 import { position } from "./client";
 import type { AnyParam, BoolParam } from "./hooks";
+import type { ParamMenuItem } from "./menu";
 
 /** How `useControl` reads a drag, and the page's own ref for the element. */
 export interface ControlOptions {
@@ -30,6 +32,9 @@ export interface ControlOptions {
       its own. A `ref` prop given after the spread would replace the one that
       adds the wheel. */
   ref?: Ref<HTMLElement>;
+  /** The page's own items in the parameter's menu, which a right-click
+      opens, after Learn and Forget. */
+  menu?: readonly ParamMenuItem[];
 }
 
 /** The props to spread on a control's element. */
@@ -46,6 +51,10 @@ const PAGE = 10;
 /** How long the wheel is quiet, in milliseconds, before its gesture ends. A
     wheel has no event for its end. */
 const WHEEL_QUIET = 300;
+
+/** The right-clicks that a control has opened a menu for, so a control
+    around it opens none. */
+const opened = new WeakSet<Event>();
 
 /** The steps each key moves a slider. */
 const KEY_STEPS: Readonly<Record<string, number>> = {
@@ -105,6 +114,14 @@ interface Steps {
  *   its parameter changes. The returned `onKeyUp` and `onBlur` end it, so a
  *   handler of the page's own for either one calls the returned one.
  * - The keys and the wheel do nothing during a drag.
+ *
+ * A right-click, or the keyboard's menu key, opens the parameter's menu at
+ * the point that the browser gives, as `openMenu` does, with the page's own
+ * `options.menu` after Learn and Forget. A control inside another opens its
+ * own menu alone, and a right-click ends a drag that its press began, as a
+ * press with Ctrl held does on macOS. A page that draws its own menu passes
+ * its own `onContextMenu` after the spread, and reads the native side's
+ * items from `listMenu`.
  *
  * Two controls of one parameter each take a `useParam` of their own, because
  * one result has one gesture, which the first control to end would close.
@@ -172,7 +189,30 @@ export function useControl(param: AnyParam, options: ControlOptions = {}): Contr
     [slider, theirs],
   );
 
-  const common = { ref, tabIndex: 0, "aria-label": param.name, onFocus: claimKeys, onBlur: releaseKeys };
+  const { openMenu } = param;
+  const menu = options.menu;
+  const onContextMenu = (event: MouseEvent<HTMLElement>) => {
+    // A control inside another opens its own menu alone. The event's
+    // `defaultPrevented` can't tell, because a page's own listener, as a
+    // release build's on macOS and Linux, may cancel every right-click.
+    if (opened.has(event.nativeEvent)) return;
+    opened.add(event.nativeEvent);
+    event.preventDefault();
+    // On macOS a press with Ctrl held is a right-click, which comes after
+    // the press, so a drag that the press began ends here.
+    if (drag.current?.open) onDragEnd();
+    drag.current = null;
+    endSteps(steps, onDragEnd);
+    openMenu(event.clientX, event.clientY, menu);
+  };
+  const common = {
+    ref,
+    tabIndex: 0,
+    "aria-label": param.name,
+    onFocus: claimKeys,
+    onBlur: releaseKeys,
+    onContextMenu,
+  };
   return param.kind === "bool"
     ? { ...common, ...switchProps(param) }
     : { ...common, ...sliderProps(param, drag, steps, options) };

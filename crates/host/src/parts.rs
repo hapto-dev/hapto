@@ -178,6 +178,18 @@ struct Ticked {
     /// Learn's revision when the tick last handed a save the mappings of
     /// the parameters made at run time.
     learned_at: Cell<Option<u64>>,
+    /// Set as the parts are dropped with undo, learn or a saved value in
+    /// them, for the [`Driver`] that outlives them.
+    lost: Rc<Cell<bool>>,
+}
+
+impl Drop for Ticked {
+    fn drop(&mut self) {
+        let needs_tick = self.history.get().is_some()
+            || self.learn.get().is_some()
+            || !self.values.get_mut().is_empty();
+        self.lost.set(needs_tick);
+    }
 }
 
 impl Ticked {
@@ -240,6 +252,7 @@ impl Parts {
                 values: RefCell::new(Vec::new()),
                 saved,
                 learned_at: Cell::new(None),
+                lost: Rc::default(),
             }),
             set,
             info: P::INFO,
@@ -268,6 +281,12 @@ impl Parts {
     /// copy.
     pub(crate) fn values(&self) -> Values {
         self.values
+    }
+
+    /// Returns a weak link to learn, which its editor's parts keep, because
+    /// the plugin may turn learn on after they are made.
+    pub(crate) fn learn_link(&self) -> LearnLink {
+        LearnLink(Rc::downgrade(&self.ticked))
     }
 
     /// Returns the handle that writes the parameters as a user's, which undo
@@ -634,6 +653,32 @@ pub struct Driver {
     mailbox: Arc<Mailbox>,
     /// What the channels of the commands that it called sent.
     heard: Rc<RefCell<Heard>>,
+    /// Whether the parts were dropped with undo, learn or a saved value in
+    /// them, until [`take_lost`](Self::take_lost) reads it.
+    lost: Rc<Cell<bool>>,
+}
+
+/// A weak link to the parts' learn. It returns learn once the plugin has
+/// turned it on, while the parts are alive.
+#[derive(Debug, Clone)]
+pub(crate) struct LearnLink(Weak<Ticked>);
+
+impl LearnLink {
+    /// Returns learn's main-thread side while the parts live and learn is
+    /// on.
+    pub(crate) fn get(&self) -> Option<Rc<RefCell<Learn>>> {
+        self.0.upgrade()?.learn.get().cloned()
+    }
+
+    /// Runs `f` on learn's main-thread side and returns its result, or
+    /// returns `None` if the plugin hasn't turned learn on, its parts are
+    /// gone, or learn is borrowed, as while the plugin holds the guard
+    /// that [`Parts::learn`] returns.
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut Learn) -> R) -> Option<R> {
+        let learn = self.get()?;
+        let mut learn = learn.try_borrow_mut().ok()?;
+        Some(f(&mut learn))
+    }
 }
 
 /// What the channels of the commands that a [`Driver`] called sent, until a
@@ -656,7 +701,16 @@ impl Driver {
             ticked: Rc::downgrade(&parts.ticked),
             mailbox: Arc::clone(&parts.mailbox),
             heard: Rc::default(),
+            lost: Rc::clone(&parts.ticked.lost),
         }
+    }
+
+    /// Returns whether the plugin dropped its parts, since the last call,
+    /// with undo, learn or a saved value in them. Nothing ticks those from
+    /// then on, so the engine counts it as a fault. Parts with none of the
+    /// three count none.
+    pub(crate) fn take_lost(&self) -> bool {
+        self.lost.take()
     }
 
     /// Calls the plugin's command `command` with `args`, as a page's call
@@ -867,12 +921,19 @@ impl Driver {
     ///
     /// Thread: main.
     pub(crate) fn learn(&self) -> Option<Rc<RefCell<Learn>>> {
-        self.ticked.upgrade()?.learn.get().cloned()
+        self.learn_link().get()
+    }
+
+    /// Returns a weak link to learn.
+    fn learn_link(&self) -> LearnLink {
+        LearnLink(Weak::clone(&self.ticked))
     }
 
     /// Runs one main-thread tick of every part, in the one order that works.
-    /// Once the parts are dropped, it does nothing. It runs none of the
-    /// closures that the plugin's handles sent, which
+    /// Once the parts are dropped, it does nothing. So a plugin that drops
+    /// its parts with undo, learn or a saved value in them stops all three,
+    /// which an exporter's engine counts as a fault of the instance, once.
+    /// It runs none of the closures that the plugin's handles sent, which
     /// [`run_posted`](Self::run_posted) runs.
     ///
     /// The order:
@@ -952,6 +1013,18 @@ impl Driver {
         let audio = ticked.learn.get()?.borrow_mut().replace_audio();
         Some(audio)
     }
+
+    /// Runs `f` on learn's main-thread side and returns its result, or
+    /// returns `None` if the plugin hasn't turned learn on, its parts are
+    /// gone, or learn is borrowed, as while the plugin holds the guard that
+    /// [`Parts::learn`] returns. A test arms learn and reads a mapping this
+    /// way, as the page does through
+    /// [`EditorParts::with_learn`](crate::EditorParts::with_learn).
+    ///
+    /// Thread: main.
+    pub fn with_learn<R>(&self, f: impl FnOnce(&mut Learn) -> R) -> Option<R> {
+        self.learn_link().with(f)
+    }
 }
 
 #[cfg(test)]
@@ -971,6 +1044,7 @@ mod tests {
             ticked: Weak::new(),
             mailbox: Arc::new(Mailbox::new::<u32>()),
             heard: Rc::default(),
+            lost: Rc::default(),
         };
         let forever = Box::pin(future::pending());
         let _ = driver.drive(forever, &mut 0_u32, "forever", Duration::from_millis(100));

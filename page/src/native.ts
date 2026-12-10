@@ -24,6 +24,9 @@ const isU32 = (value: unknown): boolean =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff;
 /** A position from 0 to 1, which the native side's type keeps it within. */
 const isPosition = (value: unknown): boolean => typeof value === "number" && value >= 0 && value <= 1;
+const isBool = (value: unknown): boolean => typeof value === "boolean";
+const isLearnState = (value: unknown): boolean =>
+  value === "off" || value === "armed" || value === "learned" || value === "unavailable";
 
 /** Why `value` is not an object of exactly `fields`, or undefined when it is.
     A field the protocol does not name is refused, as the Rust decoder refuses
@@ -42,7 +45,25 @@ function mismatch(value: unknown, fields: Fields): string | undefined {
 
 const fits = (fields: Fields) => (value: unknown): boolean => mismatch(value, fields) === undefined;
 
-const isParamState = fits({ param: isString, normalized: isPosition, text: isString });
+const isParamState = fits({ param: isString, normalized: isPosition, text: isString, learn: isLearnState });
+
+/** A menu's item, as the native side writes it: an item's `enabled` and
+    `checked` always, though the protocol's type leaves them optional. */
+function isMenuItem(value: unknown): boolean {
+  if (!isObject(value)) return false;
+  switch (value.kind) {
+    case "item":
+      return fits({ kind: anything, id: isString, text: isString, enabled: isBool, checked: isBool })(value);
+    case "separator":
+      return fits({ kind: anything })(value);
+    case "submenu":
+      return fits({ kind: anything, text: isString, items: isMenuItems })(value);
+    default:
+      return false;
+  }
+}
+
+const isMenuItems = (value: unknown): boolean => Array.isArray(value) && value.every(isMenuItem);
 
 const isValueState = fits({ key: isString, value: anything });
 
@@ -66,6 +87,8 @@ const SHAPES: Record<NativeMessage["type"], Fields> = {
   channel: { type: anything, channel: isU32, message: anything },
   channelEnd: { type: anything, channel: isU32 },
   event: { type: anything, name: isString, payload: anything },
+  menuChosen: { type: anything, param: isString, item: isString },
+  menuItems: { type: anything, param: isString, items: isMenuItems },
 };
 
 /** Why `message` is not a native message of this protocol, or undefined when

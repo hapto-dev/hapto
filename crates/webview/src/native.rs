@@ -4,11 +4,19 @@
 //! page's transport.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
-use hapto_bridge::{Answer, BoundValues, Call, Channels, Dispatcher, Outbox};
+use hapto_bridge::{
+    Answer, BoundValues, Call, Channels, Dispatcher, LearnState, Learning, MenuCall, Outbox,
+};
 use hapto_host::EditorParts;
 use hapto_host::ipc::Reply;
+use hapto_learn::{Learn, Takes, TargetId};
+use hapto_params::ParamId;
 use serde_json::Value as Json;
+
+use crate::LearnTexts;
+use crate::menus::{ParamMenus, SharedPopups};
 
 /// The page's message that gives the keyboard back to the host: nothing in
 /// the page needs keys. It is no protocol message, which is tagged by
@@ -48,6 +56,96 @@ impl Reply for PageReply {
     }
 }
 
+/// The plugin's MIDI learn, reached through the editor's parts, for the
+/// dispatcher and the parameters' menus.
+#[derive(Clone)]
+pub(crate) struct ParamLearn(EditorParts);
+
+impl ParamLearn {
+    /// Returns `param`'s learn state, or `None` while learn can't be read, as
+    /// while the plugin holds it.
+    pub(crate) fn state(&self, param: ParamId) -> Option<LearnState> {
+        if !self.0.has_learn() {
+            return Some(LearnState::Unavailable);
+        }
+        self.0.with_learn(|learn| {
+            if !learn.is_target(param) {
+                LearnState::Unavailable
+            } else if armed(learn) == Some(TargetId::Param(param)) {
+                LearnState::Armed
+            } else if learn.mapping(param).is_some() {
+                LearnState::Learned
+            } else {
+                LearnState::Off
+            }
+        })
+    }
+
+    /// Arms learn on `param` for a controller, as a control's Learn does.
+    pub(crate) fn learn(&self, param: ParamId) {
+        self.0.with_learn(|learn| {
+            // Learn refuses a parameter that it can't drive, which then
+            // stays as it was.
+            let _ = learn.arm(param, Takes::CONTROLLER);
+        });
+    }
+
+    /// Forgets `param`'s mapping, so no controller drives it after.
+    pub(crate) fn forget(&self, param: ParamId) {
+        self.0.with_learn(|learn| {
+            learn.unmap(param);
+        });
+    }
+
+    /// Returns learn's revision and its armed target, or `None` while learn
+    /// is off or can't be read.
+    fn seen(&self) -> Option<(u64, Option<TargetId>)> {
+        self.0.with_learn(|learn| (learn.revision(), armed(learn)))
+    }
+}
+
+/// Returns the target that learn is armed on, if it is armed.
+fn armed(learn: &Learn) -> Option<TargetId> {
+    learn.armed().map(|(target, _)| target)
+}
+
+/// The dispatcher's view of the plugin's learn, which counts the changes to
+/// it.
+struct PartsLearning {
+    learn: ParamLearn,
+    /// Learn's revision and armed target when the changes were last read.
+    seen: Option<(u64, Option<TargetId>)>,
+    changes: u64,
+}
+
+impl Learning for PartsLearning {
+    /// Returns a count that goes up when learn's revision changes, which
+    /// every mapping change does, or when the armed target changes, which
+    /// the revision doesn't count. While learn can't be read, the count
+    /// stays as it was.
+    fn changes(&mut self) -> u64 {
+        if let Some(now) = self.learn.seen()
+            && self.seen != Some(now)
+        {
+            self.seen = Some(now);
+            self.changes = self.changes.wrapping_add(1);
+        }
+        self.changes
+    }
+
+    fn state(&self, param: ParamId) -> Option<LearnState> {
+        self.learn.state(param)
+    }
+
+    fn learn(&mut self, param: ParamId) {
+        self.learn.learn(param);
+    }
+
+    fn forget(&mut self, param: ParamId) {
+        self.learn.forget(param);
+    }
+}
+
 /// The page's native side, which the editor and its WebView's IPC handler
 /// share: the dispatcher, whose page calls the plugin's commands through the
 /// editor's parts.
@@ -57,19 +155,41 @@ impl Reply for PageReply {
 /// another.
 /// A command may still run a message loop of its own, such as a file
 /// dialog's, at that tick, and the page's messages then arrive inside it.
+/// A parameter's menu waits for the editor's tick too, because the host's
+/// menu and the system's run a message loop of their own while they are up.
 pub(crate) struct Native<O> {
     dispatcher: RefCell<Dispatcher<O>>,
     parts: EditorParts,
+    /// The page's requests about menus since the last tick.
+    menu_calls: Rc<RefCell<Vec<MenuCall>>>,
+    menus: ParamMenus,
 }
 
 impl<O: Outbox> Native<O> {
     /// Creates the native side over the plugin's parameters and `values`,
-    /// posting to `outbox`, whose page calls the plugin's commands through
-    /// `parts`.
-    pub(crate) fn new(parts: EditorParts, values: BoundValues, outbox: O) -> Self {
+    /// posting to `outbox`, whose page calls the plugin's commands and
+    /// reaches learn through `parts`, and pops each parameter's menu up in
+    /// `popups`, with Learn and Forget labelled with `texts`.
+    pub(crate) fn new(
+        parts: EditorParts,
+        values: BoundValues,
+        outbox: O,
+        popups: SharedPopups,
+        texts: LearnTexts,
+    ) -> Self {
         let caller = parts.clone();
-        let dispatcher =
-            Dispatcher::new(parts.ui().clone(), values, outbox).with_calls(move |call: Call| {
+        let learn = ParamLearn(parts.clone());
+        let learning = PartsLearning {
+            learn: learn.clone(),
+            seen: None,
+            changes: 0,
+        };
+        let menu_calls = Rc::new(RefCell::new(Vec::new()));
+        let queued = Rc::clone(&menu_calls);
+        let dispatcher = Dispatcher::new(parts.ui().clone(), values, outbox)
+            .with_learning(learning)
+            .with_menus(move |call| queued.borrow_mut().push(call))
+            .with_calls(move |call: Call| {
                 let Call {
                     command,
                     args,
@@ -85,6 +205,8 @@ impl<O: Outbox> Native<O> {
         Native {
             dispatcher: RefCell::new(dispatcher),
             parts,
+            menu_calls,
+            menus: ParamMenus::new(learn, texts, popups),
         }
     }
 
@@ -99,13 +221,28 @@ impl<O: Outbox> Native<O> {
         self.parts.in_command()
     }
 
-    /// Tells the page what the tick changed, and what its calls returned.
+    /// Answers the page's requests about menus, then tells the page what the
+    /// tick changed, and what its calls returned. A menu pops up while the
+    /// dispatcher isn't borrowed, so the page's messages that arrive while
+    /// it is up reach the dispatcher. Only the newest of the menus asked
+    /// for since the last tick pops up, because each one is modal, and a
+    /// newer menu takes an older one's place.
     pub(crate) fn tick(&self) {
+        let calls = self.menu_calls.take();
+        let opens = |call: &MenuCall| matches!(call, MenuCall::Open { .. });
+        let newest = calls.iter().rposition(opens);
+        for (place, call) in calls.into_iter().enumerate() {
+            if opens(&call) && Some(place) != newest {
+                continue;
+            }
+            self.menus.answer(call);
+        }
         self.dispatcher.borrow_mut().tick();
     }
 
-    /// Ends the page's session.
+    /// Ends the page's session, and drops its requests about menus.
     pub(crate) fn end_session(&self) {
+        self.menu_calls.borrow_mut().clear();
         self.dispatcher.borrow_mut().end_session();
     }
 
@@ -122,9 +259,11 @@ mod tests {
     use std::rc::Rc;
 
     use hapto_bridge::BoundValues;
+    use hapto_host::{Chosen, ContextMenu, HostMenus, Menu, MenuItem, Menus, Parts};
 
     use super::*;
-    use crate::fixtures::{READY, engine_panel, meter, panel};
+    use crate::fixtures::{READY, engine_panel, listener, meter, panel};
+    use crate::menus::{NoPopups, Popups};
 
     #[test]
     fn the_hand_back_is_the_fixtures_text() {
@@ -150,11 +289,527 @@ mod tests {
         }
     }
 
+    /// Returns the native side over `parts`, which posts to `outbox` and pops
+    /// its menus up in `popups`, with Hapto's usual texts.
+    fn native<O: Outbox>(parts: EditorParts, outbox: O, popups: SharedPopups) -> Native<O> {
+        Native::new(
+            parts,
+            BoundValues::new(),
+            outbox,
+            popups,
+            LearnTexts::default(),
+        )
+    }
+
+    /// Returns the learn state of the one parameter state in `posted` since
+    /// the last call, and takes the posts.
+    fn learn_posted(posted: &Posted) -> Vec<String> {
+        posted
+            .0
+            .borrow_mut()
+            .drain(..)
+            .map(|text| {
+                let message: Json = serde_json::from_str(&text).expect("JSON");
+                message["state"]["learn"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// Returns the native side of the listener's page, ready, with what it
+    /// posts.
+    fn learn_page() -> (Parts, ParamId, Native<Posted>, Posted) {
+        let (parts, editor_parts, bypass) = listener();
+        let posted = Posted::default();
+        let native = native(editor_parts, posted.clone(), Rc::new(NoPopups));
+        native.deliver(READY);
+        posted.0.borrow_mut().clear();
+        (parts, bypass, native, posted)
+    }
+
+    #[test]
+    fn a_page_s_learn_and_forget_reach_the_plugin_s_learn_and_its_state_comes_back() {
+        let (parts, bypass, native, posted) = learn_page();
+        native.deliver(r#"{"type":"learn","param":"bypass"}"#);
+        assert_eq!(learn_posted(&posted), ["armed"]);
+        assert!(
+            parts.learn().armed().is_some(),
+            "learn waits for a controller"
+        );
+        // A mapping made elsewhere, such as by a load, reaches the page at
+        // the next tick.
+        let source = hapto_learn::Source::any(hapto_learn::Control::Cc(7));
+        parts.learn().cancel();
+        parts
+            .learn()
+            .map(bypass, hapto_learn::Mapping::new(source))
+            .expect("mapped");
+        native.tick();
+        assert_eq!(learn_posted(&posted), ["learned"]);
+        native.deliver(r#"{"type":"forget","param":"bypass"}"#);
+        assert_eq!(learn_posted(&posted), ["off"]);
+        assert!(parts.learn().mapping(bypass).is_none());
+    }
+
+    #[test]
+    fn a_learned_parameter_armed_again_is_armed() {
+        let (parts, bypass, native, posted) = learn_page();
+        let source = hapto_learn::Source::any(hapto_learn::Control::Cc(7));
+        parts
+            .learn()
+            .map(bypass, hapto_learn::Mapping::new(source))
+            .expect("mapped");
+        native.tick();
+        assert_eq!(learn_posted(&posted), ["learned"]);
+        native.deliver(r#"{"type":"learn","param":"bypass"}"#);
+        assert_eq!(learn_posted(&posted), ["armed"], "armed wins over learned");
+    }
+
+    #[test]
+    fn a_page_s_learn_does_nothing_for_a_plugin_with_learn_off() {
+        let (_parts, editor_parts, _) = panel();
+        let posted = Posted::default();
+        let native = native(editor_parts, posted.clone(), Rc::new(NoPopups));
+        native.deliver(READY);
+        let snapshot: Json = serde_json::from_str(&posted.0.borrow()[0]).expect("JSON");
+        assert_eq!(snapshot["params"][0]["learn"], "unavailable");
+        posted.0.borrow_mut().clear();
+        native.deliver(r#"{"type":"learn","param":"bypass"}"#);
+        assert_eq!(learn_posted(&posted), ["unavailable"]);
+    }
+
+    #[test]
+    fn a_page_s_message_while_the_plugin_holds_learn_is_answered_and_learn_is_read_after() {
+        let (parts, _, native, posted) = learn_page();
+        native.deliver(r#"{"type":"learn","param":"bypass"}"#);
+        assert_eq!(learn_posted(&posted), ["armed"]);
+        {
+            let mut learn = parts.learn();
+            native.deliver(r#"{"type":"set","param":"bypass","normalized":1}"#);
+            assert_eq!(learn_posted(&posted), ["armed"], "the state the page had");
+            native.tick();
+            learn.cancel();
+        }
+        native.tick();
+        assert_eq!(learn_posted(&posted), ["off"]);
+    }
+
+    /// What a test's menu saw, and what it does when it pops up.
+    #[derive(Default)]
+    struct MenuLog {
+        /// Where each menu popped up, with the editor's items.
+        shown: Vec<(f64, f64, Vec<MenuItem>)>,
+        /// The menu's own items that ran.
+        ran: Vec<String>,
+        /// The item that the next menu chooses.
+        choose: Option<&'static str>,
+        /// What happens while the next menu is up, such as a message that
+        /// the page posts then.
+        during: Option<Box<dyn Fn()>>,
+    }
+
+    /// A test's menu for one parameter: the system's, which has no items of
+    /// its own, or a host's, whose one item is Edit Automation.
+    struct FakeMenu {
+        log: Rc<RefCell<MenuLog>>,
+        host: bool,
+    }
+
+    impl Menu for FakeMenu {
+        fn items(&self) -> Vec<MenuItem> {
+            let automation = MenuItem::Item {
+                id: "host:0".to_owned(),
+                text: "Edit Automation".to_owned(),
+                enabled: true,
+                checked: false,
+            };
+            self.host.then_some(automation).into_iter().collect()
+        }
+
+        fn choose(&self, id: &str) -> bool {
+            let ours = self.host && id == "host:0";
+            if ours {
+                self.log.borrow_mut().ran.push(id.to_owned());
+            }
+            ours
+        }
+
+        fn popup(self: Box<Self>, x: f64, y: f64, items: &[MenuItem], mut chosen: Chosen) {
+            let during = self.log.borrow_mut().during.take();
+            if let Some(during) = during {
+                during();
+            }
+            let choose = {
+                let mut log = self.log.borrow_mut();
+                log.shown.push((x, y, items.to_vec()));
+                log.choose.take()
+            };
+            if let Some(id) = choose {
+                chosen(id);
+            }
+        }
+    }
+
+    /// A test host's menus, which have a menu for each parameter only if the
+    /// host `offers` one.
+    struct FakeHost {
+        log: Rc<RefCell<MenuLog>>,
+        offers: bool,
+    }
+
+    impl Menus for FakeHost {
+        fn menu(&self, _param: ParamId) -> Option<ContextMenu> {
+            let log = Rc::clone(&self.log);
+            self.offers
+                .then(|| ContextMenu::new(FakeMenu { log, host: true }))
+        }
+    }
+
+    /// Where a test's menus pop up: in the host's menus, once the test gives
+    /// them, and in the system's menu elsewhere.
+    #[derive(Default)]
+    struct Choosing {
+        system: Rc<RefCell<MenuLog>>,
+        host: RefCell<Option<HostMenus>>,
+    }
+
+    impl Choosing {
+        /// Makes the system's next menu choose the item `id`.
+        fn choose(&self, id: &'static str) {
+            self.system.borrow_mut().choose = Some(id);
+        }
+
+        /// Returns where each of the system's menus popped up, with the
+        /// editor's items.
+        fn shown(&self) -> Vec<(f64, f64, Vec<MenuItem>)> {
+            self.system.borrow().shown.clone()
+        }
+
+        /// Gives the popups a host's menus, which have a menu for each
+        /// parameter only if the host `offers` one, and returns what they
+        /// saw.
+        fn host_menus(&self, offers: bool) -> Rc<RefCell<MenuLog>> {
+            let log = Rc::default();
+            let host = FakeHost {
+                log: Rc::clone(&log),
+                offers,
+            };
+            *self.host.borrow_mut() = Some(HostMenus::new(host));
+            log
+        }
+    }
+
+    impl Popups for Choosing {
+        fn menu(&self, param: ParamId) -> Option<ContextMenu> {
+            let host = self
+                .host
+                .borrow()
+                .as_ref()
+                .and_then(|host| host.menu(param));
+            let log = Rc::clone(&self.system);
+            Some(host.unwrap_or_else(|| ContextMenu::new(FakeMenu { log, host: false })))
+        }
+    }
+
+    /// The page's item Reset, as the native side names it.
+    fn page_reset() -> MenuItem {
+        MenuItem::Item {
+            id: "page:reset".to_owned(),
+            text: "Reset".to_owned(),
+            enabled: true,
+            checked: false,
+        }
+    }
+
+    /// Returns the native side of the listener's page, ready, with what it
+    /// posts and where its menus pop up.
+    fn menu_page() -> (Parts, ParamId, Native<Posted>, Posted, Rc<Choosing>) {
+        let (parts, editor_parts, bypass) = listener();
+        let posted = Posted::default();
+        let popups = Rc::new(Choosing::default());
+        let native = native(
+            editor_parts,
+            posted.clone(),
+            Rc::clone(&popups) as SharedPopups,
+        );
+        native.deliver(READY);
+        posted.0.borrow_mut().clear();
+        (parts, bypass, native, posted, popups)
+    }
+
+    /// Returns Hapto's Learn and Forget for a parameter whose learn is
+    /// `state`.
+    fn learn_items(state: &str) -> [MenuItem; 2] {
+        [
+            MenuItem::Item {
+                id: "hapto:learn".to_owned(),
+                text: "Learn MIDI controller".to_owned(),
+                enabled: true,
+                checked: state == "armed",
+            },
+            MenuItem::Item {
+                id: "hapto:forget".to_owned(),
+                text: "Forget MIDI controller".to_owned(),
+                enabled: state != "off",
+                checked: false,
+            },
+        ]
+    }
+
+    const MENU: &str = r#"{"type":"menu","param":"bypass","x":12.5,"y":40.25,"items":[{"kind":"item","id":"reset","text":"Reset"}]}"#;
+
+    #[test]
+    fn a_parameter_s_menu_pops_up_at_the_tick_and_a_chosen_item_of_the_page_s_goes_back_to_it() {
+        let (_parts, _, native, posted, popups) = menu_page();
+        popups.choose("page:reset");
+        native.deliver(MENU);
+        assert!(
+            popups.shown().is_empty(),
+            "the menu waits for the tick, outside the dispatcher's borrow"
+        );
+        native.tick();
+        let [learn, forget] = learn_items("off");
+        let reset = page_reset();
+        assert_eq!(
+            popups.shown(),
+            [(12.5, 40.25, vec![learn, forget, MenuItem::Separator, reset])]
+        );
+        assert_eq!(
+            *posted.0.borrow(),
+            [r#"{"type":"menuChosen","param":"bypass","item":"reset"}"#]
+        );
+    }
+
+    #[test]
+    fn learn_and_forget_in_a_parameter_s_menu_reach_the_plugin_s_learn() {
+        let (parts, bypass, native, posted, popups) = menu_page();
+        popups.choose("hapto:learn");
+        native.deliver(MENU);
+        native.tick();
+        assert!(
+            parts.learn().armed().is_some(),
+            "learn waits for a controller"
+        );
+        assert_eq!(learn_posted(&posted), ["armed"]);
+        native.deliver(MENU);
+        native.tick();
+        let [learn, forget] = learn_items("armed");
+        assert_eq!(
+            popups.shown()[1].2[..2],
+            [learn, forget],
+            "Learn checked while it waits, and Forget enabled"
+        );
+        popups.choose("hapto:forget");
+        native.deliver(MENU);
+        native.tick();
+        assert!(parts.learn().armed().is_none());
+        assert!(parts.learn().mapping(bypass).is_none());
+        assert_eq!(learn_posted(&posted), ["off"]);
+    }
+
+    #[test]
+    fn the_texts_that_the_page_sets_label_learn_and_forget() {
+        let (_parts, editor_parts, _) = listener();
+        let posted = Posted::default();
+        let texts = LearnTexts {
+            learn: "Apprendre".to_owned(),
+            forget: "Oublier".to_owned(),
+        };
+        let native = Native::new(
+            editor_parts,
+            BoundValues::new(),
+            posted.clone(),
+            Rc::new(NoPopups),
+            texts,
+        );
+        native.deliver(READY);
+        posted.0.borrow_mut().clear();
+        native.deliver(r#"{"type":"listMenu","param":"bypass"}"#);
+        native.tick();
+        let answer: Json = serde_json::from_str(&posted.0.borrow()[0]).expect("JSON");
+        assert_eq!(answer["items"][0]["text"], "Apprendre");
+        assert_eq!(answer["items"][1]["text"], "Oublier");
+    }
+
+    #[test]
+    fn a_page_that_draws_its_own_menu_lists_learn_and_forget_and_runs_them() {
+        let (parts, _, native, posted, popups) = menu_page();
+        native.deliver(r#"{"type":"listMenu","param":"bypass"}"#);
+        native.tick();
+        assert_eq!(
+            *posted.0.borrow(),
+            [concat!(
+                r#"{"type":"menuItems","param":"bypass","items":["#,
+                r#"{"kind":"item","id":"hapto:learn","text":"Learn MIDI controller","enabled":true,"checked":false},"#,
+                r#"{"kind":"item","id":"hapto:forget","text":"Forget MIDI controller","enabled":false,"checked":false}]}"#
+            )]
+        );
+        posted.0.borrow_mut().clear();
+        native.deliver(r#"{"type":"choose","param":"bypass","item":"hapto:learn"}"#);
+        native.tick();
+        assert!(parts.learn().armed().is_some());
+        assert_eq!(learn_posted(&posted), ["armed"]);
+        assert!(popups.shown().is_empty(), "no menu popped up");
+    }
+
+    #[test]
+    fn a_plugin_with_learn_off_shows_only_the_page_s_items() {
+        let (_parts, editor_parts, _) = panel();
+        let popups = Rc::new(Choosing::default());
+        let native = native(
+            editor_parts,
+            Posted::default(),
+            Rc::clone(&popups) as SharedPopups,
+        );
+        native.deliver(READY);
+        native.deliver(MENU);
+        native.tick();
+        native.deliver(r#"{"type":"menu","param":"bypass","x":0.5,"y":0.5,"items":[]}"#);
+        native.tick();
+        let reset = page_reset();
+        assert_eq!(
+            popups.shown(),
+            [(12.5, 40.25, vec![reset])],
+            "and an empty menu doesn't pop up"
+        );
+    }
+
+    #[test]
+    fn a_menu_asked_for_while_the_plugin_holds_learn_has_only_the_page_s_items() {
+        let (parts, _, native, _posted, popups) = menu_page();
+        native.deliver(MENU);
+        {
+            let _learn = parts.learn();
+            native.tick();
+        }
+        assert_eq!(popups.shown(), [(12.5, 40.25, vec![page_reset()])]);
+    }
+
+    #[test]
+    fn a_parameter_declared_without_learn_has_no_learn_or_forget_in_its_menu() {
+        let (parts, _, native, posted, popups) = menu_page();
+        native.deliver(
+            r#"{"type":"menu","param":"mode","x":1,"y":2,"items":[{"kind":"item","id":"reset","text":"Reset"}]}"#,
+        );
+        native.tick();
+        let reset = page_reset();
+        assert_eq!(popups.shown(), [(1.0, 2.0, vec![reset])]);
+        // Learn sent for it anyway arms nothing.
+        native.deliver(r#"{"type":"learn","param":"mode"}"#);
+        assert!(parts.learn().armed().is_none());
+        assert_eq!(learn_posted(&posted), ["unavailable"]);
+    }
+
+    #[test]
+    fn a_page_s_message_while_a_menu_is_up_reaches_the_dispatcher() {
+        let (parts, _, native, posted, popups) = menu_page();
+        let native = Rc::new(native);
+        let inside = Rc::downgrade(&native);
+        popups.system.borrow_mut().during = Some(Box::new(move || {
+            if let Some(native) = inside.upgrade() {
+                native.deliver(r#"{"type":"learn","param":"bypass"}"#);
+            }
+        }));
+        native.deliver(MENU);
+        native.tick();
+        assert!(
+            parts.learn().armed().is_some(),
+            "the Learn sent while the menu was up"
+        );
+        assert_eq!(learn_posted(&posted), ["armed"]);
+    }
+
+    #[test]
+    fn a_host_s_menu_pops_up_with_learn_forget_and_the_page_s_items_and_takes_the_choice() {
+        let (_parts, _, native, posted, popups) = menu_page();
+        let log = popups.host_menus(true);
+        log.borrow_mut().choose = Some("page:reset");
+        native.deliver(MENU);
+        native.tick();
+        let [learn, forget] = learn_items("off");
+        assert_eq!(
+            log.borrow().shown,
+            [(
+                12.5,
+                40.25,
+                vec![learn, forget, MenuItem::Separator, page_reset()]
+            )]
+        );
+        assert!(popups.shown().is_empty(), "the system's menu stays down");
+        assert_eq!(
+            *posted.0.borrow(),
+            [r#"{"type":"menuChosen","param":"bypass","item":"reset"}"#]
+        );
+    }
+
+    #[test]
+    fn a_page_drawn_menu_lists_the_host_s_items_first_and_runs_each_side_s() {
+        let (parts, _, native, posted, popups) = menu_page();
+        let log = popups.host_menus(true);
+        native.deliver(r#"{"type":"listMenu","param":"bypass"}"#);
+        native.tick();
+        assert_eq!(
+            *posted.0.borrow(),
+            [concat!(
+                r#"{"type":"menuItems","param":"bypass","items":["#,
+                r#"{"kind":"item","id":"host:0","text":"Edit Automation","enabled":true,"checked":false},"#,
+                r#"{"kind":"separator"},"#,
+                r#"{"kind":"item","id":"hapto:learn","text":"Learn MIDI controller","enabled":true,"checked":false},"#,
+                r#"{"kind":"item","id":"hapto:forget","text":"Forget MIDI controller","enabled":false,"checked":false}]}"#
+            )]
+        );
+        posted.0.borrow_mut().clear();
+        native.deliver(r#"{"type":"choose","param":"bypass","item":"host:0"}"#);
+        native.deliver(r#"{"type":"choose","param":"bypass","item":"hapto:learn"}"#);
+        native.tick();
+        assert_eq!(log.borrow().ran, ["host:0"], "the host ran its own item");
+        assert!(parts.learn().armed().is_some(), "and Hapto ran Learn");
+    }
+
+    #[test]
+    fn a_host_with_no_menu_for_the_parameter_and_no_items_of_ours_pops_nothing_up() {
+        let (_parts, editor_parts, _) = panel();
+        let popups = Rc::new(Choosing::default());
+        let log = popups.host_menus(false);
+        let native = native(
+            editor_parts,
+            Posted::default(),
+            Rc::clone(&popups) as SharedPopups,
+        );
+        native.deliver(READY);
+        native.deliver(r#"{"type":"menu","param":"bypass","x":0.5,"y":0.5,"items":[]}"#);
+        native.tick();
+        assert!(popups.shown().is_empty());
+        assert!(log.borrow().shown.is_empty());
+    }
+
+    #[test]
+    fn only_the_newest_of_the_menus_asked_for_in_one_tick_pops_up() {
+        let (_parts, _, native, _posted, popups) = menu_page();
+        native.deliver(MENU);
+        native.deliver(r#"{"type":"menu","param":"bypass","x":1,"y":2,"items":[]}"#);
+        native.tick();
+        let points: Vec<(f64, f64)> = popups.shown().iter().map(|&(x, y, _)| (x, y)).collect();
+        assert_eq!(points, [(1.0, 2.0)]);
+    }
+
+    #[test]
+    fn a_menu_asked_for_before_the_session_ended_never_pops_up() {
+        let (_parts, _, native, posted, popups) = menu_page();
+        native.deliver(MENU);
+        native.end_session();
+        native.tick();
+        assert!(popups.shown().is_empty());
+        assert!(posted.0.borrow().is_empty());
+    }
+
     #[test]
     fn a_page_call_runs_at_the_plugins_tick_and_the_next_native_tick_replies() {
         let (app, parts) = engine_panel();
         let posted = Posted::default();
-        let native = Native::new(parts, BoundValues::new(), posted.clone());
+        let native = native(parts, posted.clone(), Rc::new(NoPopups));
         native.deliver(READY);
         native.deliver(r#"{"type":"invoke","call":7,"command":"dialog"}"#);
         native.tick();
@@ -171,7 +826,7 @@ mod tests {
     fn a_channels_messages_reach_the_page_and_close_once_its_dispatcher_is_gone() {
         let (app, parts) = engine_panel();
         let posted = Posted::default();
-        let native = Native::new(parts, BoundValues::new(), posted.clone());
+        let native = native(parts, posted.clone(), Rc::new(NoPopups));
         native.deliver(READY);
         native.deliver(
             r#"{"type":"invoke","call":4,"command":"meter","args":{"levels":"__CHANNEL__:9"}}"#,
@@ -201,7 +856,7 @@ mod tests {
     fn a_page_call_waits_in_the_editors_parts_and_nothing_answers_it_until_it_runs() {
         let (_parts, editor_parts, _bypass) = panel();
         let posted = Posted::default();
-        let native = Native::new(editor_parts, BoundValues::new(), posted.clone());
+        let native = native(editor_parts, posted.clone(), Rc::new(NoPopups));
         native.deliver(READY);
         native.deliver(r#"{"type":"invoke","call":7,"command":"ping"}"#);
         native.tick();

@@ -432,3 +432,36 @@ fn attaching_to_a_session_made_from_another_set_is_refused() {
     });
     assert!(session.save().is_none(), "nothing registered");
 }
+
+#[test]
+fn a_parameter_declared_without_learn_is_no_target_and_its_saved_mapping_is_dropped() {
+    // A version of the plugin whose pan learn could drive saved a mapping of
+    // it.
+    let (set, mut learn, _audio) = learn_with(Config::default());
+    let cc = |controller| Mapping::new(Source::any(Control::Cc(controller)));
+    learn.map(id(&set, "gain"), cc(7)).expect("legal");
+    learn.map(id(&set, "pan"), cc(10)).expect("legal");
+    let saved = learn.save();
+
+    // The next version declares the pan without learn.
+    let mut builder = ParamSetBuilder::new();
+    let kind = Kind::continuous(0.0, 1.0, 0.0, None);
+    for decl in [
+        ParamDecl::new("cutoff", "cutoff", kind, 0.5),
+        ParamDecl::new("gain", "gain", kind, 0.5),
+        ParamDecl::new("pan", "pan", kind, 0.5).with_learnable(false),
+    ] {
+        builder.add(decl).expect("valid");
+    }
+    let next = builder.build();
+    let (mut learn, _audio) = Learn::new(&next, Config::default());
+    let (gain, pan) = (id(&next, "gain"), id(&next, "pan"));
+    assert!(learn.is_target(gain));
+    assert!(!learn.is_target(pan));
+    let refused = Err(hapto_learn::LearnError::NotLearnable(TargetId::Param(pan)));
+    assert_eq!(learn.arm(pan, hapto_learn::Takes::CONTROLLER), refused);
+    assert_eq!(learn.map(pan, cc(10)).map(|_| ()), refused);
+    learn.restore(Some(&saved)).expect("schema 1");
+    assert_eq!(learn.mapping(gain), Some(&cc(7)));
+    assert_eq!(learn.mapping(pan), None, "the pan's mapping was dropped");
+}

@@ -34,7 +34,7 @@ test("one createHooks call returns all four hooks, and they work together in one
     t.native.send({
       type: "snapshot",
       protocol: PROTOCOL_VERSION,
-      params: [{ param: "gain", normalized: 0.6, text: "x" }],
+      params: [{ param: "gain", normalized: 0.6, text: "x", learn: "off" }],
       values: [{ key: "label", value: "Lead" }],
     });
     t.native.send({ type: "event", name: "clipWarning", payload: { channel: 1 } });

@@ -262,6 +262,91 @@ fn the_driver_hands_out_learn_s_audio_side_only_while_learn_is_on_and_the_parts_
     assert!(driver.learn_audio().is_none(), "the parts are gone");
 }
 
+/// A plugin that saves a label and then drops its parts, as one does whose
+/// `new` keeps them in no field.
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+struct Forgetful;
+
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+impl Plugin for Forgetful {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Forgetful",
+        id: "dev.hapto.forgetful",
+        ..Minimal::INFO
+    };
+    type Params = OnParams;
+    type Processor = Silent;
+
+    fn new(_: OnParams, mut parts: Parts) -> Self {
+        parts
+            .saved_value("label", String::new())
+            .expect("a free key");
+        Forgetful
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+#[test]
+fn parts_dropped_with_a_saved_value_in_them_are_one_fault_and_unused_parts_are_none() {
+    let host = hapto_host::vst3::TestHost::<Forgetful>::new();
+    host.expect_faults(1);
+    host.tick();
+    host.tick();
+    assert_eq!(host.faults(), 1, "counted once, not at each tick");
+
+    // `Listening` drops its parts too, with nothing in them to tick.
+    let host = hapto_host::vst3::TestHost::<Listening>::new();
+    host.tick();
+    assert_eq!(host.faults(), 0);
+}
+
+/// A plugin that saves a label and lets its parts go at its first idle.
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+struct LetsGo(Option<Parts>);
+
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+impl Plugin for LetsGo {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Lets go",
+        id: "dev.hapto.lets-go",
+        ..Minimal::INFO
+    };
+    type Params = OnParams;
+    type Processor = Silent;
+
+    fn new(_: OnParams, mut parts: Parts) -> Self {
+        parts
+            .saved_value("label", String::new())
+            .expect("a free key");
+        LetsGo(Some(parts))
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+
+    fn idle(&mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+#[test]
+fn parts_dropped_after_new_are_one_fault_at_the_next_tick() {
+    let host = hapto_host::vst3::TestHost::<LetsGo>::new();
+    host.expect_faults(1);
+    // The idle drops the parts after this tick read them.
+    host.tick();
+    assert_eq!(host.faults(), 0);
+    host.tick();
+    host.tick();
+    assert_eq!(host.faults(), 1, "counted once, not at each tick");
+}
+
 #[test]
 #[should_panic(expected = "MIDI learn needs MIDI input")]
 fn learn_is_refused_to_a_plugin_that_takes_no_midi() {

@@ -1,7 +1,9 @@
 // The page: a knob on one of the plugin's parameters and a switch on its
 // bypass. This file draws them, and `useControl` gives each its input and its
 // ARIA attributes, so a drag is a user's write, one undo step and one host
-// gesture, and a key moves the parameter by its own step.
+// gesture, and a key moves the parameter by its own step. A right-click opens
+// the parameter's menu, which has Learn and Forget once the plugin turns MIDI
+// learn on, and the host's own items where the host offers a menu.
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
