@@ -1112,7 +1112,7 @@ move its line here; when a decision gains code, add one.
 - `crates/learn/src/mappings.rs`: `Learn::take_in`, `Learn::let_go`, `Learn::key`, `Learn::mappings`, `Learn::run_time_mappings`, `Learn::revision`, `Learn::publish`
 - `crates/learn/src/mappings/session.rs`: `Learn::save`, `Learn::restore`
 - `crates/learn/src/table.rs`: `Route`
-- `crates/learn/src/target.rs`: `TargetId`, `RunTimeId`, `IntoTarget`, `erased`
+- `crates/learn/src/target.rs`: `TargetId`, `RunTimeId`, `ToTarget`, `erased`
 - `crates/params/src/clock.rs`: `RestoreWriter::stored_count`
 - `crates/params/src/declare.rs`: `HeldValues`, `RunTime`, `RunTime::store`, `Declarer::run_time`, `Declarer::run_time_one`, `Declarer::extend`
 - `crates/params/src/events.rs`: `RunTimeRecord`

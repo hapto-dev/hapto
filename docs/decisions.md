@@ -6731,7 +6731,7 @@ Tauri app pops a native menu up from its page.
   `LearnError::NotLearnable`, and drops a saved mapping of it as a load reads
   it, so a version of the plugin that turns learn off for a parameter loads an
   older project without the mapping. `Learn::is_target` says which parameters
-  learn takes. The trait of the things that name a target is `IntoTarget`,
+  learn takes. The trait of the things that name a target is `ToTarget`,
   with `to_target`, so that `learnable` has one meaning.
 - **One menu type.** Each parameter's menu is a `ContextMenu` of
   `hapto-host`, whichever menu it is. It has its own items, `choose` runs one
@@ -6832,7 +6832,7 @@ To confirm, the choices made beyond the owner's:
 - `Driver::with_learn`
 - the option and the field `learnable`, in place of a flag word such as
   `no_learn`, whose method would be `as_no_learn`
-- the trait's name `IntoTarget`, with `to_target`, and the error
+- the trait's name `ToTarget`, with `to_target`, and the error
   `NotLearnable`
 - the name `ContextMenu`, for the host's menu and the system's alike
 - `EditorParts::with_learn` returning `None` while learn is borrowed, with

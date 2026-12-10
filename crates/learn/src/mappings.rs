@@ -15,8 +15,8 @@ use crate::snapshot::{Publisher, snapshot};
 use crate::table::{Route, Table};
 use crate::target::{BURST_IDLE_TICKS, Staging};
 use crate::{
-    CcReservation, Curve, CustomId, IntoTarget, LearnAudio, NrpnReservation, RunTimeId, Source,
-    Target, TargetId,
+    CcReservation, Curve, CustomId, LearnAudio, NrpnReservation, RunTimeId, Source, Target,
+    TargetId, ToTarget,
 };
 
 /// The mapping ceiling unless a plugin sets its own.
@@ -548,7 +548,7 @@ impl Learn {
     /// assert!(!learn.cancel());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn arm(&mut self, target: impl IntoTarget, takes: Takes) -> Result<(), LearnError> {
+    pub fn arm(&mut self, target: impl ToTarget, takes: Takes) -> Result<(), LearnError> {
         let target = self.take_in(&target);
         self.takes(target)?;
         self.arm.arm(target, takes);
@@ -654,7 +654,7 @@ impl Learn {
     /// The target `target` names, keeping a parameter made at run time it
     /// hands over, so the table can route to its store. One another instance
     /// made is not kept, so learn does not know it.
-    fn take_in(&mut self, target: &impl IntoTarget) -> TargetId {
+    fn take_in(&mut self, target: &impl ToTarget) -> TargetId {
         let (id, param) = target.to_target();
         if let (TargetId::RunTime(run_time), Some(param)) = (id, param)
             && param.made_by(&self.set)
@@ -735,7 +735,7 @@ impl Learn {
     /// ```
     pub fn map(
         &mut self,
-        target: impl IntoTarget,
+        target: impl ToTarget,
         mapping: Mapping,
     ) -> Result<Option<Mapping>, LearnError> {
         let target = self.take_in(&target);
@@ -777,7 +777,7 @@ impl Learn {
     /// assert!(learn.is_empty());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn unmap(&mut self, target: impl IntoTarget) -> Option<Mapping> {
+    pub fn unmap(&mut self, target: impl ToTarget) -> Option<Mapping> {
         let target = target.to_target().0;
         self.edited(target);
         let removed = self.mappings.remove(&target)?;
@@ -807,7 +807,7 @@ impl Learn {
     ///
     /// A parameter made at run time is known while it is armed or mapped,
     /// and its key is its declaration's, which the plugin's owners share.
-    pub fn key(&self, target: impl IntoTarget) -> Option<&str> {
+    pub fn key(&self, target: impl ToTarget) -> Option<&str> {
         match target.to_target().0 {
             TargetId::Param(id) => (id.index() < self.set.len()).then(|| self.set.decl(id).key),
             TargetId::Custom(id) => self.customs.get(&id).map(|custom| custom.key.as_str()),
@@ -823,7 +823,7 @@ impl Learn {
     }
 
     /// Returns `target`'s mapping, or `None` while it is unmapped.
-    pub fn mapping(&self, target: impl IntoTarget) -> Option<&Mapping> {
+    pub fn mapping(&self, target: impl ToTarget) -> Option<&Mapping> {
         self.mappings.get(&target.to_target().0)
     }
 
@@ -889,7 +889,7 @@ impl Learn {
     /// assert!(learn.is_target(gain));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn is_target(&self, target: impl IntoTarget) -> bool {
+    pub fn is_target(&self, target: impl ToTarget) -> bool {
         match target.to_target() {
             (TargetId::RunTime(_), Some(param)) => {
                 param.made_by(&self.set) && param.decl().learnable

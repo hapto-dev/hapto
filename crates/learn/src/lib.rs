@@ -113,7 +113,7 @@ pub use mappings::{Config, DEFAULT_MAX_MAPPINGS, Learn, LearnError, Mapping};
 pub use reservation::{CcReservation, NrpnReservation, ReservationError};
 pub use saved::SESSION_KEY;
 pub use source::{Control, Source};
-pub use target::{CustomId, IntoTarget, RunTimeId, Target, TargetId};
+pub use target::{CustomId, RunTimeId, Target, TargetId, ToTarget};
 
 /// Returns one mapping in the saved form learn's own section writes it in,
 /// naming its target `key`: what the saved block keeps beside a parameter

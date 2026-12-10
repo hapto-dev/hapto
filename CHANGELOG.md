@@ -388,7 +388,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   `midiLearn` section. Half of a 14-bit pair waits at least a UI tick and a
   whole audio block for its other half. `Mapping` and `Config` are
   `non_exhaustive`, built with `Mapping::new`, `with_curve` and `as_coarse`.
-  `arm`, `map`, `unmap`, `mapping` and `key` take anything `IntoTarget`: a
+  `arm`, `map`, `unmap`, `mapping` and `key` take anything `ToTarget`: a
   `TargetId`, a `ParamId`, a `CustomId` or a typed parameter. A parameter made
   at run time is a target of its own, `TargetId::RunTime`, named by an opaque
   `RunTimeId`.

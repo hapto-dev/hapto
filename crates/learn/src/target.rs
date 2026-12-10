@@ -92,12 +92,12 @@ pub struct RunTimeId(u64);
 /// # Examples
 ///
 /// ```
-/// use hapto_learn::{Config, Control, Learn, IntoTarget, Mapping, Source};
+/// use hapto_learn::{Config, Control, Learn, ToTarget, Mapping, Source};
 /// use hapto_params::Float;
 #[doc = include_str!("../doc/setup.rs")]
 #[doc = include_str!("../doc/run_time.rs")]
 /// /// Maps controller 7 to any target.
-/// fn on_seven(learn: &mut Learn, target: impl IntoTarget) -> bool {
+/// fn on_seven(learn: &mut Learn, target: impl ToTarget) -> bool {
 ///     learn.map(target, Mapping::new(Source::any(Control::Cc(7)))).is_ok()
 /// }
 ///
@@ -110,7 +110,7 @@ pub struct RunTimeId(u64);
 /// assert_eq!(learn.len(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub trait IntoTarget: sealed::Sealed {
+pub trait ToTarget: sealed::Sealed {
     /// The target, and for a parameter made at run time the parameter
     /// itself.
     #[doc(hidden)]
@@ -118,7 +118,7 @@ pub trait IntoTarget: sealed::Sealed {
 }
 
 mod sealed {
-    /// Keeps [`IntoTarget`](super::IntoTarget) to the types this crate gives
+    /// Keeps [`ToTarget`](super::ToTarget) to the types this crate gives
     /// it.
     pub trait Sealed {}
 }
@@ -131,43 +131,43 @@ impl sealed::Sealed for &Float {}
 impl sealed::Sealed for &Bool {}
 impl<E> sealed::Sealed for &Choice<E> {}
 
-impl IntoTarget for TargetId {
+impl ToTarget for TargetId {
     fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         (*self, None)
     }
 }
 
-impl IntoTarget for ParamId {
+impl ToTarget for ParamId {
     fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         (TargetId::Param(*self), None)
     }
 }
 
-impl IntoTarget for CustomId {
+impl ToTarget for CustomId {
     fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         (TargetId::Custom(*self), None)
     }
 }
 
-impl IntoTarget for &ParamRef {
+impl ToTarget for &ParamRef {
     fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         erased((*self).clone())
     }
 }
 
-impl IntoTarget for &Float {
+impl ToTarget for &Float {
     fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         erased(self.erased())
     }
 }
 
-impl IntoTarget for &Bool {
+impl ToTarget for &Bool {
     fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         erased(self.erased())
     }
 }
 
-impl<E> IntoTarget for &Choice<E> {
+impl<E> ToTarget for &Choice<E> {
     fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         erased(self.erased())
     }
