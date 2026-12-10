@@ -13,15 +13,16 @@
 //! - Everything else goes out as MIDI 1.0 controllers, downgraded by the
 //!   specification's Default Translation, and a system message as the legacy
 //!   controller event under VST3's number for it.
-//! - A SysEx message goes out whole, from room allocated when the component
-//!   is built.
+//! - A SysEx message goes out whole, from room allocated for each group when
+//!   the component is built, so two groups' SysEx messages may interleave.
 //!
 //! A note's pitch bend and management, a note's own message or attribute for
 //! a note without a host id, the timing clock and a reset have no VST3 event,
-//! so they are dropped, and counted for the exporter's tests. So is a packet
-//! on a group other than the first, a SysEx once, because VST3's one event
-//! bus has no groups, and merged, a second group's middle C would sound as a
-//! second C4.
+//! so they are dropped, and counted for the exporter's tests. Each packet goes
+//! out on its group's event bus. A packet on a bus that the host deactivated
+//! is dropped and counted too, with a SysEx counted once, and so is a
+//! groupless packet. The engine has already dropped any packet on a group
+//! past the plugin's.
 //!
 //! A note's per-note controller that the component doesn't list is dropped and
 //! counted too, because the component gives the host no title or default
@@ -60,9 +61,10 @@ use hapto_ump::{
 use super::super::events::{
     DATA, EXPRESSION, INT_EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
+use super::Buses;
 use super::attribute::{self, Edge};
 use super::expression::Expression;
-use super::midi::{Named, Notes, SYSTEM, system_data};
+use super::midi::{Named, Notes, Place, SYSTEM, system_data};
 use crate::engine::SYSEX_BYTES;
 use crate::info::{NoteAddress, NoteController};
 
@@ -76,8 +78,9 @@ pub(crate) struct Out {
     /// The notes the plugin sent under a host's id, with their key and
     /// tuning, so a tuning goes out from its note-on's pitch.
     notes: Notes,
-    /// A SysEx message being joined, which can run across blocks.
-    joining: SysExJoin,
+    /// The SysEx message being joined on each group that the plugin sends,
+    /// which can run across blocks.
+    joining: Box<[SysExJoin]>,
     /// The block's whole SysEx messages, which the host can read until
     /// `process` returns, so they are cleared at the next block.
     block: Vec<u8>,
@@ -87,13 +90,20 @@ pub(crate) struct Out {
 }
 
 impl Out {
-    /// Allocates room for a plugin that `sends` MIDI, or none.
-    pub(crate) fn new(sends: bool) -> Self {
-        let room = |bytes| if sends { bytes } else { 0 };
+    /// Allocates room for a plugin that sends `groups` groups of MIDI, or
+    /// none for 0.
+    pub(crate) fn new(groups: u8) -> Self {
+        let block = if groups > 0 {
+            hapto_midi::BLOCK_SYSEX_BYTES
+        } else {
+            0
+        };
         Out {
             notes: Notes::new(),
-            joining: SysExJoin::with_room(room(SYSEX_BYTES)),
-            block: Vec::with_capacity(room(hapto_midi::BLOCK_SYSEX_BYTES)),
+            joining: (0..groups)
+                .map(|_| SysExJoin::with_room(SYSEX_BYTES))
+                .collect(),
+            block: Vec::with_capacity(block),
             lost: 0,
         }
     }
@@ -101,7 +111,7 @@ impl Out {
     /// Clears the notes and any SysEx message under way, as at an activation.
     pub(crate) fn clear(&mut self) {
         self.notes.clear();
-        self.joining.reset();
+        self.joining.iter_mut().for_each(SysExJoin::reset);
     }
 
     /// Returns how many messages VST3 had no event for, or the host refused,
@@ -121,7 +131,8 @@ impl std::fmt::Debug for Out {
 }
 
 /// Writes `sent`, the plugin's packets from a block, to `events` in order,
-/// for a plugin that declares the per-note controllers `declared`.
+/// each on the bus of its group if `buses` holds it, for a plugin that
+/// declares the per-note controllers `declared`.
 ///
 /// # Safety
 ///
@@ -130,28 +141,40 @@ impl std::fmt::Debug for Out {
 pub(super) unsafe fn write_events(
     events: ComRef<'_, IEventList>,
     sent: &[Event],
+    buses: Buses,
     declared: &[NoteController],
     out: &mut Out,
 ) {
     out.block.clear();
-    let mut add = |mut event: VstEvent| {
+    let add_on = |group: u8, mut event: VstEvent| {
+        event.busIndex = int32::from(group);
         // SAFETY: the caller's contract. The host copies the event, and a
         // SysEx message's bytes stay in `out.block` until the next block.
         unsafe { events.addEvent(&mut event) == kResultOk }
     };
     let mut lost = 0_u64;
     for packet in sent {
-        // VST3's one event bus has no groups, so a packet on another group
-        // than the first is dropped rather than merged, and a SysEx is
-        // counted once, at its start.
-        if off_the_first_group(packet) {
+        // A groupless packet has no VST3 event.
+        let Some(group) = packet.message_type().has_group().then(|| packet.group()) else {
+            lost = lost.saturating_add(1);
+            continue;
+        };
+        // A packet on a bus that the host deactivated is dropped rather
+        // than merged onto another, and a SysEx is counted once, at its
+        // start.
+        let join = out
+            .joining
+            .get_mut(usize::from(group))
+            .filter(|_| buses.carry(group));
+        let Some(join) = join else {
             let starts = packet.sysex7().is_none_or(|part| part.form.begins());
             lost = lost.saturating_add(u64::from(starts));
             continue;
-        }
-        // Every packet goes through the join, so a packet on a SysEx
-        // message's group ends it.
-        let joined = out.joining.push(packet);
+        };
+        let mut add = |event: VstEvent| add_on(group, event);
+        // Every packet on a group goes through the group's join, so a
+        // packet on a SysEx message's group ends it.
+        let joined = join.push(packet);
         let mut dropped = joined.dropped;
         if packet.message_type() == MessageType::SYSEX7 {
             if let Some(whole) = joined.whole
@@ -197,12 +220,6 @@ pub(super) unsafe fn write_events(
     out.lost = out.lost.saturating_add(lost);
 }
 
-/// Returns whether `packet` is on a group other than the first. Utility and
-/// stream packets have no group.
-fn off_the_first_group(packet: &Event) -> bool {
-    packet.message_type().has_group() && packet.group() != 0
-}
-
 /// Returns the host's id for the packet's note, or -1 for none, as in VST3.
 fn note_id(packet: &Event) -> int32 {
     match packet.origin {
@@ -232,7 +249,7 @@ enum Native {
 /// event, or returns `None` for another packet, which goes out downgraded.
 fn native(packet: &Event, notes: &mut Notes, declared: &[NoteController]) -> Option<Native> {
     let voice = packet.channel_voice()?;
-    let (offset, channel, id) = (packet.offset, voice.channel, note_id(packet));
+    let (offset, group, channel, id) = (packet.offset, voice.group, voice.channel, note_id(packet));
     Some(match voice.message {
         ChannelMessage::NoteOn {
             note,
@@ -248,8 +265,11 @@ fn native(packet: &Event, notes: &mut Notes, declared: &[NoteController]) -> Opt
             if id >= 0 {
                 notes.start(Named {
                     id,
-                    channel,
-                    key: note,
+                    place: Place {
+                        group,
+                        channel,
+                        key: note,
+                    },
                     cents,
                 });
             }
@@ -265,8 +285,13 @@ fn native(packet: &Event, notes: &mut Notes, declared: &[NoteController]) -> Opt
             velocity,
             attribute,
         } => {
-            let cents = notes.find(id).map_or(0.0, |named| named.cents);
-            notes.end(id, channel, note);
+            let cents = notes.find(group, id).map_or(0.0, |named| named.cents);
+            let place = Place {
+                group,
+                channel,
+                key: note,
+            };
+            notes.end(place, id);
             let velocity = scale::unit_of_16(velocity) as f32;
             let event = note_off(offset, channel, note, velocity, cents, id);
             attributed(event, offset, id, Edge::Off, attribute)
@@ -279,14 +304,14 @@ fn native(packet: &Event, notes: &mut Notes, declared: &[NoteController]) -> Opt
             let address = NoteAddress::Registered(index);
             expressed(
                 offset,
-                expression(id, note, address, value, notes, declared),
+                expression(group, id, note, address, value, notes, declared),
             )
         }
         ChannelMessage::AssignablePerNoteController { note, index, value } => {
             let address = NoteAddress::Assignable(index);
             expressed(
                 offset,
-                expression(id, note, address, value, notes, declared),
+                expression(group, id, note, address, value, notes, declared),
             )
         }
         // VST3 has no event for a note's bend or management.
@@ -396,13 +421,15 @@ fn expressed(offset: u32, value: Option<NoteExpressionValueEvent>) -> Native {
     Native::Event(event)
 }
 
-/// Converts a note's per-note controller at `address` to its note
-/// expression, among those that the component lists for a plugin that
-/// declares `declared`. Returns `None` if the note has no host id or the
-/// component lists no expression for the controller.
+/// Converts the per-note controller at `address` of the note with host id
+/// `id` on `key` of `group` to its note expression, among those that the
+/// component lists for a plugin that declares `declared`. Returns `None` if
+/// the note has no host id or the component lists no expression for the
+/// controller.
 fn expression(
+    group: u8,
     id: int32,
-    note: u8,
+    key: u8,
     address: NoteAddress,
     value: u32,
     notes: &Notes,
@@ -412,11 +439,11 @@ fn expression(
         return None;
     }
     let expression = Expression::by_address(address, declared)?;
-    let cents = notes.find(id).map_or(0.0, |named| named.cents);
+    let cents = notes.find(group, id).map_or(0.0, |named| named.cents);
     Some(NoteExpressionValueEvent {
         typeId: expression.id,
         noteId: id,
-        value: expression.value(value, note, cents),
+        value: expression.value(value, key, cents),
     })
 }
 

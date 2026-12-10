@@ -379,6 +379,37 @@ impl EventList {
         self.events.get_mut(..self.len).unwrap_or_default()
     }
 
+    /// Keeps only the events that `keep` returns true for, in their order,
+    /// as [`Vec::retain`] does. The count of dropped events stays as it was.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_ump::{Event, EventList};
+    ///
+    /// let mut list = EventList::with_capacity(2);
+    /// // A note-on on the first group, then one on the second.
+    /// list.push(Event::new(0, [0x2090_3C7F, 0, 0, 0]));
+    /// list.push(Event::new(0, [0x2190_3C7F, 0, 0, 0]));
+    ///
+    /// list.retain(|event| event.group() == 0);
+    /// assert_eq!(list.as_slice().len(), 1);
+    /// assert_eq!(list.capacity(), 2); // the storage stays
+    /// ```
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn retain(&mut self, mut keep: impl FnMut(&Event) -> bool) {
+        let events = self.events.get_mut(..self.len).unwrap_or_default();
+        let mut kept = 0;
+        for index in 0..events.len() {
+            if events.get(index).is_some_and(&mut keep) {
+                // `kept` is at most `index`, so both are in the slice.
+                events.swap(kept, index);
+                kept = kept.saturating_add(1);
+            }
+        }
+        self.len = kept;
+    }
+
     /// How many events this block dropped for want of room.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn dropped(&self) -> u32 {

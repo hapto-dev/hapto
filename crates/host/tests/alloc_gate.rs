@@ -156,6 +156,7 @@ impl Plugin for Listening {
         layouts: &[Width::STEREO],
         midi_input: true,
         midi_output: false,
+        midi_groups: 1,
         note_controllers: &[],
     };
     type Params = Gain;

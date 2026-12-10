@@ -169,6 +169,7 @@ comments never cite an id: they state the reason in words, and
 | D130 | [Which MIDI 2.0 per-note controllers can a host send a plugin's notes? (D59, D116)](#d130-the-per-note-controllers-a-plugin-reads) | Those that the plugin declares in `PluginInfo::note_controllers`, beside VST3's six note expressions. A registered controller takes its name in MIDI 2.0, and an assignable one the plugin's title. The VST3 exporter lists each as a note expression after the six, under VST3's type for it, and doesn't list again a registered controller that one of the six stands for. A declared controller that the plugin sends goes out under the same type. Open: `Poly` keeps no assignable per-note controller, nor playing position or the piano profile's positions. | decided |
 | D131 | [How does a note's MIDI 2.0 attribute pass between a VST3 host and a plugin? (D59, D130)](#d131-a-notes-attribute-through-vst3) | As VST 3.8's integer note expression for the note's id, both ways, of type 203000 plus the attribute type for a note-on and 204000 plus it for a note-off, with the attribute's 16 bits in the value's low bits. The component reads it as a VST3 plugin that isn't public reads what Cubase 16 sends. A note-on has one attribute, so the host's takes it, and a tuning beside it comes as the note's own pitch. | decided |
 | D132 | [How does a plugin tell a host which orchestral articulations it plays, when those change with the sound it loads? (D24, D58, D131)](#d132-the-articulations-a-plugin-plays) | Through `Plugin::articulations(&self, group, channel)`, which returns a `hapto_midi::Articulations`, the Orchestral Articulation Profile's table of variations by classification and subclass. For a shell whose host reads them, the engine reads them at creation and at each tick, as it reads the latency, and tells the host when they changed. VST3's `NoteOnOrchestralArticulation::IInfo` returns them, and a change sets `kNoteExpressionChanged` and `kKeyswitchChanged`, because VST3 names no flag of its own. | decided |
+| D133 | [How many UMP groups of MIDI does a plugin take and send, and how does VST3 carry them? (D22, D59, D116)](#d133-a-plugins-groups-as-vst3-event-buses) | As many as `PluginInfo::midi_groups` declares, 1 to 16, which `manifest_info!` makes 1 unless it is given. Every format drops a packet on a group past them. The VST3 exporter offers an event bus for each group, in and out as the plugin takes and sends MIDI, named Group 1 onward, carries each bus's MIDI on its group, and gives each group 2,080 hidden controller proxies of its own, the first group's at the ids that a host saved. Open: the pool of MIDI 2.0 assignable controllers stays on the first group. | decided |
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
@@ -509,8 +510,8 @@ input path, and a proxy is never a target, so a learned write never reaches the
 host as an edit. A product's own controller block (a fixed NRPN range, say) is
 pre-mapped by that plugin, not built into Hapto.
 
-The grid is built. For a plugin that takes MIDI, the exporter lists its 2080
-proxies hidden and not automatable, after the plugin's own parameters, and names
+The grid is built. For a plugin that takes MIDI, the exporter lists 2080 hidden
+proxies per group (D133), not automatable, after the plugin's own, and names
 them through `IMidiMapping`. A proxy's value is its MIDI 1.0 controller's, which
 the host divided by 127, or by 16383 for the bend, and it shows as that number,
 so the exporter rounds it back to those bits and the engine upgrades it as it
@@ -1212,7 +1213,7 @@ with the top bit cleared, so an id fits VST3's 31 bits and is the same number in
 VST3 and CLAP; through the JUCE adapter, AU and AAX derive theirs from the key
 as JUCE does. The builder refuses a key whose id another key already has, or
 that falls in `0x7FFF_0000` to `0x7FFF_FFFF`, the 65,536 ids D22's proxies take:
-the grid's 2,080 and the MIDI 2.0 pool, with room. A test pins the ids of known
+16 grids of 2,080 and the MIDI 2.0 pool, with room. A test pins the ids of known
 keys.
 
 **Alternatives.** The alternatives were another fixed hash, or a 64-bit hash
@@ -1345,7 +1346,8 @@ pressure, and a whole SysEx as 7-bit SysEx packets. A note-on at velocity 0
 becomes a note-off at the centre velocity, as the upgrade makes of MIDI 1.0's,
 because a host may turn MIDI 1.0's release into VST3 that way, and MIDI 2.0's
 reading, a note at velocity 0, would sound a note that nobody played. JUCE-built
-plugins read it so too. A SysEx longer than the
+plugins read it so too. Each bus's events reach the plugin on its group (D133).
+A SysEx longer than the
 engine's limit, or one whose packets would leave no room for a packet of each
 event after it, is dropped whole and counted once, before a packet is built, so
 it never starves a note-off behind it and costs what a short one does. Each note
@@ -1404,9 +1406,9 @@ VST3 has no event for is dropped, and counted inside the component for its
 tests, since no plugin or host reads the count: a note's pitch bend and its
 management, a note's own message or attribute for a note no host named, the
 timing clock and
-a reset, and unlisted per-note controllers. So is a packet on a group other
-than the first, a SysEx counted once, since VST3's one event bus has no groups:
-merged, a second group's middle C would go out as a second C4 on the first.
+a reset, and unlisted per-note controllers. So is a packet on a bus that the
+host deactivated, with a SysEx counted once. Each packet goes out on its group's
+bus (D133), and the engine drops one on a group past the plugin's.
 
 Edits reach the host right after each tick (C2), and so does a latency that
 moved, an activation's included, as `kLatencyChanged`. D53's timer is a
@@ -1933,9 +1935,9 @@ The walk takes at most as many queues as the plugin has parameters, and passes
 over at most 4,096 others: a missing or empty queue, an id the plugin does not
 declare, such as a hidden proxy, or a second queue for a parameter already
 taken. Each count has its own bound, so a host that lists unknown ids first
-cannot use up the room the plugin's own queues need. The 4,096 bound is above
-D22's grid of 2,080 proxies, with room for its MIDI 2.0 pool, so a block that
-moves every proxy still reaches the plugin's own queues.
+cannot use up the room the plugin's own queues need. The VST3 exporter adds one
+to the bound for each hidden proxy that it lists, D22's grids and pool (D133),
+so a block that moves every proxy still reaches the plugin's own queues.
 
 A second queue for a parameter is passed over unread, so the first queue wins
 wherever the repeat comes, even one whose last point cannot be read. A block
@@ -7018,14 +7020,15 @@ tick, as it reads the latency.
   change itself.
 - **The engine.** For a shell whose host reads them
   (`HostLink::READS_ARTICULATIONS`) and a plugin that takes MIDI input, the
-  engine reads the first group's 16 channels at creation and at each tick. At
+  engine reads the 16 channels of each group that the plugin takes (D133) at
+  creation and at each tick. At
   a tick it reads them, and the latency, before it takes or keeps anything
   else, so a panic in the plugin leaves the rest for the next tick. It keeps a
   change only while a host is linked, and tells the host of it, so a host that
   links later is told at its first tick.
 - **VST3.** Only the VST3 exporter's host reads them today. The component
   implements `NoteOnOrchestralArticulation::IInfo`, whose `getVariationsInfo`
-  returns what the engine kept for each channel of the event bus, or
+  returns what the engine kept for each channel of each group's event bus, or
   `kResultFalse` for a call that the threading rule refuses. VST3 numbers its
   classifications from 0 for attribute type 0x10, so the reserved ones and
   VST3's seventeenth stay empty. VST3 names no restart flag for it, so a change
@@ -7053,6 +7056,74 @@ group and channel, so an exporter that reads another group needs no new
 signature. One restart flag alone would miss a host that reads only the other.
 
 [History](decision-history.md#d132-the-articulations-a-plugin-plays)
+
+### D133. A plugin's groups as VST3 event buses
+
+**Question and C++ Seam.** How many UMP groups of MIDI does a plugin take and
+send, and how does VST3 carry them? (D22, D59, D116) Not checked against C++.
+
+**Rust.** As many as `PluginInfo::midi_groups` declares, from 1 to 16, each on
+an event bus of its own.
+
+- **The declaration.** `PluginInfo::midi_groups` counts the groups that a
+  plugin takes and sends, the same in and out, and `manifest_info!` gives 1
+  unless it is given. A plugin fails to build if it declares none or more than
+  16, or more than one without taking or sending MIDI, through `check_info` in
+  each exporter's macro.
+- **Every format.** The engine drops a packet on a group past the plugin's,
+  in and out, in every format. One that comes in is counted, and a SysEx is
+  counted once, as a dropped SysEx. One that the processor sends is the
+  plugin's mistake, so a debug build panics, as it does for MIDI sent without
+  `midi_output`. The C interface and the MIDI 2.0 event lists of Audio Units
+  carry each of the plugin's groups, and the standalone app carries the first
+  group alone.
+- **The buses.** The VST3 exporter offers an event input bus for each group
+  of a plugin that takes MIDI, and an event output bus for each group of one
+  that sends it, named Group 1 onward. The first is `kMain` and the rest are
+  `kAux`, as the SDK puts a main bus first. By their documentation, Cubase and
+  Reaper route a plugin's later buses, and Bitwig and Live route only the
+  first. The component keeps whether the host has each event bus active, as
+  JUCE's wrapper does, so a block reads no event from an inactive input and
+  writes none to an inactive output.
+- **In.** Every kind of host event on a bus, such as a note, its pressure, its
+  expressions and attributes, a SysEx or a legacy controller event, reaches
+  the plugin on that bus's group. The component keeps a note under its group
+  and host id, so two buses' notes under one id stay apart. An event on a bus
+  past the plugin's groups is ignored.
+- **Controllers.** Each group has its own grid of 2,080 hidden proxies, 16
+  channels by 130 controllers, which `IMidiMapping` and the MIDI 1.0 list of
+  `IMidiMapping2` map on its bus. The first group's grid and the pool keep the
+  ids that a host saved, and the later groups' grids follow the pool, in the
+  range that `RESERVED_HOST_IDS` keeps. The automation walk passes over a
+  queue for each proxy beyond its own bound (D72), so a block that moves every
+  proxy still reaches the plugin's own parameters.
+- **Out.** Each packet that the plugin sends goes out on its group's bus. Each
+  group joins its own SysEx, so two groups' SysEx messages may interleave. A
+  packet on a bus that the host deactivated is dropped and counted, with a
+  SysEx counted once.
+- **Articulations.** The engine reads the articulations of each channel of
+  each group (D132), and `IInfo` returns each group's on its bus.
+
+Open: the pool of MIDI 2.0 assignable controllers (D22) stays on the first
+group, because learn's mappings on later groups need the pool to bind them on
+their buses, which is a change of its own. Open: the public test host drives
+and reads only the first event bus, so a plugin's author can't yet test a later
+group through it. Open: whether Cubase and Reaper route a Hapto plugin's later
+buses, because neither has been checked by hand.
+
+**Alternatives.** One bus leaves a plugin that takes more than 16 channels out
+of reach through VST3. Separate counts in and out would fit a plugin that takes
+four groups and sends one, at the cost of a second field. Named ports, as MIDI
+2.0's function blocks are, would show a host a name such as Strings, at the
+cost of a list where a count does. Proxies on the first group alone would keep
+the count of parameters low, but would leave the later groups without
+controllers, pitch bend or channel pressure from a host that sends them as
+parameters. Names such as MIDI In 2 match what a DAW shows for other plugins,
+but not what the plugin and MIDI 2.0 call the group. Dropping a stray packet in
+VST3 alone would let the C interface and Audio Units hand a plugin a group that
+it never declared.
+
+[History](decision-history.md#d133-a-plugins-groups-as-vst3-event-buses)
 
 ## How to read this
 

@@ -20,8 +20,8 @@ pub(crate) const LEGACY_CC_OUT: u16 = EventTypes_::kLegacyMIDICCOutEvent as u16;
 /// A data event's type for SysEx.
 pub(crate) const SYSEX: uint32 = DataTypes_::kMidiSysEx as uint32;
 
-/// Returns an event of `kind` at `offset` on the event bus, its body zeroed
-/// for the caller to set, or with both 0 for the host to fill.
+/// Returns an event of `kind` at `offset` on the first event bus, its body
+/// zeroed for the caller to set, or with both 0 for the host to fill.
 pub(crate) fn blank(offset: u32, kind: u16) -> Event {
     // SAFETY: every field of an `Event` is an integer, a float or a raw
     // pointer, for which all zeros is a value.

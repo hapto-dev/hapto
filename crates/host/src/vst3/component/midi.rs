@@ -1,11 +1,13 @@
 //! Turns the host's events, and the controllers it sends through hidden
 //! proxy parameters, into Universal MIDI Packets for the engine.
 //!
-//! Notes become MIDI 2.0, each packet with the host's `noteId` in its
+//! The event buses carry the plugin's groups in order, so the first bus
+//! carries the first group. Notes become MIDI 2.0, each packet with the
+//! host's `noteId` in its
 //! [`Origin::Note`], so the decoder identifies notes by that id too. A note
-//! expression gives only the id, so the component keeps each such note's
-//! channel and key, and the expression module says which per-note controller
-//! each type becomes.
+//! expression gives only its bus and the id, so the component keeps each
+//! such note's group, channel and key, and the expression module says which
+//! per-note controller each type becomes.
 //!
 //! A note-on and a note-off take the MIDI 2.0 attributes that the attribute
 //! module reads from the block's integer note expressions.
@@ -15,13 +17,14 @@
 //! reads it as a note, which would sound one that nobody played.
 //!
 //! VST3 sends a controller only as a parameter change, so the component lists
-//! a hidden proxy for each channel and controller (16 by 130), in the id range
-//! that no key's hash takes, and maps them through `IMidiMapping` and
-//! `IMidiMapping2`. The host divides a proxy's MIDI 1.0 value by 127, or 16383
-//! for the pitch bend. The component rounds it back, and the engine upgrades
-//! it like any MIDI 1.0, so learn narrows it back exactly. A MIDI 2.0
-//! assignable controller comes through a proxy of the pool, which carries only
-//! the ones that learn listens to.
+//! a hidden proxy for each channel and controller of each group (16 by 130
+//! for each), in the id range that no key's hash takes, and maps them
+//! through `IMidiMapping` and `IMidiMapping2`. The host divides a proxy's
+//! MIDI 1.0 value by 127, or 16383 for the pitch bend. The component rounds
+//! it back, and the engine upgrades it like any MIDI 1.0, so learn narrows it
+//! back exactly. A MIDI 2.0 assignable controller comes through a proxy of
+//! the pool, which carries only the ones that learn listens to, on the first
+//! group.
 //!
 //! A legacy controller event on the input list comes in as the MIDI 1.0 it
 //! carries, which is how a host built on JUCE sends a program change. Open: a
@@ -50,23 +53,24 @@ use ::vst3::Steinberg::Vst::{
     kRootUnitId,
 };
 use ::vst3::Steinberg::{int16, int32, kResultOk, uint32};
-use hapto_midi::controller;
+use hapto_midi::{Channel, Group, controller};
 use hapto_params::RESERVED_HOST_IDS;
 use hapto_ump::{Attribute, ChannelMessage, ChannelVoice, Midi1Message, Midi1Voice, Origin, scale};
 
 use super::super::events::{
     DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
+use super::Buses;
 use super::attribute::{Attributes, Edge};
 use super::expression::Expression;
-use super::pool::{Pool, PoolProxy};
+use super::pool::{POOL, Pool, PoolProxy};
 use crate::Plugin;
 use crate::engine::{MidiIn, Rank, Role, sysex_data};
 use crate::info::NoteController;
 use crate::vst3::text::copy_utf16;
 use hapto_ump::controller::{NRPN_LSB, RPN_MSB};
 
-/// The channels of the event bus, which the grid covers.
+/// The channels of each group, which its grid covers.
 pub(super) const CHANNELS: u32 = 16;
 /// Each channel's controllers as VST3 numbers them, MIDI 1.0's 128 then
 /// channel pressure and the pitch bend.
@@ -84,6 +88,26 @@ pub(super) const GRID: u32 = CHANNELS * CONTROLLERS;
 /// The first proxy's id, which starts the reserved range.
 pub(super) const FIRST_PROXY: u32 = *RESERVED_HOST_IDS.start();
 const _: () = assert!(FIRST_PROXY + (GRID - 1) <= *RESERVED_HOST_IDS.end());
+/// The first id of the grids of groups 2 to 16, which follow the pool, so
+/// the first group's grid and the pool keep the ids that a host saved.
+const LATER_GRIDS: u32 = FIRST_PROXY + GRID + POOL;
+const _: () = assert!(LATER_GRIDS + (15 * GRID - 1) <= *RESERVED_HOST_IDS.end());
+// The later groups' grids follow the pool, and a host saves a mapping by
+// its id, so a larger pool would renumber them. Its size is pinned instead.
+const _: () = assert!(POOL == 128);
+
+/// Returns how many proxies the component lists after plugin `P`'s own
+/// parameters. A plugin that takes MIDI has the first group's grid, the
+/// pool, and then a grid for each other group that it takes. One that
+/// doesn't take MIDI has none.
+pub(super) const fn proxies<P: Plugin>() -> u32 {
+    if P::INFO.midi_input {
+        GRID.saturating_mul(P::INFO.midi_groups as u32)
+            .saturating_add(POOL)
+    } else {
+        0
+    }
+}
 
 /// VST3's number for a program change as a legacy controller event.
 const PROGRAM: u8 = ControllerNumbers_::kCtrlProgramChange as u8;
@@ -124,9 +148,22 @@ pub(super) enum Proxy {
 
 impl Proxy {
     /// Returns the proxy `id` for plugin `P`, which has proxies only if it
-    /// takes MIDI.
+    /// takes MIDI, and a grid for each group that it takes.
     pub(super) fn of<P: Plugin>(id: ParamID) -> Option<Proxy> {
-        P::INFO.midi_input.then(|| Proxy::named(id)).flatten()
+        P::INFO
+            .midi_input
+            .then(|| Proxy::named(id))
+            .flatten()
+            .filter(|proxy| proxy.within(P::INFO.midi_groups))
+    }
+
+    /// Returns whether it is the pool's, or a grid's on one of the first
+    /// `groups` groups.
+    fn within(self, groups: u8) -> bool {
+        match self {
+            Proxy::Grid(grid) => grid.group < groups,
+            Proxy::Pool(_) => true,
+        }
     }
 
     /// Returns the proxy `id`, if it is one.
@@ -136,14 +173,12 @@ impl Proxy {
             .or_else(|| PoolProxy::named(id).map(Proxy::Pool))
     }
 
-    /// Returns the `index`th proxy, listed after the plugin's own parameters:
-    /// the grid's, then the pool's.
-    pub(super) fn at(index: usize) -> Option<Proxy> {
+    /// Returns the `index`th proxy that plugin `P` lists after its own
+    /// parameters. The proxies are listed in the order of their ids, so it
+    /// is the one whose id is `index` past the first proxy's.
+    pub(super) fn at<P: Plugin>(index: usize) -> Option<Proxy> {
         let index = u32::try_from(index).ok()?;
-        match index.checked_sub(GRID) {
-            None => GridProxy::at(index).map(Proxy::Grid),
-            Some(slot) => PoolProxy::at(slot).map(Proxy::Pool),
-        }
+        Proxy::of::<P>(FIRST_PROXY.checked_add(index)?)
     }
 
     /// Returns its parameter id.
@@ -212,43 +247,56 @@ impl Proxy {
     }
 }
 
-/// A proxy of the grid, which carries a host's MIDI 1.0 controller on one
-/// channel, as JUCE's wrapper maps them.
+/// A proxy of a group's grid, which carries a host's MIDI 1.0 controller
+/// on one channel of that group's event bus, as JUCE's wrapper maps them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct GridProxy {
+    group: u8,
     channel: u8,
     controller: u8,
 }
 
 impl GridProxy {
-    /// Returns the grid proxy `id`, if it is one.
+    /// Returns the grid proxy `id`, of any of the 16 groups, if it is one.
     fn named(id: ParamID) -> Option<GridProxy> {
-        GridProxy::at(id.checked_sub(FIRST_PROXY)?)
+        let index = id.checked_sub(FIRST_PROXY)?;
+        if index < GRID {
+            return GridProxy::at(0, index);
+        }
+        let later = id.checked_sub(LATER_GRIDS)?;
+        let group = u8::try_from(later.checked_div(GRID)?.checked_add(1)?).ok()?;
+        GridProxy::at(group, later.checked_rem(GRID)?)
     }
 
-    /// Returns the `index`th grid proxy, or `None` past the grid.
-    pub(super) fn at(index: u32) -> Option<GridProxy> {
-        if index >= GRID {
+    /// Returns the `index`th proxy of `group`'s grid, or `None` past the
+    /// grid or the 16 groups.
+    pub(super) fn at(group: u8, index: u32) -> Option<GridProxy> {
+        if group >= 16 || index >= GRID {
             return None;
         }
         Some(GridProxy {
+            group,
             channel: u8::try_from(index.checked_div(CONTROLLERS)?).ok()?,
             controller: u8::try_from(index.checked_rem(CONTROLLERS)?).ok()?,
         })
     }
 
-    /// Returns the proxy for `controller` on `channel`, as VST3 numbers them.
-    pub(super) fn mapped(channel: int16, controller: int16) -> Option<GridProxy> {
-        let channel = u8::try_from(channel)
-            .ok()
-            .filter(|c| u32::from(*c) < CHANNELS)?;
+    /// Returns the proxy for `controller`, as VST3 numbers it, on `channel`
+    /// of `group`.
+    pub(super) fn mapped(group: Group, channel: Channel, controller: int16) -> Option<GridProxy> {
         let controller = u8::try_from(controller)
             .ok()
             .filter(|c| u32::from(*c) < CONTROLLERS)?;
         Some(GridProxy {
-            channel,
+            group: group.wire(),
+            channel: channel.wire(),
             controller,
         })
+    }
+
+    /// Returns its group, 0 to 15.
+    pub(super) fn group(self) -> u8 {
+        self.group
     }
 
     /// Returns its channel, 0 to 15.
@@ -261,22 +309,33 @@ impl GridProxy {
         self.controller
     }
 
-    /// Returns its parameter id.
+    /// Returns its parameter id. The first group's grid starts the reserved
+    /// range, and the later groups' grids follow the pool.
     pub(super) fn id(self) -> ParamID {
         // `index` is below the grid's size, which fits the reserved range.
         let index = u32::from(self.channel)
             .saturating_mul(CONTROLLERS)
             .saturating_add(u32::from(self.controller));
-        FIRST_PROXY.saturating_add(index)
+        match self.group.checked_sub(1) {
+            None => FIRST_PROXY.saturating_add(index),
+            Some(later) => LATER_GRIDS
+                .saturating_add(GRID.saturating_mul(u32::from(later)))
+                .saturating_add(index),
+        }
     }
 
-    /// Returns its title, which names its controller and its channel.
+    /// Returns its title, which names its controller and its channel, and
+    /// its group past the first.
     fn title(self) -> String {
-        let channel = u32::from(self.channel).saturating_add(1);
+        let channel = Channel::from_wire(self.channel);
+        let place = match self.group {
+            0 => format!("channel {channel}"),
+            group => format!("group {}, channel {channel}", Group::from_wire(group)),
+        };
         match self.controller {
-            PRESSURE => format!("Channel Pressure, channel {channel}"),
-            BEND => format!("Pitch Bend, channel {channel}"),
-            number => format!("Controller {number}, channel {channel}"),
+            PRESSURE => format!("Channel Pressure, {place}"),
+            BEND => format!("Pitch Bend, {place}"),
+            number => format!("Controller {number}, {place}"),
         }
     }
 
@@ -322,7 +381,7 @@ impl GridProxy {
     }
 }
 
-/// The notes that the host gave ids, with their channel, key and tuning, for
+/// The notes that the host gave ids, with their place and tuning, for
 /// the note expressions that give only an id.
 ///
 /// A note stays after its note-off, because a host may send its expressions
@@ -352,13 +411,35 @@ struct Entry {
     ended: Option<u64>,
 }
 
+/// A note under the host's id.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Named {
     pub(super) id: int32,
-    pub(super) channel: u8,
-    pub(super) key: u8,
+    pub(super) place: Place,
     /// The note-on's tuning, in cents.
     pub(super) cents: f32,
+}
+
+/// Where a note sounds: its group, its channel and its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Place {
+    pub(super) group: u8,
+    pub(super) channel: u8,
+    pub(super) key: u8,
+}
+
+impl Place {
+    /// Returns the place on `group` of a VST3 event's `channel` and
+    /// `pitch`, if both are in range.
+    fn of(group: u8, channel: int16, pitch: int16) -> Option<Place> {
+        let channel = u8::try_from(channel).ok().filter(|channel| *channel < 16)?;
+        let key = u8::try_from(pitch).ok().filter(|key| *key < 128)?;
+        Some(Place {
+            group,
+            channel,
+            key,
+        })
+    }
 }
 
 impl Notes {
@@ -377,7 +458,8 @@ impl Notes {
     }
 
     pub(super) fn start(&mut self, note: Named) {
-        self.entries.retain(|entry| entry.note.id != note.id);
+        self.entries
+            .retain(|entry| (entry.note.place.group, entry.note.id) != (note.place.group, note.id));
         if self.entries.len() >= hapto_midi::NOTES {
             let ended = self
                 .entries
@@ -395,15 +477,13 @@ impl Notes {
         self.entries.push(Entry { note, ended: None });
     }
 
-    /// Marks the note under `id` that sounds on `channel` and `key` ended,
-    /// or every note that sounds there when `id` names none of them, as
-    /// [`Notes`] says, and keeps them for their release.
-    pub(super) fn end(&mut self, id: int32, channel: u8, key: u8) {
+    /// Marks the note under `id` that sounds at `place` ended, or every note
+    /// that sounds there when `id` names none of them, as [`Notes`] says, and
+    /// keeps them for their release.
+    pub(super) fn end(&mut self, place: Place, id: int32) {
         let off = self.offs;
         self.offs = self.offs.saturating_add(1);
-        let sounds_on_key = |entry: &Entry| {
-            entry.ended.is_none() && (entry.note.channel, entry.note.key) == (channel, key)
-        };
+        let sounds_on_key = |entry: &Entry| entry.ended.is_none() && entry.note.place == place;
         let named = self
             .entries
             .iter()
@@ -415,10 +495,10 @@ impl Notes {
         }
     }
 
-    pub(super) fn find(&self, id: int32) -> Option<Named> {
+    pub(super) fn find(&self, group: u8, id: int32) -> Option<Named> {
         self.entries
             .iter()
-            .find(|entry| entry.note.id == id)
+            .find(|entry| (entry.note.place.group, entry.note.id) == (group, id))
             .map(|entry| entry.note)
     }
 }
@@ -454,6 +534,7 @@ impl std::fmt::Debug for Notes {
 /// returns, as the SDK promises for the changes `process` receives.
 pub(super) unsafe fn read_controllers(
     changes: ComRef<'_, IParameterChanges>,
+    groups: u8,
     most: usize,
     keep: usize,
     pool: &Pool,
@@ -468,11 +549,11 @@ pub(super) unsafe fn read_controllers(
     let mut owed = queues
         .clone()
         // SAFETY: as above.
-        .filter(|&index| unsafe { queue_at(changes, index) }.is_some())
+        .filter(|&index| unsafe { queue_at(changes, index, groups) }.is_some())
         .count();
     for index in queues {
         // SAFETY: as above.
-        let Some((queue, proxy, points)) = (unsafe { queue_at(changes, index) }) else {
+        let Some((queue, proxy, points)) = (unsafe { queue_at(changes, index, groups) }) else {
             continue;
         };
         owed = owed.saturating_sub(1);
@@ -498,7 +579,8 @@ pub(super) unsafe fn read_controllers(
 }
 
 /// Returns the queue at `index` in `changes`, with its proxy and how many
-/// points it claims, if it is a proxy's and claims one at least.
+/// points it claims, if it is a proxy's, of the pool or of one of the first
+/// `groups` groups, and claims one point at least.
 ///
 /// # Safety
 ///
@@ -506,12 +588,14 @@ pub(super) unsafe fn read_controllers(
 unsafe fn queue_at<'a>(
     changes: ComRef<'a, IParameterChanges>,
     index: usize,
+    groups: u8,
 ) -> Option<(ComRef<'a, IParamValueQueue>, Proxy, int32)> {
     let index = int32::try_from(index).ok()?;
     // SAFETY: the caller's contract, for each call below.
     let queue = unsafe { ComRef::from_raw(changes.getParameterData(index)) }?;
     // SAFETY: as above.
-    let proxy = Proxy::named(unsafe { queue.getParameterId() })?;
+    let proxy =
+        Proxy::named(unsafe { queue.getParameterId() }).filter(|proxy| proxy.within(groups))?;
     // SAFETY: as above.
     let points = unsafe { queue.getPointCount() };
     (points > 0).then_some((queue, proxy, points))
@@ -549,7 +633,7 @@ unsafe fn push_point(
     let (event, role) = match proxy {
         Proxy::Grid(grid) => {
             let voice = Midi1Voice {
-                group: 0,
+                group: grid.group,
                 channel: grid.channel,
                 message: grid.message(value),
             };
@@ -588,8 +672,8 @@ pub(super) unsafe fn event_count(events: ComRef<'_, IEventList>) -> usize {
 }
 
 /// Pushes the host's notes, a note's pressure and expression, and SysEx on
-/// the plugin's event bus as packets, for a plugin that declares the
-/// per-note controllers `declared`.
+/// each event bus in `buses` as packets on its group, for a plugin that
+/// declares the per-note controllers `declared`.
 ///
 /// Chords, scales, text and the rest carry nothing a plugin reads. `notes` is
 /// `None` while the main thread holds them, which no host causes during
@@ -603,6 +687,7 @@ pub(super) unsafe fn event_count(events: ComRef<'_, IEventList>) -> usize {
 /// as the SDK promises for the events that `process` receives.
 pub(super) unsafe fn read_events(
     events: ComRef<'_, IEventList>,
+    buses: Buses,
     declared: &[NoteController],
     mut notes: Option<&mut Notes>,
     midi: &mut MidiIn<'_>,
@@ -611,7 +696,7 @@ pub(super) unsafe fn read_events(
     let count = unsafe { event_count(events) };
     let block = (0..count).filter_map(|index| {
         // SAFETY: as above.
-        unsafe { event_at(events, index) }
+        unsafe { event_at(events, index, buses) }
     });
     let (attributes, lost) = Attributes::read(block);
     midi.add_dropped(lost);
@@ -622,38 +707,49 @@ pub(super) unsafe fn read_events(
         }
         let after = count.saturating_sub(index).saturating_sub(1);
         // SAFETY: as above.
-        let Some(event) = (unsafe { event_at(events, index) }) else {
+        let Some((group, event)) = (unsafe { event_at(events, index, buses) }) else {
             continue;
         };
         let notes = notes.as_deref_mut();
         // SAFETY: by the caller's contract, a SysEx event's bytes are alive
         // until this call returns.
-        unsafe { read_event(&event, after, &attributes, declared, notes, midi) };
+        unsafe { read_event(group, &event, after, &attributes, declared, notes, midi) };
     }
 }
 
-/// Returns the event at `index` of `events`, or `None` for one that the host
-/// doesn't give or that is on a bus other than the event bus.
+/// Returns the event at `index` of `events` with the group of its bus, or
+/// `None` for one that the host doesn't give or that is on no bus in
+/// `buses`.
 ///
 /// # Safety
 ///
 /// `events` is alive until this call returns.
-unsafe fn event_at(events: ComRef<'_, IEventList>, index: usize) -> Option<Event> {
+unsafe fn event_at(
+    events: ComRef<'_, IEventList>,
+    index: usize,
+    buses: Buses,
+) -> Option<(u8, Event)> {
     let index = int32::try_from(index).ok()?;
     let mut event = blank(0, 0);
     // SAFETY: the caller's contract, and `event` has room for one event.
-    let got = unsafe { events.getEvent(index, &mut event) };
-    (got == kResultOk && event.busIndex == 0).then_some(event)
+    if unsafe { events.getEvent(index, &mut event) } != kResultOk {
+        return None;
+    }
+    let group = u8::try_from(event.busIndex)
+        .ok()
+        .filter(|bus| buses.carry(*bus))?;
+    Some((group, event))
 }
 
-/// Reads one event, as [`read_events`] does, with `after` events still to
-/// read and the block's `attributes` for its notes.
+/// Reads one event on `group`, as [`read_events`] does, with `after` events
+/// still to read and the block's `attributes` for its notes.
 ///
 /// # Safety
 ///
 /// A SysEx event's bytes are null or valid for reading `size` bytes until
 /// this call returns.
 unsafe fn read_event(
+    group: u8,
     event: &Event,
     after: usize,
     attributes: &Attributes,
@@ -666,42 +762,40 @@ unsafe fn read_event(
         NOTE_ON => {
             // SAFETY: the type says which of the union's fields is set.
             let on = unsafe { event.__field0.noteOn };
-            note_on(&on, offset, attributes, notes, midi);
+            note_on(&on, offset, group, attributes, notes, midi);
         }
         NOTE_OFF => {
             // SAFETY: as above.
             let off = unsafe { event.__field0.noteOff };
-            if let Some((channel, key)) = place(off.channel, off.pitch) {
+            if let Some(place) = Place::of(group, off.channel, off.pitch) {
                 let velocity = sixteen(off.velocity);
-                let attribute = attributes.get(off.noteId, Edge::Off);
-                note_off(
-                    offset,
-                    (channel, key),
-                    velocity,
-                    attribute,
-                    off.noteId,
-                    notes,
-                    midi,
-                );
+                let attribute = attributes.get(group, off.noteId, Edge::Off);
+                note_off(offset, place, velocity, attribute, off.noteId, notes, midi);
             }
         }
         POLY_PRESSURE => {
             // SAFETY: as above.
             let pressure = unsafe { event.__field0.polyPressure };
-            let Some((channel, key)) = place(pressure.channel, pressure.pitch) else {
+            let Some(place) = Place::of(group, pressure.channel, pressure.pitch) else {
                 return;
             };
             let message = ChannelMessage::PolyPressure {
-                note: key,
+                note: place.key,
                 value: bits(f64::from(pressure.pressure)),
             };
-            send(midi, offset, channel, pressure.noteId, message);
+            send(
+                midi,
+                offset,
+                (group, place.channel),
+                pressure.noteId,
+                message,
+            );
         }
         EXPRESSION => {
             // SAFETY: as above.
             let value = unsafe { event.__field0.noteExpressionValue };
             if let Some(notes) = notes {
-                expression(&value, offset, notes, declared, midi);
+                expression(&value, offset, group, notes, declared, midi);
             }
         }
         DATA => {
@@ -712,12 +806,12 @@ unsafe fn read_event(
             }
             // SAFETY: by this function's contract, `bytes` holds `size` bytes.
             let bytes = unsafe { std::slice::from_raw_parts(data.bytes, data.size as usize) };
-            sysex(bytes, offset, after, midi);
+            sysex(bytes, offset, group, after, midi);
         }
         LEGACY_CC_OUT => {
             // SAFETY: as above.
             let legacy = unsafe { event.__field0.midiCCOut };
-            push_legacy(&legacy, offset, midi);
+            push_legacy(&legacy, offset, group, midi);
         }
         _ => {}
     }
@@ -729,15 +823,18 @@ unsafe fn read_event(
 ///
 /// VST3 has no event of its own for a program change, so a host built on
 /// JUCE sends one this way.
-fn push_legacy(event: &LegacyMIDICCOutEvent, offset: u32, midi: &mut MidiIn<'_>) {
+fn push_legacy(event: &LegacyMIDICCOutEvent, offset: u32, group: u8, midi: &mut MidiIn<'_>) {
     let [value, value2] = [event.value, event.value2].map(|byte| byte.cast_unsigned() & 0x7F);
     if let Some(&(status, _)) = SYSTEM
         .iter()
         .find(|(_, number)| *number == event.controlNumber)
     {
         let [first, second] = system_data(status, [value, value2]);
-        let word =
-            0x1000_0000 | u32::from(status) << 16 | u32::from(first) << 8 | u32::from(second);
+        let word = 0x1000_0000
+            | u32::from(group & 0xF) << 24
+            | u32::from(status) << 16
+            | u32::from(first) << 8
+            | u32::from(second);
         midi.push(hapto_ump::Event::new(offset, [word, 0, 0, 0]));
         return;
     }
@@ -759,7 +856,7 @@ fn push_legacy(event: &LegacyMIDICCOutEvent, offset: u32, midi: &mut MidiIn<'_>)
         _ => return,
     };
     let voice = Midi1Voice {
-        group: 0,
+        group,
         channel,
         message,
     };
@@ -779,9 +876,15 @@ pub(super) fn system_data(status: u8, [first, second]: [u8; 2]) -> [u8; 2] {
 
 /// Pushes `message` on `channel` at `offset` under the host's note `id`,
 /// where a negative `id` means none, as in VST3.
-fn send(midi: &mut MidiIn<'_>, offset: u32, channel: u8, id: int32, message: ChannelMessage) {
+fn send(
+    midi: &mut MidiIn<'_>,
+    offset: u32,
+    (group, channel): (u8, u8),
+    id: int32,
+    message: ChannelMessage,
+) {
     let voice = ChannelVoice {
-        group: 0,
+        group,
         channel,
         message,
     };
@@ -803,23 +906,25 @@ fn send(midi: &mut MidiIn<'_>, offset: u32, channel: u8, id: int32, message: Cha
 fn note_on(
     on: &NoteOnEvent,
     offset: u32,
+    group: u8,
     attributes: &Attributes,
     notes: Option<&mut Notes>,
     midi: &mut MidiIn<'_>,
 ) {
-    let Some((channel, key)) = place(on.channel, on.pitch) else {
+    let Some(place) = Place::of(group, on.channel, on.pitch) else {
         return;
     };
+    let Place { channel, key, .. } = place;
     let velocity = sixteen(on.velocity);
     // A host may turn MIDI 1.0's release into a note-on at velocity 0, which
     // MIDI 2.0 reads as a note that nobody played, so it ends the note on its
     // key as MIDI 1.0 reads it, with the velocity that the upgrade gives one
     // and the attribute that the host gives a note-off.
     if velocity == 0 {
-        let attribute = attributes.get(on.noteId, Edge::Off);
+        let attribute = attributes.get(group, on.noteId, Edge::Off);
         note_off(
             offset,
-            (channel, key),
+            place,
             RELEASE_VELOCITY,
             attribute,
             on.noteId,
@@ -834,7 +939,7 @@ fn note_on(
         0.0
     };
     let tuned = (tuning != 0.0).then(|| f64::from(key) + f64::from(tuning) / 100.0);
-    let (attribute, pitch) = match (attributes.get(on.noteId, Edge::On), tuned) {
+    let (attribute, pitch) = match (attributes.get(group, on.noteId, Edge::On), tuned) {
         (Some(attribute), tuned) => (attribute, tuned),
         (None, Some(tuned)) => (Attribute::pitch(tuned), None),
         (None, None) => (Attribute::NONE, None),
@@ -844,14 +949,14 @@ fn note_on(
         velocity,
         attribute,
     };
-    send(midi, offset, channel, on.noteId, message);
+    send(midi, offset, (group, channel), on.noteId, message);
     if let Some(pitch) = pitch {
         let message = ChannelMessage::RegisteredPerNoteController {
             note: key,
             index: ChannelMessage::PER_NOTE_PITCH,
             value: scale::pitch_7_25(pitch),
         };
-        send(midi, offset, channel, on.noteId, message);
+        send(midi, offset, (group, channel), on.noteId, message);
     }
     // The note's expressions move it from its tuning, or from the host's pitch
     // attribute where it has no tuning.
@@ -862,75 +967,77 @@ fn note_on(
     if let Some(notes) = notes.filter(|_| on.noteId >= 0) {
         notes.start(Named {
             id: on.noteId,
-            channel,
-            key,
+            place,
             cents,
         });
     }
 }
 
-/// Pushes a note-off for `place`, its channel and key, at `velocity` and
-/// with the host's `attribute`, under the host's note `id`, and marks the
-/// note ended in the table.
+/// Pushes a note-off at `place` with `velocity` and the host's `attribute`,
+/// under the host's note `id`, and marks the note ended in the table.
 fn note_off(
     offset: u32,
-    (channel, key): (u8, u8),
+    place: Place,
     velocity: u16,
     attribute: Option<Attribute>,
     id: int32,
     notes: Option<&mut Notes>,
     midi: &mut MidiIn<'_>,
 ) {
+    let Place {
+        group,
+        channel,
+        key,
+    } = place;
     let message = ChannelMessage::NoteOff {
         note: key,
         velocity,
         attribute: attribute.unwrap_or(Attribute::NONE),
     };
-    send(midi, offset, channel, id, message);
+    send(midi, offset, (group, channel), id, message);
     if let Some(notes) = notes {
-        notes.end(id, channel, key);
+        notes.end(place, id);
     }
 }
 
-/// Pushes a note expression as its per-note controller, among the note
-/// expressions that the component lists for a plugin that declares
-/// `declared`.
+/// Pushes a note expression on `group` as its per-note controller, among
+/// the note expressions that the component lists for a plugin that
+/// declares `declared`.
 ///
 /// An expression for a note without a host id, or of a type that the
 /// component doesn't list, is dropped.
 fn expression(
     value: &NoteExpressionValueEvent,
     offset: u32,
+    group: u8,
     notes: &Notes,
     declared: &[NoteController],
     midi: &mut MidiIn<'_>,
 ) {
     let (Some(note), Some(expression)) = (
-        notes.find(value.noteId),
+        notes.find(group, value.noteId),
         Expression::by_type(value.typeId, declared),
     ) else {
         return;
     };
     let message = expression.message(value.value, &note);
-    send(midi, offset, note.channel, value.noteId, message);
+    send(
+        midi,
+        offset,
+        (group, note.place.channel),
+        value.noteId,
+        message,
+    );
 }
 
 /// Pushes a SysEx message's bytes, with or without F0 and F7, as one 7-bit
-/// SysEx message on the first group, because a format's SysEx event holds
-/// one.
+/// SysEx message on `group`, because a format's SysEx event holds one.
 ///
 /// Each byte is masked to 7 bits. One too long, or one that would leave no
 /// room for the `after` events still to read, is dropped whole and counted
 /// once, before a packet is built, as [`MidiIn::admit_sysex`] says.
-fn sysex(bytes: &[u8], offset: u32, after: usize, midi: &mut MidiIn<'_>) {
-    midi.push_sysex(offset, sysex_data(bytes), after);
-}
-
-/// Returns a note's channel and key, if both are in range.
-fn place(channel: int16, pitch: int16) -> Option<(u8, u8)> {
-    let channel = u8::try_from(channel).ok().filter(|channel| *channel < 16)?;
-    let key = u8::try_from(pitch).ok().filter(|key| *key < 128)?;
-    Some((channel, key))
+fn sysex(bytes: &[u8], offset: u32, group: u8, after: usize, midi: &mut MidiIn<'_>) {
+    midi.push_sysex(offset, group, sysex_data(bytes), after);
 }
 
 /// Converts a value from 0 to 1, clamped, to 16 bits.

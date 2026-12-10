@@ -30,7 +30,7 @@ use ::vst3::Steinberg::Vst::{
 use ::vst3::Steinberg::{
     int16, int32, kInternalError, kInvalidArgument, kResultFalse, kResultOk, tresult,
 };
-use hapto_midi::{Channel, controller};
+use hapto_midi::{Channel, Group, controller};
 use hapto_ump::{ChannelMessage, scale};
 
 use super::Component;
@@ -148,12 +148,12 @@ impl Expression {
         let value = self.bits(value, note);
         match self.address {
             NoteAddress::Registered(index) => ChannelMessage::RegisteredPerNoteController {
-                note: note.key,
+                note: note.place.key,
                 index,
                 value,
             },
             NoteAddress::Assignable(index) => ChannelMessage::AssignablePerNoteController {
-                note: note.key,
+                note: note.place.key,
                 index,
                 value,
             },
@@ -164,7 +164,7 @@ impl Expression {
     fn bits(&self, value: f64, note: &Named) -> u32 {
         match self.curve {
             Curve::Tuning => {
-                let tuned = f64::from(note.key) + f64::from(note.cents) / 100.0;
+                let tuned = f64::from(note.place.key) + f64::from(note.cents) / 100.0;
                 scale::pitch_7_25(tuned + semitones_of_tuning(value))
             }
             Curve::Volume => bits(volume_of_expression(value)),
@@ -296,23 +296,28 @@ fn expression_of_volume(volume: f64) -> f64 {
 }
 
 /// Returns whether the component offers note expressions on `bus` and
-/// `channel`, as it does on the event bus's 16 channels for a plugin that
-/// takes MIDI.
+/// `channel`, as it does on the 16 channels of each group's event bus, for a
+/// plugin that takes MIDI.
 fn offers_expressions<P: Plugin>(bus: int32, channel: int16) -> bool {
     event_channel::<P>(bus, channel).is_some()
 }
 
-/// Returns the channel that `bus` and `channel` name, if `bus` is the event
-/// bus of a plugin that takes MIDI and `channel` one of its 16.
-pub(super) fn event_channel<P: Plugin>(bus: int32, channel: int16) -> Option<Channel> {
+/// Returns the group and channel that `bus` and `channel` name, if `bus` is
+/// the event bus of one of the groups that a plugin takes MIDI on, and
+/// `channel` one of its 16.
+pub(super) fn event_channel<P: Plugin>(bus: int32, channel: int16) -> Option<(Group, Channel)> {
     let wire = u8::try_from(channel)
         .ok()
         .filter(|wire| u32::from(*wire) < CHANNELS)?;
-    (P::INFO.midi_input && bus == 0).then(|| Channel::from_wire(wire))
+    let group = u8::try_from(bus)
+        .ok()
+        .filter(|group| P::INFO.midi_input && *group < P::INFO.midi_groups)?;
+    Some((Group::from_wire(group), Channel::from_wire(wire)))
 }
 
-/// The note expressions that a host may send on every channel of the event
-/// bus: VST3's six, then the per-note controllers that the plugin declares.
+/// The note expressions that a host may send on every channel of each
+/// group's event bus: VST3's six, then the per-note controllers that the
+/// plugin declares.
 /// Each reaches the plugin as a per-note controller, and a plugin that takes
 /// no MIDI has none.
 impl<P: Plugin> INoteExpressionControllerTrait for Component<P> {

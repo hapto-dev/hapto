@@ -50,6 +50,7 @@ impl Plugin for Thru {
         layouts: &[],
         midi_input: true,
         midi_output: true,
+        midi_groups: 2,
         note_controllers: &[],
     };
     type Params = ();
@@ -478,6 +479,18 @@ fn a_sysex_that_leaves_no_room_for_the_messages_after_it_is_dropped_and_they_arr
     let (messages, dropped) = heard(&host, &midi_in);
     assert_eq!((lengths(&messages).len(), messages.len()), (0, 1_500));
     assert_eq!((dropped.sysex, dropped.messages), (1, 0));
+}
+
+#[test]
+fn what_arrives_on_a_group_past_the_plugin_s_is_dropped_and_counted() {
+    let host = recording();
+    // Middle C on the second group, which the recorder takes, and on the
+    // third, which it doesn't, then the third group's SysEx.
+    let mut midi_in = vec![packet(0, 0x2190_3C7F), packet(0, 0x2290_3C7F)];
+    midi_in.extend(sysex_packets(2, 1, 8));
+    let (messages, dropped) = heard(&host, &midi_in);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert_eq!((dropped.sysex, dropped.messages), (1, 1));
 }
 
 #[test]

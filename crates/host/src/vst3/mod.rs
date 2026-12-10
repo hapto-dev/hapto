@@ -217,7 +217,7 @@ impl Message {
 macro_rules! export_vst3 {
     ($plugin:ty) => {
         const _: () = $crate::vst3::check_layouts($crate::widths::<$plugin>());
-        const _: () = $crate::check_note_controllers::<$plugin>();
+        const _: () = $crate::check_info::<$plugin>();
 
         #[cfg(not(panic = "unwind"))]
         ::std::compile_error!(

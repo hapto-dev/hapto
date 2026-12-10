@@ -128,7 +128,7 @@ use crate::routing::Filters;
 /// #         version: "0.1.0", id: "com.example.my-plugin", vst3_class_id: [0; 16],
 /// #         au_codes: AuCodes { subtype: *b"mypl", manufacturer: *b"Exmp" },
 /// #         category: Category::Effect, features: &[], layouts: &[],
-/// #         midi_input: false, midi_output: false,
+/// #         midi_input: false, midi_output: false, midi_groups: 1,
 /// #         note_controllers: &[],
 /// #     };
 /// #     type Params = NoParams;
@@ -194,7 +194,7 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// #         version: "0.1.0", id: "com.example.my-plugin", vst3_class_id: [0; 16],
 /// #         au_codes: AuCodes { subtype: *b"mypl", manufacturer: *b"Exmp" },
 /// #         category: Category::Effect, features: &[], layouts: &[],
-/// #         midi_input: true, midi_output: true,
+/// #         midi_input: true, midi_output: true, midi_groups: 1,
 /// #         note_controllers: &[],
 /// #     };
 /// #     type Params = NoParams;

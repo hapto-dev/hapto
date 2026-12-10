@@ -10,8 +10,9 @@
 //!
 //! The walk is bounded however much a host claims. It takes one queue for
 //! each parameter of the plugin, and passes over at most
-//! [`MAX_SKIPPED_QUEUES`] others. It reads at most as many points as the
-//! block has room for, plus each queue's last point.
+//! [`MAX_SKIPPED_QUEUES`] others besides one for each hidden id that the
+//! shell lists. It reads at most as many points as the block has room for,
+//! plus each queue's last point.
 //!
 //! Open: no processor reads the carried points yet, since sample-accurate
 //! automation is not built. The walk reads and stores them every block, and
@@ -36,21 +37,18 @@ use hapto_params::{AudioParams, ParamId};
 /// Room for this many points per parameter in a block, on average.
 const POINTS_PER_PARAMETER: usize = 8;
 
-/// The most queues one block's walk passes over.
+/// The most queues one block's walk passes over, besides one for each
+/// hidden id that the shell lists.
 ///
 /// A queue passed over is a missing or empty one, one for an id the plugin
 /// does not declare, such as a hidden proxy, or a repeat ([`Points::queue`]
 /// says when). A host lists those in any order, before the plugin's own too,
 /// so they have a bound of their own and never use up the parameters'.
 ///
-/// The bound is above learn's grid of hidden proxies in VST3, 16 channels by
-/// 130 controllers, with room for the pool of MIDI 2.0 controllers beside
-/// it. A block that moves every proxy therefore still reaches the plugin's
-/// own queues.
-#[cfg_attr(
-    not(any(feature = "vst3", test)),
-    expect(dead_code, reason = "only the VST3 shell walks queues")
-)]
+/// The VST3 shell lists a hidden proxy for each MIDI 1.0 controller of each
+/// group that the plugin takes, and the pool of MIDI 2.0 controllers, and
+/// adds them to the bound through [`Points::pass_over_hidden`]. A block
+/// that moves every proxy therefore still reaches the plugin's own queues.
 pub(crate) const MAX_SKIPPED_QUEUES: usize = 4096;
 
 /// One host write at a sample position in the block.
@@ -177,6 +175,8 @@ pub(crate) struct Points<'a> {
     queues: usize,
     taken: usize,
     skipped: usize,
+    /// The most queues the walk passes over.
+    most_skipped: usize,
     /// Reads of earlier points left for the block, as many as it has room
     /// for, whether they succeed or not.
     reads: usize,
@@ -194,6 +194,7 @@ impl<'a> Points<'a> {
             queues,
             taken: 0,
             skipped: 0,
+            most_skipped: MAX_SKIPPED_QUEUES,
             reads,
         };
         if let Some(automation) = points.automation.as_deref_mut() {
@@ -223,10 +224,18 @@ impl Points<'_> {
     /// Whether the walk goes on, as a shell asks before each queue.
     ///
     /// The walk goes on while it has taken queues for fewer parameters than
-    /// the plugin has and passed over fewer than [`MAX_SKIPPED_QUEUES`]. A
-    /// shell stops at the first `false`, however many queues its host claims.
+    /// the plugin has and passed over fewer than [`MAX_SKIPPED_QUEUES`], plus
+    /// the shell's hidden ids. A shell stops at the first `false`, however
+    /// many queues its host claims.
     pub(crate) fn walking(&self) -> bool {
-        self.taken < self.queues && self.skipped < MAX_SKIPPED_QUEUES
+        self.taken < self.queues && self.skipped < self.most_skipped
+    }
+
+    /// Lets the walk pass over `hidden` more queues, one for each id that
+    /// the shell lists to its host beside the plugin's parameters, so a
+    /// block that moves each of them still reaches the plugin's own queues.
+    pub(crate) fn pass_over_hidden(&mut self, hidden: usize) {
+        self.most_skipped = MAX_SKIPPED_QUEUES.saturating_add(hidden);
     }
 
     /// Passes over one queue the host listed that names no parameter of
@@ -416,6 +425,20 @@ mod tests {
         }
         assert_eq!((room.points.len(), room.dropped()), (16, 1));
         assert_eq!(set.normalized(b), 0.25);
+    }
+
+    #[test]
+    fn a_walk_passes_over_the_shell_s_hidden_ids_beyond_its_bound() {
+        let set = two_parameters();
+        let audio = set.audio();
+        let mut points = Points::new(None, &audio);
+        points.pass_over_hidden(3);
+        let mut passed = 0;
+        while points.walking() {
+            points.skip();
+            passed += 1;
+        }
+        assert_eq!(passed, MAX_SKIPPED_QUEUES + 3);
     }
 
     #[test]

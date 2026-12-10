@@ -79,43 +79,44 @@ pub(super) fn encode(edge: Edge, attribute: Attribute) -> Option<(u32, u64)> {
 }
 
 /// The attributes that a block's integer note expressions give its notes,
-/// each under its note's host id and event.
+/// each under its note's group, host id and event.
 pub(super) struct Attributes {
-    found: [((int32, Edge), Attribute); ROOM],
+    found: [((u8, int32, Edge), Attribute); ROOM],
     len: usize,
 }
 
 impl Attributes {
-    /// Reads the attributes among a block's `events`, and returns them with
-    /// how many didn't fit.
-    pub(super) fn read(events: impl Iterator<Item = Event>) -> (Attributes, u32) {
+    /// Reads the attributes among a block's `events`, each with the group of
+    /// its bus, and returns them with how many didn't fit.
+    pub(super) fn read(events: impl Iterator<Item = (u8, Event)>) -> (Attributes, u32) {
         let mut attributes = Attributes {
-            found: [((0, Edge::On), Attribute::NONE); ROOM],
+            found: [((0, 0, Edge::On), Attribute::NONE); ROOM],
             len: 0,
         };
         let mut lost = 0_u32;
-        for event in events.filter(|event| event.r#type == INT_EXPRESSION) {
+        for (group, event) in events.filter(|(_, event)| event.r#type == INT_EXPRESSION) {
             // SAFETY: the type says which of the union's fields is set.
             let expression = unsafe { event.__field0.noteExpressionIntValue };
             let Some((edge, attribute)) = decode(expression.typeId, expression.value) else {
                 continue;
             };
-            if expression.noteId >= 0 && !attributes.keep(expression.noteId, edge, attribute) {
+            let key = (group, expression.noteId, edge);
+            if expression.noteId >= 0 && !attributes.keep(key, attribute) {
                 lost = lost.saturating_add(1);
             }
         }
         (attributes, lost)
     }
 
-    /// Keeps `attribute` for the `edge` of the note with host id `id`, in
-    /// place of an earlier one, or returns false if there is no room.
-    fn keep(&mut self, id: int32, edge: Edge, attribute: Attribute) -> bool {
+    /// Keeps `attribute` for `key`, the group, host id and event of a note,
+    /// in place of an earlier one, or returns false if there is no room.
+    fn keep(&mut self, key: (u8, int32, Edge), attribute: Attribute) -> bool {
         let len = self.len;
         if let Some(entry) = self
             .found
             .iter_mut()
             .take(len)
-            .find(|(found, _)| *found == (id, edge))
+            .find(|(found, _)| *found == key)
         {
             entry.1 = attribute;
             return true;
@@ -123,18 +124,18 @@ impl Attributes {
         let Some(entry) = self.found.get_mut(len) else {
             return false;
         };
-        *entry = ((id, edge), attribute);
+        *entry = (key, attribute);
         self.len = len.saturating_add(1);
         true
     }
 
     /// Returns the attribute that the block gives the `edge` of the note with
-    /// host id `id`, if any.
-    pub(super) fn get(&self, id: int32, edge: Edge) -> Option<Attribute> {
+    /// host id `id` on `group`, if any.
+    pub(super) fn get(&self, group: u8, id: int32, edge: Edge) -> Option<Attribute> {
         self.found
             .iter()
             .take(self.len)
-            .find(|(found, _)| *found == (id, edge))
+            .find(|(found, _)| *found == (group, id, edge))
             .map(|&(_, attribute)| attribute)
     }
 }

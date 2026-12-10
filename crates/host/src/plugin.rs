@@ -153,6 +153,7 @@ use crate::values::Values;
 ///         layouts: &[],
 ///         midi_input: false,
 ///         midi_output: false,
+///         midi_groups: 1,
 ///         note_controllers: &[],
 ///     };
 ///     type Params = GainParams;
@@ -294,11 +295,12 @@ pub trait Plugin: Sized + 'static {
     /// `channel` of `group`, so a host can offer them. By default none.
     ///
     /// They may change as the plugin loads another sound. An exporter whose
-    /// host reads them calls this for each of the first group's 16 channels
-    /// at creation and at each [`idle`](Self::idle) tick, for a plugin that
-    /// takes MIDI input, and tells the host when they changed. So keep the
-    /// list that a sound plays as it loads, and return it here. Only the VST3
-    /// exporter's host reads them, through VST3's articulation info.
+    /// host reads them calls this for each channel of each group that the
+    /// plugin takes, at creation and at each [`idle`](Self::idle) tick, for a
+    /// plugin that takes MIDI input, and tells the host when they changed.
+    /// So keep the list that a sound plays as it loads, and return it here.
+    /// Only the VST3 exporter's host reads them, through VST3's articulation
+    /// info.
     ///
     /// Thread: main.
     ///
@@ -351,6 +353,7 @@ pub trait Plugin: Sized + 'static {
     /// #       layouts: &[],
     /// #       midi_input: true,
     /// #       midi_output: false,
+    /// #       midi_groups: 1,
     /// #       note_controllers: &[],
     /// #   };
     /// #   type Params = ();
@@ -467,6 +470,7 @@ pub trait Plugin: Sized + 'static {
     /// #       layouts: &[],
     /// #       midi_input: true,
     /// #       midi_output: false,
+    /// #       midi_groups: 1,
     /// #       note_controllers: &[],
     /// #   };
     ///     type Params = SynthParams;
@@ -620,6 +624,7 @@ pub trait Plugin: Sized + 'static {
     /// #       layouts: &[],
     /// #       midi_input: false,
     /// #       midi_output: false,
+    /// #       midi_groups: 1,
     /// #       note_controllers: &[],
     /// #   };
     ///     type Params = GainParams;
@@ -709,6 +714,7 @@ pub trait Plugin: Sized + 'static {
     /// #       layouts: &[],
     /// #       midi_input: false,
     /// #       midi_output: false,
+    /// #       midi_groups: 1,
     /// #       note_controllers: &[],
     /// #   };
     ///     const COMMANDS: Commands<Self> = Commands::methods();

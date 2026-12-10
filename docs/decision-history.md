@@ -2516,6 +2516,38 @@ named the wrong subclasses, so the probe's sets and the docs now follow
 M2-123's tables, with core subclass 0x0 in every set, and that a table built
 from data had no path without a panic, which `checked_with` now is.
 
+### D133. A plugin's groups as VST3 event buses
+
+[The decision](decisions.md#d133-a-plugins-groups-as-vst3-event-buses)
+
+Planned on 2026-12-08, with a design to come first. Started on 2026-12-09. The
+research found that Cubase routes a VST3 plugin's later event buses, as HALion
+7's four MIDI inputs and Vienna Ensemble Pro's 48 show, and that Reaper maps
+its MIDI buses to them, while Bitwig and Live route only the first. VST3
+carries MIDI 1.0 controllers only through parameters, so each group adds 2,080
+hidden proxies. The owner chose, all as recommended:
+
+- One event bus for each group, in place of keeping one bus.
+- One count in `PluginInfo`, the same in and out, in place of separate counts
+  or named ports.
+- Proxies on every declared group, in place of the first group alone.
+- Buses named Group 1 onward, in place of MIDI In 1 onward.
+
+The pool of MIDI 2.0 assignable controllers stays on the first group for now,
+because binding learn's mappings on later groups is a change of its own. It was
+built the same day.
+
+Three reviewers audited it the same day. They found that the automation walk's
+bound of 4,096 queues no longer covered the proxies of two or more groups, so a
+host that moved every proxy could keep the plugin's own automation from
+landing. They found that one SysEx join dropped two groups' interleaved SysEx,
+and that the C interface and Audio Units passed every group whatever the count.
+The owner chose, as recommended, to drop a packet on a group past the plugin's
+in every format, in place of saying that only VST3 does. The walk now passes
+over the hidden proxies beyond its bound, each group joins its own SysEx, and
+the component keeps which event buses the host has active, as JUCE's wrapper
+does.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

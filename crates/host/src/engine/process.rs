@@ -89,6 +89,9 @@ pub(super) struct Active<R> {
     /// The block's MIDI out. Every piece pushes to it, and what a piece
     /// pushed moves to the block's frames once the piece returns.
     out_events: EventList,
+    /// How many groups of MIDI the plugin takes and sends. A packet on a
+    /// group past them is dropped, in and out.
+    groups: u8,
     /// Learn's audio side, while the plugin's parts have learn on: it runs
     /// over each block's MIDI before the processor does. It comes and goes
     /// with the processor, so it is never dropped on the audio thread.
@@ -124,6 +127,7 @@ impl<R> Active<R> {
             setup.max_frames,
             max_events,
             max_out_events,
+            P::INFO.midi_groups,
         )
     }
 
@@ -145,11 +149,12 @@ impl<R> Active<R> {
         max_frames: NonZeroUsize,
         max_events: usize,
         max_out_events: usize,
+        groups: u8,
     ) -> Self {
         Active {
             processor,
             channels: Channels::new(layout.inputs, layout.outputs, max_frames),
-            arrivals: Arrivals::with_room(max_events),
+            arrivals: Arrivals::with_room(max_events, groups),
             events: EventList::with_capacity(max_events),
             sysex_dropped: 0,
             waiting: EventList::with_capacity(max_events),
@@ -163,6 +168,7 @@ impl<R> Active<R> {
                 Decoder::with_room(hapto_midi::NOTES, SYSEX_BYTES),
             ),
             out_events: EventList::with_capacity(max_out_events),
+            groups,
             learn: None,
             faulted: false,
         }
@@ -297,16 +303,16 @@ impl MidiIn<'_> {
         fits
     }
 
-    /// Pushes a whole SysEx's `data` at `offset` on the first group, or
+    /// Pushes a whole SysEx's `data` at `offset` on `group`, or
     /// counts it once if [`admit_sysex`](Self::admit_sysex) refuses it with
     /// `after` messages still to read.
     #[cfg_attr(
         not(feature = "vst3"),
         expect(dead_code, reason = "VST3 alone hands a SysEx as its bytes")
     )]
-    pub(crate) fn push_sysex(&mut self, offset: u32, data: &[u8], after: usize) {
+    pub(crate) fn push_sysex(&mut self, offset: u32, group: u8, data: &[u8], after: usize) {
         if self.admit_sysex(data.len(), SysEx7::count(data.len()), after) {
-            SysEx7::packets(0, data, |words| self.push(Event::new(offset, words)));
+            SysEx7::packets(group, data, |words| self.push(Event::new(offset, words)));
         }
     }
 }
@@ -387,6 +393,8 @@ const ENDING_SHARE: usize = 8;
 #[derive(Debug)]
 struct Arrivals {
     packets: Vec<(Event, Rank, usize)>,
+    /// How many groups of MIDI the plugin takes.
+    groups: u8,
     /// The room that MIDI waiting from blocks of no frames takes.
     reserved: usize,
     /// The last part of the room, which only a packet that ends a sound
@@ -399,9 +407,10 @@ struct Arrivals {
 }
 
 impl Arrivals {
-    fn with_room(room: usize) -> Self {
+    fn with_room(room: usize, groups: u8) -> Self {
         Arrivals {
             packets: Vec::with_capacity(room),
+            groups,
             reserved: 0,
             ending: room / ENDING_SHARE,
             dropped: 0,
@@ -426,6 +435,16 @@ impl Arrivals {
 
     /// Adds `event` at `rank` if there is room for it, without allocating.
     fn push(&mut self, event: Event, rank: Rank) {
+        // A packet on a group past the plugin's never reaches it. A SysEx is
+        // counted as a dropped SysEx once, at its start.
+        if !on_a_group(&event, self.groups) {
+            match event.sysex7() {
+                Some(part) if part.form.begins() => self.sysex = self.sysex.saturating_add(1),
+                Some(_) => {}
+                None => self.dropped = self.dropped.saturating_add(1),
+            }
+            return;
+        }
         let room = if ends_a_sound(&event) {
             self.room()
         } else {
@@ -452,6 +471,12 @@ impl Arrivals {
         self.packets
             .sort_unstable_by_key(|&(event, rank, order)| (event.offset, rank, order));
     }
+}
+
+/// Returns whether `event` is on one of the first `groups` groups, or on
+/// none, as the groupless utility and stream messages are.
+fn on_a_group(event: &Event, groups: u8) -> bool {
+    !event.message_type().has_group() || event.group() < groups
 }
 
 /// Returns whether `event` ends a sound, in either protocol, because it is
@@ -815,6 +840,7 @@ unsafe fn pieces<R: Processor>(
         sysex_dropped,
         midi,
         out_events,
+        groups,
         learn,
         ..
     } = audio;
@@ -851,6 +877,18 @@ unsafe fn pieces<R: Processor>(
         }
         offset = offset.saturating_add(length);
     }
+    // A packet on a group past the plugin's has no place in any format, so
+    // it is dropped, which only this tells the plugin's author.
+    let mut strays = 0_u32;
+    out_events.retain(|event| {
+        let kept = on_a_group(event, *groups);
+        strays = strays.saturating_add(u32::from(!kept));
+        kept
+    });
+    debug_assert!(
+        strays == 0,
+        "the processor sent MIDI on a group past the `midi_groups` in its PluginInfo"
+    );
     // A processor whose plugin declares no MIDI out has no room for any, so
     // everything it sends is lost, which only this tells its author.
     debug_assert!(
@@ -884,6 +922,7 @@ mod loom_models {
             NonZeroUsize::MIN,
             0,
             0,
+            1,
         ))
     }
 

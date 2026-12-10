@@ -78,6 +78,7 @@ fn the_manifest_gives_the_identity_hosts_know_the_gain_by() {
         layouts: &[],
         midi_input: true,
         midi_output: false,
+        midi_groups: 1,
         note_controllers: &[],
     };
     assert_eq!(Gain::INFO, expected);

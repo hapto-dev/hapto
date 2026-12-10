@@ -32,7 +32,7 @@
 macro_rules! export_au {
     ($plugin:ty) => {
         const _: &[$crate::layout::Width] = $crate::widths::<$plugin>();
-        const _: () = $crate::check_note_controllers::<$plugin>();
+        const _: () = $crate::check_info::<$plugin>();
 
         #[cfg(all(target_os = "macos", not(panic = "unwind")))]
         ::std::compile_error!(

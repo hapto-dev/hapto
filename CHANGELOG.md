@@ -269,6 +269,18 @@ Nothing is released yet. Not built: the CLAP exporter.
   takes MIDI now lists 2,208 hidden proxies. A plugin that reads assignable
   controllers itself, rather than through learn, receives only the ones that
   learn's mappings listen to.
+- **Breaking.** `PluginInfo` gains `midi_groups`, how many UMP groups of MIDI
+  a plugin takes and sends, from 1 to 16. A `PluginInfo` written out field by
+  field adds `midi_groups: 1`, and `manifest_info!` gives 1 unless it is given.
+  A plugin fails to build if it declares none or more than 16, or more than
+  one without taking or sending MIDI. Every exporter drops a packet on a group
+  past the plugin's, in and out, so the C interface and Audio Units no longer
+  pass one, and a processor that sends one panics in a debug build. The VST3
+  exporter offers an event bus for each group, named Group 1 onward, so a
+  plugin's one event bus is now named Group 1 in place of MIDI In and MIDI Out.
+  Each group's MIDI goes on its own bus, each group has 2,080 hidden
+  controller proxies of its own, and an event bus that the host deactivated
+  is neither read nor written.
 - **Breaking.** `PluginInfo` gains `note_controllers`, the MIDI 2.0 per-note
   controllers that a plugin reads, each a `NoteController`: a registered one by
   its number, or an assignable one with the plugin's title. `with_default` sets
@@ -542,6 +554,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   blocks declare it, and a MIDI 1.0 cable gets MIDI 1.0 on its own group. A
   close ends the output's notes on their groups. `ApiError::TimedOut` says
   that the service hadn't listed its devices after three seconds.
+- `hapto-ump`: `EventList::retain` keeps only the events that a closure keeps,
+  in place.
 - `hapto-ump`: `MessageType::has_group` tells whether a packet of a type is on
   a group.
 - `hapto-ump`: `Upgrade::reset` forgets what an upgrade holds, in place, for a

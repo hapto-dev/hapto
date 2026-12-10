@@ -85,25 +85,38 @@ pub(crate) fn expand(input: Tokens) -> syn::Result<Tokens> {
     }
 }
 
-/// The fields that a plugin may leave out, each then an empty list.
+/// Returns the fields that a plugin may leave out, each with the value that
+/// it then takes.
 ///
-/// - `layouts`, because a processor in a typed layout runs at that layout's
-///   own width, so only a processor in `AnyLayout` lists any.
-/// - `note_controllers`, because most plugins read no per-note controller.
-const EMPTY_UNLESS_GIVEN: [&str; 2] = ["layouts", "note_controllers"];
+/// - `layouts`, an empty list, because a processor in a typed layout runs at
+///   that layout's own width, so only a processor in `AnyLayout` lists any.
+/// - `midi_groups`, 1, because most plugins take one group of MIDI or none,
+///   and a plugin that takes none declares 1.
+/// - `note_controllers`, an empty list, because most plugins read no
+///   per-note controller.
+fn defaults() -> [(&'static str, Tokens); 3] {
+    [
+        ("layouts", quote! { &[] }),
+        ("midi_groups", quote! { 1 }),
+        ("note_controllers", quote! { &[] }),
+    ]
+}
 
-/// An empty list for each field of [`EMPTY_UNLESS_GIVEN`] that the fields
-/// leave out, such as `layouts: &[],`.
+/// The value of each of the [`defaults`] that the fields leave out, such as
+/// `layouts: &[],`.
 fn left_out(fields: &Punctuated<FieldValue, Token![,]>) -> Tokens {
-    let missing = EMPTY_UNLESS_GIVEN
-        .iter()
-        .filter(|&&name| {
+    let missing = defaults()
+        .into_iter()
+        .filter(|&(name, _)| {
             !fields
                 .iter()
                 .any(|field| matches!(&field.member, Member::Named(given) if given == name))
         })
-        .map(|name| format_ident!("{name}"));
-    quote! { #(#missing: &[],)* }
+        .map(|(name, value)| {
+            let name = format_ident!("{name}");
+            quote! { #name: #value, }
+        });
+    quote! { #(#missing)* }
 }
 
 /// Refuses a field written in Rust that the manifest gives, so each is
@@ -751,7 +764,7 @@ category = "effect"
     }
 
     #[test]
-    fn layouts_and_note_controllers_left_out_are_empty() {
+    fn fields_left_out_take_their_defaults() {
         let typed: Punctuated<FieldValue, Token![,]> = syn::parse_quote! {
             midi_input: false,
             midi_output: false,
@@ -759,6 +772,7 @@ category = "effect"
         let listed: Punctuated<FieldValue, Token![,]> = syn::parse_quote! {
             layouts: &[Width::STEREO, Width::MONO],
             midi_input: true,
+            midi_groups: 4,
             note_controllers: &[NoteController::registered(12)],
         };
         let reads: Punctuated<FieldValue, Token![,]> = syn::parse_quote! {
@@ -768,10 +782,13 @@ category = "effect"
         let left_out = |fields| left_out(fields).to_string();
         assert_eq!(
             left_out(&typed),
-            quote! { layouts: &[], note_controllers: &[], }.to_string()
+            quote! { layouts: &[], midi_groups: 1, note_controllers: &[], }.to_string()
         );
         assert_eq!(left_out(&listed), "");
-        assert_eq!(left_out(&reads), quote! { layouts: &[], }.to_string());
+        assert_eq!(
+            left_out(&reads),
+            quote! { layouts: &[], midi_groups: 1, }.to_string()
+        );
     }
 
     #[test]

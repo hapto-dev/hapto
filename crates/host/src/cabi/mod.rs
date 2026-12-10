@@ -159,7 +159,7 @@ const fn table<P: Plugin>(create: Create) -> HaptoPlugin {
 macro_rules! export_cabi {
     ($plugin:ty) => {
         const _: &[$crate::layout::Width] = $crate::widths::<$plugin>();
-        const _: () = $crate::check_note_controllers::<$plugin>();
+        const _: () = $crate::check_info::<$plugin>();
 
         #[cfg(not(panic = "unwind"))]
         ::std::compile_error!(

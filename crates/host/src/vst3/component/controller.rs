@@ -16,7 +16,7 @@ use ::vst3::Steinberg::{
 use hapto_params::Kind;
 
 use super::midi::Proxy;
-use super::{Component, Handler, pool, view};
+use super::{Component, Handler, midi, view};
 use crate::Plugin;
 use crate::engine::Engine;
 use crate::vst3::text::{copy_utf16, read_utf16};
@@ -43,8 +43,8 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
     /// controller proxies.
     unsafe fn getParameterCount(&self) -> int32 {
         let count = self.engine().map_or(0, |engine| {
-            let proxies = if P::INFO.midi_input { pool::PROXIES } else { 0 };
-            engine.set().len().saturating_add(proxies as usize)
+            let proxies = midi::proxies::<P>() as usize;
+            engine.set().len().saturating_add(proxies)
         });
         int32::try_from(count).unwrap_or(int32::MAX)
     }
@@ -63,8 +63,7 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
                 return kInvalidArgument;
             };
             let Some(id) = set.id_at(index) else {
-                let proxy = Proxy::at(index.saturating_sub(set.len()));
-                return match proxy.filter(|_| P::INFO.midi_input) {
+                return match Proxy::at::<P>(index.saturating_sub(set.len())) {
                     Some(proxy) => {
                         proxy.fill(info);
                         kResultOk

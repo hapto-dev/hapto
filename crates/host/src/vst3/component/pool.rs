@@ -60,9 +60,6 @@ mod tests;
 
 /// How many proxies the pool has.
 pub(super) const POOL: u32 = 128;
-/// How many proxies the component lists after the plugin's own parameters:
-/// the grid's, then the pool's.
-pub(super) const PROXIES: u32 = GRID + POOL;
 /// The first pool proxy's id, right after the grid's.
 const FIRST: u32 = FIRST_PROXY + GRID;
 const _: () = assert!(FIRST + (POOL - 1) <= *RESERVED_HOST_IDS.end());
@@ -70,7 +67,8 @@ const _: () = assert!(FIRST + (POOL - 1) <= *RESERVED_HOST_IDS.end());
 /// The largest assignable controller, bank 127 and index 127.
 const MOST_NUMBER: u16 = 0x3FFF;
 
-/// A MIDI 2.0 assignable controller on one channel of the event bus.
+/// A MIDI 2.0 assignable controller on one channel of the first group's
+/// event bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Assignable {
     /// The channel, 0 to 15.
@@ -83,7 +81,7 @@ pub(super) struct Assignable {
 impl Assignable {
     /// Returns the assignable controller that the host names with
     /// `controller` on `channel`, or `None` for a registered one or a
-    /// channel past the event bus's 16.
+    /// channel past the first group's 16.
     pub(super) fn of(channel: u8, controller: Midi2Controller) -> Option<Assignable> {
         let registered = controller.byte1 & 0x80 != 0;
         (!registered && u32::from(channel) < CHANNELS).then(|| Assignable {
@@ -233,8 +231,8 @@ pub(super) struct Sources {
 
 impl Sources {
     /// Returns the sources of `learn`'s mappings of assignable controllers on
-    /// the event bus's group, which is the first or any, and whether its
-    /// armed target takes controllers.
+    /// the first group or on any group, and whether its armed target takes
+    /// controllers.
     pub(super) fn of(learn: &Learn) -> Sources {
         let mut sources = Sources {
             armed: armed_for_controllers(learn),

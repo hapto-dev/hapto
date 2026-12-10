@@ -1,6 +1,6 @@
 //! The orchestral articulations that the plugin plays, which a host reads
-//! through `NoteOnOrchestralArticulation::IInfo` for each channel of the
-//! event bus.
+//! through `NoteOnOrchestralArticulation::IInfo` for each channel of each
+//! group's event bus.
 //!
 //! `getVariationsInfo` returns what the engine last read of the plugin's
 //! `articulations`, and a change reaches the host as a restart at the next
@@ -27,13 +27,14 @@ impl<P: Plugin> IInfoTrait for Component<P> {
         info: *mut ClassificationVariations,
     ) -> tresult {
         self.guard(kInternalError, || {
-            let Some(channel) = event_channel::<P>(bus, channel).filter(|_| !info.is_null()) else {
+            let found = event_channel::<P>(bus, channel).filter(|_| !info.is_null());
+            let Some((group, channel)) = found else {
                 return kInvalidArgument;
             };
             let Some(engine) = self.engine() else {
                 return kNotInitialized;
             };
-            let Some(articulations) = engine.articulations(channel) else {
+            let Some(articulations) = engine.articulations(group, channel) else {
                 return kResultFalse;
             };
             // SAFETY: the SDK passes a reference, so `info` is valid for
