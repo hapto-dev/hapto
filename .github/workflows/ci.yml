@@ -610,7 +610,13 @@ jobs:
           # Windows' and Linux's runners have sha256sum, and macOS's has shasum.
           if command -v sha256sum > /dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
           echo "${{ matrix.pluginval_sha256 }}  pluginval.zip" | $sum -c -
-          unzip -q pluginval.zip
+          # Git for Windows has no unzip on newer runner images, and its tar is
+          # GNU tar, which reads no zip. So Windows' own tar extracts it there.
+          if [ "$RUNNER_OS" = Windows ]; then
+            "$SYSTEMROOT/System32/tar.exe" -xf pluginval.zip
+          else
+            unzip -q pluginval.zip
+          fi
       # Its strictness and options are the command's: crates/cli/src/validate.rs.
       # On Windows the command runs ./pluginval as pluginval.exe, and on macOS
       # the program inside pluginval.app.

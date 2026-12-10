@@ -69,8 +69,19 @@ fn a_port_something_listens_on_is_refused() {
         format!("{refused:#}").contains(&port.to_string()),
         "{refused}"
     );
-    drop(held);
-    assert!(claim(port).is_ok(), "free again");
+}
+
+#[test]
+fn a_port_that_nothing_listens_on_is_claimed() {
+    // Another test or process may bind a port that this one frees before it
+    // claims it, so it tries a few, and one is enough.
+    let claimed = (0..5).any(|_| {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let port = free.local_addr().expect("bound").port();
+        drop(free);
+        claim(port).is_ok()
+    });
+    assert!(claimed, "none of five free ports was claimed");
 }
 
 #[test]
