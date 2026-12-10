@@ -4,7 +4,6 @@
 
 use std::rc::Rc;
 
-use hapto_bridge::MenuItem;
 use hapto_params::ParamId;
 
 /// The host's menus for the plugin's parameters, which an editor takes from
@@ -83,12 +82,59 @@ impl std::fmt::Debug for HostMenus {
 /// fn labels(menu: &ContextMenu) -> Vec<String> {
 ///     let label = |item| match item {
 ///         MenuItem::Item { text, .. } | MenuItem::Submenu { text, .. } => Some(text),
-///         MenuItem::Separator {} => None,
+///         MenuItem::Separator => None,
 ///     };
 ///     menu.items().into_iter().filter_map(label).collect()
 /// }
 /// ```
 pub struct ContextMenu(Box<dyn Menu>);
+
+/// One item of a parameter's menu: one of the menu's own, which
+/// [`ContextMenu::items`] returns, or one that an editor adds with
+/// [`ContextMenu::popup`].
+///
+/// # Examples
+///
+/// ```
+/// use hapto_host::MenuItem;
+///
+/// // A Reset that the user can choose, in a submenu, under a line.
+/// let reset = MenuItem::Item {
+///     id: "reset".to_owned(),
+///     text: "Reset".to_owned(),
+///     enabled: true,
+///     checked: false,
+/// };
+/// let more = MenuItem::Submenu {
+///     text: "More".to_owned(),
+///     items: vec![MenuItem::Separator, reset],
+/// };
+/// assert!(matches!(more, MenuItem::Submenu { items, .. } if items.len() == 2));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuItem {
+    /// One that a user can choose.
+    Item {
+        /// Its id, which the side that made it reads back when the user
+        /// chooses it.
+        id: String,
+        /// Its label.
+        text: String,
+        /// Whether a user can choose it.
+        enabled: bool,
+        /// Whether it shows a check mark.
+        checked: bool,
+    },
+    /// A line between items.
+    Separator,
+    /// A submenu.
+    Submenu {
+        /// Its label.
+        text: String,
+        /// Its items.
+        items: Vec<MenuItem>,
+    },
+}
 
 /// What a format's or a system's menu for one parameter does, as
 /// [`ContextMenu`] says. Plumbing, as [`Menus`] is.

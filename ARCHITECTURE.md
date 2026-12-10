@@ -10,8 +10,7 @@ through a transport the page does not choose.
 
 Three [tiers](docs/glossary.md#tier), dependencies pointing down only. The core
 is `params`, `undo`, `session`, `learn`, `ump` and `audio`. The projections are
-`bridge` (the page) and `host` (plugin formats), and `host` takes a parameter
-menu's item from `bridge`. Shells (a plugin crate, the
+`bridge` (the page) and `host` (plugin formats). Shells (a plugin crate, the
 JUCE adapter) sit on top and may depend on both. Each rule below links the entry
 of [the decision record](docs/decisions.md) that says why it exists, where the
 record has one, and [docs/decision-index.md](docs/decision-index.md) leads from

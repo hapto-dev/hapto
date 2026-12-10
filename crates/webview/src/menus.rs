@@ -6,8 +6,8 @@
 
 use std::rc::Rc;
 
-use hapto_bridge::{LearnState, MenuCall, MenuChoice, MenuItem};
-use hapto_host::ContextMenu;
+use hapto_bridge::{LearnState, MenuCall, MenuChoice};
+use hapto_host::{ContextMenu, MenuItem};
 use hapto_params::ParamId;
 
 use crate::LearnTexts;
@@ -67,7 +67,7 @@ impl ParamMenus {
                 let mut ours = self.learn_items(param);
                 let page: Vec<MenuItem> = items.into_iter().map(own).collect();
                 if !ours.is_empty() && !page.is_empty() {
-                    ours.push(MenuItem::Separator {});
+                    ours.push(MenuItem::Separator);
                 }
                 ours.extend(page);
                 if ours.is_empty() && menu.items().is_empty() {
@@ -83,10 +83,10 @@ impl ParamMenus {
                     .unwrap_or_default();
                 let ours = self.learn_items(param);
                 if !items.is_empty() && !ours.is_empty() {
-                    items.push(MenuItem::Separator {});
+                    items.push(MenuItem::Separator);
                 }
                 items.extend(ours);
-                list.send(items);
+                list.send(items.into_iter().map(page_item).collect());
             }
             MenuCall::Choose { param, item } => {
                 if !run_ours(&self.learn, param, &item)
@@ -150,10 +150,11 @@ fn run_ours(learn: &ParamLearn, param: ParamId, id: &str) -> bool {
     true
 }
 
-/// Returns the page's `item` with each `id` marked as the page's.
-fn own(item: MenuItem) -> MenuItem {
+/// Returns the page's `item` as a menu's item, with each `id` marked as the
+/// page's.
+fn own(item: hapto_bridge::MenuItem) -> MenuItem {
     match item {
-        MenuItem::Item {
+        hapto_bridge::MenuItem::Item {
             id,
             text,
             enabled,
@@ -164,10 +165,33 @@ fn own(item: MenuItem) -> MenuItem {
             enabled,
             checked,
         },
-        MenuItem::Separator {} => MenuItem::Separator {},
-        MenuItem::Submenu { text, items } => MenuItem::Submenu {
+        hapto_bridge::MenuItem::Separator {} => MenuItem::Separator,
+        hapto_bridge::MenuItem::Submenu { text, items } => MenuItem::Submenu {
             text,
             items: items.into_iter().map(own).collect(),
+        },
+    }
+}
+
+/// Returns a menu's `item` as the protocol carries it, with its `id` as it
+/// is.
+pub(crate) fn page_item(item: MenuItem) -> hapto_bridge::MenuItem {
+    match item {
+        MenuItem::Item {
+            id,
+            text,
+            enabled,
+            checked,
+        } => hapto_bridge::MenuItem::Item {
+            id,
+            text,
+            enabled,
+            checked,
+        },
+        MenuItem::Separator => hapto_bridge::MenuItem::Separator {},
+        MenuItem::Submenu { text, items } => hapto_bridge::MenuItem::Submenu {
+            text,
+            items: items.into_iter().map(page_item).collect(),
         },
     }
 }

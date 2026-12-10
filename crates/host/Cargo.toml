@@ -78,7 +78,6 @@ manifest = ["hapto-macros/manifest"]
 
 [dependencies]
 hapto-audio.workspace = true
-hapto-bridge.workspace = true
 hapto-learn.workspace = true
 hapto-macros.workspace = true
 hapto-midi.workspace = true

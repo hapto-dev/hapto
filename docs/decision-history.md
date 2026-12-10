@@ -2358,11 +2358,16 @@ runs the AppKit menu or the GTK menu yet. The owner chose these:
   the webview.
 
 On 2026-12-10 a review before the merge found that the trait's name read as a
-conversion that takes its value, where `to_target` borrows it. The owner chose
-this:
+conversion that takes its value, where `to_target` borrows it, and that
+`hapto-host` depended on the bridge for the menu's item, so a change to the
+protocol would have changed a public type of the host's. The owner chose
+these:
 
 - The trait is `ToTarget`, as std's `ToString` and `ToOwned` name a call that
   borrows, in place of `IntoTarget`.
+- `hapto-host` has a `MenuItem` of its own, which the webview turns into the
+  protocol's and back, in place of the bridge's item under the host's name,
+  shown or hidden.
 
 ## Rules
 

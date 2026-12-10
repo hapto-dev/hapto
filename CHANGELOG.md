@@ -285,7 +285,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   `listMenu()`, and `Page::with_learn_texts` sets the labels of Learn and
   Forget. `hapto_host::ParentWindow` gives the host's menus (`host_menus`) and
   the system's (`system_menu`), each parameter's menu is a `ContextMenu`, and
-  `hapto_host::MenuItem` is the bridge's. `EditorParts::with_learn` and
+  `hapto_host::MenuItem` is its item. `EditorParts::with_learn` and
   `Driver::with_learn` reach the plugin's learn, and return `None` while
   learn is borrowed, and `EditorParts::has_learn` says whether learn is on.
   `hapto_bridge` has `Learning`, `MenuCall`, `MenuChoice`, `MenuList` and

@@ -316,7 +316,7 @@ fn the_host_s_menu_lists_its_own_items_with_a_group_as_a_submenu_and_runs_them()
         menu.items(),
         [
             item("host:0", "Edit Automation"),
-            MenuItem::Separator {},
+            MenuItem::Separator,
             quick
         ]
     );

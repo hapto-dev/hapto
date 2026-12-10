@@ -6737,9 +6737,11 @@ Tauri app pops a native menu up from its page.
   `hapto-host`, whichever menu it is. It has its own items, `choose` runs one
   of them, and `popup` pops it up at a point in logical pixels with the
   editor's items, whose ids reach one callback as the user chooses them. Its
-  item is `hapto-bridge`'s `MenuItem`, which `hapto-host` re-exports, so the
-  protocol and the menus share one type, and the native side answers each of
-  the page's requests about a menu the same way whichever menu it is.
+  item is `hapto-host`'s own `MenuItem`, which has the shape of the
+  protocol's and which the webview turns into the protocol's and back, so a
+  change to the protocol changes no type of `hapto-host`, and the native side
+  answers each of the page's requests about a menu the same way whichever
+  menu it is.
 - **The host's menu.** In a VST3 host that offers `IComponentHandler3`,
   `HostMenus::menu` gives the host's own menu for the parameter, from
   `createContextMenu`, with the host's items, then a separator, then Hapto's
@@ -6834,7 +6836,9 @@ To confirm, the choices made beyond the owner's:
   `no_learn`, whose method would be `as_no_learn`
 - the trait's name `ToTarget`, with `to_target`, and the error
   `NotLearnable`
-- the name `ContextMenu`, for the host's menu and the system's alike
+- the name `ContextMenu`, for the host's menu and the system's alike, and
+  its item's variant `Separator` with no braces, where the protocol's has
+  them
 - `EditorParts::with_learn` returning `None` while learn is borrowed, with
   `EditorParts::has_learn`, in place of a panic
 - the fake's `menu` that chooses by an item's text

@@ -174,7 +174,7 @@ mod platform {
                     // NUL-terminated string that it copies.
                     unsafe { AppendMenuW(menu, flags(*enabled, *checked), command, text.as_ptr()) };
                 }
-                MenuItem::Separator {} => {
+                MenuItem::Separator => {
                     // SAFETY: `menu` is a live menu, and a separator has no
                     // text.
                     unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null()) };
@@ -345,7 +345,7 @@ mod platform {
                     }
                     entry
                 }
-                MenuItem::Separator {} => NSMenuItem::separatorItem(mtm),
+                MenuItem::Separator => NSMenuItem::separatorItem(mtm),
                 MenuItem::Submenu { text, items } => {
                     // SAFETY: an item with no action, which opens its
                     // submenu.
@@ -497,7 +497,7 @@ mod tests {
         menu.popup(
             10.0,
             10.0,
-            &[item("a"), MenuItem::Separator {}, more, item("d")],
+            &[item("a"), MenuItem::Separator, more, item("d")],
             move |id| into.borrow_mut().push(id.to_owned()),
         );
         chosen.take()

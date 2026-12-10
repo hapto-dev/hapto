@@ -205,11 +205,7 @@ pub use faults::boundary_faults;
 pub use faults::report_line;
 #[doc(hidden)]
 pub use menu::{Chosen, Menu, Menus};
-pub use menu::{ContextMenu, HostMenus};
-// Inlined: a parameter menu's item is `hapto_bridge`'s, which the page
-// protocol carries, shown here as this crate's.
-#[doc(inline)]
-pub use hapto_bridge::MenuItem;
+pub use menu::{ContextMenu, HostMenus, MenuItem};
 // Public only so that the standalone app writes the page's bindings.
 #[doc(hidden)]
 pub use typescript::page_bindings;

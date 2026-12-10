@@ -78,7 +78,7 @@ impl Menu for HelperMenu {
             serial,
             x,
             y,
-            items: items.to_vec(),
+            items: items.iter().cloned().map(crate::menus::page_item).collect(),
         };
         if view.send(&Request::Menu(view.id, menu)).is_ok() {
             *view.chosen.borrow_mut() = Some((serial, chosen));

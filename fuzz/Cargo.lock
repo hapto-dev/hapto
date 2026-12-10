@@ -140,7 +140,6 @@ name = "hapto-host"
 version = "0.1.0"
 dependencies = [
  "hapto-audio",
- "hapto-bridge",
  "hapto-learn",
  "hapto-macros",
  "hapto-midi",

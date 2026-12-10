@@ -135,7 +135,7 @@ impl Menu for HostMenu {
                 continue;
             }
             let entry = if has(kIsSeparator as int32) {
-                MenuItem::Separator {}
+                MenuItem::Separator
             } else {
                 MenuItem::Item {
                     id: format!("{HOST}{index}"),
@@ -248,7 +248,7 @@ fn flatten(items: &[MenuItem], added: &mut Vec<(IContextMenuItem, bool)>, tags: 
                 let tag = int32::try_from(tags.add(id.clone())).unwrap_or(int32::MAX);
                 added.push(entry(text, item_flags(*enabled, *checked), Some(tag)));
             }
-            MenuItem::Separator {} => added.push(entry("", kIsSeparator as int32, None)),
+            MenuItem::Separator => added.push(entry("", kIsSeparator as int32, None)),
             MenuItem::Submenu { text, items } => {
                 added.push(entry(text, kIsGroupStart as int32, None));
                 flatten(items, added, tags);

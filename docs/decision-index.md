@@ -2702,8 +2702,7 @@ move its line here; when a decision gains code, add one.
 - `crates/params/src/declare.rs`: `FloatDecl::with_learnable`, `BoolDecl::with_learnable`, `ChoiceDecl::with_learnable`
 - `crates/macros/src/lib.rs`: `OPTIONS`
 - `crates/learn/src/mappings.rs`: `Learn::is_target`, `Learn::takes`, `LearnError::NotLearnable`
-- `crates/host/src/menu.rs`: module, `HostMenus`, `ContextMenu`, `ContextMenu::popup`, `Menus`, `Menu`, `Tags`
-- `crates/host/Cargo.toml`: `hapto-bridge`
+- `crates/host/src/menu.rs`: module, `HostMenus`, `ContextMenu`, `ContextMenu::popup`, `MenuItem`, `Menus`, `Menu`, `Tags`
 - `crates/host/src/vst3/menu.rs`: module, `ViewMenus`, `HostMenu`, `HostMenu::item`, `HostMenu::count`, `entry`, `item_flags`, `Target`
 - `crates/host/src/boundary/system_menu.rs`: module, `SystemMenu`, `SystemMenu::menu`, `Popup`, `Window`, `append`, `flags`, `label`, `make_menu`
 - `crates/host/src/boundary/classes.rs`: module, `class`, `module_token`
@@ -2711,7 +2710,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/editor.rs`: `EditorParts::with_learn`, `EditorParts::has_learn`
 - `crates/host/src/parts.rs`: `Driver::with_learn`, `Driver::learn_link`, `LearnLink`, `LearnLink::with`
 - `crates/webview/src/lib.rs`: `Page::with_learn_texts`, `LearnTexts`
-- `crates/webview/src/menus.rs`: module, `Popups`, `ParamMenus`, `ParamMenus::answer`, `ParamMenus::runner`, `ParamMenus::learn_items`, `run_ours`, `own`
+- `crates/webview/src/menus.rs`: module, `Popups`, `ParamMenus`, `ParamMenus::answer`, `ParamMenus::runner`, `ParamMenus::learn_items`, `run_ours`, `own`, `page_item`
 - `crates/webview/src/native.rs`: `Native`, `Native::tick`, `ParamLearn`, `ParamLearn::state`, `PartsLearning`, `armed`
 - `crates/webview/src/editor.rs`: `EditorPopups`, `EditorPopups::system_menu`, `EditorPopups::open_in`
 - `crates/webview/src/wire.rs`: `Request::Menu`, `FromHelper::Chosen`, `Menu`

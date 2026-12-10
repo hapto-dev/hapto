@@ -258,8 +258,8 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use hapto_bridge::{BoundValues, MenuItem};
-    use hapto_host::{Chosen, ContextMenu, HostMenus, Menu, Menus, Parts};
+    use hapto_bridge::BoundValues;
+    use hapto_host::{Chosen, ContextMenu, HostMenus, Menu, MenuItem, Menus, Parts};
 
     use super::*;
     use crate::fixtures::{READY, engine_panel, listener, meter, panel};
@@ -574,11 +574,7 @@ mod tests {
         let reset = page_reset();
         assert_eq!(
             popups.shown(),
-            [(
-                12.5,
-                40.25,
-                vec![learn, forget, MenuItem::Separator {}, reset]
-            )]
+            [(12.5, 40.25, vec![learn, forget, MenuItem::Separator, reset])]
         );
         assert_eq!(
             *posted.0.borrow(),
@@ -738,7 +734,7 @@ mod tests {
             [(
                 12.5,
                 40.25,
-                vec![learn, forget, MenuItem::Separator {}, page_reset()]
+                vec![learn, forget, MenuItem::Separator, page_reset()]
             )]
         );
         assert!(popups.shown().is_empty(), "the system's menu stays down");
