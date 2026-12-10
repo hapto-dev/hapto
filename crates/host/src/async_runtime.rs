@@ -20,8 +20,11 @@
 //! such waiters run, because they hold every thread and what they wait for
 //! stays queued behind them. So the wait belongs in an async command, which
 //! awaits each piece without holding a thread. The functions of `tokio::fs`
-//! and tokio's `block_in_place` take threads from the same eight, so they
-//! wait behind long blocking work too.
+//! take threads from the same eight, so they wait behind long blocking work
+//! too. tokio's `block_in_place` runs its closure at once, but it hands the
+//! other tasks of the worker that calls it to another thread from the same
+//! eight, so those tasks can wait behind long blocking work until the closure
+//! ends.
 //!
 //! An async command runs on the runtime already, so its code may call tokio's
 //! own functions, such as `tokio::time::sleep`, and crates built on tokio work
