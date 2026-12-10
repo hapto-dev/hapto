@@ -147,6 +147,7 @@ dependencies = [
  "hapto-session",
  "hapto-ump",
  "hapto-undo",
+ "libc",
  "loom",
  "objc2",
  "objc2-app-kit",
@@ -154,7 +155,9 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "tokio",
  "ts-rs",
+ "windows-sys",
  "x11rb",
 ]
 
@@ -555,6 +558,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "tokio"
+version = "1.54.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+dependencies = [
+ "pin-project-lite",
 ]
 
 [[package]]

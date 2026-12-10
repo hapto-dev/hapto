@@ -6,11 +6,13 @@
 //! ([`EditorParts::call`](crate::EditorParts::call)), and the call waits for
 //! the plugin's next tick, which runs it with the plugin borrowed mutably,
 //! after Hapto's own tick and before [`Plugin::idle`](crate::Plugin::idle).
-//! A command returns at once. The standalone app writes the
-//! page's TypeScript for the commands from the same table
-//! ([`Commands::typescript`]).
+//! A plain command returns at once, and an async one's future runs on the
+//! [runtime](crate::async_runtime) and answers the call when it ends. The
+//! standalone app writes the page's TypeScript for the commands from the same
+//! table ([`Commands::typescript`]).
 
 mod calls;
+mod channel;
 #[doc(hidden)]
 pub mod private;
 mod refusals;
@@ -20,11 +22,13 @@ use std::fmt::Write as _;
 use serde_json::Value as Json;
 
 pub(crate) use calls::CallQueue;
+pub use calls::Reply;
 #[cfg(hapto_editor)]
 pub(crate) use calls::run_calls;
+pub use channel::{Channel, SendError};
 
 use crate::Plugin;
-use private::TypeScript;
+use private::{Begun, Context, Task, TypeScript};
 
 /// The commands of a plugin's page: the functions of the impl block that
 /// [`commands`](crate::commands) marks.
@@ -40,7 +44,7 @@ use private::TypeScript;
 ///
 /// ```
 #[doc = include_str!("../doc/commands.rs")]
-/// use hapto_host::{Commands, Plugin};
+/// use hapto_host::{Commands, Driver, Plugin};
 /// use serde_json::json;
 ///
 /// struct Panel {
@@ -71,12 +75,15 @@ use private::TypeScript;
 /// let rename = "rename: { args: { name: string }; returns: null };";
 /// assert!(module.contains(rename));
 ///
-/// let mut panel = Panel { name: String::new() };
+/// let (params, parts) = Parts::for_plugin::<Panel>()?;
+/// let driver = Driver::of(&parts);
+/// let mut panel = Panel::new(params, parts);
 /// let lead = json!({ "name": "Lead" });
-/// assert_eq!(commands.call(&mut panel, "rename", lead), Ok(json!(null)));
+/// assert_eq!(driver.call(&mut panel, "rename", lead), Ok(json!(null)));
 /// assert_eq!(panel.name, "Lead");
 /// let empty = json!({ "name": "" });
-/// assert!(commands.call(&mut panel, "rename", empty).is_err());
+/// assert!(driver.call(&mut panel, "rename", empty).is_err());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct Commands<P: 'static> {
     list: &'static [Command<P>],
@@ -118,42 +125,46 @@ impl<P: 'static> Commands<P> {
     /// `#[ts(rename = "...")]`.
     pub fn typescript(&self) -> String {
         let mut types = TypeScript::new();
-        let mut out = String::from(
+        let mut interface = String::from(
             "/** The plugin's commands, by name: what each takes and what it returns, for\n    \
              `createHooks<Params, Events, Commands, Values>`. */\n\
              export interface Commands {\n",
         );
         for command in self.list {
             let signature = (command.signature)(&mut types);
-            out.push_str(&jsdoc(command.docs, "  "));
-            let _ = writeln!(out, "  {}: {signature};", command.name);
+            interface.push_str(&jsdoc(command.docs, "  "));
+            let _ = writeln!(interface, "  {}: {signature};", command.name);
         }
-        out.push_str("}\n");
+        interface.push_str("}\n");
+        let mut out = String::new();
+        if types.channels() {
+            out.push_str("import type { Channel } from \"@hapto/page\";\n\n");
+        }
+        out.push_str(&interface);
         for declaration in types.declarations() {
             let _ = write!(out, "\n{declaration}\n");
         }
         out
     }
 
-    /// Calls `command` on `plugin` with `args`, as a page's call does, and
-    /// returns its result. It is for a test, which has no host to tick the
-    /// plugin, and the engine's tick calls a page's command through it too.
-    /// `args` is an object keyed by the command's parameter names, or `null`
-    /// for a command that takes none. [`Commands`] shows one.
-    ///
-    /// # Errors
-    ///
-    /// The text that the page's call would reject with: the command's error,
-    /// or why its arguments don't fit, or that the plugin has no command of
-    /// that name.
-    ///
-    /// # Panics
-    ///
-    /// When the command panics.
-    pub fn call(&self, plugin: &mut P, command: &str, args: Json) -> Result<Json, String> {
-        match self.list.iter().find(|found| found.name == command) {
-            Some(found) => (found.call)(plugin, args),
-            None => Err(format!("the plugin has no command {command:?}")),
+    /// Begins the call of `command` with `args` on `plugin`. A plain command
+    /// runs, and an async one returns its future.
+    pub(crate) fn begin(
+        &self,
+        plugin: &mut P,
+        command: &str,
+        args: Json,
+        cx: &mut Context<P>,
+    ) -> Begun {
+        let Some(found) = self.list.iter().find(|found| found.name == command) else {
+            return Begun::Done(Err(format!("the plugin has no command {command:?}")));
+        };
+        match &found.run {
+            Run::Now(run) => Begun::Done(run(plugin, args, cx)),
+            Run::Later(start) => match start(args, cx) {
+                Ok(task) => Begun::Running(task),
+                Err(error) => Begun::Done(Err(error)),
+            },
         }
     }
 }
@@ -226,32 +237,51 @@ pub trait CommandMethods: Sized + 'static {
 }
 
 /// One command, as [`commands`](crate::commands) writes it: its name, its
-/// doc comment, the call that runs it, and its TypeScript.
+/// doc comment, how it runs, and its TypeScript.
 #[doc(hidden)]
 pub struct Command<P: 'static> {
     name: &'static str,
     docs: &'static str,
-    call: fn(&mut P, Json) -> Result<Json, String>,
+    run: Run<P>,
     signature: fn(&mut TypeScript) -> String,
 }
 
 impl<P: 'static> Command<P> {
-    /// Returns the command named `name`. `call` decodes its arguments, runs it
-    /// on the plugin and encodes its result, or says why it failed, and
-    /// `signature` writes its arguments' and result's TypeScript.
+    /// Returns the command named `name`. `run` decodes its arguments and runs
+    /// it, and `signature` writes its arguments' and result's TypeScript.
     #[doc(hidden)]
     pub const fn new(
         name: &'static str,
         docs: &'static str,
-        call: fn(&mut P, Json) -> Result<Json, String>,
+        run: Run<P>,
         signature: fn(&mut TypeScript) -> String,
     ) -> Self {
         Command {
             name,
             docs,
-            call,
+            run,
             signature,
         }
+    }
+}
+
+/// How a command runs, as [`commands`](crate::commands) writes it.
+#[doc(hidden)]
+pub enum Run<P: 'static> {
+    /// A plain command: it decodes its arguments, runs with the plugin, and
+    /// encodes its result, or says why it failed.
+    Now(fn(&mut P, Json, &mut Context<P>) -> Result<Json, String>),
+    /// An async command: it decodes its arguments at once, or says why they
+    /// don't fit, and returns the future that runs it on the runtime.
+    Later(fn(Json, &mut Context<P>) -> Result<Task, String>),
+}
+
+impl<P: 'static> std::fmt::Debug for Run<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Run::Now(_) => "Now",
+            Run::Later(_) => "Later",
+        })
     }
 }
 

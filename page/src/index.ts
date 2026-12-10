@@ -1,3 +1,4 @@
+export { Channel } from "./channel";
 export { createClient } from "./client";
 export type { BoundParam, BoundValue, Client } from "./client";
 export { useControl } from "./control";

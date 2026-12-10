@@ -37,8 +37,8 @@ use crate::engine::timer::{Source, pump};
 use crate::faults::{thread_faults, written};
 use crate::layout::{AnyLayout, Stereo, Width};
 use crate::{
-    AuCodes, Block, Category, Editor, Feature, ParentWindow, Parts, Plugin, PluginInfo,
-    ProcessSetup, Processor, Size, Status, Tail,
+    AuCodes, Block, Category, Editor, Ended, Feature, ParentWindow, Parts, Plugin, PluginHandle,
+    PluginInfo, ProcessSetup, Processor, Size, Status, Tail,
 };
 
 mod learn;
@@ -111,6 +111,9 @@ struct ProbeState {
     /// Processors dropped, wherever they drop.
     processor_drops: Arc<AtomicU32>,
     panic_in_processor_drop: bool,
+    /// The plugin's handle, which a test sends through after the instance
+    /// ends.
+    handle: Option<PluginHandle<Probe>>,
 }
 
 thread_local! {
@@ -204,7 +207,10 @@ impl Plugin for Probe {
 
     fn new(_: Table, parts: Parts) -> Self {
         // Each test's probe starts afresh, even on a thread another used.
-        probe(|state| *state = ProbeState::default());
+        probe(|state| {
+            *state = ProbeState::default();
+            state.handle = Some(PluginHandle::of(&parts));
+        });
         Probe {
             program: parts.set().program(),
             parts,
@@ -1536,6 +1542,8 @@ fn a_release_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts()
     );
     tick();
     assert_eq!(probe(|state| state.idles), 0, "nor ticked after");
+    let handle = probe(|state| state.handle.clone()).expect("the plugin's handle");
+    assert_eq!(handle.post(|_| ()), Err(Ended), "the instance has ended");
 }
 
 #[test]
@@ -1659,6 +1667,8 @@ fn a_release_inside_a_tick_leaks_what_the_tick_still_uses() {
     assert_eq!(probe(|state| state.drops), 0, "and leaked");
     tick();
     assert_eq!(probe(|state| state.idles), 1, "and ticks no more");
+    let handle = probe(|state| state.handle.clone()).expect("the plugin's handle");
+    assert_eq!(handle.post(|_| ()), Err(Ended), "the instance has ended");
     assert_eq!(thread_faults(), faults);
 }
 

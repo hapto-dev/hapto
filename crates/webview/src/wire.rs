@@ -435,7 +435,7 @@ mod tests {
         round_trip(&[
             FromHelper::Opened(page),
             FromHelper::Failed(page, String::from("the host's window is gone")),
-            FromHelper::Message(page, String::from(r#"{"type":"ready","protocol":4}"#)),
+            FromHelper::Message(page, String::from(r#"{"type":"ready","protocol":5}"#)),
             FromHelper::Closed(page),
             FromHelper::Stopped(String::from("GTK did not start")),
         ]);

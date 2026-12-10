@@ -2,13 +2,16 @@
 //! [`Editor`] trait, which knows no toolkit, its [`Size`], and the
 //! [`EditorParts`] that a plugin makes it from.
 
+use std::cell::RefCell;
 use std::error::Error;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use hapto_params::UiParams;
 use serde_json::Value as Json;
 
 use crate::commands::CallQueue;
+use crate::ipc::Reply;
 use crate::{ParentWindow, Parts, PluginInfo};
 
 /// A size in logical pixels: at a scale of 1, as many as the screen's; at 2,
@@ -207,7 +210,7 @@ impl EditorParts {
         EditorParts {
             info: *parts.info(),
             ui: parts.ui().clone(),
-            calls: Rc::new(CallQueue::default()),
+            calls: Rc::new(CallQueue::new(Arc::clone(parts.mailbox()))),
         }
     }
 
@@ -223,33 +226,32 @@ impl EditorParts {
     }
 
     /// Calls the plugin's command `command` with `args`, and hands its
-    /// result to `answer`: the value as JSON, or the text of what went wrong.
+    /// result, and the messages of the channels that `args` names, to
+    /// `reply`. A closure that takes the result is a [`Reply`].
     ///
     /// The call waits for the plugin's next tick, which runs it with the
     /// plugin borrowed mutably after Hapto's own tick and before
     /// [`Plugin::idle`](crate::Plugin::idle), so the plugin's idle sees what
-    /// it did. `answer` runs then. `args` is an object keyed by the command's
-    /// parameter names, or `null` for a command that takes none. The commands
-    /// are those that [`Plugin::COMMANDS`](crate::Plugin::COMMANDS) names, and
-    /// a name that isn't one is answered with an error. A call that is still
-    /// waiting when the instance ends never runs, and `answer` is dropped with
-    /// the last of the editor's parts.
+    /// it did. A plain command's result reaches `reply` then, and an async
+    /// command's at the first tick after its future ends. `args` is an object
+    /// keyed by the command's parameter names, or `null` for a command that
+    /// takes none. The commands are those that
+    /// [`Plugin::COMMANDS`](crate::Plugin::COMMANDS) names, and a name that
+    /// isn't one is answered with an error. A call that is still waiting or
+    /// running when the instance ends is never answered, and `reply` is
+    /// dropped with the last of the editor's parts.
     ///
     /// The page's editor in `hapto-webview` calls the plugin's commands this
     /// way for its page.
-    pub fn call(
-        &self,
-        command: &str,
-        args: Json,
-        answer: impl FnOnce(Result<Json, String>) + 'static,
-    ) {
-        self.calls.push(command, args, Box::new(answer));
+    pub fn call(&self, command: &str, args: Json, reply: impl Reply) {
+        self.calls.push(command, args, Rc::new(RefCell::new(reply)));
     }
 
-    /// Whether one of the plugin's commands is running now. A command may
-    /// run a message loop of its own, such as a file dialog's, and the
-    /// editor's messages then arrive inside it, so an editor that would take
-    /// the keyboard from such a dialog checks this first.
+    /// Whether one of the plugin's commands, or a closure that one of its
+    /// [handles](crate::PluginHandle) sent, is running now. Either may run a
+    /// message loop of its own, such as a file dialog's, and the editor's
+    /// messages then arrive inside it, so an editor that would take the
+    /// keyboard from such a dialog checks this first.
     pub fn in_command(&self) -> bool {
         self.calls.running()
     }

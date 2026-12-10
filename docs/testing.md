@@ -265,7 +265,8 @@ A debug build also checks the locking half.
 thread until its guard drops. These assert the mark is absent:
 
 - every call that locks (`Value`, `List`, `Session`, `Load::restore`, the load
-  hold that undo replays take);
+  hold that undo replays take, a `PluginHandle`'s sends, and a `Channel`'s
+  sends, its `is_closed` until its page is gone and its last clone's drop);
 - the handles a set hands out once (`ParamSet::take_ui`,
   `ParamSet::take_host_event_drain`);
 - the drops of `AudioParams`, `LearnAudio`, `HostEventDrain` and the typed
@@ -429,6 +430,9 @@ that something does not happen, or it runs a real timer.
 - `a_thread_that_never_ends_is_left_running_once_the_wait_is_over`
   (`crates/midi-devices/src/thread.rs`) waits 100 ms for a thread that never
   ends, to check that the wait gives up and leaves it running.
+- `a_command_that_never_ends_fails_its_call_once_the_wait_is_over`
+  (`crates/host/src/parts.rs`) waits 100 ms for a command whose future never
+  ends, to check that `Driver::call`'s wait gives up and names the command.
 - `the_timer_ends_a_wait_no_earlier_than_asked`
   (`crates/midi-devices/src/windows_backend/signal/tests.rs`) runs an output
   thread's high-resolution timer for 3 ms, twenty times, and checks that no

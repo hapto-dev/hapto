@@ -161,3 +161,42 @@ struct ErrorWithNoText;
 /// # }
 /// ```
 struct NoMarkedBlock;
+
+/// A handle of another plugin as a command's parameter, which Hapto can't
+/// pass in, because the command's own plugin is the one it reaches.
+///
+/// ```compile_fail,E0277
+#[doc = include_str!("../../doc/commands.rs")]
+/// # use hapto_host::{Commands, Plugin, PluginHandle};
+/// struct Panel;
+/// struct Other;
+///
+/// #[hapto_host::commands]
+/// impl Panel {
+///     fn keep(plugin: PluginHandle<Other>) {
+///         drop(plugin);
+///     }
+/// }
+/// # impl Plugin for Panel {
+/// #     const COMMANDS: Commands<Self> = Commands::methods();
+/// #     rest_of_plugin!(Panel);
+/// # }
+/// ```
+///
+/// ```
+#[doc = include_str!("../../doc/commands.rs")]
+/// # use hapto_host::{Commands, Plugin, PluginHandle};
+/// struct Panel;
+///
+/// #[hapto_host::commands]
+/// impl Panel {
+///     fn keep(plugin: PluginHandle<Self>) {
+///         drop(plugin);
+///     }
+/// }
+/// # impl Plugin for Panel {
+/// #     const COMMANDS: Commands<Self> = Commands::methods();
+/// #     rest_of_plugin!(Panel);
+/// # }
+/// ```
+struct HandleOfAnother;

@@ -83,7 +83,13 @@ reading how Hapto works inside, start with
   knows no toolkit, made from the `EditorParts` that the engine keeps for the
   instance. The commands that a plugin's page calls are its methods
   (`commands.rs`), whose calls wait in the editor's parts for the engine's tick,
-  which runs them (`commands/calls.rs`). `engine/editor.rs` drives an editor for
+  which runs them (`commands/calls.rs`). An async command's future runs on the
+  tokio runtime that `async_runtime.rs` starts, and reaches the plugin through a
+  `PluginHandle` (`handle.rs`), whose closures the tick runs after the page's
+  calls. Those closures, its result and its channels' messages
+  (`commands/channel.rs`, exported from `ipc.rs`) return to the main thread
+  through the instance's mailbox (`mailbox.rs`), which its release closes.
+  `engine/editor.rs` drives an editor for
   each view a host asks for, and the VST3 exporter's view is `vst3/view.rs`,
   with each system's
   window type in a file of its own in `vst3/view/`. The Audio Units
@@ -378,7 +384,8 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   both back at deactivation. An activation ticks the parts first, so a load the
   host made just before it is applied when the plugin builds, and plays from the
   first block. A tick, about 60 times a second, ticks the parts the plugin
-  keeps, then calls `Plugin::idle`, then tells the host of the plugin's
+  keeps, then runs the page's calls and the closures that the plugin's handles
+  sent, then calls `Plugin::idle`, then tells the host of the plugin's
   [edits](docs/glossary.md#edit) and of state it does not list that changed,
   then ticks each open editor ([a plugin's editor][editor]); no editor runs a
   timer of its own. A page's messages arrive on this thread too, from its
@@ -397,6 +404,14 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   write may arrive here, and so may the C interface's `get`, which the JUCE
   adapter's parameter reads call there ([the C interface][cabi]). The audio
   thread reads parameter values straight from the set's atomic cells.
+- Hapto's runtime: two worker threads and at most eight blocking threads for
+  each plugin binary, which run the async commands' futures and the work that
+  they start (`async_runtime.rs`). They never touch the plugin, which they reach
+  through a handle whose closures run at the tick
+  ([long work as async commands][async]). They run until the process ends, so
+  on Windows and Linux the runtime's start pins a VST3 module or a build for
+  the C interface (`engine/module.rs`), which Windows would otherwise unload
+  under them.
 - Any but audio: the host's save and load, and its text and query calls. Save
   and load go through `SavedState`. Text and query calls read the declarations,
   the parameter store, and the latency, tail and layout the main thread last
@@ -443,6 +458,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 
 [applies]: docs/decisions.md#d13-when-a-session-restore-applies
 [cabi]: docs/decisions.md#d62-the-c-interface-for-the-juce-adapter
+[async]: docs/decisions.md#d127-long-work-as-async-commands
 [clock]: docs/decisions.md#d52-who-makes-the-restoreclock
 [editor]: docs/decisions.md#d100-a-plugins-editor-and-its-tick
 [faults]: docs/decisions.md#d75-making-a-caught-fault-visible

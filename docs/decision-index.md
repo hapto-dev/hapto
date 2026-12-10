@@ -1918,9 +1918,9 @@ move its line here; when a decision gains code, add one.
 - `crates/macros/src/lib.rs`: `commands`, `combine`
 - test `crates/macros/src/commands/tests.rs`: `each_signature_that_no_command_can_have_is_refused_with_its_reason`, `each_parameter_result_or_item_that_no_command_can_have_is_refused_with_its_reason`, `an_attribute_that_a_condition_adds_to_a_command_is_no_refusal`, `the_attribute_takes_no_arguments_and_goes_on_the_plugins_own_block`, `a_refused_block_is_kept_as_written_with_no_commands_and_no_check`, `a_block_that_compiles_is_checked_unless_it_is_generic`, `a_doc_line_loses_its_one_space_and_a_block_comment_its_stars`
 - `crates/host/src/lib.rs`: `commands`
-- `crates/host/src/commands.rs`: module, `Commands`, `Commands::NONE`, `Commands::methods`, `Commands::names`, `Commands::typescript`, `Commands::call`, `named`, `CommandMethods`, `Command`, `Command::new`, `jsdoc`
+- `crates/host/src/commands.rs`: module, `Commands`, `Commands::NONE`, `Commands::methods`, `Commands::names`, `Commands::typescript`, `named`, `CommandMethods`, `Command`, `Command::new`, `jsdoc`
 - `crates/host/doc/commands.rs`: module
-- `crates/host/src/commands/private.rs`: module, `Args`, `Args::none`, `Args::new`, `Args::take`, `Args::finish`, `ResultKind`, `ValueKind`, `AsResult::encode`, `AsResult::returns`, `AsValue::encode`, `AsValue::returns`, `TypeScript`, `TypeScript::of`, `escape_docs`
+- `crates/host/src/commands/private.rs`: module, `Args`, `Args::new`, `Args::take`, `Args::finish`, `ResultKind`, `ValueKind`, `AsResult::encode`, `AsResult::returns`, `AsValue::encode`, `AsValue::returns`, `TypeScript`, `TypeScript::of`, `escape_docs`
 - `crates/host/src/commands/calls.rs`: module, `CallQueue`, `CallQueue::push`, `CallQueue::running`, `run_calls`
 - `crates/host/src/plugin.rs`: `Plugin::COMMANDS`
 - `crates/host/src/editor.rs`: `EditorParts::call`, `EditorParts::in_command`
@@ -1943,6 +1943,45 @@ move its line here; when a decision gains code, add one.
 - test `crates/bridge/tests/dispatcher.rs`: `a_call_goes_to_the_plugins_side_and_its_answer_is_posted_at_the_next_tick`, `an_answer_comes_after_the_changes_that_its_tick_posts`, `with_no_calls_each_call_is_answered_with_an_error`
 - test `crates/webview/tests/hidden_window/page.rs`: `Probe::seen`
 - test `examples/gain/tests/gain.rs`: `the_page_s_learn_command_arms_learn_and_idle_shows_it`
+
+### D127. Long work as async commands
+
+[Record section](decisions.md#d127-long-work-as-async-commands)
+
+- `crates/host/src/async_runtime.rs`: module, `spawn`, `spawn_blocking`, `JoinHandle`, `JoinHandle::abort`, `JoinError`, `Why`, `enter`, `MAX_BLOCKING_THREADS`, `runtime`, `builder`
+- test `crates/host/src/async_runtime.rs`: `blocking_work_runs_on_at_most_eight_threads_at_once`
+- `crates/host/src/engine/module.rs`: module, `keep_loaded`
+- `crates/host/src/mailbox.rs`: module, `Returned`, `Mailbox`, `Mailbox::check`, `Mailbox::post`, `Mailbox::send_back`, `Mailbox::take_steps`, `Mailbox::take_returned`, `Mailbox::number`, `Mailbox::track`, `Mailbox::untrack`, `Mailbox::is_closed`, `Mailbox::wake_on_arrival`, `Mailbox::close`, `WakeOnArrival`, `Closable`, `lock`
+- `crates/host/src/handle.rs`: module, `run_posted`, `PluginHandle`, `PluginHandle::of`, `PluginHandle::with`, `PluginHandle::post`, `downcast`, `Ended`
+- test `crates/host/src/handle.rs`: `closures_run_in_the_order_sent_and_one_sent_while_they_run_waits`, `a_closure_still_waiting_when_the_instance_ends_never_runs`, `a_panic_with_nothing_waiting_for_it_is_the_ticks`, `a_handle_of_another_plugin_is_refused_where_it_is_made`, `a_handle_or_a_channel_is_refused_on_the_audio_thread`
+- `crates/host/src/ipc.rs`: module
+- `crates/host/src/commands/channel.rs`: module, `Channel`, `Channel::send`, `Channel::is_closed`, `Channel::open`, `Opened`, `Opened::close`, `SendError`, `ChannelArg`, `ChannelText`
+- test `crates/host/src/commands/channel.rs`: `a_message_that_does_not_encode_fails_and_the_end_of_the_instance_fails_the_rest`
+- `crates/host/src/commands/calls.rs`: `Reply`, `Reply::message`, `CallQueue::start`, `CallQueue::spawn`, `CallQueue::deliver`, `CallQueue::route`, `panicked`, `run_calls`, `Caught`
+- `crates/host/src/commands/private.rs`: `Task`, `Begun`, `Context`, `Opening`, `signature`, `HandleKind`, `OwnHandle`, `ChannelKind`, `JsonKind`, `AsHandle::take`, `AsChannel::take`, `AsJson::take`
+- `crates/host/src/commands/refusals.rs`: `HandleOfAnother`
+- `crates/host/src/commands.rs`: `Run`, `Commands::begin`
+- `crates/host/src/parts.rs`: `Parts::mailbox`, `Driver::call`, `Driver::messages`, `Driver::run_posted`, `Driver::listen`, `Driver::hear`, `Driver::drive`, `Heard`, `raise`, `Unpark`, `PATIENCE`
+- test `crates/host/src/parts.rs`: `a_command_that_never_ends_fails_its_call_once_the_wait_is_over`
+- `crates/host/src/editor.rs`: `EditorParts::call`, `EditorParts::in_command`
+- `crates/host/src/engine/mod.rs`: `Engine::tick`, `Engine::run_posted`, `Engine::release`
+- `crates/host/src/faults.rs`: `Fault::PostedPanic`
+- test `crates/host/src/cabi/tests.rs`: `an_instance_bound_to_no_thread_runs_what_its_handle_sends_at_its_tick`, `an_instance_bound_to_its_thread_runs_what_its_handle_sends_at_its_tick`
+- test `crates/host/src/vst3/tests.rs`: `a_release_inside_a_tick_leaks_what_the_tick_still_uses`, `a_release_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`
+- test `crates/host/src/vst3/tests/run_loop.rs`: `PanicsOnDrop`, `a_panic_as_a_waiting_closure_drops_leaves_the_rest_of_the_release_to_run`, `panics_as_two_waiting_closures_drop_each_count_and_the_release_still_runs`, `a_release_under_the_audio_thread_s_mark_closes_the_mailbox_and_runs_on`
+- `crates/macros/src/commands.rs`: `expand`, `Shape`, `Shape::read`, `Command::now`, `Command::later`, `Command::decode`, `Command::signature`, `own`
+- test `crates/macros/src/commands/tests.rs`: `an_async_command_runs_later_and_a_plain_one_now`
+- `crates/bridge/src/protocol.rs`: `PROTOCOL_VERSION`, `NativeMessage::Channel`, `NativeMessage::ChannelEnd`
+- `crates/bridge/src/dispatcher.rs`: `Call`, `Outgoing`, `Channels`, `Channels::message`, `Channels::end`, `Dispatcher::live`, `Dispatcher::set_live`
+- test `crates/bridge/tests/dispatcher.rs`: `a_calls_channel_messages_go_in_order_with_its_reply_and_after_it`, `a_channel_message_for_a_page_session_that_ended_is_dropped_and_says_so`, `a_channel_of_a_page_session_that_was_ended_takes_nothing`, `a_channel_of_a_dispatcher_that_was_dropped_takes_nothing`
+- `crates/webview/src/native.rs`: `PageReply`
+- test `crates/webview/src/native.rs`: `a_channels_messages_reach_the_page_and_close_once_its_dispatcher_is_gone`
+- `page/src/channel.ts`: module, `Channel`, `deliverToChannel`, `endChannel`
+- `page/src/ids.ts`: module, `nextFreeId`
+- `page/src/client.ts`: `createClient`
+- test `page/test/channel.test.ts`: `takes the command's messages in order, before the call resolves`, `stays open after the call until the native side ends it`, `a message before the snapshot is an earlier page's, and reaches no channel`
+- `.github/workflows/ci.yml`: `The engine with the C interface alone`
+- test `crates/host/tests/async_commands.rs`: `a_load_streams_its_progress_decodes_away_and_keeps_at_a_tick`, `a_plain_commands_messages_reach_the_page_before_its_result`, `a_channel_kept_past_the_result_still_reaches_the_page`, `a_channel_whose_page_is_gone_closes_and_its_sends_fail`, `a_closure_at_the_tick_runs_as_a_command_does`, `a_reply_that_is_a_closure_closes_the_channels_it_cannot_take`, `a_panic_before_a_wait_in_a_closure_or_in_a_posted_closure_counts_a_fault`, `a_closure_sent_after_the_instance_ended_returns_ended`, `the_end_of_the_instance_aborts_its_async_commands`, `a_thread_of_the_plugins_own_sends_its_tick_a_closure`, `a_test_drives_an_async_command_through_the_instances_own_mailbox`, `a_closures_panic_reaches_the_test_that_runs_it`, `a_handle_is_no_argument_and_a_channel_is_typed_by_its_messages`, `a_channel_argument_that_is_no_channel_fails_the_call_and_says_so`, `a_handle_made_for_another_plugin_is_refused_with_both_names`
 
 ## Parameters
 

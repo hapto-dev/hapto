@@ -1,8 +1,10 @@
 // The page's connection to the native side: caches parameter and value state,
 // sends writes as protocol messages, and correlates invoke replies.
 
+import { deliverToChannel, endChannel } from "./channel";
 import { PROTOCOL_VERSION, type NativeMessage, type ParamState, type ValueState } from "./generated/protocol";
 import { heldQueue, type ComputedWrite, type ParamWrite, type ValueWrite } from "./held";
+import { nextFreeId } from "./ids";
 import { malformed, reasonOf, versionOf } from "./native";
 import type { Transport } from "./transport";
 
@@ -128,19 +130,6 @@ function add<K, V>(map: Map<K, Set<V>>, key: K, value: V): () => void {
   };
 }
 
-// Call ids are u32 on the wire. The next one wraps past the top, and skips any
-// id still waiting for its reply.
-const CALL_ID_LIMIT = 0x1_0000_0000;
-
-/** The call id after `last` that is not waiting for a reply. */
-export function nextFreeCall(last: number, waiting: (call: number) => boolean): number {
-  let call = last;
-  do {
-    call = (call + 1) % CALL_ID_LIMIT;
-  } while (waiting(call));
-  return call;
-}
-
 function mismatch(native: number, why: string): Error {
   return new Error(`protocol mismatch: native side speaks ${native}, page speaks ${PROTOCOL_VERSION}: ${why}`);
 }
@@ -257,6 +246,14 @@ export function createClient(transport: Transport): Client {
         else call.reject(new Error(message.result.message));
         return;
       }
+      // A channel's message that arrives before the snapshot belongs to the
+      // page that was here before a reload, as a reply then does.
+      case "channel":
+        if (ready) isolate(() => deliverToChannel(message.channel, message.message));
+        return;
+      case "channelEnd":
+        if (ready) endChannel(message.channel);
+        return;
       case "event":
         for (const handler of [...(eventHandlers.get(message.name) ?? [])]) {
           isolate(() => handler(message.payload));
@@ -329,7 +326,7 @@ export function createClient(transport: Transport): Client {
     invoke(command, args) {
       if (failed) return Promise.reject(failed);
       if (disposed) return Promise.reject(new Error("client disposed"));
-      const call = nextFreeCall(nextCall, (id) => pending.has(id));
+      const call = nextFreeId(nextCall, (id) => pending.has(id));
       nextCall = call;
       return new Promise((resolve, reject) => {
         const message = { type: "invoke", call, command, args } as const;

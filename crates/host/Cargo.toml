@@ -35,7 +35,7 @@ features = ["equalizer"]
 vst3 = ["dep:vst3", "dep:windows-sys", "dep:libc"]
 # The C ABI and generated header the JUCE adapter (AU, AUv3, AAX, hosting)
 # is driven by.
-cabi = []
+cabi = ["dep:windows-sys", "dep:libc"]
 # Audio Units (AUv2), natively in Rust, on macOS: parameters, state, MIDI in,
 # and the editor as the component's Cocoa view. Elsewhere it builds nothing.
 au = [
@@ -78,6 +78,9 @@ serde_json.workspace = true
 # The TypeScript of the plugin's commands, which the standalone app writes for
 # the page.
 ts-rs.workspace = true
+# The runtime that runs the plugin's async commands, and the one-shot channel
+# that returns a closure's result from the plugin's tick.
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
 vst3 = { workspace = true, optional = true }
 # The host's window an editor opens in, as every toolkit takes one.
 raw-window-handle.workspace = true
@@ -91,7 +94,7 @@ windows-sys = { workspace = true, optional = true, features = [
 ] }
 
 # The test host's windows on Linux, and the loader's call that keeps a VST3
-# module loaded.
+# module or a build for the C interface loaded.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
@@ -142,6 +145,10 @@ objc2-foundation.workspace = true
 # A plugin's commands, which the standalone exporter's tick runs.
 [[test]]
 name = "commands"
+required-features = ["standalone"]
+
+[[test]]
+name = "async_commands"
 required-features = ["standalone"]
 
 # The Audio Units view's tests, which run on the main thread, because AppKit

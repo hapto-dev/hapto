@@ -2034,6 +2034,138 @@ owner accepted that, because the tick tells the page what the command changed,
 so a control ends on what the plugin holds, and the docs now say that a page
 awaits a call when a write must follow it.
 
+### D127. Long work as async commands
+
+[The decision](decisions.md#d127-long-work-as-async-commands)
+
+Queued on 2026-12-07 as P12, when the owner chose to ship P10 with plain
+commands only, after a `Task` of work then steps was built and dropped. The
+queue's plan was a main-thread executor of Hapto's own, polled at the plugin's
+tick, with a context named `Cx`.
+
+On 2026-12-07, before the build, the owner asked that Hapto not solve again what
+Tauri has solved, and chose with Tauri's answers in hand. Tauri runs a plain
+command on the main thread and spawns an async one on its tokio runtime, which
+an app may replace, reaches the main thread with
+`AppHandle::run_on_main_thread`, and streams progress through `ipc::Channel`,
+which the page makes and passes as an argument. The owner chose these:
+
+- An async command's future runs on a tokio runtime, as Tauri's does, in place
+  of the planned main-thread executor.
+- Progress streams through a `Channel<T>`, as Tauri's does, in this change, in
+  place of a later one or of bound values alone.
+- The handle is `PluginHandle<Self>`, after Tauri's `AppHandle`, in place of
+  `Cx<Self>`.
+
+The owner then asked how often a plugin's author would type `PluginHandle`, and
+whether `Cx` would be cleaner. It is typed once in each async command's
+signature and once where a thread keeps one, and the code that uses it reads the
+variable's own name, as a Tauri command's `app: AppHandle` does, so the name
+stayed. The macro knows the handle and a channel by their types rather than by
+their written names, as Tauri knows `AppHandle` and `State` through a trait, so
+an alias of either works.
+
+On 2026-12-07 three reviewers audited the change before its pull request, one
+each for correctness, design and docs, and code quality and tests. They found
+that a plain command's channel messages reached the page after its result, that
+the editor's parts said no command ran while a handle's closure did, and that a
+channel went on queuing messages for an editor that the host had closed while
+its sends never failed. They found that a release from inside a tick never
+closed the mailbox, that `Commands::call` gave a command a handle that ended
+with the call and never ran a kept handle's closures, that `JoinError` dropped
+the panic's message, and that one test could fail on a slow machine. All were
+fixed, and the mailbox and the queue of what returns to the main thread became
+one closable list each in one mailbox for each instance. The owner chose these:
+
+- Tests call a command through `Driver::call`, on the instance's own mailbox, in
+  place of `Commands::call`, as Tauri tests through a mock app that holds the
+  real state.
+- The channel is `hapto_host::ipc::Channel`, as Tauri's is
+  `tauri::ipc::Channel`, in place of a channel at the top level beside the MIDI
+  channel.
+- The runtime takes two worker threads, in place of one for each core, because a
+  host runs many plugins in one process.
+- The end of an instance aborts its async commands, in place of letting them run
+  to their end.
+
+On 2026-12-07 a second round of three reviewers audited the change after those
+fixes. All three found that an engine bound to no thread, which the C interface
+makes for a `Send` plugin, never ran the closures that the plugin's handles
+sent. They also found that a test's channel kept its messages where nothing read
+them, that a call of `Driver::call` made inside another cleared the outer call's
+waker, that the tick still ran the closures that it had taken after a release
+from inside one of them, and that a send's error on a closed page threw away a
+load whose `?` met it. They found that two of the first round's fixes had no
+test that failed without them, that one test passed for the wrong reason, and
+several smaller things. All were fixed, and CI now runs the host's unit tests
+built with the C interface alone. The owner chose these:
+
+- A send succeeds and drops the message once the page is gone, as Tauri's does,
+  and `is_closed` says so for a stream, in place of a send that fails.
+- A test takes a channel's messages with `Driver::messages`, in place of a call
+  that drops them.
+
+A review of the pull request, on 2026-12-09, found that a build for the C
+interface never pinned its module, so a host that unloaded it once the runtime
+had started would crash as the runtime's threads went on. It found that
+`spawn_blocking` could start up to 512 threads in the host's process, and that a
+panic in the drop of a value that a waiting closure captured skipped the rest of
+a release, so the plugin went on ticking and never dropped. It found that
+nothing checked that a handle's or a channel's sends stayed off the audio
+thread, that `Driver::call` waited without a bound, and that the runtime's doc
+stated that macOS unloads no module while the module's doc kept it open. All
+were fixed. Starting the runtime now pins a build for the C interface on Windows
+and Linux. On Windows a probe checked it: a DLL that linked the static library
+stayed loaded after `FreeLibrary`. Whether it stays loaded on Linux is not
+checked. Blocking work runs on at most eight threads, and the release closes the
+mailbox in a guard of its own. A debug build panics at a send under the
+audio-thread mark, and `Driver::call` fails a command that hasn't ended within
+ten seconds. The module's doc now says that macOS never unloads one, as a check
+on macOS 26.3 found (D120).
+
+An audit of those fixes, on 2026-12-09, found that a drop that panicked while
+another waiting closure's panic unwound still aborted the host's process. It
+found that `Driver::call`'s doc said a slow machine never fails a test, though
+its ten seconds count the command's own work, and that four docs stated as fact
+that a build for the C interface stays loaded on Linux, which the record kept
+unchecked. It found that the doc of the blocking threads' ceiling didn't say
+that blocking work which waits for other blocking work stalls behind it, and
+smaller things in the docs of the audio-thread check and in the changelog.
+Those were fixed. The close now hands back the waiting closures, and the
+release drops each in a guard of its own.
+
+The same day, the pin was checked on Linux, on Debian 12 with glibc 2.36. With
+the pin, a shared library that linked the static library stayed mapped after
+`dlclose` once the runtime had started. Without it, the library stayed mapped
+too, because glibc keeps a library loaded while a live thread has a
+`thread_local!` value's destructor in it, as the runtime's threads do. So the
+crash that the review of the pull request found is a Windows one, and on glibc
+2.36 the pin makes explicit what the C library already does.
+
+A second audit of those fixes, the same day, found that the close had left its
+own guard when the waiting closures began to drop one at a time. So a close
+that panicked, as a debug build's does on the audio thread, ended the whole
+release, and the timer went on ticking a plugin that never dropped. It found
+that the docs said glibc keeps a library loaded for any thread-local destructor
+in it, though the run behind that had left both of std's kinds. It found that no
+run showed the runtime's threads keeping the library loaded on their own, and
+smaller things in the docs of `block_in_place`, of `Driver::call`'s ten seconds
+and of the calls that lock. Those were fixed, and the close runs in a guard
+again.
+
+The audit's own runs, on the same system, left std's two kinds of destructor
+apart. A `thread_local!` value's kept the library loaded. The one behind std's
+handle to a thread let `dlclose` unmap it, and the process then crashed as the
+thread ended, as D105 says. A call that started the runtime on a thread that
+ended before the `dlclose` showed that the runtime's threads alone keep the
+library loaded, with the pin and without it.
+
+A third audit, the same day, found that the guarded close still left the
+mailbox open in that debug build. The release went on, but the closures that
+waited dropped later, with the mailbox's last reference and outside any guard.
+The close now makes no check for the audio thread, so a release closes the
+mailbox on whatever thread the host runs it.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

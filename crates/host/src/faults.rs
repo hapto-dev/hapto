@@ -154,12 +154,16 @@ pub(crate) enum Fault {
     /// A MIDI 2.0 controller wasn't bound for learn, because all of the VST3
     /// exporter's pool proxies were in use.
     PoolFull,
+    /// A closure that the plugin sent to its tick through a
+    /// [`PluginHandle`](crate::PluginHandle) panicked, with nothing waiting
+    /// for its result.
+    PostedPanic,
 }
 
 impl Fault {
     /// Every kind, each once, in the order a report lists them. Up to 16 fit
     /// the `u16`s the kinds are kept in.
-    const ALL: [Fault; 12] = [
+    const ALL: [Fault; 13] = [
         Fault::Panic,
         Fault::AudioPanic,
         Fault::WrongThread,
@@ -172,6 +176,7 @@ impl Fault {
         Fault::AudioOutlived,
         Fault::CommandPanic,
         Fault::PoolFull,
+        Fault::PostedPanic,
     ];
 
     fn bit(self) -> u16 {
@@ -220,6 +225,7 @@ impl Fault {
                 "a MIDI 2.0 controller wasn't bound for learn, because all of the 128 proxies \
                  that carry them were in use"
             }
+            Fault::PostedPanic => "a closure that the plugin sent to its tick panicked",
         }
     }
 }
@@ -231,7 +237,7 @@ impl Fault {
 // until the match reads its new place too. The assertion keeps each kind's
 // bit inside the `u16`s that hold them.
 const _: () = {
-    const ALL: [Fault; 12] = Fault::ALL;
+    const ALL: [Fault; 13] = Fault::ALL;
     const FIRST: Fault = ALL[0];
     const SECOND: Fault = ALL[1];
     const THIRD: Fault = ALL[2];
@@ -244,10 +250,11 @@ const _: () = {
     const TENTH: Fault = ALL[9];
     const ELEVENTH: Fault = ALL[10];
     const TWELFTH: Fault = ALL[11];
+    const THIRTEENTH: Fault = ALL[12];
     assert!(Fault::ALL.len() <= u16::BITS as usize);
     match Fault::Panic {
         FIRST | SECOND | THIRD | FOURTH | FIFTH | SIXTH | SEVENTH | EIGHTH | NINTH | TENTH
-        | ELEVENTH | TWELFTH => {}
+        | ELEVENTH | TWELFTH | THIRTEENTH => {}
     }
 };
 

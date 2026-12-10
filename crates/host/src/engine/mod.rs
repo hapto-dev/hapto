@@ -13,7 +13,7 @@
 mod automation;
 #[cfg(hapto_editor)]
 mod editor;
-#[cfg(hapto_editor)]
+#[cfg(hapto_exporter)]
 pub(crate) mod module;
 mod process;
 #[cfg(hapto_native_format)]
@@ -72,7 +72,9 @@ use crate::boundary::{AudioSlot, Lent, MainThread, Refused};
 #[cfg(hapto_editor)]
 use crate::commands::run_calls;
 use crate::faults::{Fault, Faults, report_refused_declarations};
+use crate::handle;
 use crate::layout::Width;
+use crate::mailbox::Mailbox;
 use crate::{
     Driver, LoadError, MAX_EVENTS, MAX_FRAMES, Parts, Plugin, SavedState, Tail, first_width, widths,
 };
@@ -437,6 +439,9 @@ pub(crate) struct Engine<P: Plugin, H> {
     timer_handle: Mutex<Option<Handle>>,
     /// Room for a block's automation, taken by the audio thread only.
     automation: AudioSlot<Automation>,
+    /// What other threads send to the instance's main thread, which a release
+    /// closes on every path.
+    mailbox: Arc<Mailbox>,
     audio: AudioSlot<Option<Active<P::Processor>>>,
     main: MainThread<Main<P, H>>,
 }
@@ -505,6 +510,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // Only what is `Send` is kept here: the parts go to the plugin.
         let set = Arc::clone(parts.set());
         let saved = Arc::clone(parts.saved());
+        let mailbox = Arc::clone(parts.mailbox());
         let driver = Driver::of(&parts);
         let drain = set
             .take_host_event_drain()
@@ -553,6 +559,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             #[cfg(hapto_native_format)]
             timer_handle: Mutex::new(None),
             automation: AudioSlot::new(automation),
+            mailbox,
             audio: AudioSlot::new(None),
             main: bind(main),
         });
@@ -852,10 +859,19 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let _ticking = Clear(&main.ticking);
         match main.plugin.try_borrow_mut() {
             Ok(mut plugin) => {
-                if let Some(on_thread) = &main.on_thread {
-                    on_thread.driver.tick();
-                    #[cfg(hapto_editor)]
-                    run_calls(on_thread.editor_parts.calls(), &mut *plugin, &self.faults);
+                match &main.on_thread {
+                    Some(on_thread) => {
+                        on_thread.driver.tick();
+                        // The calls run the closures that the plugin's
+                        // handles sent, after them.
+                        #[cfg(hapto_editor)]
+                        run_calls(on_thread.editor_parts.calls(), &mut *plugin, &self.faults);
+                        #[cfg(not(hapto_editor))]
+                        self.run_posted(&mut *plugin);
+                    }
+                    // An engine bound to no thread has no editor's calls, but
+                    // its plugin's handles still send closures.
+                    None => self.run_posted(&mut *plugin),
                 }
                 plugin.idle();
                 // After the plugin's idle too, which may declare.
@@ -868,6 +884,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.tell_host(main);
         #[cfg(hapto_editor)]
         self.tick_editors(main);
+    }
+
+    /// Runs the closures that the plugin's handles sent, each panic that
+    /// nothing awaits a [`Fault::PostedPanic`].
+    fn run_posted(&self, plugin: &mut P) {
+        handle::run_posted(&self.mailbox, plugin, |_| {
+            self.faults.record(Fault::PostedPanic);
+        });
     }
 
     /// Asks the plugin for an editor, for a view a host asked for, and keeps
@@ -1130,6 +1154,16 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Units host may keep the editor's view after it closes the instance.
     pub(crate) fn release(&self) -> Release {
         self.guard(Release::Leak, || {
+            // The instance ends on every path below, even one that leaks, so
+            // what other threads send to it goes nowhere from now on, and its
+            // async commands are aborted. The close runs in a guard, and each
+            // closure still waiting for the tick drops in a guard of its own,
+            // so a panic in the close or in the drop of what one captured is
+            // caught and the release goes on. The close makes no check for the
+            // audio thread, so the mailbox closes there too.
+            for step in self.guard(Vec::new(), || self.mailbox.close()) {
+                self.guard((), move || drop(step));
+            }
             let main = match self.main.lend() {
                 Ok(main) => main,
                 Err(why) => {

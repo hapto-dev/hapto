@@ -1,8 +1,10 @@
 //! Tests the engine's timer on a host's run loop, through a component: a timer
 //! that runs until release, a second start, a tick on the wrong thread, a
-//! release inside a tick or on another thread, and a run loop that refuses
-//! the timer. Then where a Linux host passes its run loop: in the factory's
-//! context, in `initialize`'s, only in views' frames, or nowhere.
+//! release inside a tick or on another thread, a release past panics as
+//! waiting closures drop, a release under the audio thread's mark, and a run
+//! loop that refuses the timer. Then where a Linux host passes its run loop:
+//! in the factory's context, in `initialize`'s, only in views' frames, or
+//! nowhere.
 
 use std::cell::{Cell, RefCell};
 
@@ -17,7 +19,7 @@ use super::super::factory::Factory;
 use super::super::{RunLoopIn, TestHost, TestRunLoop};
 use super::{Blank, Probe, Releaser, ShapedProcessor, initialized, probe};
 use crate::faults::{thread_faults, written};
-use crate::{Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup};
+use crate::{Editor, EditorParts, Ended, Parts, Plugin, PluginInfo, ProcessSetup};
 
 /// Returns a component, initialized on this thread, whose timer runs on a
 /// run loop that the test fires, and the run loop.
@@ -137,6 +139,97 @@ fn a_release_on_another_thread_detaches_the_run_loop_timer() {
     run_loop.fire();
     assert_eq!(probe(|state| state.idles), idles);
     assert_eq!(probe(|state| state.drops), 0, "the plugin leaked");
+}
+
+/// Panics as it drops, as a value with a debug assertion of the plugin's own
+/// may.
+struct PanicsOnDrop;
+
+impl Drop for PanicsOnDrop {
+    fn drop(&mut self) {
+        panic!("a captured value's drop's bug");
+    }
+}
+
+/// A release drops the closures that still wait for the tick. A panic in the
+/// drop of what one captured is caught on its own, so the rest of the release
+/// still runs: the timer stops and the plugin drops.
+#[test]
+fn a_panic_as_a_waiting_closure_drops_leaves_the_rest_of_the_release_to_run() {
+    let (component, run_loop) = on_a_run_loop();
+    let handle = probe(|state| state.handle.take()).expect("the plugin's handle");
+    let captured = PanicsOnDrop;
+    let posted = handle.post(move |_| {
+        let _ = &captured;
+    });
+    assert_eq!(posted, Ok(()));
+    let faults = thread_faults();
+    drop(component);
+    assert_eq!(thread_faults(), faults + 1, "the drop's panic, caught");
+    assert_eq!(probe(|state| state.drops), 1, "the plugin dropped");
+    assert_eq!(handle.post(|_| ()), Err(Ended), "the mailbox closed");
+    assert!(
+        run_loop.intervals().is_empty(),
+        "the release unregistered the timer"
+    );
+    let idles = probe(|state| state.idles);
+    run_loop.fire();
+    assert_eq!(probe(|state| state.idles), idles, "and nothing ticks it");
+}
+
+/// A second panic while the first unwinds would abort the host's process, so
+/// each waiting closure drops in a guard of its own.
+#[test]
+fn panics_as_two_waiting_closures_drop_each_count_and_the_release_still_runs() {
+    let (component, run_loop) = on_a_run_loop();
+    let handle = probe(|state| state.handle.take()).expect("the plugin's handle");
+    for _ in 0..2 {
+        let captured = PanicsOnDrop;
+        let posted = handle.post(move |_| {
+            let _ = &captured;
+        });
+        assert_eq!(posted, Ok(()));
+    }
+    let faults = thread_faults();
+    drop(component);
+    assert_eq!(thread_faults(), faults + 2, "each drop's panic, caught");
+    assert_eq!(probe(|state| state.drops), 1, "the plugin dropped");
+    assert_eq!(handle.post(|_| ()), Err(Ended), "the mailbox closed");
+    assert!(
+        run_loop.intervals().is_empty(),
+        "the release unregistered the timer"
+    );
+    let idles = probe(|state| state.idles);
+    run_loop.fire();
+    assert_eq!(probe(|state| state.idles), idles, "and nothing ticks it");
+}
+
+/// A host that releases an inactive instance under the audio thread's mark
+/// still ends it whole: the mailbox closes, the timer stops and the plugin
+/// drops. The engine's free runs under the mark too, so in a debug build
+/// `AudioParams`' own check panics there, and the plugin drops as that panic
+/// unwinds. An active instance leaks at its deactivation, with its mailbox
+/// closed and its timer stopped.
+#[cfg(debug_assertions)]
+#[test]
+fn a_release_under_the_audio_thread_s_mark_closes_the_mailbox_and_runs_on() {
+    let (component, run_loop) = on_a_run_loop();
+    let handle = probe(|state| state.handle.take()).expect("the plugin's handle");
+    let faults = thread_faults();
+    {
+        let _audio = hapto_params::audio_thread::enter();
+        drop(component);
+    }
+    assert_eq!(thread_faults(), faults + 1, "the free's panic, caught");
+    assert_eq!(probe(|state| state.drops), 1, "the plugin dropped");
+    assert_eq!(handle.post(|_| ()), Err(Ended), "the mailbox closed");
+    assert!(
+        run_loop.intervals().is_empty(),
+        "the release unregistered the timer"
+    );
+    let idles = probe(|state| state.idles);
+    run_loop.fire();
+    assert_eq!(probe(|state| state.idles), idles, "and nothing ticks it");
 }
 
 /// A faulty host may refuse the timer but keep its handler and call it later.

@@ -16,7 +16,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use hapto_params::{Gesture, ParamDecl, ParamId, UiParams, Value, Watch};
 use serde::Serialize;
@@ -51,7 +51,7 @@ use crate::{
 /// let into = Rc::clone(&kept);
 /// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new())
 ///     .with_calls(move |call: Call| into.borrow_mut().push(call));
-/// native.receive(r#"{"type":"ready","protocol":4}"#);
+/// native.receive(r#"{"type":"ready","protocol":5}"#);
 /// native.receive(r#"{"type":"invoke","call":1,"command":"rename","args":{"name":"Lead"}}"#);
 ///
 /// let call = kept.borrow_mut().remove(0);
@@ -63,24 +63,35 @@ use crate::{
 pub struct Call {
     /// The command's name, as the page wrote it.
     pub command: String,
-    /// Its arguments, as the page sent them: `null` when it sent none.
+    /// Its arguments, as the page sent them, or `null` when it sent none.
     pub args: Json,
     /// What takes its result.
     pub answer: Answer,
+    /// The channels that its arguments name, which take messages before
+    /// the result and after it.
+    pub channels: Channels,
 }
 
-/// One call's result, until the dispatcher's tick posts it.
+/// What a call sent back, its result or a message through one of its
+/// channels, until the dispatcher's tick posts it.
 #[derive(Debug)]
 struct Answered {
     /// The page session that made the call.
     session: u64,
-    call: u32,
-    result: CallResult,
+    /// A [`NativeMessage::Reply`], [`NativeMessage::Channel`] or
+    /// [`NativeMessage::ChannelEnd`].
+    message: NativeMessage,
 }
 
-/// The results that wait for the dispatcher's tick, which every [`Answer`]
-/// shares with it.
-type Answers = Rc<RefCell<Vec<Answered>>>;
+/// What the calls sent back, in order, until the dispatcher's tick posts it,
+/// and the page session that listens, which every [`Answer`] and
+/// [`Channels`] shares with the dispatcher.
+#[derive(Debug, Default)]
+struct Outgoing {
+    /// The live page session's number, or `None` while no page listens.
+    live: Option<u64>,
+    answered: Vec<Answered>,
+}
 
 /// Takes the result of a page's [`Call`], at once or later, on the
 /// dispatcher's thread.
@@ -104,7 +115,7 @@ type Answers = Rc<RefCell<Vec<Answered>>>;
 /// # let ui = set.take_ui().expect("the first UI handle");
 /// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new())
 ///     .with_calls(|call: Call| call.answer.send(Err("learn is armed already".into())));
-/// native.receive(r#"{"type":"ready","protocol":4}"#);
+/// native.receive(r#"{"type":"ready","protocol":5}"#);
 /// native.receive(r#"{"type":"invoke","call":3,"command":"learn"}"#);
 /// native.tick();
 /// let posted = native.outbox_mut().last().expect("the reply");
@@ -117,8 +128,9 @@ type Answers = Rc<RefCell<Vec<Answered>>>;
 pub struct Answer {
     session: u64,
     call: u32,
-    /// Where the dispatcher reads it, or `None` once it is sent.
-    answers: Option<Answers>,
+    /// Where the dispatcher reads it, or `None` once it is sent. Once the
+    /// dispatcher is gone, it takes nothing.
+    outgoing: Option<Weak<RefCell<Outgoing>>>,
 }
 
 impl Answer {
@@ -129,18 +141,104 @@ impl Answer {
     }
 
     fn put(&mut self, result: Result<Json, String>) {
-        let Some(answers) = self.answers.take() else {
+        let Some(outgoing) = self.outgoing.take().and_then(|weak| weak.upgrade()) else {
             return;
         };
         let result = match result {
             Ok(value) => CallResult::Ok { value },
             Err(message) => CallResult::Err { message },
         };
-        answers.borrow_mut().push(Answered {
+        outgoing.borrow_mut().answered.push(Answered {
             session: self.session,
-            call: self.call,
-            result,
+            message: NativeMessage::Reply {
+                call: self.call,
+                result,
+            },
         });
+    }
+}
+
+/// The page's channels that one call's arguments name, through which the
+/// plugin's side sends the page messages, before the call's result and after
+/// it, as Tauri's `ipc::Channel` does.
+///
+/// The dispatcher's next [`tick`](Dispatcher::tick) posts each message, in
+/// the order sent and in order with the call's result, to the page session
+/// that made the call. Once that page is gone, because it reloaded or the
+/// dispatcher was dropped, a message is dropped, and
+/// [`message`](Self::message) says so, so the plugin's side can stop.
+///
+/// # Examples
+///
+/// A command's progress through the page's channel 7, before its result:
+///
+/// ```
+/// # use hapto_params::{Kind, ParamDecl, ParamSet};
+/// use hapto_bridge::{Call, Dispatcher, NativeMessage, Values};
+/// use serde_json::json;
+///
+/// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
+/// # let ui = set.take_ui().expect("the first UI handle");
+/// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new()).with_calls(
+///     |call: Call| {
+///         call.channels.message(7, json!(50));
+///         call.answer.send(Ok(json!("loaded")));
+///         call.channels.end(7);
+///     },
+/// );
+/// native.receive(r#"{"type":"ready","protocol":5}"#);
+/// native.receive(r#"{"type":"invoke","call":1,"command":"load","args":{"progress":"__CHANNEL__:7"}}"#);
+/// native.outbox_mut().clear();
+/// native.tick();
+/// let posted: Vec<NativeMessage> = native
+///     .outbox_mut()
+///     .iter()
+///     .map(|text| serde_json::from_str(text))
+///     .collect::<Result<_, _>>()?;
+/// assert!(matches!(
+///     &posted[..],
+///     [
+///         NativeMessage::Channel { channel: 7, .. },
+///         NativeMessage::Reply { call: 1, .. },
+///         NativeMessage::ChannelEnd { channel: 7 },
+///     ]
+/// ));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct Channels {
+    session: u64,
+    outgoing: Weak<RefCell<Outgoing>>,
+}
+
+impl Channels {
+    /// Sends `message` through the page's channel `channel`, and returns
+    /// whether the page that made the call still listens. Once it doesn't,
+    /// the message is dropped.
+    pub fn message(&self, channel: u32, message: Json) -> bool {
+        self.post(NativeMessage::Channel { channel, message })
+    }
+
+    /// Ends the page's channel `channel`, which the page then frees.
+    pub fn end(&self, channel: u32) {
+        self.post(NativeMessage::ChannelEnd { channel });
+    }
+
+    /// Queues `message` for the page that made the call, and returns whether
+    /// that page still listens.
+    fn post(&self, message: NativeMessage) -> bool {
+        let Some(outgoing) = self.outgoing.upgrade() else {
+            return false;
+        };
+        let mut outgoing = outgoing.borrow_mut();
+        if outgoing.live != Some(self.session) {
+            return false;
+        }
+        outgoing.answered.push(Answered {
+            session: self.session,
+            message,
+        });
+        true
     }
 }
 
@@ -156,7 +254,7 @@ impl std::fmt::Debug for Answer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Answer")
             .field("call", &self.call)
-            .field("sent", &self.answers.is_none())
+            .field("sent", &self.outgoing.is_none())
             .finish()
     }
 }
@@ -239,7 +337,7 @@ where
 /// let values = Values::new().value("label", &label);
 /// let mut native = Dispatcher::new(ui, values, Vec::<String>::new());
 ///
-/// native.receive(r#"{"type":"ready","protocol":4}"#);
+/// native.receive(r#"{"type":"ready","protocol":5}"#);
 /// native.receive(r#"{"type":"setValue","key":"label","value":"Lead"}"#);
 /// assert_eq!(label.get(), "Lead");
 ///
@@ -422,7 +520,7 @@ struct Shown {
 ///         .collect::<Result<Vec<_>, _>>()
 /// };
 ///
-/// native.receive(r#"{"type":"ready","protocol":4}"#);
+/// native.receive(r#"{"type":"ready","protocol":5}"#);
 /// assert!(matches!(answers(&mut native)?[..], [NativeMessage::Snapshot { .. }]));
 ///
 /// // A drag: its set is answered with the snapped value, as text in its unit.
@@ -447,17 +545,15 @@ struct Shown {
 pub struct Dispatcher<O> {
     ui: UiParams,
     calls: Calls,
-    /// The calls' results, until the tick posts them.
-    answers: Answers,
+    /// The calls' results and their channels' messages, until the tick
+    /// posts them, and the live page session, which the calls share.
+    outgoing: Rc<RefCell<Outgoing>>,
     outbox: O,
     params: Box<[Listed]>,
     /// In the order they were bound.
     values: Box<[Shown]>,
     /// Each bound value's index in `values`, by key.
     value_keys: HashMap<String, usize>,
-    /// Whether a snapshot answered the last `ready`: a page session is live,
-    /// and the tick tells it of changes.
-    live: bool,
     /// The page session's number, which each `ready` moves on, so a result
     /// knows the session it belongs to.
     session: u64,
@@ -501,12 +597,11 @@ impl<O: Outbox> Dispatcher<O> {
                 let message = format!("the plugin has no command {:?}", call.command);
                 call.answer.send(Err(message));
             }),
-            answers: Rc::new(RefCell::new(Vec::new())),
+            outgoing: Rc::default(),
             outbox,
             params,
             values,
             value_keys: by_key,
-            live: false,
             session: 0,
             refusals: Refusals::default(),
         }
@@ -528,7 +623,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new())
     ///     .with_calls(|call: Call| call.answer.send(Ok(serde_json::json!("1.0.0"))));
-    /// native.receive(r#"{"type":"ready","protocol":4}"#);
+    /// native.receive(r#"{"type":"ready","protocol":5}"#);
     /// native.receive(r#"{"type":"invoke","call":1,"command":"version"}"#);
     /// native.tick();
     /// assert_eq!(
@@ -596,8 +691,8 @@ impl<O: Outbox> Dispatcher<O> {
     /// Thread: UI. [`Dispatcher`] shows one.
     pub fn tick(&mut self) {
         // Taking an empty list allocates nothing, and frees nothing.
-        let answered = self.answers.take();
-        if !self.live {
+        let answered = std::mem::take(&mut self.outgoing.borrow_mut().answered);
+        if !self.live() {
             return;
         }
         for index in 0..self.params.len() {
@@ -611,14 +706,9 @@ impl<O: Outbox> Dispatcher<O> {
                 self.post_value(index);
             }
         }
-        for Answered {
-            session,
-            call,
-            result,
-        } in answered
-        {
+        for Answered { session, message } in answered {
             if session == self.session {
-                self.post(&NativeMessage::Reply { call, result });
+                self.post(&message);
             }
         }
     }
@@ -641,7 +731,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert!(native.outbox_mut().is_empty(), "no page yet");
     ///
-    /// native.receive(r#"{"type":"ready","protocol":4}"#);
+    /// native.receive(r#"{"type":"ready","protocol":5}"#);
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert_eq!(
     ///     native.outbox_mut().last().map(String::as_str),
@@ -650,7 +740,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # Ok::<(), hapto_params::DeclError>(())
     /// ```
     pub fn event(&mut self, name: &str, payload: Json) {
-        if self.live {
+        if self.live() {
             self.post(&NativeMessage::Event {
                 name: name.to_owned(),
                 payload,
@@ -678,7 +768,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let gain = set.id("gain").expect("declared");
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui.clone(), Values::new(), Vec::<String>::new());
-    /// native.receive(r#"{"type":"ready","protocol":4}"#);
+    /// native.receive(r#"{"type":"ready","protocol":5}"#);
     /// native.receive(r#"{"type":"gestureBegin","param":"gain"}"#);
     /// assert!(ui.is_open(gain));
     ///
@@ -691,7 +781,7 @@ impl<O: Outbox> Dispatcher<O> {
         for listed in &mut self.params {
             listed.gestures.clear();
         }
-        self.live = false;
+        self.set_live(false);
     }
 
     /// Returns what it refused since it was made. [`Refusals`] shows them.
@@ -705,6 +795,18 @@ impl<O: Outbox> Dispatcher<O> {
         &mut self.outbox
     }
 
+    /// Whether a snapshot answered the last `ready`, so a page session is
+    /// live and the tick tells it of changes.
+    fn live(&self) -> bool {
+        self.outgoing.borrow().live.is_some()
+    }
+
+    /// Sets whether the page session is live, which the calls' channels read
+    /// too.
+    fn set_live(&mut self, live: bool) {
+        self.outgoing.borrow_mut().live = live.then_some(self.session);
+    }
+
     /// Ends the page session before it, then answers: a snapshot that starts
     /// the next, or a reject.
     fn ready(&mut self, protocol: u32) {
@@ -713,7 +815,7 @@ impl<O: Outbox> Dispatcher<O> {
         }
         self.session += 1;
         if protocol != PROTOCOL_VERSION {
-            self.live = false;
+            self.set_live(false);
             self.post(&NativeMessage::Reject {
                 protocol: PROTOCOL_VERSION,
                 message: format!(
@@ -726,7 +828,7 @@ impl<O: Outbox> Dispatcher<O> {
         for listed in &mut self.params {
             listed.watch = self.ui.watch(listed.id);
         }
-        self.live = true;
+        self.set_live(true);
         let params = (0..self.params.len())
             .map(|index| self.state(index))
             .collect();
@@ -801,15 +903,21 @@ impl<O: Outbox> Dispatcher<O> {
 
     /// Hands the page's call `call` of `command` to the plugin's side.
     fn invoke(&mut self, call: u32, command: String, args: Json) {
+        let outgoing = Rc::downgrade(&self.outgoing);
+        let channels = Channels {
+            session: self.session,
+            outgoing: Weak::clone(&outgoing),
+        };
         let answer = Answer {
             session: self.session,
             call,
-            answers: Some(Rc::clone(&self.answers)),
+            outgoing: Some(outgoing),
         };
         (self.calls)(Call {
             command,
             args,
             answer,
+            channels,
         });
     }
 
@@ -869,7 +977,7 @@ fn text(decl: &ParamDecl, value: f32) -> String {
 impl<O> std::fmt::Debug for Dispatcher<O> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Dispatcher")
-            .field("live", &self.live)
+            .field("live", &self.outgoing.borrow().live)
             .field("refusals", &self.refusals)
             .finish_non_exhaustive()
     }

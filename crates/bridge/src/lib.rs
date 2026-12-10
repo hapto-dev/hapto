@@ -75,7 +75,7 @@
 //! let mut native = Dispatcher::new(ui, Values::new(), Vec::<String>::new());
 //!
 //! // The page is listening, then sets the mix.
-//! native.receive(r#"{"type":"ready","protocol":4}"#);
+//! native.receive(r#"{"type":"ready","protocol":5}"#);
 //! native.receive(r#"{"type":"set","param":"mix","normalized":0.5}"#);
 //!
 //! // The native side answered the ready with a snapshot, and the set with the
@@ -104,7 +104,7 @@ pub mod protocol;
 #[cfg_attr(docsrs, doc(cfg(feature = "typescript")))]
 pub mod typescript;
 
-pub use dispatcher::{Answer, Call, Dispatcher, Refusals, Values};
+pub use dispatcher::{Answer, Call, Channels, Dispatcher, Refusals, Values};
 pub use param_map::param_map;
 pub use protocol::{CallResult, DecodeError, PROTOCOL_VERSION, ParamState, Position, ValueState};
 #[doc(inline)]

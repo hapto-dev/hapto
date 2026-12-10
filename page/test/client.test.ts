@@ -1,22 +1,11 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import messages from "../../crates/bridge/tests/fixtures/messages.json";
-import { HELD_BARRIERS, HELD_PER_PARAM, createClient, nextFreeCall } from "../src/client";
+import { HELD_BARRIERS, HELD_PER_PARAM, createClient } from "../src/client";
 import { PROTOCOL_VERSION, type NativeMessage } from "../src/generated/protocol";
+import { nextFreeId } from "../src/ids";
 import { memoryTransport } from "../src/transport";
-
-function setup() {
-  const t = memoryTransport();
-  const client = createClient(t.page);
-  return { t, client };
-}
-
-// A client whose native side has answered, as when it was listening already.
-function answeredSetup() {
-  const made = setup();
-  made.t.native.send({ type: "snapshot", protocol: PROTOCOL_VERSION, params: [], values: [] });
-  return made;
-}
+import { answeredSetup, catchUncaught, setup } from "./clients";
 
 const gain = (normalized: number, text = `${normalized}`) => ({ param: "gain", normalized, text });
 
@@ -146,21 +135,16 @@ describe("bindParam", () => {
   test("a throwing subscriber does not starve the others", async () => {
     const { t, client } = setup();
     const seen: number[] = [];
-    const uncaught: unknown[] = [];
-    const onError = (e: unknown) => uncaught.push(e);
-    // The error is rethrown from a microtask, which Node reports as uncaught.
-    type Proc = { on(e: string, h: (e: unknown) => void): void; off(e: string, h: (e: unknown) => void): void };
-    const proc = (globalThis as unknown as { process: Proc }).process;
-    proc.on("uncaughtException", onError);
+    const uncaught = catchUncaught();
     client.bindParam("gain", () => {
       throw new Error("boom");
     });
     client.bindParam("gain", (s) => seen.push(s.normalized));
     t.native.send({ type: "param", state: gain(0.3) });
     await new Promise((r) => setTimeout(r, 0));
-    proc.off("uncaughtException", onError);
+    uncaught.stop();
     expect(seen).toEqual([0.3]);
-    expect(uncaught).toHaveLength(1);
+    expect(uncaught.errors).toHaveLength(1);
   });
 });
 
@@ -355,20 +339,20 @@ test("dispose stops listening and rejects pending calls", async () => {
 
 describe("call ids", () => {
   test("count up from the last id", () => {
-    expect(nextFreeCall(0, () => false)).toBe(1);
-    expect(nextFreeCall(41, () => false)).toBe(42);
+    expect(nextFreeId(0, () => false)).toBe(1);
+    expect(nextFreeId(41, () => false)).toBe(42);
   });
 
   test("wrap to zero after the largest u32", () => {
-    expect(nextFreeCall(0xffff_fffe, () => false)).toBe(0xffff_ffff);
-    expect(nextFreeCall(0xffff_ffff, () => false)).toBe(0);
+    expect(nextFreeId(0xffff_fffe, () => false)).toBe(0xffff_ffff);
+    expect(nextFreeId(0xffff_ffff, () => false)).toBe(0);
   });
 
   test("skip ids still waiting, across the wrap too", () => {
     const waiting = new Set([5, 6]);
-    expect(nextFreeCall(4, (id) => waiting.has(id))).toBe(7);
+    expect(nextFreeId(4, (id) => waiting.has(id))).toBe(7);
     const wrapped = new Set([0, 1]);
-    expect(nextFreeCall(0xffff_ffff, (id) => wrapped.has(id))).toBe(2);
+    expect(nextFreeId(0xffff_ffff, (id) => wrapped.has(id))).toBe(2);
   });
 });
 

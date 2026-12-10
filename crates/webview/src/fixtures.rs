@@ -1,9 +1,10 @@
 //! The values that the crate's unit tests share. They are a plugin with one
-//! parameter, a `dialog` command and its editor's parts, and a page of one
-//! file.
+//! parameter, a `dialog` command, a `meter` command that keeps a channel,
+//! and its editor's parts, and a page of one file.
 
 use std::cell::RefCell;
 
+use hapto_host::ipc::Channel;
 use hapto_host::layout::Stereo;
 use hapto_host::standalone::Standalone;
 use hapto_host::{
@@ -42,7 +43,7 @@ pub(crate) const PAGE: &[Asset] = &[Asset {
 }];
 
 /// The page's first message, which asks for a snapshot.
-pub(crate) const READY: &str = r#"{"type":"ready","protocol":4}"#;
+pub(crate) const READY: &str = r#"{"type":"ready","protocol":5}"#;
 
 /// A plugin with one parameter, `bypass`, whose editor is a page.
 pub(crate) struct Panel;
@@ -76,6 +77,13 @@ thread_local! {
     /// What the `dialog` command runs, as a dialog's message loop would
     /// deliver it.
     static DURING_DIALOG: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    /// The channel that the `meter` command kept, which a test sends through.
+    static METER: RefCell<Option<Channel<f32>>> = const { RefCell::new(None) };
+}
+
+/// Returns the channel that the `meter` command kept.
+pub(crate) fn meter() -> Option<Channel<f32>> {
+    METER.with(|meter| meter.borrow().clone())
 }
 
 #[hapto_host::commands]
@@ -88,6 +96,14 @@ impl Panel {
                 during();
             }
         });
+    }
+
+    /// Sends the first level through `levels`, and keeps it for the rest, as
+    /// a meter does.
+    fn meter(&mut self, levels: Channel<f32>) -> Result<(), String> {
+        levels.send(0.25)?;
+        METER.with(|meter| *meter.borrow_mut() = Some(levels));
+        Ok(())
     }
 }
 

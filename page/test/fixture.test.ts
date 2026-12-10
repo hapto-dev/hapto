@@ -111,6 +111,12 @@ describe("the shared message fixture", () => {
           break;
         case "reply":
           break;
+        case "channel":
+        case "channelEnd":
+          // A channel that the page didn't open takes nothing, and the client
+          // goes on.
+          expect(failures).toHaveLength(0);
+          break;
         default: {
           const unhandled: never = message;
           void unhandled;
@@ -119,7 +125,16 @@ describe("the shared message fixture", () => {
     }
     // The three replies in the fixture settle the three calls, in order.
     expect(await Promise.all(calls)).toEqual([{ ok: { renamed: true } }, { ok: null }, { err: "no such command" }]);
-    expect([...seen].sort()).toEqual(["event", "param", "reject", "reply", "snapshot", "value"]);
+    expect([...seen].sort()).toEqual([
+      "channel",
+      "channelEnd",
+      "event",
+      "param",
+      "reject",
+      "reply",
+      "snapshot",
+      "value",
+    ]);
   });
 
   test("the widest numbers the native side writes are read as it wrote them", () => {

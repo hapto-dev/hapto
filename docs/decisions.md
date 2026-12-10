@@ -163,6 +163,7 @@ comments never cite an id: they state the reason in words, and
 | D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it outside Hybrid mode, and through WinMM otherwise, and an app can ask for either. The first list waits for the service to list its devices. The bindings are generated from Microsoft's metadata. One backend thread for the process owns the watchers, and the session and each endpoint's connection open on the thread that opens a device. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole. A MIDI 2.0 endpoint gets the block's MIDI 2.0 as it is, unless it takes MIDI 1.0. Hapto ships no copy of Microsoft's DLL, so an app uses Windows' own copy, which Microsoft plans for 2027, or one that its author puts beside it. | decided |
 | D125 | [How does a page step a parameter, reset it or set it from typed text, and give a control of its own drawing the pointer and the keys? (B2, B3, D83, D107)](#d125-typed-parameters-and-the-control-hook) | Through `useParam`'s result, typed by the parameter's kind from the generated map that `createHooks` now takes, whose `step`, `reset` and `enter` the native side answers by the parameter's own step, default and units, and through `useControl`, which turns a drag, the keys, the wheel and a double-click into those calls for an element that the page draws. The template's page and the example gain's draw their controls on it, and no package of widgets ships. | decided |
 | D126 | [How does a page call the plugin, so that the call reaches the plugin's state and the page's types follow its code? (B3, D99, D100)](#d126-commands-are-the-plugins-methods) | Through the plugin's own methods. `#[hapto_host::commands]` marks their impl block, and `Plugin::COMMANDS` names it. A page's call waits for the plugin's next tick, which runs it with `&mut self` before idle. The standalone app writes the commands' TypeScript, which `cargo hapto` checks, and a block that the plugin doesn't name fails to build. | to confirm |
+| D127 | [How does a command do long work, such as loading a file, without blocking the page or the host, and bring its result back? (D99, D105, D126)](#d127-long-work-as-async-commands) | As Tauri does it. An `async fn` command runs on a tokio runtime of two workers that Hapto starts once per plugin binary, reaches the plugin through `PluginHandle::with`, which runs a closure at the plugin's next tick, and streams progress through an `ipc::Channel<T>` that the page passes, whose sends drop once the page is gone, as Tauri's do. The instance's end aborts its commands, and tests call through `Driver::call`. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -6132,17 +6133,18 @@ reaches the plugin's own state and the page's types follow the plugin's code?
   `Page::command` and the bridge's registry of closures are gone, so a method is
   the one way to add a command.
 - **What the macro refuses.** A block that is a trait's impl or holds anything
-  but functions, the attribute on a function outside a block, and a command that
-  is compiled only on some systems, that is generic or `async`, `unsafe`,
-  `extern` or variadic, that takes `self` by value or as a typed `self`, or a
-  parameter by pattern, by reference or as `impl Trait`, or that returns `impl
-  Trait`. A command compiled only on some systems is refused because the page's
-  types would then differ between systems, so `cargo hapto check` would fail on
-  the others. The command calls a function that has a version for each system
-  instead. An attribute that a `cfg_attr` adds to a command is refused only when
-  it is a `cfg`, because any other leaves the command on every system. A refused
-  block stays as it was written, with the errors beside it, so the compiler
-  reports only the refusal, not the errors of code that calls a command.
+  but functions, the attribute on a function outside a block, a command that is
+  compiled only on some systems, that is generic, `unsafe`, `extern` or
+  variadic, that takes `self` by value or as a typed `self`, or a parameter by
+  pattern, by reference or as `impl Trait`, or that returns `impl Trait`, and an
+  async command that takes `self` (D127). A command compiled only on some
+  systems is refused because the page's types would then differ between systems,
+  so `cargo hapto check` would fail on the others. The command calls a function
+  that has a version for each system instead. An attribute that a `cfg_attr`
+  adds to a command is refused only when it is a `cfg`, because any other leaves
+  the command on every system. A refused block stays as it was written, with
+  the errors beside it, so the compiler reports only the refusal, not the
+  errors of code that calls a command.
 - **The call.** A page's `invoke` goes from the dispatcher to the editor's parts
   (`EditorParts::call`), and waits there for the plugin's next main-thread tick,
   usually about 16 ms. The tick runs it with the plugin borrowed mutably, after
@@ -6154,7 +6156,8 @@ reaches the plugin's own state and the page's types follow the plugin's code?
   after a call and before that tick takes effect before the command runs, and
   what the command then writes stands. The tick tells the page, so its control
   ends on what the plugin holds, and a page that needs the write to come second
-  awaits the call. A command returns at once.
+  awaits the call. A plain command returns at once, and an async one's future
+  runs on Hapto's runtime (D127).
 - **Arguments and results.** The page sends a command's arguments as an object
   keyed by its parameter names, and nothing for a command that takes none. Each
   parameter's type is owned, and serde decodes it. An `Option` parameter may be
@@ -6165,10 +6168,9 @@ reaches the plugin's own state and the page's types follow the plugin's code?
   name that the plugin doesn't have, and a panic each fail the call with an
   error. A panic is a fault of the instance (`Fault::CommandPanic`), and the
   calls after it still run.
-- **Tests.** `Commands::call` calls a command on a plugin with JSON arguments,
-  as the page's call does, and returns the result that the page would get, so a
-  test checks a command's names, encoding and errors with no host. The engine's
-  tick calls a page's command through it too.
+- **Tests.** `Driver::call` calls a command on a plugin with JSON arguments, as
+  the page's call does, and returns the result that the page would get, so a
+  test checks a command's names, encoding and errors with no host (D127).
 - **Types.** With `--page-types <folder>`, the standalone app writes
   `commands.ts` beside the parameter map. It holds an interface `Commands`, with
   each command's arguments, its result and the first paragraph of its doc
@@ -6197,20 +6199,14 @@ reaches the plugin's own state and the page's types follow the plugin's code?
   gestures, saved state and learn rest on one writer per tick, and a lock that
   worker threads shared would let slow work block the host's main thread.
 
-Open: long work. A command returns at once, so today long work runs on a thread
-of the plugin's own and reaches the page through a value that the page binds,
-which any thread but the audio thread may write, and nothing brings its result
-back to the plugin. Two things are planned. One is `async` commands, which run
-on the main thread at the tick and reach the plugin between `await`s. The other
-is a mailbox through which any thread queues work for the plugin's next tick.
-Until then a command that shows a modal dialog holds the plugin while the dialog
-is open, and a host's call that needs the plugin is refused as reentered, as it
-is during idle. A type that ts-rs can't write fails the plugin's build, and two
-of the commands' types with one TypeScript name fail the app's `--page-types`.
-`cargo hapto` still writes no module that binds the hooks, because a page's
-events and values are still typed by hand. A native editor would call the
-commands by name with JSON, through its parts, and no typed call for Rust is
-designed.
+Open: a plain command that shows a modal dialog holds the plugin while the
+dialog is open, and a host's call that needs the plugin is refused as reentered,
+as it is during idle. Long work goes in an async command (D127). A type that
+ts-rs can't write fails the plugin's build, and two of the commands' types with
+one TypeScript name fail the app's `--page-types`. `cargo hapto` still writes no
+module that binds the hooks, because a page's events and values are still typed
+by hand. A native editor would call the commands by name with JSON, through its
+parts, and no typed call for Rust is designed.
 
 To confirm, the choices made beyond the owner's: commands run before idle rather
 than after it, a command's arguments as an object even when it takes one, the
@@ -6240,6 +6236,215 @@ writes Tauri's TypeScript, lists its commands by path with no `cfg`, so a typed
 command exists on every system there too.
 
 [History](decision-history.md#d126-commands-are-the-plugins-methods)
+
+### D127. Long work as async commands
+
+**Question and C++ Seam.** How does a command do long work, such as loading a
+file, without blocking the page or the host, and bring its result back to the
+plugin and its progress to the page? (D99, D105, D126) Not checked against C++.
+
+**Rust.** As Tauri does it. An async command runs on a tokio runtime, reaches
+the plugin through a handle that runs code at the plugin's next tick, and
+streams progress through a channel that the page passes.
+
+- **The runtime.** `hapto_host::async_runtime` is a tokio runtime with two
+  worker threads, which starts the first time it is needed and which every
+  instance of the plugin in the host's process shares, as Tauri's
+  `async_runtime` is. Tauri takes a worker for each core, but a host runs many
+  plugins in one process, and each plugin's runtime keeps its workers until the
+  process ends, so Hapto keeps two. Blocking work goes to `spawn_blocking`'s
+  threads, which start as they are needed and end when they are idle. At most
+  eight run at once, where tokio allows 512, because a plugin is a guest in the
+  host's process, and work past them waits in a queue for a free thread. `spawn`
+  and `spawn_blocking` start work on the runtime from code that doesn't run on
+  it, and return a `JoinHandle`, whose `JoinError` holds a panic's message and
+  converts into a `String`, so `?` passes it on. Tauri's `block_on` and its
+  handle to the runtime are left out, because blocking the host's main thread on
+  async work freezes the host, and a plugin that needs tokio's own types depends
+  on tokio. The runtime's threads run the plugin's code until the process ends,
+  so on Windows and Linux starting the runtime pins a VST3 module or a build for
+  the C interface, with the call that pins a module once an editor has opened
+  (D105).
+- **Async commands.** An `async fn` in the commands block is a command whose
+  future runs on the runtime, as Tauri spawns an async command on its runtime.
+  So the future is `Send`, the code between its awaits never runs on the host's
+  threads, and tokio's own functions and the crates built on tokio work in it.
+  Its arguments are decoded at the tick, so arguments that don't fit fail the
+  call at once, and its result answers the call at the first tick after the
+  future ends. It takes no `self`, because the plugin is free while it waits.
+  When the instance ends first, its async commands are aborted at their next
+  `.await`, because a host adds and removes instances all session, which a Tauri
+  app, the whole process, never does. Work that a command starts with `spawn`
+  isn't aborted with it.
+- **The plugin's handle.** `PluginHandle<P>`, named after Tauri's `AppHandle`,
+  is `Send` and `Clone`. A command takes one as a parameter, which Hapto passes
+  in by its type, as Tauri passes `AppHandle`, so the page sends nothing for it,
+  and an alias of the type works. An async command takes one in place of `self`,
+  and a plain one may take one to hand to work that outlives it. `with(f)` sends
+  a closure that the plugin's next tick runs with the plugin, after the page's
+  calls and before idle, and returns its result as a future. Tauri's
+  `run_on_main_thread` returns nothing, because a Tauri app's state is shared
+  behind a lock, but a plugin's state is reached only at its tick (D126), so
+  `with` returns what the closure returned. `post(f)` sends one with nothing to
+  wait for. A thread of the plugin's own keeps a handle from the parts
+  (`PluginHandle::of`), for work such as a file watcher's, and the plugin stops
+  and joins it when it drops. Neither suits the audio thread, because a send
+  allocates and takes a lock, and a debug build panics at one made under the
+  audio-thread mark (D67). The closures run in the order they were sent, one
+  sent while they run waits for the next tick, and an engine bound to no thread,
+  as the C interface makes for a `Send` plugin, runs them at its tick too.
+  `EditorParts::in_command` is true while they run, as it is during a command,
+  because one may show a dialog. A panic in a closure reaches the code that
+  awaits its result, as if that code had called it, and one that nothing waits
+  for is a fault of the instance (`Fault::PostedPanic`). Once the instance ends,
+  on every path of its release, the closures still waiting never run, even those
+  that the tick already took, and the handle returns `Ended`, which converts
+  into a `String` too. A panic in the drop of what a waiting closure captured
+  is a fault of the instance, and the rest of the release still runs.
+- **Channels.** A command that takes a `hapto_host::ipc::Channel<T>` streams
+  messages to the page that called it, as Tauri's `tauri::ipc::Channel` does,
+  and the module keeps it apart from `hapto_host::midi::Channel`. The page
+  passes `new Channel<T>(onmessage)` from `@hapto/page`, which goes into the
+  arguments as `__CHANNEL__:<id>`, Tauri's text for it. The messages, the async
+  commands' results and the channels' ends travel to the main thread in the
+  instance's one mailbox, and reach the page in the order they were sent. So a
+  command's progress arrives before its result, a plain command's as an async
+  one's. A channel ends, and the page frees it, once every clone of it on the
+  native side is dropped, so a command may keep one after it returns. Once the
+  page is gone, because the editor closed or the page reloaded, a send succeeds
+  and drops the message, as Tauri's does for a closed window, so `?` on a send
+  never stops work that the plugin keeps. `is_closed` says that the page is
+  gone, for a stream that lives past the call, such as a meter, which a plugin
+  writes as a plain command that keeps its channel and sends from idle. Tauri
+  has no `is_closed`, but a plugin's editor opens and closes while the instance
+  lives, so a stream needs to stop. A send fails only once the instance has
+  ended (`SendError::Ended`), or for a message that doesn't encode
+  (`SendError::Encode`). A channel stays off the audio thread too. A debug
+  build checks for the audio-thread mark at its sends, at its `is_closed` until
+  its page is gone and at its last clone's drop, as at a handle's sends. The
+  generated TypeScript types it as `Channel<T>` and imports the type. The
+  protocol, at version 5, adds the `channel` and `channelEnd` messages, which
+  the dispatcher posts only to the page session that made the call (D99).
+- **The editor's side.** `EditorParts::call` takes an `ipc::Reply`, which takes
+  the call's result and the messages of its channels, and says whether its page
+  still takes them. A closure that takes the result is one, and it closes the
+  call's channels at their first message. The bridge's `Call` carries the call's
+  `Channels`, which hold the dispatcher weakly and say once its page session has
+  ended, so nothing queues for an editor that the host closed.
+- **Tests.** `Driver::call` calls a command as the page does, through the
+  instance's own mailbox, so a handle that the command takes, or that the plugin
+  keeps, works as it does in a host and lives past the call. It drives an async
+  command's future on the calling thread, with the runtime entered, and runs
+  each closure that a handle sends as the future waits, so a test reads as the
+  plugin's ticks would run it. It waits ten seconds at most, the tests' bound
+  on a hang, and then fails with a panic that names the command, so a command
+  that never ends fails its test instead of hanging the run until the CI job's
+  limit. A test names a channel as the text
+  `"__CHANNEL__:1"`, and `Driver::messages(1)` takes what the command sent
+  through it, in order. A test's channel never closes, so a command that streams
+  until its page is gone is a plain command that keeps its channel, whose
+  messages a test takes after each tick. `Driver::run_posted` runs the closures
+  that a test's plugin sent later. It replaces `Commands::call`, so a test has
+  one way to call a command, as Tauri's tests call through a mock app that holds
+  the real state.
+- **Sessions.** A page that reloads lets an async command finish, as Tauri's
+  spawned task does, and only its answer and its channels' messages are dropped.
+
+On Windows 11, a DLL linked with MSVC from the static library of a build for the
+C interface stayed loaded after `FreeLibrary` once it had started the runtime,
+and its process was alive 15 seconds later. Without the pin the DLL was
+unloaded, and its process crashed within 15 seconds, as a blocking thread of the
+runtime went on in code that was no longer mapped.
+
+On Debian 12 in a container, with glibc 2.36 on x86_64, the static library of a
+debug build for the C interface, built with Rust 1.99.1, was linked into a
+shared library with the system's `cc` and the libraries that rustc's
+`native-static-libs` lists. A small C host loaded and unloaded it with `dlopen`
+and `dlclose`. After a call that started the runtime
+(`async_runtime::spawn_blocking`), the loader's own log (`LD_DEBUG=files`)
+showed the library opened a second time (`direct_opencount=2`), which is the
+pin's call. After `dlclose` the library was still mapped (`/proc/self/maps`),
+and the process lived 15 seconds more and exited with code 0. After a call that
+touched nothing, `dlclose` unmapped it, so the library is one that can be
+unloaded. `cargo test -p hapto-host --no-default-features --features cabi --lib
+--locked` passed there, 176 of 176.
+
+Without the pin, on the same system, the library also stayed mapped after
+`dlclose` once the runtime had started, and nothing crashed. That call ran on
+the host's main thread, which was still alive at the `dlclose`. A later run, on
+the same system with the same two debug builds, made the call on a second
+thread of the host, which ended before the `dlclose`. Only the host's main
+thread and the three threads that the library had started were left. Both
+libraries stayed mapped, and 15 seconds later the process had three threads and
+exited with code 0. So the runtime's threads alone keep the library loaded.
+
+A call that left a `thread_local!` value with a destructor and
+`std::thread::current`'s handle, with no runtime, kept the library mapped too,
+on the host's main thread or on a second thread that ended after the `dlclose`,
+and the process exited with code 0 each time. A later run, on the same system,
+left the two apart, in a debug build of a library that uses only Rust's
+standard library, built with Rust 1.99.1. Each was left on a second thread that
+ended after the `dlclose`. With only the `thread_local!` value, the library
+stayed mapped, and the process exited with code 0. With only the handle,
+`dlclose` unmapped the library, and the process died of a segmentation fault,
+with exit code 139, as the host let the thread end. With the handle alone on the
+host's main thread, `dlclose` unmapped the library too, and the process exited
+with code 0. So on glibc 2.36 a live thread with a `thread_local!` value's
+destructor in a library keeps the library loaded, and tokio keeps such a value,
+its runtime's context, on each of the runtime's threads. The destructor behind
+std's handle to a thread keeps nothing loaded, and runs code that is no longer
+mapped once the library is gone (D105). The crash that the pin is for, the
+runtime's, is a Windows one. On glibc 2.36 the pin makes explicit what the C
+library already does, and it guards a C library, or a version of glibc, that
+does not.
+
+Open: an author can't hand Hapto a runtime of their own, as
+`tauri::async_runtime::set` allows, because a plugin has no `main` to start one
+in. A channel that the page passes to a call that never opens it, such as a call
+of a command that doesn't exist, stays open on the page until it reloads. A
+channel is never optional, so an `Option<Channel<T>>` parameter fails to build,
+as in Tauri. A plain command or a `with` closure that shows a modal dialog holds
+the plugin while the dialog is open, and nothing yet says how a dialog gets the
+editor's window as its parent. Whether an async file dialog, such as the one
+from rfd that Tauri's dialog plugin uses, works inside every host on every
+system is not checked. On Linux the pin is checked only with glibc 2.36 on
+x86_64, in a debug build that a small C host loaded. Another C library, such as
+musl, another version of glibc, another architecture, a release build, the JUCE
+adapter's own build and a real Linux host are not checked. A panic in work that
+a command awaits through `spawn_blocking` reaches the page as the `JoinError`'s
+text, as in Tauri, and counts no fault, unlike a panic in the command's own
+code.
+
+To confirm, the choices made beyond the owner's: `post` beside `with`, a panic
+in a `with` closure raised again in the command that awaits it, `Ended`,
+`SendError` and `JoinError` and their conversions into `String`, an async
+command's arguments decoded at the tick, `Reply` as a trait that an `FnMut`
+closure implements, `Reply::message` saying whether the page takes the message,
+`Driver::run_posted`, the closures that the tick took dropped once a release
+from inside one of them ends the instance, `Fault::PostedPanic`, a channel's end
+as a message of its own, and Tauri's text for a channel in the arguments.
+
+**Alternatives.** The plan was a main-thread executor of Hapto's own, as Zed's
+gpui has, which polls the futures at each tick. A future then needn't be `Send`
+and a modal dialog may run inside it, but the code between its awaits runs on
+the host's main thread, and tokio's crates work only through a runtime that
+Hapto enters while it polls. Tauri users wouldn't know that model, so the owner
+chose Tauri's runtime. The handle was to be called `Cx`, from gpui and Bevy, and
+the owner chose a name after Tauri's `AppHandle`. Progress through a value that
+the plugin binds was the other way to report it, but a bound value is one for
+each plugin, not one for each call, so two loads at once would mix. The runtime
+could have taken a worker for each core, as Tauri's does, and an instance's
+async commands could have run to their end, as Tauri's tasks do. The channel
+could have stayed at `hapto_host::Channel`, beside the MIDI channel. A send
+could have failed once the page was gone, as it did after the first audit, but a
+load's `?` on its progress then threw the load away when the user closed the
+window. A test could have dropped a channel's messages, as it did at first, but
+then it couldn't check a command's progress. Tests could have kept
+`Commands::call`, which took a plugin made with no parts, but it gave a command
+a handle that ended with the call and ran no closure that a kept handle sent, so
+a test differed from a host.
+
+[History](decision-history.md#d127-long-work-as-async-commands)
 
 ## How to read this
 
