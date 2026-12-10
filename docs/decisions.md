@@ -172,6 +172,7 @@ comments never cite an id: they state the reason in words, and
 | D133 | [How many UMP groups of MIDI does a plugin take and send, and how does VST3 carry them? (D22, D59, D116)](#d133-a-plugins-groups-as-vst3-event-buses) | As many as `PluginInfo::midi_groups` declares, 1 to 16, which `manifest_info!` makes 1 unless it is given. Every format drops a packet on a group past them. The VST3 exporter offers an event bus for each group, in and out as the plugin takes and sends MIDI, named Group 1 onward, carries each bus's MIDI on its group, and gives each group 2,080 hidden controller proxies of its own, the first group's at the ids that a host saved. Learn's MIDI 2.0 assignable controllers take the pool's proxies on each group, and a mapping on one channel of any group takes one on each of the plugin's groups. | decided |
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 | D135 | [How does the dev host play the computer's MIDI devices into the plugin in each format, and show each message? (D111, D114, D115, D116)](#d135-midi-in-the-dev-host) | As the app opens them, with a host's translation in each format. In VST3 the test host turns MIDI into note events, points on the plugin's MIDI mapping and data events with the exporter's own conversions, and turns the plugin's events back into UMP. The C interface gets UMP as the app hands it over. The MIDI tab switches each device, the session keeps the switches, and Activity shows each message in and out. | to confirm |
+| D138 | [How does a page name the controller that drives a parameter? (D134)](#d138-the-controller-that-drives-a-parameter) | By a name that Rust makes, such as "CC 20 on channel 2", which is the `Display` of learn's `Source`. A parameter's state carries it beside its learn, and `useParam` returns it as `controller`. Forget in the parameter's menu names the controller too, unless the plugin sets the menu's labels. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -6771,7 +6772,7 @@ the host's own menu where a VST3 host offers one, as JUCE's VST3 wrapper does
 through `getContextMenuForParameter`, and in the system's menu elsewhere, as a
 Tauri app pops a native menu up from its page.
 
-- **The protocol.** It is version 6. A parameter's state carries its `learn`,
+- **The protocol.** At version 6, a parameter's state carries its `learn`,
   which is `armed` while learn waits for a controller, `learned` while one
   drives the parameter, `unavailable` where learn can't drive it, and `off`
   otherwise. The page sends `learn` and `forget` for a parameter, and the
@@ -6796,7 +6797,8 @@ Tauri app pops a native menu up from its page.
   drives the parameter or learn waits for one. They are bound to the parameter
   whose menu they are in (L10). Their labels are "Learn MIDI controller" and
   "Forget MIDI controller", and `Page::with_learn_texts` sets others, as for a
-  plugin in another language.
+  plugin in another language. While a controller drives the parameter,
+  Hapto's own Forget names it (D138).
 - **A parameter without learn.** A declaration keeps learn off its parameter
   with `learnable = false` in its `#[param]` mark, which is
   `with_learnable(false)` on the declaration, and its `ParamDecl` says so in
@@ -7277,6 +7279,64 @@ would then hold its room alone, and one pool holds a block's points wherever
 they fall.
 
 [History](decision-history.md#d135-midi-in-the-dev-host)
+
+### D138. The controller that drives a parameter
+
+**Question and C++ Seam.** How does a page name the controller that drives a
+parameter? (D134) D134 tells a page that a controller drives a parameter, but
+not which one, so a plugin whose page shows it had to list learn's mappings
+at every tick and bind the list as a value. Not checked against C++.
+
+**Rust.** A parameter's state carries the controller's name, which Rust makes
+as it makes the parameter's `text`.
+
+- **The name.** It is the `Display` of learn's `Source`. It starts with the
+  control, as in "CC 20", "NRPN 300" or "note C4", whose key is named by
+  `hapto-midi`'s `Key`. The channel and the group come next, counted from 1,
+  where the source has them, as in "CC 20 on channel 2, group 3". The first
+  group goes unnamed, because MIDI from a device without groups arrives
+  there. A capture always takes its message's group, so almost every name
+  would otherwise end in "group 1".
+- **The protocol.** At version 7, a parameter's state carries the name as its
+  `controller`, which is left out while no controller drives the parameter.
+  While learn waits for another controller, the state is `armed` and still has
+  the name, because the first controller drives the parameter until then.
+- **When it reaches the page.** The dispatcher's `Learning` reads the learn
+  state and the name in one call, as a `LearnReading`. When learn's count of
+  changes moves, the next tick posts each parameter whose reading isn't the
+  one last posted. So the page gets the new name even when the parameter stays
+  `learned`, as when one mapping replaces another or a project loads.
+- **The menu.** Hapto's own Forget names the controller that it forgets, as
+  in "Forget CC 20 on channel 2". A label that `Page::with_learn_texts` sets
+  never does, because the name is in English, so a label in another language
+  would be only half translated.
+- **The page.** `useParam`'s result has `controller`, which is `undefined`
+  while no controller drives the parameter. A parameter's state in
+  `mockWebView` takes one too, and its learn is then `learned` unless the
+  test gives another. The gain's page shows it beside its Learn button.
+
+Open: a page in another language shows the name in English, because Rust makes
+it and nothing translates it. A hook in which the plugin names a `Source`
+itself, beside `Page::with_learn_texts`, would fix both the page and Forget.
+
+To confirm, the choices made beyond the owner's:
+
+- the names `controller`, `LearnReading` and `Learning::read`
+- "note C4" for a note, and no name for the first group
+- `controller` left out of a state with none, in place of a null
+- Forget naming the controller only where the plugin sets no labels
+- a fake's parameter that is learned once the test gives it a controller
+
+**Alternatives.** The page could have got the source's numbers and made the
+name itself, which a page could then translate, but each page would count the
+channels and name the keys for itself. The name could have been part of the
+`learned` state, but a parameter that is `armed` can have one too. Forget's
+label could have stayed the same, or a plugin's own label could have marked
+where the name goes, but that label would still have been half translated. The
+protocol could have stayed at version 6, which no release has, but the shape
+file keeps one line for each version, and its check refuses a changed one.
+
+[History](decision-history.md#d138-the-controller-that-drives-a-parameter)
 
 ## How to read this
 

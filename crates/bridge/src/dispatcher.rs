@@ -51,7 +51,7 @@ use crate::{
 /// let into = Rc::clone(&kept);
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_calls(move |call: Call| into.borrow_mut().push(call));
-/// native.receive(r#"{"type":"ready","protocol":6}"#);
+/// native.receive(r#"{"type":"ready","protocol":7}"#);
 /// native.receive(r#"{"type":"invoke","call":1,"command":"rename","args":{"name":"Lead"}}"#);
 ///
 /// let call = kept.borrow_mut().remove(0);
@@ -115,7 +115,7 @@ struct Outgoing {
 /// # let ui = set.take_ui().expect("the first UI handle");
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_calls(|call: Call| call.answer.send(Err("learn is armed already".into())));
-/// native.receive(r#"{"type":"ready","protocol":6}"#);
+/// native.receive(r#"{"type":"ready","protocol":7}"#);
 /// native.receive(r#"{"type":"invoke","call":3,"command":"learn"}"#);
 /// native.tick();
 /// let posted = native.outbox_mut().last().expect("the reply");
@@ -184,7 +184,7 @@ impl Answer {
 ///         call.channels.end(7);
 ///     },
 /// );
-/// native.receive(r#"{"type":"ready","protocol":6}"#);
+/// native.receive(r#"{"type":"ready","protocol":7}"#);
 /// native.receive(r#"{"type":"invoke","call":1,"command":"load","args":{"progress":"__CHANNEL__:7"}}"#);
 /// native.outbox_mut().clear();
 /// native.tick();
@@ -244,6 +244,30 @@ fn queue(outgoing: &Weak<RefCell<Outgoing>>, session: u64, message: NativeMessag
     true
 }
 
+/// A parameter's learn state and the name of its controller, which
+/// [`Learning::read`] returns.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_bridge::{LearnReading, LearnState};
+///
+/// let reading = LearnReading {
+///     state: LearnState::Learned,
+///     controller: Some("CC 20 on channel 2".to_owned()),
+/// };
+/// // A parameter's learn starts off, with no controller.
+/// assert_ne!(reading, LearnReading::default());
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LearnReading {
+    /// The parameter's learn state.
+    pub state: LearnState,
+    /// The name of the controller that drives the parameter, or `None` while
+    /// none does.
+    pub controller: Option<String>,
+}
+
 /// How a [`Dispatcher`] reaches the plugin's MIDI learn, which
 /// `hapto-webview` gives it from the editor's parts
 /// ([`Dispatcher::with_learning`]).
@@ -258,7 +282,7 @@ fn queue(outgoing: &Weak<RefCell<Outgoing>>, session: u64, message: NativeMessag
 /// use std::cell::Cell;
 /// use std::rc::Rc;
 ///
-/// use hapto_bridge::{BoundValues, Dispatcher, LearnState, Learning};
+/// use hapto_bridge::{BoundValues, Dispatcher, LearnReading, LearnState, Learning};
 /// use hapto_params::{Kind, ParamDecl, ParamId, ParamSet};
 ///
 /// #[derive(Clone, Default)]
@@ -269,9 +293,10 @@ fn queue(outgoing: &Weak<RefCell<Outgoing>>, session: u64, message: NativeMessag
 ///         u64::from(self.0.get().is_some())
 ///     }
 ///
-///     fn state(&self, param: ParamId) -> Option<LearnState> {
+///     fn read(&self, param: ParamId) -> Option<LearnReading> {
 ///         let armed = self.0.get() == Some(param);
-///         Some(if armed { LearnState::Armed } else { LearnState::Off })
+///         let state = if armed { LearnState::Armed } else { LearnState::Off };
+///         Some(LearnReading { state, controller: None })
 ///     }
 ///
 ///     fn learn(&mut self, param: ParamId) {
@@ -288,7 +313,7 @@ fn queue(outgoing: &Weak<RefCell<Outgoing>>, session: u64, message: NativeMessag
 /// let armed = Armed::default();
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_learning(armed.clone());
-/// native.receive(r#"{"type":"ready","protocol":6}"#);
+/// native.receive(r#"{"type":"ready","protocol":7}"#);
 /// native.receive(r#"{"type":"learn","param":"gain"}"#);
 /// assert!(armed.0.get().is_some());
 /// let posted = native.outbox_mut().last().cloned().unwrap_or_default();
@@ -296,14 +321,15 @@ fn queue(outgoing: &Weak<RefCell<Outgoing>>, session: u64, message: NativeMessag
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 pub trait Learning {
-    /// Returns a count that goes up whenever a parameter's learn state may
-    /// have changed, so a tick reads each state again only then.
+    /// Returns a count that goes up whenever a parameter's learn state or its
+    /// controller may have changed, so a tick reads each parameter's learn
+    /// again only then.
     fn changes(&mut self) -> u64;
 
-    /// Returns `param`'s learn state now, or `None` while learn can't be
-    /// read, as while the plugin holds it. The page then keeps the state
-    /// that it has, and the next tick reads it again.
-    fn state(&self, param: ParamId) -> Option<LearnState>;
+    /// Returns `param`'s learn now, or `None` while learn can't be read, as
+    /// while the plugin holds it. The page then keeps what it has, and the
+    /// next tick reads it again.
+    fn read(&self, param: ParamId) -> Option<LearnReading>;
 
     /// Arms learn on `param`, so the next controller that arrives drives it.
     /// Where learn can't drive `param`, it arms nothing.
@@ -324,8 +350,11 @@ impl Learning for NoLearning {
         0
     }
 
-    fn state(&self, _param: ParamId) -> Option<LearnState> {
-        Some(LearnState::Unavailable)
+    fn read(&self, _param: ParamId) -> Option<LearnReading> {
+        Some(LearnReading {
+            state: LearnState::Unavailable,
+            controller: None,
+        })
     }
 
     fn learn(&mut self, _param: ParamId) {}
@@ -358,7 +387,7 @@ impl Learning for NoLearning {
 ///         MenuCall::List { list, .. } => list.send(Vec::new()),
 ///         MenuCall::Choose { .. } => {}
 ///     });
-/// native.receive(r#"{"type":"ready","protocol":6}"#);
+/// native.receive(r#"{"type":"ready","protocol":7}"#);
 /// native.receive(
 ///     r#"{"type":"menu","param":"gain","x":1.5,"y":2.5,"items":[{"kind":"item","id":"copy","text":"Copy"}]}"#,
 /// );
@@ -600,7 +629,7 @@ where
 /// let values = BoundValues::new().value("label", &label);
 /// let mut native = Dispatcher::new(ui, values, Vec::<String>::new());
 ///
-/// native.receive(r#"{"type":"ready","protocol":6}"#);
+/// native.receive(r#"{"type":"ready","protocol":7}"#);
 /// native.receive(r#"{"type":"setValue","key":"label","value":"Lead"}"#);
 /// assert_eq!(label.get(), "Lead");
 ///
@@ -701,8 +730,8 @@ pub struct Refusals {
 struct Listed {
     id: ParamId,
     watch: Watch,
-    /// Its learn state as last posted.
-    learn: LearnState,
+    /// Its learn as last posted.
+    learn: LearnReading,
     /// The gestures the page opened on it in this session, one per begin,
     /// so a page's two controls on one parameter each close their own.
     gestures: Vec<Gesture>,
@@ -785,7 +814,7 @@ struct Shown {
 ///         .collect::<Result<Vec<_>, _>>()
 /// };
 ///
-/// native.receive(r#"{"type":"ready","protocol":6}"#);
+/// native.receive(r#"{"type":"ready","protocol":7}"#);
 /// assert!(matches!(answers(&mut native)?[..], [NativeMessage::Snapshot { .. }]));
 ///
 /// // A drag: its set is answered with the snapped value, as text in its unit.
@@ -824,11 +853,11 @@ pub struct Dispatcher<O> {
     session: u64,
     refusals: Refusals,
     learning: Box<dyn Learning>,
-    /// What `learning` said its changes were when the states were last
-    /// read.
+    /// What `learning` said its changes were when the parameters' learn was
+    /// last read.
     learned: u64,
-    /// Whether a learn state couldn't be read since, so the next tick reads
-    /// the states again.
+    /// Whether a parameter's learn couldn't be read since, so the next tick
+    /// reads every parameter's again.
     unread: bool,
     menus: Box<dyn FnMut(MenuCall)>,
 }
@@ -852,7 +881,7 @@ impl<O: Outbox> Dispatcher<O> {
             .map(|id| Listed {
                 id,
                 watch: ui.watch(id),
-                learn: LearnState::Off,
+                learn: LearnReading::default(),
                 gestures: Vec::new(),
             })
             .collect();
@@ -901,7 +930,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
     ///     .with_calls(|call: Call| call.answer.send(Ok(serde_json::json!("1.0.0"))));
-    /// native.receive(r#"{"type":"ready","protocol":6}"#);
+    /// native.receive(r#"{"type":"ready","protocol":7}"#);
     /// native.receive(r#"{"type":"invoke","call":1,"command":"version"}"#);
     /// native.tick();
     /// assert_eq!(
@@ -1040,7 +1069,8 @@ impl<O: Outbox> Dispatcher<O> {
         if !self.live() {
             return;
         }
-        // Learn states are read again only when learn says that one moved.
+        // The parameters' learn is read again only when `learning` says that
+        // it may have changed.
         let changes = self.learning.changes();
         let learned = std::mem::replace(&mut self.learned, changes) != changes
             || std::mem::take(&mut self.unread);
@@ -1048,8 +1078,8 @@ impl<O: Outbox> Dispatcher<O> {
             let listed = &mut self.params[index];
             let moved = listed.watch.poll().is_some();
             let relearned = learned
-                && match self.learning.state(listed.id) {
-                    Some(state) => state != listed.learn,
+                && match self.learning.read(listed.id) {
+                    Some(learn) => learn != listed.learn,
                     None => {
                         self.unread = true;
                         false
@@ -1090,7 +1120,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert!(native.outbox_mut().is_empty(), "no page yet");
     ///
-    /// native.receive(r#"{"type":"ready","protocol":6}"#);
+    /// native.receive(r#"{"type":"ready","protocol":7}"#);
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert_eq!(
     ///     native.outbox_mut().last().map(String::as_str),
@@ -1127,7 +1157,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let gain = set.id("gain").expect("declared");
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui.clone(), BoundValues::new(), Vec::<String>::new());
-    /// native.receive(r#"{"type":"ready","protocol":6}"#);
+    /// native.receive(r#"{"type":"ready","protocol":7}"#);
     /// native.receive(r#"{"type":"gestureBegin","param":"gain"}"#);
     /// assert!(ui.is_open(gain));
     ///
@@ -1304,22 +1334,26 @@ impl<O: Outbox> Dispatcher<O> {
     }
 
     /// Returns the listed parameter's state now, as the page shows it, and
-    /// keeps its learn state as the one posted. Where learn can't be read,
-    /// the state keeps the learn state last posted, and the next tick reads
-    /// it again.
+    /// keeps its learn as the one posted. Where learn can't be read, the
+    /// state keeps the learn last posted, and the next tick reads it again.
     fn state(&mut self, index: usize) -> ParamState {
         let listed = &mut self.params[index];
-        match self.learning.state(listed.id) {
+        match self.learning.read(listed.id) {
             Some(learn) => listed.learn = learn,
             None => self.unread = true,
         }
-        let (learn, id, value) = (listed.learn, listed.id, listed.watch.value());
+        let (id, value) = (listed.id, listed.watch.value());
+        let LearnReading {
+            state: learn,
+            controller,
+        } = listed.learn.clone();
         let decl = self.decl(id);
         ParamState {
             param: decl.key.to_owned(),
             normalized: Position::clamped(decl.kind.normalize(value)),
             text: text(decl, value),
             learn,
+            controller,
         }
     }
 

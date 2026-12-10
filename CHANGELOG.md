@@ -21,6 +21,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   time, and the line it writes says to keep the parts. A test's `Driver`
   keeps the parts too, so a test that checks that they are freed drops its
   driver first. The example gain no longer keeps its parts.
+- **Breaking.** The protocol is at version 7, so a page must be built again
+  with the plugin. `hapto_bridge::ParamState` has `controller`, the name of
+  the controller that drives the parameter, so Rust code that makes a state
+  adds it. `Learning::state` is now `Learning::read`, which returns a
+  `LearnReading`, the learn state and that name.
 - **Breaking.** The protocol is at version 6, so a page must be built again
   with the plugin. A parameter's state carries its MIDI learn, `learn`, which
   `hapto_bridge::ParamState` holds as a `LearnState`, which is `Off`, `Armed`,
@@ -354,6 +359,13 @@ Nothing is released yet. Not built: the CLAP exporter.
   the `apt install` line of them. It fails when something that Hapto needs is
   missing, too old or unusable. The pluginval that `validate` runs and the
   libraries of `hapto-standalone`'s `pipewire` feature are optional.
+- A page can name the controller that drives a parameter. `useParam`'s result
+  has `controller`, such as "CC 20 on channel 2", which is undefined while no
+  controller drives the parameter, and a parameter's state in `mockWebView`
+  takes one. `hapto_learn`'s `Source` and `Control` implement `Display`, which
+  makes the name. Forget in a parameter's menu names the controller too,
+  unless the plugin sets the label through `Page::with_learn_texts`. The
+  example gain's page shows the controller beside its Learn button.
 - A plugin declares the orchestral articulations that it plays on each channel
   through `Plugin::articulations`, as a `hapto_midi::Articulations` of
   variations by `Classification` and subclass, and may change them at run

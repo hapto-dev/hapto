@@ -14,8 +14,9 @@ import { closeWindowClient, type WindowGlobals } from "./window";
 /** The test's window, where the bindings' hooks make their client. */
 const scope = globalThis as WindowGlobals;
 
-/** A parameter's state as a test gives it, beside the parameter's id. Its
-    `learn` is "off" unless it says otherwise. */
+/** A parameter's state as a test gives it, beside the parameter's id. Unless
+    it gives a `learn`, its learn is "learned" where it names a `controller`,
+    and "off" where it doesn't. */
 export type MockParam = Omit<ParamState, "param" | "learn"> & { learn?: LearnState };
 
 /** What the fake replies to the page. */
@@ -157,7 +158,7 @@ function snapshot(options: MockOptions): NativeMessage {
 
 /** The protocol's state of the parameter `param`, from a test's `state`. */
 function paramState(param: string, state: MockParam): ParamState {
-  return { param, ...state, learn: state.learn ?? "off" };
+  return { param, ...state, learn: state.learn ?? (state.controller === undefined ? "off" : "learned") };
 }
 
 /** Replies to `call` with what `invoke` returns or throws, after the page's

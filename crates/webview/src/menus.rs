@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use hapto_bridge::{LearnState, MenuCall, MenuChoice};
+use hapto_bridge::{LearnReading, LearnState, MenuCall, MenuChoice};
 use hapto_host::{ContextMenu, MenuItem};
 use hapto_params::ParamId;
 
@@ -35,14 +35,14 @@ pub(crate) type SharedPopups = Rc<dyn Popups>;
 /// The parameters' menus, which answer the page's requests about them.
 pub(crate) struct ParamMenus {
     learn: ParamLearn,
-    texts: LearnTexts,
+    texts: Option<LearnTexts>,
     popups: SharedPopups,
 }
 
 impl ParamMenus {
     /// Menus that run Learn and Forget through `learn`, labelled with
-    /// `texts`, and pop up in `popups`.
-    pub(crate) fn new(learn: ParamLearn, texts: LearnTexts, popups: SharedPopups) -> Self {
+    /// `texts` where the plugin set them, and pop up in `popups`.
+    pub(crate) fn new(learn: ParamLearn, texts: Option<LearnTexts>, popups: SharedPopups) -> Self {
         ParamMenus {
             learn,
             texts,
@@ -103,24 +103,42 @@ impl ParamMenus {
     /// controller, and Forget can be chosen while a controller drives the
     /// parameter or learn waits for one.
     fn learn_items(&self, param: ParamId) -> Vec<MenuItem> {
-        let state = self.learn.state(param);
-        let Some(state) = state.filter(|&state| state != LearnState::Unavailable) else {
+        let Some(LearnReading { state, controller }) = self.learn.read(param) else {
             return Vec::new();
         };
+        if state == LearnState::Unavailable {
+            return Vec::new();
+        }
+        let LearnTexts { learn, forget } = self.labels(controller.as_deref());
         vec![
             MenuItem::Item {
                 id: LEARN.to_owned(),
-                text: self.texts.learn.clone(),
+                text: learn,
                 enabled: true,
                 checked: state == LearnState::Armed,
             },
             MenuItem::Item {
                 id: FORGET.to_owned(),
-                text: self.texts.forget.clone(),
+                text: forget,
                 enabled: state != LearnState::Off,
                 checked: false,
             },
         ]
+    }
+
+    /// Returns the labels of Learn and Forget for a parameter that
+    /// `controller` drives, if one does. Only Hapto's own Forget names the
+    /// controller, because the name is in English, and the plugin's labels
+    /// may be in another language.
+    fn labels(&self, controller: Option<&str>) -> LearnTexts {
+        if let Some(texts) = &self.texts {
+            return texts.clone();
+        }
+        let forgotten = controller.unwrap_or("MIDI controller");
+        LearnTexts {
+            learn: "Learn MIDI controller".to_owned(),
+            forget: format!("Forget {forgotten}"),
+        }
     }
 
     /// Returns what runs the item `id` that the user chose in `param`'s menu:

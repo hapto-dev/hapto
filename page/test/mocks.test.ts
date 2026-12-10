@@ -129,6 +129,19 @@ describe("mockWebView", () => {
     expect(result.current.pan.learn).toBe("off");
   });
 
+  test("gives a parameter the controller that the test names, which is learned unless the test says otherwise", () => {
+    const plugin = mockWebView({ params: { gain: { normalized: 0.5, text: "-24 dB", controller: "CC 20" } } });
+    const { result } = renderHook(() => useParam("gain"));
+    expect(result.current.controller).toBe("CC 20");
+    expect(result.current.learn).toBe("learned");
+    act(() => plugin.param("gain", { normalized: 0.5, text: "-24 dB", controller: "CC 20", learn: "armed" }));
+    expect(result.current.controller).toBe("CC 20");
+    expect(result.current.learn).toBe("armed");
+    act(() => plugin.param("gain", { normalized: 0.5, text: "-24 dB" }));
+    expect(result.current.controller).toBeUndefined();
+    expect(result.current.learn).toBe("off");
+  });
+
   test("chooses in a menu the item of the page's whose text menu returns", () => {
     const asked: [string, string[]][] = [];
     mockWebView({

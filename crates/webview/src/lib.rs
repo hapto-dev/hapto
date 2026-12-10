@@ -252,12 +252,12 @@ pub struct Page {
     values: Option<BoundValues>,
     /// Whether WebKitGTK may draw the page with the GPU.
     accelerated: bool,
-    /// The labels of Learn and Forget in each parameter's menu.
-    texts: LearnTexts,
+    /// The plugin's own labels of Learn and Forget in each parameter's menu,
+    /// or `None` for Hapto's.
+    texts: Option<LearnTexts>,
 }
 
-/// The labels of Learn and Forget in a parameter's menu, which
-/// [`Page::with_learn_texts`] sets.
+/// The labels of Learn and Forget in a parameter's menu.
 #[cfg_attr(
     not(any(hapto_webview, test)),
     expect(dead_code, reason = "only the editor's menus read them")
@@ -266,15 +266,6 @@ pub struct Page {
 pub(crate) struct LearnTexts {
     pub(crate) learn: String,
     pub(crate) forget: String,
-}
-
-impl Default for LearnTexts {
-    fn default() -> Self {
-        LearnTexts {
-            learn: "Learn MIDI controller".to_owned(),
-            forget: "Forget MIDI controller".to_owned(),
-        }
-    }
 }
 
 impl Page {
@@ -305,7 +296,7 @@ impl Page {
             size: Self::SIZE,
             values: None,
             accelerated: false,
-            texts: LearnTexts::default(),
+            texts: None,
         }
     }
 
@@ -331,14 +322,17 @@ impl Page {
     }
 
     /// Sets the labels of Learn and Forget, the items that Hapto adds to
-    /// each parameter's menu, as for a plugin in another language. Without
-    /// this call they are "Learn MIDI controller" and "Forget MIDI
-    /// controller".
+    /// each parameter's menu, as for a plugin in another language.
+    ///
+    /// Without this call they are "Learn MIDI controller" and "Forget MIDI
+    /// controller", and Forget names the controller that drives the parameter,
+    /// as in "Forget CC 20 on channel 2". The labels that this call sets never
+    /// name it, because Hapto writes that name in English.
     pub fn with_learn_texts(mut self, learn: impl Into<String>, forget: impl Into<String>) -> Self {
-        self.texts = LearnTexts {
+        self.texts = Some(LearnTexts {
             learn: learn.into(),
             forget: forget.into(),
-        };
+        });
         self
     }
 

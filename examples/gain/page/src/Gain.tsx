@@ -69,11 +69,11 @@ function LabelField() {
   );
 }
 
-/** What the page says of the gain's MIDI learn. */
+/** What the page says in each state of the gain's MIDI learn but "learned",
+    in which it names the controller. */
 const LEARN_SAYS = {
   off: "No controller drives the gain",
   armed: "Move a controller on your MIDI device",
-  learned: "A controller drives the gain",
   unavailable: "MIDI learn can't drive the gain",
 } as const;
 
@@ -83,10 +83,11 @@ function LearnButton() {
   const gain = useParam("gain");
   // Learn can be armed while it isn't already, where it can drive the gain.
   const armable = gain.learn === "off" || gain.learn === "learned";
+  const says = gain.learn === "learned" ? `${gain.controller} drives the gain` : LEARN_SAYS[gain.learn];
   return (
     <div className="row">
       <span className="name">MIDI</span>
-      <span className="note">{LEARN_SAYS[gain.learn]}</span>
+      <span className="note">{says}</span>
       <button type="button" disabled={!armable} onClick={gain.learnController}>
         Learn
       </button>

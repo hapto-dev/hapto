@@ -13,7 +13,7 @@ use ts_rs::TS;
 /// [crate overview](crate) describes the handshake. A test fails when the
 /// message shapes change and this does not (`tests/protocol_version.rs`); a
 /// change to what decodes has no such test, so it is raised by hand.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// A message from the page.
 ///
@@ -36,8 +36,8 @@ pub const PROTOCOL_VERSION: u32 = 6;
 ///
 /// // Except in a `ready`, so a newer page can always say which version it
 /// // speaks, and be told this side's.
-/// let ready = PageMessage::decode(r#"{"type":"ready","protocol":6,"features":[]}"#)?;
-/// assert_eq!(ready, PageMessage::Ready { protocol: 6 });
+/// let ready = PageMessage::decode(r#"{"type":"ready","protocol":7,"features":[]}"#)?;
+/// assert_eq!(ready, PageMessage::Ready { protocol: 7 });
 /// # Ok(())
 /// # }
 /// ```
@@ -193,6 +193,7 @@ pub enum PageMessage {
 ///         normalized: Position::new(0.5).ok_or("in range")?,
 ///         text: "0.0 dB".into(),
 ///         learn: LearnState::Off,
+///         controller: None,
 ///     },
 /// };
 /// assert_eq!(
@@ -309,6 +310,7 @@ pub enum NativeMessage {
 ///     normalized: Position::new(0.75).ok_or("in range")?,
 ///     text: "6.0 dB".into(),
 ///     learn: LearnState::Learned,
+///     controller: Some("CC 20 on channel 2".into()),
 /// };
 /// assert_eq!(state.text, "6.0 dB");
 ///
@@ -330,6 +332,13 @@ pub struct ParamState {
     pub text: String,
     /// Its MIDI learn.
     pub learn: LearnState,
+    /// The name of the controller that drives it, such as "CC 20 on channel 2".
+    ///
+    /// Absent while no controller drives it. While learn waits for another
+    /// controller, it names the one that drives the parameter until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub controller: Option<String>,
 }
 
 /// A parameter's MIDI learn, as the page shows it.

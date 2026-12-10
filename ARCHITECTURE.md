@@ -9,15 +9,15 @@ that a C interface drives. A UI is one React page in a WebView, talking to Rust
 through a transport the page does not choose.
 
 Three [tiers](docs/glossary.md#tier), dependencies pointing down only. The core
-is `params`, `undo`, `session`, `learn`, `ump` and `audio`. The projections are
-`bridge` (the page) and `host` (plugin formats). Shells (a plugin crate, the
-JUCE adapter) sit on top and may depend on both. Each rule below links the entry
-of [the decision record](docs/decisions.md) that says why it exists, where the
-record has one, and [docs/decision-index.md](docs/decision-index.md) leads from
-each decision to its code. A word Hapto coins links to [the
-glossary](docs/glossary.md) where it first appears. To write a plugin before
-reading how Hapto works inside, start with
-[docs/first-plugin.md](docs/first-plugin.md).
+is `params`, `undo`, `session`, `learn`, `ump`, `midi` and `audio`. The
+projections are `bridge` (the page) and `host` (plugin formats). Shells (a
+plugin crate, the JUCE adapter) sit on top and may depend on both. Each rule
+below links the entry of [the decision record](docs/decisions.md) that says why
+it exists, where the record has one, and
+[docs/decision-index.md](docs/decision-index.md) leads from each decision to
+its code. A word Hapto coins links to [the glossary](docs/glossary.md) where it
+first appears. To write a plugin before reading how Hapto works inside, start
+with [docs/first-plugin.md](docs/first-plugin.md).
 
 ## Codemap
 
