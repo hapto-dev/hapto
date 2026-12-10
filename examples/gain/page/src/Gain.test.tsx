@@ -1,8 +1,7 @@
 // The gain's page on a fake of the plugin's window.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { NativeEnd } from "@hapto/page";
-import { clearMocks, mockWebView, type MockOptions } from "@hapto/page/mocks";
+import { clearMocks, mockWebView, type MockOptions, type MockWebView } from "@hapto/page/mocks";
 import { afterEach, expect, test } from "vitest";
 
 import { Gain } from "./Gain";
@@ -31,7 +30,7 @@ async function renderGain(options: Pick<MockOptions, "params" | "values">) {
 }
 
 /** The labels that the page has sent the plugin, oldest first. */
-function labelsSent(plugin: NativeEnd): unknown[] {
+function labelsSent(plugin: MockWebView): unknown[] {
   return plugin.received.flatMap((message) => (message.type === "setValue" ? [message.value] : []));
 }
 
@@ -48,7 +47,7 @@ test("Learn calls the plugin's command, and shows the state that the plugin repo
   const learn = screen.getByRole("button", { name: "Learn" });
   fireEvent.click(learn);
   await waitFor(() => expect(commands).toContain("learn_gain"));
-  act(() => plugin.send({ type: "value", state: { key: "learn", value: "armed" } }));
+  act(() => plugin.value("learn", "armed"));
   expect(learn).toHaveProperty("disabled", true);
   expect(screen.getByText("Move a controller on your MIDI device")).toBeTruthy();
 });
@@ -59,7 +58,7 @@ test("a renamed label goes to the plugin once the field loses the focus, then sh
   expect(labelsSent(plugin)).toEqual([]);
   fireEvent.blur(labelField());
   expect(labelsSent(plugin)).toEqual(["Bass"]);
-  act(() => plugin.send({ type: "value", state: { key: "label", value: "Bass 2" } }));
+  act(() => plugin.value("label", "Bass 2"));
   expect(labelField()).toHaveProperty("value", "Bass 2");
 });
 

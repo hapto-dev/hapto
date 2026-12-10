@@ -175,8 +175,9 @@ makes its own transport makes it once, at module scope.
 A component that imports its hooks from the page's bindings uses the window's
 client, which posts to `window.ipc`. `mockWebView` from `@hapto/page/mocks`
 fakes that window for a test, as Tauri's `mockIPC` fakes Tauri's IPC, and
-returns a `NativeEnd`, the type of `memoryTransport().native`. Its `send`
-delivers a message to the page, and `received` holds what the page sent.
+returns the fake's end, a `MockWebView`. Its `param(id, state)` and
+`value(key, value)` send the page a parameter's state and a value, and its
+`received` holds what the page sent, as the protocol's messages.
 Messages cross as JSON, as in a WebView. The fake sends a snapshot of `params`
 and `values` in reply to the page's `ready`, so a component shows them before
 its first paint and a test reads them as soon as `render` returns. It replies
@@ -184,7 +185,7 @@ to each command with what `invoke` returns, one handler for every command.
 What the handler returns, or what its promise resolves to, is the result, and
 what it throws or rejects with is the error. The fake replies to no write, so
 a test that checks how a control shows the plugin's reply sends the state
-itself, inside React's `act`:
+itself, with `param` or `value`, inside React's `act`:
 
 ```tsx
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -201,7 +202,7 @@ afterEach(() => {
 test("Learn shows the state that the plugin reports", () => {
   const plugin = mockWebView({ values: { learn: "off" } });
   render(<LearnButton />);
-  act(() => plugin.send({ type: "value", state: { key: "learn", value: "armed" } }));
+  act(() => plugin.value("learn", "armed"));
   expect(screen.getByText("Move a controller on your MIDI device")).toBeTruthy();
 });
 ```

@@ -2266,6 +2266,14 @@ answers or asks. All were fixed, and the owner chose this:
 - `clearMocks` leaves the commands in flight unsettled, as Tauri's mocks and a
   closed window do, in place of rejecting them as `Client.dispose` does.
 
+On 2026-12-10 a review before the merge found that a page's tests sent the
+protocol's own messages through the returned end, so a new field in a
+parameter's state would break each of them. The owner chose this:
+
+- The returned end has `param` and `value`, which send a state by the names
+  that the test gives, in place of recording that a change to the protocol
+  breaks a page's tests.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

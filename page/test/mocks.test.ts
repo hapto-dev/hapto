@@ -54,6 +54,16 @@ describe("mockWebView", () => {
     expect(result.current.gain.text).toBe("-30 dB");
   });
 
+  test("sends a parameter's state and a value by the names that the test gives", () => {
+    const plugin = mockWebView({ params: { gain: { normalized: 0.5, text: "-24 dB" } }, values: { label: "Lead" } });
+    const { result } = renderHook(() => ({ gain: useParam("gain"), label: useValue("label") }));
+    act(() => plugin.param("gain", { normalized: 0.25, text: "-30 dB" }));
+    act(() => plugin.value("label", "Bass"));
+    expect(result.current.gain.value).toBe(0.25);
+    expect(result.current.gain.text).toBe("-30 dB");
+    expect(result.current.label.value).toBe("Bass");
+  });
+
   test("replies to a command with what invoke returns, and with null for undefined", async () => {
     const asked: [string, unknown][] = [];
     mockWebView({

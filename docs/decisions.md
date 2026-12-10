@@ -6595,8 +6595,11 @@ of the plugin's window and clears it after each test.
   `webviewTransport` returns a `WebViewTransport`, whose `close` stops its
   keyboard watcher, drops its listeners and removes its `window.__hapto`.
 - **The fake.** `mockWebView(options)` from `@hapto/page/mocks` installs a fake
-  `window.ipc` and returns a `NativeEnd`, the type of
-  `memoryTransport().native`. Its `send` delivers a message to the page, and
+  `window.ipc` and returns a `MockWebView`, which is
+  `memoryTransport().native`, a `NativeEnd`, with two methods added. Its
+  `param(id, state)` and `value(key, value)` send the page a parameter's state
+  and a value, so a test that sends one writes no message of the protocol.
+  Its `send` delivers any message to the page, and
   its `received` holds what the page sent, without the keyboard's hand-back,
   which it tells by its text, as the native side does. Messages cross as JSON,
   as in a WebView. The fake sends a snapshot of `options.params` and
@@ -6640,19 +6643,22 @@ page that makes its own client on `webviewTransport` keeps it across tests,
 because `clearMocks` closes only the window's client, so such a page tests on
 `memoryTransport`. The window's client outlives a hot reload, so it keeps a
 protocol failure, and the code of `@hapto/page` that made it when the package's
-own code changes, and either needs a full reload of the page.
+own code changes, and either needs a full reload of the page. A test reads
+what the page sent as the protocol's messages, so a change to one of the
+page's messages breaks the tests that read it.
 
 To confirm, the choices made beyond the owner's:
 
 - the name `mockWebView`, with one options object, where Tauri has
   `mockIPC(cb, options)`, and the entry point `@hapto/page/mocks`
-- the returned `NativeEnd`, where Tauri returns nothing and its docs spy on
-  `invoke`
+- the returned end, where Tauri returns nothing and its docs spy on
+  `invoke`, its name `MockWebView`, and no method of its own for an event,
+  which the generated bindings give a page no hook to hear
 - `mockWebView` clearing first, which `mockIPC` doesn't do
 - no window parameter, as Tauri's mocks take none
 - messages that cross as JSON, and `received` without the hand-back
 - the name `__haptoClient`, and `WebViewTransport`'s `close`
-- the exported `NativeEnd`, `WebViewTransport` and `MockOptions`
+- the exported `NativeEnd`, `WebViewTransport`, `MockOptions` and `MockParam`
 - the fake's options as records keyed by id and key
 - a result of `undefined` sent as `null`, and a value of `undefined` left out
 - a missing handler that fails every command

@@ -269,8 +269,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   `mockWebView({ params, values, invoke })` sends the page a snapshot of those
   parameters and values in reply to its `ready`, and replies to each command
   with what `invoke` returns, as the callback of Tauri's `mockIPC` does. It
-  returns a `NativeEnd`, the native side's end, which sends the page messages
-  and records what the page sends. `clearMocks()` closes the window's client,
+  returns the fake's end, whose `param` and `value` send the page a
+  parameter's state and a value, and whose `received` records what the page
+  sends. `clearMocks()` closes the window's client,
   leaving its commands in flight unsettled, so the next test starts with a new
   client. The example gain's page has component tests on it.
 - Long work as async commands, as Tauri has them. An `async fn` in the

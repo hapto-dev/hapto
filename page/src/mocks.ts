@@ -13,12 +13,15 @@ import { closeWindowClient, type WindowGlobals } from "./window";
 /** The test's window, where the bindings' hooks make their client. */
 const scope = globalThis as WindowGlobals;
 
+/** A parameter's state as a test gives it, beside the parameter's id. */
+export type MockParam = Omit<ParamState, "param">;
+
 /** What the fake replies to the page. */
 export interface MockOptions {
   /** Each parameter's state, by its id, in the snapshot that the fake sends
       in reply to the page's `ready`. A parameter left out has no state, so
       its hook shows the position 0 and no text. */
-  params?: Record<string, Omit<ParamState, "param">>;
+  params?: Record<string, MockParam>;
   /** Each value, by its key, in the snapshot. A value left out, or given as
       `undefined`, is `undefined` on the page, as for a key that the plugin
       doesn't bind. */
@@ -32,20 +35,33 @@ export interface MockOptions {
   invoke?: (command: string, args: unknown) => unknown;
 }
 
+/** The fake's end, which a test drives in place of the plugin. It is the
+    native side's end with a method for each state that a plugin sends its
+    page, so a test names a parameter or a value and writes no message of the
+    protocol. */
+export interface MockWebView extends NativeEnd {
+  /** Sends the page the state of the parameter `id`, as the plugin does when
+      the parameter changes. */
+  param(id: string, state: MockParam): void;
+  /** Sends the page `value` for `key`, as the plugin does when the value
+      changes. */
+  value(key: string, value: unknown): void;
+}
+
 /**
- * Fakes the plugin behind the test's window and returns the native side's
- * end, which sends the page messages and records what the page sends. It
- * first does what {@link clearMocks} does, so the next hook that renders makes
- * a new client.
+ * Fakes the plugin behind the test's window and returns the fake's end, which
+ * sends the page states and records what the page sends. It first does what
+ * {@link clearMocks} does, so the next hook that renders makes a new client.
  *
  * The fake sends a snapshot of `options.params` and `options.values` in reply
  * to each `ready`, so a component shows them before its first paint and a
  * test reads them as soon as `render` returns. It replies to each command with
  * what `options.invoke` returns. It replies to no write, so a test that checks
  * how a control shows the plugin's reply to a write sends the parameter's or
- * the value's state itself, inside React's `act`. Messages cross as JSON, as
- * they do in a WebView. Render after this call, because a hook that renders
- * with no fake installed makes a client whose messages reach nothing.
+ * the value's state itself, with the end's `param` or `value`, inside React's
+ * `act`. Messages cross as JSON, as they do in a WebView. Render after this
+ * call, because a hook that renders with no fake installed makes a client
+ * whose messages reach nothing.
  *
  * ```tsx
  * afterEach(() => {
@@ -58,9 +74,16 @@ export interface MockOptions {
  *   render(<GainKnob />);
  *   expect(screen.getByText("-24.0 dB")).toBeTruthy();
  * });
+ *
+ * test("the page shows the gain that the plugin reports", () => {
+ *   const plugin = mockWebView();
+ *   render(<GainKnob />);
+ *   act(() => plugin.param("gain", { normalized: 1, text: "0.0 dB" }));
+ *   expect(screen.getByText("0.0 dB")).toBeTruthy();
+ * });
  * ```
  */
-export function mockWebView(options: MockOptions = {}): NativeEnd {
+export function mockWebView(options: MockOptions = {}): MockWebView {
   clearMocks();
   const { page, native } = memoryTransport();
   const ipc = {
@@ -80,7 +103,11 @@ export function mockWebView(options: MockOptions = {}): NativeEnd {
     if (message.type === "invoke") reply(native, message, options.invoke);
   });
   scope.ipc = ipc;
-  return native;
+  return {
+    ...native,
+    param: (id, state) => native.send({ type: "param", state: paramState(id, state) }),
+    value: (key, value) => native.send({ type: "value", state: { key, value } }),
+  };
 }
 
 /**
@@ -100,11 +127,16 @@ function snapshot(options: MockOptions): NativeMessage {
   return {
     type: "snapshot",
     protocol: PROTOCOL_VERSION,
-    params: Object.entries(options.params ?? {}).map(([param, state]) => ({ param, ...state })),
+    params: Object.entries(options.params ?? {}).map(([param, state]) => paramState(param, state)),
     values: Object.entries(options.values ?? {})
       .filter(([, value]) => value !== undefined)
       .map(([key, value]) => ({ key, value })),
   };
+}
+
+/** The protocol's state of the parameter `param`, from a test's `state`. */
+function paramState(param: string, state: MockParam): ParamState {
+  return { param, ...state };
 }
 
 /** Replies to `call` with what `invoke` returns or throws, after the page's
