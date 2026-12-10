@@ -9,15 +9,15 @@
 //! A plain command returns at once, and an async one's future runs on the
 //! [runtime](crate::async_runtime) and answers the call when it ends. The
 //! standalone app writes the page's TypeScript for the commands from the same
-//! table ([`Commands::typescript`]).
+//! table.
 
 mod calls;
 mod channel;
+// Hidden, so that clippy's doc lints skip its items, which are public only
+// through the hidden `__private`.
 #[doc(hidden)]
-pub mod private;
+pub(crate) mod private;
 mod refusals;
-
-use std::fmt::Write as _;
 
 use serde_json::Value as Json;
 
@@ -28,7 +28,8 @@ pub(crate) use calls::run_calls;
 pub use channel::{Channel, SendError};
 
 use crate::Plugin;
-use private::{Begun, Context, Task, TypeScript};
+use crate::typescript::{TypeScript, interface};
+use private::{Begun, Context, Task};
 
 /// The commands of a plugin's page: the functions of the impl block that
 /// [`commands`](crate::commands) marks.
@@ -39,8 +40,7 @@ use private::{Begun, Context, Task, TypeScript};
 ///
 /// # Examples
 ///
-/// A plugin's commands, their TypeScript, and a test's call of one as the
-/// page makes it:
+/// A plugin's commands, and a test's call of one as the page makes it:
 ///
 /// ```
 #[doc = include_str!("../doc/commands.rs")]
@@ -69,11 +69,7 @@ use private::{Begun, Context, Task, TypeScript};
 /// #   rest_of_plugin!(Panel { name: String::new() });
 /// }
 ///
-/// let commands = Panel::COMMANDS;
-/// assert_eq!(commands.names().collect::<Vec<_>>(), ["rename"]);
-/// let module = commands.typescript();
-/// let rename = "rename: { args: { name: string }; returns: null };";
-/// assert!(module.contains(rename));
+/// assert_eq!(Panel::COMMANDS.names().collect::<Vec<_>>(), ["rename"]);
 ///
 /// let (params, parts) = Parts::for_plugin::<Panel>()?;
 /// let driver = Driver::of(&parts);
@@ -108,43 +104,18 @@ impl<P: 'static> Commands<P> {
         self.list.iter().map(|command| command.name)
     }
 
-    /// Returns the TypeScript module that types the page's calls: an
-    /// interface `Commands` with each command's arguments and result, for
-    /// `createHooks<Params, Events, Commands, Values>`, and a declaration of
-    /// each type of the plugin's own that they name.
-    ///
-    /// The module has no header, so the program that writes it to a file adds
-    /// one that says where the file comes from and how to write it again.
-    /// [`Commands`] shows one.
-    ///
-    /// # Panics
-    ///
-    /// When two of the types that the commands name have one TypeScript name
-    /// and different declarations, or one is named `Commands`, the name of
-    /// the interface. Rename it, or give it a name of its own with
-    /// `#[ts(rename = "...")]`.
-    pub fn typescript(&self) -> String {
-        let mut types = TypeScript::new();
-        let mut interface = String::from(
-            "/** The plugin's commands, by name: what each takes and what it returns, for\n    \
-             `createHooks<Params, Events, Commands, Values>`. */\n\
-             export interface Commands {\n",
-        );
-        for command in self.list {
-            let signature = (command.signature)(&mut types);
-            interface.push_str(&jsdoc(command.docs, "  "));
-            let _ = writeln!(interface, "  {}: {signature};", command.name);
-        }
-        interface.push_str("}\n");
-        let mut out = String::new();
-        if types.channels() {
-            out.push_str("import type { Channel } from \"@hapto/page\";\n\n");
-        }
-        out.push_str(&interface);
-        for declaration in types.declarations() {
-            let _ = write!(out, "\n{declaration}\n");
-        }
-        out
+    /// Returns the interface `Commands`, and collects in `types` the
+    /// declarations of the types that it names.
+    pub(crate) fn interface(&self, types: &mut TypeScript) -> String {
+        let members = self
+            .list
+            .iter()
+            .map(|command| (command.name, command.docs, (command.signature)(types)));
+        interface(
+            "The plugin's commands, by name: what each takes and what it returns.",
+            "Commands",
+            members,
+        )
     }
 
     /// Begins the call of `command` with `args` on `plugin`. A plain command
@@ -290,30 +261,5 @@ impl<P: 'static> std::fmt::Debug for Command<P> {
         f.debug_struct("Command")
             .field("name", &self.name)
             .finish_non_exhaustive()
-    }
-}
-
-/// Returns `docs`, a doc comment's lines, as a `JSDoc` comment whose lines
-/// start with `indent`, or nothing for no docs. Each `*/` in the docs is
-/// written as `*\/`, so the comment ends only where it should.
-fn jsdoc(docs: &str, indent: &str) -> String {
-    let docs = docs.replace("*/", "*\\/");
-    let lines: Vec<&str> = docs.lines().map(str::trim_end).collect();
-    match lines.as_slice() {
-        [] => String::new(),
-        [line] => format!("{indent}/** {line} */\n"),
-        lines => {
-            let mut out = format!("{indent}/**\n");
-            for line in lines {
-                let _ = writeln!(
-                    out,
-                    "{indent} *{}{line}",
-                    if line.is_empty() { "" } else { " " }
-                );
-            }
-            out.push_str(indent);
-            out.push_str(" */\n");
-            out
-        }
     }
 }

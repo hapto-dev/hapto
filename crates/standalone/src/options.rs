@@ -13,7 +13,7 @@ use crate::signal::Signal;
 pub(crate) const USAGE: &str =
     "usage: <app> [--signal sine|noise|silence] [--audio <system>] [--dev <folder>]
              [--host]
-       <app> --page-types <folder>
+       <app> --page-bindings <folder>
 
   --signal   what plays into the plugin's inputs: silence (the default), a 440 Hz
              sine at -24 dBFS, or white noise at -24 dBFS
@@ -26,18 +26,18 @@ pub(crate) const USAGE: &str =
   --host     run the plugin through the dev host: the VST3 exporter, or the C
              interface, in process, with a settings window; needs the dev-host
              feature
-  --page-types
-             write the page's types, params.ts and commands.ts, from the
-             plugin's code into <folder> and exit, for `cargo hapto`, which
-             writes them into the page";
+  --page-bindings
+             write the page's bindings, hapto.ts, from the plugin's code into
+             <folder> and exit, for `cargo hapto`, which writes it into the
+             page";
 
 /// What the app's command line tells it to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Run the plugin, with these options.
     Run(Options),
-    /// Write the page's types into the folder, and exit.
-    WritePageTypes(PathBuf),
+    /// Write the page's bindings into the folder, and exit.
+    WriteBindings(PathBuf),
 }
 
 impl Command {
@@ -48,12 +48,14 @@ impl Command {
     /// Returns what is wrong with them, and the usage.
     pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command> {
         let args: Vec<String> = args.into_iter().collect();
-        if !args.iter().any(|arg| arg == "--page-types") {
+        if !args.iter().any(|arg| arg == "--page-bindings") {
             return Options::parse(args).map(Command::Run);
         }
         match args.as_slice() {
-            [flag, folder] if flag == "--page-types" => Ok(Command::WritePageTypes(folder.into())),
-            _ => bail!("--page-types takes one folder and no other argument\n\n{USAGE}"),
+            [flag, folder] if flag == "--page-bindings" => {
+                Ok(Command::WriteBindings(folder.into()))
+            }
+            _ => bail!("--page-bindings takes one folder and no other argument\n\n{USAGE}"),
         }
     }
 }

@@ -60,7 +60,7 @@ command: string,
 args: unknown, } | { "type": "setValue", 
 /**
  * The value's key, as the plugin binds it
- * ([`Values::value`](crate::Values::value)).
+ * ([`BoundValues::value`](crate::BoundValues::value)).
  */
 key: string, 
 /**

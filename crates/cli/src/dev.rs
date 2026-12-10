@@ -9,8 +9,7 @@
 //!   window, and restarts the same way.
 //!
 //! In each, the page comes from its dev server, so an edit to the page shows
-//! at once, and the app writes the page's parameter map and command types
-//! again after each build.
+//! at once, and the app writes the page's bindings again after each build.
 //! On Linux the page's helper is built too, and put beside the app. A real
 //! host takes the debug bundle instead, with its page from `cargo hapto
 //! serve`.
@@ -28,7 +27,7 @@ use anyhow::{Context as _, Result, ensure};
 use crate::bundle::{Format, Profile, cargo_build};
 use crate::helper;
 use crate::page::{self, DEV_PORT, DevServer, PAGE_DEV_URL};
-use crate::page_types;
+use crate::page_bindings;
 use crate::tool;
 use crate::watch::Watch;
 use crate::workspace::{Plugin, Workspace};
@@ -374,8 +373,9 @@ fn in_app(
         let built = build_app(workspace, plugin, app, options.profile)?;
         let kept = keep(&built.exe, &session.join("build"))?;
         if let Some(page) = plugin.page() {
-            let writer = page_types::Writer::new(kept.clone(), &workspace.target, &plugin.package);
-            // The app may still run without its page's types, which the
+            let writer =
+                page_bindings::Writer::new(kept.clone(), &workspace.target, &plugin.package);
+            // The app may still run without its page's bindings, which the
             // page's type check reports.
             if let Err(error) = writer.write(&page) {
                 eprintln!("{error:#}");

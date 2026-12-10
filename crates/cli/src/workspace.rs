@@ -86,7 +86,7 @@ pub(crate) struct Plugin {
 
 impl Plugin {
     /// Returns the binary that runs the plugin standalone, which `cargo hapto
-    /// dev` runs and which writes the page's types.
+    /// dev` runs and which writes the page's bindings.
     ///
     /// # Errors
     ///
@@ -95,7 +95,7 @@ impl Plugin {
         self.standalone.as_deref().with_context(|| {
             format!(
                 "{} has no standalone binary, which `cargo hapto dev` runs and which writes \
-                 the page's types. Add a [[bin]] whose required-features are \
+                 the page's bindings. Add a [[bin]] whose required-features are \
                  [\"standalone\"] and which calls hapto_standalone::main \
                  (docs/first-plugin.md, section 11)",
                 self.package

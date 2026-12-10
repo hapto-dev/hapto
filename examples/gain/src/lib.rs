@@ -18,18 +18,28 @@ hapto_host::export_au!(Gain);
 use hapto_host::layout::Stereo;
 use hapto_host::{
     Block, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size,
-    Status,
+    Status, ValueFields, Values,
 };
 use hapto_learn::{Config, LearnError, Takes};
 use hapto_params::{Bool, Changes, Choice, Choices, Float, Params, Value};
 use hapto_undo::{Bound, History};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 const LABEL_KEY: &str = "label";
 const DEFAULT_LABEL: &str = "Untitled";
-/// The gain's MIDI learn state, as the page reads it.
-const LEARN_OFF: &str = "off";
-const LEARN_ARMED: &str = "armed";
-const LEARN_LEARNED: &str = "learned";
+
+/// The gain's MIDI learn state, as the page shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LearnState {
+    /// No controller drives the gain.
+    Off,
+    /// Learn waits for the next controller.
+    Armed,
+    /// A controller drives the gain.
+    Learned,
+}
 
 /// What each mode does to the sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
@@ -63,10 +73,17 @@ pub struct Gain {
     parts: Parts,
     params: GainParams,
     history: History,
+    values: GainValues,
+}
+
+/// The values that the page shows, each keyed by its field's name.
+#[derive(Debug, ValueFields)]
+struct GainValues {
+    /// The instance's name, which the page renames. It is saved, and a rename
+    /// is one undo step.
     label: Value<String>,
-    /// The gain's MIDI learn state, `off`, `armed` or `learned`, for the page
-    /// to show.
-    learn_state: Value<String>,
+    /// The gain's MIDI learn state.
+    learn: Value<LearnState>,
 }
 
 /// The commands that the page calls, which run at the plugin's next tick,
@@ -93,13 +110,13 @@ impl Gain {
 impl Gain {
     /// The label now.
     pub fn label(&self) -> String {
-        self.label.get()
+        self.values.label.get()
     }
 
     /// Renames the instance: one undo step, saved with the plugin from the
     /// next tick.
     pub fn set_label(&self, label: &str) {
-        self.label.set(label.to_owned());
+        self.values.label.set(label.to_owned());
     }
 
     /// The undo history of the parameters and the label.
@@ -112,10 +129,9 @@ impl Gain {
         self.parts.learn().mapping(self.params.gain.id()).is_some()
     }
 
-    /// Returns the gain's MIDI learn state, `off`, `armed` or `learned`, as
-    /// the page shows it.
-    pub fn learn_state(&self) -> String {
-        self.learn_state.get()
+    /// Returns the gain's MIDI learn state, as the page shows it.
+    pub fn learn_state(&self) -> LearnState {
+        self.values.learn.get()
     }
 }
 
@@ -126,6 +142,8 @@ impl Plugin for Gain {
     };
 
     const COMMANDS: Commands<Self> = Commands::methods();
+
+    const VALUES: Values = Values::fields::<GainValues>();
 
     type Params = GainParams;
 
@@ -140,13 +158,12 @@ impl Plugin for Gain {
             .expect("a free key");
         history.enroll(&label, "Rename").expect("a new value");
 
-        let learn_state = Value::new(LEARN_OFF.to_owned(), parts.set());
+        let learn = Value::new(LearnState::Off, parts.set());
         Gain {
             parts,
             params,
             history,
-            label,
-            learn_state,
+            values: GainValues { label, learn },
         }
     }
 
@@ -159,17 +176,16 @@ impl Plugin for Gain {
     /// through the plugin's commands. Its source is `page/`, a Vite and React
     /// app, and `build.rs` embeds it.
     ///
-    /// The page binds the value the plugin saves, so it shows the label a load
-    /// or an undo brings, and a rename from the page is the user's write, which
-    /// undo records and the plugin saves.
+    /// The page binds the plugin's values, so it shows the label a load or an
+    /// undo brings, and a rename from the page is the user's write, which undo
+    /// records and the plugin saves.
     fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
         hapto_webview::page!(parts)
             .with_size(Size {
                 width: 420,
                 height: 260,
             })
-            .value("label", &self.label)
-            .value("learn", &self.learn_state)
+            .values(&self.values)
             .into_editor()
     }
 
@@ -177,14 +193,14 @@ impl Plugin for Gain {
     /// Learn the page asked for shows as armed at once.
     fn idle(&mut self) {
         let state = if self.parts.learn().armed().is_some() {
-            LEARN_ARMED
+            LearnState::Armed
         } else if self.gain_is_learned() {
-            LEARN_LEARNED
+            LearnState::Learned
         } else {
-            LEARN_OFF
+            LearnState::Off
         };
-        if self.learn_state.get() != state {
-            self.learn_state.set(state.to_owned());
+        if self.values.learn.get() != state {
+            self.values.learn.set(state);
         }
     }
 }

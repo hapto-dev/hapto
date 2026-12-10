@@ -30,7 +30,10 @@ reading how Hapto works inside, start with
 - `crates/macros`: `#[derive(Params)]` and `#[derive(Choices)]`, which
   `params` re-exports under its `derive` feature, `#[commands]`, which `host`
   re-exports and which makes an impl block's methods a plugin's commands
-  (`commands.rs`), and `manifest_info!`, which
+  (`commands.rs`), `#[derive(ValueFields)]`, which `host` re-exports and which
+  makes the `Value<T>` fields of a struct the values of a plugin's page
+  (`values.rs`), and
+  `manifest_info!`, which
   `host` re-exports under its `manifest` feature and which reads a plugin's
   identity from its manifest: a proc-macro crate below the core, on `syn`, and
   for the manifest on `toml`'s parser.
@@ -89,6 +92,9 @@ reading how Hapto works inside, start with
   calls. Those closures, its result and its channels' messages
   (`commands/channel.rs`, exported from `ipc.rs`) return to the main thread
   through the instance's mailbox (`mailbox.rs`), which its release closes.
+  The values that its page shows are the fields of a struct that the plugin
+  names (`values.rs`), and `typescript.rs` writes the page's bindings, the
+  types of the commands and values and the hooks bound to them.
   `engine/editor.rs` drives an editor for
   each view a host asks for, and the VST3 exporter's view is `vst3/view.rs`,
   with each system's
@@ -150,8 +156,8 @@ reading how Hapto works inside, start with
   app opens the computer's MIDI inputs and outputs for a plugin that takes or
   sends MIDI (`midi.rs`), which its author's code picks (`routing.rs`), and
   keeps its saved block between runs (`session.rs`). With
-  `--page-types <folder>` it writes the page's parameter map and command types
-  into the folder and exits, for `cargo hapto` (`page_types.rs`). A plugin
+  `--page-bindings <folder>` it writes the page's bindings, `hapto.ts`, into
+  the folder and exits, for `cargo hapto` (`page_bindings.rs`). A plugin
   crate's binary
   calls its `main`, and its allocation gate reaches the audio path through a
   hidden `gate` module (`gate.rs`). Its dev host (`dev_host/`, the `dev-host`
@@ -194,9 +200,9 @@ reading how Hapto works inside, start with
   file and signs the bundle (`bundle/mach_o.rs`), and lays out an Audio Units
   component beside it from the record that the module holds
   (`bundle/component.rs`); `validate` runs pluginval on the VST3 bundle, and on
-  macOS `auval` on the component. `dev` and `build` write the page's parameter
-  map and command types through the plugin's standalone app, and `check` checks
-  them for CI and writes nothing (`page_types.rs`, `check.rs`). `main.rs`
+  macOS `auval` on the component. `dev` and `build` write the page's bindings
+  through the plugin's standalone app, and `check` checks
+  them for CI and writes nothing (`page_bindings.rs`, `check.rs`). `main.rs`
   declares the command
   line, which clap reads. It links no Hapto crate: it runs Cargo, npm, Node and
   the plugin's app.
@@ -368,7 +374,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   block of no frames has no frame to play at, so its MIDI plays at the next
   block's first frame, the same moment.
 - Generated files (the page's protocol types, its test parameter map, `hapto.h`,
-  the example gain's parameter map and command types, the example EQ's JUCE
+  the example gain's page bindings, the example EQ's JUCE
   settings) are committed and compared byte for byte in CI ([what runs the
   generator][generator], [keeping the header true][header]).
 - A page in a plugin's window exists on Windows, Linux and macOS. Elsewhere

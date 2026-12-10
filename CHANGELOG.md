@@ -11,6 +11,23 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** A page's values are the fields of a struct that derives
+  `hapto_host::ValueFields`, each keyed by its field's name, which the plugin
+  names with `const VALUES: Values = Values::fields::<MyValues>();` in its
+  `impl Plugin`, and the editor binds with `page!(parts).values(&self.values)`.
+  `Page::value` is gone, and `hapto_bridge::Values` is now `BoundValues`. The
+  standalone app's `--page-bindings` writes the page's bindings, `hapto.ts`,
+  in place of `params.ts` and `commands.ts`. They hold the parameter map, the
+  commands' and values' types, and `useParam`, `useValue` and `useCommand`,
+  which `@hapto/page`'s new `webviewHooks` connects to the WebView when a hook
+  first runs. `Commands::typescript` is gone. A value's type derives
+  `ts_rs::TS` beside serde's derives, as a command's types do. To move a page
+  across, put its values in such a struct, each field named as the key that
+  the page reads, so `.value("learn", &self.learn_state)` becomes a field
+  `learn`. Then import the hooks from `./generated/hapto` in place of the
+  page's `createHooks` call and its hand-written `Values` map, delete
+  `src/generated/params.ts` and `commands.ts`, and run `cargo hapto dev` or
+  `cargo hapto build` once outside CI.
 - **Breaking.** `EditorParts::call` takes an `ipc::Reply`, which takes the
   call's result and the messages of its channels, and a closure that takes the
   result is one only when it is `FnMut`. The protocol is at version 5, with the
@@ -44,10 +61,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   command's panic is now a fault of the instance, and a command that shows a
   modal dialog holds the plugin while it is open.
 - **Breaking.** The standalone app's `--param-map <file>` is now
-  `--page-types <folder>`, which writes `params.ts` and `commands.ts`, the
-  commands' types, and `cargo hapto` writes and checks both in the page's
-  `src/generated/`. A page with commands imports `Commands` from
-  `./generated/commands` in place of its own map. A crate that
+  `--page-bindings <folder>`, which writes the page's bindings with the
+  commands' types beside the map, and `cargo hapto` writes and checks them in
+  the page's `src/generated/`. A crate that
   `cargo hapto init` wrote before this needs one run of `cargo hapto dev` or
   `cargo hapto build` outside CI before `cargo hapto check` passes.
 - **Breaking.** `page`: `createHooks` takes the generated `PARAMS` beside its
@@ -551,18 +567,18 @@ Nothing is released yet. Not built: the CLAP exporter.
   shell hands each message the page sends and ticks with the plugin. It answers
   every `ready`, `set`, `gestureEnd` and `setValue`, writes the page's drags
   through `UiParams` as a user's, stores the page's writes to the values a
-  plugin binds in `Values` as a user's, runs the commands a plugin adds to
+  plugin binds in `BoundValues` as a user's, runs the commands a plugin adds to
   `Commands`, tells the page of every change to a parameter or a value at the
   tick, and drops and counts what it cannot read (`Refusals`). `end_session`
   ends a page session when the page goes away and the dispatcher stays.
 - `hapto-bridge`: values a page shows and writes, state that is not a
-  parameter. A plugin binds a `Value<T>` under a key with `Values::value`; the
-  snapshot carries it, a `value` message brings each change whatever made it,
-  and a page's `setValue` that decodes to `T` is stored as the user's write,
-  so undo records it.
+  parameter. A plugin binds a `Value<T>` under a key with
+  `BoundValues::value`; the snapshot carries it, a `value` message brings each
+  change whatever made it, and a page's `setValue` that decodes to `T` is
+  stored as the user's write, so undo records it.
 - `hapto-webview`: a plugin's page in the host's window, on Windows, Linux and
   macOS. `Page` makes the editor from the page's files built into the plugin, a
-  size, the values the page shows and writes (`Page::value`) and the commands
+  size, the values the page shows and writes (`Page::values`) and the commands
   the page may call. It is a WebView2 child window on Windows. On Linux it is a
   WebKitGTK view in a helper program, `hapto-webview-helper`, which the crate's
   `helper` feature builds. One helper shows every open page of a plugin in the

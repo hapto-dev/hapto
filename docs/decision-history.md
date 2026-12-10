@@ -2166,6 +2166,67 @@ waited dropped later, with the mailbox's last reference and outside any guard.
 The close now makes no check for the audio thread, so a release closes the
 mailbox on whatever thread the host runs it.
 
+### D128. Generated values and one bindings file
+
+[The decision](decisions.md#d128-generated-values-and-one-bindings-file)
+
+Queued on 2026-12-07, after D126 and D127, with a values file and a module that
+binds the hooks beside the parameter map and the commands' types. Before the
+build, the owner chose with Tauri's and tauri-specta's answers in hand. Tauri
+has no state that it keeps in step with the page, but tauri-specta declares its
+typed events with a derive and a list, writes one `bindings.ts`, and binds its
+commands to Tauri's global `invoke`. The owner chose these:
+
+- A struct of the plugin's `Value<T>` fields derives `ValueFields`, and the
+  plugin names it in `Plugin::VALUES`, in place of keys bound in the editor
+  that the app would learn by running the editor's bindings.
+- One generated `hapto.ts` holds the parameter map, the commands' and values'
+  types and the bound hooks, as tauri-specta's one file does, in place of four
+  files.
+- The module binds the hooks at import to a client on the WebView, in place of
+  a `bindHooks(client)` that each page calls.
+- `Page::value` is removed, so the struct is the one way, in place of keeping
+  it for a value made at run time.
+
+On 2026-12-07 three reviewers audited the change before its pull request, one
+each for correctness, design and docs, and code quality and tests. They found
+that the derive's refusal of a field with `#[cfg]` held only where the field
+was on, because Rust removes a field whose `#[cfg]` is off before a derive
+runs, and that the derive's code failed to build for a struct that another
+macro passed in. They found that importing the module made a client that sent
+`ready` every second, that `page_module` and `Commands::typescript` were two
+public writers of the page's TypeScript, and that the module's imports took
+the names `Channel` and `Empty` from the plugin's types. They also found that
+an editor that bound no values went unnoticed, that two public types were
+named `Values`, and that some text still described two generated files. All
+were fixed, and the owner chose these:
+
+- The module's client is made the first time a hook runs, through
+  `webviewHooks`, in place of at import.
+- `page_module` is hidden plumbing for the app, and `Commands::typescript` is
+  gone, in place of two public writers.
+- The values stay a derive, and its refusal of a field with `#[cfg]` goes, in
+  place of an attribute that refuses one on every system.
+- The bridge's `Values` is `BoundValues`, in place of two types named `Values`.
+
+On 2026-12-07 a second round of three reviewers audited the change after those
+fixes. They found that `useCommand` made its client only when the page first
+ran a command, so a page of commands alone gave the keyboard back to the host
+only after its first click, and that the reserved names left out the module's
+imports and consts. They found that "module" now meant both the plugin's
+binary and the generated file, at times in one sentence, that `into_editor`
+and `Values::bind` disagreed about a struct with no fields, and that no test
+declared a type that only a value names. They also found that the derive
+reported a field that isn't a `Value<T>` twice, and that some docs were stale
+or unclear. All were fixed, and the owner chose these:
+
+- The generated file is the page's bindings, after tauri-specta, and
+  `page_bindings`, `--page-bindings` and `page_bindings.rs` are named to match,
+  in place of a module whose name the plugin's binary already has.
+- A helper that fakes the WebView for a component's test, as Tauri's `mockIPC`
+  does, is queued as a change of its own, in place of building it here or only
+  describing the pattern.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

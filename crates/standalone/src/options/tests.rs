@@ -71,27 +71,27 @@ fn command(args: &[&str]) -> Result<Command> {
 }
 
 #[test]
-fn the_page_types_are_written_when_their_flag_comes_alone_with_its_folder() {
+fn the_page_bindings_are_written_when_their_flag_comes_alone_with_its_folder() {
     assert_eq!(
-        command(&["--page-types", "page/src/generated"]).expect("valid"),
-        Command::WritePageTypes(PathBuf::from("page/src/generated"))
+        command(&["--page-bindings", "page/src/generated"]).expect("valid"),
+        Command::WriteBindings(PathBuf::from("page/src/generated"))
     );
     assert_eq!(
         command(&["--host"]).expect("valid"),
         Command::Run(parse(&["--host"]).expect("valid"))
     );
     for args in [
-        &["--page-types"][..],
-        &["--page-types", "a", "b"],
-        &["--page-types", "a", "--host"],
-        &["--host", "--page-types", "a"],
-        &["--signal", "sine", "--page-types", "a"],
+        &["--page-bindings"][..],
+        &["--page-bindings", "a", "b"],
+        &["--page-bindings", "a", "--host"],
+        &["--host", "--page-bindings", "a"],
+        &["--signal", "sine", "--page-bindings", "a"],
     ] {
         let refused = command(args).expect_err("refused");
         assert!(
             refused
                 .to_string()
-                .starts_with("--page-types takes one folder and no other argument"),
+                .starts_with("--page-bindings takes one folder and no other argument"),
             "{args:?}: {refused}"
         );
     }

@@ -662,20 +662,16 @@ fn a_closures_panic_reaches_the_test_that_runs_it() {
 
 #[test]
 fn a_handle_is_no_argument_and_a_channel_is_typed_by_its_messages() {
-    let module = Sampler::COMMANDS.typescript();
+    let bindings = hapto_host::page_bindings::<Sampler>("");
     assert!(
-        module.starts_with("import type { Channel } from \"@hapto/page\";\n\n"),
-        "{module}"
-    );
-    assert!(
-        module.contains(
-            "load: { args: { name: string; progress: Channel<string> }; returns: number };"
+        bindings.contains(
+            "load: { args: { name: string; progress: HAPTO_CHANNEL<string> }; returns: number };"
         ),
-        "{module}"
+        "{bindings}"
     );
     assert!(
-        module.contains("outlive: { args: void; returns: null };"),
-        "{module}"
+        bindings.contains("outlive: { args: void; returns: null };"),
+        "{bindings}"
     );
 }
 

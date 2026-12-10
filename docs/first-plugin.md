@@ -40,7 +40,7 @@ vst3 = ["hapto-host/vst3"]
 # it builds nothing.
 au = ["hapto-host/au"]
 # The gain as an app of its own, which `cargo hapto dev` runs and which
-# writes the page's types. The module never links it.
+# writes the page's bindings. The module never links it.
 standalone = ["dep:hapto-standalone"]
 
 [dependencies]
@@ -50,6 +50,9 @@ hapto-params = { workspace = true, features = ["derive"] }
 hapto-standalone = { workspace = true, optional = true }
 hapto-undo.workspace = true
 hapto-webview.workspace = true
+# The learn state's JSON and TypeScript, for the page.
+serde.workspace = true
+ts-rs.workspace = true
 
 # Embeds the page (`build.rs`).
 [build-dependencies]
@@ -380,19 +383,36 @@ the history and the saved values in the one order that works, and owns the
 reasons for it. The plugin writes nothing for it. `Plugin::idle` is for a
 plugin's own main-thread work, and runs right after Hapto's tick and the page's
 commands, so it sees a restore applied, a learned mapping committed and what the
-commands did. The gain's idle tells the page where learn is:
+commands did. The gain's idle tells the page where learn is, as one of the
+states of an enum that the page's TypeScript names (section 9):
+
+```rust
+/// The gain's MIDI learn state, as the page shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LearnState {
+    /// No controller drives the gain.
+    Off,
+    /// Learn waits for the next controller.
+    Armed,
+    /// A controller drives the gain.
+    Learned,
+}
+```
+
+The idle sets it:
 
 ```rust
 fn idle(&mut self) {
     let state = if self.parts.learn().armed().is_some() {
-        LEARN_ARMED
+        LearnState::Armed
     } else if self.gain_is_learned() {
-        LEARN_LEARNED
+        LearnState::Learned
     } else {
-        LEARN_OFF
+        LearnState::Off
     };
-    if self.learn_state.get() != state {
-        self.learn_state.set(state.to_owned());
+    if self.values.learn.get() != state {
+        self.values.learn.set(state);
     }
 }
 ```
@@ -443,8 +463,9 @@ The gain's editor is a page: a slider on the gain, which the page draws on
 `useControl`, a field for the label, a Learn button and
 the plugin's version, a small Vite and React app in
 [`examples/gain/page`](../examples/gain/page/src/main.tsx) on the `@hapto/page`
-hooks, typed by the gain's parameter map and its commands' types, which `cargo
-hapto` has the gain's standalone app write from its code (section 11). Its
+hooks. The page imports them from bindings that the gain's standalone app
+writes from the gain's code, for `cargo hapto` (section 11), so they are typed
+by the gain's parameters, commands and values. Its
 `vite.config.ts` holds one Vite plugin, from
 `@hapto/page/vite`, which gives the page a relative base, a build target for
 every web view and one React. `npm run build` there writes the page to
@@ -463,7 +484,7 @@ no editor but a dev server's (below). The plugin's `editor` takes its editor's
 parts, which hold the plugin's info and the handle that the page writes the
 parameters through, and `hapto_webview::page!` makes a
 [`Page`](../crates/webview/src/lib.rs) of them and the files that
-`include_page!()` includes. The plugin adds a size and two values:
+`include_page!()` includes. The plugin adds a size and its values:
 
 ```rust
 fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
@@ -472,19 +493,41 @@ fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
             width: 420,
             height: 260,
         })
-        .value("label", &self.label)
-        .value("learn", &self.learn_state)
+        .values(&self.values)
         .into_editor()
 }
 ```
 
-`value` binds the label for the page: the same value the plugin saves and
-undo records, which the page reads with `useValue("label")`. The page shows
+The values are the fields of a struct that derives `ValueFields`, each keyed
+by its field's name:
+
+```rust
+/// The values that the page shows, each keyed by its field's name.
+#[derive(Debug, ValueFields)]
+struct GainValues {
+    /// The instance's name, which the page renames. It is saved, and a rename
+    /// is one undo step.
+    label: Value<String>,
+    /// The gain's MIDI learn state.
+    learn: Value<LearnState>,
+}
+```
+
+The plugin names the struct in its `impl Plugin`:
+
+```rust
+const VALUES: Values = Values::fields::<GainValues>();
+```
+
+`values` binds both fields for the page. The label is the same value that
+the plugin saves and undo records, which the page reads with
+`useValue("label")`. The page shows
 it as the plugin holds it, whatever changed it, a load or an undo included,
 and a rename from the page is the user's write, which undo records as it does
 the plugin's own sets and the plugin saves. A value crosses as the JSON
-serde writes for its type, and the page's `Values` map, written by hand,
-gives each key that type. The field keeps the text being typed only until
+serde writes for its type, and the generated bindings give each key that type,
+so the learn state, an enum that derives `ts_rs::TS`, reaches the page as
+`"off" | "armed" | "learned"`. The field keeps the text being typed only until
 Enter or the field loses the focus, and stores it only when it differs from
 the label, so a load while the field is idle shows at once and a click into
 the field and out stores nothing. Escape drops the text typed and shows the
@@ -531,7 +574,7 @@ the `learn` value shows armed in the same tick. A parameter or a value that the
 page writes doesn't wait, so a write that the page sends after a call and before
 that tick takes effect before the command runs, and a page that needs the write
 to come second awaits the call. An `Err` rejects the page's call with its text.
-The app writes the commands' types beside the parameter map, so a renamed method
+The app writes the commands' types into the same bindings, so a renamed method
 fails the page's type check, and `Driver::call` calls a command as the page
 does, for a test, as the gain's own tests do. A type of the plugin's own that a
 command takes or returns derives `ts_rs::TS` beside serde's derives, so the
@@ -607,11 +650,11 @@ stale one reaches the bundle.
 `--no-page` skips the page for a Rust-only rebuild.
 
 Before the page, `build` builds the crate's standalone binary from section 11
-in debug, which writes the page's parameter map and command types, so a crate
-with a page needs
+in debug, which writes the page's bindings, `src/generated/hapto.ts`, so a
+crate with a page needs
 that binary. On Linux the binary's build needs alsa-lib's headers, as section
-11 says. In CI, `build` checks them instead of writing them, as `cargo hapto
-check` does, and fails when one is out of date.
+11 says. In CI, `build` checks the bindings instead of writing them, as
+`cargo hapto check` does, and fails when they are out of date.
 
 `--debug` bundles the debug build instead, for working on the page in the host:
 run `cargo hapto serve`, and start the host with `HAPTO_PAGE_DEV_URL` set to the
@@ -738,9 +781,9 @@ cargo hapto dev -p hapto-example-gain
 ```
 
 It starts the page's dev server, builds the binary in debug, has it write the
-page's parameter map and command types from the plugin's code, and
+page's bindings from the plugin's code, and
 runs it with the page from the server, so an edit to the page shows at once.
-`cargo hapto check` checks them for CI and writes nothing.
+`cargo hapto check` checks the bindings for CI and writes nothing.
 An edit to any member's Rust rebuilds it while the app plays on, then asks
 the app to quit and starts the new build. The app keeps the plugin's saved
 block in `target/hapto/dev/hapto-example-gain/` as it quits and each second
@@ -801,7 +844,7 @@ Building the app and the helper there needs the headers of alsa-lib, WebKitGTK
 4.1 and GTK 3, which Debian and Ubuntu package as `libasound2-dev`,
 `libwebkit2gtk-4.1-dev` and `libgtk-3-dev`, and the window needs
 `libxkbcommon-x11-0`. `cargo hapto build` and `cargo hapto check` build the app
-too, to write the page's types, so they need alsa-lib's headers, and
+too, to write the page's bindings, so they need alsa-lib's headers, and
 PipeWire's and libclang when the crate turns on the `pipewire` feature. The
 computer's MIDI inputs reach the plugin, as the app's
 `App` says, but no automation does: the app is the host, and an edit the
@@ -820,7 +863,7 @@ cargo hapto dev
 
 `init` writes a smaller plugin than the gain, in a folder of its own: a gain
 in dB and a bypass, its page with a knob and a switch, the standalone binary of
-section 11, which writes the page's types, and a test through the VST3
+section 11, which writes the page's bindings, and a test through the VST3
 exporter (section 8). `--kind instrument` writes an instrument instead, a sine
 at a level in dB for each note that a MIDI keyboard plays, and `--no-page`
 leaves out the page of either kind, so a host shows its own controls. The

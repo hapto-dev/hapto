@@ -97,7 +97,7 @@ real-time sanitizer, which needs Linux.
 | `rust`: Gate matrix (release) | The example EQ through the VST3 exporter and the C interface allocates nothing and equals the processor driven directly, across block sizes, sample rates and layouts (section 2). |
 | `rust`: Docs | Every doc builds with no warning, broken link included. |
 | `doc examples` (Windows, pinned nightly) | Every struct, enum, trait, function and macro a user can reach has a Rust example, in every library crate under `crates/` (see [Doc examples](#doc-examples)). |
-| `linux` | The code is formatted. Every crate builds with its default features, which build the examples as VST3 modules, and passes clippy, its tests, gates and matrix on Linux. The VST3 view's tests run in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The example gain's page types, its parameter map and its commands' types, match the gain's code, as `cargo hapto check` finds through the gain's standalone app. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). The gain's and the MIDI probe's standalone apps build and pass clippy with hapto-standalone's `dev-host` and `pipewire` features on. The app runs in Xvfb's X server, plays a block to ALSA's null device, and quits keeping its saved block once its stdin closes, and so does its dev host, whose bar and settings window each open in a helper of their own (`crates/standalone/tests/app.rs`). Against a PipeWire of its own, with a null sink as its audio output and WirePlumber to link the app's node to it, the app's PipeWire client starts, plays and stops its node three times, once directly and once under valgrind, and the app and its dev host play a block through PipeWire (`scripts/run-audio-server-tests.sh`). |
+| `linux` | The code is formatted. Every crate builds with its default features, which build the examples as VST3 modules, and passes clippy, its tests, gates and matrix on Linux. The VST3 view's tests run in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The example gain's page bindings match the gain's code, as `cargo hapto check` finds through the gain's standalone app. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). The gain's and the MIDI probe's standalone apps build and pass clippy with hapto-standalone's `dev-host` and `pipewire` features on. The app runs in Xvfb's X server, plays a block to ALSA's null device, and quits keeping its saved block once its stdin closes, and so does its dev host, whose bar and settings window each open in a helper of their own (`crates/standalone/tests/app.rs`). Against a PipeWire of its own, with a null sink as its audio output and WirePlumber to link the app's node to it, the app's PipeWire client starts, plays and stops its node three times, once directly and once under valgrind, and the app and its dev host play a block through PipeWire (`scripts/run-audio-server-tests.sh`). |
 | `hapto.h` | The header compiles as C11 and C++11 for x86_64 and aarch64, so its size and offset assertions hold for both. |
 | `cross check` (aarch64 Linux, aarch64 Android) | The core, the bridge and the C interface type-check for those targets. On Android, where the app doesn't run, `hapto-standalone` builds with no warning, its stub `main` and tests included. Nothing is linked or run. |
 | `cargo deny` | Every dependency of the workspace has a licence `deny.toml` lists, no advisory applies (three are named there: two in the benchmark harness, and one in the GTK bindings' macros), no source is outside crates.io. It does not read `fuzz/`, which is outside the workspace and whose libFuzzer is under NCSA. |
@@ -119,7 +119,7 @@ real-time sanitizer, which needs Linux.
 | `protocol shape history` (pull requests) | `crates/bridge/protocol-shape.txt` only gains lines against the base revision (see [Repository checks](#repository-checks)). |
 | `loom models` | The lock-free hand-offs are correct under every interleaving their atomics allow, and `scripts/run-loom.py` fails unless every model ran (section 3). |
 | `page`: Typecheck, Test | The page compiles against the committed generated types, and its tests pass. |
-| `page`: the gain's page | The example gain's page installs, type-checks against the package and the gain's generated parameter map and commands' types, and builds the page that the gain embeds. No lane compiles the gain with its page embedded. |
+| `page`: the gain's page | The example gain's page installs, type-checks against the package and the gain's generated bindings, and builds the page that the gain embeds. No lane compiles the gain with its page embedded. |
 | `JUCE adapter` (macOS, started by hand) | The example EQ builds through the adapter as VST3 and AU, at the JUCE commit `bench/` pins, and both the Rust library and the plugin binaries hold arm64 and x86_64. It does not load the plugin. |
 | `JUCE adapter` (Windows, started by hand) | The example EQ's VST3 build through the adapter passes the Steinberg validator, built from the VST3 SDK at the pinned commit, as the native `plugin validators` lane passes Hapto's own. Open: no lane runs MIDI through the adapter's own code, its SysEx split and join among it; the C interface's tests stand in for the plugin's side, and the MIDI probe built through the adapter checks it in a real host by hand. |
 | Nightly: `miri` | `hapto-host`'s tests, on Linux and on Windows, the core crates' unit tests and some integration tests find no undefined behaviour under Stacked Borrows and Tree Borrows (see [Miri](#miri)). |
@@ -624,10 +624,10 @@ Running a failing gate with `HAPTO_BLESS=1` set (empty or `0` counts as unset)
 rewrites its file too, unless the file already holds the text. With `CI` set
 the gate refuses to rewrite and fails, so a pipeline cannot bless its own
 output.
-The example gain's parameter map and commands' types are an exception, because
+The example gain's page bindings are an exception, because
 `cargo hapto` writes them. `cargo hapto dev -p hapto-example-gain` or `cargo
-hapto build -p hapto-example-gain` writes them again, and `cargo hapto check -p
-hapto-example-gain` is their gate.
+hapto build -p hapto-example-gain` writes them again, and `cargo hapto check
+-p hapto-example-gain` is their gate.
 
 CI then type-checks the page against the committed file, so a Rust change that
 breaks the page fails in the same pull request. `.gitattributes` keeps text
@@ -638,8 +638,8 @@ The generated files are:
 - the protocol module;
 - a parameter map for the page's own tests (`page/test/generated/params.ts`,
   from the declarations in `xtask/src/generate.rs`);
-- the example gain's parameter map and commands' types, which its page is typed
-  by (`examples/gain/page/src/generated/params.ts` and `commands.ts`). The
+- the example gain's page bindings, which its page is typed by and imports
+  its hooks from (`examples/gain/page/src/generated/hapto.ts`). The
   gain's standalone app writes them, as any plugin's app writes its own, and
   their drift gate is
   `cargo hapto check -p hapto-example-gain` in the `linux` lane, not xtask's;

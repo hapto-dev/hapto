@@ -7,13 +7,10 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
 
-use super::{GENERATED, Generated, Stale, Writer, matches, update};
+use super::{FILE, HEADER, Stale, Writer, matches, update};
 use crate::tests::temp;
 
 const MAP: &str = "export const PARAMS = {\n} as const;\n";
-
-/// The parameter map's file.
-const PARAMS: Generated = GENERATED[0];
 
 #[test]
 fn a_file_is_current_only_when_it_holds_what_the_app_writes() {
@@ -40,63 +37,63 @@ fn a_stale_file_is_written_over_unless_ci_is_set() {
 
 #[test]
 fn a_missing_file_is_written_with_its_folder() {
-    let dir = temp("page-types-missing");
-    let file = dir.join("src").join("generated").join("params.ts");
-    update(PARAMS, MAP, &file, Stale::Write).expect("written");
+    let dir = temp("page-bindings-missing");
+    let file = dir.join("src").join("generated").join(FILE);
+    update(MAP, &file, Stale::Write).expect("written");
     assert_eq!(fs::read_to_string(&file).expect("read"), MAP);
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_current_file_passes_and_is_not_written_again() {
-    let dir = temp("page-types-current");
+    let dir = temp("page-bindings-current");
     fs::create_dir_all(&dir).expect("made");
-    let file = dir.join("params.ts");
+    let file = dir.join(FILE);
     let crlf = MAP.replace('\n', "\r\n");
     fs::write(&file, &crlf).expect("written");
-    update(PARAMS, MAP, &file, Stale::Fail).expect("current");
-    update(PARAMS, MAP, &file, Stale::Write).expect("current");
+    update(MAP, &file, Stale::Fail).expect("current");
+    update(MAP, &file, Stale::Write).expect("current");
     assert_eq!(fs::read_to_string(&file).expect("read"), crlf);
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_stale_file_fails_and_stays_or_is_written_over() {
-    let dir = temp("page-types-stale");
+    let dir = temp("page-bindings-stale");
     fs::create_dir_all(&dir).expect("made");
-    let file = dir.join("params.ts");
+    let file = dir.join(FILE);
     let stale = "export const PARAMS = {} as const;\n";
     fs::write(&file, stale).expect("written");
-    let refused = update(PARAMS, MAP, &file, Stale::Fail).expect_err("stale");
+    let refused = update(MAP, &file, Stale::Fail).expect_err("stale");
     assert!(
         refused.to_string().contains("`cargo hapto dev`"),
         "names the command that writes it again: {refused}"
     );
     assert!(
-        refused
-            .to_string()
-            .contains("the plugin's parameter declarations"),
+        refused.to_string().contains("the plugin's code"),
         "names what it comes from: {refused}"
     );
     assert_eq!(fs::read_to_string(&file).expect("read"), stale, "unwritten");
-    update(PARAMS, MAP, &file, Stale::Write).expect("written");
+    update(MAP, &file, Stale::Write).expect("written");
     assert_eq!(fs::read_to_string(&file).expect("read"), MAP);
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn an_app_that_fails_or_is_missing_is_named_and_leaves_no_file() {
-    let target = temp("page-types-writer");
+    let target = temp("page-bindings-writer");
     let cargo = PathBuf::from(env!("CARGO"));
     let writer = Writer::new(cargo.clone(), &target, "gain");
-    let failed = writer.types().expect_err("cargo takes no --page-types");
+    let failed = writer
+        .bindings()
+        .expect_err("cargo takes no --page-bindings");
     assert!(
-        format!("{failed:#}").contains("wrote no page types"),
+        format!("{failed:#}").contains("wrote no page bindings"),
         "{failed:#}"
     );
     assert!(!writer.scratch.exists(), "the folder is removed");
     let missing = Writer::new(target.join("no-such-app"), &target, "gain");
-    let refused = missing.types().expect_err("no such program");
+    let refused = missing.bindings().expect_err("no such program");
     assert!(
         format!("{refused:#}").contains("no-such-app"),
         "{refused:#}"
@@ -105,31 +102,27 @@ fn an_app_that_fails_or_is_missing_is_named_and_leaves_no_file() {
 }
 
 #[test]
-fn each_kind_s_generated_files_start_with_their_headers() {
+fn each_kind_s_bindings_start_with_its_header() {
     use clap::ValueEnum as _;
 
     use crate::init::{Kind, Template};
 
+    let path = format!("page/src/generated/{FILE}");
     for &kind in Kind::value_variants() {
         let files = Template { kind, page: true }.files();
-        for generated in GENERATED {
-            let path = format!("page/src/generated/{}", generated.name);
-            let (_, text) = files
-                .iter()
-                .find(|(file, _)| *file == path)
-                .unwrap_or_else(|| panic!("{kind:?} with a page has {path}"));
-            assert!(text.starts_with(&generated.header()), "{kind:?}: {text}");
-        }
+        let (_, text) = files
+            .iter()
+            .find(|(file, _)| *file == path)
+            .unwrap_or_else(|| panic!("{kind:?} with a page has {path}"));
+        assert!(text.starts_with(HEADER), "{kind:?}: {text}");
     }
 }
 
 #[test]
-fn the_files_that_this_command_reads_are_the_ones_the_app_writes() {
+fn the_file_that_this_command_reads_is_the_one_the_app_writes() {
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../standalone/src/page_types.rs");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../standalone/src/page_bindings.rs");
     let source = fs::read_to_string(&path).expect("the app's writer");
-    for file in GENERATED {
-        let name = format!("{:?}", file.name);
-        assert!(source.contains(&name), "the app writes {name}");
-    }
+    let name = format!("{FILE:?}");
+    assert!(source.contains(&name), "the app writes {name}");
 }

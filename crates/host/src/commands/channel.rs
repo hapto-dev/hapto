@@ -40,7 +40,7 @@ use crate::mailbox::{Mailbox, Returned};
 /// ```
 #[doc = include_str!("../../doc/commands.rs")]
 /// use hapto_host::ipc::Channel;
-/// use hapto_host::{Commands, Plugin};
+/// use hapto_host::{Commands, Driver, Plugin};
 ///
 /// struct Sampler;
 ///
@@ -61,8 +61,13 @@ use crate::mailbox::{Mailbox, Returned};
 /// #   rest_of_plugin!(Sampler);
 /// }
 ///
-/// let module = Sampler::COMMANDS.typescript();
-/// assert!(module.contains("{ args: { progress: Channel<number> }; returns"));
+/// let (params, parts) = Parts::for_plugin::<Sampler>()?;
+/// let driver = Driver::of(&parts);
+/// let mut sampler = Sampler::new(params, parts);
+/// let args = serde_json::json!({ "progress": "__CHANNEL__:1" });
+/// assert_eq!(driver.call(&mut sampler, "load_all", args), Ok(3.into()));
+/// assert_eq!(driver.messages(1), [1, 2, 3]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct Channel<T> {
     opened: Arc<Opened>,

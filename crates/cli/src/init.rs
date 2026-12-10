@@ -2,7 +2,7 @@
 //! The plugin is of one kind, an effect or an instrument (`--kind`), with its
 //! page in the host's window unless `--no-page`, a standalone binary, and a
 //! test through the VST3 exporter. `cargo hapto dev` runs the binary, which
-//! also writes the page's parameter map and command types.
+//! also writes the page's bindings.
 //!
 //! The crate gets the files that every plugin gets (`template/`), but the
 //! page's (`build.rs` and `page/`) only with its page, and its kind's own,
@@ -68,8 +68,8 @@ const COMMON: &[(&str, &str)] = &[
         include_str!("../template/page/src/styles.css.tmpl"),
     ),
     (
-        "page/src/generated/commands.ts",
-        include_str!("../template/page/src/generated/commands.ts.tmpl"),
+        "page/src/generated/hapto.ts",
+        include_str!("../template/page/src/generated/hapto.ts.tmpl"),
     ),
 ];
 
@@ -99,6 +99,8 @@ struct KindTemplate {
     about: &'static str,
     /// The key of the parameter that the page's knob turns.
     knob: &'static str,
+    /// The name of the parameter that the page's knob turns.
+    knob_name: &'static str,
 }
 
 /// The effect: a gain in dB and a bypass.
@@ -112,10 +114,6 @@ const EFFECT: KindTemplate = KindTemplate {
             "tests/plugin.rs",
             include_str!("../template/effect/tests/plugin.rs.tmpl"),
         ),
-        (
-            "page/src/generated/params.ts",
-            include_str!("../template/effect/page/src/generated/params.ts.tmpl"),
-        ),
     ],
     taken: &["Changes", "Stereo"],
     description: "a gain in dB and a bypass",
@@ -123,6 +121,7 @@ const EFFECT: KindTemplate = KindTemplate {
     app: "A test signal plays through it to the audio output.",
     about: include_str!("../template/effect/about.md"),
     knob: "gain",
+    knob_name: "Gain",
 };
 
 /// The instrument: a sine for each note, at a level in dB, and a bypass.
@@ -135,10 +134,6 @@ const INSTRUMENT: KindTemplate = KindTemplate {
         (
             "tests/plugin.rs",
             include_str!("../template/instrument/tests/plugin.rs.tmpl"),
-        ),
-        (
-            "page/src/generated/params.ts",
-            include_str!("../template/instrument/page/src/generated/params.ts.tmpl"),
         ),
     ],
     taken: &[
@@ -159,6 +154,7 @@ const INSTRUMENT: KindTemplate = KindTemplate {
     app: "Every MIDI input that the computer has plays it, to the audio output.",
     about: include_str!("../template/instrument/about.md"),
     knob: "level",
+    knob_name: "Level",
 };
 
 /// A kind of plugin that `init` writes.
@@ -545,6 +541,7 @@ impl NewCrate {
             ("kind.app", kind.app),
             ("kind.about", kind.about.trim_end()),
             ("kind.knob", kind.knob),
+            ("kind.knob_name", kind.knob_name),
             ("crate", &identity.crate_name),
             ("lib", &identity.lib),
             ("type", &identity.type_name),

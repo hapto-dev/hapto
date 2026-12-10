@@ -12,10 +12,10 @@
 #     }
 # }
 #
-# /// The items of the example's `impl Plugin` other than its `COMMANDS`, for a
-# /// plugin that `$new` makes.
+# /// The items of the example's `impl Plugin` that it doesn't show: all but its
+# /// `COMMANDS` and `VALUES`, and its `new` too for a plugin that `$new` makes.
 # macro_rules! rest_of_plugin {
-#     ($new:expr) => {
+#     () => {
 #         const INFO: PluginInfo = PluginInfo {
 #             name: "Panel",
 #             vendor: "Example",
@@ -38,12 +38,15 @@
 #         type Params = ();
 #         type Processor = Through;
 #
-#         fn new(_: (), _: Parts) -> Self {
-#             $new
-#         }
-#
 #         fn activate(&mut self, _: &ProcessSetup) -> Through {
 #             Through
+#         }
+#     };
+#     ($new:expr) => {
+#         rest_of_plugin!();
+#
+#         fn new(_: (), _: Parts) -> Self {
+#             $new
 #         }
 #     };
 # }

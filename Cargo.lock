@@ -1267,7 +1267,9 @@ dependencies = [
  "hapto-ump",
  "hapto-undo",
  "hapto-webview",
+ "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]

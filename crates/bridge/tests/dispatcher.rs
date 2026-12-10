@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use hapto_bridge::{
-    Answer, Call, CallResult, Dispatcher, NativeMessage, PROTOCOL_VERSION, ParamState, Refusals,
-    ValueState, Values,
+    Answer, BoundValues, Call, CallResult, Dispatcher, NativeMessage, PROTOCOL_VERSION, ParamState,
+    Refusals, ValueState,
 };
 use hapto_params::{
     HostEvent, HostEventDrain, Kind, Origin, ParamDecl, ParamId, ParamSet, UiParams, host_id,
@@ -62,7 +62,9 @@ impl Plugin {
         let label = hapto_params::Value::new(String::from("Untitled"), &set);
         history.enroll(&label, "Rename").expect("a new value");
         let zoom = hapto_params::Value::new(1.0, &set);
-        let values = Values::new().value("zoom", &zoom).value("label", &label);
+        let values = BoundValues::new()
+            .value("zoom", &zoom)
+            .value("label", &label);
         let mut native = Dispatcher::new(ui.clone(), values, Vec::new());
         if let Some(calls) = calls {
             native = native.with_calls(calls);
@@ -651,7 +653,9 @@ fn a_second_ready_answers_with_the_values_as_they_are_then() {
 fn a_value_bound_twice_panics() {
     let set = ParamSet::from_decls([]).expect("no declarations");
     let label = hapto_params::Value::new(String::new(), &set);
-    let _ = Values::new().value("label", &label).value("label", &label);
+    let _ = BoundValues::new()
+        .value("label", &label)
+        .value("label", &label);
 }
 
 #[test]
@@ -682,7 +686,7 @@ fn dropping_it_closes_the_gestures_the_page_left_open() {
     assert!(plugin.ui.is_open(plugin.gain()));
     let native = std::mem::replace(
         &mut plugin.native,
-        Dispatcher::new(plugin.ui.clone(), Values::new(), Vec::new()),
+        Dispatcher::new(plugin.ui.clone(), BoundValues::new(), Vec::new()),
     );
     drop(native); // the editor closed mid-drag
     assert!(!plugin.ui.is_open(plugin.gain()));

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use hapto_example_gain::Gain;
+use hapto_example_gain::{Gain, LearnState};
 use hapto_host::layout::Width;
 use hapto_host::midi::MidiList;
 use hapto_host::vst3::TestHost;
@@ -249,7 +249,7 @@ fn the_page_s_learn_command_arms_learn_and_idle_shows_it() {
         plugin.idle();
     };
     tick(&mut plugin);
-    assert_eq!(plugin.learn_state(), "off");
+    assert_eq!(plugin.learn_state(), LearnState::Off);
 
     // The page's button calls the command, which the tick runs after the
     // parts' tick and before idle.
@@ -257,7 +257,7 @@ fn the_page_s_learn_command_arms_learn_and_idle_shows_it() {
     let armed = driver.call(&mut plugin, "learn_gain", Json::Null);
     assert_eq!(armed, Ok(Json::Null));
     plugin.idle();
-    assert_eq!(plugin.learn_state(), "armed");
+    assert_eq!(plugin.learn_state(), LearnState::Armed);
 
     // A controller in a block, then the tick that commits it.
     let mut events = EventList::with_capacity(1);
@@ -274,7 +274,7 @@ fn the_page_s_learn_command_arms_learn_and_idle_shows_it() {
     Upgrade::new().block(&[sent], &mut events);
     learn.process(&events);
     tick(&mut plugin);
-    assert_eq!(plugin.learn_state(), "learned");
+    assert_eq!(plugin.learn_state(), LearnState::Learned);
     assert!(plugin.gain_is_learned());
     plugin.deactivate(processor);
 }

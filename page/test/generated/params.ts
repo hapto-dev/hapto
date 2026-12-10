@@ -39,5 +39,5 @@ export const PARAMS = {
   },
 } as const;
 
-/** The type of `PARAMS`, for `createHooks<Params, Events, Commands, Values>(client, PARAMS)`. */
+/** The type of `PARAMS`. */
 export type Params = typeof PARAMS;

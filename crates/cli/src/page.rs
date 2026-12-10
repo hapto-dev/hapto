@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 
-use crate::page_types;
+use crate::page_bindings;
 use crate::tool::{npm, run};
 use crate::workspace::{Plugin, Workspace};
 
@@ -25,15 +25,14 @@ pub(crate) const DEV_PORT: u16 = 5173;
 /// How long the dev server has to start listening.
 const DEV_START: Duration = Duration::from_secs(20);
 
-/// Writes `plugin`'s parameter map and command types through its standalone
-/// app, then builds its page, in `page`, as a build that embeds the page does
-/// first.
+/// Writes `plugin`'s page bindings through its standalone app, then builds
+/// its page, in `page`, as a build that embeds the page does first.
 ///
 /// # Errors
 ///
 /// Returns the step that failed.
 pub(crate) fn prepare(workspace: &Workspace, plugin: &Plugin, page: &Path) -> Result<()> {
-    page_types::Writer::build(workspace, plugin)?.write(page)?;
+    page_bindings::Writer::build(workspace, plugin)?.write(page)?;
     build(page)
 }
 

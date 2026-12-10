@@ -23,6 +23,7 @@ use serde_json::Value as Json;
 use crate::commands::private::{Begun, Context, Opening, Task};
 use crate::handle;
 use crate::mailbox::{Mailbox, Panic, Returned};
+use crate::values::Values;
 use crate::{Plugin, PluginInfo, SavedState, async_runtime};
 
 mod run_time;
@@ -136,6 +137,8 @@ pub struct Parts {
     info: PluginInfo,
     /// What other threads send to the instance's main thread.
     mailbox: Arc<Mailbox>,
+    /// The values of the plugin's page, which its editor binds.
+    values: Values,
 }
 
 /// Raises `panic` again, as a test with no host does with a closure's panic.
@@ -241,6 +244,7 @@ impl Parts {
             set,
             info: P::INFO,
             mailbox: Arc::new(Mailbox::new::<P>()),
+            values: P::VALUES,
         };
         Ok((params, parts))
     }
@@ -258,6 +262,12 @@ impl Parts {
     /// Returns the plugin's info, which its editor's parts copy.
     pub(crate) fn info(&self) -> &PluginInfo {
         &self.info
+    }
+
+    /// Returns the values of the plugin's page, which its editor's parts
+    /// copy.
+    pub(crate) fn values(&self) -> Values {
+        self.values
     }
 
     /// Returns the handle that writes the parameters as a user's, which undo

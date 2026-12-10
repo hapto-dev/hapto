@@ -4,7 +4,7 @@
 use proc_macro2::TokenStream as Tokens;
 use quote::quote;
 
-use super::{doc_lines, expand};
+use super::expand;
 
 /// Expands `#[commands]` with `attr` on `item`, and returns the messages of
 /// its errors, which the expansion holds as `compile_error!` calls.
@@ -283,18 +283,4 @@ fn a_block_that_compiles_is_checked_unless_it_is_generic() {
         ),
     );
     assert!(!generic.to_string().contains("named"), "{generic}");
-}
-
-#[test]
-fn a_doc_line_loses_its_one_space_and_a_block_comment_its_stars() {
-    assert_eq!(doc_lines(" Loads a sample."), ["Loads a sample."]);
-    assert_eq!(doc_lines("  Indented."), [" Indented."]);
-    assert_eq!(
-        doc_lines("\n     * Loads a sample.\n     *\n     * More.\n     "),
-        ["", "Loads a sample.", "", "More.", ""]
-    );
-    assert_eq!(
-        doc_lines("\n     Loads a sample.\n\n     More.\n     "),
-        ["", "Loads a sample.", "", "More.", ""]
-    );
 }

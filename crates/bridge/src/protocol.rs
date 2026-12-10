@@ -122,7 +122,7 @@ pub enum PageMessage {
     /// page ends on what the plugin holds.
     SetValue {
         /// The value's key, as the plugin binds it
-        /// ([`Values::value`](crate::Values::value)).
+        /// ([`BoundValues::value`](crate::BoundValues::value)).
         key: String,
         /// The value, as serde reads the bound value's type. Absent decodes
         /// as null: JSON drops an `undefined` field.

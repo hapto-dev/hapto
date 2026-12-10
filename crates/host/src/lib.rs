@@ -17,9 +17,11 @@
 //!
 //! What a host reads before creating an instance is [`PluginInfo`]. A plugin
 //! that shows a window of its own hands out an [`Editor`] from
-//! [`Plugin::editor`], which an exporter opens inside the host's, and its
-//! page calls the functions of the impl block that [`commands`] marks, which
-//! the plugin names in [`Plugin::COMMANDS`].
+//! [`Plugin::editor`], which an exporter opens inside the host's. Its page
+//! calls the functions of the impl block that [`commands`] marks, which the
+//! plugin names in [`Plugin::COMMANDS`], and shows the values of a struct
+//! that derives [`ValueFields`], which the plugin names in
+//! [`Plugin::VALUES`].
 //! [`SavedState`] is the saved block, the plugin's parameters and session as
 //! one JSON object, saved and loaded from any thread but audio.
 //!
@@ -145,6 +147,8 @@ mod parts;
 mod plugin;
 mod spans;
 mod state;
+mod typescript;
+mod values;
 
 // The core every exporter shares: an exporter drives it, and nothing else
 // does.
@@ -187,9 +191,6 @@ pub mod vst3;
 #[doc(inline)]
 pub use audio::{Block, Event, EventList, MAX_EVENTS, MAX_FRAMES, ProcessSetup, Status};
 pub use boundary::ParentWindow;
-// Not for plugins: what the code that `commands` writes calls.
-#[doc(hidden)]
-pub use commands::private as __private;
 pub use commands::{CommandMethods, Commands};
 pub use handle::{Ended, PluginHandle};
 // Public only so that the standalone app and the WebView use the same data
@@ -201,9 +202,34 @@ pub use editor::{Editor, EditorParts, Size};
 pub use faults::boundary_faults;
 #[doc(hidden)]
 pub use faults::report_line;
+// Public only so that the standalone app writes the page's bindings.
+#[doc(hidden)]
+pub use typescript::page_bindings;
+pub use values::{ValueFields, Values};
 // Inlined: a block's audio is `hapto_audio`'s, shown here as this crate's.
 #[doc(inline)]
 pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
+/// Makes a struct of a plugin's [`Value`](hapto_params::Value)s the values
+/// of its page, each keyed by its field's name, by writing the trait
+/// [`ValueFields`] for it. [`Values`] shows a plugin that names them.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_host::{ValueFields, Values};
+/// use hapto_params::Value;
+///
+/// /// The values that the page shows.
+/// #[derive(ValueFields)]
+/// struct PanelValues {
+///     /// The document's title.
+///     title: Value<String>,
+/// }
+///
+/// const VALUES: Values = Values::fields::<PanelValues>();
+/// assert_eq!(VALUES.keys().collect::<Vec<_>>(), ["title"]);
+/// ```
+pub use hapto_macros::ValueFields;
 /// Makes the functions of a plugin's impl block the commands that its page
 /// calls, which the plugin then names in [`Plugin::COMMANDS`] with
 /// [`Commands::methods`].
@@ -310,9 +336,8 @@ pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
 /// #   rest_of_plugin!(Panel { armed: false });
 /// }
 ///
-/// let module = Panel::COMMANDS.typescript();
-/// assert!(module.contains("learn_gain: { args: void; returns: null };"));
-/// assert!(module.contains("version: { args: void; returns: string };"));
+/// let names = Panel::COMMANDS.names().collect::<Vec<_>>();
+/// assert_eq!(names, ["learn_gain", "version"]);
 /// ```
 ///
 /// A command whose code differs between systems, here the folder that a sample
@@ -362,9 +387,8 @@ pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
 /// #   rest_of_plugin!(Sampler);
 /// }
 ///
-/// let module = Sampler::COMMANDS.typescript();
-/// let entry = "sample_folder: { args: void; returns: string | null };";
-/// assert!(module.contains(entry));
+/// let names = Sampler::COMMANDS.names().collect::<Vec<_>>();
+/// assert_eq!(names, ["sample_folder"]);
 /// ```
 ///
 /// An async command that reads a file away from the host's threads, reports its
@@ -407,9 +431,6 @@ pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
 ///     // ...
 /// #   rest_of_plugin!(Sampler { samples: Vec::new() });
 /// }
-///
-/// let module = Sampler::COMMANDS.typescript();
-/// assert!(module.contains("progress: Channel<string> }; returns: number };"));
 ///
 /// // A test drives it as the plugin's ticks would.
 /// let (params, parts) = Parts::for_plugin::<Sampler>()?;
@@ -489,3 +510,13 @@ pub use info::{first_width, widths};
 pub use parts::{Driver, Maker, Parts};
 pub use plugin::{Plugin, Processor, Tail};
 pub use state::{LoadError, MAX_STATE_BYTES, STATE_VERSION, SavedState};
+
+/// Not for plugins: the items that the code written by [`commands`] and
+/// [`ValueFields`] calls, and the trait that an editor binds a plugin's values
+/// through.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::commands::private::*;
+    pub use crate::typescript::TypeScript;
+    pub use crate::values::private::*;
+}

@@ -1,10 +1,13 @@
+import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import shell from "../../crates/webview/tests/fixtures/shell.json";
 import { createClient } from "../src/client";
+import { webviewHooks } from "../src/hooks";
 import { PROTOCOL_VERSION, type NativeMessage } from "../src/generated/protocol";
 import { HAND_BACK } from "../src/keys";
 import { memoryTransport, webviewTransport, type WebViewGlobals } from "../src/transport";
+import { PARAMS } from "./generated/params";
 import { testKeyScope, type TestKeyScope } from "./keyScope";
 
 // A fake of what a plugin window's WebView gives the page: `ipc`, which keeps
@@ -137,5 +140,49 @@ describe("webviewTransport and the keyboard", () => {
     expect(key.defaultPrevented).toBe(false);
     expect(t.native.received).toEqual([{ type: "ready", protocol: PROTOCOL_VERSION }]);
     client.dispose();
+  });
+});
+
+describe("webviewHooks", () => {
+  type Events = { clip: number };
+  type Commands = { reset: { args: void; returns: null } };
+  type Values = { label: string };
+
+  // The client resends `ready` on a timer until a snapshot arrives, so the
+  // timers are fake and no test leaves one running.
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  const types = (posted: string[]) => posted.map((text) => (JSON.parse(text) as { type: string }).type);
+
+  test("makes no client until a hook first renders", () => {
+    const { scope, posted } = window();
+    webviewHooks(PARAMS, scope);
+    expect(posted).toEqual([]);
+    expect(scope.__hapto).toBeUndefined();
+  });
+
+  test("makes one client, at the first hook's render, for every hook", () => {
+    const { scope, posted } = window();
+    const hooks = webviewHooks<typeof PARAMS, Events, Commands, Values>(PARAMS, scope);
+    renderHook(() => hooks.useParam("gain"));
+    renderHook(() => hooks.useValue("label"));
+    renderHook(() => hooks.useEvent("clip", () => {}));
+    renderHook(() => hooks.useCommand("reset"));
+    expect(types(posted)).toEqual(["ready"]);
+  });
+
+  test("makes the client of a page of commands alone at its first render", () => {
+    const { scope, posted } = window();
+    const { useCommand } = webviewHooks<typeof PARAMS, Events, Commands, Values>(PARAMS, scope);
+    renderHook(() => useCommand("reset"));
+    expect(types(posted)).toEqual(["ready"]);
+    expect(scope.__hapto).toBeDefined();
   });
 });

@@ -13,10 +13,10 @@ Its page, a Vite and React app in `page/`, shows in the host's window.
 - Under `cargo hapto dev` the page comes from Vite, so an edit to it shows at
   once. `cargo hapto serve` serves the page from Vite until Ctrl+C, for the
   debug bundle in a real host.
-- `cargo hapto dev` and `cargo hapto build` write the page's types in
-  `page/src/generated/`: `params.ts` from the plugin's parameter declarations,
-  and `commands.ts` from its commands. `cargo hapto check` checks them for CI
-  and writes nothing.
+- `cargo hapto dev` and `cargo hapto build` write the page's bindings,
+  `page/src/generated/hapto.ts`, from the plugin's parameters, commands and
+  values, with the page's hooks bound to them. `cargo hapto check` checks
+  them for CI and writes nothing.
 {{/page}}
 - `cargo hapto build --install` lays out its VST3 bundle, and on macOS its
   Audio Unit, and installs them for the hosts on this machine, and with
