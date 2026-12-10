@@ -3,6 +3,8 @@
 // keyboard. Its listeners are removed by `dispose`, so a watcher a transport
 // installed and never stops does not reach into the next test.
 
+import { vi } from "vitest";
+
 import type { KeyScope } from "../src/keys";
 
 export interface TestKeyScope {
@@ -46,4 +48,14 @@ export function testKeyScope(): TestKeyScope {
       added.length = 0;
     },
   };
+}
+
+/** Clicks `target`, the page's body unless given, and runs the next task, in
+    which the keyboard's watcher decides. It needs fake timers. */
+export function click(target: Element = document.body): void {
+  for (const type of ["pointerdown", "pointerup"]) {
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true }));
+  }
+  // The next task, and not the client's resend of `ready` a second later.
+  vi.advanceTimersByTime(1);
 }

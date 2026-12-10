@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { createClient, position, type BoundParam, type BoundValue, type Client } from "./client";
-import { webviewTransport, type WebViewGlobals } from "./transport";
+import { position, type BoundParam, type BoundValue, type Client } from "./client";
+import type { WebViewGlobals } from "./transport";
+import { windowClient } from "./window";
 
 /** One command's shape: the single value sent as `args` and the value returned.
     Use `void` for a command that takes no arguments, and `returns: null` for
@@ -261,23 +262,26 @@ export function createHooks<
  * export const { useParam, useValue, useCommand } = webviewHooks<Params, HAPTO_EMPTY, Commands, Values>(PARAMS);
  * ```
  *
- * A window has one client, so a page that imports its hooks from the
- * bindings calls neither `webviewHooks` nor `webviewTransport` itself.
+ * The window holds its one client, so every hook that `webviewHooks` makes in
+ * the window shares it, and a page that imports its hooks from the bindings
+ * calls neither `webviewHooks` nor `webviewTransport` itself. A test of a
+ * page's components fakes the window with `mockWebView` from
+ * `@hapto/page/mocks`, whose `clearMocks` closes the client.
  */
 export function webviewHooks<
   Params extends ParamMap<Params>,
   Events = Empty,
   Commands extends CommandMap<Commands> = Empty,
   Values = Empty,
->(params: Params, scope?: WebViewGlobals): Hooks<Params, Events, Commands, Values> {
-  let client: Client | undefined;
-  return hooksOn<Params, Events, Commands, Values>(() => (client ??= createClient(webviewTransport(scope))), params);
+>(params: Params, scope: WebViewGlobals = globalThis as WebViewGlobals): Hooks<Params, Events, Commands, Values> {
+  return hooksOn<Params, Events, Commands, Values>(() => windowClient(scope).client, params);
 }
 
 /** The hooks on the client that `getClient` returns, which it may make on
     its first call. Every hook calls it as it renders, so a WebView's
     transport watches the keyboard from the first render of any hook, and
-    not only from a command's first run. */
+    not only from a command's first run. Each hook binds again when the
+    client it gets differs, as it does after a test's `mockWebView`. */
 function hooksOn<
   Params extends ParamMap<Params>,
   Events = Empty,
@@ -326,7 +330,7 @@ function hooksOn<
         bound.dispose();
         boundRef.current = null;
       };
-    }, [id]);
+    }, [id, client]);
 
     const onDragStart = useCallback(() => {
       if (draggingRef.current) return;
@@ -436,7 +440,7 @@ function hooksOn<
         bound.dispose();
         boundRef.current = null;
       };
-    }, [key]);
+    }, [key, client]);
 
     const set = useCallback((value: T) => {
       setShown({ value });
@@ -463,7 +467,7 @@ function hooksOn<
     // a passive effect runs later and would miss events sent in between.
     useLayoutEffect(
       () => client.onEvent(name, (payload) => handlerRef.current(payload as Events[K])),
-      [name],
+      [name, client],
     );
   }
 
@@ -503,7 +507,7 @@ function hooksOn<
           count(-1);
         }
       },
-      [name],
+      [name, client],
     );
 
     const current = settled.name === name ? settled : undefined;

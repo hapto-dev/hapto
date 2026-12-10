@@ -319,14 +319,18 @@ jobs:
       - name: Test
         run: npm test
       # The example gain's page, on the package above and the gain's generated
-      # bindings, so the example cannot rot. Its build is what the gain
-      # embeds; a plugin built without it has no editor.
+      # bindings, so the example cannot rot. Its tests render it on the
+      # package's fake WebView. Its build is what the gain embeds; a plugin
+      # built without it has no editor.
       - name: The gain's page installs
         working-directory: examples/gain/page
         run: npm ci
       - name: The gain's page type-checks
         working-directory: examples/gain/page
         run: npm run typecheck
+      - name: The gain's page passes its tests
+        working-directory: examples/gain/page
+        run: npm test
       - name: The gain's page builds
         working-directory: examples/gain/page
         run: npm run build

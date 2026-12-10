@@ -21,5 +21,5 @@ export type {
   UseValueResult,
 } from "./hooks";
 export { memoryTransport, webviewTransport } from "./transport";
-export type { MemoryTransport, Transport, WebViewGlobals } from "./transport";
+export type { MemoryTransport, NativeEnd, Transport, WebViewGlobals, WebViewTransport } from "./transport";
 export type { NativeMessage, PageMessage, ParamState, ValueState } from "./generated/protocol";

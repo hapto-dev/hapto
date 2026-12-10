@@ -9,8 +9,10 @@ and the values; the page only mirrors and edits them.
 
 The package talks to the native side through `Transport` (`send` a
 `PageMessage`, `listen` for `NativeMessage`s), which keeps the order of messages
-both ways, and imports nothing else. `memoryTransport()` is for tests; no
-browser mock of the native side is built. `webviewTransport()` is for a page in
+both ways, and imports nothing else. `memoryTransport()` is for tests of a
+client and its hooks, and `@hapto/page/mocks` fakes a plugin's window for
+tests of a page's components ([Testing a page](#testing-a-page)).
+`webviewTransport()` is for a page in
 a plugin's window, whose native side is the `hapto-webview` crate: it posts
 through `window.ipc` and installs `window.__hapto` for the native side to
 deliver through. A transport for a standalone app is planned. The native side
@@ -164,9 +166,54 @@ went back never reaches the page. A key pressed while nothing holds the
 keyboard still reaches the page's own listeners, its default prevented, and
 the keys after it are the host's: a page with a shortcut of its own on the
 window marks `body`. Only the WebView transport does any of this; the memory
-transport, and a scope with no `ipc` or no document, watch nothing. Make the
-transport once per page, at module scope: each one adds a watcher, and none
-is removed.
+transport, and a scope with no `ipc` or no document, watch nothing. Each
+WebView transport adds a watcher until its `close` removes it, so a page that
+makes its own transport makes it once, at module scope.
+
+## Testing a page
+
+A component that imports its hooks from the page's bindings uses the window's
+client, which posts to `window.ipc`. `mockWebView` from `@hapto/page/mocks`
+fakes that window for a test, as Tauri's `mockIPC` fakes Tauri's IPC, and
+returns the fake's end, a `MockWebView`. Its `param(id, state)` and
+`value(key, value)` send the page a parameter's state and a value, and its
+`received` holds what the page sent, as the protocol's messages.
+Messages cross as JSON, as in a WebView. The fake sends a snapshot of `params`
+and `values` in reply to the page's `ready`, so a component shows them before
+its first paint and a test reads them as soon as `render` returns. It replies
+to each command with what `invoke` returns, one handler for every command.
+What the handler returns, or what its promise resolves to, is the result, and
+what it throws or rejects with is the error. The fake replies to no write, so
+a test that checks how a control shows the plugin's reply sends the state
+itself, with `param` or `value`, inside React's `act`:
+
+```tsx
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { clearMocks, mockWebView } from "@hapto/page/mocks";
+import { afterEach, expect, test } from "vitest";
+
+import { LearnButton } from "./LearnButton";
+
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+test("Learn shows the state that the plugin reports", () => {
+  const plugin = mockWebView({ values: { learn: "off" } });
+  render(<LearnButton />);
+  act(() => plugin.value("learn", "armed"));
+  expect(screen.getByText("Move a controller on your MIDI device")).toBeTruthy();
+});
+```
+
+The window holds the page's one client. `clearMocks` closes it, with its
+keyboard watcher, and removes the fake, so the next hook that renders makes a
+new client. A command still in flight never settles, as when a window closes.
+Call `clearMocks` after each test, and render after `mockWebView`, because a
+hook that renders with no fake makes a client whose messages reach nothing.
+The example gain's page has such tests, in
+`examples/gain/page/src/Gain.test.tsx`.
 
 ## Not built yet
 

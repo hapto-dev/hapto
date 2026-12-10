@@ -7,15 +7,16 @@ import { webviewHooks } from "../src/hooks";
 import { PROTOCOL_VERSION, type NativeMessage } from "../src/generated/protocol";
 import { HAND_BACK } from "../src/keys";
 import { memoryTransport, webviewTransport, type WebViewGlobals } from "../src/transport";
+import { closeWindowClient, type WindowGlobals } from "../src/window";
 import { PARAMS } from "./generated/params";
-import { testKeyScope, type TestKeyScope } from "./keyScope";
+import { click, testKeyScope, type TestKeyScope } from "./keyScope";
 
 // A fake of what a plugin window's WebView gives the page: `ipc`, which keeps
 // what the page posts, and the `__hapto` the transport installs, which the
 // native side delivers through.
-function window(): { scope: WebViewGlobals; posted: string[]; deliver: (message: NativeMessage) => void } {
+function window(): { scope: WindowGlobals; posted: string[]; deliver: (message: NativeMessage) => void } {
   const posted: string[] = [];
-  const scope: WebViewGlobals = { ipc: { postMessage: (text) => posted.push(text) } };
+  const scope: WindowGlobals = { ipc: { postMessage: (text) => posted.push(text) } };
   const deliver = (message: NativeMessage) => scope.__hapto?.receive(JSON.stringify(message));
   return { scope, posted, deliver };
 }
@@ -60,6 +61,21 @@ describe("webviewTransport", () => {
     expect(got).toEqual([{ type: "event", name: "learned", payload: null }]);
   });
 
+  test("closes by removing its own __hapto and its listeners, and no later transport's", () => {
+    const { scope } = window();
+    const first = webviewTransport(scope);
+    const got: NativeMessage[] = [];
+    first.listen((message) => got.push(message));
+    const receiver = scope.__hapto;
+    first.close();
+    expect(scope.__hapto).toBeUndefined();
+    receiver?.receive(JSON.stringify({ type: "event", name: "learned", payload: null } satisfies NativeMessage));
+    expect(got).toEqual([]);
+    webviewTransport(scope);
+    first.close();
+    expect(scope.__hapto).toBeDefined();
+  });
+
   test("drops sends outside a plugin window, where there is no ipc", () => {
     const scope: WebViewGlobals = {};
     const transport = webviewTransport(scope);
@@ -87,14 +103,6 @@ describe("webviewTransport", () => {
 describe("webviewTransport and the keyboard", () => {
   let keys: TestKeyScope;
 
-  const click = () => {
-    for (const type of ["pointerdown", "pointerup"]) {
-      document.body.dispatchEvent(new PointerEvent(type, { bubbles: true }));
-    }
-    // The next task, and not the client's resend of `ready` a second later.
-    vi.advanceTimersByTime(1);
-  };
-
   beforeEach(() => {
     vi.useFakeTimers();
     keys = testKeyScope();
@@ -121,6 +129,17 @@ describe("webviewTransport and the keyboard", () => {
     );
     expect(posted.filter((text) => text === HAND_BACK)).toHaveLength(1);
     client.dispose();
+  });
+
+  test("stops watching the keyboard when it closes", () => {
+    const posted: string[] = [];
+    const scope: WebViewGlobals = { ...keys.scope, ipc: { postMessage: (text) => posted.push(text) } };
+    webviewTransport(scope).close();
+    click();
+    const key = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+    document.body.dispatchEvent(key);
+    expect(posted).toEqual([]);
+    expect(key.defaultPrevented).toBe(false);
   });
 
   test("watches nothing outside a plugin's window, with no ipc", () => {
@@ -184,5 +203,24 @@ describe("webviewHooks", () => {
     renderHook(() => useCommand("reset"));
     expect(types(posted)).toEqual(["ready"]);
     expect(scope.__hapto).toBeDefined();
+  });
+
+  test("shares the window's one client among every set of hooks made in it", () => {
+    const { scope, posted } = window();
+    const first = webviewHooks(PARAMS, scope);
+    const second = webviewHooks(PARAMS, scope);
+    renderHook(() => first.useParam("gain"));
+    renderHook(() => second.useParam("pan"));
+    expect(types(posted)).toEqual(["ready"]);
+  });
+
+  test("makes a new client at the next render after the window's client closes", () => {
+    const { scope, posted } = window();
+    const { useParam } = webviewHooks(PARAMS, scope);
+    renderHook(() => useParam("gain"));
+    closeWindowClient(scope);
+    expect(scope.__haptoClient).toBeUndefined();
+    renderHook(() => useParam("gain"));
+    expect(types(posted)).toEqual(["ready", "ready"]);
   });
 });

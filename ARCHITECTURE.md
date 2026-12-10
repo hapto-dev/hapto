@@ -184,7 +184,9 @@ reading how Hapto works inside, start with
   and limits a position to 0 to 1, which the bridge's decoding refuses
   outside. `useControl` (`src/control.ts`) turns an element that the page draws
   into a control. `vite/` is the Vite plugin, `@hapto/page/vite`, that a page's
-  config holds.
+  config holds. `src/window.ts` makes and closes the window's one client, and
+  `src/mocks.ts`, `@hapto/page/mocks`, fakes a plugin's window for a test of
+  a page's components.
 - `adapters/juce`: the generic JUCE adapter: any Hapto plugin, through
   `hapto.h`, as a JUCE plugin.
 - `crates/cli`: `cargo-hapto`, the plugin author's command, for a plugin crate
