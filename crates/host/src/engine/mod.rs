@@ -1159,9 +1159,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             // async commands are aborted. The close runs in a guard, and each
             // closure still waiting for the tick drops in a guard of its own,
             // so a panic in the close or in the drop of what one captured is
-            // caught and the release goes on. In a debug build on the audio
-            // thread the close panics before it closes anything, so the
-            // mailbox stays open.
+            // caught and the release goes on. The close makes no check for the
+            // audio thread, so the mailbox closes there too.
             for step in self.guard(Vec::new(), || self.mailbox.close()) {
                 self.guard((), move || drop(step));
             }

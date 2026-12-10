@@ -1968,7 +1968,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/faults.rs`: `Fault::PostedPanic`
 - test `crates/host/src/cabi/tests.rs`: `an_instance_bound_to_no_thread_runs_what_its_handle_sends_at_its_tick`, `an_instance_bound_to_its_thread_runs_what_its_handle_sends_at_its_tick`
 - test `crates/host/src/vst3/tests.rs`: `a_release_inside_a_tick_leaks_what_the_tick_still_uses`, `a_release_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`
-- test `crates/host/src/vst3/tests/run_loop.rs`: `PanicsOnDrop`, `a_panic_as_a_waiting_closure_drops_leaves_the_rest_of_the_release_to_run`, `panics_as_two_waiting_closures_drop_each_count_and_the_release_still_runs`, `a_panic_in_the_mailbox_s_close_leaves_the_rest_of_the_release_to_run`
+- test `crates/host/src/vst3/tests/run_loop.rs`: `PanicsOnDrop`, `a_panic_as_a_waiting_closure_drops_leaves_the_rest_of_the_release_to_run`, `panics_as_two_waiting_closures_drop_each_count_and_the_release_still_runs`, `a_release_under_the_audio_thread_s_mark_closes_the_mailbox_and_runs_on`
 - `crates/macros/src/commands.rs`: `expand`, `Shape`, `Shape::read`, `Command::now`, `Command::later`, `Command::decode`, `Command::signature`, `own`
 - test `crates/macros/src/commands/tests.rs`: `an_async_command_runs_later_and_a_plain_one_now`
 - `crates/bridge/src/protocol.rs`: `PROTOCOL_VERSION`, `NativeMessage::Channel`, `NativeMessage::ChannelEnd`

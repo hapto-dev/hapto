@@ -179,15 +179,13 @@ impl Mailbox {
     /// closure in a guard of its own, because a drop that panics while
     /// another drop's panic unwinds aborts the process.
     ///
-    /// # Panics
-    ///
-    /// In a debug build, on the audio thread, before it closes anything, as
-    /// [`lock`] does. The caller runs the close in a guard too.
+    /// The close makes no check for the audio thread, which [`lock`] does, so
+    /// a release closes the mailbox on whatever thread the host runs it.
     #[must_use = "the closures must drop one at a time, each in a guard"]
     pub(crate) fn close(&self) -> Vec<Step> {
         let steps = self.steps.close();
         let returned = self.returned.close();
-        let tasks = lock(&self.tasks).take();
+        let tasks = lock_on_any_thread(&self.tasks).take();
         for task in tasks.into_iter().flat_map(HashMap::into_values) {
             task.abort();
         }
@@ -272,7 +270,7 @@ impl<T> Closable<T> {
     /// Closes the list and returns what it held, for the caller to drop
     /// outside the lock.
     fn close(&self) -> Vec<T> {
-        let mut list = lock(&self.list);
+        let mut list = lock_on_any_thread(&self.list);
         list.closed = true;
         std::mem::take(&mut list.items)
     }
@@ -299,5 +297,12 @@ impl<T> Closable<T> {
 /// clone's drop.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     audio_thread::assert_not_here("a PluginHandle or Channel call");
+    lock_on_any_thread(mutex)
+}
+
+/// Locks `mutex` with no check for the audio thread. Only the close locks
+/// here: a host that releases an instance on its audio thread is at fault
+/// already, and the instance must still end whole.
+fn lock_on_any_thread<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
