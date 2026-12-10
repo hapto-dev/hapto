@@ -92,7 +92,7 @@ pub struct RunTimeId(u64);
 /// # Examples
 ///
 /// ```
-/// use hapto_learn::{Config, Control, Learn, ToTarget, Mapping, Source};
+/// use hapto_learn::{Config, Control, Learn, Mapping, Source, ToTarget};
 /// use hapto_params::Float;
 #[doc = include_str!("../doc/setup.rs")]
 #[doc = include_str!("../doc/run_time.rs")]
