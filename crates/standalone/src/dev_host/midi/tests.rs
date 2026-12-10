@@ -1,21 +1,19 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hapto_host::Event;
 use hapto_host::standalone::StandaloneBlock;
-use hapto_midi_devices::{Device, Direction};
-use hapto_ump::{ChannelMessage, ChannelVoice, Midi1Message, Midi1Voice, SysEx7, SysExForm};
+use hapto_midi_devices::{Device, Direction, Instant};
+use hapto_ump::{Midi1Message, Midi1Voice};
 
-use super::{DevMidi, MidiSettings, Picks, describe, note_name};
+use super::{DevMidi, DeviceShown, LOG_ROOM, Logged, MidiSettings, Picks, Seen};
 use crate::block::Render;
+use crate::midi::Listed;
 use crate::routing::Filters;
 
 #[test]
-fn the_settings_read_back_as_they_were_written_and_a_line_they_cant_read_is_passed_over() {
-    let mut settings = MidiSettings {
-        upgrade: true,
-        ..MidiSettings::default()
-    };
+fn the_settings_read_back_as_they_were_written_and_a_line_they_cant_read_is_skipped() {
+    let mut settings = MidiSettings::default();
     settings
         .picks
         .insert((Direction::Input, "Keystation 49 MK3".to_owned()), false);
@@ -23,11 +21,10 @@ fn the_settings_read_back_as_they_were_written_and_a_line_they_cant_read_is_pass
         .picks
         .insert((Direction::Output, "Synth".to_owned()), true);
     let text = settings.write();
-    assert_eq!(
-        text,
-        "upgrade on\ninput off Keystation 49 MK3\noutput on Synth\n"
-    );
-    let noisy = format!("{text}input maybe Pad\nchannel on Pad\noutput on \n");
+    assert_eq!(text, "input off Keystation 49 MK3\noutput on Synth\n");
+    // A line from an older version, a state it can't read, an unknown kind
+    // and a missing name.
+    let noisy = format!("upgrade on\n{text}input maybe Pad\nchannel on Pad\noutput on \n");
     assert_eq!(MidiSettings::read(&noisy), settings);
     assert_eq!(MidiSettings::read(""), MidiSettings::default());
 }
@@ -47,9 +44,9 @@ fn the_author_s_choice_of_a_device_wins_over_the_plugin_s_filter() {
         (filters.inputs)(&keys) && !(filters.inputs)(&pad),
         "the plugin's filter"
     );
-    picks.set(Direction::Input, "Keys", false);
-    picks.set(Direction::Input, "Pad", true);
-    picks.set(Direction::Output, "Synth", true);
+    picks.set(Direction::Input, "Keys", Some(false));
+    picks.set(Direction::Input, "Pad", Some(true));
+    picks.set(Direction::Output, "Synth", Some(true));
     assert!(!(filters.inputs)(&keys), "switched off");
     assert!((filters.inputs)(&pad), "switched on");
     assert!((filters.outputs)(&synth), "an output switched on");
@@ -57,36 +54,76 @@ fn the_author_s_choice_of_a_device_wins_over_the_plugin_s_filter() {
         !(filters.outputs)(&Device::for_tests("Pad", Direction::Output)),
         "a choice names one direction"
     );
+    picks.set(Direction::Input, "Keys", None);
+    assert!(
+        (filters.inputs)(&keys),
+        "a forgotten choice: the filter again"
+    );
+}
+
+/// A device as the MIDI tab shows it, switched `on`, which the plugin's own
+/// filter passes if `by_filter`.
+fn shown(name: &str, direction: Direction, on: bool, by_filter: bool) -> DeviceShown {
+    DeviceShown {
+        listed: Listed {
+            device: Device::for_tests(name, direction),
+            wanted: on,
+            open: false,
+            why: None,
+        },
+        by_filter,
+    }
 }
 
 #[test]
-fn a_plugin_s_kept_settings_come_back_with_its_midi() {
-    let mut kept = MidiSettings {
-        upgrade: true,
-        ..MidiSettings::default()
-    };
+fn a_switch_that_agrees_with_the_plugin_s_filter_is_not_kept_as_a_choice() {
+    let mut midi = DevMidi::none();
+    midi.shown = vec![
+        shown("Keys", Direction::Input, true, true),
+        shown("Pad", Direction::Input, false, false),
+    ];
+    midi.pick(Direction::Input, "Keys", false);
+    midi.pick(Direction::Input, "Pad", true);
+    let keys = (Direction::Input, "Keys".to_owned());
+    let pad = (Direction::Input, "Pad".to_owned());
+    assert_eq!(
+        midi.settings().picks,
+        [(keys.clone(), false), (pad, true)].into()
+    );
+    // Back as the filter has it.
+    midi.pick(Direction::Input, "Pad", false);
+    assert_eq!(midi.settings().picks, [(keys, false)].into());
+    // A device that the tab doesn't list keeps the choice.
+    midi.pick(Direction::Output, "Synth", true);
+    assert_eq!(midi.settings().picks.len(), 2);
+}
+
+#[test]
+fn a_device_s_switch_is_picked_when_it_differs_from_the_filter() {
+    assert!(shown("Keys", Direction::Input, false, true).picked());
+    assert!(!shown("Keys", Direction::Input, true, true).picked());
+}
+
+#[test]
+fn the_kept_switches_come_back_and_a_new_one_is_kept() {
+    let mut kept = MidiSettings::default();
     kept.picks
         .insert((Direction::Input, "Pad".to_owned()), true);
     // A plugin that neither takes nor sends MIDI reads no list.
     let mut midi = DevMidi::new("Test", false, false, &Filters::default(), None, &kept)
         .expect("no devices to reach");
     assert_eq!(midi.settings(), kept);
-    assert!(midi.play().upgrades());
-    midi.set_upgrade(false);
     midi.pick(Direction::Output, "Synth", true);
-    let settings = midi.settings();
-    assert!(!settings.upgrade);
     assert_eq!(
-        settings.picks.get(&(Direction::Output, "Synth".to_owned())),
+        midi.settings()
+            .picks
+            .get(&(Direction::Output, "Synth".to_owned())),
         Some(&true)
-    );
-    assert!(
-        midi.shown().is_empty(),
-        "no devices for a plugin with no MIDI"
     );
 }
 
-/// A render that sends a controller back for each message it gets.
+/// A render that sends a controller back at the frame of each message that
+/// it gets.
 struct Echo;
 
 impl Render for Echo {
@@ -111,111 +148,109 @@ impl Render for Echo {
     }
 }
 
-#[test]
-fn each_message_in_and_out_reaches_the_log_at_its_frame_s_time() {
-    let mut midi = DevMidi::none(Filters::default());
-    let mut render = midi.logged(Box::new(Echo), 1000.0);
-    let note = Midi1Voice {
+fn note(frame: u32) -> Event {
+    let message = Midi1Message::NoteOn {
+        note: 60,
+        velocity: 9,
+    };
+    Midi1Voice {
         group: 0,
         channel: 0,
-        message: Midi1Message::NoteOn {
-            note: 60,
-            velocity: 9,
-        },
+        message,
     }
-    .event(10);
+    .event(frame)
+}
+
+#[test]
+fn each_message_in_and_out_reaches_the_log_in_frame_order_at_its_frame_s_time() {
+    let mut midi = DevMidi::none();
+    let (device, system) = midi.clocks;
+    let mut render = Logged {
+        inner: Box::new(Echo),
+        log: midi.log.clone(),
+        rate: 1000.0,
+        start: Instant::now(),
+    };
+    // The block starts a second after the clocks were read.
+    render.starts_at(Instant::from_nanos(device.nanos() + 1_000_000_000));
     let mut outputs: [&mut [f32]; 0] = [];
     let mut sent = Vec::new();
-    let before = Instant::now();
-    let packets = [note];
+    let packets = [note(10), note(30)];
     render.render(
-        StandaloneBlock::new(&[], &mut outputs).with_midi(16, &packets),
+        StandaloneBlock::new(&[], &mut outputs).with_midi(64, &packets),
         &mut |events| sent.extend_from_slice(events),
     );
-    assert_eq!(sent.len(), 1, "what the plugin sent goes on");
-    let (seen, lines) = midi.take(100);
-    assert!(lines.is_empty());
-    let [into, out] = seen[..] else {
-        panic!("one in and one out: {seen:?}");
-    };
-    assert!(into.incoming && !out.incoming);
-    assert_eq!((into.frame, into.words), (10, note.words));
-    let after = into.at.duration_since(before);
-    assert!(
-        after >= Duration::from_millis(10),
-        "frame 10 at 1 kHz: {after:?}"
+    assert_eq!(sent.len(), 2, "what the plugin sent goes on");
+    let (seen, lines) = midi.tick(std::time::Instant::now(), 100);
+    assert!(lines.is_empty(), "{lines:?}");
+    let ways: Vec<(Direction, u32)> = seen.iter().map(|s| (s.direction, s.frame)).collect();
+    assert_eq!(
+        ways,
+        [
+            (Direction::Input, 10),
+            (Direction::Output, 10),
+            (Direction::Input, 30),
+            (Direction::Output, 30)
+        ],
+        "each message after what went in at or before its frame"
     );
-    assert!(midi.take(100).0.is_empty(), "taken once");
+    let at = |seen: &Seen| seen.at.duration_since(system);
+    assert_eq!(
+        at(&seen[0]),
+        Duration::from_millis(1010),
+        "frame 10 at 1 kHz"
+    );
+    assert_eq!(
+        at(&seen[3]),
+        Duration::from_millis(1030),
+        "frame 30 at 1 kHz"
+    );
+    assert_eq!(seen[0].words, note(10).words);
+    assert!(
+        midi.tick(std::time::Instant::now(), 100).0.is_empty(),
+        "taken once"
+    );
 }
 
 #[test]
 fn a_log_with_no_room_counts_what_it_missed_and_says_so_once() {
-    let mut midi = DevMidi::none(Filters::default());
-    let play = midi.play().clone();
+    let mut midi = DevMidi::none();
+    let log = midi.log.clone();
     let event = Event::new(0, [0x2090_3C40, 0, 0, 0]);
-    for _ in 0..super::LOG_ROOM + 5 {
-        play.see(true, Instant::now(), 48_000.0, &event);
+    for _ in 0..LOG_ROOM + 5 {
+        log.see(Direction::Input, Instant::now(), 48_000.0, &event);
     }
-    play.unpassed(2);
-    let (seen, lines) = midi.take(usize::MAX);
-    assert_eq!(seen.len(), super::LOG_ROOM);
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(lines[0].starts_with("5 MIDI messages so far came faster"));
-    assert!(lines[1].starts_with("2 MIDI messages so far had no form"));
+    log.count_dropped(2);
+    let (seen, lines) = midi.tick(std::time::Instant::now(), usize::MAX);
+    assert_eq!(seen.len(), LOG_ROOM);
+    assert_eq!(
+        lines,
+        [
+            "The log skipped 5 MIDI messages so far, because MIDI came faster than the log is \
+             updated",
+            "2 MIDI messages were dropped so far, because the format has no event for them or the \
+             block was full"
+        ]
+    );
     assert!(
-        midi.take(usize::MAX).1.is_empty(),
+        midi.tick(std::time::Instant::now(), usize::MAX)
+            .1
+            .is_empty(),
         "each count is said once"
     );
 }
 
 #[test]
-fn a_message_is_described_as_the_monitor_shows_it() {
-    let on = describe(
-        Midi1Voice {
-            group: 2,
-            channel: 9,
-            message: Midi1Message::NoteOn {
-                note: 60,
-                velocity: 100,
-            },
-        }
-        .words(),
-    );
-    assert_eq!(on.data, "22993C64");
-    assert_eq!((on.group, on.channel), (Some(3), Some(10)));
-    assert_eq!(on.kind, "MIDI 1.0 Note On");
+fn a_tick_takes_at_most_the_messages_it_asks_for_and_leaves_the_rest() {
+    let mut midi = DevMidi::none();
+    for frame in 0..5 {
+        midi.log
+            .see(Direction::Output, Instant::now(), 48_000.0, &note(frame));
+    }
+    assert_eq!(midi.tick(std::time::Instant::now(), 3).0.len(), 3);
+    let rest = midi.tick(std::time::Instant::now(), 3).0;
     assert_eq!(
-        on.fields,
-        [
-            ("Note".to_owned(), "60 (C4)".to_owned()),
-            ("Velocity".to_owned(), "100".to_owned())
-        ]
+        rest.iter().map(|seen| seen.frame).collect::<Vec<_>>(),
+        [3, 4]
     );
-    let bend = describe(
-        ChannelVoice {
-            group: 0,
-            channel: 0,
-            message: ChannelMessage::PitchBend { value: 7 },
-        }
-        .words(),
-    );
-    assert_eq!(
-        bend.data, "40E00000 00000007",
-        "a MIDI 2.0 message's two words"
-    );
-    assert_eq!(bend.kind, "MIDI 2.0 Pitch Bend");
-    let sysex = describe(SysEx7::new(0, SysExForm::Complete, &[0x7E, 0x01]).words());
-    assert_eq!(sysex.kind, "SysEx7 Complete");
-    assert_eq!(sysex.channel, None);
-    assert_eq!(sysex.fields, [("Bytes".to_owned(), "7E 01".to_owned())]);
-    let clock = describe([0x10F8_0000, 0, 0, 0]);
-    assert_eq!((clock.kind.as_str(), clock.group), ("System", Some(1)));
-}
-
-#[test]
-fn a_note_is_named_with_middle_c_as_c4() {
-    assert_eq!(note_name(60), "60 (C4)");
-    assert_eq!(note_name(0), "0 (C-1)");
-    assert_eq!(note_name(127), "127 (G9)");
-    assert_eq!(note_name(61), "61 (C#4)");
 }

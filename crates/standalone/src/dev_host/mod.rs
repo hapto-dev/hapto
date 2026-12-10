@@ -25,6 +25,7 @@
 
 mod activity;
 mod audio;
+mod describe;
 mod format;
 mod hosted;
 mod layout;
@@ -34,7 +35,6 @@ mod midi;
 mod panel;
 mod pending;
 mod saved;
-mod vst3_midi;
 mod windows;
 
 use std::process::ExitCode;
@@ -43,7 +43,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context as _, Result};
 use hapto_host::Plugin;
 use hapto_host::vst3::{ChildWindow, TestView};
-use hapto_midi_devices::{Direction, MidiApi};
+use hapto_midi_devices::MidiApi;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -60,7 +60,7 @@ use activity::Activity;
 use audio::Audio;
 pub use format::Format;
 pub(crate) use hosted::{Hosted, host};
-use message::{About, BarShown, Message, MidiShown, Shown};
+use message::{About, BarShown, Message, Shown};
 pub(crate) use midi::DevMidi;
 use midi::MidiSettings;
 use panel::Panel;
@@ -293,13 +293,13 @@ impl DevHost {
     fn tick(&mut self, event_loop: &ActiveEventLoop) {
         self.hosted.tick();
         let now = Instant::now();
-        // The MIDI goes first, because it is stamped at its blocks' times,
-        // which come before the tick's.
-        let midi = self.audio.midi_mut();
-        midi.tick(now);
-        let (seen, lines) = midi.take(activity::KEPT);
+        // MIDI goes first, because most of it played before this tick. A
+        // message stamped after the tick's time moves the calls logged with
+        // it later, because the log never goes back in time.
+        let (seen, lines) = self.audio.tick_midi(now, activity::KEPT);
         self.activity.midi(seen);
         for line in lines {
+            eprintln!("{line}");
             self.activity.note(line, now);
         }
         self.activity.calls(self.hosted.calls(), now);
@@ -380,25 +380,18 @@ impl DevHost {
                     settings.page = PageState::Ready;
                 }
             }
-            Message::MidiDevice { input, name, on } => {
-                let direction = if input {
-                    Direction::Input
-                } else {
-                    Direction::Output
-                };
-                self.audio.midi_mut().pick(direction, &name, on);
+            Message::MidiDevice {
+                direction,
+                name,
+                on,
+            } => {
+                self.audio.pick_midi(direction, &name, on);
                 self.keep_midi();
             }
-            Message::Rescan => self.audio.midi_mut().rescan(),
-            Message::Upgrade(on) => {
-                self.audio.midi_mut().set_upgrade(on);
-                let note = if on {
-                    "MIDI 1.0 is upgraded to MIDI 2.0 before the C interface gets it"
-                } else {
-                    "MIDI goes to the C interface as it came"
-                };
+            Message::Rescan => {
+                self.audio.rescan_midi();
+                let note = "The MIDI tab's Rescan reads the system's list of devices again";
                 self.activity.note(note.to_owned(), Instant::now());
-                self.keep_midi();
             }
         }
     }
@@ -462,10 +455,7 @@ impl DevHost {
             first_load: opened.then_some(&self.first_load),
             started: self.started,
             audio: self.audio.shown(),
-            midi: MidiShown {
-                devices: self.audio.midi().shown(),
-                upgrade: self.audio.midi().play().upgrades(),
-            },
+            midi: self.audio.midi().shown(),
         };
         settings.panel.run(&shown.script());
         told.activity = self.activity.last();

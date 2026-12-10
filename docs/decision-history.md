@@ -2450,21 +2450,33 @@ On 2026-12-10 the owner saw the dev host's MIDI tab say that the dev host hands
 the plugin no MIDI yet, and asked for a pull request that adds it. The owner
 chose these, each as recommended:
 
-- The change is based on `main`, not on the open pull requests.
 - Each device has a switch, which starts from the plugin's own filters, and the
   session keeps the author's switches. The alternatives were one switch for
   every device, or the plugin's filters alone.
-- The switch from MIDI 1.0 to MIDI 2.0 is for the C interface alone, and starts
-  off, because a VST3 host turns MIDI into events and controllers.
+- A switch from MIDI 1.0 to MIDI 2.0 for the C interface alone, which started
+  off.
 
-While the change was built, a test showed that the engine upgrades MIDI 1.0 as
-it arrives in every format, so the processor reads the same messages with the
-switch on or off. The switch stayed as the owner chose it, and its help on the
-MIDI tab says that it changes only what the C interface gets. The allocation
-gate found that the VST3 test host's event lists held 64 events, so a block of
-80 messages from 16 inputs grew one. Its queues held 64 points each, which a
-fast controller sweep passes. The test host now holds the engine's most events,
-and its queues share one pool of points.
+While the change was built, the allocation gate found that the VST3 test
+host's event lists held 64 events, so a block of 80 messages from 16 inputs
+grew one. Its queues held 64 points each, which a fast controller sweep
+exceeds. The test host now holds as many events as the engine takes in a
+block, and its queues share one pool of points.
+
+On the same day four reviewers audited the pull request, and the owner took
+two decisions on what they found:
+
+- The switch from MIDI 1.0 to MIDI 2.0 was dropped. The device layer upgrades
+  each input already, and the engine upgrades MIDI 1.0 as it arrives, so the
+  switch changed nothing that a plugin reads.
+- The dev host's own VST3 translation was replaced by the exporter's
+  conversions, which the VST3 test host now uses. The dev host's copy had
+  dropped every RPN and NRPN from a device, the tuning of the plugin's notes
+  and the system messages that the plugin sent, and its SysEx room was half
+  the engine's.
+
+The audit also moved the log's hand-off from a standard library channel to a
+wait-free ring, as the testing rules ask of the audio thread, and stamped each
+message with its block's start on the devices' clock.
 
 ### D130. The per-note controllers a plugin reads
 

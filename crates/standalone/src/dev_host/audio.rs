@@ -25,10 +25,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use hapto_host::layout::Width;
+use hapto_midi_devices::Direction;
 
 use super::hosted::Hosted;
 use super::message::AudioShown;
-use super::midi::DevMidi;
+use super::midi::{DevMidi, Seen};
 use crate::block::{Plan, Player, Render};
 use crate::device::{
     Answer, AudioSystem, DeviceError, Look, Output, OutputId, Playing, answer, look, say_once,
@@ -140,8 +141,8 @@ pub(crate) struct Audio<S: System = AudioSystem> {
     ran: Option<Settings>,
     /// The stream playing the plugin's blocks, while it processes.
     stream: Option<<S::Output as Device>::Stream>,
-    /// The MIDI that each stream plays, after the stream so that the
-    /// devices close once it has stopped.
+    /// The MIDI that each stream plays. It's declared after `stream`, so it
+    /// drops after the stream has stopped.
     midi: DevMidi,
     /// Why processing is stopped, or what the last change refused; cleared
     /// when the plugin processes again.
@@ -257,8 +258,9 @@ impl<S: System> Audio<S> {
     /// [`start`](Self::start) does, but for the undoing.
     fn play(&mut self, hosted: &dyn Hosted) -> Result<()> {
         let Settings { rate, max, .. } = self.settings;
-        let render = hosted.start(f64::from(rate), max, self.layout, self.midi.play())?;
-        let render = self.midi.logged(render, f64::from(rate));
+        let render = self
+            .midi
+            .render(hosted, f64::from(rate), max, self.layout)?;
         let channels = self.output.channels();
         let plan = Arc::clone(&self.plan);
         let player = Player::new(render, self.layout, channels, f64::from(rate), max, plan);
@@ -503,9 +505,24 @@ impl<S: System> Audio<S> {
         &self.midi
     }
 
-    /// Returns the MIDI that each stream plays, to change.
-    pub(crate) fn midi_mut(&mut self) -> &mut DevMidi {
-        &mut self.midi
+    /// Follows the MIDI devices, and returns what [`DevMidi::tick`]
+    /// returns.
+    pub(crate) fn tick_midi(
+        &mut self,
+        now: std::time::Instant,
+        most: usize,
+    ) -> (Vec<Seen>, Vec<String>) {
+        self.midi.tick(now, most)
+    }
+
+    /// Switches MIDI devices on or off, as [`DevMidi::pick`] does.
+    pub(crate) fn pick_midi(&mut self, direction: Direction, name: &str, on: bool) {
+        self.midi.pick(direction, name, on);
+    }
+
+    /// Reads the system's list of MIDI devices again at the next tick.
+    pub(crate) fn rescan_midi(&mut self) {
+        self.midi.rescan();
     }
 
     /// Returns what changed since the last call, in words, for the Activity

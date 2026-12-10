@@ -61,9 +61,12 @@ use crate::Plugin;
 use crate::engine::timer::pump;
 use crate::layout::Width;
 
+mod midi;
 mod run_loop;
 mod view;
 mod window;
+
+use midi::HostMidi;
 
 pub(crate) use run_loop::TestRunLoop;
 pub use view::TestView;
@@ -1336,6 +1339,7 @@ impl<P: Plugin> TestHost<P> {
     pub fn audio_side(&self) -> AudioSide<'_> {
         AudioSide {
             blocks: Blocks::new(self.plugin.clone(), self.processor.clone()),
+            midi: HostMidi::new(|channel, controller| self.midi_mapping(channel, controller)),
             host: PhantomData,
         }
     }
@@ -1471,21 +1475,30 @@ impl Blocks {
         self.send(frames, inputs.len())
     }
 
-    fn process_events_apart(
+    /// Processes a block from `inputs` into `outputs` with what `midi` read
+    /// of the block's MIDI and changes, then reads what the plugin sent into
+    /// `out`, and returns how many packets reached the plugin in no form.
+    fn process_midi(
         &mut self,
         inputs: &[&[f32]],
         outputs: &mut [&mut [f32]],
         frames: usize,
-        events: &[BusEvent<'_>],
-        queues: &[(u32, &[(i32, f64)])],
-    ) -> Result<(), Refused> {
+        midi: &mut HostMidi,
+        out: &mut crate::EventList,
+    ) -> Result<u32, Refused> {
         self.apart(inputs, outputs, frames);
-        self.changes.fill(queues.iter().copied());
-        self.events.fill(events);
-        let sent = self.send(frames, inputs.len());
-        // The caller lends a SysEx message's bytes only for this call.
+        self.changes.fill(midi.queues());
+        self.events.fill_with(midi.events());
+        let processed = self.send(frames, inputs.len());
+        // The data events point at `midi`'s room, which the next block
+        // fills again.
         self.events.clear();
-        sent
+        self.sent.lend_copies();
+        let sent = self.sent.as_com_ref::<IEventList>().expect("events");
+        // SAFETY: the list and the copies that it lends are this side's own,
+        // and alive until the call returns.
+        unsafe { midi.read_sent(sent, out) };
+        processed.map(|()| midi.take_dropped())
     }
 
     /// Points the lists at `inputs` and `outputs`, each of at least
@@ -1721,6 +1734,8 @@ impl Blocks {
 /// ```
 pub struct AudioSide<'a> {
     blocks: Blocks,
+    /// What it makes of MIDI for the plugin, and of what the plugin sends.
+    midi: HostMidi,
     host: PhantomData<&'a ()>,
 }
 
@@ -1728,8 +1743,9 @@ pub struct AudioSide<'a> {
 // are its own, and no other reference reaches them. The component sees them
 // only during a `process` call that this side makes, and every `Rc` of the
 // pool is inside the changes object, so moving the side moves all access to
-// them. Its pointer lists are refilled at each block and read only during
-// it. Its interfaces are `ComPtr`s to a component that is `Send` and `Sync`.
+// them. Its pointer lists and its MIDI's data events are refilled at each
+// block and read only during it. Its interfaces are `ComPtr`s to a
+// component that is `Send` and `Sync`.
 unsafe impl Send for AudioSide<'_> {}
 
 impl AudioSide<'_> {
@@ -1788,11 +1804,20 @@ impl AudioSide<'_> {
         self.blocks.process_queues(channels, frames, queues)
     }
 
-    /// Processes `frames` frames from `inputs` into `outputs` with `events`
-    /// on the event bus, after `queues`, as
-    /// [`TestHost::process_events`] does in place. A host's MIDI reaches
-    /// the plugin this way, with notes and SysEx as events and controllers
-    /// through the proxies that [`TestHost::midi_mapping`] returns.
+    /// Processes `frames` frames from `inputs` into `outputs`, with
+    /// `changes`, each a parameter's id and value, at the block's start, and
+    /// `midi` played into the plugin as a VST3 host plays it. The plugin's
+    /// MIDI goes into `out` as packets, and `out` counts what finds no room
+    /// there.
+    ///
+    /// A host turns MIDI into VST3's note and data events, and into points
+    /// on the proxies that [`TestHost::midi_mapping`] returns. It turns the
+    /// plugin's events back into packets as Hapto's VST3 exporter reads a
+    /// host's. The test host's module docs say what each message becomes.
+    ///
+    /// Returns how many of `midi`'s packets reached the plugin in no form,
+    /// because VST3 has none for them, the plugin maps no proxy to their
+    /// controller, or the block had no room. It allocates nothing.
     ///
     /// # Errors
     ///
@@ -1801,30 +1826,18 @@ impl AudioSide<'_> {
     /// # Panics
     ///
     /// If a buffer is shorter than `frames`.
-    pub fn process_events(
+    pub fn process_midi(
         &mut self,
         inputs: &[&[f32]],
         outputs: &mut [&mut [f32]],
         frames: usize,
-        events: &[BusEvent<'_>],
-        queues: &[(u32, &[(i32, f64)])],
-    ) -> Result<(), Refused> {
+        changes: &[(u32, f64)],
+        midi: &[crate::Event],
+        out: &mut crate::EventList,
+    ) -> Result<u32, Refused> {
+        self.midi.read(midi, changes);
         self.blocks
-            .process_events_apart(inputs, outputs, frames, events, queues)
-    }
-
-    /// Hands `each` what the plugin sent in this side's last block, in
-    /// order, as the host's output event list received it, with each SysEx
-    /// message's bytes as the host copied them. It allocates nothing.
-    pub fn sent(&self, mut each: impl FnMut(BusEvent<'_>)) {
-        let list = self.blocks.sent.list.borrow();
-        let sysex = self.blocks.sent.sysex.borrow();
-        let mut rest: &[u8] = &sysex;
-        for event in list.iter() {
-            if let Some(event) = BusEvent::from_vst(event, &mut rest) {
-                each(event);
-            }
-        }
+            .process_midi(inputs, outputs, frames, &mut self.midi, out)
     }
 
     /// Returns the output bus's silence flags after this side's last block.
@@ -2097,9 +2110,9 @@ impl IComponentHandler3Trait for Recorder {
 /// The most queues that one block holds without allocating.
 const QUEUES: usize = 256;
 /// The most points that one block's queues hold between them without
-/// allocating, which is as many as 64 queues of 64 points. The dev host
-/// plays MIDI controllers through queues, and a fast sweep or MPE puts many
-/// points on one queue.
+/// allocating. [`AudioSide::process_midi`] puts each MIDI controller's values
+/// on a queue, so a fast sweep puts many points on one queue, and MPE puts
+/// points on many queues at once.
 const POINTS: usize = 4096;
 
 /// A block's points, which its queues share.
@@ -2385,6 +2398,7 @@ impl<'a> BusEvent<'a> {
     /// Converts a VST3 event that the plugin added, if it is one of these,
     /// with a SysEx message's bytes taken from the front of `sysex`, where
     /// the host copied them.
+    #[cfg(test)]
     fn from_vst(event: &Event, sysex: &mut &'a [u8]) -> Option<BusEvent<'a>> {
         let offset = event.sampleOffset;
         Some(match event.r#type {
@@ -2590,9 +2604,10 @@ const EVENTS: usize = crate::MAX_EVENTS;
 /// A block's events on the event bus.
 struct Events {
     list: RefCell<Vec<Event>>,
-    /// The bytes of each SysEx message the plugin added, in order. The data
-    /// events in `list` point at none of them, since the plugin writes its
-    /// next block's SysEx into the same room, so a host copies them.
+    /// The bytes of each SysEx message the plugin added, in order. A host
+    /// copies them, because the plugin writes its next block's SysEx into
+    /// the same room. The data events in `list` point at none of them until
+    /// [`lend_copies`](Self::lend_copies) points them there.
     sysex: RefCell<Vec<u8>>,
 }
 
@@ -2613,13 +2628,37 @@ impl Events {
 
     /// Fills the list with `events`, each on the bus that it names.
     fn fill<'e>(&self, events: impl Iterator<Item = (i32, BusEvent<'e>)>) {
-        let mut list = self.list.borrow_mut();
-        list.clear();
-        list.extend(events.map(|(bus, event)| {
+        self.fill_with(events.map(|(bus, event)| {
             let mut event = event.to_vst();
             event.busIndex = bus;
             event
         }));
+    }
+
+    /// Fills the list with `events`, which are in VST3's form already.
+    fn fill_with(&self, events: impl Iterator<Item = Event>) {
+        let mut list = self.list.borrow_mut();
+        list.clear();
+        list.extend(events);
+    }
+
+    /// Points each data event that the plugin added at its bytes among the
+    /// copies, so the list reads as a host's list does until the next block.
+    fn lend_copies(&self) {
+        let mut list = self.list.borrow_mut();
+        let sysex = self.sysex.borrow();
+        let mut rest: &[u8] = &sysex;
+        for event in list.iter_mut().filter(|event| event.r#type == DATA) {
+            // SAFETY: the type says which of the union's fields is set.
+            let data = unsafe { &mut event.__field0.data };
+            data.bytes = match rest.split_at_checked(data.size as usize) {
+                Some((bytes, after)) => {
+                    rest = after;
+                    bytes.as_ptr()
+                }
+                None => std::ptr::null(),
+            };
+        }
     }
 }
 

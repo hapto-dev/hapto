@@ -863,8 +863,8 @@ again; the server goes on. The dev host stands in for none of these: a real
 host's quirks are what it cannot show.
 
 The app and its dev host (`--host`) run on Windows, Linux and macOS. On macOS
-the window is an AppKit window, the app plays through the system's default
-output, and it lists no MIDI devices yet. On Linux the windows are X11 windows,
+the window is an AppKit window, and the app plays through the system's default
+output. On Linux the windows are X11 windows,
 which XWayland shows on a Wayland desktop, and the app plays through ALSA's
 default device, which PipeWire or PulseAudio serves on a desktop. With
 `hapto-standalone`'s `pipewire` feature, the app plays through PipeWire by

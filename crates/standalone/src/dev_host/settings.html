@@ -145,12 +145,13 @@
   .device .name span { font-size: 12px; color: var(--muted); }
   .device .name span.open { color: var(--ok-ink); }
   .device .name span.warn { color: var(--warn-ink); }
+  .device .badge.plain { color: var(--fg2); }
   .switch {
     flex: none; width: 34px; height: 20px; padding: 2px; border-radius: 99px; cursor: pointer;
-    border: 1px solid var(--edge); background: var(--field); display: flex; align-items: center;
+    border: 1px solid var(--faint); background: var(--field); display: flex; align-items: center;
   }
   .switch::before {
-    content: ""; width: 14px; height: 14px; border-radius: 99px; background: var(--idle);
+    content: ""; width: 14px; height: 14px; border-radius: 99px; background: var(--muted);
     transition: transform 0.12s;
   }
   .switch[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
@@ -325,13 +326,7 @@
         <div class="empty">The dev host has no virtual MIDI endpoint yet.</div>
       </section>
       <section class="tab" style="gap: 10px" aria-labelledby="midi-in-h">
-        <div class="row">
-          <h3 id="midi-in-h">Into the plugin</h3>
-          <div class="group">
-            <button type="button" class="action small" id="upgrade" aria-label="Upgrade MIDI 1.0 to MIDI 2.0">MIDI 1.0 &#8594; MIDI 2.0</button>
-          </div>
-        </div>
-        <span class="help" id="upgrade-help"></span>
+        <h3 id="midi-in-h">Into the plugin</h3>
         <div id="midi-inputs"></div>
       </section>
       <section class="tab" style="gap: 10px" aria-labelledby="midi-out-h">
@@ -557,25 +552,20 @@
   function buildMidi(plugin) {
     $("midi-in").textContent = plugin.midiIn ? "takes MIDI in" : "takes no MIDI in";
     $("midi-out").textContent = plugin.midiOut ? "sends MIDI out" : "sends no MIDI";
-    $("midi-path").textContent = state.format === "vst3"
-      ? "In VST3 the dev host plays MIDI into the plugin as a host does. Notes and poly pressure go in as note "
-        + "events, controllers, channel pressure and pitch bend through the plugin's MIDI mapping, program "
-        + "changes as events, and SysEx as data events. The plugin's events go out as MIDI. Activity shows "
-        + "each message."
-      : "In the C interface the plugin gets each device's MIDI as UMP, as it came or upgraded to MIDI 2.0, "
-        + "and what it sends goes out to the outputs that are switched on. Activity shows each message.";
+    const none = !plugin.midiIn && !plugin.midiOut;
+    $("midi-path").textContent = none
+      ? "This plugin takes and sends no MIDI, so the dev host opens no devices."
+      : state.format === "vst3"
+        ? "In VST3 the dev host plays MIDI into the plugin as a host does. Notes and poly pressure go in as "
+          + "note events, and controllers, channel pressure and the pitch bend as the parameters that the "
+          + "plugin's MIDI mapping names. Program changes go in as events, and SysEx as data events. A note's "
+          + "own controllers and pitch bend have no VST3 event, so they don't reach the plugin, and Activity "
+          + "counts them. The plugin's events go out as MIDI to the outputs that are switched on."
+        : "In the C interface the plugin gets each device's MIDI as UMP, upgraded to MIDI 2.0 as the app "
+          + "hands it over. What the plugin sends goes out to the outputs that are switched on.";
     const rescan = $("rescan");
-    rescan.disabled = !plugin.midiIn && !plugin.midiOut;
+    rescan.disabled = none;
     rescan.addEventListener("click", () => post({ kind: "rescan" }));
-    const upgrade = $("upgrade");
-    if (state.format === "cabi") {
-      upgrade.title = "Hosts differ: some pass MIDI 1.0 on as it came, some upgrade it to MIDI 2.0. The plugin reads either.";
-      upgrade.addEventListener("click", () => post({ kind: "upgrade", on: !state.midi.upgrade }));
-    } else {
-      upgrade.disabled = true;
-      $("upgrade-help").textContent = "In VST3 the host turns MIDI into events and controllers, so MIDI 1.0 "
-        + "and MIDI 2.0 reach the plugin alike. The switch is for the C interface, which takes UMP.";
-    }
   }
 
   // The device lists, drawn again only when they change, so that a switch
@@ -583,14 +573,6 @@
   let devicesShown = "";
 
   function showMidi(midi) {
-    if (state.format === "cabi") {
-      press($("upgrade"), midi.upgrade);
-      $("upgrade-help").textContent = midi.upgrade
-        ? "On: the C interface gets MIDI 1.0 from a device as MIDI 2.0, as some hosts pass it. "
-          + "The plugin reads MIDI 2.0 either way, because Hapto upgrades MIDI 1.0 as it arrives."
-        : "Off: the C interface gets MIDI as the device sent it, as other hosts pass it. "
-          + "The plugin reads MIDI 2.0 either way, because Hapto upgrades MIDI 1.0 as it arrives.";
-    }
     const drawn = JSON.stringify([midi.devices, state.audio.processing]);
     if (drawn === devicesShown) return;
     devicesShown = drawn;
@@ -599,10 +581,10 @@
     const inputs = midi.devices.filter((device) => device.direction === "input");
     const outputs = midi.devices.filter((device) => device.direction === "output");
     showDevices($("midi-inputs"), inputs, plugin.midiIn
-      ? "The system lists no MIDI inputs."
+      ? "The system lists no MIDI inputs. Plug one in and press Rescan."
       : "This plugin declares no MIDI input, so the dev host opens none.");
     showDevices($("midi-outputs"), outputs, plugin.midiOut
-      ? "The system lists no MIDI outputs."
+      ? "The system lists no MIDI outputs. Plug one in and press Rescan."
       : "This plugin declares no MIDI output, so there is nothing to send.");
     if (focused !== undefined) {
       document.querySelector(`.device[data-key="${CSS.escape(focused)}"] .switch`)?.focus();
@@ -616,37 +598,45 @@
       return;
     }
     box.className = "devices";
-    box.replaceChildren(...devices.map((device) => {
+    box.replaceChildren(...devices.map((device, index) => {
+      const id = `${box.id}-${index}`;
       const [look, status] = deviceStatus(device);
+      const choice = device.picked
+        ? ` The plugin's own filter has it ${device.on ? "off" : "on"}, and the dev host keeps your switch.`
+        : "";
       const name = make("div", { class: "name" }, [
-        make("b", { text: device.name }),
-        make("span", { class: look, text: status }),
+        make("b", { id: `${id}-name`, text: device.name }),
+        make("span", { id: `${id}-status`, class: look, text: status + choice }),
       ]);
       const row = make("div", { class: "device", "data-key": `${device.direction} ${device.name}` }, [
         make("button", {
           type: "button", class: "switch", role: "switch", "aria-checked": String(device.on),
-          "aria-label": device.name,
-          onclick: () => post({ kind: "midiDevice", direction: device.direction, name: device.name, on: !device.on }),
+          "aria-labelledby": `${id}-name`, "aria-describedby": `${id}-status`,
+          // The switch turns at once, so a second click before the next
+          // update turns it back.
+          onclick: (event) => {
+            const button = event.currentTarget;
+            const on = button.getAttribute("aria-checked") !== "true";
+            button.setAttribute("aria-checked", String(on));
+            post({ kind: "midiDevice", direction: device.direction, name: device.name, on });
+          },
         }),
         name,
       ]);
-      if (device.picked) {
-        row.append(make("span", {
-          class: "badge plain", text: "your choice",
-          title: `The plugin's own filter has this device ${device.on ? "off" : "on"}. The dev host keeps your switch for the next run.`,
-        }));
-      }
+      if (device.picked) row.append(make("span", { class: "badge plain", text: "your choice" }));
       return row;
     }));
   }
 
   // A device's state in words, and how it looks.
   function deviceStatus(device) {
-    if (!device.on) return ["", "Off"];
-    if (device.open) return ["open", "Open"];
-    if (device.why !== null) return ["warn", `Not open: ${device.why}`];
-    if (!state.audio.processing) return ["", "Closed while processing is stopped"];
-    return ["", "Opening"];
+    if (!device.on) return ["", "Off."];
+    if (device.open) return ["open", "Open."];
+    if (!state.audio.processing) return ["", "Closed while processing is stopped."];
+    if (device.why !== null) {
+      return ["warn", `Not open: ${device.why}. The dev host tries again every second.`];
+    }
+    return ["", "Opening."];
   }
 
   function buildParams(params) {
@@ -772,8 +762,8 @@
   }
 
   // The Activity log, laid out as Windows MIDI Services' `midi endpoint
-  // monitor`: what reaches the plugin and what it tells the host, newest
-  // last, snapped to the newest while following.
+  // monitor`. It shows what reaches the plugin, what it sends, and what it
+  // tells the host, newest last, and snaps to the newest while following.
   const log = {
     entries: [],
     cleared: 0,
@@ -823,16 +813,24 @@
       this.scrollIfFollowing();
     },
 
-    // Drops the rows of the entries up to the one numbered `upTo`, and keeps
-    // a view scrolled up on the rows it shows.
+    // Drops the rows of the entries up to the one numbered `upTo` in one
+    // pass, and keeps a view scrolled up on the rows it shows. It measures
+    // the page twice at most, so a steady stream of MIDI costs two layouts
+    // an update, not one a row.
     trim(upTo) {
       const rows = $("log-rows");
-      let lost = 0;
-      while (rows.firstElementChild && Number(rows.firstElementChild.dataset.number) <= upTo) {
-        lost += rows.firstElementChild.offsetHeight;
-        rows.firstElementChild.remove();
-      }
-      if (!this.follow) $("log").scrollTop -= lost;
+      const first = rows.firstElementChild;
+      let kept = first;
+      while (kept && Number(kept.dataset.number) <= upTo) kept = kept.nextElementSibling;
+      if (kept === first) return;
+      const keepView = !this.follow && kept !== null;
+      const before = keepView ? kept.offsetTop : 0;
+      const range = document.createRange();
+      range.setStartBefore(first);
+      if (kept) range.setEndBefore(kept);
+      else range.setEndAfter(rows.lastElementChild);
+      range.deleteContents();
+      if (keepView) $("log").scrollTop -= before - kept.offsetTop;
     },
 
     shown(entry) {
@@ -845,18 +843,18 @@
     columns() {
       const columns = [["Index", 40, "right"]];
       if (this.verbose) columns.push(["Timestamp", 120, "right"]);
-      columns.push(["From Last", 84, "right"], ["To", 56], ["Data", 136], ["Gr Ch", 48],
-        ["Message Type", 140], ["Decoded Data"], ["Frame", 48, "right"]);
+      columns.push(["From Last", 84, "right"], ["To", 64], ["Data", 136], ["Gr Ch", 48],
+        ["Message Type", 200], ["Decoded Data"], ["Frame", 48, "right"]);
       return columns;
     },
 
     redraw() {
       for (const button of $("show").children) press(button, button.dataset.show === this.show);
       const head = $("log-head");
-      // Decoded Data takes what is left, at least 200 pixels, so that every
+      // Decoded Data takes what is left, at least 140 pixels, so that every
       // column fits the window as it opens. Narrower, the log scrolls
       // sideways.
-      const least = this.columns().reduce((sum, [, width]) => sum + (width ?? 200) + 12, 0);
+      const least = this.columns().reduce((sum, [, width]) => sum + (width ?? 140) + 12, 0);
       head.closest("table").style.minWidth = `${least}px`;
       head.replaceChildren(...this.columns().map(([label, width, align]) =>
         make("th", { scope: "col", class: align ?? "", style: width ? `width: ${width}px` : "", text: label })));
@@ -893,7 +891,7 @@
       // A message into the plugin goes to the plugin, and one it sends goes
       // out to the devices.
       const to = midi
-        ? make("td", { class: entry.incoming ? "in" : "out", text: entry.incoming ? "Plugin" : "Out" })
+        ? make("td", { class: entry.incoming ? "in" : "out", text: entry.incoming ? "Plugin" : "Devices" })
         : make("td", { class: "host", text: "Host" });
       const groupChannel = midi
         ? [make("span", { class: "gc", text: String(entry.group ?? "") }),

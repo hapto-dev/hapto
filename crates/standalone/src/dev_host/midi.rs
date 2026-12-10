@@ -1,125 +1,147 @@
-//! The dev host's MIDI: the computer's devices, which it plays into the
-//! plugin and the plugin's MIDI out to as the app does, the author's choice
-//! of each device, the C interface's switch from MIDI 1.0 to MIDI 2.0, and a
-//! log of each message for the Activity tab.
+//! The dev host's MIDI. It opens the computer's devices as the app does,
+//! plays their MIDI into the plugin, and sends the plugin's MIDI out to
+//! them. It also keeps the author's choice of each device, and logs each
+//! message for the Activity tab.
 //!
-//! The plugin's own filters (`Standalone::with_midi_inputs` and
-//! `with_midi_outputs`) choose each device until the author switches it on
-//! the MIDI tab. A switch names a device by its direction and name, so two
-//! devices of one name share it, and the session keeps it for the next run.
+//! The plugin's own filters (`App::with_midi_inputs` and
+//! `App::with_midi_outputs`) choose each device until the author switches it
+//! on the MIDI tab. A switch names a device by its direction and name, so two
+//! devices with the same name share one switch, and the session keeps it for
+//! the next run. A switch that agrees with the plugin's filter is not kept,
+//! so a change to the filter in code takes effect again.
 //!
 //! The audio thread hands each message in and out to the main thread through
-//! a channel that holds [`LOG_ROOM`] of them, without allocating. Past that
-//! room it counts them, and the log says how many it missed.
+//! a wait-free ring that holds [`LOG_ROOM`] of them. When the ring is full,
+//! the audio thread counts the messages that it can't log, and the log says
+//! how many it missed.
 
+mod ring;
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Result;
 use hapto_host::Event;
+use hapto_host::layout::Width;
 use hapto_host::standalone::StandaloneBlock;
-use hapto_midi_devices::{Device, Direction, MidiApi};
-use hapto_ump::{
-    ChannelMessage, ChannelVoice, MessageType, Midi1Message, Midi1Voice, SysEx7, SysExForm,
-};
+use hapto_midi_devices::{Device, Direction, Instant, MidiApi};
 
+use super::hosted::Hosted;
 use crate::block::{Player, Render};
 use crate::midi::{Listed, Midi};
 use crate::routing::{Filter, Filters};
+use ring::{Entry, Ring};
 
-/// How many messages the log holds between two of the main thread's looks.
-/// Past it, they are counted, not logged.
+/// How many messages the ring holds between two of the main thread's reads.
+/// The rest are counted, not logged.
 const LOG_ROOM: usize = 4096;
 
 /// A MIDI message that went into the plugin or came out of it, as the
 /// Activity log shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Seen {
-    /// Whether it went into the plugin, else the plugin sent it.
-    pub(crate) incoming: bool,
-    /// When it played, which is its block's start and its frame's time
-    /// after that.
-    pub(crate) at: Instant,
+    /// [`Direction::Input`] if it went into the plugin from an input, and
+    /// [`Direction::Output`] if the plugin sent it to the outputs.
+    pub(crate) direction: Direction,
+    /// When it played: its block's start, and its frame's time after that.
+    pub(crate) at: std::time::Instant,
     /// Its frame in its block.
     pub(crate) frame: u32,
     /// Its packet.
     pub(crate) words: [u32; 4],
 }
 
-/// What each stream's audio side shares with the main thread.
+/// What each stream's audio side shares with the main thread: the log of
+/// each message, and the counts of what the log missed and of what the
+/// format dropped.
+///
+/// The main thread keeps a clone, so a stream's clone is never the last.
 #[derive(Clone, Debug)]
-pub(crate) struct MidiPlay {
-    /// Whether the dev host upgrades MIDI 1.0 to MIDI 2.0 before the C
-    /// interface gets it.
-    upgrade: Arc<AtomicBool>,
-    /// How many packets had no form in the format, or no room in a block.
-    unpassed: Arc<AtomicU64>,
-    seen: SyncSender<Seen>,
-    /// How many messages the log had no room for.
-    unseen: Arc<AtomicU64>,
+pub(crate) struct MidiLog {
+    ring: Arc<Ring>,
+    /// How many messages the ring had no room for.
+    missed: Arc<AtomicU64>,
+    /// How many packets reached the plugin in no form, because the format
+    /// has none for them or their block was full.
+    dropped: Arc<AtomicU64>,
 }
 
-impl MidiPlay {
-    /// Returns whether the C interface gets MIDI 1.0 upgraded to MIDI 2.0.
-    ///
-    /// Thread: any.
-    pub(crate) fn upgrades(&self) -> bool {
-        self.upgrade.load(Ordering::Relaxed)
+impl MidiLog {
+    /// Makes an empty log. Allocates.
+    pub(crate) fn new() -> MidiLog {
+        MidiLog {
+            ring: Arc::new(Ring::with_room(LOG_ROOM)),
+            missed: Arc::default(),
+            dropped: Arc::default(),
+        }
     }
 
-    /// Counts `count` packets that had no form in the format, or no room.
+    /// Counts `count` packets that reached the plugin in no form.
     ///
     /// Thread: any. Allocates nothing.
-    pub(crate) fn unpassed(&self, count: u64) {
+    pub(crate) fn count_dropped(&self, count: u64) {
         if count > 0 {
-            self.unpassed.fetch_add(count, Ordering::Relaxed);
+            self.dropped.fetch_add(count, Ordering::Relaxed);
         }
     }
 
     /// Logs `event`, which went in or came out of a block that began at
-    /// `start`, at `rate` frames a second, or counts it when the log is full.
+    /// `start`, at `rate` frames a second, or counts it as missed when the
+    /// ring is full.
     ///
     /// Thread: audio. Allocates nothing.
-    fn see(&self, incoming: bool, start: Instant, rate: f64, event: &Event) {
-        let after = Duration::from_secs_f64(f64::from(event.offset) / rate.max(1.0));
-        let seen = Seen {
-            incoming,
-            at: start + after,
+    fn see(&self, direction: Direction, start: Instant, rate: f64, event: &Event) {
+        let after = f64::from(event.offset) * 1e9 / rate.max(1.0);
+        let entry = Entry {
+            at: start.nanos().saturating_add(after as u64),
             frame: event.offset,
+            incoming: direction == Direction::Input,
             words: event.words,
         };
-        if self.seen.try_send(seen).is_err() {
-            self.unseen.fetch_add(1, Ordering::Relaxed);
+        if !self.ring.push(entry) {
+            self.missed.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
 
 /// A format's render, with each MIDI message in and out logged.
-pub(crate) struct Logged {
+struct Logged {
     inner: Box<dyn Render>,
-    play: MidiPlay,
+    log: MidiLog,
     rate: f64,
+    /// When the next block starts.
+    start: Instant,
 }
 
 impl Render for Logged {
+    fn starts_at(&mut self, start: Instant) {
+        self.start = start;
+    }
+
     fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
-        let start = Instant::now();
-        let (play, rate) = (&self.play, self.rate);
-        for event in block.midi {
-            play.see(true, start, rate, event);
-        }
+        let (log, rate, start) = (&self.log, self.rate, self.start);
+        let incoming = block.midi;
+        let mut next = 0;
+        let mut see_incoming_up_to = |frame: u32| {
+            while let Some(event) = incoming.get(next).filter(|event| event.offset <= frame) {
+                log.see(Direction::Input, start, rate, event);
+                next += 1;
+            }
+        };
         self.inner.render(block, &mut |events| {
             for event in events {
-                play.see(false, start, rate, event);
+                // What went in at or before this message's frame goes first,
+                // so the log keeps the block's order.
+                see_incoming_up_to(event.offset);
+                log.see(Direction::Output, start, rate, event);
             }
             sent(events);
         });
+        see_incoming_up_to(u32::MAX);
     }
 }
 
@@ -136,10 +158,14 @@ impl Picks {
         picks.get(&(direction, name.to_owned())).copied()
     }
 
-    /// Keeps the author's choice of a device.
-    fn set(&self, direction: Direction, name: &str, on: bool) {
+    /// Keeps the author's choice of a device, or forgets it for `None`.
+    fn set(&self, direction: Direction, name: &str, on: Option<bool>) {
         let mut picks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        picks.insert((direction, name.to_owned()), on);
+        let key = (direction, name.to_owned());
+        match on {
+            Some(on) => picks.insert(key, on),
+            None => picks.remove(&key),
+        };
     }
 
     /// Returns every choice the author made.
@@ -167,59 +193,53 @@ impl Picks {
     }
 }
 
-/// The MIDI settings that a session keeps, which are each device that the
-/// author switched and the switch from MIDI 1.0 to MIDI 2.0.
+/// The MIDI settings that a session keeps: each device that the author
+/// switched, by its direction and name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MidiSettings {
-    /// Each device that the author switched, by its direction and name.
     pub(crate) picks: BTreeMap<(Direction, String), bool>,
-    /// Whether the C interface gets MIDI 1.0 upgraded to MIDI 2.0.
-    pub(crate) upgrade: bool,
 }
 
 impl MidiSettings {
-    /// Reads the settings that [`write`](Self::write) wrote. A line that it
-    /// can't read is passed over, so a file from another version keeps the
-    /// rest.
+    /// Reads the settings that [`write`](Self::write) wrote. It skips a line
+    /// that it can't read, so a file from another version keeps its other
+    /// settings.
     pub(crate) fn read(text: &str) -> MidiSettings {
         let mut settings = MidiSettings::default();
         for line in text.lines() {
             let mut words = line.splitn(3, ' ');
-            let (Some(kind), Some(state)) = (words.next(), words.next()) else {
+            let (Some(kind), Some(state), Some(name)) = (words.next(), words.next(), words.next())
+            else {
                 continue;
+            };
+            let direction = match kind {
+                "input" => Direction::Input,
+                "output" => Direction::Output,
+                _ => continue,
             };
             let on = match state {
                 "on" => true,
                 "off" => false,
                 _ => continue,
             };
-            let direction = match kind {
-                "upgrade" => {
-                    settings.upgrade = on;
-                    continue;
-                }
-                "input" => Direction::Input,
-                "output" => Direction::Output,
-                _ => continue,
-            };
-            if let Some(name) = words.next().filter(|name| !name.is_empty()) {
+            if !name.is_empty() {
                 settings.picks.insert((direction, name.to_owned()), on);
             }
         }
         settings
     }
 
-    /// Returns the settings as the session keeps them, with a line for the
-    /// switch and then a line for each device.
+    /// Returns the settings as the session keeps them, a line for each
+    /// device.
     pub(crate) fn write(&self) -> String {
-        let state = |on: bool| if on { "on" } else { "off" };
-        let mut text = format!("upgrade {}\n", state(self.upgrade));
+        let mut text = String::new();
         for ((direction, name), on) in &self.picks {
             let kind = match direction {
                 Direction::Input => "input",
                 Direction::Output => "output",
             };
-            text.push_str(&format!("{kind} {} {name}\n", state(*on)));
+            let state = if *on { "on" } else { "off" };
+            text.push_str(&format!("{kind} {state} {name}\n"));
         }
         text
     }
@@ -228,18 +248,26 @@ impl MidiSettings {
 /// A device as the MIDI tab shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DeviceShown {
-    /// Whether the plugin reads MIDI from it, else sends MIDI to it.
-    pub(crate) input: bool,
-    /// Its name, as the system shows it.
-    pub(crate) name: String,
-    /// Whether it is switched on.
-    pub(crate) on: bool,
-    /// Whether it is open now.
-    pub(crate) open: bool,
-    /// Why it did not open, for one that is switched on.
-    pub(crate) why: Option<String>,
-    /// Whether the author's switch differs from the plugin's filter.
-    pub(crate) picked: bool,
+    /// The device, whether it is switched on, whether it is open, and why it
+    /// did not open.
+    pub(crate) listed: Listed,
+    /// Whether the plugin's own filter passes it, so a switch that differs
+    /// is the author's choice.
+    pub(crate) by_filter: bool,
+}
+
+impl DeviceShown {
+    /// Returns whether the author's switch differs from the plugin's filter.
+    pub(crate) fn picked(&self) -> bool {
+        self.listed.wanted != self.by_filter
+    }
+}
+
+/// The counts that the log last said.
+#[derive(Clone, Copy, Debug, Default)]
+struct Said {
+    missed: u64,
+    dropped: u64,
 }
 
 /// The dev host's MIDI, on the main thread.
@@ -247,21 +275,28 @@ pub(crate) struct DeviceShown {
 pub(crate) struct DevMidi {
     /// The computer's devices, for a plugin that takes or sends MIDI.
     devices: Option<Midi>,
-    /// The plugin's own filters, under the author's choices.
+    /// The plugin's own filters, without the author's choices, to tell which
+    /// switches differ from them.
     filters: Filters,
     picks: Picks,
-    play: MidiPlay,
-    seen: Receiver<Seen>,
-    /// The counts that the log last said, of the messages that it missed
-    /// and of the packets that had no form.
-    said: (u64, u64),
+    log: MidiLog,
+    /// A moment on the MIDI devices' clock and the same moment on the
+    /// system's, to turn the log's times into the system's.
+    clocks: (Instant, std::time::Instant),
+    said: Said,
+    /// The devices as the MIDI tab shows them, read again when they may have
+    /// changed, so the plugin's filters run only then.
+    shown: Vec<DeviceShown>,
+    /// Whether `shown` must be read again at the next tick.
+    stale: bool,
 }
 
 impl DevMidi {
-    /// Reads the system's list for a plugin named `name` that `takes` MIDI
-    /// or `sends` it, through `api` where it names one, with the devices
-    /// that `filters` pass under the author's choices in `kept`, the
-    /// settings that a session kept. Opens nothing yet.
+    /// Reads the system's list of MIDI devices for a plugin named `name`
+    /// that `takes` or `sends` MIDI, through `api` if it names one. The
+    /// devices that `filters` pass are chosen, unless a switch in `kept`, the
+    /// settings that the session kept, overrides the filter. It opens
+    /// nothing yet.
     ///
     /// # Errors
     ///
@@ -274,11 +309,11 @@ impl DevMidi {
         api: Option<MidiApi>,
         kept: &MidiSettings,
     ) -> Result<DevMidi> {
-        let mut midi = DevMidi::none(filters.clone());
+        let mut midi = DevMidi::none();
+        midi.filters = filters.clone();
         for ((direction, device), on) in &kept.picks {
-            midi.picks.set(*direction, device, *on);
+            midi.picks.set(*direction, device, Some(*on));
         }
-        midi.play.upgrade.store(kept.upgrade, Ordering::Relaxed);
         let picked = midi.picks.over(filters);
         midi.devices = (takes || sends)
             .then(|| Midi::new(name, takes, sends, picked, api))
@@ -286,41 +321,45 @@ impl DevMidi {
         Ok(midi)
     }
 
-    /// The MIDI of a plugin that opens no device, with `filters`.
-    pub(crate) fn none(filters: Filters) -> DevMidi {
-        let (seen, log) = sync_channel(LOG_ROOM);
+    /// The MIDI of a plugin that opens no device.
+    pub(crate) fn none() -> DevMidi {
         DevMidi {
             devices: None,
-            filters,
+            filters: Filters::default(),
             picks: Picks::default(),
-            play: MidiPlay {
-                upgrade: Arc::default(),
-                unpassed: Arc::default(),
-                seen,
-                unseen: Arc::default(),
-            },
-            seen: log,
-            said: (0, 0),
+            log: MidiLog::new(),
+            clocks: (Instant::now(), std::time::Instant::now()),
+            said: Said::default(),
+            shown: Vec::new(),
+            stale: true,
         }
     }
 
-    /// Returns what a stream's audio side shares with the main thread.
-    pub(crate) fn play(&self) -> &MidiPlay {
-        &self.play
-    }
-
-    /// Returns `render`, at `rate` frames a second, with each message in and
-    /// out logged.
-    pub(crate) fn logged(&self, render: Box<dyn Render>, rate: f64) -> Box<dyn Render> {
-        Box::new(Logged {
-            inner: render,
-            play: self.play.clone(),
+    /// Activates `hosted` for `rate`, blocks of up to `max` frames and
+    /// `layout`, and returns its audio side with each message in and out
+    /// logged.
+    ///
+    /// # Errors
+    ///
+    /// Returns which call the plugin refused.
+    pub(crate) fn render(
+        &self,
+        hosted: &dyn Hosted,
+        rate: f64,
+        max: usize,
+        layout: Width,
+    ) -> Result<Box<dyn Render>> {
+        let inner = hosted.start(rate, max, layout, &self.log)?;
+        Ok(Box::new(Logged {
+            inner,
+            log: self.log.clone(),
             rate,
-        })
+            start: Instant::now(),
+        }))
     }
 
-    /// Returns `player` playing the devices that the filters pass, which
-    /// open again for it, as the app's do for each stream.
+    /// Returns `player` with the devices that the filters pass. They open
+    /// again for each new stream, as the app's do.
     pub(crate) fn wire(&mut self, player: Player<Box<dyn Render>>) -> Player<Box<dyn Render>> {
         let Some(devices) = self.devices.as_mut() else {
             return player;
@@ -328,6 +367,7 @@ impl DevMidi {
         let (reader, writer) = devices.streams();
         let player = player.with_midi(reader).with_midi_out(writer);
         devices.watch(player.dropped());
+        self.stale = true;
         player
     }
 
@@ -336,86 +376,82 @@ impl DevMidi {
         if let Some(devices) = self.devices.as_mut() {
             devices.stop();
         }
+        self.stale = true;
     }
 
     /// Follows the system's list and the filters, as the app does once a
-    /// tick.
-    pub(crate) fn tick(&mut self, now: Instant) {
-        if let Some(devices) = self.devices.as_mut() {
-            devices.tick(now);
-        }
-    }
-
-    /// Returns the messages logged since the last call, at most `most`, and
-    /// a line for each count of missed or unpassed messages that moved.
-    pub(crate) fn take(&mut self, most: usize) -> (Vec<Seen>, Vec<String>) {
-        let seen: Vec<Seen> = self.seen.try_iter().take(most).collect();
+    /// tick, and returns up to `most` messages logged since the last call,
+    /// and a line for each device that opened, closed or failed to open, and
+    /// for each count of missed or dropped messages that rose.
+    pub(crate) fn tick(
+        &mut self,
+        now: std::time::Instant,
+        most: usize,
+    ) -> (Vec<Seen>, Vec<String>) {
         let mut lines = Vec::new();
-        let unseen = self.play.unseen.load(Ordering::Relaxed);
-        if unseen > self.said.0 {
-            lines.push(format!(
-                "{unseen} MIDI messages so far came faster than the log takes them, and are not shown"
-            ));
-            self.said.0 = unseen;
+        if let Some(devices) = self.devices.as_mut() {
+            self.stale |= devices.tick(now);
+            lines = devices.take_lines();
         }
-        let unpassed = self.play.unpassed.load(Ordering::Relaxed);
-        if unpassed > self.said.1 {
+        if self.stale {
+            self.shown = self.read_shown();
+            self.stale = false;
+        }
+        let seen = std::iter::from_fn(|| self.log.ring.pop())
+            .take(most)
+            .map(|entry| self.seen(entry))
+            .collect();
+        let missed = self.log.missed.load(Ordering::Relaxed);
+        if missed > self.said.missed {
+            let noun = if missed == 1 { "message" } else { "messages" };
             lines.push(format!(
-                "{unpassed} MIDI messages so far had no form in this format, or no room in their block"
+                "The log skipped {missed} MIDI {noun} so far, because MIDI came faster than the \
+                 log is updated"
             ));
-            self.said.1 = unpassed;
+            self.said.missed = missed;
+        }
+        let dropped = self.log.dropped.load(Ordering::Relaxed);
+        if dropped > self.said.dropped {
+            let (noun, pronoun) = if dropped == 1 {
+                ("message was", "it")
+            } else {
+                ("messages were", "them")
+            };
+            lines.push(format!(
+                "{dropped} MIDI {noun} dropped so far, because the format has no event for \
+                 {pronoun} or the block was full"
+            ));
+            self.said.dropped = dropped;
         }
         (seen, lines)
     }
 
     /// Returns each device that the plugin uses, as the MIDI tab shows it.
-    pub(crate) fn shown(&self) -> Vec<DeviceShown> {
-        let Some(devices) = self.devices.as_ref() else {
-            return Vec::new();
-        };
-        devices
-            .listed()
-            .into_iter()
-            .map(
-                |Listed {
-                     device,
-                     wanted,
-                     open,
-                     why,
-                 }| {
-                    let filter = match device.direction() {
-                        Direction::Input => &self.filters.inputs,
-                        Direction::Output => &self.filters.outputs,
-                    };
-                    DeviceShown {
-                        input: device.direction() == Direction::Input,
-                        name: device.name().to_owned(),
-                        on: wanted,
-                        open,
-                        why,
-                        picked: wanted != filter(&device),
-                    }
-                },
-            )
-            .collect()
+    pub(crate) fn shown(&self) -> &[DeviceShown] {
+        &self.shown
     }
 
-    /// Switches the device of `direction` named `name` on or off, which
-    /// opens or closes it at the next tick.
+    /// Switches the devices of `direction` named `name` on or off, which
+    /// opens or closes them at the next tick. A switch that agrees with the
+    /// plugin's filter for each such device is not kept as the author's
+    /// choice.
     pub(crate) fn pick(&mut self, direction: Direction, name: &str, on: bool) {
-        self.picks.set(direction, name, on);
+        let mut same = self
+            .shown
+            .iter()
+            .filter(|shown| shown.listed.device.direction() == direction)
+            .filter(|shown| shown.listed.device.name() == name)
+            .peekable();
+        let agrees = same.peek().is_some() && same.all(|shown| shown.by_filter == on);
+        self.picks.set(direction, name, (!agrees).then_some(on));
         if let Some(devices) = self.devices.as_mut() {
-            devices.look_again();
+            devices.refilter();
         }
+        self.stale = true;
     }
 
-    /// Sets whether the C interface gets MIDI 1.0 upgraded to MIDI 2.0, from
-    /// the next block.
-    pub(crate) fn set_upgrade(&mut self, on: bool) {
-        self.play.upgrade.store(on, Ordering::Relaxed);
-    }
-
-    /// Reads the system's list at the next tick, as the tab's Rescan asks.
+    /// Reads the system's list at the next tick, for the tab's Rescan
+    /// button.
     pub(crate) fn rescan(&mut self) {
         if let Some(devices) = self.devices.as_mut() {
             devices.rescan();
@@ -426,200 +462,42 @@ impl DevMidi {
     pub(crate) fn settings(&self) -> MidiSettings {
         MidiSettings {
             picks: self.picks.all(),
-            upgrade: self.play.upgrades(),
         }
     }
-}
 
-/// A MIDI message as the Activity log shows it, in the columns of Windows
-/// MIDI Services' monitor.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Described {
-    /// The packet's words in hex, as many as its type has.
-    pub(crate) data: String,
-    /// Its group, 1 to 16, and its channel, 1 to 16, where it has them.
-    pub(crate) group: Option<u8>,
-    pub(crate) channel: Option<u8>,
-    /// What kind of message it is.
-    pub(crate) kind: String,
-    /// What it holds, each a label and a value.
-    pub(crate) fields: Vec<(String, String)>,
-}
-
-/// Returns how the Activity log shows the packet `words`.
-pub(crate) fn describe(words: [u32; 4]) -> Described {
-    let kind = MessageType::of(words[0]);
-    let data = words
-        .iter()
-        .take(kind.words().max(1))
-        .map(|word| format!("{word:08X}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let group = kind
-        .has_group()
-        .then(|| u8::try_from((words[0] >> 24) & 0xF).unwrap_or(0) + 1);
-    let field = |label: &str, value: String| (label.to_owned(), value);
-    let (channel, kind, fields) = if let Some(voice) = Midi1Voice::decode(words) {
-        let (name, fields) = match voice.message {
-            Midi1Message::NoteOn { note, velocity } => (
-                "Note On",
-                vec![
-                    field("Note", note_name(note)),
-                    field("Velocity", velocity.to_string()),
-                ],
-            ),
-            Midi1Message::NoteOff { note, velocity } => (
-                "Note Off",
-                vec![
-                    field("Note", note_name(note)),
-                    field("Velocity", velocity.to_string()),
-                ],
-            ),
-            Midi1Message::PolyPressure { note, value } => (
-                "Poly Pressure",
-                vec![
-                    field("Note", note_name(note)),
-                    field("Pressure", value.to_string()),
-                ],
-            ),
-            Midi1Message::ControlChange { controller, value } => (
-                "Control Change",
-                vec![
-                    field("Controller", controller.to_string()),
-                    field("Value", value.to_string()),
-                ],
-            ),
-            Midi1Message::ProgramChange { program } => (
-                "Program Change",
-                vec![field("Program", program.to_string())],
-            ),
-            Midi1Message::ChannelPressure { value } => (
-                "Channel Pressure",
-                vec![field("Pressure", value.to_string())],
-            ),
-            Midi1Message::PitchBend { value } => {
-                ("Pitch Bend", vec![field("Bend", value.to_string())])
-            }
-            _ => ("Channel Voice", Vec::new()),
+    /// Reads each device that the plugin uses, with what the plugin's own
+    /// filter says of it.
+    fn read_shown(&self) -> Vec<DeviceShown> {
+        let Some(devices) = self.devices.as_ref() else {
+            return Vec::new();
         };
-        (Some(voice.channel + 1), format!("MIDI 1.0 {name}"), fields)
-    } else if let Some(voice) = ChannelVoice::decode(words) {
-        let (name, fields) = midi2_fields(voice.message);
-        (Some(voice.channel + 1), format!("MIDI 2.0 {name}"), fields)
-    } else if let Some(packet) = SysEx7::decode(words) {
-        let form = match packet.form {
-            SysExForm::Complete => "Complete",
-            SysExForm::Start => "Start",
-            SysExForm::Continue => "Continue",
-            SysExForm::End => "End",
-        };
-        let bytes = packet
-            .data()
-            .iter()
-            .map(|byte| format!("{byte:02X}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        (None, format!("SysEx7 {form}"), vec![field("Bytes", bytes)])
-    } else if kind == MessageType::SYSTEM {
-        let status = (words[0] >> 16) & 0xFF;
-        (
-            None,
-            "System".to_owned(),
-            vec![field("Status", format!("{status:02X}"))],
-        )
-    } else if kind == MessageType::UTILITY {
-        (None, "Utility".to_owned(), Vec::new())
-    } else {
-        (None, format!("Message Type {:X}", kind.get()), Vec::new())
-    };
-    Described {
-        data,
-        group,
-        channel,
-        kind,
-        fields,
+        devices
+            .listed()
+            .into_iter()
+            .map(|listed| {
+                let filter = match listed.device.direction() {
+                    Direction::Input => &self.filters.inputs,
+                    Direction::Output => &self.filters.outputs,
+                };
+                let by_filter = filter(&listed.device);
+                DeviceShown { listed, by_filter }
+            })
+            .collect()
     }
-}
 
-/// Returns the name and the fields of a MIDI 2.0 channel voice message.
-fn midi2_fields(message: ChannelMessage) -> (&'static str, Vec<(String, String)>) {
-    let field = |label: &str, value: String| (label.to_owned(), value);
-    match message {
-        ChannelMessage::NoteOn { note, velocity, .. } => (
-            "Note On",
-            vec![
-                field("Note", note_name(note)),
-                field("Velocity", velocity.to_string()),
-            ],
-        ),
-        ChannelMessage::NoteOff { note, velocity, .. } => (
-            "Note Off",
-            vec![
-                field("Note", note_name(note)),
-                field("Velocity", velocity.to_string()),
-            ],
-        ),
-        ChannelMessage::PolyPressure { note, value } => (
-            "Poly Pressure",
-            vec![
-                field("Note", note_name(note)),
-                field("Pressure", value.to_string()),
-            ],
-        ),
-        ChannelMessage::ControlChange { controller, value } => (
-            "Control Change",
-            vec![
-                field("Controller", controller.to_string()),
-                field("Value", value.to_string()),
-            ],
-        ),
-        ChannelMessage::ProgramChange { program, .. } => (
-            "Program Change",
-            vec![field("Program", program.to_string())],
-        ),
-        ChannelMessage::ChannelPressure { value } => (
-            "Channel Pressure",
-            vec![field("Pressure", value.to_string())],
-        ),
-        ChannelMessage::PitchBend { value } => {
-            ("Pitch Bend", vec![field("Bend", value.to_string())])
+    /// Returns a logged entry with its time on the system's clock.
+    fn seen(&self, entry: Entry) -> Seen {
+        let (device, system) = self.clocks;
+        let since = Duration::from_nanos(entry.at.saturating_sub(device.nanos()));
+        Seen {
+            direction: if entry.incoming {
+                Direction::Input
+            } else {
+                Direction::Output
+            },
+            at: system + since,
+            frame: entry.frame,
+            words: entry.words,
         }
-        ChannelMessage::RegisteredController { bank, index, value } => (
-            "Registered Controller",
-            vec![
-                field("Bank", bank.to_string()),
-                field("Index", index.to_string()),
-                field("Value", value.to_string()),
-            ],
-        ),
-        ChannelMessage::AssignableController { bank, index, value } => (
-            "Assignable Controller",
-            vec![
-                field("Bank", bank.to_string()),
-                field("Index", index.to_string()),
-                field("Value", value.to_string()),
-            ],
-        ),
-        ChannelMessage::PerNotePitchBend { note, value } => (
-            "Per-Note Pitch Bend",
-            vec![
-                field("Note", note_name(note)),
-                field("Bend", value.to_string()),
-            ],
-        ),
-        _ => ("Channel Voice", Vec::new()),
     }
-}
-
-/// Returns `note`'s number with its name, middle C as C4: `60 (C4)`.
-fn note_name(note: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    let octave = i32::from(note / 12) - 1;
-    let name = NAMES
-        .get(usize::from(note % 12))
-        .copied()
-        .unwrap_or_default();
-    format!("{note} ({name}{octave})")
 }

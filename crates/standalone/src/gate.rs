@@ -100,7 +100,6 @@ pub mod dev {
     use super::{Blocks, Callback, Signal};
     use crate::block::{Plan, Player};
     use crate::dev_host::{DevMidi, Hosted, host};
-    use crate::routing::Filters;
 
     /// The dev host's callback, with the plugin it plays in one format,
     /// started as the dev host starts it. It stops the plugin as it drops.
@@ -108,8 +107,6 @@ pub mod dev {
         callback: Option<Callback>,
         plan: Arc<Plan>,
         hosted: Box<dyn Hosted>,
-        /// The MIDI that the callback shares with the main thread.
-        midi: DevMidi,
     }
 
     impl fmt::Debug for DevHost {
@@ -138,9 +135,9 @@ pub mod dev {
         }
 
         /// As [`start`](Self::start), with the MIDI that `midi` reads
-        /// played into the plugin as the format's host plays it, logged as
-        /// the settings window's Activity log takes it, and the plugin's
-        /// MIDI sent to `out`.
+        /// played into the plugin as the format's host plays it, and the
+        /// plugin's MIDI sent to `out`. Each message also goes to the log,
+        /// as in the dev host, though nothing reads the log here.
         ///
         /// # Errors
         ///
@@ -165,10 +162,8 @@ pub mod dev {
             streams: Option<(InputsReader, OutputsWriter)>,
         ) -> anyhow::Result<DevHost> {
             let hosted = host::<P>(format);
-            let midi = DevMidi::none(Filters::default());
             let layout = hapto_host::first_width::<P>();
-            let render = hosted.start(sample_rate, max, layout, midi.play())?;
-            let render = midi.logged(render, sample_rate);
+            let render = DevMidi::none().render(&*hosted, sample_rate, max, layout)?;
             let plan = Plan::new(Blocks::Device, Signal::Silence);
             let player = Player::new(
                 render,
@@ -186,14 +181,7 @@ pub mod dev {
                 callback: Some(Callback::of(player)),
                 plan,
                 hosted,
-                midi,
             })
-        }
-
-        /// Sets whether the C interface gets MIDI 1.0 upgraded to MIDI 2.0,
-        /// as the MIDI tab's switch does.
-        pub fn upgrade(&mut self, on: bool) {
-            self.midi.set_upgrade(on);
         }
 
         /// Fills `data`, the device's interleaved buffer.

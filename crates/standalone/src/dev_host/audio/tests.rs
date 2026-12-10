@@ -679,5 +679,5 @@ fn a_move_clears_the_note_of_an_earlier_refusal() {
 
 /// The MIDI of a plugin that opens no device.
 fn no_midi() -> crate::dev_host::midi::DevMidi {
-    crate::dev_host::midi::DevMidi::none(crate::routing::Filters::default())
+    crate::dev_host::midi::DevMidi::none()
 }

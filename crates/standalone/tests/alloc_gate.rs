@@ -231,12 +231,14 @@ mod where_the_app_runs {
     fn the_dev_hosts_callback_with_midi_in_and_out_does_not_allocate() {
         use hapto_standalone::gate::dev::{DevHost, Format};
 
-        // A MIDI 1.0 note, a controller's sweep and the pitch bend, a MIDI
-        // 2.0 note, and SysEx, so each kind that the VST3 host translates
-        // plays. All the inputs together send more of each than the VST3
-        // test host once held in a block, with 80 points on one controller
-        // among them.
-        const MESSAGES: [[u32; 4]; 9] = [
+        // A MIDI 1.0 note, a controller's sweep, the pitch bend, an RPN, a
+        // MIDI 2.0 note, and SysEx, so each kind that the VST3 host
+        // translates plays. Together the inputs send 208 messages a buffer,
+        // with 80 points on one controller, so the gate checks the VST3 test
+        // host's room for events and points. The buffers play eight times,
+        // so more points pass in all than a room that is never cleared
+        // holds.
+        const MESSAGES: [[u32; 4]; 13] = [
             [0x2090_3C7F, 0, 0, 0],
             [0x20B0_0110, 0, 0, 0],
             [0x20B0_0120, 0, 0, 0],
@@ -244,15 +246,15 @@ mod where_the_app_runs {
             [0x20B0_0140, 0, 0, 0],
             [0x20B0_0150, 0, 0, 0],
             [0x20E0_0040, 0, 0, 0],
+            [0x20B0_6500, 0, 0, 0],
+            [0x20B0_6400, 0, 0, 0],
+            [0x20B0_0602, 0, 0, 0],
+            [0x20B0_2600, 0, 0, 0],
             [0x4091_3E00, 0xFFFF_0000, 0, 0],
             [0x3002_7E01, 0, 0, 0],
         ];
         let mut buffer = vec![0.0f32; 4096 * 2];
-        for (format, upgrade) in [
-            (Format::Vst3, false),
-            (Format::Cabi, false),
-            (Format::Cabi, true),
-        ] {
+        for format in [Format::Vst3, Format::Cabi] {
             let (mut inputs, reader) = hapto_midi_devices::inputs(64);
             let (mut outputs, writer) = hapto_midi_devices::outputs(4096);
             for output in 0..hapto_midi_devices::MAX_OUTPUTS {
@@ -261,12 +263,9 @@ mod where_the_app_runs {
             let mut host =
                 DevHost::start_with_midi::<Thru>(format, 2, 48_000.0, 1024, reader, writer)
                     .expect("started");
-            host.upgrade(upgrade);
-            let what = format!(
-                "the dev host's callback, with MIDI in and out: {format:?}, upgrade {upgrade}"
-            );
+            let what = format!("the dev host's callback, with MIDI in and out: {format:?}");
             assert_no_allocations(&what, || {
-                for frames in BUFFERS {
+                for frames in [BUFFERS; 8].into_iter().flatten() {
                     for input in 0..hapto_midi_devices::MAX_INPUTS {
                         let at = hapto_midi_devices::Instant::from_nanos(0);
                         for words in MESSAGES {

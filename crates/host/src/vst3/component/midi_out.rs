@@ -229,7 +229,7 @@ fn note_id(packet: &Event) -> int32 {
 }
 
 /// What a MIDI 2.0 packet becomes in VST3's own events.
-enum Native {
+pub(in crate::vst3) enum Native {
     /// VST3's event for it.
     Event(VstEvent),
     /// A note-on or note-off on its `edge`, and the integer note expression
@@ -247,7 +247,11 @@ enum Native {
 
 /// Converts a MIDI 2.0 note, a note's pressure or its own message to a VST3
 /// event, or returns `None` for another packet, which goes out downgraded.
-fn native(packet: &Event, notes: &mut Notes, declared: &[NoteController]) -> Option<Native> {
+pub(in crate::vst3) fn native(
+    packet: &Event,
+    notes: &mut Notes,
+    declared: &[NoteController],
+) -> Option<Native> {
     let voice = packet.channel_voice()?;
     let (offset, group, channel, id) = (packet.offset, voice.group, voice.channel, note_id(packet));
     Some(match voice.message {
@@ -474,7 +478,7 @@ fn system_event(offset: u32, word: u32) -> Option<VstEvent> {
 
 /// Converts a MIDI 1.0 message to its VST3 event, or returns `None` if VST3
 /// doesn't carry it.
-fn midi_1_event(offset: u32, voice: Midi1Voice) -> Option<VstEvent> {
+pub(in crate::vst3) fn midi_1_event(offset: u32, voice: Midi1Voice) -> Option<VstEvent> {
     let channel = voice.channel;
     let unit = |value: u8| f32::from(value) / 127.0;
     let cc =
@@ -502,7 +506,7 @@ fn midi_1_event(offset: u32, voice: Midi1Voice) -> Option<VstEvent> {
 
 /// Sends a whole SysEx message, framed by F0 and F7, from the block's room,
 /// and returns false if it doesn't fit or the host refuses it.
-fn sysex(
+pub(in crate::vst3) fn sysex(
     block: &mut Vec<u8>,
     framed: &[u8],
     offset: u32,

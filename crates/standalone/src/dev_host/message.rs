@@ -4,13 +4,15 @@
 #[cfg(test)]
 mod tests;
 
+use hapto_midi_devices::Direction;
 use serde_json::{Value as Json, json};
 
 use super::activity::{Entry, KEPT, What};
 use super::audio::khz;
+use super::describe::describe;
 use super::format::Format;
 use super::hosted::Param;
-use super::midi::{DeviceShown, describe};
+use super::midi::DeviceShown;
 use super::saved::FirstLoad;
 use crate::app::EditorShown;
 use crate::block::preview;
@@ -46,20 +48,16 @@ pub(crate) enum Message {
     Settings,
     /// The settings window's page has loaded, and takes updates.
     Ready,
-    /// Switch the MIDI device of this direction and name on or off.
+    /// Switch the MIDI devices of this direction and name on or off.
     MidiDevice {
-        /// Whether it is an input, else an output.
-        input: bool,
-        /// Its name, as the system shows it.
+        direction: Direction,
+        /// Their name, as the system shows it.
         name: String,
-        /// Whether it is switched on.
+        /// Whether they are switched on.
         on: bool,
     },
     /// Read the system's list of MIDI devices again.
     Rescan,
-    /// Upgrade MIDI 1.0 to MIDI 2.0 before the C interface gets it, or
-    /// with `false`, pass it on as it came.
-    Upgrade(bool),
 }
 
 impl Message {
@@ -69,8 +67,8 @@ impl Message {
     /// `{"kind": "signal", "name": "sine"}`, `{"kind": "reactivate"}`,
     /// `{"kind": "processing", "on": false}`, `{"kind": "settings"}`,
     /// `{"kind": "ready"}`, `{"kind": "midiDevice", "direction":
-    /// "input", "name": "Keys", "on": true}`, `{"kind": "rescan"}` or
-    /// `{"kind": "upgrade", "on": true}`. `None` for anything else.
+    /// "input", "name": "Keys", "on": true}` or `{"kind": "rescan"}`.
+    /// `None` for anything else.
     pub(crate) fn read(text: &str) -> Option<Message> {
         let value: Json = serde_json::from_str(text).ok()?;
         match value["kind"].as_str()? {
@@ -86,16 +84,15 @@ impl Message {
             "settings" => Some(Message::Settings),
             "ready" => Some(Message::Ready),
             "midiDevice" => Some(Message::MidiDevice {
-                input: match value["direction"].as_str()? {
-                    "input" => true,
-                    "output" => false,
+                direction: match value["direction"].as_str()? {
+                    "input" => Direction::Input,
+                    "output" => Direction::Output,
                     _ => return None,
                 },
                 name: value["name"].as_str()?.to_owned(),
                 on: value["on"].as_bool()?,
             }),
             "rescan" => Some(Message::Rescan),
-            "upgrade" => Some(Message::Upgrade(value["on"].as_bool()?)),
             _ => None,
         }
     }
@@ -190,17 +187,9 @@ pub(crate) struct Shown<'a> {
     pub(crate) started: u64,
     /// The audio the plugin runs with.
     pub(crate) audio: AudioShown<'a>,
-    /// The MIDI devices and the switch from MIDI 1.0 to MIDI 2.0.
-    pub(crate) midi: MidiShown,
-}
-
-/// What the settings window's MIDI tab shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct MidiShown {
-    /// Each device that the plugin uses, inputs first.
-    pub(crate) devices: Vec<DeviceShown>,
-    /// Whether the C interface gets MIDI 1.0 upgraded to MIDI 2.0.
-    pub(crate) upgrade: bool,
+    /// Each MIDI device that the plugin uses, inputs first, as the MIDI
+    /// tab shows it.
+    pub(crate) midi: &'a [DeviceShown],
 }
 
 /// What the settings window shows of the audio.
@@ -256,8 +245,7 @@ impl Shown<'_> {
             "started": self.started,
             "audio": self.audio.json(),
             "midi": {
-                "devices": self.midi.devices.iter().map(device).collect::<Vec<_>>(),
-                "upgrade": self.midi.upgrade,
+                "devices": self.midi.iter().map(device).collect::<Vec<_>>(),
             },
         });
         format!("window.update({state})")
@@ -303,14 +291,18 @@ impl AudioShown<'_> {
     }
 }
 
-fn device(device: &DeviceShown) -> Json {
+fn device(shown: &DeviceShown) -> Json {
+    let listed = &shown.listed;
     json!({
-        "direction": if device.input { "input" } else { "output" },
-        "name": device.name,
-        "on": device.on,
-        "open": device.open,
-        "why": device.why,
-        "picked": device.picked,
+        "direction": match listed.device.direction() {
+            Direction::Input => "input",
+            Direction::Output => "output",
+        },
+        "name": listed.device.name(),
+        "on": listed.wanted,
+        "open": listed.open,
+        "why": listed.why,
+        "picked": shown.picked(),
     })
 }
 
@@ -339,18 +331,14 @@ fn entry(entry: &Entry) -> Json {
             "kind": "note",
             "text": text,
         }),
-        What::Midi {
-            incoming,
-            frame,
-            words,
-        } => {
-            let described = describe(*words);
+        What::Midi(seen) => {
+            let described = describe(seen.words);
             json!({
                 "number": entry.number,
                 "at": at,
                 "kind": "midi",
-                "incoming": incoming,
-                "frame": frame,
+                "incoming": seen.direction == Direction::Input,
+                "frame": seen.frame,
                 "data": described.data,
                 "group": described.group,
                 "channel": described.channel,

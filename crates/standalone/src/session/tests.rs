@@ -126,23 +126,9 @@ fn the_dev_hosts_midi_settings_are_kept() {
     let dir = folder("midi");
     let session = Session::in_dir(dir.clone()).expect("made");
     assert_eq!(session.midi(), None);
-    session
-        .set_midi(
-            "upgrade on
-input off Keys
-",
-        )
-        .expect("written");
-    assert_eq!(
-        Session::in_dir(dir.clone())
-            .expect("opened")
-            .midi()
-            .as_deref(),
-        Some(
-            "upgrade on
-input off Keys
-"
-        )
-    );
+    let text = "input off Keys\noutput on Synth\n";
+    session.set_midi(text).expect("written");
+    let opened = Session::in_dir(dir.clone()).expect("opened");
+    assert_eq!(opened.midi().as_deref(), Some(text));
     let _ = std::fs::remove_dir_all(dir);
 }

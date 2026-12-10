@@ -5,7 +5,8 @@
 //! every message that the plugin sends. The open devices follow the system's
 //! list and the filters as they change. A line tells the author each device
 //! that opens, leaves, closes or fails to open, a direction whose filter
-//! passes no device, and MIDI that was dropped.
+//! passes no device, and MIDI that was dropped. The app prints the lines,
+//! and the dev host shows them in its Activity log too.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -72,9 +73,11 @@ pub(crate) struct Midi {
     /// Whether the next tick reads the system's list, whether or not it
     /// changed.
     rescan: bool,
-    /// Whether the next tick asks the filters again, as after a filter's
-    /// answer changed.
-    again: bool,
+    /// Whether the next tick calls the filters again, because a result
+    /// changed.
+    refilter: bool,
+    /// The lines since the last [`take_lines`](Self::take_lines).
+    lines: Vec<String>,
     filters: Filters,
     takes: bool,
     sends: bool,
@@ -106,9 +109,11 @@ impl Midi {
             Some(api) => Devices::with_api(api)
                 .with_context(|| format!("{name}: MIDI devices through {api}"))?,
         };
-        if let Some(api) = devices.api() {
-            eprintln!("{name}: MIDI devices through {api}");
-        }
+        let lines = devices
+            .api()
+            .map(|api| format!("{name}: MIDI devices through {api}"))
+            .into_iter()
+            .collect();
         Ok(Midi {
             devices,
             inputs: None,
@@ -120,7 +125,8 @@ impl Midi {
             next_drops: Instant::now(),
             none: [None, None],
             rescan: false,
-            again: false,
+            refilter: false,
+            lines,
             filters,
             takes,
             sends,
@@ -149,8 +155,20 @@ impl Midi {
                 Direction::Input,
                 &**takes,
             );
-            say_none(self.name, Direction::Input, &listed, none_in);
-            closed |= follow(self.name, &listed, &mut inputs, &mut self.said);
+            say_none(
+                self.name,
+                Direction::Input,
+                &listed,
+                none_in,
+                &mut self.lines,
+            );
+            closed |= follow(
+                self.name,
+                &listed,
+                &mut inputs,
+                &mut self.said,
+                &mut self.lines,
+            );
             self.inputs = Some(inputs);
             reader
         });
@@ -162,8 +180,20 @@ impl Midi {
                 Direction::Output,
                 &**sends,
             );
-            say_none(self.name, Direction::Output, &listed, none_out);
-            closed |= follow(self.name, &listed, &mut outputs, &mut self.said);
+            say_none(
+                self.name,
+                Direction::Output,
+                &listed,
+                none_out,
+                &mut self.lines,
+            );
+            closed |= follow(
+                self.name,
+                &listed,
+                &mut outputs,
+                &mut self.said,
+                &mut self.lines,
+            );
             self.outputs = Some(outputs);
             writer
         });
@@ -191,18 +221,20 @@ impl Midi {
     /// Opens the devices that were added or now pass, and closes the ones
     /// that were removed, left or no longer pass.
     ///
-    /// Call it once per tick.
-    pub(crate) fn tick(&mut self, now: Instant) {
+    /// Call it once per tick. Returns whether it followed the list and the
+    /// filters, so that the devices or whether they are open may have
+    /// changed.
+    pub(crate) fn tick(&mut self, now: Instant) -> bool {
         let dropped = self.dropped.as_mut();
-        for line in look_at_drops(self.name, now, &mut self.next_drops, dropped) {
-            eprintln!("{line}");
-        }
+        let drops = look_at_drops(self.name, now, &mut self.next_drops, dropped);
+        self.lines.extend(drops);
         let changes = if std::mem::take(&mut self.rescan) {
             self.devices.rescan()
         } else {
             self.devices.tick()
         };
-        let mut moved = !changes.is_empty() || std::mem::take(&mut self.again);
+        let refilter = std::mem::take(&mut self.refilter);
+        let mut moved = !changes.is_empty() || refilter;
         // A device that was added again, or whose wait is over, can open.
         let kept = self.departed.len();
         self.departed.retain(|(id, left)| {
@@ -217,14 +249,15 @@ impl Midi {
             left.extend(outputs.tick());
         }
         for device in left {
-            eprintln!("{}: {} left", self.name, line(&device));
+            self.lines
+                .push(format!("{}: {} left", self.name, line(&device)));
             self.said.forget(device.id());
             self.departed.push((device.id().clone(), now));
             moved = true;
         }
         moved |= self.retry.is_due(now);
         if !moved {
-            return;
+            return false;
         }
         let Filters {
             inputs: takes,
@@ -239,8 +272,14 @@ impl Midi {
                 Direction::Input,
                 &**takes,
             );
-            say_none(self.name, Direction::Input, &listed, none_in);
-            closed |= follow(self.name, &listed, inputs, &mut self.said);
+            say_none(
+                self.name,
+                Direction::Input,
+                &listed,
+                none_in,
+                &mut self.lines,
+            );
+            closed |= follow(self.name, &listed, inputs, &mut self.said, &mut self.lines);
         }
         if let Some(outputs) = &mut self.outputs {
             let listed = listed(
@@ -249,10 +288,22 @@ impl Midi {
                 Direction::Output,
                 &**sends,
             );
-            say_none(self.name, Direction::Output, &listed, none_out);
-            closed |= follow(self.name, &listed, outputs, &mut self.said);
+            say_none(
+                self.name,
+                Direction::Output,
+                &listed,
+                none_out,
+                &mut self.lines,
+            );
+            closed |= follow(self.name, &listed, outputs, &mut self.said, &mut self.lines);
         }
         self.retry.after(now, closed);
+        true
+    }
+
+    /// Returns the lines since the last call, for the app to print.
+    pub(crate) fn take_lines(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.lines)
     }
 }
 
@@ -274,7 +325,9 @@ pub(crate) struct Listed {
 impl Midi {
     /// Returns each device that the system lists in a direction that the
     /// plugin uses, inputs first, with whether its filter passes it and
-    /// whether it is open.
+    /// whether it is open. A device has a reason why it is not open only
+    /// while a stream plays its direction, because no device opens
+    /// otherwise.
     pub(crate) fn listed(&self) -> Vec<Listed> {
         let mut shown = Vec::new();
         let ways = [
@@ -285,24 +338,16 @@ impl Midi {
             if !used {
                 continue;
             }
-            let open: Vec<&DeviceId> = match direction {
-                Direction::Input => self
-                    .inputs
-                    .iter()
-                    .flat_map(Inputs::devices)
-                    .map(Device::id)
-                    .collect(),
-                Direction::Output => self
-                    .outputs
-                    .iter()
-                    .flat_map(Outputs::devices)
-                    .map(Device::id)
-                    .collect(),
+            let open: Option<Vec<&DeviceId>> = match direction {
+                Direction::Input => self.inputs.as_ref().map(open_ids),
+                Direction::Output => self.outputs.as_ref().map(open_ids),
             };
             for (device, wanted) in listed(self.devices.all(), &self.departed, direction, &**filter)
             {
-                let is_open = open.contains(&device.id());
-                let why = (wanted && !is_open)
+                let is_open = open
+                    .as_ref()
+                    .is_some_and(|open| open.contains(&device.id()));
+                let why = (wanted && !is_open && open.is_some())
                     .then(|| self.said.failure(device.id()))
                     .flatten();
                 shown.push(Listed {
@@ -322,11 +367,17 @@ impl Midi {
         self.rescan = true;
     }
 
-    /// Asks the filters again at the next tick, because an answer changed,
+    /// Calls the filters again at the next tick, because a result changed,
     /// and opens and closes devices to match.
-    pub(crate) fn look_again(&mut self) {
-        self.again = true;
+    pub(crate) fn refilter(&mut self) {
+        self.refilter = true;
     }
+}
+
+/// Returns the ids of the devices that `ends` holds open.
+#[cfg(hapto_dev_host)]
+fn open_ids(ends: &impl OpenDevices) -> Vec<&DeviceId> {
+    ends.devices().map(Device::id).collect()
 }
 
 /// When the devices that pass but did not open are tried again, a second
@@ -396,6 +447,7 @@ fn follow(
     listed: &[(&Device, bool)],
     ends: &mut impl OpenDevices,
     said: &mut Said,
+    lines: &mut Vec<String>,
 ) -> bool {
     let keyed: Vec<(DeviceId, bool)> = listed
         .iter()
@@ -408,7 +460,7 @@ fn follow(
         if let Some(device) = open.iter().find(|device| device.id() == id)
             && ends.close(device.id())
         {
-            eprintln!("{name}: {} closed", line(device));
+            lines.push(format!("{name}: {} closed", line(device)));
             said.forget(id);
         }
     }
@@ -417,7 +469,7 @@ fn follow(
         if let Some(&(device, _)) = listed.iter().find(|(device, _)| device.id() == id) {
             let opened = ends.open(device);
             closed |= opened.is_err();
-            said.open(name, device, opened);
+            said.open(name, device, opened, lines);
         }
     }
     closed
@@ -445,19 +497,18 @@ fn none_passes(name: &str, direction: Direction, listed: &[(&Device, bool)]) -> 
     ))
 }
 
-/// Prints the line of [`none_passes`] unless `said` holds it already, and
-/// keeps what it said.
+/// Adds the line of [`none_passes`] to `lines` unless `said` holds it
+/// already, and keeps what it said.
 fn say_none(
     name: &str,
     direction: Direction,
     listed: &[(&Device, bool)],
     said: &mut Option<String>,
+    lines: &mut Vec<String>,
 ) {
     let line = none_passes(name, direction, listed);
     if line != *said {
-        if let Some(line) = &line {
-            eprintln!("{line}");
-        }
+        lines.extend(line.clone());
         *said = line;
     }
 }
@@ -482,10 +533,10 @@ fn drop_lines(name: &str, counts: [u64; 4], said: &mut [u64; 4]) -> Vec<String> 
     lines
 }
 
-/// The last line printed for each device, saying that it opened or why it
+/// The last line said for each device, saying that it opened or why it
 /// didn't.
 ///
-/// A stream that starts again, or keeps failing to, prints no new line.
+/// A stream that starts again, or keeps failing to, says no new line.
 #[derive(Debug)]
 struct Said<K = DeviceId>(Vec<(K, Result<(), OpenError>)>);
 
@@ -496,11 +547,17 @@ impl<K> Default for Said<K> {
 }
 
 impl Said {
-    /// Prints that `device` opened, or why it didn't, unless the last line
-    /// for it said the same.
-    fn open(&mut self, name: &str, device: &Device, opened: Result<(), OpenError>) {
+    /// Adds to `lines` that `device` opened, or why it didn't, unless the
+    /// last line for it said the same.
+    fn open(
+        &mut self,
+        name: &str,
+        device: &Device,
+        opened: Result<(), OpenError>,
+        lines: &mut Vec<String>,
+    ) {
         if self.due(device.id(), opened) {
-            say(name, device, opened);
+            lines.push(said(name, device, opened));
         }
     }
 }
@@ -537,11 +594,11 @@ fn line(device: &Device) -> String {
     }
 }
 
-/// Prints that `device` opened, or why it didn't.
-fn say(name: &str, device: &Device, opened: Result<(), OpenError>) {
+/// Returns the line that says `device` opened, or why it didn't.
+fn said(name: &str, device: &Device, opened: Result<(), OpenError>) -> String {
     match opened {
-        Ok(()) => eprintln!("{name}: {}", line(device)),
-        Err(why) => eprintln!("{name}: {} did not open: {why}", line(device)),
+        Ok(()) => format!("{name}: {}", line(device)),
+        Err(why) => format!("{name}: {} did not open: {why}", line(device)),
     }
 }
 
@@ -708,12 +765,30 @@ mod tests {
         let mut said = Said::default();
         // The filter passes the keys and the pads, not the drums.
         let listed = [(&keys, true), (&pads, true), (&drums, false)];
-        assert!(follow("Test", &listed, &mut ends, &mut said), "the keys");
+        let mut lines = Vec::new();
+        assert!(
+            follow("Test", &listed, &mut ends, &mut said, &mut lines),
+            "the keys"
+        );
         assert_eq!(ends.open, std::slice::from_ref(&pads));
-        assert!(follow("Test", &listed, &mut ends, &mut said), "still held");
+        assert!(
+            lines.contains(&"Test: MIDI in from Pads".to_owned()),
+            "{lines:?}"
+        );
+        assert_eq!(lines.len(), 2, "and why the keys did not open: {lines:?}");
+        lines.clear();
+        assert!(
+            follow("Test", &listed, &mut ends, &mut said, &mut lines),
+            "still held"
+        );
+        assert!(lines.is_empty(), "a refusal is said once: {lines:?}");
         ends.held.clear();
-        assert!(!follow("Test", &listed, &mut ends, &mut said), "all open");
+        assert!(
+            !follow("Test", &listed, &mut ends, &mut said, &mut lines),
+            "all open"
+        );
         assert_eq!(ends.open, [pads, keys]);
+        assert_eq!(lines, ["Test: MIDI in from Keys"]);
     }
 
     #[test]

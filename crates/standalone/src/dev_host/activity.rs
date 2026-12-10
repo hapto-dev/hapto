@@ -1,8 +1,9 @@
-//! The settings window's Activity log, which holds what the plugin told the
+//! The settings window's Activity log. It holds what the plugin told the
 //! host, what the dev host did to the plugin, and each MIDI message in and
 //! out, each stamped with the time since the run began. A MIDI message is
-//! stamped with its block's time, and never before the entry logged before
-//! it, so the time from one entry to the next is never negative.
+//! stamped with the time that its frame played. No entry is stamped before
+//! the entry logged before it, so the time from one entry to the next is
+//! never negative.
 //!
 //! Open: a call is stamped when the dev host takes it from its test host, at
 //! the next tick, not when the plugin made it, so the time between two calls
@@ -29,14 +30,7 @@ pub(crate) enum What {
     /// processing stopped.
     Note(String),
     /// A MIDI message that went into the plugin, or that the plugin sent.
-    Midi {
-        /// Whether it went into the plugin.
-        incoming: bool,
-        /// Its frame in its block.
-        frame: u32,
-        /// Its packet.
-        words: [u32; 4],
-    },
+    Midi(Seen),
 }
 
 /// An entry of the log.
@@ -80,15 +74,11 @@ impl Activity {
         self.push(What::Note(text), now);
     }
 
-    /// Logs each MIDI message in `seen`, in order, at its block's time.
+    /// Logs each MIDI message in `seen`, in order, at the time that it
+    /// played.
     pub(crate) fn midi(&mut self, seen: Vec<Seen>) {
         for seen in seen {
-            let what = What::Midi {
-                incoming: seen.incoming,
-                frame: seen.frame,
-                words: seen.words,
-            };
-            self.push(what, seen.at);
+            self.push(What::Midi(seen), seen.at);
         }
     }
 

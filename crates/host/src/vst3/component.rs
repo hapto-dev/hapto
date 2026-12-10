@@ -56,8 +56,8 @@ mod buses;
 mod controller;
 mod expression;
 mod mapping;
-mod midi;
-mod midi_out;
+pub(super) mod midi;
+pub(super) mod midi_out;
 mod pool;
 
 use super::view;

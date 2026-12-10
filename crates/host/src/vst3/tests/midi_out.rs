@@ -1,6 +1,8 @@
 //! Tests of MIDI output through the VST3 exporter, for notes as note events
 //! under the host's ids, a note's expressions, controllers as MIDI 1.0,
-//! whole SysEx messages, and a count of what VST3 has no event for.
+//! whole SysEx messages, and a count of what VST3 has no event for. The last
+//! tests read the plugin's events back into packets through an audio side,
+//! as the dev host does.
 
 use ::vst3::Steinberg::int8;
 
@@ -373,4 +375,87 @@ fn a_plugin_that_declares_no_midi_out_writes_none_whatever_it_sends() {
     play(&mut host, &[], &[]);
     assert_eq!(host.sent(), []);
     assert_eq!(host.component().lost_out(), 0);
+}
+
+/// Plays `midi` through an audio side of `host` in one block of 16 frames,
+/// and returns what the plugin sent as packets, and how many of `midi`'s
+/// packets reached the plugin in no form.
+fn play_midi<P: crate::Plugin>(
+    host: &crate::vst3::TestHost<P>,
+    midi: &[Event],
+) -> (Vec<Event>, u32) {
+    let (mut left, mut right) = ([0.0_f32; 16], [0.0_f32; 16]);
+    let input = [0.0_f32; 16];
+    let mut out = crate::EventList::with_capacity(crate::MAX_EVENTS);
+    let mut side = host.audio_side();
+    let outputs = &mut [&mut left[..], &mut right[..]];
+    let dropped = side
+        .process_midi(&[&input, &input], outputs, 16, &[], midi, &mut out)
+        .expect("processed");
+    assert_eq!(out.dropped(), 0, "the plugin's MIDI fits");
+    (out.as_slice().to_vec(), dropped)
+}
+
+#[test]
+fn a_note_s_tuning_goes_through_the_plugin_and_back_through_an_audio_side() {
+    let host = playing::<Sender<Thru, true>>();
+    let note = hapto_ump::ChannelVoice {
+        group: 0,
+        channel: 2,
+        message: hapto_ump::ChannelMessage::NoteOn {
+            note: 60,
+            velocity: 0xFFFF,
+            attribute: hapto_ump::Attribute::pitch(60.5),
+        },
+    }
+    .event(3);
+    let (sent, dropped) = play_midi(&host, &[note]);
+    assert_eq!(dropped, 0);
+    let [back] = sent[..] else {
+        panic!("one note back: {sent:?}");
+    };
+    let voice = back.channel_voice().expect("MIDI 2.0");
+    assert_eq!((back.offset, voice.channel), (3, 2));
+    let hapto_ump::ChannelMessage::NoteOn {
+        note: 60,
+        attribute,
+        ..
+    } = voice.message
+    else {
+        panic!("a note-on: {voice:?}");
+    };
+    let pitch = attribute.semitones().expect("a pitch");
+    assert!(near(pitch, 60.5), "a quarter tone sharp: {pitch}");
+}
+
+#[test]
+fn the_system_messages_that_a_plugin_sends_come_back_through_an_audio_side() {
+    let host = playing::<Sender<Raw, true>>();
+    let (sent, _) = play_midi(&host, &[]);
+    let system: Vec<(u32, u32)> = sent
+        .iter()
+        .filter(|event| event.message_type() == hapto_ump::MessageType::SYSTEM)
+        .map(|event| (event.offset, event.words[0]))
+        .collect();
+    assert_eq!(
+        system,
+        [(3, 0x10FA_0000), (4, 0x10F2_1020)],
+        "a start and a song position"
+    );
+}
+
+#[test]
+fn a_sysex_goes_through_the_plugin_and_back_whole_through_an_audio_side() {
+    let host = playing::<Sender<Thru, true>>();
+    let data: Vec<u8> = (1..=40).collect();
+    let mut midi = Vec::new();
+    hapto_ump::SysEx7::packets(0, &data, |words| midi.push(Event::new(2, words)));
+    let (sent, dropped) = play_midi(&host, &midi);
+    assert_eq!(dropped, 0);
+    let back: Vec<u8> = sent
+        .iter()
+        .filter_map(|event| hapto_ump::SysEx7::decode(event.words))
+        .flat_map(|packet| packet.data().to_vec())
+        .collect();
+    assert_eq!(back, data);
 }
