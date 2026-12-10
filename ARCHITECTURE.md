@@ -214,7 +214,8 @@ reading how Hapto works inside, start with
   them for CI and writes nothing (`page_bindings.rs`, `check.rs`). `main.rs`
   declares the command
   line, which clap reads. It links no Hapto crate: it runs Cargo, npm, Node and
-  the plugin's app.
+  the plugin's app. `info` checks the tools and libraries that building and
+  running a plugin need (`info.rs`).
 - `xtask`: `cargo xtask gen` writes every generated file; each has a drift gate.
 - `bench`: the comparison against plain JUCE.
 

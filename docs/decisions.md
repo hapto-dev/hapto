@@ -145,7 +145,7 @@ comments never cite an id: they state the reason in words, and
 | D106 | [How does a page show and write plugin state that is not a parameter? (B1, B2, D99)](#d106-page-bound-values) | As a value bound by key (`BoundValues::value`), which a plugin's page binds as the fields of the struct that `Plugin::VALUES` names (`Page::values`, D128): the snapshot carries it, a `value` message brings each change at the tick whatever made it, and a `setValue` is the user's write through `Value::set`, stored when it decodes to the value's type and answered either way. | to confirm |
 | D107 | [How do keys reach the host while a page is in its window? (D104)](#d107-the-keyboard-goes-back-to-the-host) | The page gives the keyboard back whenever nothing in it needs keys: after a click, a drag or a blur, decided in the next task, the WebView transport posts one fixed text below the protocol, and the editor focuses the host's window. A field, a `select` until a pick, editable content and a control marked `data-hapto-keys` keep it. | to confirm |
 | D108 | [Is the host told when state it does not list changed? (D1, D53, D92, D96)](#d108-the-host-is-told-of-state-it-does-not-list) | Yes, once at the tick that follows, after the parts' tick and the plugin's idle: a saved section a participant reported changed, an edit to a parameter made at run time, a learned mapping of one. Never for a load, a learned controller's write or a listed parameter. VST3 calls `IComponentHandler2::setDirty`; the C interface passes `HAPTO_RESTART_STATE`. | to confirm |
-| D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm, Node and the plugin's standalone app and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, has its app write its page's bindings and checks them for CI, builds its page and module, lays out and installs its bundle, and validates it. It warns when the workspace locks another Hapto version than its own. | to confirm |
+| D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm, Node and the plugin's standalone app and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, has its app write its page's bindings and checks them for CI, builds its page and module, lays out and installs its bundle, validates it, and checks a machine's tools and libraries. It warns when the workspace locks another Hapto version than its own. | to confirm |
 | D110 | [How does a plugin run with no host, while its author works on it and as an app of its own? (D16, D100, D109)](#d110-the-standalone-exporter-and-app) | Through a standalone exporter over the same engine, which the app is the host of, and `hapto-standalone`, an app any plugin crate's binary runs: the editor in a window, a test signal to the audio output, the saved block kept between runs, on Windows, Linux and macOS (D120). | to confirm |
 | D111 | [How does a plugin's author see it through a plugin format while working on it, with no real host? (D109, D110)](#d111-the-dev-host) | The standalone app's dev host: the plugin through Hapto's own VST3 and C interface test hosts, in process, its editor as the exporter's view below a bar that names the format, with a settings window of what the host sees, a tab each. It changes the sample rate, of those the device takes, and the most frames a block holds by reactivating the plugin as a host does, cuts blocks by a plan, and logs what the plugin tells the host. A switch of format starts the app again with the saved block, and a block the plugin refused is kept for the next run. It stands in for no real host. | to confirm |
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
@@ -3738,6 +3738,27 @@ lockfile pins the crates it builds.
   the adapter's file in the checkout the command was built from, the package,
   the settings and the workspace's manifest. A crate with no such test is
   refused with how to add one.
+- **`info`** checks the tools and libraries that building and running a plugin
+  need on the machine that it runs on, as `tauri info` does for a Tauri app,
+  and says what to install for each one that is missing, too old or unusable.
+  On Linux it names each one's package on Debian and Ubuntu, and ends with the
+  `apt install` line of them. It checks Rust against Hapto's `rust-version`,
+  the tools that Rust links with, Node against the oldest that Vite 8 runs on,
+  and npm. On Windows it checks the WebView2 Runtime against the Chromium that
+  a page is built for. On macOS it checks the macOS version and Rust's two
+  targets of a universal module, and on Linux pkg-config, the libraries that
+  the app, the page's helper and the dev host build with, and libxkbcommon-x11,
+  which the app's windows load. The command links no library that it checks,
+  so it builds on a machine that lacks them. It runs each tool, and finds a
+  library through pkg-config or `ldconfig`, Visual Studio through vswhere, and
+  the WebView2 Runtime and the Windows SDK through the registry. It reads all
+  of this through a trait, so a test answers for each system. It fails when
+  something that Hapto needs is missing, too old or unusable. The pluginval
+  that `validate` runs and the libraries of `hapto-standalone`'s `pipewire`
+  feature are optional. It lists no MIDI devices. Listing them would link the
+  device layer, which links ALSA on Linux, so the command would need to build
+  with the headers that it checks for. The app and the dev host list the
+  devices that they open.
 - **Versions.** The command warns when the workspace's lockfile pins a
   `hapto-host` of another version than its own, and goes on: before 1.0, a
   bundle's layout may change between versions.
@@ -3773,7 +3794,8 @@ kind, such as `--instrument`, which a new kind would add to, and questions
 asked in a terminal when `init` has no arguments, a second way to give the
 same answers. A kind's values in a `kind.toml`, read when `init` runs, would
 turn a mistake in Hapto's own source into an error at run time, where Rust
-data fails to compile.
+data fails to compile. For `info`, the alternative was `tauri info`'s form,
+which always succeeds, so a setup script couldn't stop at what is missing.
 
 [History](decision-history.md#d109-the-plugin-authors-command)
 

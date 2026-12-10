@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -124,7 +124,13 @@ pub(crate) fn cargo() -> Command {
 /// Returns the rustc that Cargo builds with: the one that `RUSTC` names,
 /// else the one on the PATH.
 pub(crate) fn rustc() -> Command {
-    Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+    Command::new(rustc_named(std::env::var_os("RUSTC")))
+}
+
+/// Returns the rustc that Cargo builds with, when `RUSTC` holds `rustc`: the
+/// one that it names, else the one on the PATH.
+pub(crate) fn rustc_named(rustc: Option<OsString>) -> OsString {
+    rustc.unwrap_or_else(|| "rustc".into())
 }
 
 /// Returns npm. It is a script, `npm.cmd`, on Windows, and a bare name finds

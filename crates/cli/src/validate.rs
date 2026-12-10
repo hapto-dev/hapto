@@ -33,6 +33,12 @@ const AUVAL_ARGS: [&str; 1] = ["-strict"];
 /// What `auval` writes when no component has the codes that it was given.
 const AUVAL_NOT_FOUND: &str = "didn't find the component";
 
+/// What to tell the user when pluginval isn't found.
+pub(crate) const FIND_PLUGINVAL: &str = "Get pluginval from \
+                                         https://github.com/Tracktion/pluginval. Put its program \
+                                         on the PATH, or name the program or its macOS app with \
+                                         --pluginval or PLUGINVAL.";
+
 /// What `cargo hapto validate` was asked to do.
 #[derive(Clone, Debug, PartialEq, Eq, clap::Args)]
 pub(crate) struct Options {
@@ -86,10 +92,7 @@ impl Validator {
     /// found.
     fn where_to_find(self) -> Option<&'static str> {
         match self {
-            Validator::Pluginval => Some(
-                "pluginval is at https://github.com/Tracktion/pluginval: pass --pluginval, set \
-                 PLUGINVAL, or put it on the PATH",
-            ),
+            Validator::Pluginval => Some(FIND_PLUGINVAL),
             // `auval` comes with macOS.
             Validator::Auval(_) => None,
         }
@@ -124,10 +127,7 @@ impl Validator {
 pub(crate) fn run(options: Options) -> Result<()> {
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
     let bundles = bundle::build(&workspace, &plugin, options.page, Profile::Release)?;
-    let pluginval = options
-        .pluginval
-        .or_else(|| std::env::var_os("PLUGINVAL"))
-        .unwrap_or_else(|| "pluginval".into());
+    let pluginval = pluginval_to_run(options.pluginval, std::env::var_os("PLUGINVAL"));
     let vst3 = run_validator(
         Validator::Pluginval,
         &mut pluginval_command(&pluginval, &bundles.vst3.path, options.logs.as_deref()),
@@ -237,9 +237,15 @@ fn auval_command(component: &Component, load: Load) -> Command {
     command
 }
 
+/// Returns the pluginval to run: `flag`, the value of `--pluginval`, else
+/// `env`, the one that `PLUGINVAL` names, else the one on the PATH.
+pub(crate) fn pluginval_to_run(flag: Option<OsString>, env: Option<OsString>) -> OsString {
+    flag.or(env).unwrap_or_else(|| "pluginval".into())
+}
+
 /// Returns the program that `pluginval` names: itself, or the program inside
 /// it when it is a macOS app, as pluginval's macOS release is.
-fn program(pluginval: &OsStr) -> PathBuf {
+pub(crate) fn program(pluginval: &OsStr) -> PathBuf {
     let path = Path::new(pluginval);
     if path.extension() == Some(OsStr::new("app")) {
         path.join("Contents").join("MacOS").join("pluginval")

@@ -1,6 +1,8 @@
 //! `cargo hapto <command>`: the plugin author's command for a Hapto plugin
 //! crate, from any workspace.
 //!
+//! - `info` checks the tools and libraries that building and running a
+//!   plugin need, and says what to install.
 //! - `init` writes a new plugin crate, with fresh ids.
 //! - `dev` runs a plugin while its author edits it: standalone or in the
 //!   dev host, with the page from its dev server.
@@ -27,6 +29,7 @@ mod bundle;
 mod check;
 mod dev;
 mod helper;
+mod info;
 mod init;
 mod juce;
 mod page;
@@ -53,6 +56,14 @@ struct Cli {
 /// The commands.
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Check the tools and libraries that building and running a plugin need
+    /// on this machine, and say what to install for each one that is missing,
+    /// too old or unusable.
+    ///
+    /// It fails when something that Hapto needs is missing, too old or
+    /// unusable. The pluginval that `validate` runs and the libraries of
+    /// `hapto-standalone`'s `pipewire` feature are optional.
+    Info,
     /// Write a new plugin crate in a folder: an effect, or the kind that
     /// `--kind` names, with its page unless `--no-page`, a standalone binary
     /// and tests, with fresh ids.
@@ -117,6 +128,7 @@ fn command_line() -> Vec<OsString> {
 fn main() -> ExitCode {
     let cli = Cli::parse_from(command_line());
     let result = match cli.command {
+        Command::Info => info::run(),
         Command::Init(options) => init::run(&options),
         Command::Dev(line) => dev::run(&line.into()),
         Command::Serve(options) => serve::run(&options),

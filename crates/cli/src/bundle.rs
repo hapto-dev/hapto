@@ -34,6 +34,7 @@ pub(crate) use self::component::Component;
 pub(crate) use self::format::Format;
 pub(crate) use self::layout::Folder;
 use self::layout::Layout;
+pub(crate) use self::mach_o::{MINIMUM_MACOS, missing_targets};
 use crate::helper;
 use crate::page::{self, PAGE_DEV_URL};
 use crate::tool::{self, Artifact, cargo};

@@ -1,7 +1,7 @@
 //! The command line: clap accepts the declarations, and each command's help
 //! and errors come from them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{CommandFactory, Parser};
 
@@ -17,6 +17,12 @@ pub(crate) fn temp(name: &str) -> PathBuf {
     dir
 }
 
+/// Returns a file of this checkout's crates, by its path below `crates/`.
+pub(crate) fn source(path: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 #[test]
 fn the_declarations_are_sound() {
     Cli::command().debug_assert();
@@ -29,6 +35,14 @@ fn each_command_is_read_by_its_name_and_says_its_help() {
         parse(&["cargo hapto", "dev", "--host"]).map(|cli| cli.command),
         Ok(Command::Dev(_))
     ));
+    assert!(matches!(
+        parse(&["cargo hapto", "info"]).map(|cli| cli.command),
+        Ok(Command::Info)
+    ));
+    assert!(
+        parse(&["cargo hapto", "info", "-p", "gain"]).is_err(),
+        "info takes no crate"
+    );
     assert!(matches!(
         parse(&["cargo hapto", "check", "-p", "gain"]).map(|cli| cli.command),
         Ok(Command::Check(options)) if options.package.as_deref() == Some("gain")

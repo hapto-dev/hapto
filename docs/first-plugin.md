@@ -888,14 +888,21 @@ page makes lands in the parameters with no one else to tell.
 
 ## Your own crate
 
-Install the command from a checkout of Hapto, then let it write the crate:
+Install the command from a checkout of Hapto, check the machine with it, then
+let it write the crate. On Linux, `cargo install` needs a C compiler first,
+which Debian and Ubuntu package as `build-essential`.
 
 ```sh
 cargo install --path hapto/crates/cli
+cargo hapto info
 cargo hapto init my-plugin --vendor "My Company"
 cd my-plugin
 cargo hapto dev
 ```
+
+`info` says what to install for each tool or library that is missing, too old
+or unusable. On Linux it names the packages on Debian and Ubuntu, and gives the
+`apt install` line of them.
 
 `init` writes a smaller plugin than the gain, in a folder of its own: a gain
 in dB and a bypass, its page with a knob and a switch, the standalone binary of

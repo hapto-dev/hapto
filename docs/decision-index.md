@@ -1358,7 +1358,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/bundle/format.rs`: module, `Format`, `Arch`, `Format::of_system`, `Format::read_file`, `Format::read`
 - `crates/cli/src/tool.rs`: `Artifact`, `Artifact::read`, `build`
 - `crates/cli/src/page.rs`: `build`, `install`, `packages`, `scripts`
-- `crates/cli/src/validate.rs`: module, `Options`, `PLUGINVAL_ARGS`, `pluginval_command`, `Validator`, `run_validator`, `program`
+- `crates/cli/src/validate.rs`: module, `Options`, `PLUGINVAL_ARGS`, `pluginval_command`, `Validator`, `run_validator`, `program`, `pluginval_to_run`, `FIND_PLUGINVAL`
 - `crates/cli/src/juce.rs`: `Options`, `settings_test`
 - `crates/cli/src/tool.rs`: `generating_test`, `in_ci`, `executable`
 - test `crates/cli/src/tool/tests.rs`: `ci_is_set_only_by_a_value`, `a_binary_is_found_by_its_name_with_its_executable`
@@ -1378,6 +1378,10 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/tool.rs`: `Artifact::is`
 - `crates/cli/src/serve.rs`: module, `Options`, `run`
 - `crates/cli/src/watch.rs`: module, `Watch::fingerprint`, `TEMPORARY`, `WORKSPACE`, `walk`
+- `crates/cli/src/info.rs`: module, `OLDEST_RUST`, `OLDEST_NODE`, `OLDEST_PIPEWIRE`, `OLDEST_MACOS`, `OLDEST_WEBVIEW2`, `WEBVIEW2_KEYS`, `SDK_KEY`, `XKBCOMMON_X11`, `run`, `System`, `Need`, `Need::line`, `Found`, `Problem`, `Verdict`, `Verdict::fails`, `Line`, `Version`, `Version::parse`, `Version::is_at_least`, `first_version`, `found_tool`, `found_query`, `program_exists`, `check`, `find_rust`, `find_msvc`, `find_build_tools`, `find_windows_sdk`, `find_webview2`, `find_rust_targets`, `find_libraries`, `find_shared`, `find_libclang`, `is_libclang`, `lists`, `find_pluginval`, `report`, `outcome`
+- `crates/cli/src/info/machine.rs`: module, `Machine`, `RunError`, `ThisMachine`
+- `crates/cli/src/info/needs.rs`: module, `Library`, `LIBRARIES`, `rust`, `msvc_toolchain`, `msvc`, `windows_sdk`, `cc`, `xcode_tools`, `rust_targets`, `node`, `npm`, `webview2`, `macos`, `pkg_config`, `xkbcommon_x11`, `pipewire`, `libclang`, `pluginval`
+- test `crates/cli/src/info/tests.rs`: `Fake`, `node_s_floor_is_the_one_of_each_major_version_that_vite_8_takes`, `a_tool_s_line_says_whether_it_is_there_new_enough_and_usable_and_what_to_do`, `a_library_s_line_says_the_same_and_names_its_package_on_debian_and_ubuntu`, `a_tool_that_isn_t_there_is_missing_and_one_that_failed_is_unusable`, `each_system_checks_its_own_tools_in_the_order_a_new_machine_installs_them`, `a_machine_with_nothing_lacks_every_tool_and_can_t_check_linux_s_libraries`, `windows_needs_the_msvc_toolchain_its_build_tools_and_an_sdk_for_the_processor`, `a_mac_needs_both_rust_targets_and_xcode_s_tools_that_run`, `linux_s_libraries_are_read_through_pkg_config_and_ldconfig`, `libclang_counts_only_with_clang_s_headers_or_where_libclang_path_points`, `pluginval_is_found_as_the_validator_s_command_starts_it`, `the_report_aligns_its_columns_and_says_what_to_do_below_each_line_that_is_not_ok`, `the_command_fails_only_when_something_that_hapto_needs_is_wrong`, `this_machine_has_the_rust_and_the_linker_that_built_these_tests`, `the_floors_that_this_command_copies_are_the_ones_hapto_holds`
 - `crates/cli/src/page.rs`: `DevServer::start`, `server_args`, `DevServer::wait`, `PAGE_DEV_URL`, `prepare`, `claim`, `linked`
 - `crates/cli/src/init.rs`: module, `Options`, `Identity::new`, `folder_name`, `class_id`, `subtype`, `au_code`, `write`, `checkout`, `crate_name`, `COMMON`, `is_page_file`, `KindTemplate`, `EFFECT`, `INSTRUMENT`, `Kind`, `Kind::template`, `Template`, `Template::files`, `Template::takes`, `Options::template`, `NewCrate`, `NewCrate::new`, `NewCrate::render`, `placeholder`, `sections`, `MADE`, `TAKEN`, `KEYWORDS`, `CRATES`, `cd_line`
 - `crates/cli/template/Cargo.toml.tmpl`: `[package.metadata.hapto]`

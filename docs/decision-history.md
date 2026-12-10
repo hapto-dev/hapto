@@ -1292,6 +1292,23 @@ came to write the commands' types beside the parameter map, so
 `--param-map <file>` became `--page-types <folder>`, and each file came to have
 a header of its own.
 
+Changed on 2026-12-10, when `info` came, which checks a machine as `tauri info`
+does. The owner chose that it fails when something that Hapto needs is
+missing or too old, where `tauri info` always succeeds, and that pluginval and
+the libraries of `hapto-standalone`'s `pipewire` feature are optional. The
+plan had it list the MIDI inputs, but the owner left them out, because the
+command can't link the device layer, which links ALSA on Linux. Four reviewers
+audited it the same day, one each for Windows and macOS, Linux, design and
+docs, and tests by mutation. They found that a Mac with one Rust target, a
+Visual Studio without a Windows SDK, a stale Xcode folder and a GNU toolchain
+on Windows all read as ok, and that Rust's hint was wrong for a pinned
+toolchain. They found that the install line gave Ubuntu 24.04 an npm whose
+Node is older than Vite's, and left out the libraries that went unchecked
+without pkg-config, and that libclang was looked for more strictly than
+clang-sys does. They also found floors written twice, and that most of the
+code that read the machine was untested. All were fixed, and the machine is
+now read through a trait that the tests answer for.
+
 ### D110. The standalone exporter and app
 
 [The decision](decisions.md#d110-the-standalone-exporter-and-app)
