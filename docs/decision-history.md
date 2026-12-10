@@ -2278,8 +2278,8 @@ parameter's state would break each of them. The owner chose this:
 
 [The decision](decisions.md#d134-a-parameters-menu-and-midi-learn)
 
-Queued on 2026-12-05 as P11, when the example gain spent about 90 lines on one
-Learn button. On 2026-12-09, before the build, the owner chose these:
+Queued on 2026-12-05, when the example gain spent about 90 lines on one Learn
+button. On 2026-12-09, before the build, the owner chose these:
 
 - A right-click opens a native menu, which is the host's own where a VST3 host
   offers one, with Learn and Forget added, and the system's elsewhere, in place
@@ -2290,9 +2290,9 @@ Learn button. On 2026-12-09, before the build, the owner chose these:
 - The C interface would get the system's menu at once, and the JUCE adapter's
   host menu later. The adapter shows no editor yet, so neither was built, and
   D134 says that the C interface has no menu.
-- A parameter's declaration keeps learn off it, in place of a field of
-  learn's `Config` or a method of `Learn`. The queue held this as a task of
-  P11's, and the owner chose it once the rest was built.
+- A parameter's declaration keeps learn off it, in place of a field of learn's
+  `Config` or a method of `Learn`. It was planned as part of this change, and
+  the owner chose it once the rest was built.
 
 On 2026-12-09 four reviewers audited the change before its pull request, one
 each for the Rust code's correctness, the page's correctness, design and docs,
@@ -2313,9 +2313,9 @@ the owner chose these:
 - The gain's Reset stays always enabled, and D134 says that M3's rule is for
   a Reset of Hapto's own, in place of the default's position in the protocol
   or no Reset in the example.
-- Having the engine keep a plugin's parts alive, so that a plugin needs no
-  field it never reads, is a change of its own, in place of making it in P11
-  or leaving it.
+- Having the engine keep a plugin's parts alive, so that a plugin needs no field
+  it never reads, is a change of its own, in place of making it here or leaving
+  it.
 - `docs/style.md` lets a `with_*` method that takes a closure run it with a
   borrow, as std's `with_borrow_mut` does, in place of renaming
   `EditorParts::with_learn` and `Driver::with_learn`.
