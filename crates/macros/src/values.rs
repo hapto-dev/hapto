@@ -1,9 +1,9 @@
-//! `#[derive(ValueFields)]`: a struct of a plugin's `Value<T>` fields as the
-//! values that its page shows and writes, each keyed by its field's name. It
-//! writes `hapto_host::ValueFields` for the struct: a list with each field's
-//! key, its doc comment and a function that writes its TypeScript, and a
-//! `bind` that hands each field to an editor's binding. It also writes the
-//! `make` behind `ValueFields::new`, which makes each field at its default.
+//! `#[derive(ValueFields)]`: a struct of a plugin's `Value<T>` and
+//! `LiveValue<T>` fields as the values of its page, each keyed by its field's
+//! name. It writes `hapto_host::ValueFields` for the struct: a list with each
+//! field's key, its doc comment and its type, and a `bind` that hands each
+//! field to an editor's binding. It also writes the `make` behind
+//! `ValueFields::new`, which makes each field at its default.
 //!
 //! Rust removes a field whose `#[cfg]` is off before a derive runs, so this
 //! derive can't refuse a field with `#[cfg]` as `#[commands]` refuses such a
@@ -45,7 +45,8 @@ pub(crate) fn fields(input: &DeriveInput) -> Result<Tokens, Error> {
         _ => {
             return Err(Error::new_spanned(
                 &input.ident,
-                "`ValueFields` goes on a struct of the plugin's `Value<T>` fields",
+                "`ValueFields` goes on a struct of the plugin's `Value<T>` and `LiveValue<T>` \
+                 fields",
             ));
         }
     };
@@ -67,7 +68,7 @@ pub(crate) fn fields(input: &DeriveInput) -> Result<Tokens, Error> {
         // when the struct comes from another macro.
         let field_value = quote_spanned! {ty.span()=> ::hapto_host::__private::FieldValue};
         entries.push(quote! {
-            ::hapto_host::__private::Field::new(#key, #docs, <#ty as #field_value>::typescript)
+            ::hapto_host::__private::Field::of::<#ty>(#key, #docs)
         });
         binds.push(quote! {
             <#ty as #field_value>::bind(&self.#name, #key, #to);

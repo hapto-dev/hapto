@@ -48,8 +48,9 @@ key may be left out. A command that fails rejects with an `Error` whose message
 is the plugin's error text. `Values` is the plugin's generated `Values`, which
 maps the key of each field of the struct that the plugin names in
 `Plugin::VALUES` (`Page::values` in `hapto-webview` binds it) to the type that
-serde writes for it. A value that an editor binds by key with the bridge's
-`BoundValues::value` has no generated type. Components call
+serde writes for it, `readonly` for a [live value](#live-values). A value that
+an editor binds by key with the bridge's `BoundValues::value` has no generated
+type. Components call
 `useParam("gain")`, `useValue("label")` and `useCommand("version")`, and on
 a page made with `createHooks`, `useEvent("clipWarning", handler)`. An id that
 is not in its map is a compile error, so a renamed method fails the page's
@@ -170,6 +171,37 @@ const native = await gain.listMenu();
 const items = native.length > 0 ? [...native, { separator: true }, ...pageItems] : pageItems;
 ```
 
+## Live values
+
+A plugin's processor shows the page what it is doing, such as a level, the keys
+held down or a spectrum, as a `LiveValue`. The page reads it with `useValue`, as
+it reads any value, and can't set it, so the bindings declare it `readonly` and
+`useValue`'s result has no `set`. A level meter:
+
+```tsx
+function LevelMeter() {
+  const level = useValue("level");
+  const decibels = useFalling(Math.max(-60, 20 * Math.log10(level.value ?? 0)), 24);
+  return <meter min={-60} max={0} value={decibels} />;
+}
+```
+
+The plugin sends a value at its tick, about 60 times a second, if it changed.
+Each new value renders the components that read it, so give a meter a component
+of its own.
+
+An unchanged value sends no message, so a meter that falls a step as each value
+arrives would stop falling. `useFalling(level, rate)` draws the fall itself. It
+shows a higher level at once, and falls to a lower one by `rate` a second, which
+is 24 dB in the example.
+
+While the plugin isn't active, or its host runs no blocks, the value is the one
+that the plugin gives it to rest at, such as silence. JSON has no infinity, so
+the plugin sends a level as it is, where silence is 0, and the page turns it
+into decibels.
+
+The [guide](../docs/first-plugin.md#a-level-meter) shows the plugin's side.
+
 ## The Vite plugin
 
 A page's `vite.config.ts` holds one Vite plugin, which `@hapto/page/vite`
@@ -280,5 +312,8 @@ Each needs a protocol message the Rust side does not have today.
 - `useObservable` (revisioned containers): an observable snapshot, an update
   message carrying `{ rev, op, value }`, and a page `setObservable` message for
   writable ones.
-- `useMeter` (streamed meter batches): a `meter` native message with a sequence
-  number and a batch of values, and a subscribe/unsubscribe page message.
+- `useStream` (streamed batches): a `stream` native message with a sequence
+  number and a batch of values, and a subscribe/unsubscribe page message. It is
+  for a page that draws every value the processor writes, as an oscilloscope
+  does. A level meter doesn't need it, because [a live value](#live-values)
+  gives it the peak since the last tick.

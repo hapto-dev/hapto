@@ -162,18 +162,39 @@ export type UseParamResult<P> = P extends { kind: "continuous" }
       ? ChoiceParam<Label>
       : AnyParam;
 
-export interface UseValueResult<T> {
+/** What `useValue` returns for a value that the page only reads, because the
+    plugin's processor writes it, such as a level. */
+export interface UseLiveValueResult<T> {
   /** The value as the plugin holds it, or undefined until the snapshot
-      arrives. After `set`, the value set, until the native side's answer. */
+      arrives. */
   value: T | undefined;
+  /** Set once the client has failed (protocol mismatch). */
+  failure: Error | undefined;
+}
+
+/** What `useValue` returns for a value that the page reads and writes. After
+    `set`, its `value` is the value set, until the native side's answer. */
+export interface UseValueResult<T> extends UseLiveValueResult<T> {
   /** Stores `value` as the user's write, which undo records where the
       plugin enrolled the value: the writes between two ticks are one step,
       the latest winning. The native side answers with the value it holds,
-      stored or not, which `value` then shows. */
+      stored or not, which `value` then shows. Once the client has failed, a
+      write is dropped. */
   set: (value: T) => void;
-  /** Set once the client has failed (protocol mismatch). Writes are then dropped. */
-  failure: Error | undefined;
 }
+
+/** Whether `A` and `B` are one type, down to their `readonly` members. */
+type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+
+/** `T` with no `readonly` members. */
+type Writable<T> = { -readonly [K in keyof T]: T[K] };
+
+/** The keys of the value map `Values` that the page may set, which are those
+    that the map doesn't declare `readonly`, as the bindings declare each
+    `LiveValue` of the plugin's. */
+type WritableKey<Values> = {
+  [K in Extract<keyof Values, string>]-?: Same<Pick<Values, K>, Writable<Pick<Values, K>>> extends true ? K : never;
+}[Extract<keyof Values, string>];
 
 export interface UseCommandResult<Args, Returns> {
   /** Runs the command. Concurrent calls are fine. The plugin runs it at its
@@ -190,7 +211,8 @@ export interface UseCommandResult<Args, Returns> {
 
 export interface Hooks<Params extends ParamMap<Params>, Events, Commands extends CommandMap<Commands>, Values> {
   useParam<K extends Extract<keyof Params, string>>(id: K): UseParamResult<Params[K]>;
-  useValue<K extends Extract<keyof Values, string>>(key: K): UseValueResult<Values[K]>;
+  useValue<K extends WritableKey<Values>>(key: K): UseValueResult<Values[K]>;
+  useValue<K extends Extract<keyof Values, string>>(key: K): UseLiveValueResult<Values[K]>;
   useEvent<K extends Extract<keyof Events, string>>(
     name: K,
     handler: (payload: Events[K]) => void,
@@ -285,7 +307,8 @@ function useFailure(client: Client): Error | undefined {
  * for a client on a transport of its own, such as a test's `memoryTransport`.
  * Call it once at module scope with the parameter map, `PARAMS`, and the types
  * of the page's events, commands and values. The value map gives each key the
- * type serde writes for the value bound under it:
+ * type serde writes for the value bound under it, `readonly` for one that the
+ * plugin's processor writes:
  *
  * ```ts
  * export const { useParam, useValue, useEvent, useCommand } =
@@ -529,6 +552,8 @@ function hooksOn<
       boundRef.current?.set(value);
     }, []);
 
+    // The type hides `set` for a value that the page can't set, and the native
+    // side refuses what it sends.
     return { value: shown.value, set, failure };
   }
 

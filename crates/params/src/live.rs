@@ -1,0 +1,411 @@
+//! Values that the audio thread writes, and the tick that takes them for the
+//! page and the plugin's main thread.
+//!
+//! A `triple_buffer` carries each one, so this crate writes no `unsafe`.
+//! Checked in its 9.0.0 source, the version that is pinned exactly:
+//!
+//! - The audio thread's write (`Input::write`) copies the value into the
+//!   writer's own buffer, and then swaps buffer indices with one
+//!   `swap(AcqRel)`. It never waits, locks, allocates or frees, and a value
+//!   that is `Copy` has nothing to drop.
+//! - `Input::consumed` loads a dirty bit, relaxed, which the write's swap
+//!   sets and the tick's swap clears. The load is never older than the
+//!   writer's own swap, so a value that the tick hasn't taken never reads as
+//!   taken, and [`LiveWriter::merge`] loses none. One that the tick takes
+//!   while `merge` runs may still read as waiting, so `merge` may combine
+//!   with it again.
+//! - The buffers are freed when both ends have dropped, by whichever drops
+//!   last. The writer goes with the processor, off the audio thread.
+
+// Audio-path code: a panic here ends a host, so indexing, unwrap, expect,
+// panic and unchecked arithmetic are refused, and a site that is provably
+// safe says why in an `#[expect]`.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::arithmetic_side_effects
+    )
+)]
+
+use std::iter::zip;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+
+use triple_buffer::{Input, Output, triple_buffer};
+
+use crate::{ParamSet, Value, audio_thread};
+
+/// A value that a plugin's processor writes and its page shows, such as a
+/// level, the keys held down or a spectrum's bins.
+///
+/// The plugin holds it in the struct of its page's values, and gives each
+/// activation's processor a [`writer`](Self::writer) of its own. The page
+/// reads it with `useValue`, as it reads a [`Value`], but can't set it.
+///
+/// Each of the plugin's ticks takes the newest value written, and the page is
+/// sent it if it changed. So the page gets one message a tick at most, however
+/// often the processor writes. [`get`](Self::get) returns the value that the
+/// last tick took.
+///
+/// The page goes on showing the last value written, so a processor writes a
+/// level in every block, even one that a bypass ends early. The plugin also
+/// gives it a resting value, such as silence, which a tick takes instead:
+///
+/// - until the processor writes a value;
+/// - while the plugin isn't active, or once the writer is dropped;
+/// - once the host has run no block for half a second, as some hosts run none
+///   while the transport is stopped.
+///
+/// A value that isn't equal to itself, as a NaN isn't, counts as the resting
+/// value too. JSON has no infinity, so an infinite number reaches the page as
+/// null. Write a level as [`LiveWriter::write_max`] takes it, where silence is
+/// 0, and let the page turn it into decibels.
+///
+/// To keep a reading, such as a clip light that stays lit, read it with
+/// [`get`](Self::get) at each tick and store what it shows in a [`Value`].
+///
+/// # Examples
+///
+/// A stereo level meter, from the plugin, through its processor, to what the
+/// page shows:
+///
+/// ```
+/// use hapto_params::{LiveValue, ParamSet};
+///
+/// // The plugin makes it, at silence.
+/// let set = ParamSet::from_decls([])?;
+/// let level = LiveValue::new([0.0, 0.0], &set);
+///
+/// // The plugin gives the processor its writer as it activates.
+/// let mut writer = level.writer();
+///
+/// // Each block writes its channels' peaks, and two run before the tick.
+/// writer.write_max([0.5, 0.25]);
+/// writer.write_max([0.125, 0.75]);
+///
+/// // The tick takes the largest of each.
+/// # set.tick_live(true);
+/// assert_eq!(level.get(), [0.5, 0.75]);
+/// # Ok::<(), hapto_params::DeclError>(())
+/// ```
+///
+/// # Panics
+///
+/// In a build with `debug_assertions`, [`writer`](Self::writer) and
+/// [`get`](Self::get) panic while the thread holds an [`audio_thread`] mark.
+#[derive(Debug)]
+pub struct LiveValue<T: Copy + Send> {
+    live: Arc<Live<T>>,
+}
+
+impl<T: Copy + Send> Clone for LiveValue<T> {
+    fn clone(&self) -> Self {
+        LiveValue {
+            live: Arc::clone(&self.live),
+        }
+    }
+}
+
+impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
+    /// Creates a value that rests at `rest`, tied to `set`, the plugin's
+    /// parameter set, whose tick takes it. [`LiveValue`] shows one.
+    ///
+    /// # Panics
+    ///
+    /// When `rest` isn't equal to itself, as a NaN isn't, because the value
+    /// would then count as changed at every tick.
+    pub fn new(rest: T, set: &ParamSet) -> Self {
+        assert!(
+            is_itself(rest),
+            "a live value's resting value isn't equal to itself, as a NaN isn't, so give it one \
+             that is"
+        );
+        let (_, output) = triple_buffer(&rest);
+        let live = Arc::new(Live {
+            shown: Value::new(rest, set),
+            reader: Mutex::new(Reader { output, rest }),
+        });
+        let ticked: Weak<Live<T>> = Arc::downgrade(&live);
+        set.live().add(ticked);
+        LiveValue { live }
+    }
+
+    /// Returns a writer for one activation's processor. No tick takes what
+    /// the writer before it writes from then on, so the processor that the
+    /// activation replaces may go on writing until it is dropped. Call it once
+    /// for each activation, because a new writer takes the place of the one
+    /// before.
+    ///
+    /// Thread: main.
+    pub fn writer(&self) -> LiveWriter<T> {
+        audio_thread::assert_not_here("LiveValue::writer");
+        let mut reader = self.live.reader();
+        let (input, output) = triple_buffer(&reader.rest);
+        reader.output = output;
+        LiveWriter {
+            input,
+            rest: reader.rest,
+            held: reader.rest,
+        }
+    }
+
+    /// Returns the value that the last tick took, which the page shows.
+    ///
+    /// Thread: any but audio.
+    pub fn get(&self) -> T {
+        self.live.shown.get()
+    }
+
+    /// Returns how many ticks have found it changed.
+    pub fn changes(&self) -> u64 {
+        self.live.shown.changes()
+    }
+}
+
+/// The audio thread's end of a [`LiveValue`], which a processor keeps and
+/// writes once a block.
+///
+/// Several blocks may run between two ticks, and the method called says which
+/// of their values a tick takes:
+///
+/// - [`write_max`](LiveWriter::write_max): the largest. A level meter needs it,
+///   because the newest would miss a peak in an earlier block.
+/// - [`write`](Self::write): the newest, as for the keys held down.
+/// - [`merge`](Self::merge): all of them combined.
+///
+/// A write copies the value and swaps one atomic, whether or not a page is
+/// open. It never waits, locks, allocates or frees.
+///
+/// Once it is dropped, a tick takes the resting value. Drop it off the audio
+/// thread, as the processor that holds it is.
+///
+/// # Panics
+///
+/// In a build with `debug_assertions`, dropping it panics while the thread
+/// holds an [`audio_thread`] mark.
+///
+/// # Examples
+///
+/// A meter of the output's peak and of its RMS level, which takes the largest
+/// peak and the newest RMS level:
+///
+/// ```
+/// use hapto_params::LiveWriter;
+///
+/// #[derive(Debug, Clone, Copy, PartialEq)]
+/// struct Level {
+///     peak: f32,
+///     rms: f32,
+/// }
+///
+/// struct Meter {
+///     level: LiveWriter<Level>,
+/// }
+///
+/// impl Meter {
+///     /// Called once per block, on the audio thread.
+///     fn write(&mut self, peak: f32, rms: f32) {
+///         self.level.merge(Level { peak, rms }, |earlier, now| Level {
+///             peak: earlier.peak.max(now.peak),
+///             ..now
+///         });
+///     }
+/// }
+/// #
+/// # let set = hapto_params::ParamSet::from_decls([])?;
+/// # let level = hapto_params::LiveValue::new(Level { peak: 0.0, rms: 0.0 }, &set);
+/// # let mut meter = Meter { level: level.writer() };
+/// # meter.write(0.9, 0.5);
+/// # meter.write(0.25, 0.125);
+/// # set.tick_live(true);
+/// # assert_eq!(level.get(), Level { peak: 0.9, rms: 0.125 });
+/// # Ok::<(), hapto_params::DeclError>(())
+/// ```
+#[derive(Debug)]
+pub struct LiveWriter<T: Copy + Send> {
+    input: Input<T>,
+    rest: T,
+    /// The last value written, which `merge` combines with while no tick has
+    /// taken it.
+    held: T,
+}
+
+impl<T: Copy + Send> LiveWriter<T> {
+    /// Writes `value` for the next tick to take, in place of any that no tick
+    /// has taken yet. A level written this way loses a peak from an earlier
+    /// block, so a meter uses [`write_max`](LiveWriter::write_max).
+    ///
+    /// Thread: audio.
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn write(&mut self, value: T) {
+        self.held = value;
+        self.input.write(value);
+    }
+
+    /// Writes `value`, combined with the last value written if no tick has
+    /// taken that one yet. `combine` gets the last value and then `value`.
+    /// [`LiveWriter`] shows one.
+    ///
+    /// A value that a tick takes while `combine` runs is combined all the
+    /// same, so two ticks may take it. So use a `combine` that gives the same
+    /// for a value twice as for once, such as a maximum, and not a sum.
+    ///
+    /// Thread: audio.
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn merge(&mut self, value: T, combine: impl FnOnce(T, T) -> T) {
+        let value = if self.input.consumed() {
+            value
+        } else {
+            combine(self.held, value)
+        };
+        self.write(value);
+    }
+}
+
+impl LiveWriter<f32> {
+    /// Writes the largest of `value` and those written since a tick last took
+    /// one, so a level meter loses no peak. [`LiveValue`] shows one. Write a
+    /// gain reduction as a positive number of decibels, so that the largest is
+    /// the one to keep.
+    ///
+    /// A NaN counts as the resting value, and an infinity is written as the
+    /// largest finite number, because JSON has none.
+    ///
+    /// Thread: audio.
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn write_max(&mut self, value: f32) {
+        self.merge(finite(value, self.rest), f32::max);
+    }
+}
+
+impl<const N: usize> LiveWriter<[f32; N]> {
+    /// Writes the largest of each of `values` and those written in its place
+    /// since a tick last took them, so a meter of several channels loses no
+    /// peak. [`LiveValue`] shows one. Write a gain reduction as a positive
+    /// number of decibels, so that the largest is the one to keep.
+    ///
+    /// A NaN counts as the resting value in its place, so it leaves the other
+    /// channels as they are. An infinity is written as the largest finite
+    /// number, because JSON has none.
+    ///
+    /// Thread: audio.
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn write_max(&mut self, mut values: [f32; N]) {
+        for (value, rest) in zip(&mut values, self.rest) {
+            *value = finite(*value, rest);
+        }
+        self.merge(values, |mut largest, values| {
+            for (largest, value) in zip(&mut largest, values) {
+                *largest = largest.max(value);
+            }
+            largest
+        });
+    }
+}
+
+impl<T: Copy + Send> Drop for LiveWriter<T> {
+    fn drop(&mut self) {
+        audio_thread::assert_not_here("dropping a LiveWriter");
+        self.input.write(self.rest);
+    }
+}
+
+/// A live value, as its handles share it.
+#[derive(Debug)]
+struct Live<T: Send> {
+    /// What the last tick took, which the page is bound to.
+    shown: Value<T>,
+    reader: Mutex<Reader<T>>,
+}
+
+/// The tick's end of the newest writer's buffer.
+#[derive(Debug)]
+struct Reader<T: Send> {
+    output: Output<T>,
+    rest: T,
+}
+
+impl<T: Send> Live<T> {
+    fn reader(&self) -> MutexGuard<'_, Reader<T>> {
+        self.reader.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A live value as its set ticks it, whatever its type.
+trait Ticked: Send + Sync {
+    /// Takes the newest value written, or the resting value if `playing`,
+    /// which says whether the host runs blocks, is false.
+    fn tick(&self, playing: bool);
+}
+
+impl<T: Copy + PartialEq + Send> Ticked for Live<T> {
+    fn tick(&self, playing: bool) {
+        let mut reader = self.reader();
+        let rest = reader.rest;
+        let newest = if playing { *reader.output.read() } else { rest };
+        drop(reader);
+        // One that isn't equal to itself would count as changed at every
+        // tick.
+        let value = if is_itself(newest) { newest } else { rest };
+        self.shown.set_if_changed(value);
+    }
+}
+
+/// The live values made with one parameter set, held weakly.
+#[derive(Debug, Default)]
+pub(crate) struct LiveValues(Mutex<Vec<Weak<dyn Ticked>>>);
+
+impl LiveValues {
+    fn add(&self, live: Weak<dyn Ticked>) {
+        self.lock().push(live);
+    }
+
+    /// Ticks each value that still has a handle, as [`Ticked::tick`] says.
+    pub(crate) fn tick(&self, playing: bool) {
+        self.lock().retain(|live| {
+            let Some(live) = live.upgrade() else {
+                return false;
+            };
+            live.tick(playing);
+            true
+        });
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Weak<dyn Ticked>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Whether `value` is equal to itself, as a NaN isn't.
+#[expect(clippy::eq_op, reason = "a NaN isn't equal to itself")]
+fn is_itself<T: Copy + PartialEq>(value: T) -> bool {
+    value == value
+}
+
+/// `value`, with a NaN as `rest` and an infinity as the largest finite number
+/// of its sign.
+fn finite(value: f32, rest: f32) -> f32 {
+    let value = if value.is_nan() { rest } else { value };
+    value.clamp(f32::MIN, f32::MAX)
+}
+
+#[cfg(all(test, not(loom)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tick_lets_go_of_each_value_that_has_no_handle_left() {
+        let set = ParamSet::from_decls([]).expect("valid");
+        let _kept = LiveValue::new(0_u8, &set);
+        let gone = LiveValue::new(0_u8, &set);
+        // A writer keeps no value alive.
+        let _writer = gone.writer();
+        drop(gone);
+        assert_eq!(set.live().lock().len(), 2);
+        set.tick_live(true);
+        assert_eq!(set.live().lock().len(), 1);
+    }
+}

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use hapto_bridge::{BoundValues, Dispatcher, LearnReading, LearnState, Learning, PROTOCOL_VERSION};
-use hapto_params::{Kind, ParamDecl, ParamId, ParamSet, ParamSetBuilder, Value};
+use hapto_params::{Kind, LiveValue, ParamDecl, ParamId, ParamSet, ParamSetBuilder, Value};
 use hapto_testkit::alloc::assert_no_allocations;
 
 const KEYS: [&str; 16] = [
@@ -67,9 +67,12 @@ fn a_tick_with_nothing_moved_does_not_allocate() {
     let ui = set.take_ui().expect("the first UI handle");
     let label = Value::new(String::from("Untitled"), &set);
     let path = Value::new(vec![String::from("kick.wav")], &set);
+    let level = LiveValue::new([0.0_f32; 2], &set);
+    let mut writer = level.writer();
     let values = BoundValues::new()
         .value("label", &label)
-        .value("path", &path);
+        .value("path", &path)
+        .live_value("level", &level);
     let mut native = Dispatcher::new(ui, values, Vec::<String>::new());
     start(&mut native);
     // A drag the page holds open on one of them changes nothing here, and
@@ -77,7 +80,12 @@ fn a_tick_with_nothing_moved_does_not_allocate() {
     native.receive(r#"{"type":"gestureBegin","param":"p07"}"#);
     native.receive(r#"{"type":"setValue","key":"label","value":"Lead"}"#);
     native.outbox_mut().clear();
-    assert_no_allocations("a tick with nothing moved", || native.tick());
+    // A processor that plays silence, whose level is the one held.
+    writer.write_max([0.0, 0.0]);
+    assert_no_allocations("a tick with nothing moved", || {
+        set.tick_live(true);
+        native.tick();
+    });
     assert!(native.outbox_mut().is_empty());
 }
 

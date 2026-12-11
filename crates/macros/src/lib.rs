@@ -19,9 +19,9 @@
 //!
 //! `#[commands]` makes the functions of a plugin's impl block the commands
 //! that its page calls, and `#[derive(ValueFields)]` makes a struct of its
-//! `Value<T>` fields the values that its page shows. Use them through
-//! `hapto-host`, where they are documented with examples, because the code
-//! they write names `::hapto_host`.
+//! `Value<T>` and `LiveValue<T>` fields the values that its page shows. Use
+//! them through `hapto-host`, where they are documented with examples,
+//! because the code they write names `::hapto_host`.
 //!
 //! With the `manifest` feature, `manifest_info!` writes a plugin's
 //! `hapto_host::PluginInfo` from the plugin crate's manifest. Use it through
@@ -82,8 +82,8 @@ pub fn commands(attr: TokenStream, item: TokenStream) -> TokenStream {
     commands::expand(attr.into(), item.into()).into()
 }
 
-/// Writes `hapto_host::ValueFields` for a struct of a plugin's `Value<T>`
-/// fields.
+/// Writes `hapto_host::ValueFields` for a struct of a plugin's `Value<T>` and
+/// `LiveValue<T>` fields.
 ///
 /// Documented, with an example, as `hapto_host::ValueFields`.
 #[proc_macro_derive(ValueFields)]

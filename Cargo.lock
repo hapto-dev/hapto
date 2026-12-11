@@ -1387,6 +1387,7 @@ dependencies = [
  "iai-callgrind",
  "loom",
  "proptest",
+ "triple_buffer",
 ]
 
 [[package]]

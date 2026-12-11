@@ -11,6 +11,7 @@
 //! [`Engine::release`] says it may.
 
 mod automation;
+mod blocks;
 #[cfg(hapto_editor)]
 mod editor;
 #[cfg(hapto_exporter)]
@@ -49,6 +50,7 @@ pub(crate) use automation::MAX_SKIPPED_QUEUES;
 #[cfg(all(test, feature = "vst3"))]
 pub(crate) use automation::Point;
 pub(crate) use automation::Points;
+use blocks::Blocks;
 #[cfg(hapto_editor)]
 pub(crate) use editor::{EditorSlot, Opened};
 #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
@@ -438,6 +440,9 @@ impl<P: Plugin, H> Main<P, H> {
 /// - **Blocks.** A block that does not play (no processor, a processor that
 ///   panicked, or one an activation holds) is silence, which the shell
 ///   writes. One that plays answers its last piece's status.
+/// - **Live values** are taken once a tick, the newest that the processor
+///   wrote. While the plugin isn't active, or once no block has played for
+///   half a second ([`Blocks`]), it is each one's resting value.
 /// - **Latency** is told at a tick when it moved since the host last read
 ///   it. Whether an activation counts as read is the shell's
 ///   [`HostLink::ACTIVATION_TELLS_LATENCY`].
@@ -482,6 +487,8 @@ pub(crate) struct Engine<P: Plugin, H> {
     processing: AtomicBool,
     /// A reset asked for, which the next block runs first.
     reset: PendingReset,
+    /// Whether blocks play, which the plugin's live values follow.
+    blocks: Blocks,
     /// Set once the shell released the engine and it leaks: its tick does
     /// nothing more.
     released: AtomicBool,
@@ -626,6 +633,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             answers,
             processing: AtomicBool::new(false),
             reset: PendingReset::new(),
+            blocks: Blocks::default(),
             released: AtomicBool::new(false),
             #[cfg(hapto_native_format)]
             timer_handle: Mutex::new(None),
@@ -849,7 +857,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // session the host loaded since the last tick. Inside the plugin's
         // borrow, as every tick of the parts is.
         if let Some(on_thread) = &main.on_thread {
-            self.guard((), || on_thread.driver.tick());
+            self.guard((), || on_thread.driver.tick_parts());
         }
         let mut audio = Active::new(&mut *plugin, setup, layout, |midi| {
             if midi { MAX_EVENTS } else { 0 }
@@ -941,9 +949,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let _ticking = Clear(&main.ticking);
         match main.plugin.try_borrow_mut() {
             Ok(mut plugin) => {
+                // First, so that the plugin's code reads what the page shows.
+                let playing = main.active.get() && self.blocks.tick();
+                self.set.tick_live(playing);
                 match &main.on_thread {
                     Some(on_thread) => {
-                        on_thread.driver.tick();
+                        on_thread.driver.tick_parts();
                         // The calls run the closures that the plugin's
                         // handles sent, after them.
                         #[cfg(hapto_editor)]

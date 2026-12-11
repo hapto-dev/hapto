@@ -1,6 +1,6 @@
 //! The plugin through the VST3 test host where a host can reach it (audio,
 //! parameters, the saved block), and driven directly where only the plugin's
-//! own code can (the label, undo, MIDI learn).
+//! own code can (the label, the level meter, undo, MIDI learn).
 
 use std::sync::Arc;
 
@@ -239,6 +239,51 @@ fn two_lone_writes_are_two_steps_and_the_labels_sets_between_ticks_are_one() {
     assert_eq!(plugin.label(), "Untitled");
     assert_eq!(plugin.history().undo(), Ok(true));
     assert_eq!(ui.value(gain), 0.0);
+}
+
+#[test]
+fn the_meter_shows_the_peak_of_the_output_since_the_last_tick() {
+    let (params, parts) = Parts::for_plugin::<Gain>().expect("valid declarations");
+    let driver = Driver::of(&parts);
+    let ui = EditorParts::of(&parts).ui().clone();
+    let mut plugin = Gain::new(params, parts);
+    let mut processor = plugin.activate(&ProcessSetup::new(48_000.0, 4, Width::STEREO));
+    let mut midi = MidiList::new();
+    let mut play = |level: f32| {
+        let (mut left, mut right) = ([level; 4], [-level / 2.0; 4]);
+        let mut channels = [&mut left[..], &mut right[..]];
+        let mut out = EventList::with_capacity(0);
+        midi.read(&EventList::with_capacity(0), 4);
+        let audio = Audio::new(&mut channels, 4);
+        processor.process(Block::new(audio, midi.midi(), MidiOut::new(&mut out)));
+    };
+
+    // A peak in an earlier block than the tick's last.
+    play(0.5);
+    play(0.125);
+    driver.tick();
+    assert_eq!(plugin.level(), [0.5, 0.25]);
+    play(0.125);
+    driver.tick();
+    assert_eq!(plugin.level(), [0.125, 0.0625]);
+
+    // The meter shows the output, which the gain has changed.
+    let [gain, bypass] = [GAIN, BYPASS].map(|key| ui.set().id(key).expect("declared"));
+    assert!(ui.write(gain, 6.0));
+    play(0.25);
+    driver.tick();
+    let factor = 10.0_f32.powf(6.0 / 20.0);
+    assert_eq!(plugin.level(), [0.25 * factor, 0.125 * factor]);
+
+    // The bypass plays its input, which the meter shows too.
+    assert!(ui.write(bypass, 1.0));
+    play(0.25);
+    driver.tick();
+    assert_eq!(plugin.level(), [0.25, 0.125]);
+
+    plugin.deactivate(processor);
+    driver.tick();
+    assert_eq!(plugin.level(), [0.0, 0.0]);
 }
 
 #[test]

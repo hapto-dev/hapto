@@ -1,10 +1,11 @@
 // The gain's page: a slider on the gain, which drags it as a user would and
-// whose right-click opens the gain's menu, a field for the plugin's label, a
-// value the plugin binds, a button that arms MIDI learn on the gain, and the
+// whose right-click opens the gain's menu, a meter of the output's level,
+// which the plugin's processor writes, a field for the plugin's label, a value
+// the plugin binds, a button that arms MIDI learn on the gain, and the
 // plugin's version, through the plugin's command.
 
 import { useEffect, useRef, useState } from "react";
-import { useControl } from "@hapto/page";
+import { useControl, useFalling } from "@hapto/page";
 
 import { useCommand, useParam, useValue } from "./generated/hapto";
 
@@ -29,6 +30,27 @@ function GainSlider() {
         <div className="fill" style={{ width: `${gain.value * 100}%` }} />
       </div>
       <output>{gain.text}</output>
+    </div>
+  );
+}
+
+/** One channel of the meter, in dB, which falls by 24 dB a second. */
+function Bar({ name, peak }: { name: string; peak: number }) {
+  const decibels = useFalling(Math.max(-60, 20 * Math.log10(peak)), 24);
+  return <meter aria-label={name} min={-60} max={0} value={decibels} />;
+}
+
+/** The output's peak level, with a bar for each channel. */
+function LevelMeter() {
+  const level = useValue("level");
+  const [left, right] = level.value ?? [0, 0];
+  return (
+    <div className="row">
+      <span className="name">Level</span>
+      <div className="meter">
+        <Bar name="Left" peak={left} />
+        <Bar name="Right" peak={right} />
+      </div>
     </div>
   );
 }
@@ -113,6 +135,7 @@ export function Gain() {
         <Version />
       </header>
       <GainSlider />
+      <LevelMeter />
       <LabelField />
       <LearnButton />
     </main>

@@ -2779,7 +2779,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/macros/src/values/tests.rs`: `each_shape_that_no_struct_of_values_can_have_is_refused_with_its_reason`, `each_field_is_a_value_keyed_by_its_name_raw_or_not`
 - `crates/host/src/lib.rs`: `__private`
 - `crates/host/src/values.rs`: module, `Values`, `Values::NONE`, `Values::fields`, `Values::is_none`, `Values::keys`, `Values::interface`, `Values::bind`, `Holder`, `ValueFields`
-- `crates/host/src/values/private.rs`: module, `Field`, `Field::new`, `BindValue`, `FieldValue`
+- `crates/host/src/values/private.rs`: module, `Field`, `Field::of`, `BindValue`, `FieldValue`
 - test `crates/host/src/values/refusals.rs`: module
 - `crates/host/src/typescript.rs`: module, `page_bindings`, `interface`, `HOOKS`, `RESERVED`, `TypeScript::channel_of`
 - test `crates/host/src/typescript.rs`: `a_type_with_a_name_that_the_bindings_use_is_refused`, `a_type_named_as_one_of_the_page_s_imports_is_declared`
@@ -2912,6 +2912,42 @@ move its line here; when a decision gains code, add one.
 - test `crates/bridge/tests/dispatcher.rs`: `a_value_refreshed_at_each_tick_is_posted_only_as_it_changes`
 - test `crates/host/tests/values.rs`: `new_makes_each_value_at_its_default_in_the_set_that_it_is_given`, `a_type_of_the_plugin_s_may_have_any_short_name`
 - test `crates/host/src/values/refusals.rs`: `NoDefault`
+
+### D140. Values that the processor writes
+
+[Record section](decisions.md#d140-values-that-the-processor-writes)
+
+- `crates/params/src/live.rs`: module, `LiveValue`, `LiveValue::new`, `LiveValue::writer`, `LiveValue::get`, `LiveValue::changes`, `LiveWriter`, `LiveWriter::write`, `LiveWriter::merge`, `LiveWriter::write_max`, `Ticked::tick`, `LiveValues`, `is_itself`, `finite`
+- `crates/params/src/set.rs`: `ParamSet::tick_live`, `ParamSet::live`
+- `crates/audio/src/audio.rs`: `Audio::peaks`, `largest`
+- `crates/audio/src/layout.rs`: `Layout::Peaks`, `Layout::peaks_of`
+- `crates/host/src/engine/blocks.rs`: module, `STOPPED`, `Blocks`
+- `crates/host/src/engine/mod.rs`: `Engine::tick`
+- `crates/host/src/engine/process.rs`: `Engine::play`
+- `crates/host/src/parts.rs`: `Driver::tick`, `Driver::tick_parts`
+- `crates/host/src/values/private.rs`: `BindValue::live_value`, `FieldValue::READ_ONLY`, `Field::of`
+- `crates/host/src/values.rs`: `ValueFields`, `Values::interface`
+- `crates/webview/src/lib.rs`: `Binding`
+- `crates/bridge/src/dispatcher.rs`: `BoundValues::live_value`, `Refusals::read_only_values`, `Unwritten`
+- `page/src/hooks.ts`: `UseLiveValueResult`, `WritableKey`, `Same`, `Writable`
+- `page/src/falling.ts`: `useFalling`
+- test `page/test/falling.test.ts`: `shows a higher level at once`, `falls to a lower level at the rate, though no other level arrives`, `stops drawing once it arrives`, `falls at the rate while its level changes faster than frames are drawn`, `rises at once from a fall, and falls again from there`, `shows a level that isn't finite at once, and any level after it`, `draws nothing once its component is gone`
+- `examples/gain/src/lib.rs`: `GainValues`, `Gain::level`, `GainProcessor`
+- `examples/gain/page/src/Gain.tsx`: `LevelMeter`
+- test `crates/params/src/live.rs`: `a_tick_lets_go_of_each_value_that_has_no_handle_left`
+- test `crates/params/tests/live.rs`: module, `a_tick_takes_the_newest_value_written`, `a_tick_takes_the_largest_value_written_since_the_one_before`, `a_tick_takes_the_largest_of_each_channel`, `a_value_taken_while_the_next_is_merged_is_shown_twice_and_never_lost`, `merge_combines_the_last_value_written_with_the_one_it_is_given`, `a_plain_write_replaces_the_largest_so_far`, `only_a_value_that_differs_counts_as_a_change`, `a_nan_is_the_resting_value_and_counts_as_one_change`, `the_largest_value_is_a_finite_number_whatever_is_written`, `a_nan_is_its_own_channel_s_resting_value_and_leaves_the_others`, `a_resting_value_that_is_a_nan_panics`, `a_dropped_writer_leaves_the_resting_value`, `a_new_writer_replaces_the_one_before_which_may_still_write`, `a_value_rests_while_the_host_runs_no_blocks_and_comes_back_when_it_does`, `each_value_of_a_set_is_taken_while_it_has_a_handle`, `a_writer_goes_to_the_audio_thread_and_a_value_to_any_other`, `no_peak_is_lost_while_another_thread_ticks`
+- test `crates/params/tests/alloc_gate.rs`: `writing_a_live_value_does_not_allocate`
+- test `crates/params/tests/audio_thread.rs`: `a_live_value_is_written_on_the_audio_thread`, `a_live_value_read_is_refused_on_the_audio_thread`, `making_a_live_value_s_writer_is_refused_on_the_audio_thread`, `dropping_a_live_writer_is_refused_on_the_audio_thread`
+- test `crates/audio/tests/audio.rs`: `peaks_are_each_channel_s_largest_magnitude`, `a_nan_is_its_own_channel_s_peak_alone`, `the_peaks_of_no_frames_are_silence_and_of_no_channels_none`
+- test `crates/host/src/engine/blocks.rs`: `blocks_have_stopped_once_none_has_played_for_half_a_second`
+- test `crates/host/src/engine/tests/live_values.rs`: module, `a_tick_takes_the_peak_of_the_blocks_since_the_one_before`, `a_tick_after_a_deactivation_finds_each_value_at_rest`, `an_activation_while_active_shows_what_its_processor_writes`, `the_values_rest_once_the_host_runs_no_block_for_half_a_second`, `the_values_rest_once_the_processor_has_panicked`, `a_tick_inside_another_leaves_a_peak_for_the_next`, `a_tick_that_finds_the_plugin_busy_leaves_a_peak_for_the_next`, `blocks_of_no_frames_count_as_none`, `an_engine_bound_to_no_thread_takes_the_values_too`
+- test `crates/host/tests/values.rs`: `the_bindings_make_each_value_that_the_processor_writes_readonly`, `an_editor_binds_the_values_that_the_processor_writes_with_the_others`, `a_type_that_is_copy_reaches_the_page_as_a_list`, `a_driver_takes_the_live_values_of_a_plugin_that_dropped_its_parts`
+- test `crates/host/src/values/refusals.rs`: `NotCopy`
+- test `crates/bridge/tests/dispatcher.rs`: `a_live_value_reaches_the_page_at_the_tick_and_once_however_often_it_is_written`, `a_live_value_that_hasnt_changed_or_is_a_nan_at_every_tick_posts_nothing`, `a_snapshot_holds_a_live_value_as_the_last_tick_took_it`, `a_set_value_of_a_live_value_stores_nothing_is_counted_and_answered_with_the_value_held`, `a_live_value_bound_under_another_s_key_panics`
+- test `crates/bridge/tests/alloc_gate.rs`: `a_tick_with_nothing_moved_does_not_allocate`
+- test `page/test/types.ts`: `typeChecks`, `read`, `write`
+- test `examples/gain/tests/gain.rs`: `the_meter_shows_the_peak_of_the_output_since_the_last_tick`
+- test `examples/gain/page/src/Gain.test.tsx`: `the meter shows the output's level in each channel, from -60 dB to full scale`, `the meter falls to a lower level, though the plugin sends it once`, `the meter shows silence for a plugin that hasn't sent its level`
 
 ## The page
 

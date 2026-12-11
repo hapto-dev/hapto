@@ -2684,6 +2684,16 @@ place of the source's numbers for the page to put into words.
 A plugin that refreshed its page's values at each tick read each one back,
 compared it and set it, and made each value by hand. Built on 2026-12-10.
 
+### D140. Values that the processor writes
+
+[The decision](decisions.md#d140-values-that-the-processor-writes)
+
+A plugin whose page showed the keys and the pedals that its processor plays
+packed them into atomics at the end of each block, and unpacked and compared
+them at each tick. The first design sent the page the newest value alone, so a
+meter had to keep its own maximum. Before the build, on 2026-12-10, a level
+meter became what the design was for first.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

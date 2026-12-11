@@ -119,3 +119,27 @@ struct NotDerived;
 /// let values = PanelValues::new(&set);
 /// ```
 struct NoDefault;
+
+/// A live value of a type that isn't `Copy`, which the audio thread could
+/// not let go of.
+///
+/// ```compile_fail,E0277
+/// use hapto_host::ValueFields;
+/// use hapto_params::LiveValue;
+///
+/// #[derive(ValueFields)]
+/// struct PanelValues {
+///     keys: LiveValue<Vec<u8>>,
+/// }
+/// ```
+///
+/// ```
+/// use hapto_host::ValueFields;
+/// use hapto_params::LiveValue;
+///
+/// #[derive(ValueFields)]
+/// struct PanelValues {
+///     keys: LiveValue<[u32; 4]>,
+/// }
+/// ```
+struct NotCopy;

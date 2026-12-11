@@ -673,6 +673,8 @@ impl Parts {
 /// ```
 #[derive(Debug, Clone)]
 pub struct Driver {
+    /// The parameter set, whose live values a tick takes.
+    set: Arc<ParamSet>,
     /// What the tick reaches, which the driver keeps alive.
     ticked: Rc<Ticked>,
     /// What other threads send to the instance's main thread.
@@ -716,6 +718,7 @@ impl Driver {
     /// Thread: main.
     pub fn of(parts: &Parts) -> Driver {
         Driver {
+            set: Arc::clone(&parts.set),
             ticked: Rc::clone(&parts.ticked),
             mailbox: Arc::clone(&parts.mailbox),
             heard: Rc::default(),
@@ -945,7 +948,9 @@ impl Driver {
         self.ticked.learn()
     }
 
-    /// Runs one main-thread tick of every part, in the one order that works.
+    /// Takes the newest value that the processor wrote to each
+    /// [`LiveValue`](hapto_params::LiveValue), and then runs one main-thread
+    /// tick of every part, in the one order that works.
     /// It runs none of the closures that the plugin's handles sent, which
     /// [`run_posted`](Self::run_posted) runs.
     ///
@@ -999,6 +1004,13 @@ impl Driver {
     /// alive, or a learn target's code calls [`Parts::learn`] during the
     /// poll.
     pub fn tick(&self) {
+        self.set.tick_live(true);
+        self.tick_parts();
+    }
+
+    /// Ticks the parts as [`tick`](Self::tick) does, for the engine, which
+    /// takes the live values itself, because it knows whether blocks play.
+    pub(crate) fn tick_parts(&self) {
         self.ticked.tick();
     }
 
@@ -1059,6 +1071,7 @@ mod tests {
         let saved = Arc::new(SavedState::new(&set, &session));
         let session = session.take_ui().expect("a new session's first UI handle");
         let driver = Driver {
+            set,
             ticked: Rc::new(Ticked::new(session, saved)),
             mailbox: Arc::new(Mailbox::new::<u32>()),
             heard: Rc::default(),

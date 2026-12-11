@@ -11,6 +11,7 @@ import {
   type ChoiceParam,
   type ContinuousParam,
   type UseCommandResult,
+  type UseLiveValueResult,
   type UseParamResult,
   type UseValueResult,
 } from "../src/hooks";
@@ -28,6 +29,8 @@ interface Commands {
 interface Values {
   label: string;
   view: { zoom: number; tab: "main" | "fx" };
+  readonly level: [number, number];
+  readonly clipped: boolean;
 }
 
 const { useParam, useValue, useEvent, useCommand } = createHooks<Params, Events, Commands, Values>(
@@ -82,6 +85,18 @@ export function typeChecks(): void {
   view.set({ zoom: 2, tab: "fx" });
   // @ts-expect-error a field the value's type does not have
   view.set({ zoom: 2, tab: "fx", extra: true });
+  // A value that the processor writes has no `set`.
+  const level = useValue("level");
+  assertType<Equal<typeof level, UseLiveValueResult<[number, number]>>>();
+  // @ts-expect-error the page can't set it
+  level.set([0, 0]);
+  // @ts-expect-error nor one whose type is a union, as a bool's is
+  useValue("clipped").set(false);
+  // A key that may be either kind's is read and never set.
+  const either = useValue("label" as "label" | "level");
+  assertType<Equal<typeof either, UseLiveValueResult<string | [number, number]>>>();
+  // @ts-expect-error it may be one that the page can't set
+  either.set("Lead");
   // @ts-expect-error typo'd value key
   useValue("lable");
   // @ts-expect-error a parameter id is not a value's key
@@ -114,6 +129,20 @@ export function typeChecks(): void {
   // @ts-expect-error wrong args shape
   void rename.run({ title: "x" });
   assertType<Equal<Awaited<ReturnType<typeof rename.run>>, boolean>>();
+}
+
+// A component that is generic over its value's key reads the value, and sets it
+// where every key that it takes may be set.
+export function read<K extends keyof Values>(key: K): Values[K] | undefined {
+  const result = useValue(key);
+  // @ts-expect-error it may be one that the page can't set
+  void result.set;
+  return result.value;
+}
+export function write<K extends "label" | "view">(key: K, value: Values[K]): Values[K] | undefined {
+  const result = useValue(key);
+  result.set(value);
+  return result.value;
 }
 
 // @ts-expect-error a command map entry must be { args, returns }

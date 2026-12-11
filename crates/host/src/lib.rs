@@ -215,9 +215,10 @@ pub use values::{ValueFields, Values};
 // Inlined: a block's audio is `hapto_audio`'s, shown here as this crate's.
 #[doc(inline)]
 pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
-/// Makes a struct of a plugin's [`Value`](hapto_params::Value)s the values
-/// of its page, each keyed by its field's name, by writing the trait
-/// [`ValueFields`] for it. [`Values`] shows a plugin that names them.
+/// Makes a struct of a plugin's [`Value`](hapto_params::Value)s and
+/// [`LiveValue`](hapto_params::LiveValue)s the values of its page, each keyed
+/// by its field's name, by writing the trait [`ValueFields`] for it.
+/// [`Values`] shows a plugin that names them.
 ///
 /// # Examples
 ///

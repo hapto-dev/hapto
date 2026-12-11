@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use hapto_params::{Gesture, ParamDecl, ParamId, UiParams, Value, Watch};
+use hapto_params::{Gesture, LiveValue, ParamDecl, ParamId, UiParams, Value, Watch};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
@@ -554,18 +554,36 @@ impl std::fmt::Debug for Answer {
 /// What a dispatcher hands each page's call to.
 type Calls = Box<dyn FnMut(Call)>;
 
+/// Why a bound value stored nothing of what the page wrote.
+enum Unwritten {
+    /// The processor writes the value, and the page only reads it.
+    ReadOnly,
+    /// It does not decode to the value's type.
+    Mistyped,
+}
+
 /// A bound value as the registry keeps it, whatever its type: read and
 /// written as JSON.
 trait Bound {
     /// Its change count: one atomic load, no lock.
     fn changes(&self) -> u64;
 
-    /// Its change count and its value as JSON, read under one lock.
+    /// Its change count and its value as JSON, which is at least as new as
+    /// the count.
     fn read(&self) -> (u64, Json);
 
-    /// Stores `value` as the user's write, or returns why it does not decode
-    /// to the value's type, storing nothing.
-    fn write(&self, value: Json) -> Result<(), serde_json::Error>;
+    /// Stores `value` as the user's write, or returns why it stored nothing.
+    fn write(&self, value: Json) -> Result<(), Unwritten>;
+}
+
+/// Returns `value` as the JSON that the page shows.
+fn json<T: Serialize>(value: &T) -> Json {
+    let json = serde_json::to_value(value);
+    debug_assert!(
+        json.is_ok(),
+        "serde cannot write a bound value as JSON: {json:?}"
+    );
+    json.unwrap_or(Json::Null)
 }
 
 impl<T> Bound for Value<T>
@@ -578,17 +596,31 @@ where
 
     fn read(&self) -> (u64, Json) {
         let reading = Value::read(self);
-        let json = serde_json::to_value(&reading.value);
-        debug_assert!(
-            json.is_ok(),
-            "serde cannot write a bound value as JSON: {json:?}"
-        );
-        (reading.changes, json.unwrap_or(Json::Null))
+        (reading.changes, json(&reading.value))
     }
 
-    fn write(&self, value: Json) -> Result<(), serde_json::Error> {
-        self.set(T::deserialize(value)?);
+    fn write(&self, value: Json) -> Result<(), Unwritten> {
+        let value = T::deserialize(value).map_err(|_| Unwritten::Mistyped)?;
+        self.set(value);
         Ok(())
+    }
+}
+
+impl<T> Bound for LiveValue<T>
+where
+    T: Copy + PartialEq + Send + Serialize + 'static,
+{
+    fn changes(&self) -> u64 {
+        LiveValue::changes(self)
+    }
+
+    fn read(&self) -> (u64, Json) {
+        let changes = LiveValue::changes(self);
+        (changes, json(&self.get()))
+    }
+
+    fn write(&self, _value: Json) -> Result<(), Unwritten> {
+        Err(Unwritten::ReadOnly)
     }
 }
 
@@ -613,6 +645,10 @@ where
 /// A plugin that must refuse or change what the page writes keeps a command
 /// for it (`hapto_host::commands`): a bound value stores every write that
 /// decodes.
+///
+/// A [`LiveValue`], which the plugin's processor writes, is bound with
+/// [`live_value`](Self::live_value). The page reads it as it reads the
+/// others, and writes none.
 ///
 /// # Examples
 ///
@@ -660,16 +696,60 @@ impl BoundValues {
     /// # Panics
     ///
     /// When `key` was bound already: give each value its own key.
-    pub fn value<T>(mut self, key: &str, value: &Value<T>) -> Self
+    pub fn value<T>(self, key: &str, value: &Value<T>) -> Self
     where
         T: Clone + Serialize + DeserializeOwned + 'static,
     {
+        self.bound(key, Box::new(value.clone()))
+    }
+
+    /// Binds `value`, which the plugin's processor writes, under `key`: the
+    /// page shows it with `useValue(key)`. A page that writes it anyway
+    /// stores nothing, and [`Refusals::read_only_values`] counts it.
+    ///
+    /// # Panics
+    ///
+    /// When `key` was bound already: give each value its own key.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use hapto_bridge::PROTOCOL_VERSION;
+    /// use hapto_bridge::{BoundValues, Dispatcher};
+    /// use hapto_params::{LiveValue, ParamSet};
+    ///
+    /// let set = ParamSet::from_decls([])?;
+    /// let ui = set.take_ui().expect("the first UI handle");
+    /// let level = LiveValue::new(0.0_f32, &set);
+    /// let values = BoundValues::new().live_value("level", &level);
+    /// let mut native = Dispatcher::new(ui, values, Vec::<String>::new());
+    /// # native.receive(&format!(r#"{{"type":"ready","protocol":{PROTOCOL_VERSION}}}"#));
+    ///
+    /// // The processor writes it, and the tick after sends it to the page.
+    /// let mut writer = level.writer();
+    /// writer.write_max(0.5);
+    /// # set.tick_live(true);
+    /// native.tick();
+    /// assert_eq!(
+    ///     native.outbox_mut().last().map(String::as_str),
+    ///     Some(r#"{"type":"value","state":{"key":"level","value":0.5}}"#),
+    /// );
+    /// # Ok::<(), hapto_params::DeclError>(())
+    /// ```
+    pub fn live_value<T>(self, key: &str, value: &LiveValue<T>) -> Self
+    where
+        T: Copy + PartialEq + Send + Serialize + 'static,
+    {
+        self.bound(key, Box::new(value.clone()))
+    }
+
+    fn bound(mut self, key: &str, value: Box<dyn Bound>) -> Self {
         assert!(
             !self.by_key.contains_key(key),
             "the value {key:?} is bound twice: give each value its own key"
         );
         self.by_key.insert(key.to_owned(), self.bound.len());
-        self.bound.push((key.to_owned(), Box::new(value.clone())));
+        self.bound.push((key.to_owned(), value));
         self
     }
 
@@ -723,6 +803,9 @@ pub struct Refusals {
     /// Value writes whose value does not decode to the bound value's type,
     /// each storing nothing and answered with the value the plugin holds.
     pub mistyped_values: u64,
+    /// Value writes that name a value which the plugin's processor writes,
+    /// each storing nothing and answered with the value the plugin holds.
+    pub read_only_values: u64,
 }
 
 /// One listed parameter as the page sees it.
@@ -769,7 +852,8 @@ struct Shown {
 ///   `enter` whose text does not read as a value writes nothing.
 /// - **Values.** A `setValue` stores the value of its key from [`BoundValues`]
 ///   as the user's write, through [`Value::set`], when it decodes to the
-///   value's type, and is answered with the value's state, stored or not.
+///   value's type, and is answered with the value's state, stored or not. One
+///   that names a [`LiveValue`] stores nothing.
 /// - **Calls.** An `invoke` goes to the plugin's side as a [`Call`]
 ///   ([`with_calls`](Self::with_calls)), and the tick after its [`Answer`]
 ///   arrives posts the result, after the tick's changes. A result for a page
@@ -784,9 +868,9 @@ struct Shown {
 ///   value, and no allocation.
 /// - **Refusals.** A message that does not decode, and a write that names a
 ///   key the plugin does not list or bind, are dropped unanswered; a value
-///   write that does not decode stores nothing and is answered. Each is
-///   counted in [`refusals`](Self::refusals). Nothing the page sends makes it
-///   panic.
+///   write that does not decode, or that names a [`LiveValue`], stores
+///   nothing and is answered. Each is counted in
+///   [`refusals`](Self::refusals). Nothing the page sends makes it panic.
 ///
 /// [`end_session`](Self::end_session), or dropping it, ends the page
 /// session, closing the gestures still open, as an editor does when it
@@ -1277,16 +1361,18 @@ impl<O: Outbox> Dispatcher<O> {
         self.post_state(index);
     }
 
-    /// Stores what the page wrote to the value `key` names, when it decodes,
-    /// and answers with the value's state; a key nothing was bound under is
-    /// dropped unanswered. Both refusals are counted.
+    /// Stores what the page wrote to the value `key` names, when the page may
+    /// write it and it decodes, and answers with the value's state; a key
+    /// nothing was bound under is dropped unanswered. Each refusal is counted.
     fn set_value(&mut self, key: &str, value: Json) {
         let Some(&index) = self.value_keys.get(key) else {
             self.refusals.unknown_values += 1;
             return;
         };
-        if self.values[index].value.write(value).is_err() {
-            self.refusals.mistyped_values += 1;
+        match self.values[index].value.write(value) {
+            Ok(()) => {}
+            Err(Unwritten::ReadOnly) => self.refusals.read_only_values += 1,
+            Err(Unwritten::Mistyped) => self.refusals.mistyped_values += 1,
         }
         self.post_value(index);
     }

@@ -1,7 +1,9 @@
 //! The values that a plugin's page shows and writes: state that is not a
 //! parameter, such as a label or a status, held in a
 //! [`Value`](hapto_params::Value) and shown on the page as it is, whatever
-//! changed it. The plugin holds them in a struct that derives
+//! changed it. What the processor shows the page, such as a level, is held in
+//! a [`LiveValue`](hapto_params::LiveValue), which the page only reads. The
+//! plugin holds them in a struct that derives
 //! [`ValueFields`] and names it in [`Plugin::VALUES`](crate::Plugin::VALUES),
 //! and its editor binds the struct. The standalone app writes the page's
 //! TypeScript for the values from the same struct.
@@ -115,12 +117,13 @@ impl Values {
     /// Returns the interface `Values`, and collects in `types` the
     /// declarations of the types that it names.
     pub(crate) fn interface(&self, types: &mut TypeScript) -> String {
-        let members = self
-            .fields
-            .iter()
-            .map(|field| (field.key, field.docs, (field.typescript)(types)));
+        let members = self.fields.iter().map(|field| {
+            let readonly = if field.read_only { "readonly " } else { "" };
+            let key = format!("{readonly}{}", field.key);
+            (key, field.docs, (field.typescript)(types))
+        });
         interface(
-            "The plugin's values, by key: what `useValue` reads and writes.",
+            "The plugin's values, by key, for `useValue`. The page can't set a `readonly` one.",
             "Values",
             members,
         )
@@ -158,16 +161,23 @@ impl std::fmt::Debug for Values {
     }
 }
 
-/// A struct of a plugin's [`Value`](hapto_params::Value)s, each a value of
-/// its page keyed by its field's name.
+/// A struct of the values of a plugin's page, each keyed by its field's
+/// name.
 ///
-/// Derive it with `#[derive(hapto_host::ValueFields)]`, never by hand.
+/// Derive it with `#[derive(hapto_host::ValueFields)]`, never by hand. Each
+/// field is one of two types:
 ///
-/// Each field is a `Value<T>` whose `T` implements `Clone`, `Serialize`,
-/// `DeserializeOwned` and `ts_rs::TS`, so that the page reads and writes it
-/// as JSON and its TypeScript names its type. The first paragraph of a
-/// field's doc comment is the doc comment of its key in TypeScript. Where
-/// each `T` implements `Default` too, [`new`](Self::new) makes the struct.
+/// - A [`Value<T>`](hapto_params::Value), which the page reads and writes as
+///   JSON. Its `T` implements `Clone`, `Serialize`, `DeserializeOwned` and
+///   `ts_rs::TS`.
+/// - A [`LiveValue<T>`](hapto_params::LiveValue), such as a level, which the
+///   plugin's processor writes and the page only reads, so its key is
+///   `readonly` in TypeScript. Its `T` implements `Copy`, `PartialEq`, `Send`,
+///   `Serialize` and `ts_rs::TS`.
+///
+/// The first paragraph of a field's doc comment is the doc comment of its key
+/// in TypeScript. Where each `T` implements `Default` too, [`new`](Self::new)
+/// makes the struct.
 ///
 /// The derive refuses a generic struct, because the page's TypeScript names
 /// each value's type, and an enum or a struct without named fields, because
@@ -200,10 +210,52 @@ impl std::fmt::Debug for Values {
 ///
 /// assert_eq!(keys::<PanelValues>(), ["title", "held"]);
 /// ```
+///
+/// What a synth's processor shows its page. A live value's type is `Copy`, so
+/// the keys held down are a bit each, which the page gets as a list of key
+/// numbers. serde writes no array longer than 32, so a spectrum's bins are
+/// written as a list too:
+///
+/// ```
+/// use hapto_host::ValueFields;
+/// use hapto_params::LiveValue;
+/// use serde::{Serialize, Serializer};
+/// use ts_rs::TS;
+///
+/// #[derive(ValueFields)]
+/// struct SynthValues {
+///     /// The keys held down.
+///     keys: LiveValue<Keys>,
+///     spectrum: LiveValue<Spectrum>,
+/// }
+///
+/// #[derive(Clone, Copy, PartialEq, TS)]
+/// #[ts(as = "Vec<u8>")]
+/// struct Keys(u128);
+///
+/// impl Serialize for Keys {
+///     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+///         serializer.collect_seq((0..128_u8).filter(|key| self.0 >> key & 1 == 1))
+///     }
+/// }
+///
+/// #[derive(Clone, Copy, PartialEq, TS)]
+/// #[ts(as = "Vec<f32>")]
+/// struct Spectrum([f32; 256]);
+///
+/// impl Serialize for Spectrum {
+///     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+///         self.0.as_slice().serialize(serializer)
+///     }
+/// }
+/// # assert_eq!(hapto_host::Values::fields::<SynthValues>().keys().count(), 2);
+/// # let down = serde_json::to_value(Keys(1 << 60 | 1 << 127));
+/// # assert_eq!(down.ok(), Some(serde_json::json!([60, 127])));
+/// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't derive `ValueFields`",
     label = "a struct that derives `ValueFields` goes here",
-    note = "derive it on the struct of the plugin's `Value<T>` fields: \
+    note = "derive it on the struct of the plugin's `Value<T>` and `LiveValue<T>` fields: \
             `#[derive(hapto_host::ValueFields)]`"
 )]
 pub trait ValueFields: 'static {

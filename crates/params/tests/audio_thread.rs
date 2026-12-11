@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use hapto_params::{Kind, List, ParamDecl, ParamSet, ParamSetBuilder, Value, audio_thread};
+use hapto_params::{
+    Kind, List, LiveValue, ParamDecl, ParamSet, ParamSetBuilder, Value, audio_thread,
+};
 
 fn set() -> Arc<ParamSet> {
     let mut builder = ParamSetBuilder::new();
@@ -44,6 +46,9 @@ fn every_checked_call_is_silent_off_the_audio_thread() {
     let list = List::new(vec![1_i32], &set);
     list.push(2);
     assert_eq!(list.len(), 2);
+    let level = LiveValue::new(0.0_f32, &set);
+    drop(level.writer());
+    assert_eq!(level.get(), 0.0);
     drop(set.clock().reader().hold_loads());
     set.program().load().restore(id, 1.0);
     let ui = set.take_ui().expect("the first UI handle");
@@ -84,6 +89,50 @@ mod debug_checks {
         let value = Value::new(1_i32, &set);
         let _audio = audio_thread::enter();
         let _ = value.get();
+    }
+
+    #[test]
+    fn a_live_value_is_written_on_the_audio_thread() {
+        let set = set();
+        let level = LiveValue::new(0.0_f32, &set);
+        let mut writer = level.writer();
+        let audio = audio_thread::enter();
+        writer.write(0.5);
+        writer.write_max(0.75);
+        writer.merge(0.25, f32::max);
+        drop(audio);
+        set.tick_live(true);
+        assert_eq!(level.get(), 0.75);
+    }
+
+    #[test]
+    #[should_panic(expected = "a Value call must not run on the audio thread")]
+    fn a_live_value_read_is_refused_on_the_audio_thread() {
+        let set = set();
+        let level = LiveValue::new(0.0_f32, &set);
+        let _audio = audio_thread::enter();
+        let _ = level.get();
+    }
+
+    #[test]
+    #[should_panic(expected = "LiveValue::writer must not run on the audio thread")]
+    fn making_a_live_value_s_writer_is_refused_on_the_audio_thread() {
+        let set = set();
+        let level = LiveValue::new(0.0_f32, &set);
+        let audio = audio_thread::enter();
+        let writer = level.writer();
+        drop(audio);
+        drop(writer);
+    }
+
+    #[test]
+    #[should_panic(expected = "dropping a LiveWriter must not run on the audio thread")]
+    fn dropping_a_live_writer_is_refused_on_the_audio_thread() {
+        let set = set();
+        let level = LiveValue::new(0.0_f32, &set);
+        let writer = level.writer();
+        let _audio = audio_thread::enter();
+        drop(writer);
     }
 
     #[test]

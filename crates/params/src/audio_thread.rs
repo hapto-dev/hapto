@@ -1,9 +1,9 @@
 //! A debug-build mark for "this thread is the audio thread".
 //!
 //! Some calls must never run on the audio thread, since they lock or
-//! allocate, and three types must never be dropped there: [`AudioParams`],
-//! [`HostEventDrain`] and learn's `LearnAudio`. They are `Send` and `Sync`, so
-//! the compiler cannot say so. Each such call, `Value::set` to
+//! allocate, and four types must never be dropped there: [`AudioParams`],
+//! [`HostEventDrain`], [`LiveWriter`] and learn's `LearnAudio`. They are
+//! `Send`, so the compiler cannot say so. Each such call, `Value::set` to
 //! `Session::save`, asserts with [`assert_not_here`] that the thread holds no
 //! mark from [`enter`].
 //!
@@ -14,6 +14,7 @@
 //!
 //! [`AudioParams`]: crate::AudioParams
 //! [`HostEventDrain`]: crate::HostEventDrain
+//! [`LiveWriter`]: crate::LiveWriter
 
 use std::marker::PhantomData;
 

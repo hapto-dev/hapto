@@ -11,6 +11,8 @@ export function typeChecks(): void {
   label.set("Lead");
   // @ts-expect-error a label is text
   label.set(7);
+  // @ts-expect-error a value that the processor writes, which the page can't set
+  useValue("level").set([0, 0]);
   // @ts-expect-error a value that the plugin's `GainValues` doesn't have
   useValue("name");
   // @ts-expect-error a command that the plugin doesn't have

@@ -196,6 +196,7 @@ name = "hapto-params"
 version = "0.1.0"
 dependencies = [
  "loom",
+ "triple_buffer",
 ]
 
 [[package]]

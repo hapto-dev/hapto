@@ -23,6 +23,7 @@ derive = ["dep:hapto-macros"]
 
 [dependencies]
 hapto-macros = { workspace = true, optional = true }
+triple_buffer.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

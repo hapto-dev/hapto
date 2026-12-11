@@ -2,11 +2,12 @@
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { clearMocks, mockWebView, type MockOptions, type MockWebView } from "@hapto/page/mocks";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { Gain } from "./Gain";
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   clearMocks();
 });
@@ -40,6 +41,32 @@ test("shows the gain, the label and the plugin's version", async () => {
   await renderGain({ params: { gain: { normalized: 0.5, text: "-24.0 dB" } }, values: { label: "Lead" } });
   expect(screen.getByText("-24.0 dB")).toBeTruthy();
   expect(labelField()).toHaveProperty("value", "Lead");
+});
+
+/** The level that each bar of the meter shows, in dB, left then right. */
+const levels = () => ["Left", "Right"].map((name) => screen.getByRole<HTMLMeterElement>("meter", { name }).value);
+
+test("the meter shows the output's level in each channel, from -60 dB to full scale", async () => {
+  const { plugin } = await renderGain({ values: { level: [0.1, 0] } });
+  expect(levels()).toEqual([-20, -60]);
+  act(() => plugin.value("level", [2, 0.1]));
+  expect(levels()).toEqual([0, -20]);
+});
+
+test("the meter falls to a lower level, though the plugin sends it once", async () => {
+  const { plugin } = await renderGain({ values: { level: [1, 1] } });
+  vi.useFakeTimers();
+  act(() => plugin.value("level", [0, 0.1]));
+  expect(levels()).toEqual([0, 0]);
+  act(() => vi.advanceTimersByTime(500));
+  for (const level of levels()) expect(level).toBeCloseTo(-12, 0);
+  act(() => vi.advanceTimersByTime(3000));
+  expect(levels()).toEqual([-60, -20]);
+});
+
+test("the meter shows silence for a plugin that hasn't sent its level", async () => {
+  await renderGain({});
+  expect(levels()).toEqual([-60, -60]);
 });
 
 test("Learn arms learn on the gain, and shows the state that the plugin reports", async () => {

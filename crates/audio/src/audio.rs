@@ -184,11 +184,7 @@ impl<'a, L: Layout> Audio<'a, L> {
     /// Each channel, as a slice: an array in a [`Bus`](crate::layout::Bus),
     /// so it destructures, and an iterator in [`AnyLayout`].
     pub fn channels(&self) -> L::Channels<'_> {
-        let mut lent: [&[f32]; MAX_CHANNELS] = Default::default();
-        for (slot, channel) in lent.iter_mut().zip(&self.channels) {
-            *slot = channel;
-        }
-        L::channels_of(lent, self.count)
+        L::channels_of(self.slices(), self.count)
     }
 
     /// Each channel, as a slice, so every slice method in std applies. In a
@@ -285,17 +281,32 @@ impl<'a, L: Layout> Audio<'a, L> {
     /// The largest magnitude of any sample, 0 for silence. It is NaN if any
     /// sample is, so output a filter broke never reads as a level.
     pub fn peak(&self) -> f32 {
-        self.channels()
-            .into_iter()
-            .flatten()
-            .fold(0.0, |peak: f32, sample| {
-                let magnitude = sample.abs();
-                if magnitude > peak || magnitude.is_nan() {
-                    magnitude
-                } else {
-                    peak
-                }
-            })
+        largest(self.channels().into_iter().flatten())
+    }
+
+    /// The largest magnitude of any sample of each channel, as
+    /// [`peak`](Self::peak) gives it for all of them. A level meter writes
+    /// them with `LiveWriter::write_max`, in `hapto-params`.
+    ///
+    /// In a [`Bus`](crate::layout::Bus) it is an array of the bus's channels.
+    /// In [`AnyLayout`] it is an array of [`MAX_CHANNELS`], with 0 for each
+    /// channel past the audio's count. A meter takes the ones it shows, as in
+    /// `let [left, right, ..] = audio.peaks();`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_audio::AudioBuf;
+    /// use hapto_audio::layout::Stereo;
+    ///
+    /// let mut buffer = AudioBuf::<Stereo>::new(4);
+    /// for [left, right] in buffer.audio().frames_mut() {
+    ///     (*left, *right) = (0.25, -0.5);
+    /// }
+    /// assert_eq!(buffer.audio().peaks(), [0.25, 0.5]);
+    /// ```
+    pub fn peaks(&self) -> L::Peaks {
+        L::peaks_of(self.slices(), |channel| largest(channel))
     }
 
     /// The same audio, lent again in [`AnyLayout`]: for code written to run
@@ -356,6 +367,16 @@ impl<'a, L: Layout> Audio<'a, L> {
 }
 
 impl<L: Layout> Audio<'_, L> {
+    /// Every channel, to read; the first `count` are the channels, and the
+    /// rest are empty.
+    fn slices(&self) -> [&[f32]; MAX_CHANNELS] {
+        let mut slices: [&[f32]; MAX_CHANNELS] = Default::default();
+        for (slot, channel) in slices.iter_mut().zip(&self.channels) {
+            *slot = channel;
+        }
+        slices
+    }
+
     /// Every channel, lent again for as long as `self` is borrowed; the
     /// first `count` are the channels.
     fn lend(&mut self) -> [&mut [f32]; MAX_CHANNELS] {
@@ -365,6 +386,18 @@ impl<L: Layout> Audio<'_, L> {
         }
         lent
     }
+}
+
+/// The largest magnitude among `samples`, 0 for none, and NaN if any is NaN.
+fn largest<'a>(samples: impl IntoIterator<Item = &'a f32>) -> f32 {
+    samples.into_iter().fold(0.0, |peak: f32, sample| {
+        let magnitude = sample.abs();
+        if magnitude > peak || magnitude.is_nan() {
+            magnitude
+        } else {
+            peak
+        }
+    })
 }
 
 impl<L: Layout> fmt::Debug for Audio<'_, L> {

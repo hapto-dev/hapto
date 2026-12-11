@@ -28,10 +28,12 @@ use crate::mailbox::{Mailbox, Returned};
 /// page reloaded. A send then succeeds and the message is dropped, as Tauri
 /// drops one for a closed window, so `?` on a send never stops work that the
 /// plugin keeps. [`is_closed`](Self::is_closed) says that the page is gone,
-/// for a stream that lives past the call, such as a meter, which a plugin
+/// for a stream that lives past the call, such as a log, which a plugin
 /// writes as a plain command that keeps its channel and sends from
 /// [`Plugin::idle`](crate::Plugin::idle). A send fails only once the
-/// instance has ended, or for a message that doesn't encode.
+/// instance has ended, or for a message that doesn't encode. A level meter
+/// needs no channel, because its processor writes a
+/// [`LiveValue`](hapto_params::LiveValue).
 ///
 /// # Examples
 ///

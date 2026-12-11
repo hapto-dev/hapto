@@ -201,6 +201,35 @@ fn peak_is_nan_when_a_sample_is() {
 }
 
 #[test]
+fn peaks_are_each_channel_s_largest_magnitude() {
+    let mut buffer = counting(3);
+    let mut audio = buffer.audio();
+    audio.apply_gain(-1.0);
+    assert_eq!(audio.peaks(), [2.0, 12.0]);
+    // Any layout has room for the widest bus, and 0 past its channels.
+    let peaks = audio.as_any_layout().peaks();
+    assert_eq!(peaks[..2], [2.0, 12.0]);
+    assert_eq!(peaks[2..], [0.0; MAX_CHANNELS - 2]);
+}
+
+#[test]
+fn a_nan_is_its_own_channel_s_peak_alone() {
+    let mut buffer = counting(3);
+    let mut audio = buffer.audio();
+    let [left, _] = audio.channels_mut();
+    left[1] = f32::NAN;
+    let [left, right] = audio.peaks();
+    assert!(left.is_nan());
+    assert_eq!(right, 12.0);
+}
+
+#[test]
+fn the_peaks_of_no_frames_are_silence_and_of_no_channels_none() {
+    assert_eq!(counting(0).audio().peaks(), [0.0, 0.0]);
+    assert_eq!(AudioBuf::<NoAudio>::new(4).audio().peaks(), []);
+}
+
+#[test]
 fn a_typed_layout_lends_its_audio_to_code_for_any_layout() {
     let mut buffer = counting(2);
     let mut audio = buffer.audio();

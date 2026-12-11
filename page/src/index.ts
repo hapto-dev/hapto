@@ -3,6 +3,7 @@ export { createClient } from "./client";
 export type { BoundParam, BoundValue, Client } from "./client";
 export { useControl } from "./control";
 export type { ControlOptions, ControlProps } from "./control";
+export { useFalling } from "./falling";
 export type { ParamMenuItem } from "./menu";
 export { createHooks, webviewHooks } from "./hooks";
 export type {
@@ -17,6 +18,7 @@ export type {
   ParamInfo,
   ParamMap,
   UseCommandResult,
+  UseLiveValueResult,
   UseParamBase,
   UseParamResult,
   UseValueResult,
