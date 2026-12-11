@@ -2587,8 +2587,8 @@ To confirm, the choices made beyond the owner's for the parts that the driver
 keeps:
 
 - the run-time `Maker` and the editor's parts linked to the parts weakly,
-  because learn's targets may keep a `Maker`, and the editor's parts are made
-  before learn is
+  because learn, which the parts own, may own a target that keeps either one,
+  and a strong link would then keep the parts alive for good
 - what counts as work for the C interface's refusal: learn or undo turned on,
   a saved value, or a parameter made at run time
 
