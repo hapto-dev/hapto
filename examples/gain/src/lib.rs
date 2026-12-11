@@ -1,6 +1,6 @@
 //! The example gain: a gain in dB, a bypass, a mode with three names, a label
-//! that is saved and undoable, and a gain that a MIDI controller can be
-//! learned to.
+//! that is saved and undoable, a level meter, and a gain that a MIDI
+//! controller can be learned to.
 //!
 //! It shows a plugin that uses the parts Hapto builds for it: parameters,
 //! saved state, undo, the session, learn and the VST3 and Audio Units
@@ -18,11 +18,11 @@ hapto_host::export_au!(Gain);
 
 use hapto_host::layout::Stereo;
 use hapto_host::{
-    Block, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Size,
-    Status, ValueFields, Values,
+    Audio, Block, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup,
+    Processor, Size, Status, ValueFields, Values,
 };
 use hapto_learn::Config;
-use hapto_params::{Bool, Changes, Choice, Choices, Float, Params, Value};
+use hapto_params::{Bool, Changes, Choice, Choices, Float, LiveValue, LiveWriter, Params, Value};
 use hapto_undo::{Bound, History};
 
 const LABEL_KEY: &str = "label";
@@ -68,6 +68,8 @@ struct GainValues {
     /// The instance's name, which the page renames. It is saved, and a rename
     /// is one undo step.
     label: Value<String>,
+    /// The output's peak level, left and right, where 1 is full scale.
+    level: LiveValue<[f32; 2]>,
 }
 
 /// The commands that the page calls, which run at the plugin's next tick,
@@ -90,6 +92,12 @@ impl Gain {
     /// next tick.
     pub fn set_label(&self, label: &str) {
         self.values.label.set(label.to_owned());
+    }
+
+    /// The output's peak level, left and right, as the page's meter shows
+    /// it.
+    pub fn level(&self) -> [f32; 2] {
+        self.values.level.get()
     }
 
     /// The undo history of the parameters and the label.
@@ -120,24 +128,26 @@ impl Plugin for Gain {
             .saved_value(LABEL_KEY, DEFAULT_LABEL.to_owned())
             .expect("a free key");
         history.enroll(&label, "Rename").expect("a new value");
+        let level = LiveValue::new([0.0, 0.0], parts.set());
 
         // Hapto keeps the parts for the instance's life, so the gain keeps
         // only the handles that it reads.
         Gain {
             params,
             history,
-            values: GainValues { label },
+            values: GainValues { label, level },
         }
     }
 
     fn activate(&mut self, _setup: &ProcessSetup) -> GainProcessor {
-        GainProcessor::new(self.params.clone())
+        GainProcessor::new(self.params.clone(), self.values.level.writer())
     }
 
     /// The page: a slider on the gain, whose menu has Learn and Forget, a
-    /// field for the label, a button that arms MIDI learn on the gain, and
-    /// the plugin's version, through the plugin's command. Its source is
-    /// `page/`, a Vite and React app, and `build.rs` embeds it.
+    /// meter of the output's level, a field for the label, a button that arms
+    /// MIDI learn on the gain, and the plugin's version, through the plugin's
+    /// command. Its source is `page/`, a Vite and React app, and `build.rs`
+    /// embeds it.
     ///
     /// The page binds the plugin's values, so it shows the label a load or an
     /// undo brings, and a rename from the page is the user's write, which undo
@@ -146,7 +156,7 @@ impl Plugin for Gain {
         hapto_webview::page!(parts)
             .with_size(Size {
                 width: 420,
-                height: 260,
+                height: 300,
             })
             .values(&self.values)
             .into_editor()
@@ -162,16 +172,19 @@ pub struct GainProcessor {
     gain: f32,
     mode: Mode,
     bypassed: bool,
+    /// Shows the output's level on the page's meter.
+    level: LiveWriter<[f32; 2]>,
 }
 
 impl GainProcessor {
-    fn new(params: GainParams) -> Self {
+    fn new(params: GainParams, level: LiveWriter<[f32; 2]>) -> Self {
         let mut processor = GainProcessor {
             params,
             changes: Changes::new(),
             gain: 1.0,
             mode: Mode::Clean,
             bypassed: false,
+            level,
         };
         processor.retune();
         processor
@@ -187,18 +200,11 @@ impl GainProcessor {
         self.mode = mode.get();
         self.bypassed = bypass.get();
     }
-}
 
-impl Processor for GainProcessor {
-    type Layout = Stereo;
-
-    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
-        self.retune();
-        if self.bypassed {
-            return Status::Continue;
-        }
+    /// Plays the gain and the mode.
+    fn apply(&self, audio: &mut Audio<'_, Stereo>) {
         let (gain, mode) = (self.gain, self.mode);
-        for channel in block.audio.channels_mut() {
+        for channel in audio.channels_mut() {
             for sample in channel {
                 *sample = match mode {
                     Mode::Clean => *sample * gain,
@@ -207,6 +213,18 @@ impl Processor for GainProcessor {
                 };
             }
         }
+    }
+}
+
+impl Processor for GainProcessor {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        self.retune();
+        if !self.bypassed {
+            self.apply(&mut block.audio);
+        }
+        self.level.write_max(block.audio.peaks());
         Status::Continue
     }
 }

@@ -2,7 +2,8 @@
 
 This guide walks through [`examples/gain`](../examples/gain/src/lib.rs), a
 stereo gain that uses the parts of Hapto most plugins need: parameters, saved
-state, undo, a value that is not a parameter, MIDI learn, and the VST3 export.
+state, undo, a value that is not a parameter, MIDI learn, a level meter, and the
+VST3 export.
 It leaves one thing out: nothing smooths its gain. Its editor, a page in the
 host's window, comes last. Read it beside the source,
 which fits one sitting. The guide follows the order in which you would write
@@ -171,10 +172,10 @@ fails that build with the reason, in any test.
 events. The processor names its channels as a type, its
 [layout](../crates/audio/src/layout.rs). The gain is `Stereo`, a `Bus` of two
 channels in and two out, so its audio always holds two, and its loop walks
-them with `block.audio.channels_mut()`, with no index or frame count. In a
-`Bus` the channels are an array, so `let [left, right] =
-block.audio.channels_mut()` would name each. A plugin that runs at several
-widths takes `AnyLayout` and lists them in its `INFO`:
+them with `audio.channels_mut()`, with no index or frame count. In a `Bus` the
+channels are an array, so `let [left, right] = audio.channels_mut()` would name
+each. A plugin that runs at several widths takes `AnyLayout` and lists them in
+its `INFO`:
 
 ```rust
 impl Processor for GainProcessor {
@@ -223,9 +224,12 @@ nothing the audio thread touches is allocated in a block:
 
 ```rust
 fn activate(&mut self, _setup: &ProcessSetup) -> GainProcessor {
-    GainProcessor::new(self.params.clone())
+    GainProcessor::new(self.params.clone(), self.values.level.writer())
 }
 ```
+
+The processor gets a clone of the parameters, and the writer of [the level
+meter](#a-level-meter).
 
 The host saves and loads through the saved state in the parts, on threads of
 its own, without touching the plugin. The saved block is JSON: Hapto's version
@@ -453,8 +457,8 @@ cargo test -p hapto-example-gain
 ## 9. A page in the host's window
 
 The gain's editor is a page: a slider on the gain, which the page draws on
-`useControl`, a field for the label, a Learn button and
-the plugin's version, a small Vite and React app in
+`useControl`, a meter of the output's level, a field for the label, a Learn
+button and the plugin's version, a small Vite and React app in
 [`examples/gain/page`](../examples/gain/page/src/Gain.tsx) on the `@hapto/page`
 hooks. The page imports them from bindings that the gain's standalone app
 writes from the gain's code, for `cargo hapto` (section 11), so they are typed
@@ -484,7 +488,7 @@ fn editor(&mut self, parts: &EditorParts) -> Option<Box<dyn Editor>> {
     hapto_webview::page!(parts)
         .with_size(Size {
             width: 420,
-            height: 260,
+            height: 300,
         })
         .values(&self.values)
         .into_editor()
@@ -501,6 +505,8 @@ struct GainValues {
     /// The instance's name, which the page renames. It is saved, and a rename
     /// is one undo step.
     label: Value<String>,
+    /// The output's peak level, left and right, where 1 is full scale.
+    level: LiveValue<[f32; 2]>,
 }
 ```
 
@@ -510,7 +516,7 @@ The plugin names the struct in its `impl Plugin`:
 const VALUES: Values = Values::fields::<GainValues>();
 ```
 
-`values` binds the field for the page. The label is the same value that
+`values` binds each field for the page. The label is the same value that
 the plugin saves and undo records, which the page reads with
 `useValue("label")`. The page shows
 it as the plugin holds it, whatever changed it, a load or an undo included,
@@ -667,6 +673,78 @@ Library in the page's `devDependencies`, a `test` script that runs
 `vitest run`, `test: { environment: "jsdom" }` in `vite.config.ts`, and the
 components in a module of their own, which `main.tsx` mounts.
 [Testing a page](../page/README.md#testing-a-page) has the details.
+
+### A level meter
+
+The level is a [`LiveValue`](../crates/params/src/live.rs), which the processor
+writes and the page only reads. `new` makes it at silence:
+
+```rust
+let level = LiveValue::new([0.0, 0.0], parts.set());
+```
+
+Each activation's processor takes a writer of its own, as `activate` in
+[section 3](#3-the-plugin-and-its-parts) shows, and writes each channel's peak
+at the end of each block:
+
+```rust
+self.level.write_max(block.audio.peaks());
+```
+
+The page gets the level at each tick, about 60 times a second, and several
+blocks may run between two ticks. So `write_max` keeps the largest level of
+each channel until a tick has taken it, and a short peak always shows. The
+processor writes it in every block, even one that the bypass plays, because the
+page goes on showing the last value written. The write never waits or
+allocates, whether or not a page is open. The meter falls to silence once the
+host deactivates the plugin or stops running its blocks.
+
+The page reads it with `useValue`, whose result has no `set` here, because the
+bindings declare the level `readonly`. A component of its own draws it, so that
+no other part of the page renders again at each tick. `useFalling` lets each bar
+rise at once and fall gradually, as a meter does:
+
+```tsx
+/** One channel of the meter, in dB, which falls by 24 dB a second. */
+function Bar({ name, peak }: { name: string; peak: number }) {
+  const decibels = useFalling(Math.max(-60, 20 * Math.log10(peak)), 24);
+  return <meter aria-label={name} min={-60} max={0} value={decibels} />;
+}
+
+/** The output's peak level, with a bar for each channel. */
+function LevelMeter() {
+  const level = useValue("level");
+  const [left, right] = level.value ?? [0, 0];
+  return (
+    <div className="row">
+      <span className="name">Level</span>
+      <div className="meter">
+        <Bar name="Left" peak={left} />
+        <Bar name="Right" peak={right} />
+      </div>
+    </div>
+  );
+}
+```
+
+A level that hasn't changed sends no message. So code that lowers the meter a
+little as each value arrives, as a JUCE editor's timer does, would stop partway
+down. `useFalling` draws the fall itself.
+
+Other values go the same way. `write` sends the newest, such as the keys that a
+synth holds down, and `merge` combines what several blocks wrote, as
+[`LiveWriter`](../crates/params/src/live.rs)'s docs show. A live value's type is
+`Copy`, so the keys are a bit each, which the page gets as a list of key
+numbers. [`ValueFields`](../crates/host/src/values.rs)'s docs show how, and a
+spectrum.
+
+To keep a reading, such as a clip light that stays lit until it is clicked, read
+the level in `idle` and store what it shows in a value of its own. The gain
+could hold a `clipped: Value<bool>` beside the level. Its `idle` would call
+`self.values.clipped.set_if_changed(true)` when `self.values.level.get()` has a
+peak above 1, and the page would call `clipped.set(false)` when the light is
+clicked. Each tick takes the level before it runs `idle`, and the level is the
+largest since the tick before, so no clip is missed.
 
 ## 10. Build and bundle the module
 

@@ -23,7 +23,8 @@
 //!   [`ParamSet::bind`] makes one from a table's key. [`Changes`] tells the
 //!   audio thread when any of a group moved.
 //! - [`Value`] and [`List`] hold plugin state that is not a parameter, and
-//!   undo enrols them.
+//!   undo enrols them. A [`LiveValue`] holds what the audio thread shows the
+//!   plugin's page, such as a level.
 //! - A [`Watch`] (a [watch]) shows one parameter on a [surface]; a
 //!   [`HostEventDrain`] [drains][drain] to the host what [edits][edit] changed.
 //!
@@ -125,6 +126,7 @@ mod events;
 mod host_events;
 mod host_id;
 mod list;
+mod live;
 mod meta;
 mod origin;
 mod param;
@@ -149,6 +151,7 @@ pub use events::{GestureRecord, HostEvent, RunTimeRecord};
 pub use host_events::HostEventDrain;
 pub use host_id::{RESERVED_HOST_IDS, host_id};
 pub use list::{Derived, List, ListCommit, ListTracker, TrackedList};
+pub use live::{LiveValue, LiveWriter};
 pub use meta::fit_text;
 pub use origin::{Origin, Reading, UnknownOrigin};
 pub use param::{

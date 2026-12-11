@@ -6,13 +6,13 @@ use hapto_host::__private::BindValue;
 use hapto_host::ipc::Channel;
 use hapto_host::layout::Stereo;
 use hapto_host::{
-    AuCodes, Block, Category, Commands, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup,
-    Processor, Status, ValueFields, Values, page_bindings,
+    AuCodes, Block, Category, Commands, Driver, EditorParts, Parts, Plugin, PluginInfo,
+    ProcessSetup, Processor, Status, ValueFields, Values, page_bindings,
 };
-use hapto_params::Value;
+use hapto_params::{LiveValue, Value};
 use hapto_undo::Bound;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 /// The processor of the tests' plugins, which passes its audio through.
 struct Through;
@@ -152,6 +152,13 @@ impl BindValue for Keys {
     {
         self.0.push(key);
     }
+
+    fn live_value<T>(&mut self, key: &'static str, _value: &LiveValue<T>)
+    where
+        T: Copy + PartialEq + Send + Serialize + 'static,
+    {
+        self.0.push(key);
+    }
 }
 
 #[test]
@@ -282,6 +289,7 @@ struct Defaults {
     r#type: Value<Option<u32>>,
     /// Named as `new`'s own argument is.
     set: Value<Vec<f32>>,
+    level: LiveValue<[f32; 2]>,
 }
 
 #[test]
@@ -291,9 +299,113 @@ fn new_makes_each_value_at_its_default_in_the_set_that_it_is_given() {
     assert_eq!(values.title.get(), "");
     assert_eq!(values.r#type.get(), None);
     assert!(values.set.get().is_empty());
+    assert_eq!(values.level.get(), [0.0, 0.0]);
     // A history refuses a value of another set.
     let history = parts.undo(Bound::default());
     assert_eq!(history.enroll(&values.title, "Rename"), Ok(()));
+    // And the set's tick takes what its live values' writers wrote.
+    let mut writer = values.level.writer();
+    writer.write([0.5, 0.25]);
+    Driver::of(&parts).tick();
+    assert_eq!(values.level.get(), [0.5, 0.25]);
+}
+
+/// The keys held down, a bit each, which the page reads as their numbers.
+#[derive(Clone, Copy, Default, PartialEq, ts_rs::TS)]
+#[ts(as = "Vec<u8>")]
+struct KeysDown(u128);
+
+impl Serialize for KeysDown {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq((0..128_u8).filter(|key| self.0 >> key & 1 == 1))
+    }
+}
+
+/// A spectrum's bins, more than serde writes as an array.
+#[derive(Clone, Copy, PartialEq, ts_rs::TS)]
+#[ts(as = "Vec<f32>")]
+struct Spectrum([f32; 256]);
+
+impl Default for Spectrum {
+    fn default() -> Self {
+        Spectrum([0.0; 256])
+    }
+}
+
+impl Serialize for Spectrum {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(serializer)
+    }
+}
+
+/// What an instrument's processor shows its page, beside a value that the
+/// page writes.
+#[derive(ValueFields)]
+struct Playing {
+    name: Value<String>,
+    /// The keys held down.
+    keys: LiveValue<KeysDown>,
+    spectrum: LiveValue<Spectrum>,
+    level: LiveValue<[f32; 2]>,
+}
+
+/// A plugin whose values its processor writes.
+struct Player;
+
+impl Plugin for Player {
+    const VALUES: Values = Values::fields::<Playing>();
+    rest_of_plugin!();
+
+    fn new(_params: (), _parts: Parts) -> Self {
+        Player
+    }
+}
+
+#[test]
+fn the_bindings_make_each_value_that_the_processor_writes_readonly() {
+    let bindings = page_bindings::<Player>("");
+    let values = "export interface Values {\n  name: string;\n  /** The keys held down. */\n  \
+                  readonly keys: KeysDown;\n  readonly spectrum: Spectrum;\n  \
+                  readonly level: [number, number];\n}";
+    for part in [
+        values,
+        "export type KeysDown = Array<number>;",
+        "export type Spectrum = Array<number>;",
+    ] {
+        assert!(bindings.contains(part), "{part:?} in {bindings}");
+    }
+}
+
+#[test]
+fn an_editor_binds_the_values_that_the_processor_writes_with_the_others() {
+    let (_, parts) = Parts::for_plugin::<Player>().expect("declared");
+    let values = Playing::new(parts.set());
+    let mut keys = Keys::default();
+    EditorParts::of(&parts).bind_values(&values, &mut keys);
+    assert_eq!(keys.0, ["name", "keys", "spectrum", "level"]);
+}
+
+#[test]
+fn a_type_that_is_copy_reaches_the_page_as_a_list() {
+    let (_, parts) = Parts::for_plugin::<Player>().expect("declared");
+    let values = Playing::new(parts.set());
+    let mut writer = values.keys.writer();
+    writer.write(KeysDown(1 << 3 | 1 << 64 | 1 << 127));
+    Driver::of(&parts).tick();
+    let keys = serde_json::to_value(values.keys.get()).expect("JSON");
+    assert_eq!(keys, serde_json::json!([3, 64, 127]));
+}
+
+#[test]
+fn a_driver_takes_the_live_values_of_a_plugin_that_dropped_its_parts() {
+    let (_, parts) = Parts::for_plugin::<Player>().expect("declared");
+    let driver = Driver::of(&parts);
+    let values = Playing::new(parts.set());
+    let mut writer = values.level.writer();
+    let _player = Player::new((), parts);
+    writer.write([0.5, 0.25]);
+    driver.tick();
+    assert_eq!(values.level.get(), [0.5, 0.25]);
 }
 
 /// Types of a plugin's own with the names that a type parameter often has.

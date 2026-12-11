@@ -1,5 +1,5 @@
 //! The crate's unit tests share a plugin, its editor's parts and a page of
-//! one file. The plugin has one parameter, one value, a `dialog` command and
+//! one file. The plugin has one parameter, two values, a `dialog` command and
 //! a `meter` command that keeps a channel. A second plugin, which names no
 //! values, has the same parameter.
 
@@ -12,7 +12,7 @@ use hapto_host::{
     AuCodes, Block, Category, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo,
     ProcessSetup, Processor, Status, ValueFields, Values,
 };
-use hapto_params::{Declarer, Kind, ParamDecl, ParamId, Params, Value};
+use hapto_params::{Declarer, Kind, LiveValue, ParamDecl, ParamId, Params, Value};
 
 use crate::Asset;
 
@@ -66,6 +66,7 @@ impl Params for Bypass {
 #[derive(ValueFields)]
 pub(crate) struct PanelValues {
     name: Value<String>,
+    level: LiveValue<f32>,
 }
 
 impl PanelValues {
@@ -73,6 +74,7 @@ impl PanelValues {
     pub(crate) fn new(parts: &Parts) -> Self {
         PanelValues {
             name: Value::new(String::new(), parts.set()),
+            level: LiveValue::new(0.0, parts.set()),
         }
     }
 }

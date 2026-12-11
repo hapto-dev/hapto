@@ -1,7 +1,7 @@
 //! What the code that [`ValueFields`](crate::ValueFields) writes calls, and
 //! the trait that an editor binds a plugin's values through. Not for plugins.
 
-use hapto_params::{ParamSet, Value};
+use hapto_params::{LiveValue, ParamSet, Value};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ts_rs::TS;
@@ -9,25 +9,23 @@ use ts_rs::TS;
 use crate::typescript::TypeScript;
 
 /// One value, as the code that [`ValueFields`](crate::ValueFields) writes
-/// lists it, with its key, its doc comment and its TypeScript.
+/// lists it, with its key, its doc comment, whether the page only reads it
+/// and its TypeScript.
 pub struct Field {
     pub(crate) key: &'static str,
     pub(crate) docs: &'static str,
+    pub(crate) read_only: bool,
     pub(crate) typescript: fn(&mut TypeScript) -> String,
 }
 
 impl Field {
-    /// Returns the value keyed `key`. `typescript` writes its type's
-    /// TypeScript.
-    pub const fn new(
-        key: &'static str,
-        docs: &'static str,
-        typescript: fn(&mut TypeScript) -> String,
-    ) -> Self {
+    /// Returns the value keyed `key`, whose field is an `F`.
+    pub const fn of<F: FieldValue>(key: &'static str, docs: &'static str) -> Self {
         Field {
             key,
             docs,
-            typescript,
+            read_only: F::READ_ONLY,
+            typescript: F::typescript,
         }
     }
 }
@@ -47,17 +45,27 @@ pub trait BindValue {
     fn value<T>(&mut self, key: &'static str, value: &Value<T>)
     where
         T: Clone + Serialize + DeserializeOwned + 'static;
+
+    /// Binds `value`, which the plugin's processor writes, under `key`.
+    fn live_value<T>(&mut self, key: &'static str, value: &LiveValue<T>)
+    where
+        T: Copy + PartialEq + Send + Serialize + 'static;
 }
 
 /// A field of a struct that derives [`ValueFields`](crate::ValueFields): a
-/// [`Value`] whose type the page reads, writes and names.
+/// [`Value`] whose type the page reads, writes and names, or a [`LiveValue`]
+/// whose type it reads and names.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is not a `Value<T>`, so it can't be a field of a struct that derives \
-               `ValueFields`",
-    label = "each field of a struct of values is a `hapto_params::Value<T>`",
+    message = "`{Self}` is not a `Value<T>` or a `LiveValue<T>`, so it can't be a field of a \
+               struct that derives `ValueFields`",
+    label = "each field of a struct of values is a `hapto_params::Value<T>` or a \
+             `hapto_params::LiveValue<T>`",
     note = "keep other state out of the struct of values"
 )]
 pub trait FieldValue {
+    /// Whether the page reads the value and never writes it.
+    const READ_ONLY: bool;
+
     /// Returns the value's TypeScript type, and collects in `types` the
     /// declarations of the types that it names.
     fn typescript(types: &mut TypeScript) -> String;
@@ -70,12 +78,29 @@ impl<T> FieldValue for Value<T>
 where
     T: Clone + Serialize + DeserializeOwned + TS + 'static,
 {
+    const READ_ONLY: bool = false;
+
     fn typescript(types: &mut TypeScript) -> String {
         types.of::<T>()
     }
 
     fn bind<B: BindValue>(&self, key: &'static str, to: &mut B) {
         to.value(key, self);
+    }
+}
+
+impl<T> FieldValue for LiveValue<T>
+where
+    T: Copy + PartialEq + Send + Serialize + TS + 'static,
+{
+    const READ_ONLY: bool = true;
+
+    fn typescript(types: &mut TypeScript) -> String {
+        types.of::<T>()
+    }
+
+    fn bind<B: BindValue>(&self, key: &'static str, to: &mut B) {
+        to.live_value(key, self);
     }
 }
 
@@ -104,11 +129,18 @@ pub trait MakeField<Set> {
     fn make(set: &Set) -> Self;
 }
 
-// Without the attribute, the error for a type with no default would name
-// `Default`, and not the field.
+// Without the attribute here and below, the error for a type with no default
+// would name `Default`, and not the field.
 #[diagnostic::do_not_recommend]
 impl<T: Clone + Default> MakeField<ParamSet> for Value<T> {
     fn make(set: &ParamSet) -> Self {
         Value::new(T::default(), set)
+    }
+}
+
+#[diagnostic::do_not_recommend]
+impl<T: Copy + Default + PartialEq + Send + 'static> MakeField<ParamSet> for LiveValue<T> {
+    fn make(set: &ParamSet) -> Self {
+        LiveValue::new(T::default(), set)
     }
 }

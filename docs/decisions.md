@@ -174,6 +174,7 @@ comments never cite an id: they state the reason in words, and
 | D135 | [How does the dev host play the computer's MIDI devices into the plugin in each format, and show each message? (D111, D114, D115, D116)](#d135-midi-in-the-dev-host) | As the app opens them, with a host's translation in each format. In VST3 the test host turns MIDI into note events, points on the plugin's MIDI mapping and data events with the exporter's own conversions, and turns the plugin's events back into UMP. The C interface gets UMP as the app hands it over. The MIDI tab switches each device, the session keeps the switches, and Activity shows each message in and out. | to confirm |
 | D138 | [How does a page name the controller that drives a parameter? (D134)](#d138-the-controller-that-drives-a-parameter) | By a name that Rust makes, such as "CC 20 on channel 2", which is the `Display` of learn's `Source`. A parameter's state carries it beside its learn, and `useParam` returns it as `controller`. Forget in the parameter's menu names the controller too, unless the plugin sets the menu's labels. | to confirm |
 | D139 | [How does a plugin refresh its page's values at each tick, and make them, without a line of its own for each? (U7, D106, D128)](#d139-values-that-skip-equal-writes) | With `Value::set_if_changed`, which writes a value only if it differs from the one held, under one lock. An equal value is no write, so it moves no change count, keeps the origin, records nothing for undo and posts nothing. And with `ValueFields::new`, which the derive writes and which makes a struct whose values all have defaults. | to confirm |
+| D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -2743,7 +2744,7 @@ Arrays, optional parameters and pools are written by hand: the example gain
 derives its parameters, and the example EQ writes `declare` itself, since its
 bands come from a table. The derive lives in `hapto-macros`, a proc-macro crate,
 and `hapto-params` re-exports it under its `derive` feature, off by default, so
-the core still builds with no dependency.
+the core still builds without a proc-macro.
 
 **Alternatives.** The alternatives were a `params!` table macro, whose body
 rustfmt leaves alone and which reports an unknown kind badly; an inline `const
@@ -3433,10 +3434,11 @@ writes for `T`. A value's key is its own: it never names a parameter.
   writes the value back; such a number crosses as a string.
 
 A plugin that must check, refuse or change what the page writes keeps a
-command for it: a bound value stores every write that decodes. Open: a value
-dragged by a control, such as a slider on a plain value, would record a step
-per tick the drag spans; gestures on a value wait for a page control that
-needs one.
+command for it: a bound value stores every write that decodes. A value that the
+plugin's processor writes, such as a level, is bound too, and stores no write
+from the page (D140). Open: a value dragged by a control, such as a slider on a
+plain value, would record a step per tick the drag spans; gestures on a value
+wait for a page control that needs one.
 
 **Alternatives.** The alternatives were a read command and a write command
 per value, which tell the page of no change made elsewhere, so a load left
@@ -6398,7 +6400,7 @@ streams progress through a channel that the page passes.
   page is gone, because the editor closed or the page reloaded, a send succeeds
   and drops the message, as Tauri's does for a closed window, so `?` on a send
   never stops work that the plugin keeps. `is_closed` says that the page is
-  gone, for a stream that lives past the call, such as a meter, which a plugin
+  gone, for a stream that lives past the call, such as a log, which a plugin
   writes as a plain command that keeps its channel and sends from idle. Tauri
   has no `is_closed`, but a plugin's editor opens and closes while the instance
   lives, so a stream needs to stop. A send fails only once the instance has
@@ -6540,17 +6542,19 @@ commands with types that follow the plugin's code, with nothing typed by hand?
 plugin's app writes from the plugin's code and that the page imports.
 
 - **The values.** A plugin holds its page's values in a struct of `Value<T>`
-  fields that derives `hapto_host::ValueFields`, and names the struct in its
-  `impl Plugin` with `const VALUES: Values = Values::fields::<GainValues>();`,
-  as it names its commands (D126). Each value's key is its field's name,
-  without `r#`, and the first paragraph of the field's doc comment is the key's
-  doc comment in TypeScript. Each `T` implements `ts_rs::TS` beside serde's
-  traits, as a command's types do. The const is provided, and its default,
+  and `LiveValue<T>` (D140) fields that derives `hapto_host::ValueFields`, and
+  names the struct in its `impl Plugin` with
+  `const VALUES: Values = Values::fields::<GainValues>();`, as it names its
+  commands (D126). Each value's key is its field's name, without `r#`, and the
+  first paragraph of the field's doc comment is the key's doc comment in
+  TypeScript. Each `T` implements `ts_rs::TS` beside serde's traits, as a
+  command's types do. The const is provided, and its default,
   `Values::NONE`, is for a plugin whose page shows none. `hapto-host` exports
   the derive under the trait's name, as serde exports its derives.
 - **What the derive refuses.** A generic struct, because the page's TypeScript
   names each value's type, and an enum or a struct without named fields,
-  because a field's name is its value's key. A field that isn't a `Value<T>`, a
+  because a field's name is its value's key. A field that is neither a
+  `Value<T>` nor a `LiveValue<T>` (D140), a
   `T` that ts-rs can't write, and a struct named in `Values::fields` that
   doesn't derive it each fail to build with the compiler's error, once, at the
   field or the struct. Rust removes a field whose `#[cfg]` is off before a
@@ -7389,6 +7393,121 @@ derive, for a struct whose values all have defaults, would be one more name to
 learn.
 
 [History](decision-history.md#d139-values-that-skip-equal-writes)
+
+### D140. Values that the processor writes
+
+**Question and C++ Seam.** How does a page show what the audio thread is doing,
+such as a level or the keys held down? (D9, D106, D128, D139) Not checked
+against C++.
+
+**Rust.** With a `LiveValue<T>`, which is a field of the struct of the page's
+values (D128). The processor writes it through a `LiveWriter<T>`, and the page
+reads it with `useValue`.
+
+- **A level meter.** Nearly every plugin has one, so this is designed for it
+  first. The plugin holds a `LiveValue<[f32; 2]>`, and its processor ends each
+  block with `self.level.write_max(block.audio.peaks())`. Several blocks may run
+  between two ticks, so the writer keeps the largest level of each channel until
+  a tick has taken it, and then starts again. So no peak is lost. The writer
+  learns that its last value was taken from `triple_buffer`'s
+  `Input::consumed`. `Audio::peaks` is new, and returns an array of the
+  channels' peaks in every layout. On the page, `useFalling(level, rate)` in
+  `@hapto/page` shows a higher level at once and falls to a lower one at that
+  rate, a step in each frame. A meter that falls a step as each value arrives
+  would stop partway, because an unchanged value sends no message.
+- **Other values.** `write` sends the newest, such as the keys that a synth
+  holds down. `merge` combines a value with the one that no tick has taken yet,
+  such as a peak with its RMS level, of which the tick takes the largest peak
+  and the newest RMS. A tick that takes a value while `merge` runs may get it
+  again at the next tick, so the function that combines them is one that the
+  same value twice doesn't change.
+- **A reading to keep.** A clip light that stays lit until it is clicked is a
+  plain value. The plugin reads the live value at its idle and sets the plain
+  one, and the page sets it back.
+- **The write.** It copies the value into a `triple_buffer` and swaps one
+  atomic, with a page open or with none. It never waits, locks, allocates or
+  frees. The swap is the hand-off, so this adds none of its own for a model to
+  check, and a test makes the tick land in the one place where it can race with
+  `merge`.
+- **The tick.** The plugin's tick takes each value once, before it runs any of
+  the plugin's code, and stores it with `Value::set_if_changed` (D139). Every
+  page and the plugin's own code then read the one that was taken. So the page
+  gets one message a tick at most, and none for a value that hasn't changed.
+  And a peak that one reader saw isn't lost to another, such as a second window
+  of the editor, as it would be if each reader took the value itself. The
+  parameter set keeps the list of live values, so the plugin needs no parts for
+  it.
+- **Each activation.** `LiveValue::writer` makes a writer for one activation's
+  processor. The one before it writes to a buffer that nothing reads, so the
+  processor that an activation replaces may play on until it is dropped.
+- **The resting value.** It is the one that the live value is made with, such as
+  silence. The page shows it before the first write and while the plugin isn't
+  active, so a meter or a lit key doesn't stay up. It shows it too once the host
+  has run no block for half a second, because some hosts run none while the
+  transport is stopped, and never deactivate the plugin. The audio thread notes
+  each block that plays and the engine counts its ticks since, so a processor
+  that panicked counts as one that plays none. When blocks come back, so does
+  the last value, so a processor may write only what changed. A writer that is
+  dropped leaves the resting value too, which a test with no host relies on.
+- **Numbers.** A value that isn't equal to itself, such as one that holds a NaN,
+  counts as the resting value, so it neither counts as changed at every tick nor
+  reaches the page as null. `write_max` takes a NaN as its own channel's resting
+  value, and leaves the other channels as they are. It writes an infinity as the
+  largest finite number, because JSON has none. Any other infinity reaches the
+  page as null, as a plain value's does.
+- **The page.** It can't set one. The bindings declare its key `readonly`, and
+  `useValue`'s result for such a key has no `set`, nor for a key that may be
+  such a one. A `setValue` that names one
+  all the same stores nothing and is counted in `Refusals::read_only_values`.
+  It is answered with the value held, as one that doesn't decode is. The
+  protocol doesn't change.
+- **The plugin's main thread.** `LiveValue::get` returns what the last tick
+  took.
+- **A stream.** The page's README listed a `useMeter` as not built, which would
+  send the page every value that the processor writes. A level meter no longer
+  waits for it, so it is now `useStream`, for a page such as an oscilloscope.
+
+Open:
+
+- A processor can't tell whether a page shows its value, so a spectrum's
+  transform runs with no page open.
+- serde writes no array longer than 32, so a longer one needs a type of its own,
+  which the docs of `ValueFields` show.
+- A value can't be kept from resting, so an instrument that sleeps with its
+  pedal held shows the pedal up.
+- A processor that plays a block and doesn't write leaves its last value up, as
+  one that returns early does. The docs say to write in every block.
+- While a menu or a command's dialog is up on Windows or macOS, its message loop
+  runs inside the tick, so every meter stops until it closes.
+- A page that has stalled, such as a hidden window's, still gets a message at
+  each tick that the value changes, as it does for an automated parameter.
+
+To confirm, the choices made beyond the owner's:
+
+- the names `LiveWriter`, `write`, `write_max`, `merge`, `Audio::peaks` and
+  `useFalling`
+- the resting value, and half a second without a block before it shows
+- a NaN shown as the resting value, and a panic for a resting value that is one
+- the tick, and not each page, taking the value
+- the value tied to the parameter set, so that it needs no parts
+- `readonly` in the bindings' `Values` as the mark of a value that the page
+  can't set
+- `triple_buffer` as a dependency of `hapto-params`
+
+**Alternatives.** Each plugin could have kept writing atomics of its own, which
+is what this replaces. A type of its own for a meter, `Meter<2>`, would have
+left nothing to choose in the processor, but a gain reduction or a spectrum
+would then need another. Each write between two ticks could have been sent in a
+batch, which a meter would throw away but for the largest. The page's side could
+have taken the value as it posts it, which needs no list of live values, but
+then two readers share out the peaks between them, and a peak from before a page
+opened waits to be shown in it. The value could have gone back to silence at a
+tick with no new one, as a meter written by hand with an atomic's `swap` does,
+but a block is often longer than a tick, so the meter would flicker. A value
+could have had a wrapper type in the bindings, as `Live<number>`, in place of
+`readonly`, at the cost of one more name that a page imports.
+
+[History](decision-history.md#d140-values-that-the-processor-writes)
 
 ## How to read this
 

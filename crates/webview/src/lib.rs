@@ -200,7 +200,7 @@ pub const HELPER: &str = wire::HELPER;
 use hapto_bridge::BoundValues;
 use hapto_host::__private::BindValue;
 use hapto_host::{Editor, EditorParts, Size, ValueFields};
-use hapto_params::Value;
+use hapto_params::{LiveValue, Value};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -341,7 +341,8 @@ impl Page {
     /// [`Plugin::VALUES`](hapto_host::Plugin::VALUES), each keyed by its
     /// name. A value is state that is not a parameter. The page shows it
     /// whatever changed it, and the page's writes to it count as the user's.
-    /// The [crate overview](crate) shows one.
+    /// It writes none to a [`LiveValue`], which the plugin's processor
+    /// writes. The [crate overview](crate) shows one.
     ///
     /// # Panics
     ///
@@ -403,6 +404,13 @@ impl BindValue for Binding {
         T: Clone + Serialize + DeserializeOwned + 'static,
     {
         self.0 = std::mem::take(&mut self.0).value(key, value);
+    }
+
+    fn live_value<T>(&mut self, key: &'static str, value: &LiveValue<T>)
+    where
+        T: Copy + PartialEq + Send + Serialize + 'static,
+    {
+        self.0 = std::mem::take(&mut self.0).live_value(key, value);
     }
 }
 
@@ -466,7 +474,7 @@ mod tests {
             .values
             .as_ref()
             .map(|bound| bound.keys().collect::<Vec<_>>());
-        assert_eq!(keys, Some(vec!["name"]));
+        assert_eq!(keys, Some(vec!["name", "level"]));
     }
 
     #[test]

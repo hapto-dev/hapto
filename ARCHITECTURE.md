@@ -26,13 +26,15 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   [store](docs/glossary.md#store), write [origins](docs/glossary.md#origin),
   [gestures](docs/glossary.md#gesture), change counters, and the declarer that
   makes [parameters at run time](docs/glossary.md#parameter-made-at-run-time),
-  in no set.
+  in no set. Plain values and lists are here too (`value.rs`, `list.rs`), and
+  the [live values](docs/glossary.md#live-value) that the audio thread writes
+  for a page (`live.rs`).
 - `crates/macros`: `#[derive(Params)]` and `#[derive(Choices)]`, which
   `params` re-exports under its `derive` feature, `#[commands]`, which `host`
   re-exports and which makes an impl block's methods a plugin's commands
   (`commands.rs`), `#[derive(ValueFields)]`, which `host` re-exports and which
-  makes the `Value<T>` fields of a struct the values of a plugin's page
-  (`values.rs`), and
+  makes the `Value<T>` and `LiveValue<T>` fields of a struct the values of a
+  plugin's page (`values.rs`), and
   `manifest_info!`, which
   `host` re-exports under its `manifest` feature and which reads a plugin's
   identity from its manifest: a proc-macro crate below the core, on `syn`, and
@@ -176,9 +178,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved
-  value, MIDI learn, a page in the host's window (`page/`, `build.rs`) and
-  the VST3 export in one plugin; [docs/first-plugin.md](docs/first-plugin.md)
-  walks through it.
+  value, MIDI learn, a level meter, a page in the host's window (`page/`,
+  `build.rs`) and the VST3 export in one plugin;
+  [docs/first-plugin.md](docs/first-plugin.md) walks through it.
 - `examples/eq`: the example EQ, the reference for performance and parity, as a
   VST3 module or a static library for the adapter.
 - `examples/synth`: the example synth, an instrument of sine voices on
@@ -195,7 +197,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   (`src/menu.ts`). `vite/` is the Vite plugin, `@hapto/page/vite`, that a page's
   config holds. `src/window.ts` makes and closes the window's one client, and
   `src/mocks.ts`, `@hapto/page/mocks`, fakes a plugin's window for a test of
-  a page's components.
+  a page's components. `useFalling` (`src/falling.ts`) lets a meter fall
+  gradually.
 - `adapters/juce`: the generic JUCE adapter: any Hapto plugin, through
   `hapto.h`, as a JUCE plugin.
 - `crates/cli`: `cargo-hapto`, the plugin author's command, for a plugin crate
@@ -229,8 +232,8 @@ Read these in order to change what happens to a block.
    `Params`, `new`, which takes the parameters and the `Parts` Hapto built from
    them (`parts.rs`), and `activate`, which builds the `Processor`.
    `examples/eq/src/lib.rs` is a whole one, `examples/eq/src/params.rs` its
-   parameters; `examples/gain/src/lib.rs` adds undo, a saved value and learn,
-   which its page arms through the protocol.
+   parameters; `examples/gain/src/lib.rs` adds undo, a saved value, a level
+   meter, and learn, which its page arms through the protocol.
 2. An exporter (`vst3/component.rs`, `cabi/instance.rs`, `au/selectors.rs`)
    turns the host's calls into calls on `Engine`
    (`crates/host/src/engine/mod.rs`), which holds the instance's life: building
@@ -286,7 +289,12 @@ Read these in order to change what happens to a block.
 6. A write from the page or an editor goes the other way: `UiParams` stores into
    the same cell, and at the next tick the `HostEventDrain` (a
    [drain](docs/glossary.md#drain)) tells the host.
-7. State the host does not list has no edit to tell: a saved value, a learned
+7. What the processor shows the page, such as a level, waits for the tick too.
+   The processor writes it to a `LiveWriter` (`crates/params/src/live.rs`), and
+   the next tick takes the newest for the page. While the plugin isn't active,
+   or once no block has played for half a second (`engine/blocks.rs`), the tick
+   takes the value's resting value.
+8. State the host does not list has no edit to tell: a saved value, a learned
    mapping, a parameter made at run time. When the plugin or its user changed
    any of it, the same tick tells the host only that its project changed
    (`Engine::tell_host`, `HostLink::state_changed`), after the parts captured
@@ -403,8 +411,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   at activation, with learn's audio side when the parts have learn on, and takes
   both back at deactivation. An activation ticks the parts first, so a load the
   host made just before it is applied when the plugin builds, and plays from the
-  first block. A tick, about 60 times a second, ticks the instance's parts,
-  then runs the page's calls and the closures that the plugin's handles
+  first block. A tick, about 60 times a second, takes the plugin's live
+  values, ticks the instance's parts, then runs the page's calls and the
+  closures that the plugin's handles
   sent, then calls `Plugin::idle`, then tells the host of the plugin's
   [edits](docs/glossary.md#edit) and of state it does not list that changed,
   then ticks each open editor ([a plugin's editor][editor]); no editor runs a
@@ -425,7 +434,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 - Audio: owns the processor and learn's audio side, and never waits. A host
   write may arrive here, and so may the C interface's `get`, which the JUCE
   adapter's parameter reads call there ([the C interface][cabi]). The audio
-  thread reads parameter values straight from the set's atomic cells.
+  thread reads parameter values straight from the set's atomic cells, and
+  writes a live value with one swap of an atomic ([values that the processor
+  writes][live]).
 - Hapto's runtime: two worker threads and at most eight blocking threads for
   each plugin binary, which run the async commands' futures and the work that
   they start (`async_runtime.rs`). They never touch the plugin, which they reach
@@ -476,7 +487,8 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 - Learn's snapshot fallback: should a later `triple_buffer` break what the
   snapshot rests on, the fallback is a hand-written table with a reader count
   and `SeqCst` fences. Its `unsafe` is under the boundary's rules, with a miri
-  job.
+  job. Live values rest on `triple_buffer` too, and would need a fallback of
+  their own.
 
 [applies]: docs/decisions.md#d13-when-a-session-restore-applies
 [cabi]: docs/decisions.md#d62-the-c-interface-for-the-juce-adapter
@@ -486,6 +498,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 [faults]: docs/decisions.md#d75-making-a-caught-fault-visible
 [generator]: docs/decisions.md#d27-what-runs-the-generator
 [header]: docs/decisions.md#d63-keeping-the-c-header-true
+[live]: docs/decisions.md#d140-values-that-the-processor-writes
 [load]: docs/decisions.md#d39-a-load-between-a-replays-check-and-its-write
 [mark]: docs/decisions.md#d67-checking-the-audio-thread-locking-rule
 [migration]: docs/decisions.md#d80-upgrading-an-older-saved-block

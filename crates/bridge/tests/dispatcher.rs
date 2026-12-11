@@ -11,7 +11,8 @@ use hapto_bridge::{
     Refusals, ValueState,
 };
 use hapto_params::{
-    HostEvent, HostEventDrain, Kind, Origin, ParamDecl, ParamId, ParamSet, UiParams, host_id,
+    HostEvent, HostEventDrain, Kind, LiveValue, LiveWriter, Origin, ParamDecl, ParamId, ParamSet,
+    UiParams, host_id,
 };
 use hapto_undo::{Bound, History};
 use serde_json::{Value, json};
@@ -614,6 +615,125 @@ fn a_set_value_of_the_wrong_type_stores_nothing_is_counted_and_answered_with_the
     );
     plugin.history.tick();
     assert_eq!(plugin.history.len(), 1, "the plugin's own rename alone");
+}
+
+/// A listening page of one live value, `level`, which the processor writes.
+struct Metered {
+    set: Arc<ParamSet>,
+    level: LiveValue<f32>,
+    writer: LiveWriter<f32>,
+    native: Dispatcher<Vec<String>>,
+}
+
+impl Metered {
+    fn listening() -> Self {
+        let set = ParamSet::from_decls([]).expect("no declarations");
+        let ui = set.take_ui().expect("the first UI handle");
+        let level = LiveValue::new(0.0, &set);
+        let values = BoundValues::new().live_value("level", &level);
+        let mut native = Dispatcher::new(ui, values, Vec::new());
+        native.receive(&ready(PROTOCOL_VERSION).to_string());
+        native.outbox_mut().clear();
+        Metered {
+            writer: level.writer(),
+            set,
+            level,
+            native,
+        }
+    }
+
+    /// One tick of the plugin, as its engine and then its editor run it.
+    fn tick(&mut self) {
+        self.set.tick_live(true);
+        self.native.tick();
+    }
+
+    /// What the page was sent since the last call.
+    fn page_got(&mut self) -> Vec<NativeMessage> {
+        std::mem::take(self.native.outbox_mut())
+            .iter()
+            .map(|text| serde_json::from_str(text).expect("a native message of this protocol"))
+            .collect()
+    }
+}
+
+#[test]
+fn a_live_value_reaches_the_page_at_the_tick_and_once_however_often_it_is_written() {
+    let mut plugin = Metered::listening();
+    for block in 0..100_u8 {
+        plugin.writer.write_max(f32::from(block) / 100.0);
+    }
+    plugin.tick();
+    plugin.tick();
+    let [NativeMessage::Value { state }] = &plugin.page_got()[..] else {
+        panic!("one message");
+    };
+    assert_eq!(state.key, "level");
+    assert_eq!(state.value, json!(0.99_f32));
+}
+
+#[test]
+fn a_live_value_that_hasnt_changed_or_is_a_nan_at_every_tick_posts_nothing() {
+    let mut plugin = Metered::listening();
+    plugin.writer.write(0.5);
+    plugin.tick();
+    assert_eq!(plugin.page_got(), [value("level", json!(0.5))]);
+    for _ in 0..3 {
+        plugin.writer.write(0.5);
+        plugin.tick();
+    }
+    assert!(plugin.page_got().is_empty());
+    for _ in 0..3 {
+        plugin.writer.write(f32::NAN);
+        plugin.tick();
+    }
+    assert_eq!(plugin.page_got(), [value("level", json!(0.0))]);
+}
+
+#[test]
+fn a_snapshot_holds_a_live_value_as_the_last_tick_took_it() {
+    let mut plugin = Metered::listening();
+    plugin.native.end_session();
+    plugin.writer.write(0.5);
+    plugin.tick();
+    assert!(plugin.page_got().is_empty(), "no page is listening");
+    plugin.native.receive(&ready(PROTOCOL_VERSION).to_string());
+    let got = plugin.page_got();
+    let [NativeMessage::Snapshot { values, .. }] = &got[..] else {
+        panic!("a snapshot, got {got:?}");
+    };
+    assert_eq!(values[0].value, json!(0.5));
+}
+
+#[test]
+fn a_set_value_of_a_live_value_stores_nothing_is_counted_and_answered_with_the_value_held() {
+    let mut plugin = Metered::listening();
+    plugin.writer.write(0.5);
+    plugin.tick();
+    plugin.page_got();
+    plugin
+        .native
+        .receive(&set_value("level", json!(1.0)).to_string());
+    assert_eq!(plugin.level.get(), 0.5);
+    assert_eq!(plugin.page_got(), [value("level", json!(0.5))]);
+    assert_eq!(
+        plugin.native.refusals(),
+        Refusals {
+            read_only_values: 1,
+            ..Refusals::default()
+        }
+    );
+}
+
+#[test]
+#[should_panic(expected = "is bound twice")]
+fn a_live_value_bound_under_another_s_key_panics() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let label = hapto_params::Value::new(String::new(), &set);
+    let level = LiveValue::new(0.0_f32, &set);
+    let _ = BoundValues::new()
+        .value("label", &label)
+        .live_value("label", &level);
 }
 
 #[test]

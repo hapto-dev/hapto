@@ -72,7 +72,7 @@ A plain value that a plugin's page shows and writes under a key, with
 `Plugin::VALUES`, keyed by the field's name, and the bridge holds it in
 [`BoundValues`](../crates/bridge/src/dispatcher.rs). The page shows it as the
 plugin holds it, whatever changed it, and writes it as the user's. No host
-sees it.
+sees it. A [live value](#live-value) is one that the page only reads.
 
 ### Burst
 
@@ -256,6 +256,14 @@ A write from MIDI learn, with [`Origin::Learn`](../crates/params/src/origin.rs).
 It lands on the audio thread in the block its message arrived in, opens no
 gesture, records no undo step and tells the host nothing
 ([`LearnAudio`](../crates/learn/src/audio.rs)).
+
+### Live value
+
+A value that a plugin's processor writes and its page shows, such as a level or
+the keys held down. Each tick takes the newest, and the page gets it if it
+changed. It has its resting value, such as silence, while the plugin plays no
+blocks ([`LiveValue`](../crates/params/src/live.rs),
+[the decision](decisions.md#d140-values-that-the-processor-writes)).
 
 ### Loan
 
@@ -459,9 +467,9 @@ target the plugin registers, written on the UI thread in [bursts](#burst)
 ### Tick
 
 The main thread's turn, about 60 times a second for the instance's life,
-editor open or not. "Once per UI tick" means from that turn: Hapto first runs
-`Learn::poll`, `SessionUi::tick`, `History::tick` and the capture of the values
-`Parts::saved_value` made, through
+editor open or not. "Once per UI tick" means from that turn: Hapto first takes
+the [live values](#live-value), then runs `Learn::poll`, `SessionUi::tick`,
+`History::tick` and the capture of the values `Parts::saved_value` made, through
 [`Driver::tick`](../crates/host/src/parts.rs), then runs the calls of the
 plugin's [commands](#command) that wait and the closures that its
 [handles](#plugin-handle) sent, and then calls

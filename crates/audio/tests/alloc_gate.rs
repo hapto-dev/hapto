@@ -25,7 +25,7 @@ fn walking_audio_allocates_nothing() {
         }
         audio.apply_gain(2.0);
         audio.add_to_all(std::iter::repeat(0.25));
-        let _ = audio.peak();
+        let _ = (audio.peak(), audio.peaks());
         for frame in audio.as_any_layout().frames_mut() {
             frame.add(0.1);
         }

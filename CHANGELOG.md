@@ -26,6 +26,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   the controller that drives the parameter, so Rust code that makes a state
   adds it. `Learning::state` is now `Learning::read`, which returns a
   `LearnReading`, the learn state and that name.
+- **Breaking.** `hapto_bridge::Refusals` has `read_only_values`, the writes to a
+  value that the page only reads, so Rust code that writes every field of one
+  out adds it. The comment on `Values` in every page's bindings changes, so
+  `cargo hapto check` fails for a page until its bindings are written again.
 - **Breaking.** The protocol is at version 6, so a page must be built again
   with the plugin. A parameter's state carries its MIDI learn, `learn`, which
   `hapto_bridge::ParamState` holds as a `LearnState`, which is `Off`, `Armed`,
@@ -372,6 +376,20 @@ Nothing is released yet. Not built: the CLAP exporter.
   no undo step.
 - `hapto_host::ValueFields::new` makes a struct of page values whose types all
   implement `Default`, as `PanelValues::new(parts.set())`.
+- `hapto_params::LiveValue` shows a page what the plugin's processor is doing,
+  such as a level or the keys held down. The plugin holds it in its struct of
+  values and gives each activation's processor a `LiveWriter`, whose write never
+  waits, locks, allocates or frees. `write` sends the newest value, `merge`
+  combines those written between two ticks, and `write_max` sends the largest of
+  them, so a level meter loses no peak. The page reads it with `useValue`, whose
+  result then has no `set`, because the bindings declare the key `readonly`. It
+  goes back to its resting value, such as silence, once the host deactivates the
+  plugin or runs no block for half a second. `hapto_bridge` has
+  `BoundValues::live_value`, and `@hapto/page` has the type
+  `UseLiveValueResult`. The example gain's page has a level meter.
+- `@hapto/page` has `useFalling(level, rate)`, which lets a meter rise at once
+  and fall gradually.
+- `hapto_audio::Audio::peaks` returns each channel's peak, for a level meter.
 - A plugin declares the orchestral articulations that it plays on each channel
   through `Plugin::articulations`, as a `hapto_midi::Articulations` of
   variations by `Classification` and subclass, and may change them at run

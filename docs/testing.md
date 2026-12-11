@@ -268,13 +268,14 @@ A debug build also checks the locking half.
 `hapto_params::audio_thread::enter()` marks the calling thread as the audio
 thread until its guard drops. These assert the mark is absent:
 
-- every call that locks (`Value`, `List`, `Session`, `Load::restore`, the load
-  hold that undo replays take, a `PluginHandle`'s sends, and a `Channel`'s
-  sends, its `is_closed` until its page is gone and its last clone's drop);
+- every call that locks (`Value`, `List`, a `LiveValue`'s `get` and `writer`,
+  `Session`, `Load::restore`, the load hold that undo replays take, a
+  `PluginHandle`'s sends, and a `Channel`'s sends, its `is_closed` until its
+  page is gone and its last clone's drop);
 - the handles a set hands out once (`ParamSet::take_ui`,
   `ParamSet::take_host_event_drain`);
-- the drops of `AudioParams`, `LearnAudio`, `HostEventDrain` and the typed
-  parameters (`Float`, `Bool`, `Choice`).
+- the drops of `AudioParams`, `LearnAudio`, `HostEventDrain`, `LiveWriter` and
+  the typed parameters (`Float`, `Bool`, `Choice`).
 
 An exporter holds the guard around everything its process call runs. So every
 test that drives the plugin through an exporter fails at the first lock on the
@@ -289,8 +290,9 @@ sanitizer](#real-time-sanitizer)).
 The audio-path modules also refuse some clippy restriction lints, by `deny`
 attributes on the module or the function. The lints are `indexing_slicing`,
 `unwrap_used`, `expect_used`, `panic` and `arithmetic_side_effects`. The modules
-are the UMP readers and event list, learn's dispatch, and the parameter store
-and its host event queue. The rest are the exporter core's process path,
+are the UMP readers and event list, learn's dispatch, the parameter store and
+its host event queue, and the live values. The rest are the exporter core's
+process path,
 automation walk and channel staging (`crates/host/src/boundary/channels.rs`),
 the VST3 exporter's MIDI in and out, its note expressions, its pool and a
 note's attributes, the Audio Units exporter's render
@@ -379,7 +381,8 @@ audio thread's entry points. These carry it, in `hapto-host`:
   builds on macOS alone, so its mark is never run under the sanitizer either.
 
 The parameter store's audio-side reads and writes (`crates/params/src/set.rs`,
-`host_events.rs`), learn's audio side (`crates/learn/src/audio.rs`), the UMP
+`host_events.rs`), a live value's writes (`live.rs`), learn's audio side
+(`crates/learn/src/audio.rs`), the UMP
 crate's event list and readers (`crates/ump/src/lib.rs`, `packets.rs`,
 `voice.rs`), the MIDI crate's decoder and block lists
 (`crates/midi/src/decoder.rs`, `midi.rs`), its spans and voices

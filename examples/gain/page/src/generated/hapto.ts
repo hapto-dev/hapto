@@ -42,13 +42,15 @@ export interface Commands {
   version: { args: void; returns: string };
 }
 
-/** The plugin's values, by key: what `useValue` reads and writes. */
+/** The plugin's values, by key, for `useValue`. The page can't set a `readonly` one. */
 export interface Values {
   /**
    * The instance's name, which the page renames. It is saved, and a rename
    * is one undo step.
    */
   label: string;
+  /** The output's peak level, left and right, where 1 is full scale. */
+  readonly level: [number, number];
 }
 
 /** The page's hooks, typed by the plugin's parameters, commands and values. Their

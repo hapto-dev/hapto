@@ -6,7 +6,7 @@
 use std::any::TypeId;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet};
-use std::fmt::Write as _;
+use std::fmt::{Display, Write as _};
 
 use ts_rs::{Config, TS, TypeVisitor};
 
@@ -130,12 +130,13 @@ pub fn page_bindings<P: Plugin>(param_map: &str) -> String {
 }
 
 /// Returns an exported interface `name` under the doc comment `summary`,
-/// with a member for each of `members`: its key, the lines of its doc
-/// comment, and its type.
+/// with a member for each of `members`: its key, with `readonly` before it
+/// for one that the page only reads, the lines of its doc comment, and its
+/// type.
 pub(crate) fn interface<'a>(
     summary: &str,
     name: &str,
-    members: impl IntoIterator<Item = (&'a str, &'a str, String)>,
+    members: impl IntoIterator<Item = (impl Display, &'a str, String)>,
 ) -> String {
     let mut out = format!("/** {summary} */\nexport interface {name} {{\n");
     for (key, docs, ty) in members {

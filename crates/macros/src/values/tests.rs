@@ -39,7 +39,7 @@ fn each_shape_that_no_struct_of_values_can_have_is_refused_with_its_reason() {
                     Label,
                 }
             ),
-            "`ValueFields` goes on a struct of the plugin's `Value<T>` fields",
+            "`ValueFields` goes on a struct of the plugin's `Value<T>` and `LiveValue<T>` fields",
         ),
     ];
     for (item, expected) in cases {

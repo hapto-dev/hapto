@@ -27,6 +27,7 @@ pub(crate) use param_cell::{LISTED, ParamCell};
 
 use crate::declare::rules;
 use crate::host_events::{HostEventDrain, HostQueue};
+use crate::live::LiveValues;
 use crate::program::ProgramParams;
 use crate::ui::UiParams;
 use crate::{
@@ -366,6 +367,7 @@ impl ParamSetBuilder {
             host,
             ui_taken: AtomicBool::new(false),
             clock: RestoreClock::new(),
+            live: LiveValues::default(),
             instance: next_instance(),
         })
     }
@@ -473,6 +475,8 @@ pub struct ParamSet {
     host: HostQueue,
     ui_taken: AtomicBool,
     clock: Arc<RestoreClock>,
+    /// The plugin's live values, which each tick takes.
+    live: LiveValues,
     /// The instance's number, which each parameter it makes at run time
     /// carries.
     instance: u32,
@@ -759,6 +763,24 @@ impl ParamSet {
         audio_thread::assert_not_here("ParamSet::take_ui");
         let taken = self.ui_taken.swap(true, Ordering::AcqRel);
         (!taken).then(|| UiParams::new(Arc::clone(self), self.clock.reader()))
+    }
+
+    /// Takes the newest value that the audio thread wrote to each
+    /// [`LiveValue`](crate::LiveValue) made with the set, or each one's resting
+    /// value where `playing`, which says whether the host runs blocks, is
+    /// false.
+    ///
+    /// Plumbing for the plugin's tick, which calls it once.
+    ///
+    /// Thread: main.
+    #[doc(hidden)]
+    pub fn tick_live(&self, playing: bool) {
+        self.live.tick(playing);
+    }
+
+    /// The plugin's live values, which a new one adds itself to.
+    pub(crate) fn live(&self) -> &LiveValues {
+        &self.live
     }
 
     /// The plugin's one clock, made with the set.

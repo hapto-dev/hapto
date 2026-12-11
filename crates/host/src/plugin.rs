@@ -245,7 +245,9 @@ pub trait Plugin: Sized + 'static {
     /// Builds the processor for `setup`.
     ///
     /// Everything the audio thread will touch is allocated here, at a fixed
-    /// capacity. Hapto [ticks](crate::Driver::tick) the instance's
+    /// capacity. What the processor shows on the plugin's page, such as a
+    /// level, it writes with a [`LiveWriter`](hapto_params::LiveWriter) that
+    /// it is given here. Hapto [ticks](crate::Driver::tick) the instance's
     /// [`Parts`] first, so a session the host loaded
     /// before it activates is applied by now, and the processor can be built
     /// from it. A participant that was busy then is the exception, as at

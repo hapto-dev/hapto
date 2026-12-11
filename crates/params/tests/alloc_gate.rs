@@ -1,11 +1,12 @@
 //! The audio-thread path of hapto-params does not allocate: the host write,
-//! the learned write, the reads around them and the group check.
+//! the learned write, the reads around them, the group check and the writes
+//! of a live value.
 
 hapto_testkit::install_alloc_gate!();
 
 use hapto_params::{
-    Bool, Changes, Choice, Choices, Float, HostEvent, Kind, ParamDecl, ParamSet, ParamSetBuilder,
-    Range,
+    Bool, Changes, Choice, Choices, Float, HostEvent, Kind, LiveValue, ParamDecl, ParamSet,
+    ParamSetBuilder, Range,
 };
 use hapto_testkit::alloc::assert_no_allocations;
 
@@ -148,4 +149,38 @@ fn draining_host_events_does_not_allocate() {
         });
     }
     std::hint::black_box(count);
+}
+
+#[test]
+fn writing_a_live_value_does_not_allocate() {
+    let set = ParamSet::from_decls([]).expect("valid");
+    let level = LiveValue::new([0.0_f32; 2], &set);
+    let bins = LiveValue::new([0.0_f32; 1024], &set);
+    let mut level_writer = level.writer();
+    let mut bins_writer = bins.writer();
+    // On macOS a lock allocates the first time that it's taken. The tick takes
+    // each value's, and a write takes none.
+    set.tick_live(true);
+    for round in 0..32_u16 {
+        let peak = f32::from(round) / 32.0;
+        assert_no_allocations(
+            "blocks that write, and a tick that takes what they wrote",
+            || {
+                for _ in 0..3 {
+                    level_writer.write_max([peak, 1.0 - peak]);
+                    bins_writer.write([peak; 1024]);
+                }
+                set.tick_live(true);
+            },
+        );
+        assert_eq!(level.get(), [peak, 1.0 - peak]);
+        // The writers of the processor that an activation replaces, while the
+        // new ones' values show.
+        let (mut old_level, mut old_bins) = (level_writer, bins_writer);
+        (level_writer, bins_writer) = (level.writer(), bins.writer());
+        assert_no_allocations("blocks of a processor that was replaced", || {
+            old_level.write_max([peak, peak]);
+            old_bins.write([peak; 1024]);
+        });
+    }
 }

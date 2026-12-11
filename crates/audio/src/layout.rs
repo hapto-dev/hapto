@@ -109,6 +109,11 @@ pub trait Layout: sealed::Sealed + 'static {
     /// an array in a `Bus`, an iterator in `AnyLayout`.
     type ChannelsMut<'a>: IntoIterator<Item = &'a mut [f32]>;
 
+    /// A number for each channel, as
+    /// [`Audio::peaks`](crate::Audio::peaks) returns them: an array of as
+    /// many as a `Bus` has, and of [`MAX_CHANNELS`] in `AnyLayout`.
+    type Peaks: AsRef<[f32]>;
+
     /// The frames of the first `count` of `channels`, each `frames` long, as
     /// [`Audio::frames_mut`](crate::Audio::frames_mut) walks them.
     #[doc(hidden)]
@@ -126,6 +131,11 @@ pub trait Layout: sealed::Sealed + 'static {
     #[doc(hidden)]
     fn channels_mut_of(channels: [&mut [f32]; MAX_CHANNELS], count: usize)
     -> Self::ChannelsMut<'_>;
+
+    /// What `of` returns for each of `channels`, of which those past the
+    /// layout's count are empty.
+    #[doc(hidden)]
+    fn peaks_of(channels: [&[f32]; MAX_CHANNELS], of: fn(&[f32]) -> f32) -> Self::Peaks;
 
     /// Whether audio of `channels` channels fits this layout.
     #[doc(hidden)]
@@ -306,6 +316,7 @@ impl Layout for AnyLayout {
     type Frame<'a> = Frame<'a>;
     type Channels<'a> = Take<std::array::IntoIter<&'a [f32], MAX_CHANNELS>>;
     type ChannelsMut<'a> = Take<std::array::IntoIter<&'a mut [f32], MAX_CHANNELS>>;
+    type Peaks = [f32; MAX_CHANNELS];
 
     fn frames_of(
         channels: [&mut [f32]; MAX_CHANNELS],
@@ -324,6 +335,10 @@ impl Layout for AnyLayout {
         count: usize,
     ) -> Self::ChannelsMut<'_> {
         channels.into_iter().take(count)
+    }
+
+    fn peaks_of(channels: [&[f32]; MAX_CHANNELS], of: fn(&[f32]) -> f32) -> Self::Peaks {
+        channels.map(of)
     }
 }
 
@@ -359,6 +374,7 @@ macro_rules! buses {
             type Frame<'a> = [&'a mut f32; held($inputs, $outputs)];
             type Channels<'a> = [&'a [f32]; held($inputs, $outputs)];
             type ChannelsMut<'a> = [&'a mut [f32]; held($inputs, $outputs)];
+            type Peaks = [f32; held($inputs, $outputs)];
 
             fn frames_of(
                 channels: [&mut [f32]; MAX_CHANNELS],
@@ -377,6 +393,13 @@ macro_rules! buses {
                 _: usize,
             ) -> Self::ChannelsMut<'_> {
                 first_of(channels)
+            }
+
+            fn peaks_of(
+                channels: [&[f32]; MAX_CHANNELS],
+                of: fn(&[f32]) -> f32,
+            ) -> Self::Peaks {
+                first_of(channels.map(of))
             }
         }
     )*};
