@@ -12,6 +12,7 @@ use crate::bundle::Profile;
 use crate::helper::HELPER;
 use crate::page::{DEV_PORT, PAGE_DEV_URL};
 use crate::page_bindings;
+use crate::tests::source;
 use crate::workspace::Plugin;
 
 fn parse(args: &[&str]) -> Result<Options, clap::Error> {
@@ -206,12 +207,6 @@ fn a_debug_app_takes_its_page_from_the_server_and_a_release_one_built_in() {
     );
     assert_eq!(page_source(true, false, Profile::Release), PageSource::None);
     assert_eq!(page_source(false, true, Profile::Debug), PageSource::None);
-}
-
-/// A file of this checkout's crates, by its path below `crates/`.
-fn source(path: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 #[test]

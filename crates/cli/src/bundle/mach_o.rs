@@ -24,7 +24,7 @@ use crate::workspace::{Plugin, Workspace};
 
 /// The oldest macOS that the module loads on: the first whose WebKit gives
 /// each page a data store of its own.
-const MINIMUM_MACOS: &str = "14.0";
+pub(crate) const MINIMUM_MACOS: &str = "14.0";
 
 /// The targets that the universal module holds code for, each with its
 /// processor.
@@ -282,12 +282,7 @@ fn check_targets(workspace: &Workspace) -> Result<()> {
             .current_dir(&workspace.root),
         "rustc --print sysroot",
     )?;
-    let rustlib = Path::new(sysroot.trim()).join("lib").join("rustlib");
-    let missing: Vec<&str> = TARGETS
-        .iter()
-        .map(|(target, _)| *target)
-        .filter(|target| !rustlib.join(target).is_dir())
-        .collect();
+    let missing = missing_targets(Path::new(sysroot.trim()), Path::is_dir);
     ensure!(
         missing.is_empty(),
         "a macOS bundle's module holds code for Apple silicon and Intel Macs, but Rust's \
@@ -297,4 +292,15 @@ fn check_targets(workspace: &Workspace) -> Result<()> {
         missing.join(" ")
     );
     Ok(())
+}
+
+/// Returns the targets of [`TARGETS`] whose standard library is missing from
+/// `sysroot`, rustc's sysroot, as `is_dir` finds its folders.
+pub(crate) fn missing_targets(sysroot: &Path, is_dir: impl Fn(&Path) -> bool) -> Vec<&'static str> {
+    let rustlib = sysroot.join("lib").join("rustlib");
+    TARGETS
+        .iter()
+        .map(|(target, _)| *target)
+        .filter(|target| !is_dir(&rustlib.join(target)))
+        .collect()
 }

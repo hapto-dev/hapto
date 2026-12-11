@@ -313,6 +313,16 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `cargo hapto info` checks the tools and libraries that building and running
+  a plugin need, and says what to install for each one that is missing, too
+  old or unusable, as `tauri info` does for a Tauri app. Everywhere it checks
+  Rust, the tools that Rust links with, Node and npm. It checks the WebView2
+  Runtime on Windows, and the macOS version and Rust's two macOS targets on
+  macOS. On Linux it checks pkg-config and the libraries that the app and the
+  page's helper build with, and names each one's Debian and Ubuntu package and
+  the `apt install` line of them. It fails when something that Hapto needs is
+  missing, too old or unusable. The pluginval that `validate` runs and the
+  libraries of `hapto-standalone`'s `pipewire` feature are optional.
 - A plugin declares the orchestral articulations that it plays on each channel
   through `Plugin::articulations`, as a `hapto_midi::Articulations` of
   variations by `Classification` and subclass, and may change them at run

@@ -8,7 +8,10 @@ use std::process::Command;
 
 use anyhow::anyhow;
 
-use super::{Load, Options, Validator, auval_command, pluginval_command, program, run_validator};
+use super::{
+    Load, Options, Validator, auval_command, pluginval_command, pluginval_to_run, program,
+    run_validator,
+};
 use crate::bundle::Component;
 use crate::tool;
 
@@ -143,4 +146,14 @@ fn a_macos_app_runs_the_pluginval_inside_it() {
         Path::new("tools/pluginval.app/Contents/MacOS/pluginval")
     );
     assert_eq!(program(OsStr::new("C:/pv.exe")), Path::new("C:/pv.exe"));
+}
+
+#[test]
+fn the_flag_names_pluginval_before_the_variable_and_the_path() {
+    let named = |flag: Option<&str>, env: Option<&str>| {
+        pluginval_to_run(flag.map(Into::into), env.map(Into::into))
+    };
+    assert_eq!(named(Some("flag"), Some("env")), "flag");
+    assert_eq!(named(None, Some("env")), "env");
+    assert_eq!(named(None, None), "pluginval");
 }
