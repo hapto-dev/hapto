@@ -524,6 +524,11 @@ the label, so a load while the field is idle shows at once and a click into
 the field and out stores nothing. Escape drops the text typed and shows the
 label again.
 
+A value that the plugin works out, such as a file's name, can be written from
+`idle` at each tick with [`set_if_changed`](../crates/params/src/value.rs),
+which sends the page only what changed. If each value of a struct starts at its
+type's default, `MyValues::new(parts.set())` makes the struct.
+
 A command is for what is not state, such as the version that the page asks for
 once and shows beside its title, or a write that the plugin must check or
 refuse. The page's commands are the plugin's own methods, in an impl

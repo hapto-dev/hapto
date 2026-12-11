@@ -173,6 +173,7 @@ comments never cite an id: they state the reason in words, and
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 | D135 | [How does the dev host play the computer's MIDI devices into the plugin in each format, and show each message? (D111, D114, D115, D116)](#d135-midi-in-the-dev-host) | As the app opens them, with a host's translation in each format. In VST3 the test host turns MIDI into note events, points on the plugin's MIDI mapping and data events with the exporter's own conversions, and turns the plugin's events back into UMP. The C interface gets UMP as the app hands it over. The MIDI tab switches each device, the session keeps the switches, and Activity shows each message in and out. | to confirm |
 | D138 | [How does a page name the controller that drives a parameter? (D134)](#d138-the-controller-that-drives-a-parameter) | By a name that Rust makes, such as "CC 20 on channel 2", which is the `Display` of learn's `Source`. A parameter's state carries it beside its learn, and `useParam` returns it as `controller`. Forget in the parameter's menu names the controller too, unless the plugin sets the menu's labels. | to confirm |
+| D139 | [How does a plugin refresh its page's values at each tick, and make them, without a line of its own for each? (U7, D106, D128)](#d139-values-that-skip-equal-writes) | With `Value::set_if_changed`, which writes a value only if it differs from the one held, under one lock. An equal value is no write, so it moves no change count, keeps the origin, records nothing for undo and posts nothing. And with `ValueFields::new`, which the derive writes and which makes a struct whose values all have defaults. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -7337,6 +7338,57 @@ protocol could have stayed at version 6, which no release has, but the shape
 file keeps one line for each version, and its check refuses a changed one.
 
 [History](decision-history.md#d138-the-controller-that-drives-a-parameter)
+
+### D139. Values that skip equal writes
+
+**Question and C++ Seam.** How does a plugin refresh its page's values at each
+tick, and make them, without a line of its own for each? (U7, D106, D128) Not
+checked against C++.
+
+**Rust.** With two calls.
+
+`Value::set_if_changed` writes a value as `set` does if it differs from the one
+held, and returns whether it did. It compares and writes under one lock, so a
+write from another thread never lands between the two.
+
+- **An equal value is no write.** It moves no change count, so the page isn't
+  sent the value again, and a saved value isn't captured again. The origin
+  stays that of the write that stored the value, and undo records nothing.
+- **In a gesture.** An open gesture doesn't take an equal value, so a gesture
+  whose writes are all equal records no step. If the value is one that the host
+  wrote during the gesture, it stays the host's.
+- **While a restore applies.** An equal value is no write there either, so it
+  doesn't take the restore's origin.
+- **A value that isn't equal to itself.** It is written at every call, because
+  `PartialEq` says that it differs. A NaN is one. Undo compares by its own rule
+  (U7), in which a NaN equals itself.
+
+`ValueFields::new` makes a struct whose values all have defaults, such as
+`PanelValues::new(parts.set())`. The derive writes it for every struct, with a
+bound on each field, and only a call is held to the bounds. So a struct with a
+value that has no default still derives, and a call of its `new` fails to build,
+with an error that names the field's type and says what to do. A struct that has
+a `new` of its own keeps it, because Rust prefers a type's own method to a
+trait's.
+
+Open: a struct that mixes values at their defaults with another, such as a saved
+value, makes each field itself.
+
+To confirm, the choices made beyond the owner's: the bool that `set_if_changed`
+returns, what an equal value means in a gesture and while a restore applies, no
+such call on a `ValueGesture` or for a derived write, and `new` as a method of
+`ValueFields` that takes the parameter set.
+
+**Alternatives.** `set` could have skipped an equal value itself, but a type
+that can't be compared would then have no setter. A value could have been
+compared as it is posted, but undo and every other reader of the count would
+still see a write. The derive could have written `new` as a function of the
+struct's own, which clashes with one that the struct already has, or have
+implemented `Default`, which has no parameter set to make a value in. A second
+derive, for a struct whose values all have defaults, would be one more name to
+learn.
+
+[History](decision-history.md#d139-values-that-skip-equal-writes)
 
 ## How to read this
 

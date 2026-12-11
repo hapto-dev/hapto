@@ -366,6 +366,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   makes the name. Forget in a parameter's menu names the controller too,
   unless the plugin sets the label through `Page::with_learn_texts`. The
   example gain's page shows the controller beside its Learn button.
+- `hapto_params::Value::set_if_changed` writes a value only if it differs from
+  the one held, so a plugin that refreshes its page's values at each tick sends
+  the page only what changed. An equal value moves no change count and records
+  no undo step.
+- `hapto_host::ValueFields::new` makes a struct of page values whose types all
+  implement `Default`, as `PanelValues::new(parts.set())`.
 - A plugin declares the orchestral articulations that it plays on each channel
   through `Plugin::articulations`, as a `hapto_midi::Articulations` of
   variations by `Classification` and subclass, and may change them at run

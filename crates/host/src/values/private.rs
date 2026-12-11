@@ -1,7 +1,7 @@
 //! What the code that [`ValueFields`](crate::ValueFields) writes calls, and
 //! the trait that an editor binds a plugin's values through. Not for plugins.
 
-use hapto_params::Value;
+use hapto_params::{ParamSet, Value};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ts_rs::TS;
@@ -76,5 +76,39 @@ where
 
     fn bind<B: BindValue>(&self, key: &'static str, to: &mut B) {
         to.value(key, self);
+    }
+}
+
+/// A struct that derives [`ValueFields`](crate::ValueFields), made from a
+/// `Set`, the plugin's [`ParamSet`].
+///
+/// The derive implements it for every such struct, bound on each field's
+/// [`MakeField`], so a struct with a field that has no default still
+/// derives, and only its call of
+/// [`ValueFields::new`](crate::ValueFields::new) fails to build. `Set` is a
+/// parameter because Rust checks a bound that names none when it compiles the
+/// impl.
+pub trait MakeFields<Set>: Sized {
+    /// Returns the struct with each field at its default, tied to `set`.
+    fn make(set: &Set) -> Self;
+}
+
+/// A field that [`MakeFields`] makes.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no default, so `ValueFields::new` can't make it",
+    label = "a field of the struct has no default",
+    note = "implement `Default` for the value's type, or make each field of the struct yourself"
+)]
+pub trait MakeField<Set> {
+    /// Returns the field at its default, tied to `set`.
+    fn make(set: &Set) -> Self;
+}
+
+// Without the attribute, the error for a type with no default would name
+// `Default`, and not the field.
+#[diagnostic::do_not_recommend]
+impl<T: Clone + Default> MakeField<ParamSet> for Value<T> {
+    fn make(set: &ParamSet) -> Self {
+        Value::new(T::default(), set)
     }
 }

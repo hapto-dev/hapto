@@ -14,9 +14,15 @@ use hapto_testkit::sync::PATIENCE;
 type Call = Arc<dyn Fn() + Send + Sync>;
 
 /// An element whose `Drop` calls the list or value it sits in, through the
-/// call its clones share.
+/// call its clones share. It is equal to its clones.
 #[derive(Clone, Default)]
 struct Reaches(Arc<Mutex<Option<Call>>>);
+
+impl PartialEq for Reaches {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 impl Reaches {
     fn reach(&self, call: impl Fn() + Send + Sync + 'static) {
@@ -161,6 +167,8 @@ fn every_value_a_plain_value_lets_go_of_drops_after_the_unlock() {
         // The value a write replaces, and an untracked gesture's after-values
         // and, at its close, its before and after.
         value.set(reaches.clone());
+        // An equal value, which isn't stored.
+        assert!(!value.set_if_changed(reaches.clone()));
         let drag = value.begin();
         drag.set(reaches.clone());
         drag.set(reaches.clone());

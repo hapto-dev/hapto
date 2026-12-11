@@ -2,7 +2,8 @@
 //! values that its page shows and writes, each keyed by its field's name. It
 //! writes `hapto_host::ValueFields` for the struct: a list with each field's
 //! key, its doc comment and a function that writes its TypeScript, and a
-//! `bind` that hands each field to an editor's binding.
+//! `bind` that hands each field to an editor's binding. It also writes the
+//! `make` behind `ValueFields::new`, which makes each field at its default.
 //!
 //! Rust removes a field whose `#[cfg]` is off before a derive runs, so this
 //! derive can't refuse a field with `#[cfg]` as `#[commands]` refuses such a
@@ -48,9 +49,11 @@ pub(crate) fn fields(input: &DeriveInput) -> Result<Tokens, Error> {
             ));
         }
     };
-    let to = own("to");
+    let (to, set) = (own("to"), own("set"));
     let mut entries = Vec::new();
     let mut binds = Vec::new();
+    let mut made = Vec::new();
+    let mut bounds = Vec::new();
     for field in &named.named {
         let Some(name) = &field.ident else {
             continue;
@@ -69,15 +72,33 @@ pub(crate) fn fields(input: &DeriveInput) -> Result<Tokens, Error> {
         binds.push(quote! {
             <#ty as #field_value>::bind(&self.#name, #key, #to);
         });
+        let make_field = quote! {::hapto_host::__private::MakeField<HaptoParamSet>};
+        made.push(quote! { #name: <#ty as #make_field>::make(#set) });
+        bounds.push(quote! { #ty: #make_field });
     }
     let ident = &input.ident;
+    // A type parameter hides a type of the plugin's that has its name, so each
+    // has a name that no plugin's type has.
     Ok(quote! {
         #[automatically_derived]
         impl ::hapto_host::ValueFields for #ident {
             const FIELDS: &'static [::hapto_host::__private::Field] = &[#(#entries),*];
 
-            fn bind<B: ::hapto_host::__private::BindValue>(&self, #to: &mut B) {
+            fn bind<HaptoBindValue>(&self, #to: &mut HaptoBindValue)
+            where
+                HaptoBindValue: ::hapto_host::__private::BindValue,
+            {
                 #(#binds)*
+            }
+        }
+
+        #[automatically_derived]
+        impl<HaptoParamSet> ::hapto_host::__private::MakeFields<HaptoParamSet> for #ident
+        where
+            #(#bounds),*
+        {
+            fn make(#set: &HaptoParamSet) -> Self {
+                Self { #(#made),* }
             }
         }
     })

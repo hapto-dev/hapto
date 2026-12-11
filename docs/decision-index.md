@@ -2898,6 +2898,21 @@ move its line here; when a decision gains code, add one.
 - test `page/test/mocks.test.ts`: `gives a parameter the controller that the test names, which is learned unless the test says otherwise`
 - test `examples/gain/page/src/Gain.test.tsx`: `shows which controller drives the gain`
 
+### D139. Values that skip equal writes
+
+[Record section](decisions.md#d139-values-that-skip-equal-writes)
+
+- `crates/params/src/value.rs`: `Value::set_if_changed`, `Value::write_if`
+- `crates/host/src/values.rs`: `ValueFields::new`
+- `crates/host/src/values/private.rs`: `MakeFields`, `MakeField`
+- `crates/macros/src/values.rs`: module, `fields`
+- test `crates/params/tests/value.rs`: module, `a_value_that_differs_is_written_as_set_writes_it`, `an_equal_value_moves_no_count_keeps_the_origin_and_commits_nothing`, `a_gesture_takes_only_the_values_that_differ`, `an_equal_value_is_no_write_while_a_restore_applies_either`, `a_value_that_isnt_equal_to_itself_is_written_at_every_call`, `of_two_threads_that_write_one_value_only_one_writes_it`
+- test `crates/params/tests/drops.rs`: `every_value_a_plain_value_lets_go_of_drops_after_the_unlock`, `a_write_whose_clone_panics_changes_nothing`
+- test `crates/params/tests/audio_thread.rs`: `a_value_write_is_refused_on_the_audio_thread_though_it_is_equal`
+- test `crates/bridge/tests/dispatcher.rs`: `a_value_refreshed_at_each_tick_is_posted_only_as_it_changes`
+- test `crates/host/tests/values.rs`: `new_makes_each_value_at_its_default_in_the_set_that_it_is_given`, `a_type_of_the_plugin_s_may_have_any_short_name`
+- test `crates/host/src/values/refusals.rs`: `NoDefault`
+
 ## The page
 
 ### B1. The page seeds after subscribing

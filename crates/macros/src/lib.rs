@@ -103,8 +103,12 @@ fn combine(errors: &mut Option<Error>, error: Error) {
     }
 }
 
-/// Returns the identifier `name`, the macro's own, which no name of the
-/// plugin's can clash with.
+/// Returns `name` as the name of a local variable of the macro's own, such as
+/// a parameter, which no local variable of the plugin's can clash with.
+///
+/// It doesn't do the same for a type, because Rust resolves a type's name
+/// where the plugin uses the macro. So a type parameter that a macro writes
+/// has a name that no plugin's type has.
 fn own(name: &str) -> Ident {
     Ident::new(name, Span::mixed_site())
 }

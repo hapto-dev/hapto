@@ -2677,6 +2677,13 @@ each control listed learn's mappings at every tick to do so. Before the build,
 it was settled that Rust makes the name, as it makes a parameter's `text`, in
 place of the source's numbers for the page to put into words.
 
+### D139. Values that skip equal writes
+
+[The decision](decisions.md#d139-values-that-skip-equal-writes)
+
+A plugin that refreshed its page's values at each tick read each one back,
+compared it and set it, and made each value by hand. Built on 2026-12-10.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

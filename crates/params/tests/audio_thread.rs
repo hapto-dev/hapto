@@ -70,6 +70,15 @@ mod debug_checks {
 
     #[test]
     #[should_panic(expected = "a Value call must not run on the audio thread")]
+    fn a_value_write_is_refused_on_the_audio_thread_though_it_is_equal() {
+        let set = set();
+        let value = Value::new(1_i32, &set);
+        let _audio = audio_thread::enter();
+        value.set_if_changed(1);
+    }
+
+    #[test]
+    #[should_panic(expected = "a Value call must not run on the audio thread")]
     fn a_value_read_is_refused_on_the_audio_thread() {
         let set = set();
         let value = Value::new(1_i32, &set);
