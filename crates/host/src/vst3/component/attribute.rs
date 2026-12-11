@@ -39,7 +39,7 @@ const ROOM: usize = hapto_midi::NOTES;
 
 /// Which of a note's events an attribute belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Edge {
+pub(in crate::vst3) enum Edge {
     /// The note-on.
     On,
     /// The note-off.

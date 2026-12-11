@@ -189,15 +189,11 @@ pub(super) unsafe fn write_events(
                     event,
                     expression,
                     edge,
-                }) => {
-                    let order = match edge {
-                        Edge::On => [Some(event), expression],
-                        Edge::Off => [expression, Some(event)],
-                    };
-                    order.into_iter().fold(0_u32, |lost, event| {
+                }) => in_order(event, expression, edge)
+                    .into_iter()
+                    .fold(0_u32, |lost, event| {
                         lost.saturating_add(event.map_or(1, |event| u32::from(!add(event))))
-                    })
-                }
+                    }),
                 Some(Native::Lost) => 1,
                 None => {
                     let mut refused = 0_u32;
@@ -243,6 +239,21 @@ pub(in crate::vst3) enum Native {
     },
     /// Nothing, because VST3 has no event for it or no note to put it on.
     Lost,
+}
+
+/// Returns a note's `event` and the `expression` that carries its attribute
+/// in the order that they go out on the note's `edge`: a note-on's attribute
+/// after it, and a note-off's before it. An attribute that has no host id to
+/// go on is `None`, which its reader counts as lost.
+pub(in crate::vst3) fn in_order(
+    event: VstEvent,
+    expression: Option<VstEvent>,
+    edge: Edge,
+) -> [Option<VstEvent>; 2] {
+    match edge {
+        Edge::On => [Some(event), expression],
+        Edge::Off => [expression, Some(event)],
+    }
 }
 
 /// Converts a MIDI 2.0 note, a note's pressure or its own message to a VST3

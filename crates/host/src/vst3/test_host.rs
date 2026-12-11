@@ -1339,7 +1339,11 @@ impl<P: Plugin> TestHost<P> {
     pub fn audio_side(&self) -> AudioSide<'_> {
         AudioSide {
             blocks: Blocks::new(self.plugin.clone(), self.processor.clone()),
-            midi: HostMidi::new(|channel, controller| self.midi_mapping(channel, controller)),
+            midi: HostMidi::new(
+                P::INFO.midi_groups,
+                P::INFO.note_controllers,
+                |channel, controller| self.midi_mapping(channel, controller),
+            ),
             host: PhantomData,
         }
     }

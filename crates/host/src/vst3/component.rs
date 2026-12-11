@@ -229,9 +229,17 @@ pub(crate) struct Component<P: Plugin> {
 /// The event buses that a block reads or writes in one direction, one bit
 /// for each group's bus.
 #[derive(Debug, Clone, Copy)]
-struct Buses(u16);
+pub(in crate::vst3) struct Buses(u16);
 
 impl Buses {
+    /// Returns the buses of a plugin's first `groups` groups.
+    pub(in crate::vst3) fn of(groups: u8) -> Buses {
+        let declared = u16::MAX
+            .checked_shr(16_u32.saturating_sub(u32::from(groups)))
+            .unwrap_or(0);
+        Buses(declared)
+    }
+
     /// Returns whether it holds the bus of `group`.
     fn carry(self, group: u8) -> bool {
         1_u16
@@ -547,14 +555,11 @@ impl<P: Plugin> Component<P> {
     /// Returns the event buses in `direction` that a block reads or writes,
     /// those of the plugin's groups that the host has active.
     fn event_buses(&self, direction: BusDirection) -> Buses {
-        let groups = u32::from(P::INFO.midi_groups);
-        let declared = u16::MAX
-            .checked_shr(16_u32.saturating_sub(groups))
-            .unwrap_or(0);
+        let declared = Buses::of(P::INFO.midi_groups);
         let active = self
             .active(direction)
             .map_or(0, |active| active.load(Ordering::Relaxed));
-        Buses(declared & active)
+        Buses(declared.0 & active)
     }
 }
 

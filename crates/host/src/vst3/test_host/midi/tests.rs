@@ -17,7 +17,9 @@ fn proxy(channel: i16, controller: i16) -> u32 {
 
 /// The translation for a plugin that maps a proxy to each controller.
 fn translation() -> HostMidi {
-    HostMidi::new(|channel, controller| Some(proxy(channel, controller)))
+    HostMidi::new(1, &[], |channel, controller| {
+        Some(proxy(channel, controller))
+    })
 }
 
 /// A MIDI 1.0 packet of `message` on `channel`, at `offset`.
@@ -186,6 +188,69 @@ fn a_midi_2_note_keeps_its_velocity_and_tuning_and_velocity_0_sounds_at_the_lowe
 }
 
 #[test]
+fn an_attribute_of_a_note_with_no_host_id_is_counted_and_its_note_still_plays() {
+    let mut host = translation();
+    let note = midi2(
+        0,
+        0,
+        ChannelMessage::NoteOn {
+            note: 60,
+            velocity: 0xFFFF,
+            attribute: Attribute { kind: 1, data: 5 },
+        },
+    );
+    let (events, _, dropped) = play(&mut host, &[note], &[]);
+    let [BusEvent::NoteOn { id: -1, .. }] = events[..] else {
+        panic!("the note alone: {events:?}");
+    };
+    assert_eq!(dropped, 1, "the attribute, which VST3 puts on a host id");
+}
+
+#[test]
+fn an_attribute_of_a_note_with_a_host_id_follows_its_note_on_and_leads_its_note_off() {
+    let mut host = translation();
+    let named = |packet: Event| Event {
+        origin: Origin::Note { id: 7 },
+        ..packet
+    };
+    let midi = [
+        named(midi2(
+            0,
+            0,
+            ChannelMessage::NoteOn {
+                note: 60,
+                velocity: 0xFFFF,
+                attribute: Attribute { kind: 1, data: 5 },
+            },
+        )),
+        named(midi2(
+            1,
+            0,
+            ChannelMessage::NoteOff {
+                note: 60,
+                velocity: 0,
+                attribute: Attribute { kind: 2, data: 9 },
+            },
+        )),
+    ];
+    let (events, _, dropped) = play(&mut host, &midi, &[]);
+    let [
+        BusEvent::NoteOn { id: 7, .. },
+        BusEvent::IntExpression {
+            id: 7, value: 5, ..
+        },
+        BusEvent::IntExpression {
+            id: 7, value: 9, ..
+        },
+        BusEvent::NoteOff { id: 7, .. },
+    ] = events[..]
+    else {
+        panic!("each note event with its attribute: {events:?}");
+    };
+    assert_eq!(dropped, 0);
+}
+
+#[test]
 fn a_note_that_a_device_sent_as_midi_1_reaches_the_plugin_as_a_midi_1_host_sends_it() {
     let mut host = translation();
     // The device layer upgrades a MIDI 1.0 note-on at velocity 64.
@@ -325,8 +390,9 @@ fn a_program_change_is_a_legacy_controller_event_and_its_bank_moves_the_bank_pro
 
 #[test]
 fn what_vst3_has_no_event_for_is_counted_and_a_clock_or_a_utility_message_is_not() {
-    let mut host =
-        HostMidi::new(|channel, controller| (controller != 3).then(|| proxy(channel, controller)));
+    let mut host = HostMidi::new(1, &[], |channel, controller| {
+        (controller != 3).then(|| proxy(channel, controller))
+    });
     let second_group = Midi1Voice {
         group: 1,
         channel: 0,

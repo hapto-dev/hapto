@@ -37,8 +37,10 @@ use hapto_ump::{Downgrade, Event, EventList, MessageType, Midi1Message, Origin, 
 
 use super::{EVENTS, POINTS, QUEUES};
 use crate::engine::{Arrivals, SYSEX_BYTES};
+use crate::info::NoteController;
+use crate::vst3::component::Buses;
 use crate::vst3::component::midi::{BEND, CONTROLLERS, Notes, PRESSURE, read_events};
-use crate::vst3::component::midi_out::{Native, midi_1_event, native, sysex};
+use crate::vst3::component::midi_out::{Native, in_order, midi_1_event, native, sysex};
 
 /// The channels that each have a proxy for each controller.
 const CHANNELS: usize = 16;
@@ -60,6 +62,11 @@ struct Point {
 /// plugin's events. It is made on the main thread, and allocates nothing
 /// after that.
 pub(super) struct HostMidi {
+    /// The per-note controllers that the plugin declares, which the
+    /// conversions take.
+    declared: &'static [NoteController],
+    /// The plugin's event buses out, one for each of its groups.
+    buses: Buses,
     /// Each channel's proxy for each controller, at `channel *
     /// PER_CHANNEL + controller`, as `IMidiMapping` named them.
     proxies: Vec<Option<u32>>,
@@ -92,13 +99,18 @@ pub(super) struct HostMidi {
 }
 
 impl HostMidi {
-    /// Makes the translation for a plugin whose proxy for a channel's
-    /// controller `proxy` returns, as a host asks `IMidiMapping`. Channels
-    /// run from 0 to 15, and controllers from 0 to 129, as VST3 numbers
-    /// them.
+    /// Makes the translation for a plugin that takes `groups` groups of
+    /// MIDI and declares the per-note controllers `declared`, and whose
+    /// proxy for a channel's controller on its first event bus `proxy`
+    /// returns, as a host asks `IMidiMapping`. Channels run from 0 to 15,
+    /// and controllers from 0 to 129, as VST3 numbers them.
     ///
     /// Thread: main.
-    pub(super) fn new(proxy: impl Fn(i16, i16) -> Option<u32>) -> HostMidi {
+    pub(super) fn new(
+        groups: u8,
+        declared: &'static [NoteController],
+        proxy: impl Fn(i16, i16) -> Option<u32>,
+    ) -> HostMidi {
         let mut proxies = Vec::with_capacity(CHANNELS * PER_CHANNEL);
         for channel in 0..CHANNELS {
             for controller in 0..PER_CHANNEL {
@@ -107,6 +119,8 @@ impl HostMidi {
             }
         }
         HostMidi {
+            declared,
+            buses: Buses::of(groups),
             proxies,
             notes: Notes::new(),
             join: SysExJoin::with_room(SYSEX_BYTES),
@@ -116,7 +130,7 @@ impl HostMidi {
             values: Vec::with_capacity(POINTS),
             queues: Vec::with_capacity(QUEUES),
             order: 0,
-            sent: Arrivals::with_room(EVENTS),
+            sent: Arrivals::with_room(EVENTS, groups),
             sent_notes: Notes::new(),
             dropped: 0,
         }
@@ -173,10 +187,11 @@ impl HostMidi {
     /// `list` and each of its data events' bytes are alive until this call
     /// returns.
     pub(super) unsafe fn read_sent(&mut self, list: ComRef<'_, IEventList>, out: &mut EventList) {
-        let notes = &mut self.sent_notes;
+        let (buses, declared, notes) = (self.buses, self.declared, &mut self.sent_notes);
         // SAFETY: the caller's contract.
-        self.sent
-            .take(0, |midi| unsafe { read_events(list, Some(notes), midi) });
+        self.sent.take(0, |midi| unsafe {
+            read_events(list, buses, declared, Some(notes), midi);
+        });
         for &packet in self.sent.packets() {
             out.push(packet);
         }
@@ -224,9 +239,24 @@ impl HostMidi {
         }
         let sent_as_midi_1 = matches!(packet.origin, Origin::Midi1 | Origin::Midi1HighByte);
         if !sent_as_midi_1 {
-            match native(packet, &mut self.notes) {
+            match native(packet, &mut self.notes, self.declared) {
                 Some(Native::Event(event)) => {
                     self.event(event);
+                    return;
+                }
+                Some(Native::Attributed {
+                    event,
+                    expression,
+                    edge,
+                }) => {
+                    // An attribute whose note has no host id counts once,
+                    // as the exporter counts it.
+                    for event in in_order(event, expression, edge) {
+                        match event {
+                            Some(event) => self.event(event),
+                            None => self.count_dropped(1),
+                        }
+                    }
                     return;
                 }
                 Some(Native::Lost) => {
