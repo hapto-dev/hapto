@@ -2949,6 +2949,18 @@ move its line here; when a decision gains code, add one.
 - test `examples/gain/tests/gain.rs`: `the_meter_shows_the_peak_of_the_output_since_the_last_tick`
 - test `examples/gain/page/src/Gain.test.tsx`: `the meter shows the output's level in each channel, from -60 dB to full scale`, `the meter falls to a lower level, though the plugin sends it once`, `the meter shows silence for a plugin that hasn't sent its level`
 
+### D141. Values that the plugin hands its processor
+
+[Record section](decisions.md#d141-values-that-the-plugin-hands-its-processor)
+
+- `crates/host/src/handoff.rs`: module, `Handoff`, `Handoff::send`, `Handoff::clear`, `Handoff::receiver`, `HandoffReceiver`, `HandoffReceiver::take_newest`, `HandoffReceiver::get_mut`, `Sent`, `State`, `Shared::update`, `Handoffs::tick`
+- `crates/host/src/mailbox.rs`: `Mailbox::handoffs`
+- `crates/host/src/parts.rs`: `Parts::handoff`, `Driver::tick`
+- `crates/host/src/engine/mod.rs`: `Engine::tick`
+- test `crates/host/src/handoff/tests.rs`: module, `a_processor_holds_the_newest_value_that_it_took`, `a_value_that_the_processor_replaced_is_freed_at_the_next_tick`, `a_send_frees_a_value_that_the_processor_replaced_or_never_took`, `a_take_waits_for_the_tick_while_the_value_replaced_before_is_not_freed`, `a_value_waits_for_the_first_processor`, `the_next_processor_gets_the_value_of_the_last_one`, `the_next_processor_gets_a_value_that_the_last_one_never_took`, `a_dropped_processor_frees_each_value_that_a_newer_one_replaced`, `a_processor_gets_the_value_of_the_one_it_replaces_while_that_plays`, `a_new_processor_gets_a_value_that_the_one_it_replaces_never_took`, `a_value_sent_after_a_new_processor_is_made_goes_to_that_one`, `a_value_goes_to_the_next_processor_though_the_last_to_drop_had_it`, `a_clear_takes_the_value_from_the_processor`, `a_clear_frees_a_value_that_no_processor_took`, `a_value_cleared_for_an_activation_does_not_reach_its_processor`, `the_last_value_is_freed_with_the_last_handle`, `a_tick_forgets_a_handoff_that_has_dropped`, `a_value_whose_drop_panics_leaves_the_others_to_the_next_tick`, `a_drop_that_panics_in_a_tick_leaves_the_other_handoffs_to_the_next_one`, `a_value_s_drop_may_call_its_handoff_whatever_frees_it`, `a_value_may_be_one_that_only_one_thread_at_a_time_may_use`, `a_handoff_is_refused_on_the_audio_thread`, `every_value_is_freed_once_while_two_threads_hand_them_over`
+- test `crates/host/src/engine/tests/handoff.rs`: module, `a_processor_plays_a_value_from_the_block_after_the_send`, `a_tick_frees_the_value_that_the_processor_replaced`, `a_deactivation_frees_the_value_that_the_processor_replaced`, `a_value_plays_on_after_a_deactivation_and_an_activation`, `a_value_sent_while_inactive_plays_once_active`, `a_value_plays_on_after_an_activation_while_active`, `a_value_cleared_plays_no_more_and_the_tick_frees_it`, `the_last_value_is_freed_as_the_instance_ends`, `a_value_whose_drop_panics_is_one_fault`, `a_tick_of_an_instance_bound_to_no_thread_frees_the_value_replaced_too`
+- test `crates/host/tests/alloc_gate.rs`: `a_processor_s_take_of_a_value_handed_to_it_does_not_allocate`, `an_idle_tick_of_a_plugin_s_parts_does_not_allocate`
+
 ## The page
 
 ### B1. The page seeds after subscribing

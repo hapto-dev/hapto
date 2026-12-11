@@ -962,9 +962,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                         #[cfg(not(hapto_editor))]
                         self.run_posted(&mut *plugin);
                     }
-                    // An engine bound to no thread has no editor's calls, but
-                    // its plugin's handles still send closures.
-                    None => self.run_posted(&mut *plugin),
+                    // An engine bound to no thread has no driver and no
+                    // editor's calls, but its plugin's handoffs still have
+                    // values to free, and its handles still send closures.
+                    None => {
+                        self.mailbox.handoffs().tick();
+                        self.run_posted(&mut *plugin);
+                    }
                 }
                 plugin.idle();
                 // After the plugin's idle too, which may declare.

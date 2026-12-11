@@ -94,7 +94,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   `PluginHandle` (`handle.rs`), whose closures the tick runs after the page's
   calls. Those closures, its result and its channels' messages
   (`commands/channel.rs`, exported from `ipc.rs`) return to the main thread
-  through the instance's mailbox (`mailbox.rs`), which its release closes.
+  through the instance's mailbox (`mailbox.rs`), which its release closes. A
+  plugin hands its processor a value while that plays, such as a sample that a
+  worker loaded, through a [handoff](docs/glossary.md#handoff) (`handoff.rs`).
   The values that its page shows are the fields of a struct that the plugin
   names (`values.rs`), and `typescript.rs` writes the page's bindings, the
   types of the commands and values and the hooks bound to them.
@@ -423,7 +425,8 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   what order. The engine ticks the parts through a `Driver`, which keeps what
   the tick needs alive for the instance's life, whether or not the plugin
   keeps the parts. The C interface has no driver for a `Send` plugin, so it
-  refuses one whose dropped parts have work. The JUCE
+  refuses one whose dropped parts have work. A handoff's replaced values are
+  freed there too, by the engine's own tick. The JUCE
   adapter ticks through JUCE on every platform, and the standalone app from its
   window's event loop. The Audio Units exporter runs its own timer on the run
   loop of the thread that opened the instance. The VST3 exporter runs its own
@@ -436,7 +439,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   adapter's parameter reads call there ([the C interface][cabi]). The audio
   thread reads parameter values straight from the set's atomic cells, and
   writes a live value with one swap of an atomic ([values that the processor
-  writes][live]).
+  writes][live]). It also takes a value that the plugin hands over, and sends
+  back the one that it replaced for the next tick to free ([values that the
+  plugin hands its processor][handoff]).
 - Hapto's runtime: two worker threads and at most eight blocking threads for
   each plugin binary, which run the async commands' futures and the work that
   they start (`async_runtime.rs`). They never touch the plugin, which they reach
@@ -479,7 +484,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   follows the plugin's list, so undo, redo and a load reach the audio side. A
   load's change to the tree reaches the processor as one message, the old
   halves out and the new in at the top of a block, and a load never assigns a
-  parameter of an owner on its way out.
+  parameter of an owner on its way out. A `Handoff` isn't this, because it
+  carries one value, replaces it whole and frees it, where this carries a list
+  that changes one owner at a time and gives each half back.
 - A page names a parameter made at run time by its path; the generated
   parameter map stays the listed parameters'.
 - CLAP: an exporter over the same engine, ticked through the host's
@@ -487,8 +494,8 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 - Learn's snapshot fallback: should a later `triple_buffer` break what the
   snapshot rests on, the fallback is a hand-written table with a reader count
   and `SeqCst` fences. Its `unsafe` is under the boundary's rules, with a miri
-  job. Live values rest on `triple_buffer` too, and would need a fallback of
-  their own.
+  job. Live values and handoffs rest on `triple_buffer` too, and would need
+  fallbacks of their own.
 
 [applies]: docs/decisions.md#d13-when-a-session-restore-applies
 [cabi]: docs/decisions.md#d62-the-c-interface-for-the-juce-adapter
@@ -497,6 +504,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 [editor]: docs/decisions.md#d100-a-plugins-editor-and-its-tick
 [faults]: docs/decisions.md#d75-making-a-caught-fault-visible
 [generator]: docs/decisions.md#d27-what-runs-the-generator
+[handoff]: docs/decisions.md#d141-values-that-the-plugin-hands-its-processor
 [header]: docs/decisions.md#d63-keeping-the-c-header-true
 [live]: docs/decisions.md#d140-values-that-the-processor-writes
 [load]: docs/decisions.md#d39-a-load-between-a-replays-check-and-its-write

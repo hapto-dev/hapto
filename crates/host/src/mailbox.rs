@@ -2,7 +2,8 @@
 //! main thread. The closures that a [`PluginHandle`](crate::PluginHandle)
 //! sends wait in it for the plugin's tick, and so do the results of the async
 //! commands and the messages of their channels, which the tick hands to the
-//! editor that made each call.
+//! editor that made each call. It also keeps the plugin's
+//! [handoffs](crate::Handoff), whose replaced values the tick frees.
 
 use std::any::{Any, TypeId, type_name};
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use serde_json::Value as Json;
 use tokio::task::AbortHandle;
 
 use crate::Ended;
+use crate::handoff::Handoffs;
 
 /// The payload of a panic, as `catch_unwind` returns it.
 pub(crate) type Panic = Box<dyn Any + Send>;
@@ -65,6 +67,8 @@ pub(crate) struct Mailbox {
     /// The waker of a test's call that waits for what the mailbox brings,
     /// which each closure and each return wakes.
     waiter: Mutex<Option<Waker>>,
+    /// The plugin's handoffs, whose replaced values the tick frees.
+    handoffs: Handoffs,
 }
 
 impl Mailbox {
@@ -78,6 +82,7 @@ impl Mailbox {
             tasks: Mutex::new(Some(HashMap::new())),
             next: AtomicU64::new(0),
             waiter: Mutex::new(None),
+            handoffs: Handoffs::default(),
         }
     }
 
@@ -125,6 +130,11 @@ impl Mailbox {
     /// Takes what the async commands and the channels sent back, in order.
     pub(crate) fn take_returned(&self) -> Vec<Returned> {
         self.returned.take()
+    }
+
+    /// Returns the plugin's handoffs.
+    pub(crate) fn handoffs(&self) -> &Handoffs {
+        &self.handoffs
     }
 
     /// Returns a number that no other async command or channel of the

@@ -9,6 +9,7 @@
 //! - The standalone exporter's audio side around the engine.
 //! - A render through the Audio Units exporter, as AudioToolbox calls it,
 //!   with the host's MIDI and parameter writes between renders.
+//! - A processor's take of a value that the plugin handed it.
 //! - A plugin's idle tick when nothing changed, which every instance runs
 //!   about 60 times a second.
 
@@ -172,14 +173,39 @@ impl Plugin for Listening {
 }
 
 #[test]
+fn a_processor_s_take_of_a_value_handed_to_it_does_not_allocate() {
+    let (_params, parts) = Parts::for_plugin::<Listening>().expect("valid declarations");
+    let driver = Driver::of(&parts);
+    let handoff = parts.handoff::<Vec<f32>>();
+    let mut receiver = handoff.receiver();
+    for length in 1..8 {
+        handoff.send(vec![0.0; length]);
+        let held = assert_no_allocations("blocks that take a value in place of another", || {
+            assert!(receiver.take_newest());
+            assert!(!receiver.take_newest());
+            receiver.get_mut().map(|samples| samples.len())
+        });
+        assert_eq!(held, Some(length));
+        driver.tick();
+    }
+    handoff.clear();
+    assert_no_allocations("a block whose value the plugin cleared", || {
+        assert!(receiver.take_newest());
+        assert!(receiver.get_mut().is_none());
+    });
+}
+
+#[test]
 fn an_idle_tick_of_a_plugin_s_parts_does_not_allocate() {
     let (_params, mut parts) = Parts::for_plugin::<Listening>().expect("valid declarations");
     let _history = parts.undo(Bound::default());
     parts.midi_learn(Config::default());
+    let handoff = parts.handoff::<Vec<f32>>();
+    let _receiver = handoff.receiver();
     let driver = Driver::of(&parts);
     let _audio = driver.learn_audio();
     driver.tick();
-    assert_no_allocations("idle ticks of parts with undo and learn on", || {
+    assert_no_allocations("idle ticks of parts with undo, learn and a handoff", || {
         for _ in 0..64 {
             driver.tick();
         }

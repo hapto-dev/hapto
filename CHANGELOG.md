@@ -347,6 +347,14 @@ Nothing is released yet. Not built: the CLAP exporter.
   UMP as it is.
 - `hapto_midi_devices::Devices::rescan` reads the system's list of MIDI
   devices at once.
+- `hapto_host::Handoff` hands a plugin's processor a value while the processor
+  plays, such as a sample or an impulse response that a worker thread loaded.
+  `Parts::handoff` makes one, its `send` hands over a value from any thread but
+  audio, and each activation's processor takes the newest from a
+  `HandoffReceiver`. The audio thread never frees a value. Hapto frees one that
+  was replaced at the plugin's next tick. A value outlives the activation, so a
+  change of block size doesn't lose it, and `clear` drops one that was built for
+  another sample rate.
 - `hapto_host::cabi_test_host!` makes a C interface test host whose instance
   comes from the table that `export_cabi!` answers for the plugin, as the JUCE
   adapter makes it, where `cabi::TestHost::new` binds every plugin to its

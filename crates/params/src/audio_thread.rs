@@ -1,11 +1,11 @@
 //! A debug-build mark for "this thread is the audio thread".
 //!
 //! Some calls must never run on the audio thread, since they lock or
-//! allocate, and four types must never be dropped there: [`AudioParams`],
-//! [`HostEventDrain`], [`LiveWriter`] and learn's `LearnAudio`. They are
-//! `Send`, so the compiler cannot say so. Each such call, `Value::set` to
-//! `Session::save`, asserts with [`assert_not_here`] that the thread holds no
-//! mark from [`enter`].
+//! allocate, and five types must never be dropped there: [`AudioParams`],
+//! [`HostEventDrain`], [`LiveWriter`], learn's `LearnAudio` and the host's
+//! `HandoffReceiver`. They are `Send`, so the compiler cannot say so. Each
+//! such call, `Value::set` to `Session::save`, asserts with
+//! [`assert_not_here`] that the thread holds no mark from [`enter`].
 //!
 //! Without `debug_assertions` there is no mark and no check ([`CHECKED`] says
 //! which build this is), so the mark proves what the tests run: it catches a

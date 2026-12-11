@@ -175,6 +175,7 @@ comments never cite an id: they state the reason in words, and
 | D138 | [How does a page name the controller that drives a parameter? (D134)](#d138-the-controller-that-drives-a-parameter) | By a name that Rust makes, such as "CC 20 on channel 2", which is the `Display` of learn's `Source`. A parameter's state carries it beside its learn, and `useParam` returns it as `controller`. Forget in the parameter's menu names the controller too, unless the plugin sets the menu's labels. | to confirm |
 | D139 | [How does a plugin refresh its page's values at each tick, and make them, without a line of its own for each? (U7, D106, D128)](#d139-values-that-skip-equal-writes) | With `Value::set_if_changed`, which writes a value only if it differs from the one held, under one lock. An equal value is no write, so it moves no change count, keeps the origin, records nothing for undo and posts nothing. And with `ValueFields::new`, which the derive writes and which makes a struct whose values all have defaults. | to confirm |
 | D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
+| D141 | [How does a plugin give its processor something large that a worker thread loaded, such as a sample, while the processor plays? (D9, D127)](#d141-values-that-the-plugin-hands-its-processor) | Through a `Handoff<T>`, which `Parts::handoff` returns. Its `send` hands over a value from any thread but audio, and each activation's processor takes the newest from a `HandoffReceiver<T>` of its own, which it plays through `&mut T`. The audio thread never drops a value, and Hapto frees one that was replaced at the next tick. A value outlives the activation, unless the plugin clears it. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -7508,6 +7509,82 @@ could have had a wrapper type in the bindings, as `Live<number>`, in place of
 `readonly`, at the cost of one more name that a page imports.
 
 [History](decision-history.md#d140-values-that-the-processor-writes)
+
+### D141. Values that the plugin hands its processor
+
+**Question and C++ Seam.** How does a plugin give its processor something large
+that a worker thread loaded, such as a sample, an impulse response or a neural
+model, while the processor plays? (D9, D127) Not checked against C++.
+
+**Rust.** Through a `Handoff<T>`, where `T` is `Send`.
+
+- **The calls.** The plugin makes one with `Parts::handoff`. In `activate`,
+  `Handoff::receiver` returns a `HandoffReceiver<T>` for that activation's
+  processor. `Handoff::send` hands over a value from any thread but audio. The
+  processor calls `take_newest` at the top of each block, which returns whether
+  there was a value to take, so the processor can start the new one from its
+  beginning. It plays the value through `get_mut`, which returns `None` until it
+  has taken the first.
+- **The audio thread.** It never allocates, frees, locks or waits, and never
+  drops a `T`. Two `triple_buffer`s connect each receiver with the main thread.
+  One carries a box with the newest value, which the audio thread moves out of
+  the buffer. The other carries back the box that it replaced. The audio thread
+  takes a new value only once the main thread has collected the last box that
+  came back, because it would otherwise overwrite that one, which frees the
+  value in it. So a value sent just as the processor takes the one before it may
+  wait for the next tick.
+- **When a value is freed.** One that the processor replaced is freed at the
+  next tick or send, or as the processor drops. One that no processor took is
+  freed as a newer one is sent. Each may hold hundreds of megabytes, so it
+  doesn't wait for a later send, as learn's replaced table does (D9).
+- **Between activations.** A value outlives its activation. Many hosts
+  deactivate the plugin to change the block size, and a plugin that lost its
+  impulse response then would go quiet until the user loaded it again. As a
+  receiver drops, it leaves its value for the next one, unless a newer value was
+  sent. An activation while active makes the new processor before the old one
+  drops, so the new one may play a block before it gets the value.
+- **A value for one sample rate.** The plugin calls `Handoff::clear` in its
+  `activate`, and sends another value. A clear also reaches a processor that is
+  running, so it unloads a sample too. A load for an old rate may end after the
+  rate has changed, so the plugin checks the rate on its main thread, where it
+  activates, before it sends.
+- **A drop that panics.** A value's drop is the plugin's code. A panic in it
+  counts as a fault at a tick or a deactivation, and in a send it unwinds into
+  the code that called `send`. Each value is freed on its own with no lock held,
+  and those that remain wait for the next tick, because a second panic while the
+  first unwinds would abort the host.
+
+Open:
+
+- A processor can't hold the old value and the new one at once, so a fade from
+  one to the other lasts one block at most.
+- A voice of `Poly` can't borrow the value, so an instrument hands over a
+  whole `Poly`. The new one plays no note and has its pedals at rest, so a
+  load cuts the notes that sound, and a pedal held through it does nothing
+  until it moves again.
+- Both values are in memory until the old one is freed, and nothing tells the
+  main thread when the processor takes one.
+- A processor can't hand a value to the main thread, such as a recording.
+
+To confirm, the choices made beyond the owner's:
+
+- the names `HandoffReceiver`, `receiver`, `take_newest`, `get_mut` and `clear`
+- a value that outlives its activation, and a clear that reaches a running
+  processor
+- a `bool` from `take_newest`
+- a handoff that any thread may keep a clone of
+
+**Alternatives.** Each plugin could have kept rings of its own, which is what
+this replaces. A mistake in one frees memory on the audio thread, and a send can
+find it full. The processor could have shared the value through an `Arc`, as
+JUCE's tutorial does with a `ReferenceCountedObject`, but then it couldn't
+change the value, as one that plays voices does. A value could have ended with
+its activation, so that none built for another sample rate plays, but a plugin
+would then go quiet at a change of block size. `take_newest` could have returned
+the new value, but a processor that used that alone would play one block and
+stop.
+
+[History](decision-history.md#d141-values-that-the-plugin-hands-its-processor)
 
 ## How to read this
 

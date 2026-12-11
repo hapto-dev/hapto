@@ -39,9 +39,9 @@ SOFTWARE.
 triple_buffer (Hadrien G.), version 9.0.0
 -------------------------------------------------------------------------------
 
-MIDI learn's dispatch snapshot, and the values that a plugin's processor shows
-its page, use the `triple_buffer` crate, version 9.0.0, unmodified. Its source
-is available from crates.io
+MIDI learn's dispatch snapshot, the values that a plugin's processor shows its
+page, and the values that a plugin hands its processor use the `triple_buffer`
+crate, version 9.0.0, unmodified. Its source is available from crates.io
 (https://crates.io/crates/triple_buffer/9.0.0) and from
 https://github.com/HadrienG2/triple-buffer. Its notice, from Exhibit A of the
 licence its `LICENSE` file carries:

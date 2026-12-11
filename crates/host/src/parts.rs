@@ -22,6 +22,7 @@ use serde_json::Value as Json;
 
 use crate::commands::private::{Begun, Context, Opening, Task};
 use crate::handle;
+use crate::handoff::Handoff;
 use crate::mailbox::{Mailbox, Panic, Returned};
 use crate::values::Values;
 use crate::{Plugin, PluginInfo, SavedState, async_runtime};
@@ -618,6 +619,18 @@ impl Parts {
     pub fn maker(&self) -> Maker {
         Maker::new(Rc::downgrade(&self.ticked), Arc::clone(&self.saved))
     }
+
+    /// Returns a handoff, through which the plugin hands its processor a value
+    /// while it plays, such as a sample that a command loaded. The [`Handoff`]
+    /// example is a whole player.
+    ///
+    /// It works after the plugin drops its parts, and for a plugin that is
+    /// `Send` through the C interface.
+    ///
+    /// Thread: main.
+    pub fn handoff<T: Send + 'static>(&self) -> Handoff<T> {
+        Handoff::new(self.mailbox.handoffs())
+    }
 }
 
 /// The handle that an exporter's engine runs a plugin's [`Parts`] through,
@@ -985,6 +998,8 @@ impl Driver {
     /// 6. When learn's mappings moved since the last tick: it hands the next
     ///    save the mappings of the parameters made at run time, so they too
     ///    are captured at the tick.
+    /// 7. The handoffs: it frees each value that the processor has replaced
+    ///    ([`Parts::handoff`]).
     ///
     /// Nothing of the parts is held while the session's tick runs, so a
     /// participant the plugin registered may call [`Parts::saved_value`] or
@@ -1012,6 +1027,7 @@ impl Driver {
     /// takes the live values itself, because it knows whether blocks play.
     pub(crate) fn tick_parts(&self) {
         self.ticked.tick();
+        self.mailbox.handoffs().tick();
     }
 
     /// Returns a fresh audio side of learn for one activation, or `None`
