@@ -267,8 +267,8 @@ pub(crate) enum RunLoopIn {
 /// Processing takes the host's buffers either separate or in place, after a
 /// list of `(host id, 0..1)` changes, each sent as one queue of one point at
 /// the block's start, or [queues of points at sample
-/// offsets](Self::process_queues). A block of up to 16 channels and 64
-/// queues of up to 64 points allocates nothing in the host.
+/// offsets](Self::process_queues). A block of up to 16 channels and 256
+/// queues that share 4,096 points allocates nothing in the host.
 ///
 /// Its instance must have no fault, on any thread: it checks when dropped,
 /// allowing only the faults a test provokes on purpose and declares with
@@ -1821,7 +1821,8 @@ impl AudioSide<'_> {
     ///
     /// Returns how many of `midi`'s packets reached the plugin in no form,
     /// because VST3 has none for them, the plugin maps no proxy to their
-    /// controller, or the block had no room. It allocates nothing.
+    /// controller, or the block had no room. An attribute that is left off
+    /// a note that plays counts too. It allocates nothing.
     ///
     /// # Errors
     ///

@@ -558,9 +558,11 @@
       : state.format === "vst3"
         ? "In VST3 the dev host plays MIDI into the plugin as a host does. Notes and poly pressure go in as "
           + "note events, and controllers, channel pressure and the pitch bend as the parameters that the "
-          + "plugin's MIDI mapping names. Program changes go in as events, and SysEx as data events. A note's "
-          + "own controllers and pitch bend have no VST3 event, so they don't reach the plugin, and Activity "
-          + "counts them. The plugin's events go out as MIDI to the outputs that are switched on."
+          + "plugin's MIDI mapping names. Program changes go in as events, and SysEx as data events. VST3 puts "
+          + "a note's own controllers, and any attribute but its pitch, on an id that the host gives the note, "
+          + "and the dev host gives none. VST3 has no event for a note's pitch bend. So none of these reach "
+          + "the plugin, and Activity counts them. The plugin's events go out as MIDI to the outputs that are "
+          + "switched on."
         : "In the C interface the plugin gets each device's MIDI as UMP, upgraded to MIDI 2.0 as the app "
           + "hands it over. What the plugin sends goes out to the outputs that are switched on.";
     const rescan = $("rescan");

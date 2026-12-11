@@ -2442,41 +2442,6 @@ dropped parts, and that the to-confirm list still held the trait's name.
 Both were fixed. It also
 found that a participant registered through `Parts::session` stops with the
 parts and isn't counted, which D134's Open list now holds.
-### D135. MIDI in the dev host
-
-[The decision](decisions.md#d135-midi-in-the-dev-host)
-
-On 2026-12-10 the owner saw the dev host's MIDI tab say that the dev host hands
-the plugin no MIDI yet, and asked for a pull request that adds it. The owner
-chose these, each as recommended:
-
-- Each device has a switch, which starts from the plugin's own filters, and the
-  session keeps the author's switches. The alternatives were one switch for
-  every device, or the plugin's filters alone.
-- A switch from MIDI 1.0 to MIDI 2.0 for the C interface alone, which started
-  off.
-
-While the change was built, the allocation gate found that the VST3 test
-host's event lists held 64 events, so a block of 80 messages from 16 inputs
-grew one. Its queues held 64 points each, which a fast controller sweep
-exceeds. The test host now holds as many events as the engine takes in a
-block, and its queues share one pool of points.
-
-On the same day four reviewers audited the pull request, and the owner took
-two decisions on what they found:
-
-- The switch from MIDI 1.0 to MIDI 2.0 was dropped. The device layer upgrades
-  each input already, and the engine upgrades MIDI 1.0 as it arrives, so the
-  switch changed nothing that a plugin reads.
-- The dev host's own VST3 translation was replaced by the exporter's
-  conversions, which the VST3 test host now uses. The dev host's copy had
-  dropped every RPN and NRPN from a device, the tuning of the plugin's notes
-  and the system messages that the plugin sent, and its SysEx room was half
-  the engine's.
-
-The audit also moved the log's hand-off from a standard library channel to a
-wait-free ring, as the testing rules ask of the audio thread, and stamped each
-message with its block's start on the devices' clock.
 
 ### D130. The per-note controllers a plugin reads
 
@@ -2658,6 +2623,50 @@ new one. A mapping on any group made a full pool easier to reach. A controller
 now waits for such a slot, is bound at the tick after the host's read and isn't
 counted as a fault. They also found that each report built the pool's sources
 before it checked whether the pool already carried the controller.
+
+### D135. MIDI in the dev host
+
+[The decision](decisions.md#d135-midi-in-the-dev-host)
+
+On 2026-12-10 the owner saw the dev host's MIDI tab say that the dev host hands
+the plugin no MIDI yet, and asked for a pull request that adds it. The owner
+chose these, each as recommended:
+
+- Each device has a switch, which starts from the plugin's own filters, and the
+  session keeps the author's switches. The alternatives were one switch for
+  every device, or the plugin's filters alone.
+- A switch from MIDI 1.0 to MIDI 2.0 for the C interface alone, which started
+  off.
+
+While the change was built, the allocation gate found that the VST3 test
+host's event lists held 64 events, so a block of 80 messages from 16 inputs
+grew one. Its queues held 64 points each, which a fast controller sweep
+exceeds. The test host now holds as many events as the engine takes in a
+block, and its queues share one pool of points.
+
+On the same day four reviewers audited the pull request, and the owner took
+two decisions on what they found:
+
+- The switch from MIDI 1.0 to MIDI 2.0 was dropped. The device layer upgrades
+  each input already, and the engine upgrades MIDI 1.0 as it arrives, so the
+  switch changed nothing that a plugin reads.
+- The dev host's own VST3 translation was replaced by the exporter's
+  conversions, which the VST3 test host now uses. The dev host's copy had
+  dropped every RPN and NRPN from a device, the tuning of the plugin's notes
+  and the system messages that the plugin sent, and its SysEx room was half
+  the engine's.
+
+The audit also moved the log's hand-off from a standard library channel to a
+wait-free ring, as the testing rules ask of the audio thread, and stamped each
+message with its block's start on the devices' clock.
+
+The exporter's per-note controllers (D130), note attributes (D131) and event
+bus for each group (D133) landed the same day, and the pull request was
+rebased onto them. The test host's translation now takes the per-note
+controllers that the plugin declares. It sends a note's attribute in the
+exporter's order, and counts one for a note with no host id. It reads back
+every event bus that the plugin sends on. It still sends on the first bus
+alone, which carries group 1, where a MIDI 1.0 device's input lands.
 
 ## Rules
 

@@ -18,15 +18,20 @@
 //! - A SysEx message becomes a data event.
 //!
 //! The plugin's events become packets again as the exporter reads a host's,
-//! so its notes come back as MIDI 2.0 with their tuning, and its controllers,
-//! program changes and system messages as MIDI 1.0.
+//! each on the group of its event bus, so its notes come back as MIDI 2.0
+//! with their tuning, and its controllers, program changes and system
+//! messages as MIDI 1.0.
 //!
-//! What VST3 has no event for is dropped and counted: a note's own
-//! controllers and pitch bend for a note that names no host id, a controller
-//! that the plugin maps to no proxy, a packet on a group other than the
-//! first, and whatever finds no room in the block. A clock, a utility or a
-//! stream message has no VST3 event either, but a host passes none of them
-//! on, so they are dropped without being counted.
+//! What the plugin doesn't get is dropped and counted. VST3 has no event for
+//! a note's pitch bend. It puts a note's own controllers, and an attribute
+//! other than its pitch, on the note's host id, so those of a note that
+//! names none are dropped, and the note itself still plays. A controller that
+//! the plugin maps to no proxy is dropped, and so is whatever finds no room
+//! in the block. The test host sends on the plugin's first event bus alone,
+//! so it drops a packet on another group, which VST3 carries on that group's
+//! bus for a plugin that takes the group. A clock, a utility or a stream
+//! message has no VST3 event either, but a host passes none of them on, so
+//! they are dropped without being counted.
 
 #[cfg(test)]
 mod tests;
@@ -94,7 +99,8 @@ pub(super) struct HostMidi {
     sent: Arrivals,
     /// The notes that the plugin sent under a host id, for its expressions.
     sent_notes: Notes,
-    /// How many packets reached the plugin in no form since the last look.
+    /// How many packets reached the plugin in no form since the last look,
+    /// and how many attributes were left off a note that played.
     dropped: u32,
 }
 
@@ -208,8 +214,8 @@ impl HostMidi {
     fn packet(&mut self, packet: &Event) {
         let kind = packet.message_type();
         if kind.has_group() && packet.group() != 0 {
-            // VST3's one event bus has no groups, so a SysEx is counted once,
-            // at its start.
+            // The test host sends on the first event bus alone. A SysEx is
+            // counted once, at its start.
             let starts = packet.sysex7().is_none_or(|part| part.form.begins());
             self.count_dropped(u32::from(starts));
             return;

@@ -6934,87 +6934,6 @@ do. But a plugin can drop its parts later too, where only a fault can say so,
 and one mistake then has one answer.
 
 [History](decision-history.md#d134-a-parameters-menu-and-midi-learn)
-### D135. MIDI in the dev host
-
-**Question and C++ Seam.** How does the dev host play the computer's MIDI
-devices into the plugin in each format, as a host does, and show each message
-that goes in and out? (D111, D114, D115, D116) Not checked against C++.
-
-**Rust.** The dev host opens the devices as the app does, and each format's
-test host translates MIDI as a host of that format does.
-
-- **Devices.** The dev host opens the computer's MIDI devices through the
-  app's own code (D115), with the plugin's filters, its choice of API and its
-  MIDI name, and merges the inputs on group 1. The MIDI tab lists each device
-  in a direction that the plugin uses, with a switch, whether the device is
-  open, and why it did not open. A switch overrides the plugin's filter and
-  names the device by its direction and name, so two devices with the same
-  name share one switch. The session keeps each switch that differs from the
-  plugin's filter. A switch that agrees with the filter is forgotten, so a
-  later change to the filter in code takes effect. Rescan reads the system's
-  list at the next tick. The devices close while processing is stopped and
-  open again for the next stream, as they do when the app's stream stops.
-- **VST3** has no MIDI messages of its own, so the VST3 test host's
-  `AudioSide::process_midi` turns each block's packets into what a VST3 host
-  sends, with the exporter's own conversions. A note that a MIDI 2.0 source
-  sent, and its pressure, become events on the event bus with the note's
-  16-bit velocity and its pitch attribute's tuning. Everything else becomes
-  MIDI 1.0 first, by the Default Translation, so MIDI 1.0 reaches the plugin
-  as a host that works in MIDI 1.0 sends it. Its notes and a program change
-  become events. A controller, channel pressure and the pitch bend become
-  points on the proxy parameters that the plugin names through
-  `IMidiMapping`, so an RPN or an NRPN arrives as the four controllers that
-  carry it. A SysEx message, joined from its packets, becomes a data event.
-  The plugin's events come back as the exporter reads a host's, so its notes
-  keep their tuning, and its controllers, program changes and system messages
-  come back as MIDI 1.0. A note's own controllers and pitch bend have no VST3
-  event for a note that names no host id, so they are dropped and counted. A
-  block carries as many events as the engine takes, up to 4,096 points on 256
-  parameters, and SysEx messages as long as the engine takes. It drops and
-  counts the rest.
-- **The C interface** takes UMP, so it gets each packet as the app hands it
-  over. That is MIDI 2.0 from a device, because the device layer upgrades
-  each input (D115).
-- **Activity** shows each message in and out, laid out as the Windows MIDI
-  Services monitor shows one. Each row has where the message went, which is
-  the plugin or out to the devices, its packet's words, its group and channel
-  counted from 1, its message type, and its frame. Its fields name keys so
-  that middle C is in octave 4, and count programs from 1 (D116). A message
-  is stamped with the time that its frame plays, from its block's start on
-  the devices' clock, and the messages in and out of one block keep its frame
-  order. No entry is stamped before the entry logged before it. The audio
-  thread hands each message to the main thread through a wait-free ring that
-  holds 4,096 of them and allocates nothing. When the ring is full, the audio
-  thread counts the messages that it can't log, and the log says how many it
-  missed and how many packets the format dropped. The device layer's lines,
-  such as a device that opened or did not, go to the log too.
-- **The VST3 test host** holds as many events in a block as the engine takes
-  and sends, which is 2,048, and its queues share a pool of 4,096 points, so a
-  block of real MIDI allocates nothing. The allocation gate plays the dev
-  host's callback with MIDI in and out in both formats.
-
-Open: the virtual MIDI endpoint and MIDI-CI stay planned. The translation in
-VST3 is one host's, and real hosts differ. Some send a note expression for
-MPE in place of points on the proxies, and Cubase reads MIDI 2.0 controllers
-through `IMidiMapping2`, so a real host still comes before a release. No test
-lists real devices, because the device layer has no fake backend.
-
-**Alternatives.** MIDI in the C interface alone would have been less work, but
-VST3 is the format that most hosts load, so the dev host would have shown the
-format least like a host's. One switch for every input, or the plugin's filters
-alone, were the other ways to choose devices, but an author who tests with one
-keyboard among several devices wants that one. A translation of the dev host's
-own would have checked the exporter with independent code, but it repeated the
-exporter's work and did less of it, so the test host shares the exporter's
-conversions, and the exporter's own tests check them against the SDK. A switch
-that upgraded MIDI 1.0 before the C interface got it was built and dropped,
-because the device layer upgrades each input already, and the engine upgrades
-MIDI 1.0 as it arrives (D114), so the switch changed nothing that a plugin
-reads. The test host's queues could each have held more points, but each
-would then hold its room alone, and one pool holds a block's points wherever
-they fall.
-
-[History](decision-history.md#d135-midi-in-the-dev-host)
 
 ### D130. The per-note controllers a plugin reads
 
@@ -7270,6 +7189,94 @@ only where the host reports its controller, as a mapping on any channel does,
 which would save proxies but lose its first movement on each group.
 
 [History](decision-history.md#d133-a-plugins-groups-as-vst3-event-buses)
+
+### D135. MIDI in the dev host
+
+**Question and C++ Seam.** How does the dev host play the computer's MIDI
+devices into the plugin in each format, as a host does, and show each message
+that goes in and out? (D111, D114, D115, D116) Not checked against C++.
+
+**Rust.** The dev host opens the devices as the app does, and each format's
+test host translates MIDI as a host of that format does.
+
+- **Devices.** The dev host opens the computer's MIDI devices through the
+  app's own code (D115), with the plugin's filters, its choice of API and its
+  MIDI name, and merges the inputs, a MIDI 1.0 device's on group 1. The MIDI
+  tab lists each device in a direction that the plugin uses, with a switch,
+  whether the device is open, and why it did not open. A switch overrides the
+  plugin's filter and names the device by its direction and name, so two
+  devices with the same name share one switch. The session keeps each switch
+  that differs from the plugin's filter. A switch that agrees with the filter
+  is forgotten, so a later change to the filter in code takes effect. Rescan
+  reads the system's list at the next tick. The devices close while
+  processing is stopped and open again for the next stream, as they do when
+  the app's stream stops.
+- **VST3** has no MIDI messages of its own, so the VST3 test host's
+  `AudioSide::process_midi` turns each block's packets into what a VST3 host
+  sends, with the exporter's own conversions. It sends on the first of the
+  plugin's event buses alone, which carries group 1, where a MIDI 1.0
+  device's input lands. A packet that a MIDI 2.0 device sends on another
+  group is dropped and counted. A note that a MIDI 2.0 source sent, and its
+  pressure, become events with the note's 16-bit velocity and its pitch
+  attribute's tuning. Everything else becomes MIDI 1.0 first, by the Default
+  Translation, so MIDI 1.0 reaches the plugin as a host that works in MIDI
+  1.0 sends it. Its notes and a program change become events. A controller,
+  channel pressure and the pitch bend become points on the proxy parameters
+  that the plugin names through `IMidiMapping`, so an RPN or an NRPN arrives
+  as the four controllers that carry it. A SysEx message, joined from its
+  packets, becomes a data event.
+  The plugin's events come back as the exporter reads a host's, each on the
+  group of its event bus, so its notes keep their tuning, and its controllers,
+  program changes and system messages come back as MIDI 1.0. VST3 puts a
+  note's own controllers and an attribute other than its pitch on the note's
+  host id, and it has no event for a note's pitch bend. A note from a device
+  names no host id, so these are dropped and counted, and the note itself
+  still plays. A block carries as many events as the engine takes, up to
+  4,096 points on 256 parameters, and SysEx messages as long as the engine
+  takes. It drops and counts the rest.
+- **The C interface** takes UMP, so it gets each packet as the app hands it
+  over. That is MIDI 2.0 from a device, because the device layer upgrades
+  each input (D115).
+- **Activity** shows each message in and out, laid out as the Windows MIDI
+  Services monitor shows one. Each row has where the message went, which is
+  the plugin or out to the devices, its packet's words, its group and channel
+  counted from 1, its message type, and its frame. Its fields name keys so
+  that middle C is in octave 4, and count programs from 1 (D116). A message
+  is stamped with the time that its frame plays, from its block's start on
+  the devices' clock, and the messages in and out of one block keep its frame
+  order. No entry is stamped before the entry logged before it. The audio
+  thread hands each message to the main thread through a wait-free ring that
+  holds 4,096 of them and allocates nothing. When the ring is full, the audio
+  thread counts the messages that it can't log, and the log says how many it
+  missed and how many packets the format dropped. The device layer's lines,
+  such as a device that opened or did not, go to the log too.
+- **The VST3 test host** holds as many events in a block as the engine takes
+  and sends, which is 2,048, and its queues share a pool of 4,096 points, so a
+  block of real MIDI allocates nothing. The allocation gate plays the dev
+  host's callback with MIDI in and out in both formats.
+
+Open: the virtual MIDI endpoint and MIDI-CI stay planned. The translation in
+VST3 is one host's, and real hosts differ. Some send a note expression for
+MPE in place of points on the proxies, and Cubase reads MIDI 2.0 controllers
+through `IMidiMapping2`, so a real host still comes before a release. No test
+lists real devices, because the device layer has no fake backend.
+
+**Alternatives.** MIDI in the C interface alone would have been less work, but
+VST3 is the format that most hosts load, so the dev host would have shown the
+format least like a host's. One switch for every input, or the plugin's filters
+alone, were the other ways to choose devices, but an author who tests with one
+keyboard among several devices wants that one. A translation of the dev host's
+own would have checked the exporter with independent code, but it repeated the
+exporter's work and did less of it, so the test host shares the exporter's
+conversions, and the exporter's own tests check them against the SDK. A switch
+that upgraded MIDI 1.0 before the C interface got it was built and dropped,
+because the device layer upgrades each input already, and the engine upgrades
+MIDI 1.0 as it arrives (D114), so the switch changed nothing that a plugin
+reads. The test host's queues could each have held more points, but each
+would then hold its room alone, and one pool holds a block's points wherever
+they fall.
+
+[History](decision-history.md#d135-midi-in-the-dev-host)
 
 ## How to read this
 
