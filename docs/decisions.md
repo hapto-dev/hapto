@@ -3752,13 +3752,14 @@ lockfile pins the crates it builds.
   so it builds on a machine that lacks them. It runs each tool, and finds a
   library through pkg-config or `ldconfig`, Visual Studio through vswhere, and
   the WebView2 Runtime and the Windows SDK through the registry. It reads all
-  of this through a trait, so a test answers for each system. It fails when
-  something that Hapto needs is missing, too old or unusable. The pluginval
-  that `validate` runs and the libraries of `hapto-standalone`'s `pipewire`
-  feature are optional. It lists no MIDI devices. Listing them would link the
-  device layer, which links ALSA on Linux, so the command would need to build
-  with the headers that it checks for. The app and the dev host list the
-  devices that they open.
+  of this through a trait, so a test answers for each system. CI's Linux lane
+  runs the command itself, after the lane installs the libraries that it
+  checks, beside the runner's own libclang. It fails when something that Hapto
+  needs is missing, too old or unusable. The pluginval that `validate` runs and
+  the libraries of `hapto-standalone`'s `pipewire` feature are optional. It
+  lists no MIDI devices. Listing them would link the device layer, which links
+  ALSA on Linux, so the command would need to build with the headers that it
+  checks for. The app and the dev host list the devices that they open.
 - **Versions.** The command warns when the workspace's lockfile pins a
   `hapto-host` of another version than its own, and goes on: before 1.0, a
   bundle's layout may change between versions.

@@ -410,6 +410,17 @@ jobs:
           for name in GetPluginFactory ModuleEntry ModuleExit; do
             grep -q " T $name$" exports.txt || { echo "no $name"; exit 1; }
           done
+      # The command's Linux checks, on Linux, which no test runs. This lane
+      # installs the libraries that the command looks for, beside the
+      # runner's own libclang, so a check that misreads the system, or asks
+      # pkg-config for a wrong name, fails here. The Node is the page lane's,
+      # because the runner's own may be older than the page takes. Last, so
+      # a runner whose setup changed doesn't hide what the tests say.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: cargo hapto info finds what this lane set up
+        run: cargo hapto info
 
   # hapto.h compiles as C11 and C++11 for both architectures, so its size and
   # offset assertions run: they fail when the header's layout disagrees with
