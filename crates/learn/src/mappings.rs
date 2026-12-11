@@ -1,5 +1,6 @@
 //! The one authoritative mapping table, on the UI thread.
 
+mod remaps;
 mod session;
 
 use std::collections::BTreeMap;
@@ -10,13 +11,14 @@ use hapto_params::{ParamRef, ParamSet};
 use hapto_session::{Registration, Section};
 
 use crate::capture::{Arm, Learned, Policy, Slots, Stager, Takes};
-use crate::saved::{decode, encode};
+use crate::remap::Fates;
+use crate::saved::{self, decode, encode};
 use crate::snapshot::{Publisher, snapshot};
 use crate::table::{Route, Table};
 use crate::target::{BURST_IDLE_TICKS, Staging};
 use crate::{
-    CcReservation, Curve, CustomId, LearnAudio, NrpnReservation, RunTimeId, Source, Target,
-    TargetId, ToTarget,
+    CcReservation, Control, Curve, CustomId, LearnAudio, NrpnReservation, Remap, RunTimeId, Source,
+    Target, TargetId, ToTarget,
 };
 
 /// The mapping ceiling unless a plugin sets its own.
@@ -195,6 +197,12 @@ pub struct Config {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub exclusive: bool,
+    /// The controllers that the user may replace with others ([`Remap`]). None
+    /// by default.
+    ///
+    /// A plugin on `hapto-host` leaves this empty and names them in
+    /// `Plugin::REMAPS`. `Parts::midi_learn` panics otherwise.
+    pub remaps: Vec<Remap>,
 }
 
 impl Default for Config {
@@ -205,6 +213,7 @@ impl Default for Config {
             reserved_ccs: Vec::new(),
             reserve_channel_mode: true,
             exclusive: false,
+            remaps: Vec::new(),
         }
     }
 }
@@ -236,7 +245,7 @@ impl Default for Config {
 pub enum LearnError {
     /// No such target: a parameter index past this set's, a parameter made
     /// at run time by another instance, or a custom target not registered
-    /// here.
+    /// here, or a remap that isn't in [`Config::remaps`].
     ///
     /// A [`ParamId`](hapto_params::ParamId) carries no set identity, so one
     /// from another set with an index in range names this set's parameter
@@ -248,15 +257,17 @@ pub enum LearnError {
     /// A number in the source is out of range for its kind.
     BadSource(Source),
     /// The source can never be bound, because it is a controller that sets
-    /// or steps a parameter number, or an NRPN that the plugin reserved.
-    /// [`Control::Cc`](crate::Control::Cc) lists those controllers.
+    /// or steps a parameter number, an NRPN that the plugin reserved, or a
+    /// note for a remap. [`Control::Cc`](crate::Control::Cc) lists those
+    /// controllers.
     Blocked(Source),
     /// The table holds [`Config::max_mappings`] mappings and the target has
     /// none to re-point.
     Full,
     /// A custom target's key is empty.
     EmptyKey,
-    /// A parameter or another custom target has this key.
+    /// A parameter or another custom target has this key, or a remap's
+    /// mapping is saved under it.
     KeyTaken,
 }
 
@@ -301,8 +312,8 @@ impl fmt::Debug for Custom {
 
 impl Custom {
     /// One poll tick of the target's burst, as [`Target`] describes it. An
-    /// unmapped target's burst closes here if a panicking `end` left it
-    /// open.
+    /// unmapped target's burst closes here if a remap took its controller, or
+    /// if a panicking `end` left it open.
     fn tick(&mut self) {
         let Some(staging) = &self.staging else {
             self.close();
@@ -348,8 +359,9 @@ impl Custom {
 ///
 /// Every mapping change publishes a new table, which the audio thread takes
 /// at its next block. A target has at most one source, and one source may
-/// drive any number of targets. Only mapped targets take a slot, so the
-/// audio thread's work follows the mappings, not the targets.
+/// drive any number of targets, unless it plays a [`Remap`]. Only mapped
+/// targets take a slot, so the audio thread's work follows the mappings, not
+/// the targets.
 ///
 /// # Examples
 ///
@@ -420,7 +432,12 @@ impl Learn {
     /// publishes to. The [`Learn`] example makes both.
     ///
     /// Thread: any but audio.
+    ///
+    /// # Panics
+    ///
+    /// When two of [`Config::remaps`] have one key or one controller.
     pub fn new(set: &Arc<ParamSet>, config: Config) -> (Learn, LearnAudio) {
+        remaps::check(&config.remaps);
         let (publisher, reader) = snapshot();
         let slots = Arc::new(Slots::default());
         let audio = LearnAudio::new(
@@ -490,13 +507,13 @@ impl Learn {
     ///
     /// The target starts unmapped, unless a restore or a detach held an entry
     /// for `key`. That entry lands now under the checks a restore makes, or
-    /// drops if they refuse it. [`Target`] shows a target and how learn
-    /// writes it.
+    /// drops if they refuse it, or if the user has since taught its controller
+    /// to a [`Remap`]. [`Target`] shows a target and how learn writes it.
     ///
     /// # Errors
     ///
     /// Returns [`LearnError::EmptyKey`] for an empty key, and
-    /// [`LearnError::KeyTaken`] for one a parameter or another target has.
+    /// [`LearnError::KeyTaken`] for one that another target has.
     pub fn register(&mut self, key: &str, target: Box<dyn Target>) -> Result<CustomId, LearnError> {
         if key.is_empty() {
             return Err(LearnError::EmptyKey);
@@ -519,6 +536,8 @@ impl Learn {
             let target = TargetId::Custom(id);
             if let Some((_, mapping)) = decode(&entry)
                 && self.check(target, &mapping).is_ok()
+                // A remap's mapping is newer than an entry that learn held.
+                && self.clashing(target, mapping.source).is_empty()
             {
                 self.insert(target, mapping);
                 self.publish();
@@ -583,6 +602,9 @@ impl Learn {
     /// and a channel mode message unless the [`Config`] allows it. A refused
     /// message leaves the target armed and never hides an earlier legal one.
     ///
+    /// A [`Remap`] takes controllers alone, whatever `takes` says, and any
+    /// remap's own controller even where it's reserved.
+    ///
     /// # Errors
     ///
     /// Returns [`LearnError::UnknownTarget`] when `target` is not a target
@@ -612,6 +634,10 @@ impl Learn {
     pub fn arm(&mut self, target: impl ToTarget, takes: Takes) -> Result<(), LearnError> {
         let target = self.take_in(&target);
         self.takes(target)?;
+        let takes = match target {
+            TargetId::Remap(_) => Takes::CONTROLLER,
+            _ => takes,
+        };
         self.arm.arm(target, takes);
         Ok(())
     }
@@ -756,7 +782,11 @@ impl Learn {
     }
 
     fn commit(&mut self) -> Option<Learned> {
-        let (target, mapping) = self.arm.capture()?;
+        let (target, mut mapping) = self.arm.capture()?;
+        // A remap that was reversed stays so on another controller.
+        if let (TargetId::Remap(_), Some(now)) = (target, self.mappings.get(&target)) {
+            mapping.curve = now.curve;
+        }
         let mapped = self.map(target, mapping);
         // `map` leaves a target that it refuses armed.
         self.arm.disarm();
@@ -767,6 +797,12 @@ impl Learn {
     }
 
     /// Maps `target`, replacing its mapping if it has one, and publishes.
+    ///
+    /// A controller that the user taught to a [`Remap`] does nothing else. So
+    /// mapping a remap unmaps every other target that its controller drives,
+    /// and mapping any other target unmaps a remap that its controller plays.
+    /// A remap's own controller may drive other targets too, unless
+    /// [`Config::exclusive`] is on.
     ///
     /// Returns the mapping it replaced. A source that capture refuses, such
     /// as a reserved controller, is accepted here: naming it is intent.
@@ -812,13 +848,15 @@ impl Learn {
         Ok(replaced)
     }
 
-    /// Puts `mapping` in the table, unchecked and unpublished.
+    /// Puts `mapping` in the table, unchecked and unpublished, and unmaps each
+    /// target that it takes its controller from.
     fn insert(&mut self, target: TargetId, mapping: Mapping) -> Option<Mapping> {
         if let TargetId::Custom(id) = target
             && let Some(custom) = self.customs.get_mut(&id)
         {
             custom.staging = Some(Arc::new(Staging::default()));
         }
+        self.take_from_others(target, mapping.source);
         self.mappings.insert(target, mapping)
     }
 
@@ -863,12 +901,13 @@ impl Learn {
     fn custom(&mut self, target: TargetId) -> Option<&mut Custom> {
         match target {
             TargetId::Custom(id) => self.customs.get_mut(&id),
-            TargetId::Param(_) | TargetId::RunTime(_) => None,
+            TargetId::Param(_) | TargetId::RunTime(_) | TargetId::Remap(_) => None,
         }
     }
 
-    /// Returns the key `target` saves under: a parameter's key, or the key a
-    /// custom target registered with. `None` for a target not known here.
+    /// Returns the key `target` saves under: a parameter's key, the key a
+    /// custom target registered with, or a remap's, which a project saves with
+    /// `remap/` before it. `None` for a target not known here.
     ///
     /// A parameter made at run time is known while it is armed or mapped,
     /// and its key is its declaration's, which the plugin's owners share.
@@ -877,6 +916,7 @@ impl Learn {
             TargetId::Param(id) => (id.index() < self.set.len()).then(|| self.set.decl(id).key),
             TargetId::Custom(id) => self.customs.get(&id).map(|custom| custom.key.as_str()),
             TargetId::RunTime(id) => self.run_time.get(&id).map(|param| param.decl().key),
+            TargetId::Remap(remap) => self.config.remaps.contains(&remap).then(|| remap.key()),
         }
     }
 
@@ -894,7 +934,7 @@ impl Learn {
 
     /// Returns every mapping: parameters in declaration order, then custom
     /// targets in registration order, then parameters made at run time in
-    /// the order they were made.
+    /// the order they were made, then remaps in the order of their keys.
     pub fn mappings(&self) -> impl ExactSizeIterator<Item = (TargetId, &Mapping)> {
         self.mappings
             .iter()
@@ -922,8 +962,8 @@ impl Learn {
     }
 
     /// Checks that learn takes `target`: a declared parameter or one made at
-    /// run time that learn holds, either of them learnable, or a registered
-    /// target.
+    /// run time that learn holds, either of them learnable, a registered
+    /// target, or one of the config's remaps.
     fn takes(&self, target: TargetId) -> Result<(), LearnError> {
         let learnable = match target {
             TargetId::Param(id) => {
@@ -931,6 +971,7 @@ impl Learn {
             }
             TargetId::Custom(id) => self.customs.contains_key(&id).then_some(true),
             TargetId::RunTime(id) => self.run_time.get(&id).map(|param| param.decl().learnable),
+            TargetId::Remap(remap) => self.config.remaps.contains(&remap).then_some(true),
         };
         match learnable {
             Some(true) => Ok(()),
@@ -941,9 +982,9 @@ impl Learn {
 
     /// Returns whether [`arm`](Self::arm) and [`map`](Self::map) take
     /// `target`. They take a parameter that learn can drive
-    /// ([`ParamDecl::learnable`](hapto_params::ParamDecl::learnable)) and a
-    /// registered target, but not a parameter that another instance made at
-    /// run time.
+    /// ([`ParamDecl::learnable`](hapto_params::ParamDecl::learnable)), a
+    /// registered target and a remap of [`Config::remaps`], but not a
+    /// parameter that another instance made at run time.
     ///
     /// # Examples
     ///
@@ -968,6 +1009,13 @@ impl Learn {
         if let Some(id) = self.set.id(key) {
             return Some(TargetId::Param(id));
         }
+        let remap = key.strip_prefix(saved::REMAP).and_then(|key| {
+            let mut remaps = self.config.remaps.iter();
+            remaps.find(|remap| remap.key() == key)
+        });
+        if let Some(&remap) = remap {
+            return Some(TargetId::Remap(remap));
+        }
         self.customs
             .iter()
             .find(|(_, custom)| custom.key == key)
@@ -985,11 +1033,15 @@ impl Learn {
             .reserved_nrpns
             .iter()
             .any(|r| r.overlaps(&source));
-        if source.control.never_binds() || reserved {
+        let is_note = matches!(source.control, Control::Note(_));
+        let is_remap = matches!(target, TargetId::Remap(_));
+        if source.control.never_binds() || reserved || (is_note && is_remap) {
             return Err(LearnError::Blocked(source));
         }
         let full = self.mappings.len() >= self.config.max_mappings;
-        if full && !self.mappings.contains_key(&target) {
+        // A mapping that takes another's controller takes its place as well.
+        if full && !self.mappings.contains_key(&target) && self.clashing(target, source).is_empty()
+        {
             return Err(LearnError::Full);
         }
         Ok(())
@@ -1005,8 +1057,10 @@ impl Learn {
     fn publish(&mut self) {
         self.revision += 1;
         let customs = &self.customs;
-        let table = Table::new(self.mappings.iter().map(|(target, mapping)| {
+        let routes = self.mappings.iter().filter_map(|(target, mapping)| {
             let route = match target {
+                // It takes no value. The fates hold what plays it.
+                TargetId::Remap(_) => return None,
                 TargetId::Param(id) => Route::Param(*id),
                 TargetId::RunTime(id) => Route::RunTime(
                     self.run_time
@@ -1021,8 +1075,13 @@ impl Learn {
                     ))
                 }
             };
-            (route, mapping)
-        }));
+            Some((route, mapping))
+        });
+        let mappings = self
+            .mappings
+            .iter()
+            .map(|(&target, mapping)| (target, mapping));
+        let table = Table::new(routes, Fates::new(mappings));
         self.publisher.publish(table);
     }
 }
@@ -1033,6 +1092,7 @@ fn policy(config: &Config) -> Policy {
         channel_mode: config.reserve_channel_mode,
         ccs: config.reserved_ccs.clone(),
         nrpns: config.reserved_nrpns.clone(),
+        remaps: config.remaps.iter().map(Remap::controller).collect(),
     }
 }
 

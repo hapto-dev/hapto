@@ -1,5 +1,6 @@
-//! What a mapping drives: a parameter, written on the audio thread,
-//! or a target learn owns, written on the UI thread one burst at a time.
+//! What a mapping drives: a parameter, written on the audio thread, a target
+//! learn owns, written on the UI thread one burst at a time, or a remap, whose
+//! controller the plugin reads in the block's MIDI.
 
 // Audio-path code: a panic here ends a host, so indexing, unwrap, expect,
 // panic and unchecked arithmetic are refused, and a site that is provably
@@ -21,6 +22,8 @@ use loom::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hapto_params::{AnyParam, Bool, Choice, Float, ParamId, ParamRef};
+
+use crate::Remap;
 
 /// What a mapping drives.
 ///
@@ -55,6 +58,9 @@ pub enum TargetId {
     /// A parameter the plugin made at run time. It is in no set, so learn
     /// is handed the parameter itself to arm or map it.
     RunTime(RunTimeId),
+    /// A controller that the plugin reads, such as its sustain pedal, and that
+    /// the user may replace with another one.
+    Remap(Remap),
 }
 
 /// A parameter made at run time, as [`TargetId::RunTime`] names it: which
@@ -81,9 +87,9 @@ pub enum TargetId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RunTimeId(u64);
 
-/// What learn's calls take: a [`TargetId`], a [`ParamId`], a [`CustomId`],
-/// or a typed parameter by reference, one the host lists or one made at
-/// run time.
+/// What learn's calls take: a [`TargetId`], a [`ParamId`], a [`CustomId`], a
+/// [`Remap`], or a typed parameter by reference, one the host lists or one
+/// made at run time.
 ///
 /// A listed typed parameter is the same target as its [`ParamId`]. One made
 /// at run time is handed to learn itself, which keeps it while it is armed
@@ -126,6 +132,7 @@ mod sealed {
 impl sealed::Sealed for TargetId {}
 impl sealed::Sealed for ParamId {}
 impl sealed::Sealed for CustomId {}
+impl sealed::Sealed for Remap {}
 impl sealed::Sealed for &ParamRef {}
 impl sealed::Sealed for &Float {}
 impl sealed::Sealed for &Bool {}
@@ -146,6 +153,12 @@ impl ToTarget for ParamId {
 impl ToTarget for CustomId {
     fn to_target(&self) -> (TargetId, Option<ParamRef>) {
         (TargetId::Custom(*self), None)
+    }
+}
+
+impl ToTarget for Remap {
+    fn to_target(&self) -> (TargetId, Option<ParamRef>) {
+        (TargetId::Remap(*self), None)
     }
 }
 
@@ -191,6 +204,12 @@ impl From<ParamId> for TargetId {
 impl From<CustomId> for TargetId {
     fn from(id: CustomId) -> Self {
         TargetId::Custom(id)
+    }
+}
+
+impl From<Remap> for TargetId {
+    fn from(remap: Remap) -> Self {
+        TargetId::Remap(remap)
     }
 }
 

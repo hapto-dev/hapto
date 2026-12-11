@@ -21,6 +21,14 @@ Nothing is released yet. Not built: the CLAP exporter.
   time, and the line it writes says to keep the parts. A test's `Driver`
   keeps the parts too, so a test that checks that they are freed drops its
   driver first. The example gain no longer keeps its parts.
+- **Breaking.** The protocol is at version 8, so a page must be built again
+  with the plugin. `NativeMessage` has `Remap`, `NativeMessage::Snapshot` has
+  `remaps`, and `PageMessage` has `CancelLearn`, `LearnRemap`, `ForgetRemap`,
+  `CancelLearnRemap` and `ReverseRemap`. `hapto_bridge::Refusals` has
+  `unknown_remaps`, and `hapto_learn::TargetId` has `Remap`. So Rust code that
+  matches one of these without a wildcard, or makes a `Snapshot` or a
+  `Refusals`, adds them. `hapto_bridge::Learning` has `cancel`, which Rust code
+  that implements it adds.
 - **Breaking.** The protocol is at version 7, so a page must be built again
   with the plugin. `hapto_bridge::ParamState` has `controller`, the name of
   the controller that drives the parameter, so Rust code that makes a state
@@ -374,6 +382,20 @@ Nothing is released yet. Not built: the CLAP exporter.
   the `apt install` line of them. It fails when something that Hapto needs is
   missing, too old or unusable. The pluginval that `validate` runs and the
   libraries of `hapto-standalone`'s `pipewire` feature are optional.
+- A user can teach a plugin which controller is its sustain pedal, because foot
+  pedals send different ones. The plugin names each controller that the user may
+  replace with another one in `Plugin::REMAPS`, as
+  `hapto_learn::Remap::new("sustain", 64)`. Its processor then reads the other
+  one as 64, at its frame and at full resolution. The page shows and teaches it
+  with `useRemap("sustain")`, whose key the bindings type, and `mockWebView`
+  takes `remaps`. A remap is one of learn's targets, so a project saves its
+  controller. `Learn::played_by` returns what plays it, `Learn::set_reversed`
+  reverses it, and `Learn::reset` gives it its own controller back.
+- `useParam` and `useRemap` have `cancelLearning`, which stops learn waiting for
+  a controller and keeps the present one. Choosing Learn in a parameter's menu
+  while it's checked does the same.
+- `hapto_ump::EventList::retain_mut` keeps some of a list's events and changes
+  them in place, as `Vec::retain_mut` does.
 - A page can name the controller that drives a parameter. `useParam`'s result
   has `controller`, such as "CC 20 on channel 2", which is undefined while no
   controller drives the parameter, and a parameter's state in `mockWebView`

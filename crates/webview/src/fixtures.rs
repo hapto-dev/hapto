@@ -1,7 +1,7 @@
 //! The crate's unit tests share a plugin, its editor's parts and a page of
 //! one file. The plugin has one parameter, two values, a `dialog` command and
-//! a `meter` command that keeps a channel. A second plugin, which names no
-//! values, has the same parameter.
+//! a `meter` command that keeps a channel. Other plugins have its parameter
+//! and no values, one of them with learn on and one with remaps.
 
 use std::cell::RefCell;
 
@@ -12,6 +12,7 @@ use hapto_host::{
     AuCodes, Block, Category, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo,
     ProcessSetup, Processor, Status, ValueFields, Values,
 };
+use hapto_learn::Remap;
 use hapto_params::{Declarer, Kind, LiveValue, ParamDecl, ParamId, Params, Value};
 
 use crate::Asset;
@@ -46,7 +47,7 @@ pub(crate) const PAGE: &[Asset] = &[Asset {
 }];
 
 /// The page's first message, which asks for a snapshot.
-pub(crate) const READY: &str = r#"{"type":"ready","protocol":7}"#;
+pub(crate) const READY: &str = r#"{"type":"ready","protocol":8}"#;
 
 /// A plugin with one parameter, `bypass`, whose editor is a page.
 pub(crate) struct Panel;
@@ -207,6 +208,38 @@ pub(crate) fn listener() -> (Parts, EditorParts, ParamId) {
     let (_, mut parts) = Parts::for_plugin::<Listener>().expect("valid declarations");
     let editor_parts = EditorParts::of(&parts);
     parts.midi_learn(hapto_learn::Config::default());
+    let bypass = parts.set().id("bypass").expect("declared");
+    (parts, editor_parts, bypass)
+}
+
+/// The sustain pedal of a [`Piano`].
+pub(crate) const SUSTAIN: Remap = Remap::new("sustain", 64);
+/// The soft pedal of a [`Piano`].
+pub(crate) const SOFT: Remap = Remap::new("soft", 67);
+
+/// A plugin that takes MIDI and has two pedals as its remaps.
+pub(crate) struct Piano;
+
+impl Plugin for Piano {
+    const INFO: PluginInfo = Listener::INFO;
+    const REMAPS: &'static [Remap] = &[SUSTAIN, SOFT];
+    type Params = Bypass;
+    type Processor = Through;
+
+    fn new(_params: Bypass, _parts: Parts) -> Self {
+        Piano
+    }
+
+    fn activate(&mut self, _setup: &ProcessSetup) -> Through {
+        Through
+    }
+}
+
+/// Returns a piano's parts with learn off, its editor's parts and the id of
+/// its bypass.
+pub(crate) fn piano() -> (Parts, EditorParts, ParamId) {
+    let (_, parts) = Parts::for_plugin::<Piano>().expect("valid declarations");
+    let editor_parts = EditorParts::of(&parts);
     let bypass = parts.set().id("bypass").expect("declared");
     (parts, editor_parts, bypass)
 }

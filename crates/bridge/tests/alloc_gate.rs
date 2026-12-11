@@ -8,7 +8,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use hapto_bridge::{BoundValues, Dispatcher, LearnReading, LearnState, Learning, PROTOCOL_VERSION};
+use hapto_bridge::{
+    BoundValues, Dispatcher, LearnReading, LearnState, Learning, PROTOCOL_VERSION, RemapState,
+};
 use hapto_params::{Kind, LiveValue, ParamDecl, ParamId, ParamSet, ParamSetBuilder, Value};
 use hapto_testkit::alloc::assert_no_allocations;
 
@@ -39,8 +41,9 @@ fn start(native: &mut Dispatcher<Vec<String>>) {
     native.receive(&ready);
 }
 
-/// A learn in which a controller drives each parameter, so each read
-/// allocates the controller's name. It holds its count of changes.
+/// A learn in which a controller drives each parameter, and plays a remap,
+/// so each read allocates the controller's name. It holds its count of
+/// changes.
 #[derive(Clone, Default)]
 struct Learned(Rc<Cell<u64>>);
 
@@ -59,6 +62,17 @@ impl Learning for Learned {
     fn learn(&mut self, _param: ParamId) {}
 
     fn forget(&mut self, _param: ParamId) {}
+
+    fn cancel(&mut self, _param: ParamId) {}
+
+    fn remaps(&self) -> Option<Vec<RemapState>> {
+        Some(vec![RemapState {
+            remap: "sustain".to_owned(),
+            learn: LearnState::Learned,
+            controller: Some("CC 4 on channel 2".to_owned()),
+            reversed: false,
+        }])
+    }
 }
 
 #[test]

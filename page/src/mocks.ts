@@ -4,7 +4,15 @@
 // renders the component and checks what it shows and sends. Imported as
 // `@hapto/page/mocks`, so a page's own build never includes it.
 
-import type { CallResult, LearnState, MenuItem, NativeMessage, PageMessage, ParamState } from "./generated/protocol";
+import type {
+  CallResult,
+  LearnState,
+  MenuItem,
+  NativeMessage,
+  PageMessage,
+  ParamState,
+  RemapState,
+} from "./generated/protocol";
 import { PROTOCOL_VERSION } from "./generated/protocol";
 import { HAND_BACK } from "./keys";
 import { flags } from "./menu";
@@ -19,6 +27,10 @@ const scope = globalThis as WindowGlobals;
     and "off" where it doesn't. */
 export type MockParam = Omit<ParamState, "param" | "learn"> & { learn?: LearnState };
 
+/** A remap's state as a test gives it, beside the remap's key. Its learn is
+    "off" and it isn't reversed unless the test says otherwise. */
+export type MockRemap = Partial<Omit<RemapState, "remap">>;
+
 /** What the fake replies to the page. */
 export interface MockOptions {
   /** Each parameter's state, by its id, in the snapshot that the fake sends
@@ -29,6 +41,9 @@ export interface MockOptions {
       `undefined`, is `undefined` on the page, as for a key that the plugin
       doesn't bind. */
   values?: Record<string, unknown>;
+  /** Each remap's state, by its key, in the snapshot. A remap left out has
+      no state, so its hook shows no controller. */
+  remaps?: Record<string, MockRemap>;
   /** Returns the result of each command that the page calls, as the callback
       of Tauri's `mockIPC` does. Its return value, or what its promise
       resolves to, is the command's result, and `undefined` is `null`. What it
@@ -61,6 +76,9 @@ export interface MockWebView extends NativeEnd {
   /** Sends the page `value` for `key`, as the plugin does when the value
       changes. */
   value(key: string, value: unknown): void;
+  /** Sends the page the state of the remap `key`, as the plugin does when the
+      remap changes. */
+  remap(key: string, state: MockRemap): void;
 }
 
 /**
@@ -68,14 +86,14 @@ export interface MockWebView extends NativeEnd {
  * sends the page states and records what the page sends. It first does what
  * {@link clearMocks} does, so the next hook that renders makes a new client.
  *
- * The fake sends a snapshot of `options.params` and `options.values` in reply
- * to each `ready`, so a component shows them before its first paint and a
- * test reads them as soon as `render` returns. It replies to each command with
- * what `options.invoke` returns, to each menu with the item that
- * `options.menu` chooses, and to each list of a menu's items with
- * `options.listMenu`. It replies to no write, and a learn is a write, so a
- * test that checks how a control shows the plugin's reply to a write sends the
- * parameter's or the value's state itself, with the end's `param` or `value`,
+ * The fake sends a snapshot of `options.params`, `options.values` and
+ * `options.remaps` in reply to each `ready`, so a component shows them before
+ * its first paint and a test reads them as soon as `render` returns. It
+ * replies to each command with what `options.invoke` returns, to each menu
+ * with the item that `options.menu` chooses, and to each list of a menu's
+ * items with `options.listMenu`. It replies to no write, and a learn is a
+ * write, so a test that checks how a control shows the plugin's reply to a
+ * write sends the state itself, with the end's `param`, `value` or `remap`,
  * inside React's `act`. Messages cross as JSON, as they do in a WebView.
  * Render after this call, because a hook that renders with no fake installed
  * makes a client whose messages reach nothing.
@@ -129,6 +147,7 @@ export function mockWebView(options: MockOptions = {}): MockWebView {
     ...native,
     param: (id, state) => native.send({ type: "param", state: paramState(id, state) }),
     value: (key, value) => native.send({ type: "value", state: { key, value } }),
+    remap: (key, state) => native.send({ type: "remap", state: remapState(key, state) }),
   };
 }
 
@@ -144,7 +163,7 @@ export function clearMocks(): void {
   delete scope.ipc;
 }
 
-/** The snapshot of `options`' parameters and values. */
+/** The snapshot of `options`' parameters, values and remaps. */
 function snapshot(options: MockOptions): NativeMessage {
   return {
     type: "snapshot",
@@ -153,12 +172,18 @@ function snapshot(options: MockOptions): NativeMessage {
     values: Object.entries(options.values ?? {})
       .filter(([, value]) => value !== undefined)
       .map(([key, value]) => ({ key, value })),
+    remaps: Object.entries(options.remaps ?? {}).map(([key, state]) => remapState(key, state)),
   };
 }
 
 /** The protocol's state of the parameter `param`, from a test's `state`. */
 function paramState(param: string, state: MockParam): ParamState {
   return { param, ...state, learn: state.learn ?? (state.controller === undefined ? "off" : "learned") };
+}
+
+/** The protocol's state of the remap `remap`, from a test's `state`. */
+function remapState(remap: string, state: MockRemap): RemapState {
+  return { remap, learn: "off", reversed: false, ...state };
 }
 
 /** Replies to `call` with what `invoke` returns or throws, after the page's

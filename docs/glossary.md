@@ -356,6 +356,13 @@ that stored it, taken together so none is newer than another
 ([`Reading`](../crates/params/src/origin.rs), from `ParamSet::read` and
 `Value::read`).
 
+### Remap
+
+A controller that the plugin reads, such as 64 for its sustain pedal, and that
+the user may replace with another one. Learn rewrites the other one's messages
+into the plugin's own ([`Remap`](../crates/learn/src/remap.rs)). A plugin names
+its remaps in `Plugin::REMAPS`.
+
 ### Replay
 
 Undo or redo applying a step again, with
@@ -469,8 +476,9 @@ preset recall or a randomise. It runs on any thread but audio
 
 ### Target
 
-What a learn mapping drives: a parameter, written on the audio thread, or a
-target the plugin registers, written on the UI thread in [bursts](#burst)
+What a learn mapping drives: a parameter, written on the audio thread, a
+target the plugin registers, written on the UI thread in [bursts](#burst), or
+a [remap](#remap), which the plugin reads in its MIDI
 ([`Target`, `TargetId`](../crates/learn/src/target.rs)).
 
 ### Tick

@@ -496,7 +496,7 @@ mod tests {
         round_trip(&[
             FromHelper::Opened(page),
             FromHelper::Failed(page, String::from("the host's window is gone")),
-            FromHelper::Message(page, String::from(r#"{"type":"ready","protocol":7}"#)),
+            FromHelper::Message(page, String::from(r#"{"type":"ready","protocol":8}"#)),
             FromHelper::Chosen(page, 3, Some(String::from("page:reset"))),
             FromHelper::Chosen(page, 4, None),
             FromHelper::Closed(page),

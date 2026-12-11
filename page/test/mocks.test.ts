@@ -64,6 +64,20 @@ describe("mockWebView", () => {
     expect(result.current.label.value).toBe("Bass");
   });
 
+  test("gives a remap the state that the test names", () => {
+    const { useRemap } = webviewHooks<typeof PARAMS, Empty, Commands, Values, "sustain" | "soft">(PARAMS);
+    const plugin = mockWebView({ remaps: { sustain: { controller: "CC 64" } } });
+    const { result } = renderHook(() => ({ sustain: useRemap("sustain"), soft: useRemap("soft") }));
+    expect(result.current.sustain).toMatchObject({ learn: "off", controller: "CC 64", reversed: false });
+    expect(result.current.soft.controller).toBeUndefined();
+    act(() => result.current.sustain.learnController());
+    act(() => plugin.remap("sustain", { learn: "learned", controller: "CC 4", reversed: true }));
+    act(() => plugin.remap("soft", {}));
+    expect(result.current.sustain).toMatchObject({ learn: "learned", controller: "CC 4", reversed: true });
+    expect(result.current.soft).toMatchObject({ learn: "off", reversed: false });
+    expect(plugin.received).toEqual([ready, { type: "learnRemap", remap: "sustain" }]);
+  });
+
   test("replies to a command with what invoke returns, and with null for undefined", async () => {
     const asked: [string, unknown][] = [];
     mockWebView({

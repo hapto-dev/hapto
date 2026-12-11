@@ -178,6 +178,7 @@ comments never cite an id: they state the reason in words, and
 | D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
 | D141 | [How does a plugin give its processor something large that a worker thread loaded, such as a sample, while the processor plays? (D9, D127)](#d141-values-that-the-plugin-hands-its-processor) | Through a `Handoff<T>`, which `Parts::handoff` returns. Its `send` hands over a value from any thread but audio, and each activation's processor takes the newest from a `HandoffReceiver<T>` of its own, which it plays through `&mut T`. The audio thread never drops a value, and Hapto frees one that was replaced at the next tick. A value outlives the activation, unless the plugin clears it. | to confirm |
 | D142 | [Can a plugin keep a learned controller out of the MIDI that it reads? (L5)](#d142-a-learned-controller-and-the-plugins-midi) | Yes, with `Config::exclusive`, which is off by default. Before the processor reads a block, learn then removes each message that a mapping matches, and each that it captures while a target is armed. A note-off still reaches the processor, and so do a footswitch that comes up to 0 and a channel mode message. | to confirm |
+| D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, and the newer mapping wins. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -6801,12 +6802,12 @@ Tauri app pops a native menu up from its page.
   parameter for a controller, and Forget forgets its controller, which also
   cancels an arm on it. They are in a parameter's menu while learn can drive
   it, after the host's own items in a host's menu, and before the page's items.
-  Learn is checked while it waits, and Forget can be chosen while a controller
-  drives the parameter or learn waits for one. They are bound to the parameter
-  whose menu they are in (L10). Their labels are "Learn MIDI controller" and
-  "Forget MIDI controller", and `Page::with_learn_texts` sets others, as for a
-  plugin in another language. While a controller drives the parameter,
-  Hapto's own Forget names it (D138).
+  Learn is checked while it waits, and choosing it then stops the wait (D143).
+  Forget can be chosen while a controller drives the parameter or learn waits
+  for one. They are bound to the parameter whose menu they are in (L10). Their
+  labels are "Learn MIDI controller" and "Forget MIDI controller", and
+  `Page::with_learn_texts` sets others, as for a plugin in another language.
+  While a controller drives the parameter, Hapto's own Forget names it (D138).
 - **A parameter without learn.** A declaration keeps learn off its parameter
   with `learnable = false` in its `#[param]` mark, which is
   `with_learnable(false)` on the declaration, and its `ParamDecl` says so in
@@ -7746,9 +7747,9 @@ Open:
   silent. Learn could send the plugin the controller's resting value as it maps
   it, which would also replace the rule for footswitches.
 - A pedal that rests above 0 stays down if it was down when the user taught it.
-- A plugin whose processor learns controllers of its own, as a piano's may for
-  its pedals, can't learn one that already drives a target, because the
-  processor doesn't read it.
+- A plugin whose processor learns controllers of its own can't learn one that
+  already drives a target, because the processor doesn't read it. A plugin that
+  did so for its pedals names them as remaps instead (D143).
 - A mapping listens to one byte of a MIDI 1.0 14-bit pair, so the other byte
   still reaches the plugin.
 - A taught bank select (controllers 0 and 32) still sets the bank of the next
@@ -7776,6 +7777,109 @@ pedal, but then the plugin would read MIDI that nothing sent. It could have
 left the pedal down, but then the notes that it holds would sound until a reset.
 
 [History](decision-history.md#d142-a-learned-controller-and-the-plugins-midi)
+
+### D143. A remap
+
+**Question and C++ Seam.** How does a user teach an instrument which controller
+is its sustain pedal? (L1, L5, L9, D134, D142) Foot pedals send different
+controllers, but learn only moved parameters, and only from the start of a
+block. So an instrument wrote a learn system of its own for its pedals. Not
+checked against C++.
+
+**Rust.** Through a remap, a controller that the plugin reads and that the user
+may replace with another one. The plugin names each one in `Plugin::REMAPS` with
+a key, as `Remap::new("sustain", 64)`. Its processor needs no code, because it
+reads 64 whichever controller the pedal sends.
+
+- **A target.** A remap is one of learn's targets, `TargetId::Remap`, so it's
+  armed, mapped, saved and loaded as a parameter is. `Learn::mappings` lists it,
+  so the VST3 exporter binds its NRPN as any other mapping's (D22). It takes
+  controllers alone, never notes.
+- **The taught controller.** Learn rewrites each of its messages into the
+  remap's own controller, at the same frame, on the same group and channel. With
+  no curve, the 32 bits of the value stay as they are. A fine NRPN waits for its
+  low byte, as it does for a parameter.
+- **The remap's own controller.** Learn removes it on the groups and channels
+  that the mapping listens to, and leaves it alone on the others. If the user
+  taught it to another remap, it plays that one, so two pedals can swap.
+- **One thing at a time.** A controller that the user taught to a remap does
+  nothing else, and the newer mapping wins. Mapping a remap unmaps every other
+  target that one of its messages could reach, and mapping any other target
+  unmaps a remap in the same way. Until the user teaches the remap another
+  controller, its own one may drive other targets too, unless learn is exclusive
+  (D142).
+- **A loaded project.** The remaps' entries land after the other entries, in the
+  order of their keys, so a clash ends the same way whatever the order in the
+  file. A parameter made at run time is mapped after them. An entry that learn
+  held for a target (D54) lands only if the user hasn't since taught its
+  controller to a remap.
+- **What teaches.** While a remap is armed, learn removes each message that it
+  captures, because the plugin would otherwise play it as what it was before.
+  While anything is armed, it also removes each captured message that plays a
+  remap. The armed target may take that controller, and the plugin would then
+  never read the release.
+- **A pedal's release.** D142's rule holds for what the plugin would read, so a
+  remap on a footswitch's controller, 64 to 69, comes up in the plugin as its
+  pedal teaches, whichever controller plays it and whichever way round. The own
+  controller of a remap that another one plays is removed even at 0, because it
+  would lift a pedal that the other one holds down.
+- **Reserved controllers.** A remap may be taught any remap's own controller,
+  even one that `reserved_ccs` keeps from parameters, so a plugin can reserve
+  its pedals and still let them swap. Every other reservation holds.
+- **Reversed.** `Learn::set_reversed` inverts the mapping's curve, or maps the
+  remap to its own controller with an inverted one. It stays when the user
+  teaches the remap another controller, unlike a parameter's curve, because a
+  page shows it as a switch of the pedal's own.
+- **Forgotten.** `Learn::reset` gives the remap its own controller back, not
+  reversed, and takes it from the targets that kept it from the remap. So Forget
+  on one of two swapped pedals gives both their own.
+- **Saved.** An entry's `target` is `remap/` and the key. A parameter's key has
+  no `/`, so a parameter may have a remap's key.
+- **The page.** At protocol 8, a remap has a state of its own, with its learn,
+  its controller's name (D138) and whether it's reversed. Its learn is `learned`
+  only while a controller other than its own plays it, so one that's only
+  reversed is `off`. The bindings type the hook's keys and are written without
+  making the plugin, so the plugin names its remaps in a constant.
+- **Cancelling.** `cancelLearning`, on `useParam` and on `useRemap`, stops learn
+  waiting on that one target, so a control that goes away can't cancel another's
+  learn. Choosing Learn in a parameter's menu while it's checked does so too.
+
+Open:
+
+- A remap has no native menu, though a parameter has one (D134), because the
+  protocol and the host's menu both name a parameter.
+- A pedal that's down while its controller changes, as when the user forgets the
+  controller or loads a project, stays down until the new one moves. A pedal
+  that the user teaches by pressing it comes up when the user lets go.
+- A pedal that reads as down when the user reverses it stays down until it next
+  moves, because the plugin reads the reversed value from the controller's next
+  message. Learn could play the controller's last value again under the new
+  curve.
+- A remap on a controller outside 64 to 69 reads no release that learn takes,
+  so a switch there can stay down, and a wheel can stay where it was. Its 0
+  can't always stay, because 0 isn't where every controller rests: an
+  expression pedal at 0 is silence. A remap could name the value that it rests
+  at. That would settle this item, and D142's for a remap's own controller.
+- A remap whose controller another target takes is no longer reversed.
+- The user can teach a control change or an NRPN, but not a pitch bend or a
+  channel pressure.
+
+To confirm, the choices made beyond the owners':
+
+- the names `Plugin::REMAPS`, `Learn::played_by`, `set_reversed` and `reset`
+- `remap/` before a saved key, in place of refusing a parameter's key
+- what a pedal's release means here
+- a remap that stays reversed on another controller
+- Forget, which takes the remap's own controller back
+
+**Alternatives.** The plugin could have rewritten the MIDI itself, but each
+instrument would write that again, and learn's own mappings wouldn't know its
+controllers. A remap could have been a hidden parameter that the processor
+reads, but a parameter moves at the start of a block and has no channel. The
+keys could have come from `Config` alone, but then the bindings couldn't type
+them.
+
+[History](decision-history.md#d143-a-remap)
 
 ## How to read this
 
@@ -8893,7 +8997,7 @@ entry held for its id lands then (L9; `seam_MidiLearnEngine.h:154-158`,
 `:954-968`). Only mapped targets reach the audio thread's lookup, so its cost
 follows the number of mappings, not of targets. A target has at most one source;
 a new learn, set or restore replaces it. One source may drive any number of
-targets.
+targets, unless the user taught it to a remap (D143).
 
 Pinned by: `midi_engine_test` "midi: an enrolled but unlearned target
 contributes zero dispatch slots", "midi: one source may drive several targets".
@@ -9052,10 +9156,10 @@ reach).
 
 **Invariant.** Learn runs once per block over the block's MIDI in order, applies
 values at block granularity, and does not filter the MIDI the plugin itself
-receives, unless the plugin makes learn exclusive (D142). It allocates nothing,
-and it never runs concurrently with itself: the parser and the capture staging
-have one writer (`seam_MidiLearnEngine.h:56-58`). In Rust, `&mut self` on the
-audio entry gives that.
+receives, unless the plugin makes learn exclusive (D142) or has remaps (D143).
+It allocates nothing, and it never runs concurrently with itself: the parser and
+the capture staging have one writer (`seam_MidiLearnEngine.h:56-58`). In Rust,
+`&mut self` on the audio entry gives that.
 
 Pinned by: `midi_engine_test` "midi: events apply in buffer order, so the block
 ends on the last one"; `perf_alloc_gate_test` "midi: warm processMidi dispatch
@@ -9171,19 +9275,20 @@ lose its mappings.
 **Rust.** Each entry also stores the UMP group, −1 meaning any (D21), and for an
 NRPN whether its capture saw a low byte (D30), from schema 1: `{"schema": 1,
 "mappings": [{"target", "kind" (cc, nrpn or note), "group", "channel", "number",
-"coarse"?, "curve"?}]}`, sorted by the target's key, a parameter's key or the
-key a `Target` registered with. A held entry is kept as saved, unknown fields
-included. A section of another schema clears every mapping and held entry and is
-then refused, so no earlier project's mapping routes MIDI and the session keeps
-the section for a build that reads it (D14, D71); C++ cleared the table.
-`Learn::attach` registers learn as the session's `midiLearn` participant; an
-edit made inside learn's own methods reaches the session at its next tick (D44).
-A restore ends any arm, since it edits every mapping (L3). Detaching a target
-holds its mapping as a held entry under its key (D54); `unmap` removes one. Ids
-and slots are 32-bit at least: C++ used 16-bit slot indices, which wrapped past
-65,535 and made curve 65,535 collide with "no curve". Reaching that took a
-mapping ceiling above 65,535, which nothing checked (default 4,096,
-`seam_MidiLearnConfig.h:64`; read only at `seam_MidiLearnEngine.h:1041`).
+"coarse"?, "curve"?}]}`, sorted by the target's key: a parameter's key, the key
+a `Target` registered with, or `remap/` and a remap's key (D143). A held entry
+is kept as saved, unknown fields included. A section of another schema clears
+every mapping and held entry and is then refused, so no earlier project's
+mapping routes MIDI and the session keeps the section for a build that reads it
+(D14, D71); C++ cleared the table. `Learn::attach` registers learn as the
+session's `midiLearn` participant; an edit made inside learn's own methods
+reaches the session at its next tick (D44). A restore ends any arm, since it
+edits every mapping (L3). Detaching a target holds its mapping as a held entry
+under its key (D54); `unmap` removes one. Ids and slots are 32-bit at least: C++
+used 16-bit slot indices, which wrapped past 65,535 and made curve 65,535
+collide with "no curve". Reaching that took a mapping ceiling above 65,535,
+which nothing checked (default 4,096, `seam_MidiLearnConfig.h:64`; read only at
+`seam_MidiLearnEngine.h:1041`).
 
 Pinned by: `midi_persistence_test` "midi: a save before the target enrols writes
 the restored entry back unchanged", "midi: a held entry takes no ceiling slot,

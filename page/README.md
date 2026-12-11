@@ -1,9 +1,9 @@
 # @hapto/page
 
 The page side of a Hapto plugin UI: a client for the native protocol and React
-hooks (`useParam`, `useValue`, `useEvent`, `useCommand`) typed against the
-page's own parameter, value, event and command maps. Rust owns the parameters
-and the values; the page only mirrors and edits them.
+hooks (`useParam`, `useRemap`, `useValue`, `useEvent`, `useCommand`) typed
+against the page's own parameter, remap, value, event and command maps. Rust
+owns the parameters and the values; the page only mirrors and edits them.
 
 ## The Transport seam
 
@@ -23,22 +23,22 @@ is `Dispatcher`, in the `hapto-bridge` crate. The message types in
 
 A plugin's page imports its hooks from its bindings, `src/generated/hapto.ts`,
 which `cargo hapto` writes from the plugin's code. They hold the parameter map,
-the `Commands` and `Values` types, and `useParam`, `useValue` and
-`useCommand`, which `webviewHooks` makes. Their client on `webviewTransport()`
-is made the first time a hook runs, so importing the bindings does nothing. A
-window has one client, so such a page calls neither `webviewHooks` nor
-`webviewTransport` itself. A plugin sends no events yet, so the bindings have
-no `useEvent`.
+the `Commands` and `Values` types, and `useParam`, `useValue` and `useCommand`,
+which `webviewHooks` makes. For a plugin with remaps they hold `useRemap` too.
+Their client on `webviewTransport()` is made the first time a hook runs, so
+importing the bindings does nothing. A window has one client, so such a page
+calls neither `webviewHooks` nor `webviewTransport` itself. A plugin sends no
+events yet, so the bindings have no `useEvent`.
 
 For another host, implement a `Transport`, or for a test use
 `memoryTransport()`. Create the client from it, then call
-`createHooks<Params, Events, Commands, Values>(client, PARAMS)` once at module
-scope and export the four hooks it returns. A page with no events, commands or
-values calls `createHooks(client, PARAMS)`.
+`createHooks<Params, Events, Commands, Values, Remaps>(client, PARAMS)` once at
+module scope and export the hooks it returns. A page with no events, commands,
+values or remaps calls `createHooks(client, PARAMS)`.
 
 `PARAMS` is the plugin's generated parameter map, from which `useParam` reads
-each parameter's name, kind and labels, and `Params` is its type. `Events` is
-an interface keyed by id, whose values are payload types. `Commands` is the
+each parameter's name, kind and labels, and `Params` is its type. `Events` is an
+interface keyed by id, whose values are payload types. `Commands` is the
 plugin's generated `Commands`, from `src/generated/hapto.ts`, which maps the
 name of each of the plugin's commands to `{ args, returns }`. A command's `args`
 is an object keyed by its method's parameter names, or `void` when it takes
@@ -50,11 +50,11 @@ maps the key of each field of the struct that the plugin names in
 `Plugin::VALUES` (`Page::values` in `hapto-webview` binds it) to the type that
 serde writes for it, `readonly` for a [live value](#live-values). A value that
 an editor binds by key with the bridge's `BoundValues::value` has no generated
-type. Components call
-`useParam("gain")`, `useValue("label")` and `useCommand("version")`, and on
-a page made with `createHooks`, `useEvent("clipWarning", handler)`. An id that
-is not in its map is a compile error, so a renamed method fails the page's
-type check.
+type. `Remaps` is the plugin's generated union of the keys in
+`Plugin::REMAPS`. Components call `useParam("gain")`, `useValue("label")` and
+`useCommand("version")`, and on a page made with `createHooks`,
+`useEvent("clipWarning", handler)`. An id that is not in its map is a compile
+error, so a renamed method fails the page's type check.
 
 A command that takes a `Channel<T>` streams messages to the page, as Tauri's
 channels do. Pass it `new Channel<T>(onmessage)` from this package, as in
@@ -125,9 +125,12 @@ A parameter's state carries its MIDI learn, which `useParam` gives as
 `learn`: `"armed"` while learn waits for a controller to drive the parameter,
 `"learned"` while one drives it, `"unavailable"` for a plugin that doesn't
 turn learn on and for a parameter declared with `learnable = false`, and
-`"off"` otherwise. `learnController()` arms learn on the
-parameter, and `forgetController()` forgets its controller and stops learn
-waiting for one. The plugin writes no code for either.
+`"off"` otherwise. `learnController()` arms learn on the parameter.
+`cancelLearning()` stops learn waiting and keeps the parameter's controller, as
+when the user presses Escape. It stops only learn that waits on this parameter,
+so a component may call it as it unmounts. `forgetController()` forgets the
+controller, and stops learn waiting for one. The plugin writes no code for any
+of them.
 
 `controller` is the name of the controller that drives the parameter, such as
 `"CC 20 on channel 2"`, and is undefined while none does. While learn waits
@@ -146,9 +149,10 @@ opens the parameter's menu at the point that the browser gives, as
 first, where the host offers one through VST3, and the system's menu
 elsewhere. Learn and Forget come next where learn can drive the parameter,
 with the labels that the plugin's `Page::with_learn_texts` sets, then the
-page's own items, which `options.menu` gives. Where the plugin sets no labels,
-Forget names the controller, as in "Forget CC 20 on channel 2". An item's
-`action` runs when the user chooses it:
+page's own items, which `options.menu` gives. Learn is checked while it waits,
+and choosing it then stops the wait. Where the plugin sets no labels, Forget
+names the controller, as in "Forget CC 20 on channel 2". An item's `action` runs
+when the user chooses it:
 
 ```tsx
 const control = useControl(gain, {
@@ -201,6 +205,44 @@ the plugin sends a level as it is, where silence is 0, and the page turns it
 into decibels.
 
 The [guide](../docs/first-plugin.md#a-level-meter) shows the plugin's side.
+
+## Remaps
+
+A remap is a controller that the plugin reads, such as 64 for its sustain pedal,
+and that the user may replace with another one. The plugin names each one in
+`Plugin::REMAPS`, and `useRemap(key)` shows it and teaches it another:
+
+```tsx
+const sustain = useRemap("sustain");
+return (
+  <button onClick={sustain.learnController}>
+    {sustain.learn === "armed" ? "Press the pedal" : (sustain.controller ?? "No controller")}
+  </button>
+);
+```
+
+- `learn` is `"armed"` while learn waits for a controller, `"learned"` while a
+  controller other than the remap's own plays it, `"unavailable"` in a plugin
+  that doesn't turn learn on, and `"off"` otherwise.
+- `controller` names the controller that plays the remap now, its own one
+  included, such as `"CC 64"`. It's undefined while none does, because another
+  remap or a parameter has the remap's own controller.
+- `learnController()` arms learn on the remap. The next controller that arrives
+  plays it from then on, and does nothing else.
+- `cancelLearning()` stops learn waiting on the remap, which keeps the
+  controller that it has.
+- `forgetController()` gives the remap its own controller back, not reversed,
+  and takes that controller from whatever keeps it from the remap. It also stops
+  learn waiting.
+- `reversed` says whether the controller's values are reversed, for a pedal that
+  sends its highest value while it's up, and `setReversed(reversed)` sets it.
+  The remap stays reversed when it's taught another controller. It can't be set
+  while `controller` is undefined, so a page disables its switch then. The
+  plugin reads the change when the controller next moves, so a pedal that reads
+  as down when it's reversed stays down until the user presses it once. A page
+  can ask for that press.
+
+A remap has no native menu, so a page that wants one draws it.
 
 ## The Vite plugin
 
@@ -262,20 +304,22 @@ makes its own transport makes it once, at module scope.
 A component that imports its hooks from the page's bindings uses the window's
 client, which posts to `window.ipc`. `mockWebView` from `@hapto/page/mocks`
 fakes that window for a test, as Tauri's `mockIPC` fakes Tauri's IPC, and
-returns the fake's end, a `MockWebView`. Its `param(id, state)` and
-`value(key, value)` send the page a parameter's state and a value, and its
-`received` holds what the page sent, as the protocol's messages. A state that
-names a `controller` is learned unless its `learn` says otherwise.
-Messages cross as JSON, as in a WebView. The fake sends a snapshot of `params`
-and `values` in reply to the page's `ready`, so a component shows them before
-its first paint and a test reads them as soon as `render` returns. It replies
-to each command with what `invoke` returns, one handler for every command.
-What the handler returns, or what its promise resolves to, is the result, and
-what it throws or rejects with is the error. In each menu that the page opens,
-it chooses the item of the page's whose text `menu` returns, and it lists a
-menu's items with what `listMenu` returns. The fake replies to no write, a
-learn among them, so a test that checks how a control shows the plugin's reply
-sends the state itself, with `param` or `value`, inside React's `act`:
+returns the fake's end, a `MockWebView`. Its `param(id, state)`,
+`value(key, value)` and `remap(key, state)` send the page a parameter's state, a
+value and a remap's state. Its `received` holds what the page sent, as the
+protocol's messages. A parameter's state that names a `controller` is learned
+unless its `learn` says otherwise. A remap's learn is `"off"` unless its state
+gives another. Messages cross as JSON, as in a WebView. The fake sends a
+snapshot of `params`, `values` and `remaps` in reply to the page's `ready`, so a
+component shows them before its first paint and a test reads them as soon as
+`render` returns. It replies to each command with what `invoke` returns, one
+handler for every command. What the handler returns, or what its promise
+resolves to, is the result, and what it throws or rejects with is the error. In
+each menu that the page opens, it chooses the item of the page's whose text
+`menu` returns, and it lists a menu's items with what `listMenu` returns. The
+fake replies to no write, a learn among them, so a test that checks how a
+control shows the plugin's reply sends the state itself, with `param`, `value`
+or `remap`, inside React's `act`:
 
 ```tsx
 import { act, cleanup, render, screen } from "@testing-library/react";

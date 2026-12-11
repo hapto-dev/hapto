@@ -17,12 +17,14 @@ use crate::Plugin;
 /// declaration would clash with theirs. The bindings import `@hapto/page`'s
 /// types under names of their own, as tauri-specta imports Tauri's, so a type
 /// of the plugin's may be named `Channel` or `Empty`.
-const RESERVED: [&str; 11] = [
+const RESERVED: [&str; 13] = [
     "Params",
+    "Remaps",
     "Commands",
     "Values",
     "PARAMS",
     "useParam",
+    "useRemap",
     "useValue",
     "useCommand",
     "webviewHooks",
@@ -40,6 +42,14 @@ const HOOKS: &str = concat!(
     "webviewHooks<Params, HAPTO_EMPTY, Commands, Values>(PARAMS);\n",
 );
 
+/// [`HOOKS`] for a plugin with remaps.
+const HOOKS_WITH_REMAPS: &str = concat!(
+    "\n/** The page's hooks, typed by the plugin's parameters, remaps, commands and values.\n",
+    "    Their client on the WebView is made when a hook first runs. */\n",
+    "export const { useParam, useRemap, useValue, useCommand } = ",
+    "webviewHooks<Params, HAPTO_EMPTY, Commands, Values, Remaps>(PARAMS);\n",
+);
+
 /// Returns the TypeScript bindings that `cargo hapto` writes to the page's
 /// `src/generated/hapto.ts`, for a plugin `P` whose parameter map is
 /// `param_map`, which `hapto_bridge::param_map` writes. The standalone app
@@ -50,9 +60,10 @@ const HOOKS: &str = concat!(
 /// type, a declaration of each type of the plugin's own that they name, and
 /// the page's hooks, `useParam`, `useValue` and `useCommand`, which
 /// `webviewHooks` from `@hapto/page` binds to a client on the WebView when a
-/// hook first runs. They have no header, so the program that writes them to
-/// a file adds one that says where the file comes from and how to write it
-/// again.
+/// hook first runs. For a plugin with [remaps](Plugin::REMAPS), they also hold
+/// a type `Remaps` of their keys, and the hook `useRemap`. They have no
+/// header, so the program that writes them to a file adds one that says where
+/// the file comes from and how to write it again.
 ///
 /// # Panics
 ///
@@ -125,8 +136,25 @@ pub fn page_bindings<P: Plugin>(param_map: &str) -> String {
     for declaration in types.declarations() {
         let _ = write!(out, "\n{declaration}\n");
     }
-    out.push_str(HOOKS);
+    if P::REMAPS.is_empty() {
+        out.push_str(HOOKS);
+        return out;
+    }
+    let keys: Vec<String> = P::REMAPS.iter().map(|remap| string(remap.key())).collect();
+    let _ = write!(
+        out,
+        "\n/** The keys of the plugin's remaps, which `useRemap` takes. */\n\
+         export type Remaps = {};\n",
+        keys.join(" | ")
+    );
+    out.push_str(HOOKS_WITH_REMAPS);
     out
+}
+
+/// Returns `text` as a TypeScript string literal, in JSON's escaping, which
+/// TypeScript reads.
+fn string(text: &str) -> String {
+    serde_json::to_string(text).expect("a string always serialises")
 }
 
 /// Returns an exported interface `name` under the doc comment `summary`,
@@ -313,8 +341,8 @@ mod tests {
     #[test]
     fn a_type_with_a_name_that_the_bindings_use_is_refused() {
         let refusals = refusals!(
-            Params Commands Values PARAMS useParam useValue useCommand webviewHooks
-            HAPTO_CHANNEL HAPTO_EMPTY Array
+            Params Remaps Commands Values PARAMS useParam useRemap useValue useCommand
+            webviewHooks HAPTO_CHANNEL HAPTO_EMPTY Array
         );
         assert_eq!(refusals.len(), RESERVED.len());
         for (name, refusal) in RESERVED.iter().zip(refusals) {

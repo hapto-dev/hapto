@@ -15,11 +15,12 @@
 )]
 
 use hapto_params::{AudioParams, audio_thread};
-use hapto_ump::EventList;
+use hapto_ump::{Event, EventList};
 
 use crate::Control;
 use crate::capture::Stager;
-use crate::parse::{self, Message, Value};
+use crate::parse::{self, Value};
+use crate::remap::Fate;
 use crate::snapshot::Reader;
 use crate::table::Route;
 
@@ -92,8 +93,10 @@ impl LearnAudio {
     ///   [`Learn::poll`](crate::Learn::poll), and while a target is armed,
     ///   the newest legal message for the poll to learn.
     /// - Removes the messages that it uses from `events` if
-    ///   [`Config::exclusive`](crate::Config::exclusive) is on, and leaves
-    ///   `events` unchanged otherwise.
+    ///   [`Config::exclusive`](crate::Config::exclusive) is on.
+    /// - Rewrites the messages of a controller that the user taught to a
+    ///   [`Remap`](crate::Remap), and removes those of the remap's own one. It
+    ///   leaves every other message unchanged.
     ///
     /// Learn reads only MIDI 2.0, so MIDI 1.0 must go through
     /// [`Upgrade`](hapto_ump::Upgrade) first, as the exporters' engine does.
@@ -148,15 +151,31 @@ impl LearnAudio {
                     Route::RunTime(param) => param.learned_write(value),
                 });
             }
-            if self.exclusive {
-                events.retain(|event| {
-                    let Some(message) = parse::parse(event) else {
-                        return true;
-                    };
-                    let used = offers.captures(&message) || table.matches(&message);
-                    !used || always_stays(&message)
-                });
+            let teaching = self.exclusive || offers.teach_a_remap();
+            if !teaching && table.fates().is_empty() {
+                return;
             }
+            events.retain_mut(|event| {
+                let Some(message) = parse::parse(event) else {
+                    return true;
+                };
+                let fate = table.fates().of(&message);
+                // What plays a remap is removed whenever it's captured, because
+                // the target that learns it may take it from the remap, which
+                // would then read a press with no release.
+                let plays = matches!(fate, Some(Fate::Plays(_)));
+                let teaches = (teaching || plays) && offers.captures(&message);
+                let drives = self.exclusive && table.matches(&message);
+                match fate {
+                    Some(Fate::Displaced) => return false,
+                    Some(Fate::Plays(play)) => match play.event(event, &message) {
+                        Some(played) => *event = played,
+                        None => return false,
+                    },
+                    None => {}
+                }
+                !(teaches || drives) || always_stays(event)
+            });
         });
     }
 
@@ -172,17 +191,18 @@ impl LearnAudio {
     }
 }
 
-/// Returns whether learn leaves `message` in the block though it used it.
+/// Returns whether learn leaves `event` in the block though it used it, by
+/// what the plugin reads it as.
 ///
 /// - A footswitch at 0, which is controllers 64 to 69: the sustain pedal,
 ///   portamento, the sostenuto and soft pedals, legato and hold 2. A plugin
 ///   that read one as down would keep it down for good.
 /// - A channel mode message, 120 to 127, such as All Notes Off. A plugin that
 ///   never read it would leave a hanging note sounding.
-fn always_stays(message: &Message) -> bool {
-    match message.control {
+fn always_stays(event: &Event) -> bool {
+    parse::parse(event).is_some_and(|message| match message.control {
         Control::Cc(64..=69) => matches!(message.value, Value::Seven(0) | Value::ThirtyTwo(0)),
         Control::Cc(120..=127) => true,
         _ => false,
-    }
+    })
 }

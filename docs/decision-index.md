@@ -2997,6 +2997,43 @@ move its line here; when a decision gains code, add one.
 - test `crates/learn/src/table.rs`: `the_lookup_finds_what_a_scan_finds`
 - test `crates/host/src/engine/process/tests.rs`: `an_exclusive_learn_s_controller_moves_its_parameter_and_never_reaches_the_processor`, `a_note_whose_note_on_an_exclusive_learn_removed_still_gets_its_note_off`
 
+### D143. A remap
+
+[Record section](decisions.md#d143-a-remap)
+
+- `crates/learn/src/remap.rs`: module, `Remap`, `Fate`, `Play::event`, `Fates`
+- `crates/learn/src/mappings/remaps.rs`: module, `Learn::played_by`, `Learn::set_reversed`, `Learn::reset`, `Learn::clashing`, `Learn::take_from_others`, `check`
+- `crates/learn/src/mappings.rs`: `Config::remaps`, `Learn::register`, `Learn::arm`, `Learn::commit`, `Learn::check`, `Learn::target_for`, `Learn::publish`
+- `crates/learn/src/mappings/session.rs`: `Learn::save`, `Learn::insert_entries`
+- `crates/learn/src/saved.rs`: module, `REMAP`
+- `crates/learn/src/audio.rs`: `LearnAudio::process`
+- `crates/learn/src/capture.rs`: `Policy::captures`, `ArmWord`
+- `crates/learn/src/table.rs`: `Table`
+- `crates/learn/src/target.rs`: `TargetId::Remap`
+- `crates/ump/src/lib.rs`: `EventList::retain_mut`
+- `crates/host/src/plugin.rs`: `Plugin::REMAPS`
+- `crates/host/src/parts.rs`: `Parts::midi_learn`
+- `crates/host/src/editor.rs`: `EditorParts::remaps`
+- `crates/host/src/typescript.rs`: `page_bindings`, `HOOKS_WITH_REMAPS`
+- `crates/bridge/src/protocol.rs`: `RemapState`, `PageMessage::CancelLearn`, `PageMessage::LearnRemap`, `PageMessage::ForgetRemap`, `PageMessage::CancelLearnRemap`, `PageMessage::ReverseRemap`, `NativeMessage::Remap`
+- `crates/bridge/src/dispatcher.rs`: `Learning::cancel`, `Learning::remaps`, `Dispatcher::teach_param`, `Dispatcher::teach_remap`, `Dispatcher::read_remaps`
+- `crates/webview/src/native.rs`: `ParamLearn::remaps`, `ParamLearn::on_remap`, `ParamLearn::learn_or_cancel`, `remap_state`
+- `page/src/client.ts`: `BoundRemap`, `bindRemap`
+- `page/src/hooks.ts`: `useRemap`, `UseRemapResult`, `cancelLearning`
+- `page/src/mocks.ts`: `MockRemap`, `remapState`
+- `page/src/native.ts`: `isRemapState`
+- test `crates/learn/tests/remaps.rs`: module, `until_one_is_taught_every_message_stays_as_it_is`, `a_taught_controller_becomes_the_remap_s_own_at_full_resolution_in_its_place`, `a_taught_nrpn_plays_at_14_bits_or_at_7_from_a_sender_of_high_bytes_alone`, `a_reversed_controller_plays_upside_down_to_both_ends`, `a_curve_changes_what_the_plugin_reads`, `the_remap_s_own_controller_plays_nothing_where_the_taught_one_listens`, `two_remaps_can_swap_controllers`, `a_remap_takes_its_controller_from_every_target_that_the_controller_drove`, `a_target_that_registers_again_takes_no_controller_back_from_a_remap`, `a_target_takes_a_controller_from_the_remap_that_it_played`, `a_remap_shares_its_own_controller_with_a_parameter_until_another_one_plays_it`, `an_exclusive_learn_keeps_a_remap_s_own_controller_for_the_parameter_that_learned_it`, `an_older_project_s_controller_drives_what_it_did_once_the_plugin_names_it_as_a_remap`, `a_pedal_that_teaches_something_else_comes_up_in_the_plugin`, `a_footswitch_that_is_no_piano_pedal_comes_up_in_the_plugin_too`, `what_teaches_a_remap_is_removed_and_the_next_one_plays_it`, `a_remap_learns_any_remap_s_controller_however_it_s_reserved_and_no_other_reserved_one`, `an_exclusive_learn_still_lets_a_remap_play`, `a_reversed_remap_stays_reversed_on_another_controller_until_it_is_reset`, `a_remap_that_nothing_plays_is_not_reversed_and_a_reset_takes_its_controller_back`, `a_bad_mapping_of_a_remap_is_refused_and_changes_nothing`, `two_remaps_of_one_key_are_refused`, `two_remaps_of_one_controller_are_refused`, `a_remap_plays_no_parameter_number_s_controller_and_no_channel_mode_message`, `a_remap_is_saved_under_a_key_of_its_own_and_loads_again`, `a_remap_reversed_or_reset_reaches_the_session_at_its_next_tick`, `a_saved_entry_that_a_remap_can_t_have_is_dropped_and_the_last_of_two_lands`, `a_project_whose_entries_clash_loads_the_same_whatever_their_order`, `the_plugin_reads_what_a_model_says`, `no_pedal_stays_down_in_the_plugin`
+- test `crates/learn/tests/alloc_gate.rs`: `rewriting_a_remap_s_controllers_neither_allocates_nor_frees`
+- test `crates/host/tests/learn.rs`: `a_controller_taught_to_a_remap_reaches_the_processor_as_the_remap_s_own`, `learn_takes_the_remaps_that_the_plugin_names_and_no_other`, `a_config_that_names_remaps_is_refused`
+- test `crates/host/tests/values.rs`: `the_bindings_of_a_plugin_with_remaps_name_them_and_bind_their_hook`
+- test `crates/host/src/vst3/tests/learn.rs`: `a_remap_s_controller_is_listed_for_the_host_and_plays_the_remap`
+- test `crates/bridge/tests/learn_menus.rs`: `a_learn_cancelled_from_the_page_is_answered_with_the_controller_that_it_keeps`
+- test `crates/bridge/tests/remaps.rs`: module, `a_snapshot_carries_each_remap_s_state_and_none_for_a_plugin_with_no_remaps`, `a_message_about_a_remap_reaches_learn_and_is_answered_with_the_remap_s_state`, `a_remap_that_loses_its_controller_to_another_reaches_the_page_at_the_tick`, `a_remap_that_changes_elsewhere_reaches_the_page_once_when_learn_says_that_one_did`, `a_remap_that_can_t_be_read_keeps_the_state_the_page_has_until_it_can`, `the_remaps_of_a_snapshot_taken_while_they_can_t_be_read_come_at_a_later_tick`, `a_message_about_a_remap_that_the_plugin_lacks_is_counted_and_unanswered`
+- test `crates/webview/src/native.rs`: `a_page_teaches_reverses_and_forgets_a_remap`, `a_learn_that_ends_with_no_mapping_reaches_the_page`, `a_page_s_cancel_stops_learn_waiting_on_its_own_target_alone`, `a_page_keeps_its_remaps_while_the_plugin_holds_learn`, `a_controller_that_goes_from_one_target_to_another_reaches_the_page_for_both`, `a_plugin_with_learn_off_shows_each_remap_on_its_own_controller_and_teaches_none`
+- test `page/test/useRemap.test.ts`: module, `shows no controller before the snapshot, and the remap's own after it`, `a control that mounts later shows the remap at once`, `follows each state that the plugin reports, and no other remap's`, `a state that repeats renders nothing`, `teaches, forgets, cancels and reverses the remap, in the order of the calls`, `a component that goes or changes its remap cancels the learn that it had armed`, `a hook whose key changes shows and teaches the new remap`, `a hook whose new key has no state shows none`, `a failed client shows its failure and sends nothing`
+- test `page/test/useParam.test.ts`: `a component that goes or changes its parameter cancels the learn that it had armed`
+- test `page/test/mocks.test.ts`: `gives a remap the state that the test names`
+
 ## The page
 
 ### B1. The page seeds after subscribing

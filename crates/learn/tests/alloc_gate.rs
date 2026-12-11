@@ -8,7 +8,8 @@ mod common;
 use std::sync::Arc;
 
 use hapto_learn::{
-    CcReservation, Config, Control, Learn, Learned, Mapping, NrpnReservation, Source, Takes, Target,
+    CcReservation, Config, Control, Learn, Learned, Mapping, NrpnReservation, Remap, Source, Takes,
+    Target,
 };
 use hapto_params::{
     Declarer, Float, FloatDecl, Kind, ParamDecl, ParamSet, ParamSetBuilder, Range, audio_thread,
@@ -212,6 +213,47 @@ fn an_exclusive_learn_neither_allocates_nor_frees() {
     assert_ne!(removed("the first block after a publish"), 0);
     for _ in 0..64 {
         assert_ne!(removed("a warm block"), 0);
+    }
+}
+
+#[test]
+fn rewriting_a_remap_s_controllers_neither_allocates_nor_frees() {
+    let set = set();
+    let remaps = [Remap::new("sustain", 64), Remap::new("soft", 67)];
+    let mut config = Config::default();
+    config.remaps = remaps.to_vec();
+    let (mut learn, mut audio) = Learn::new(&set, config);
+    // Runs a block and returns how many of its messages play a remap.
+    let mut played = |what: &str| {
+        let mut block = events();
+        assert_no_allocations(what, || audio.process(&mut block));
+        let mut messages = block.as_slice().iter().map(Event::channel_voice);
+        let remap = |controller| remaps.iter().any(|remap| remap.controller() == controller);
+        messages
+            .by_ref()
+            .filter(|voice| {
+                matches!(
+                    voice,
+                    Some(ChannelVoice { message: ChannelMessage::ControlChange { controller, .. }, .. })
+                        if remap(*controller)
+                )
+            })
+            .count()
+    };
+
+    assert_eq!(played("a block with nothing taught"), 0);
+    learn.arm(remaps[0], Takes::CONTROLLER).expect("a remap");
+    assert_eq!(played("a block that teaches"), 0);
+    learn.cancel();
+    let mut reversed = Mapping::new(Source::any(Control::Cc(1)));
+    reversed.curve = reversed.curve.inverted();
+    learn.map(remaps[0], reversed).expect("legal");
+    learn
+        .map(remaps[1], Mapping::new(Source::any(Control::Nrpn(300))))
+        .expect("legal");
+    assert_ne!(played("the first block after a publish"), 0);
+    for _ in 0..64 {
+        assert_ne!(played("a warm block"), 0);
     }
 }
 

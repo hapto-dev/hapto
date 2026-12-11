@@ -55,6 +55,11 @@ const isParamState = fits(
   { controller: isString },
 );
 
+const isRemapState = fits(
+  { remap: isString, learn: isLearnState, reversed: isBool },
+  { controller: isString },
+);
+
 /** A menu's item, as the native side writes it: an item's `enabled` and
     `checked` always, though the protocol's type leaves them optional. */
 function isMenuItem(value: unknown): boolean {
@@ -90,6 +95,7 @@ const SHAPES: Record<NativeMessage["type"], Fields> = {
   },
   reject: { type: anything, protocol: isU32, message: isString },
   param: { type: anything, state: isParamState },
+  remap: { type: anything, state: isRemapState },
   value: { type: anything, state: isValueState },
   reply: { type: anything, call: isU32, result: isCallResult },
   channel: { type: anything, channel: isU32, message: anything },
@@ -99,13 +105,19 @@ const SHAPES: Record<NativeMessage["type"], Fields> = {
   menuItems: { type: anything, param: isString, items: isMenuItems },
 };
 
+/** The fields that a message of a type may leave out. */
+const OPTIONAL: Partial<Record<NativeMessage["type"], Fields>> = {
+  snapshot: { remaps: (remaps) => Array.isArray(remaps) && remaps.every(isRemapState) },
+};
+
 /** Why `message` is not a native message of this protocol, or undefined when
     it is one. */
 export function malformed(message: unknown): string | undefined {
   if (!isObject(message)) return "not an object";
   const { type } = message;
   if (typeof type !== "string" || !Object.hasOwn(SHAPES, type)) return `an unknown type ${JSON.stringify(type)}`;
-  const why = mismatch(message, SHAPES[type as NativeMessage["type"]]);
+  const known = type as NativeMessage["type"];
+  const why = mismatch(message, SHAPES[known], OPTIONAL[known]);
   return why === undefined ? undefined : `a ${type} message with ${why}`;
 }
 

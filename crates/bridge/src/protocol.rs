@@ -13,7 +13,7 @@ use ts_rs::TS;
 /// [crate overview](crate) describes the handshake. A test fails when the
 /// message shapes change and this does not (`tests/protocol_version.rs`); a
 /// change to what decodes has no such test, so it is raised by hand.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// A message from the page.
 ///
@@ -36,8 +36,8 @@ pub const PROTOCOL_VERSION: u32 = 7;
 ///
 /// // Except in a `ready`, so a newer page can always say which version it
 /// // speaks, and be told this side's.
-/// let ready = PageMessage::decode(r#"{"type":"ready","protocol":7,"features":[]}"#)?;
-/// assert_eq!(ready, PageMessage::Ready { protocol: 7 });
+/// let ready = PageMessage::decode(r#"{"type":"ready","protocol":8,"features":[]}"#)?;
+/// assert_eq!(ready, PageMessage::Ready { protocol: 8 });
 /// # Ok(())
 /// # }
 /// ```
@@ -144,6 +144,41 @@ pub enum PageMessage {
         /// The parameter's key (`ParamDecl::key`).
         param: String,
     },
+    /// Stops learn waiting for a controller on a parameter, which keeps the
+    /// one that drives it. Learn that waits on anything else goes on waiting.
+    /// Answered as a `learn` is.
+    CancelLearn {
+        /// The parameter's key (`ParamDecl::key`).
+        param: String,
+    },
+    /// Arms MIDI learn on a remap, so the next controller that arrives plays
+    /// it. The native side answers with a [`NativeMessage::Remap`], armed or
+    /// not, because a plugin with learn off arms nothing.
+    LearnRemap {
+        /// The remap's key (`Remap::key`).
+        remap: String,
+    },
+    /// Gives a remap its own controller back, not reversed, and stops learn
+    /// waiting for one on it. Answered as a `learnRemap` is.
+    ForgetRemap {
+        /// The remap's key (`Remap::key`).
+        remap: String,
+    },
+    /// Stops learn waiting for a controller on a remap, which keeps the one
+    /// that plays it. Learn that waits on anything else goes on waiting.
+    /// Answered as a `learnRemap` is.
+    CancelLearnRemap {
+        /// The remap's key (`Remap::key`).
+        remap: String,
+    },
+    /// Reverses the values of the controller that plays a remap, or stops
+    /// reversing them. Answered as a `learnRemap` is.
+    ReverseRemap {
+        /// The remap's key (`Remap::key`).
+        remap: String,
+        /// Whether they're reversed.
+        reversed: bool,
+    },
     /// Opens a parameter's native menu at a point of the page. Where the
     /// host offers a menu for the parameter, it is the host's own, with the
     /// host's items first. Elsewhere it is the system's. Learn and Forget
@@ -217,6 +252,11 @@ pub enum NativeMessage {
         /// Every value the plugin binds for its page, in the order it bound
         /// them.
         values: Vec<ValueState>,
+        /// Every remap, in the order that the plugin names them. Absent when
+        /// there are none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "typescript", ts(optional = nullable))]
+        remaps: Vec<RemapState>,
     },
     /// The answer to a [`PageMessage::Ready`] of a version the native side
     /// cannot serve. The page fails: it stops sending and rejects its calls.
@@ -244,6 +284,15 @@ pub enum NativeMessage {
     Value {
         /// Its new state.
         state: ValueState,
+    },
+    /// A remap's state, after a change or in answer to a message about it.
+    ///
+    /// The native side sends one after a change by any origin (the page, a
+    /// load, the plugin's own code, another target that took its controller),
+    /// and in answer to every message about the remap, changed or not.
+    Remap {
+        /// Its new state.
+        state: RemapState,
     },
     /// The answer to an [`PageMessage::Invoke`].
     Reply {
@@ -341,7 +390,7 @@ pub struct ParamState {
     pub controller: Option<String>,
 }
 
-/// A parameter's MIDI learn, as the page shows it.
+/// A parameter's or a remap's MIDI learn, as the page shows it.
 ///
 /// # Examples
 ///
@@ -356,7 +405,7 @@ pub struct ParamState {
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub enum LearnState {
-    /// No controller drives it.
+    /// No controller drives it, or a remap's own controller plays it.
     #[default]
     Off,
     /// Learn waits for the next controller, which will then drive it.
@@ -366,6 +415,50 @@ pub enum LearnState {
     /// Learn can't drive it, because the plugin has learn off or the
     /// parameter is declared without learn.
     Unavailable,
+}
+
+/// A remap as the page shows it: a controller that the plugin reads, such as
+/// its sustain pedal, and that the user may replace with another one.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_bridge::{LearnState, NativeMessage, RemapState};
+///
+/// // A sustain pedal that the user has taught no controller.
+/// let message = NativeMessage::Remap {
+///     state: RemapState {
+///         remap: "sustain".into(),
+///         learn: LearnState::Off,
+///         controller: Some("CC 64".into()),
+///         reversed: false,
+///     },
+/// };
+/// assert_eq!(
+///     message.encode(),
+///     r#"{"type":"remap","state":{"remap":"sustain","learn":"off","controller":"CC 64","reversed":false}}"#,
+/// );
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemapState {
+    /// The remap's key (`Remap::key`).
+    pub remap: String,
+    /// Its MIDI learn, which is `learned` while a controller other than its
+    /// own plays it.
+    pub learn: LearnState,
+    /// The name of the controller that plays it, its own one included, such
+    /// as "CC 64" or "CC 4 on channel 2".
+    ///
+    /// Absent while none does, because another target has its own controller.
+    /// While learn waits for another controller, it names the one that
+    /// plays the remap until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub controller: Option<String>,
+    /// Whether the controller's values are reversed.
+    pub reversed: bool,
 }
 
 /// An item of a parameter's menu: one that a user can choose, a line

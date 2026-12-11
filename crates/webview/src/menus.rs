@@ -100,8 +100,8 @@ impl ParamMenus {
 
     /// Returns Learn and Forget for `param`, or none where learn can't drive
     /// it or can't be read now. Learn is checked while it waits for a
-    /// controller, and Forget can be chosen while a controller drives the
-    /// parameter or learn waits for one.
+    /// controller, and choosing it then stops the wait. Forget can be chosen
+    /// while a controller drives the parameter or learn waits for one.
     fn learn_items(&self, param: ParamId) -> Vec<MenuItem> {
         let Some(LearnReading { state, controller }) = self.learn.read(param) else {
             return Vec::new();
@@ -161,7 +161,7 @@ impl ParamMenus {
 /// Runs Hapto's own item `id` on `param`, and returns whether it was one.
 fn run_ours(learn: &ParamLearn, param: ParamId, id: &str) -> bool {
     match id {
-        LEARN => learn.learn(param),
+        LEARN => learn.learn_or_cancel(param),
         FORGET => learn.forget(param),
         _ => return false,
     }

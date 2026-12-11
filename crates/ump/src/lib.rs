@@ -401,10 +401,39 @@ impl EventList {
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn retain(&mut self, mut keep: impl FnMut(&Event) -> bool) {
+        self.retain_mut(|event| keep(event));
+    }
+
+    /// Keeps only the events that `keep` returns true for, in their order,
+    /// and lets it change each one in place, as [`Vec::retain_mut`] does. The
+    /// count of dropped events stays as it was.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_ump::{Event, EventList};
+    ///
+    /// let mut list = EventList::with_capacity(2);
+    /// list.push(Event::new(0, [0x2090_3C7F, 0, 0, 0]));
+    /// list.push(Event::new(9, [0x2090_407F, 0, 0, 0]));
+    ///
+    /// // Moves each event to the start of a block of four frames later, and
+    /// // drops those that came before it.
+    /// list.retain_mut(|event| match event.offset.checked_sub(4) {
+    ///     Some(offset) => {
+    ///         event.offset = offset;
+    ///         true
+    ///     }
+    ///     None => false,
+    /// });
+    /// assert_eq!(list.as_slice(), [Event::new(5, [0x2090_407F, 0, 0, 0])]);
+    /// ```
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn retain_mut(&mut self, mut keep: impl FnMut(&mut Event) -> bool) {
         let events = self.events.get_mut(..self.len).unwrap_or_default();
         let mut kept = 0;
         for index in 0..events.len() {
-            if events.get(index).is_some_and(&mut keep) {
+            if events.get_mut(index).is_some_and(&mut keep) {
                 // `kept` is at most `index`, so both are in the slice.
                 events.swap(kept, index);
                 kept = kept.saturating_add(1);

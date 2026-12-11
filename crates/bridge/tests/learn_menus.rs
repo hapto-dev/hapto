@@ -74,6 +74,15 @@ impl Learning for FakeLearn {
     fn forget(&mut self, param: ParamId) {
         self.set(param, LearnState::Off);
     }
+
+    fn cancel(&mut self, param: ParamId) {
+        let controller = self.read(param).and_then(|learn| learn.controller);
+        let state = match controller {
+            Some(_) => LearnState::Learned,
+            None => LearnState::Off,
+        };
+        self.put(param, state, controller.as_deref());
+    }
 }
 
 /// A plugin's side of one listening page, with the fake learn and the menu
@@ -262,6 +271,20 @@ fn a_state_posted_for_another_reason_still_names_the_controller() {
     plugin.learn.0.borrow_mut().busy = true;
     plugin.page_sends(json!({ "type": "set", "param": "gain", "normalized": 0.25 }));
     assert_eq!(plugin.readings_got(), expected);
+}
+
+#[test]
+fn a_learn_cancelled_from_the_page_is_answered_with_the_controller_that_it_keeps() {
+    let mut plugin = Plugin::listening();
+    let gain = plugin.id("gain");
+    plugin.learn.put(gain, LearnState::Armed, Some("CC 20"));
+    plugin.native.tick();
+    plugin.page_got();
+    plugin.page_sends(json!({ "type": "cancelLearn", "param": "gain" }));
+    let learned = reading(LearnState::Learned, Some("CC 20"));
+    assert_eq!(plugin.readings_got(), [("gain".to_owned(), learned)]);
+    plugin.native.tick();
+    assert_eq!(plugin.page_got(), []);
 }
 
 #[test]
@@ -454,6 +477,7 @@ fn a_learn_or_a_menu_for_a_parameter_that_isn_t_listed_is_counted_and_a_list_of_
     for message in [
         json!({ "type": "learn", "param": "drive" }),
         json!({ "type": "forget", "param": "drive" }),
+        json!({ "type": "cancelLearn", "param": "drive" }),
         json!({ "type": "menu", "param": "drive", "x": 0.5, "y": 0.5 }),
         json!({ "type": "listMenu", "param": "drive" }),
         json!({ "type": "choose", "param": "drive", "item": "learn" }),
@@ -473,7 +497,7 @@ fn a_learn_or_a_menu_for_a_parameter_that_isn_t_listed_is_counted_and_a_list_of_
     assert_eq!(
         plugin.native.refusals(),
         Refusals {
-            unknown_params: 5,
+            unknown_params: 6,
             ..Refusals::default()
         }
     );

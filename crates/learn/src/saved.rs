@@ -9,7 +9,8 @@
 //!
 //! `kind` is `cc`, `nrpn` or `note`. `group` and `channel` are 0 to 15, or
 //! -1 for any. `coarse` appears only on an NRPN whose capture saw no
-//! low byte. `curve` is left out when it is the identity.
+//! low byte. `curve` is left out when it is the identity. `target` is the
+//! target's key, with `remap/` before it for a remap's.
 
 use hapto_session::Section;
 use serde_json::{Map, Value as Json};
@@ -18,6 +19,11 @@ use crate::{Control, Curve, Mapping, Source};
 
 /// The key the section is saved under.
 pub const SESSION_KEY: &str = "midiLearn";
+
+/// What comes before a remap's key in its entry's `target`, so that a
+/// parameter may have the same key. A parameter's key has no `/`. A build
+/// without the remap holds the entry, as one for a target not registered yet.
+pub(crate) const REMAP: &str = "remap/";
 
 /// The schema this build writes and reads.
 pub(crate) const SCHEMA: u64 = 1;

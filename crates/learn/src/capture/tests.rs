@@ -36,8 +36,14 @@ fn an_arm_round_trips_through_its_word_and_disarmed_is_zero() {
             Takes::NOTE,
             Takes::CONTROLLER | Takes::NOTE,
         ] {
-            let arm = ArmWord { generation, takes };
-            assert_eq!(ArmWord::unpack(arm.pack()), arm);
+            for remap in [false, true] {
+                let arm = ArmWord {
+                    generation,
+                    takes,
+                    remap,
+                };
+                assert_eq!(ArmWord::unpack(arm.pack()), arm);
+            }
         }
     }
     assert_eq!(ArmWord::DISARMED.pack(), 0, "a fresh slot is disarmed");
@@ -77,6 +83,7 @@ mod loom_models {
             channel_mode: true,
             ccs: Vec::new(),
             nrpns: Vec::new(),
+            remaps: Vec::new(),
         };
         (arm, Stager::new(slots, policy))
     }

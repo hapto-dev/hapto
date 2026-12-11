@@ -19,6 +19,7 @@ use std::sync::Arc;
 use hapto_params::{ParamId, ParamRef};
 
 use crate::parse::Message;
+use crate::remap::Fates;
 use crate::source::key;
 use crate::target::Staging;
 use crate::{Curve, Mapping};
@@ -47,15 +48,20 @@ struct Slot {
     coarse: bool,
 }
 
-/// Every mapping, sorted by kind, number, group and channel, "any" first.
-/// Built on the UI thread and never changed after.
+/// Every mapping of a target that takes values, sorted by kind, number, group
+/// and channel, "any" first, and what remaps make of each message. Built on
+/// the UI thread and never changed after.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Table {
     slots: Box<[Slot]>,
+    fates: Fates,
 }
 
 impl Table {
-    pub(crate) fn new<'a>(mappings: impl IntoIterator<Item = (Route, &'a Mapping)>) -> Self {
+    pub(crate) fn new<'a>(
+        mappings: impl IntoIterator<Item = (Route, &'a Mapping)>,
+        fates: Fates,
+    ) -> Self {
         let mut slots: Vec<Slot> = mappings
             .into_iter()
             .map(|(route, mapping)| Slot {
@@ -69,7 +75,13 @@ impl Table {
         slots.sort_by_key(|slot| slot.key);
         Table {
             slots: slots.into_boxed_slice(),
+            fates,
         }
+    }
+
+    /// What remaps make of each message.
+    pub(crate) fn fates(&self) -> &Fates {
+        &self.fates
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -196,7 +208,8 @@ mod tests {
                 .zip(&sources)
                 .map(|(id, &source)| (id, Mapping::new(source)))
                 .collect();
-            let table = Table::new(mappings.iter().map(|(id, mapping)| (Route::Param(*id), mapping)));
+            let routes = mappings.iter().map(|(id, mapping)| (Route::Param(*id), mapping));
+            let table = Table::new(routes, Fates::default());
             let message = Message { control, group, channel, value: Value::Seven(127) };
             let mut found = Vec::new();
             table.dispatch(&message, |route, value| {

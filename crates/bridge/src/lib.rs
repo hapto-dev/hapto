@@ -18,9 +18,9 @@
 //!   second until it is answered. The native side answers every `ready`: with
 //!   a [snapshot][glossary-snapshot] ([`NativeMessage::Snapshot`]) when it
 //!   speaks the page's protocol version, with a [`NativeMessage::Reject`]
-//!   when it does not. Later changes arrive as [`NativeMessage::Param`] and
-//!   [`NativeMessage::Value`]. Subscribing first means no change can fall
-//!   between the seed and the subscription.
+//!   when it does not. Later changes arrive as [`NativeMessage::Param`],
+//!   [`NativeMessage::Value`] and [`NativeMessage::Remap`]. Subscribing first
+//!   means no change can fall between the seed and the subscription.
 //! - A page [holds][glossary-held] its sets, gestures, steps, resets,
 //!   entries, value writes and calls until the snapshot arrives, then sends
 //!   them in the order and within the bound that [`page/src/held.ts`][held]
@@ -75,7 +75,7 @@
 //! let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
 //!
 //! // The page is listening, then sets the mix.
-//! native.receive(r#"{"type":"ready","protocol":7}"#);
+//! native.receive(r#"{"type":"ready","protocol":8}"#);
 //! native.receive(r#"{"type":"set","param":"mix","normalized":0.5}"#);
 //!
 //! // The native side answered the ready with a snapshot, and the set with the
@@ -114,7 +114,7 @@ pub use dispatcher::{
 pub use param_map::param_map;
 pub use protocol::{
     CallResult, DecodeError, LearnState, MenuItem, PROTOCOL_VERSION, ParamState, Position,
-    ValueState,
+    RemapState, ValueState,
 };
 #[doc(inline)]
 pub use protocol::{NativeMessage, PageMessage};

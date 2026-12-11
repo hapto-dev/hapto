@@ -3,6 +3,7 @@
 
 use std::error::Error;
 
+use hapto_learn::Remap;
 use hapto_midi::{Articulations, Channel, Group};
 use hapto_params::Params;
 use serde_json::{Map, Value as Json};
@@ -748,6 +749,49 @@ pub trait Plugin: Sized + 'static {
     /// page that binds none panics as it becomes the editor. The standalone
     /// app writes the page's TypeScript for them. [`Values`] shows one.
     const VALUES: Values = Values::NONE;
+
+    /// The controllers that the user may replace with others, such as the
+    /// plugin's sustain pedal. None by default.
+    ///
+    /// Learn rewrites the other one's messages into the plugin's own, as
+    /// [`Remap`] says, so the processor needs no code for it. The page shows
+    /// and teaches each one with `useRemap`, whose keys the standalone app
+    /// writes into the page's TypeScript. They do nothing until the plugin
+    /// turns learn on ([`Parts::midi_learn`]).
+    ///
+    /// # Examples
+    ///
+    /// A piano whose user may teach it which controller is which pedal:
+    ///
+    /// ```
+    #[doc = include_str!("../doc/commands.rs")]
+    /// use hapto_host::Plugin;
+    /// use hapto_learn::{Config, Remap};
+    ///
+    /// struct Piano {
+    ///     // ...
+    /// }
+    ///
+    /// impl Plugin for Piano {
+    ///     const REMAPS: &'static [Remap] = &[
+    ///         Remap::new("sustain", 64),
+    ///         Remap::new("sostenuto", 66),
+    ///         Remap::new("soft", 67),
+    ///     ];
+    /// #   rest_of_plugin!();
+    ///
+    ///     fn new(_params: (), mut parts: Parts) -> Self {
+    ///         parts.midi_learn(Config::default());
+    ///         Piano {}
+    ///     }
+    ///     // ...
+    /// }
+    ///
+    /// assert_eq!(Piano::REMAPS[0].key(), "sustain");
+    /// ```
+    #[doc(alias = "sustain")]
+    #[doc(alias = "pedal")]
+    const REMAPS: &'static [Remap] = &[];
 }
 
 /// How long a plugin's output can outlast its input.

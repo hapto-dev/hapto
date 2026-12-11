@@ -122,10 +122,12 @@ impl Curve {
     /// ```
     #[must_use]
     pub const fn inverted(self) -> Curve {
-        Curve {
-            invert: true,
-            ..self
-        }
+        self.with_invert(true)
+    }
+
+    /// The same curve, inverting its input if `invert` is true.
+    pub(crate) const fn with_invert(self, invert: bool) -> Curve {
+        Curve { invert, ..self }
     }
 
     /// Returns whether it inverts.

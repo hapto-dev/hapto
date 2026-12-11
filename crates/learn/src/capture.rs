@@ -137,16 +137,20 @@ pub(crate) struct Policy {
     pub(crate) channel_mode: bool,
     pub(crate) ccs: Vec<CcReservation>,
     pub(crate) nrpns: Vec<NrpnReservation>,
+    /// The remaps' own controllers, which a remap may take whatever else
+    /// reserves them.
+    pub(crate) remaps: Vec<u8>,
 }
 
 impl Policy {
-    /// Whether an arm taking `takes` may capture `message`.
-    fn captures(&self, message: &Message, takes: Takes) -> bool {
-        if !takes.accepts(message.control) {
+    /// Whether `arm` may capture `message`.
+    fn captures(&self, message: &Message, arm: ArmWord) -> bool {
+        if arm.generation == 0 || !arm.takes.accepts(message.control) {
             return false;
         }
         let source = exact(message);
         match message.control {
+            Control::Cc(number) if arm.remap && self.remaps.contains(&number) => true,
             Control::Cc(number) => {
                 !(self.channel_mode && CHANNEL_MODE.contains(&number))
                     && !self
@@ -264,32 +268,38 @@ impl Staged {
     }
 }
 
-/// The arm as its word holds it: a generation, new at every arm, and what
-/// the arm takes. Generation 0 is nothing armed.
+/// The arm as its word holds it: a generation, new at every arm, what the arm
+/// takes, and whether it's on a remap. Generation 0 is nothing armed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ArmWord {
     generation: u32,
     takes: Takes,
+    remap: bool,
 }
 
 // The casts below keep a field's value, which its width bounds.
 impl ArmWord {
     const TAKES: Field = Field::lowest(8);
     const GENERATION: Field = Field::above(Self::TAKES, 32);
+    const REMAP: Field = Field::above(Self::GENERATION, 1);
 
     const DISARMED: ArmWord = ArmWord {
         generation: 0,
         takes: Takes(0),
+        remap: false,
     };
 
     fn pack(self) -> u64 {
-        Self::TAKES.put(u64::from(self.takes.0)) | Self::GENERATION.put(u64::from(self.generation))
+        Self::TAKES.put(u64::from(self.takes.0))
+            | Self::GENERATION.put(u64::from(self.generation))
+            | Self::REMAP.put(u64::from(self.remap))
     }
 
     fn unpack(word: u64) -> ArmWord {
         ArmWord {
             generation: Self::GENERATION.get(word) as u32,
             takes: Takes(Self::TAKES.get(word) as u8),
+            remap: Self::REMAP.get(word) == 1,
         }
     }
 }
@@ -309,6 +319,11 @@ impl Offers<'_> {
     pub(crate) fn captures(&self, message: &Message) -> bool {
         self.0.captures(message)
     }
+
+    /// Returns whether the arm is on a remap.
+    pub(crate) fn teach_a_remap(&self) -> bool {
+        self.0.arm.remap
+    }
 }
 
 /// The audio thread's side of capture. Allocation-free.
@@ -317,8 +332,7 @@ pub(crate) struct Stager {
     slots: Arc<Slots>,
     policy: Policy,
     /// The arm read at this block's start.
-    generation: u32,
-    takes: Takes,
+    arm: ArmWord,
     /// An NRPN high byte waiting for a low byte.
     waiting: Option<Source>,
     /// The NRPN this arm has already settled, [`Resolution::Fine`] or
@@ -334,8 +348,7 @@ impl Stager {
         Stager {
             slots,
             policy,
-            generation: 0,
-            takes: Takes(0),
+            arm: ArmWord::DISARMED,
             waiting: None,
             settled_nrpn: None,
             newest: None,
@@ -361,14 +374,13 @@ impl Stager {
         // word, and a word this block stages is released after the count, so
         // the word's acquire carries the count with it.
         self.slots.begun.fetch_add(1, Ordering::Relaxed);
-        let ArmWord { generation, takes } = ArmWord::unpack(self.slots.arm.load(Ordering::Acquire));
-        if generation != self.generation {
+        let arm = ArmWord::unpack(self.slots.arm.load(Ordering::Acquire));
+        if arm.generation != self.arm.generation {
             self.waiting = None;
             self.settled_nrpn = None;
             self.newest = None;
         }
-        self.generation = generation;
-        self.takes = takes;
+        self.arm = arm;
     }
 
     /// Counts the block as ended, after its last offer.
@@ -421,7 +433,7 @@ impl Stager {
 
     /// What [`Offers::captures`] does.
     fn captures(&self, message: &Message) -> bool {
-        self.generation != 0 && self.policy.captures(message, self.takes)
+        self.policy.captures(message, self.arm)
     }
 
     /// The source `message` learns.
@@ -458,7 +470,7 @@ impl Stager {
     fn stage(&mut self, source: Source, resolution: Resolution) {
         self.newest = Some(source);
         let staged = Staged {
-            generation: self.generation,
+            generation: self.arm.generation,
             source,
             resolution,
         };
@@ -520,6 +532,7 @@ impl Arm {
         let word = ArmWord {
             generation: self.generation,
             takes,
+            remap: matches!(target, TargetId::Remap(_)),
         };
         self.slots.arm.store(word.pack(), Ordering::Release);
     }

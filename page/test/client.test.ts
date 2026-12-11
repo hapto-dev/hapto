@@ -148,6 +148,27 @@ describe("bindParam", () => {
   });
 });
 
+describe("bindRemap", () => {
+  test("a throwing subscriber does not starve the others", async () => {
+    const { t, client } = answeredSetup();
+    const seen: unknown[] = [];
+    const uncaught = catchUncaught();
+    client.bindRemap("sustain", () => {
+      throw new Error("boom");
+    });
+    client.bindRemap("sustain", (s) => seen.push(s.controller));
+    t.native.send({
+      type: "remap",
+      state: { remap: "sustain", learn: "off", controller: "CC 64", reversed: false },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    uncaught.stop();
+    expect(seen).toEqual(["CC 64"]);
+    expect(uncaught.errors).toHaveLength(1);
+    expect(client.failure()).toBeUndefined();
+  });
+});
+
 describe("bindValue", () => {
   const label = (value: unknown) => ({ type: "value", state: { key: "label", value } }) as const;
 
