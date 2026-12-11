@@ -17,8 +17,9 @@
 use hapto_params::{AudioParams, audio_thread};
 use hapto_ump::EventList;
 
+use crate::Control;
 use crate::capture::Stager;
-use crate::parse;
+use crate::parse::{self, Message, Value};
 use crate::snapshot::Reader;
 use crate::table::Route;
 
@@ -45,7 +46,7 @@ use crate::table::Route;
 ///
 /// // Whoever holds it calls this once per block, before the parameters
 /// // are read: here a block that moves controller 7 to 127.
-/// audio.process(&block(&[(7, 127)]));
+/// audio.process(&mut block(&[(7, 127)]));
 /// assert_eq!(set.value(gain), 1.0);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -54,6 +55,8 @@ pub struct LearnAudio {
     params: AudioParams,
     reader: Reader,
     stager: Stager,
+    /// [`Config::exclusive`](crate::Config::exclusive).
+    exclusive: bool,
 }
 
 impl Drop for LearnAudio {
@@ -63,11 +66,17 @@ impl Drop for LearnAudio {
 }
 
 impl LearnAudio {
-    pub(crate) fn new(params: AudioParams, reader: Reader, stager: Stager) -> Self {
+    pub(crate) fn new(
+        params: AudioParams,
+        reader: Reader,
+        stager: Stager,
+        exclusive: bool,
+    ) -> Self {
         LearnAudio {
             params,
             reader,
             stager,
+            exclusive,
         }
     }
 
@@ -82,12 +91,12 @@ impl LearnAudio {
     /// - Stages a mapped UI-tier target's newest value for
     ///   [`Learn::poll`](crate::Learn::poll), and while a target is armed,
     ///   the newest legal message for the poll to learn.
-    /// - Never changes the list, so a processor gets every packet as the
-    ///   exporter delivered it.
+    /// - Removes the messages that it uses from `events` if
+    ///   [`Config::exclusive`](crate::Config::exclusive) is on, and leaves
+    ///   `events` unchanged otherwise.
     ///
     /// Learn reads only MIDI 2.0, so MIDI 1.0 must go through
     /// [`Upgrade`](hapto_ump::Upgrade) first, as the exporters' engine does.
-    /// The [`LearnAudio`] example shows a block.
     ///
     /// Thread: audio.
     ///
@@ -95,8 +104,25 @@ impl LearnAudio {
     ///
     /// In a build with `debug_assertions`, when a packet is a MIDI 1.0
     /// channel voice message, which learn would skip without a sign.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_learn::{Config, Control, Learn, Mapping, Source};
+    #[doc = include_str!("../doc/setup.rs")]
+    /// let (mut learn, mut audio) = Learn::new(&set, Config::default());
+    /// learn.map(gain, Mapping::new(Source::any(Control::Cc(7))))?;
+    ///
+    /// // Controller 7 moves twice in one block, so the gain ends at the last.
+    /// let mut events = block(&[(7, 0), (7, 127)]);
+    /// audio.process(&mut events);
+    /// assert_eq!(set.value(gain), 1.0);
+    /// // The plugin reads both messages too, because `exclusive` is off.
+    /// assert_eq!(events.as_slice().len(), 2);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn process(&mut self, events: &EventList) {
+    pub fn process(&mut self, events: &mut EventList) {
         debug_assert!(
             events
                 .as_slice()
@@ -105,8 +131,12 @@ impl LearnAudio {
             "learn reads MIDI 2.0 alone: upgrade MIDI 1.0 with hapto_ump::Upgrade \
              before LearnAudio::process"
         );
-        let table = self.reader.read();
         self.stager.block(|offers| {
+            // Read after `block` has read the arm. The poll publishes a new
+            // mapping before it disarms, so a block that finds nothing armed
+            // finds the mapping, and an exclusive learn removes the
+            // controller from every block.
+            let table = self.reader.read();
             for event in events.as_slice() {
                 let Some(message) = parse::parse(event) else {
                     continue;
@@ -116,6 +146,15 @@ impl LearnAudio {
                     Route::Param(target) => self.params.learned_write(*target, value),
                     Route::Staged(staging) => staging.stage(value),
                     Route::RunTime(param) => param.learned_write(value),
+                });
+            }
+            if self.exclusive {
+                events.retain(|event| {
+                    let Some(message) = parse::parse(event) else {
+                        return true;
+                    };
+                    let used = offers.captures(&message) || table.matches(&message);
+                    !used || releases_a_pedal(&message)
                 });
             }
         });
@@ -131,4 +170,12 @@ impl LearnAudio {
     pub fn refresh_slots(&mut self) -> usize {
         self.reader.read().len()
     }
+}
+
+/// Returns whether `message` is the sustain (64), sostenuto (66) or soft (67)
+/// pedal at 0. Learn never removes it, because a plugin that read the pedal as
+/// down would hold it down for good.
+fn releases_a_pedal(message: &Message) -> bool {
+    matches!(message.control, Control::Cc(64 | 66 | 67))
+        && matches!(message.value, Value::Seven(0) | Value::ThirtyTwo(0))
 }

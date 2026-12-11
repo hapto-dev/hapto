@@ -60,7 +60,7 @@ fn learning_and_a_learned_controller_never_allocate() {
     assert_eq!(armed, Some(Ok(())));
     control_change(&mut events, 7, 64);
     assert_no_allocations("the first block, capturing a controller to learn", || {
-        learn.process(&events);
+        learn.process(&mut events);
         midi.read(&events, 256);
         let mut channels: [&mut [f32]; 2] = [&mut left, &mut right];
         processor.process(Block::new(
@@ -80,7 +80,7 @@ fn learning_and_a_learned_controller_never_allocate() {
         program.sync(mode, f32::from(round % 3));
         program.sync(bypass, f32::from(u8::from(round % 8 == 7)));
         assert_no_allocations("a block, the learned controller moving the gain", || {
-            learn.process(&events);
+            learn.process(&mut events);
             midi.read(&events, 256);
             let mut channels: [&mut [f32]; 2] = [&mut left, &mut right];
             processor.process(Block::new(

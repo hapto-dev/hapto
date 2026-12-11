@@ -332,12 +332,12 @@ fn a_restore_ends_the_arm_drops_old_held_entries_and_closes_bursts() {
         .map(zoom, Mapping::new(Source::any(Control::Cc(7))))
         .expect("legal");
     // Controller 7 at full value, upgraded to MIDI 2.0.
-    let events = common::upgraded(&mut hapto_ump::Upgrade::new(), &[common::cc(7, 127)]);
-    audio.process(&events);
+    let mut events = common::upgraded(&mut hapto_ump::Upgrade::new(), &[common::cc(7, 127)]);
+    audio.process(&mut events);
     learn.poll();
     assert_eq!(*log.borrow(), ["begin", "apply"]);
     // A value staged before the restore, which no poll after it applies.
-    audio.process(&events);
+    audio.process(&mut events);
     learn
         .arm(id(&set, "gain"), hapto_learn::Takes::CONTROLLER)
         .expect("known");
@@ -352,7 +352,7 @@ fn a_restore_ends_the_arm_drops_old_held_entries_and_closes_bursts() {
         "the burst closed once"
     );
     assert_eq!(learn.armed(), None, "the arm ended");
-    audio.process(&events);
+    audio.process(&mut events);
     learn.poll();
     assert_eq!(log.borrow().len(), 3, "the unmapped target is not driven");
 

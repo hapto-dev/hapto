@@ -54,8 +54,8 @@ impl Rig {
 
     /// Runs `sent` through learn as one block, upgraded as an exporter does.
     pub(crate) fn block(&mut self, sent: &[Event]) {
-        let events = upgraded(&mut self.upgrade, sent);
-        self.audio.process(&events);
+        let mut events = upgraded(&mut self.upgrade, sent);
+        self.audio.process(&mut events);
     }
 
     /// Returns the value of parameter `index`.

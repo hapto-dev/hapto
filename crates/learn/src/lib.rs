@@ -11,6 +11,8 @@
 //! - [`LearnAudio`], on the audio thread, parses each block's MIDI 2.0
 //!   packets (MIDI 1.0 is upgraded first), looks them up in the snapshot, and
 //!   writes each mapped parameter as a [learned write][glossary-learned-write].
+//!   The plugin reads every packet too, unless [`Config::exclusive`] is on,
+//!   which removes those that learn used.
 //! - [`Learn::poll`], once per UI [tick][glossary-tick], commits a captured
 //!   controller and writes every other [`Target`] the plugin registers, one
 //!   gesture per [burst][glossary-burst].
@@ -72,7 +74,7 @@
 //! let mut upgrade = Upgrade::new();
 //! let mut midi = EventList::with_capacity(1);
 //! upgrade.block(&[sent], &mut midi);
-//! audio.process(&midi);
+//! audio.process(&mut midi);
 //! assert_eq!(set.value(gain), 1.0);
 //!
 //! // On each UI tick: commit a captured controller, write the other targets.

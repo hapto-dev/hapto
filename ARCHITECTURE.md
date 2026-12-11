@@ -258,9 +258,11 @@ Read these in order to change what happens to a block.
    activation took through the parts' `Driver`, runs once over the block's
    MIDI, so learned writes land before the processor reads. A learned write to
    a parameter made at run time goes through the store learn's table holds
-   for it. What the plugin sent through its `MidiSender`s then goes ahead of
-   the block's MIDI, so learn never reads it. The block's MIDI is then decoded
-   once into the activation's `MidiList` (`crates/midi`), and `pieces` calls
+   for it. Learn also removes the messages that it used, if the plugin turned
+   on its `Config::exclusive`. What the plugin sent through its `MidiSender`s
+   then goes ahead of the block's MIDI, so learn never reads it. The block's
+   MIDI is then decoded once into the activation's `MidiList` (`crates/midi`),
+   and `pieces` calls
    `Processor::process` with a `Block` (`crates/host/src/audio.rs`) in
    [pieces](docs/glossary.md#piece) of at most the activation's `max_frames`,
    each with its share of the messages as `block.midi`.

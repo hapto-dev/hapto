@@ -56,7 +56,7 @@ fn fourteen(value: u16) -> f64 {
 fn at_one_frame(rig: &mut Rig, sent: &[Event]) {
     let mut events = EventList::with_capacity(sent.len());
     rig.upgrade.block(sent, &mut events);
-    rig.audio.process(&events);
+    rig.audio.process(&mut events);
 }
 
 /// The two controllers of MIDI 1.0 NRPN `number`'s address, 99 and 98.
@@ -128,8 +128,8 @@ fn messages_apply_in_order_so_the_block_ends_on_the_last() {
 
 #[test]
 fn every_packet_reaches_the_processor_untouched_and_in_order() {
-    // Learn reads the block's MIDI and never filters it. MIDI-CI rides on
-    // SysEx7.
+    // Learn leaves the block's MIDI as it is unless it's exclusive. MIDI-CI
+    // rides on SysEx7.
     let mut rig = rig(2);
     rig.map(0, Source::any(Control::Cc(7)));
     rig.map(1, Source::any(Control::Nrpn(300)));
@@ -152,9 +152,9 @@ fn every_packet_reaches_the_processor_untouched_and_in_order() {
         ),
         Event::new(0, [0x3036_0102, 0x0304_0506, 0, 0]),
     ];
-    let events = upgraded(&mut rig.upgrade, &packets);
+    let mut events = upgraded(&mut rig.upgrade, &packets);
     let before = events.as_slice().to_vec();
-    rig.audio.process(&events);
+    rig.audio.process(&mut events);
     assert_eq!(events.as_slice(), &before[..]);
     assert_eq!(rig.value(0), stored(seven(100)));
     assert_eq!(rig.value(1), stored(fourteen(9 << 7)));
@@ -1007,7 +1007,7 @@ fn midi_1_handed_to_learn_unupgraded_is_a_contract_panic() {
     let mut raw = hapto_ump::EventList::with_capacity(1);
     raw.push(cc(7, 127));
     hapto_testkit::contract::expect_contract_panic("hapto_ump::Upgrade", || {
-        rig.audio.process(&raw);
+        rig.audio.process(&mut raw);
     });
 }
 

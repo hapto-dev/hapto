@@ -136,6 +136,63 @@ pub struct Config {
     /// 127, so a panic button pressed while armed is not learned. On by
     /// default.
     pub reserve_channel_mode: bool,
+    /// Whether learn removes the messages that it uses from the block, so that
+    /// the plugin doesn't read them too. Off by default.
+    ///
+    /// Learn uses each message that drives a target, and each that it captures
+    /// while a target is armed. For example, if a piano's user teaches the
+    /// expression pedal to the output level, the pedal also moves the
+    /// expression unless this is on.
+    ///
+    /// While this is on:
+    ///
+    /// - A message is removed only if a mapping listens to its group and
+    ///   channel, or learn captures it. The same controller on another channel
+    ///   still reaches the plugin.
+    /// - A note-off always reaches the plugin, so a note that was held when the
+    ///   user taught its key still ends.
+    /// - A pedal's release reaches the plugin if the pedal sends 0 when it's
+    ///   up. So a sustain (64), sostenuto (66) or soft (67) pedal that was
+    ///   down when the user taught it still comes up.
+    /// - The plugin keeps the last value that it read of any other controller.
+    ///   For example, a piano whose expression pedal was at 0 when the user
+    ///   taught it stays silent until the user forgets the pedal and moves it.
+    /// - A plugin that passes its MIDI on to the host doesn't pass on the
+    ///   messages that learn removed.
+    ///
+    /// To stop the user from teaching a controller at all, reserve it in
+    /// [`reserved_ccs`](Self::reserved_ccs). A plugin that reads a pedal
+    /// reversed, with 0 as down, should reserve it, because learn would
+    /// otherwise remove the pedal's release and leave its press.
+    ///
+    /// A project doesn't save this setting. So a plugin that turns it on in a
+    /// new version also changes how its older projects play.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_learn::{Config, Control, Learn, Mapping, Source};
+    #[doc = include_str!("../doc/setup.rs")]
+    /// let mut config = Config::default();
+    /// config.exclusive = true;
+    /// let (mut learn, mut audio) = Learn::new(&set, config);
+    /// learn.map(gain, Mapping::new(Source::any(Control::Cc(11))))?;
+    ///
+    /// // The expression pedal (11) moves the gain, and the plugin reads the
+    /// // mod wheel (1) alone.
+    /// let mut events = block(&[(11, 127), (1, 64)]);
+    /// audio.process(&mut events);
+    /// assert_eq!(set.value(gain), 1.0);
+    /// assert_eq!(events.as_slice().len(), 1);
+    ///
+    /// // Once the pedal is unmapped, the plugin reads it again.
+    /// learn.unmap(gain);
+    /// let mut events = block(&[(11, 0)]);
+    /// audio.process(&mut events);
+    /// assert_eq!(events.as_slice().len(), 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub exclusive: bool,
 }
 
 impl Default for Config {
@@ -145,6 +202,7 @@ impl Default for Config {
             reserved_nrpns: Vec::new(),
             reserved_ccs: Vec::new(),
             reserve_channel_mode: true,
+            exclusive: false,
         }
     }
 }
@@ -321,12 +379,12 @@ impl Custom {
 /// };
 ///
 /// learn.arm(gain, Takes::CONTROLLER)?;
-/// audio.process(&block(&[(7, 127)])); // Audio thread, once per block.
+/// audio.process(&mut block(&[(7, 127)])); // Audio thread, once per block.
 /// let learned = learn.poll(); // UI thread, once per tick.
 /// assert!(matches!(learned, Some(Learned::Mapped { .. })));
 ///
 /// // From now on controller 7 writes the parameter in its own block.
-/// audio.process(&block(&[(7, 127)]));
+/// audio.process(&mut block(&[(7, 127)]));
 /// assert_eq!(set.value(gain), 1.0);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -367,6 +425,7 @@ impl Learn {
             set.audio(),
             reader,
             Stager::new(Arc::clone(&slots), policy(&config)),
+            config.exclusive,
         );
         let learn = Learn {
             set: Arc::clone(set),
@@ -412,7 +471,7 @@ impl Learn {
     /// // The host reactivates the plugin: the new activation gets its own
     /// // audio side, which starts from the mappings made so far.
     /// let mut reactivated = learn.replace_audio();
-    /// reactivated.process(&block(&[(7, 127)])); // controller 7 moves
+    /// reactivated.process(&mut block(&[(7, 127)])); // controller 7 moves
     /// assert_eq!(set.value(gain), 1.0);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -421,7 +480,7 @@ impl Learn {
         self.publisher = publisher;
         self.publish();
         let stager = Stager::new(Arc::clone(self.arm.slots()), policy(&self.config));
-        LearnAudio::new(self.set.audio(), reader, stager)
+        LearnAudio::new(self.set.audio(), reader, stager, self.config.exclusive)
     }
 
     /// Registers a target learn writes on the UI thread, under `key`, its
@@ -627,12 +686,12 @@ impl Learn {
     /// };
     ///
     /// // NRPN 300's address (controllers 99 and 98), then its high byte (6).
-    /// audio.process(&upgraded(&[(99, 2), (98, 44), (6, 64)]));
+    /// audio.process(&mut upgraded(&[(99, 2), (98, 44), (6, 64)]));
     /// assert!(learn.poll().is_none(), "the high byte waits for its low byte");
     /// assert!(learn.poll().is_none(), "no block ran since the last poll");
     ///
     /// // The low byte (38) comes in the next block: a 14-bit mapping.
-    /// audio.process(&upgraded(&[(38, 5)]));
+    /// audio.process(&mut upgraded(&[(38, 5)]));
     /// match learn.poll() {
     ///     Some(Learned::Mapped { mapping, .. }) => {
     ///         assert_eq!(mapping.source.control, Control::Nrpn(300));
@@ -696,8 +755,10 @@ impl Learn {
 
     fn commit(&mut self) -> Option<Learned> {
         let (target, mapping) = self.arm.capture()?;
+        let mapped = self.map(target, mapping);
+        // `map` leaves a target that it refuses armed.
         self.arm.disarm();
-        Some(match self.map(target, mapping) {
+        Some(match mapped {
             Ok(_) => Learned::Mapped { target, mapping },
             Err(error) => Learned::Refused { target, error },
         })
@@ -740,9 +801,11 @@ impl Learn {
     ) -> Result<Option<Mapping>, LearnError> {
         let target = self.take_in(&target);
         self.check(target, &mapping)?;
-        self.edited(target);
         let replaced = self.insert(target, mapping);
         self.publish();
+        // After the publish, because `LearnAudio::process` reads the arm and
+        // then the mappings.
+        self.edited(target);
         self.saved_changed();
         Ok(replaced)
     }

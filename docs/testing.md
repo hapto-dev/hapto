@@ -505,6 +505,13 @@ Two tools cover what real threads cannot make happen on demand:
     then its low byte, never settles the high byte as coarse, and weakening the
     block counts' or the staged word's release or acquire fails it
     (`crates/learn/src/capture/tests.rs`);
+  - learn's arm and the mapping that ends it: a poll that maps a controller
+    races two blocks, and each block finds the controller captured or mapped,
+    so an exclusive learn removes it from both. Weakening the arm's release or
+    acquire fails it. The model has its own copy of the order in which the poll
+    publishes and disarms, so only a threaded test notices a change to learn's
+    own (`crates/learn/src/capture/tests.rs`,
+    `crates/learn/tests/exclusive.rs`);
   - the parameters' host event queue: a drain racing a gesture hears one
     balanced bracket (`crates/params/src/host_events.rs`);
   - the parameters' count-then-value read: a read never has a count newer than

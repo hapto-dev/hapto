@@ -2981,6 +2981,22 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/plugin.rs`: `a_midi_sender_is_refused_to_a_plugin_that_takes_no_midi`, `a_midi_sender_sends_on_each_group_that_the_plugin_declares_and_no_other`
 - test `crates/host/tests/alloc_gate.rs`: `a_block_with_what_the_plugin_sent_does_not_allocate`
 
+### D142. A learned controller and the plugin's MIDI
+
+[Record section](decisions.md#d142-a-learned-controller-and-the-plugins-midi)
+
+- `crates/learn/src/mappings.rs`: `Config::exclusive`, `Learn::commit`, `Learn::map`
+- `crates/learn/src/audio.rs`: `LearnAudio::process`, `releases_a_pedal`
+- `crates/learn/src/capture.rs`: `Offers::captures`, `Stager::captures`
+- `crates/learn/src/table.rs`: `Table::matches`
+- `crates/host/src/engine/process.rs`: `pieces`
+- test `crates/learn/tests/exclusive.rs`: module, `a_mapped_control_change_is_removed_once_it_has_moved_its_target`, `a_mapped_nrpn_is_removed_with_both_bytes_of_its_value`, `a_mapped_note_s_note_on_is_removed_and_its_note_off_stays`, `a_mapping_on_one_channel_or_group_leaves_the_controller_on_every_other`, `several_mappings_and_two_on_one_controller_each_move_in_one_block`, `a_controller_of_a_ui_tier_target_or_a_run_time_parameter_is_removed`, `a_message_that_teaches_is_removed_and_so_is_each_one_until_the_poll_maps_it`, `a_message_that_no_target_learns_stays_while_one_is_armed`, `everything_else_stays_unchanged_and_in_order`, `a_pedal_taught_while_it_was_down_still_lifts`, `an_unmapped_controller_reaches_the_plugin_again`, `the_audio_side_of_a_later_activation_is_exclusive_too`, `no_block_beside_the_poll_that_maps_a_controller_lets_it_through`, `an_exclusive_learn_removes_what_a_model_says_and_moves_the_same_targets`
+- test `crates/learn/tests/alloc_gate.rs`: `an_exclusive_learn_neither_allocates_nor_frees`
+- test `crates/host/tests/learn.rs`: module, `a_plugin_that_makes_learn_exclusive_never_reads_the_controller_it_learned`
+- test `crates/learn/src/capture/tests.rs`: `loom_a_controller_is_captured_or_mapped_in_every_block`
+- test `crates/learn/src/table.rs`: `the_lookup_finds_what_a_scan_finds`
+- test `crates/host/src/engine/process/tests.rs`: `an_exclusive_learn_s_controller_moves_its_parameter_and_never_reaches_the_processor`, `a_note_whose_note_on_an_exclusive_learn_removed_still_gets_its_note_off`
+
 ## The page
 
 ### B1. The page seeds after subscribing

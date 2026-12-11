@@ -304,6 +304,11 @@ impl Offers<'_> {
     pub(crate) fn offer(&mut self, message: &Message) {
         self.0.offer(message);
     }
+
+    /// Returns whether [`offer`](Self::offer) stages `message`.
+    pub(crate) fn captures(&self, message: &Message) -> bool {
+        self.0.captures(message)
+    }
 }
 
 /// The audio thread's side of capture. Allocation-free.
@@ -375,7 +380,7 @@ impl Stager {
 
     /// What [`Offers::offer`] does.
     fn offer(&mut self, message: &Message) {
-        if self.generation == 0 || !self.policy.captures(message, self.takes) {
+        if !self.captures(message) {
             return;
         }
         let source = self.pair_low_byte(message);
@@ -412,6 +417,11 @@ impl Stager {
                 self.stage(source, Resolution::Fine);
             }
         }
+    }
+
+    /// What [`Offers::captures`] does.
+    fn captures(&self, message: &Message) -> bool {
+        self.generation != 0 && self.policy.captures(message, self.takes)
     }
 
     /// The source `message` learns.
@@ -579,7 +589,7 @@ impl Arm {
 /// let (mut learn, mut audio) = Learn::new(&set, config);
 ///
 /// learn.arm(gain, Takes::CONTROLLER)?;
-/// audio.process(&block(&[(7, 127)])); // controller 7 moves
+/// audio.process(&mut block(&[(7, 127)])); // controller 7 moves
 /// match learn.poll() {
 ///     Some(Learned::Refused { error, .. }) => assert_eq!(error, LearnError::Full),
 ///     other => panic!("expected a refusal, got {other:?}"),

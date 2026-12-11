@@ -82,9 +82,9 @@ pub(crate) fn check_fields(group: Option<u8>, channel: Option<u8>) -> Result<(),
 /// let (mut learn, mut audio) = Learn::new(&set, config);
 ///
 /// learn.arm(gain, Takes::CONTROLLER)?;
-/// audio.process(&block(&[(21, 127)])); // controller 21 moves
+/// audio.process(&mut block(&[(21, 127)])); // controller 21 moves
 /// assert_eq!(learn.poll(), None, "refused, and still armed");
-/// audio.process(&block(&[(7, 127)])); // controller 7 moves
+/// audio.process(&mut block(&[(7, 127)])); // controller 7 moves
 /// assert!(matches!(learn.poll(), Some(Learned::Mapped { .. })));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

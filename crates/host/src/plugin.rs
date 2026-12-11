@@ -527,7 +527,7 @@ pub trait Plugin: Sized + 'static {
     /// # let mut out = EventList::with_capacity(0);
     /// # let mut channels = [&mut left[..], &mut right[..]];
     /// # let mut midi = hapto_host::midi::MidiList::new();
-    /// learn.process(&events);
+    /// learn.process(&mut events);
     /// midi.read(&events, 1);
     /// let block = Block::new(Audio::new(&mut channels, 1), midi.midi(), MidiOut::new(&mut out));
     /// voices.process(block);

@@ -72,7 +72,7 @@ fn a_mapping_that_a_project_saved_drives_the_gain_in_a_host() {
     }
     .event(0);
     Upgrade::new().block(&[sent], &mut events);
-    learn.process(&events);
+    learn.process(&mut events);
     driver.tick();
     let block = saved.save();
 
@@ -307,9 +307,9 @@ fn a_learned_controller_drives_the_gain() {
         events
     };
     let mut midi = MidiList::new();
-    let mut run = |processor: &mut _, events: &EventList| {
-        learn.process(events);
-        midi.read(events, 8);
+    let mut run = |processor: &mut _, mut events: EventList| {
+        learn.process(&mut events);
+        midi.read(&events, 8);
         let (mut left, mut right) = ([0.5_f32; 8], [0.5_f32; 8]);
         let mut out = EventList::with_capacity(0);
         let mut channels = [&mut left[..], &mut right[..]];
@@ -325,12 +325,12 @@ fn a_learned_controller_drives_the_gain() {
     };
 
     learn_gain(&driver);
-    run(&mut processor, &cc(7, 64));
+    run(&mut processor, cc(7, 64));
     driver.tick(); // The tick commits what the block staged.
     assert!(gain_is_learned(&driver));
 
     // Controller 7 at 0 is the bottom of the range, -60 dB, in its own block.
-    let level = run(&mut processor, &cc(7, 0));
+    let level = run(&mut processor, cc(7, 0));
     assert!((level - 0.0005).abs() < 1e-6, "{level}");
 
     // The mapping is saved with the plugin.
