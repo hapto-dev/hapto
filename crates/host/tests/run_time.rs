@@ -746,12 +746,12 @@ fn midi_learnable_in_the_block_the_controller_arrives_in() {
     let (mut plugin, driver, saved) = built();
     let mut processor = activated(&mut plugin);
     let mut learn = driver.learn_audio().expect("learn is on");
-    let mut run = |processor: &mut MixerProcessor, events: &EventList| {
+    let mut run = |processor: &mut MixerProcessor, mut events: EventList| {
         hapto_testkit::alloc::assert_no_allocations("learn's audio side", || {
             let _mark = audio_thread::enter();
-            learn.process(events);
+            learn.process(&mut events);
         });
-        block(processor, events)
+        block(processor, &events)
     };
 
     let first = plugin.group(1).expect("the first group");
@@ -760,12 +760,12 @@ fn midi_learnable_in_the_block_the_controller_arrives_in() {
         .learn()
         .arm(&first.volume, Takes::CONTROLLER)
         .expect("a parameter made at run time is learnable");
-    run(&mut processor, &common::upgraded_cc(7, 64));
+    run(&mut processor, common::upgraded_cc(7, 64));
     tick(&mut plugin, &driver);
     assert_eq!(plugin.learned(&first.volume), Some(Control::Cc(7)));
 
     // Controller 7 at 0: -60 dB, in its own block.
-    let level = run(&mut processor, &common::upgraded_cc(7, 0));
+    let level = run(&mut processor, common::upgraded_cc(7, 0));
     assert!(close(level, factor(-60.0)), "{level}");
     assert_eq!(first.volume.get(), -60.0);
     tick(&mut plugin, &driver);

@@ -200,7 +200,7 @@ fn a_reserved_controller_can_still_be_mapped_by_hand_and_dispatches() {
     learn
         .map(target, Mapping::new(Source::any(Control::Cc(120))))
         .expect("allowed by hand");
-    audio.process(&upgraded(&mut Upgrade::new(), &[cc(120, 127)]));
+    audio.process(&mut upgraded(&mut Upgrade::new(), &[cc(120, 127)]));
     assert_eq!(set.value(target), 1.0);
 }
 

@@ -83,14 +83,7 @@ impl Table {
         if self.slots.is_empty() {
             return;
         }
-        let (group, channel) = (Some(message.group), Some(message.channel));
-        for (group, channel) in [
-            (group, channel),
-            (group, None),
-            (None, channel),
-            (None, None),
-        ] {
-            let key = key(message.control, group, channel);
+        for key in keys(message) {
             let start = self.slots.partition_point(|slot| slot.key < key);
             for slot in self
                 .slots
@@ -104,6 +97,29 @@ impl Table {
             }
         }
     }
+
+    /// Returns whether any mapping matches `message`, even one that gets no
+    /// value from it, such as a fine NRPN mapping from a high byte alone.
+    pub(crate) fn matches(&self, message: &Message) -> bool {
+        keys(message).iter().any(|key| {
+            self.slots
+                .binary_search_by_key(key, |slot| slot.key)
+                .is_ok()
+        })
+    }
+}
+
+/// Returns the key of each source that `message` matches, one per way a
+/// source can name its group and channel.
+fn keys(message: &Message) -> [u64; 4] {
+    let (group, channel) = (Some(message.group), Some(message.channel));
+    [
+        (group, channel),
+        (group, None),
+        (None, channel),
+        (None, None),
+    ]
+    .map(|(group, channel)| key(message.control, group, channel))
 }
 
 #[cfg(test)]
@@ -202,6 +218,7 @@ mod tests {
                 })
                 .map(|(id, _)| *id)
                 .collect();
+            prop_assert_eq!(table.matches(&message), !scanned.is_empty());
             prop_assert_eq!(found, scanned);
         }
     }

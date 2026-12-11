@@ -372,10 +372,11 @@ impl Parts {
     /// Hapto runs both of learn's sides: the poll at each
     /// [tick](Driver::tick), and the audio side over each block's MIDI
     /// before the processor runs, so learned writes are in the parameters
-    /// when it reads them. The plugin turns learn on in
-    /// [`new`](Plugin::new). Turned on later, the audio side arrives with
-    /// the next activation. The plugin's main thread reaches learn through
-    /// [`learn`](Self::learn).
+    /// when it reads them. The processor reads a learned controller's
+    /// messages too, unless [`Config::exclusive`] is on. The plugin turns
+    /// learn on in [`new`](Plugin::new). Turned on later, the audio side
+    /// arrives with the next activation. The plugin's main thread reaches
+    /// learn through [`learn`](Self::learn).
     ///
     /// # Panics
     ///

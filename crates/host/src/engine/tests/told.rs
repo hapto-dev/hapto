@@ -141,7 +141,7 @@ fn cc(number: u8) -> Mapping {
 fn controller(number: u8, value: u8) {
     let mut events = EventList::with_capacity(1);
     events.push(super::upgraded_cc(0, number, value));
-    kit(|kit| kit.learn.process(&events));
+    kit(|kit| kit.learn.process(&mut events));
 }
 
 through_every_shell!(

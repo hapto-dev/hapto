@@ -848,8 +848,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 /// wait for the second half of a 14-bit pair. In a block that plays in
 /// pieces, a controller in a later piece applies from the block's start.
 ///
+/// Nothing reads the block's MIDI before learn does, because learn removes the
+/// messages that it uses if its `Config::exclusive` is on.
+///
 /// What the plugin sent through `inbox` joins the block's events after learn,
-/// so playing the page's keys never teaches one to a parameter.
+/// so playing the page's keys never teaches one to a parameter, and learn
+/// never removes what the plugin sent.
 ///
 /// The block's MIDI is then decoded once, and each piece gets the messages
 /// and packets that fall in it, at frames from its own start. A message past

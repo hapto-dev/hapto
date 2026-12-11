@@ -271,7 +271,7 @@ pub struct CustomId(pub(crate) u64);
 ///
 /// // A block moves controller 7 to 64, then to 127. The poll opens a burst
 /// // and applies the newest value.
-/// audio.process(&block(&[(7, 64), (7, 127)]));
+/// audio.process(&mut block(&[(7, 64), (7, 127)]));
 /// learn.poll();
 /// assert_eq!(*calls.borrow(), ["begin", "show 16"]);
 ///

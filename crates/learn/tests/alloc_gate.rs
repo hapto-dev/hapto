@@ -111,17 +111,19 @@ fn dispatch_neither_allocates_nor_frees() {
     let set = set();
     let ids: Vec<_> = set.ids().collect();
     let (mut learn, mut audio) = Learn::new(&set, Config::default());
-    let events = events();
+    let mut events = events();
 
-    assert_no_allocations("a block with nothing mapped", || audio.process(&events));
+    assert_no_allocations("a block with nothing mapped", || audio.process(&mut events));
 
     for (index, &id) in ids.iter().enumerate() {
         learn.map(id, Mapping::new(source(index))).expect("legal");
     }
-    assert_no_allocations("the first block after a publish", || audio.process(&events));
+    assert_no_allocations("the first block after a publish", || {
+        audio.process(&mut events)
+    });
     assert_no_allocations("warm blocks", || {
         for _ in 0..64 {
-            audio.process(&events);
+            audio.process(&mut events);
         }
     });
 
@@ -130,7 +132,9 @@ fn dispatch_neither_allocates_nor_frees() {
     // takes the new one without freeing the old.
     for &id in &ids[..4] {
         learn.unmap(id).expect("mapped");
-        assert_no_allocations("a block after a later publish", || audio.process(&events));
+        assert_no_allocations("a block after a later publish", || {
+            audio.process(&mut events)
+        });
     }
     // The gate ran real dispatch: every target was reached.
     let moved = ids.iter().filter(|&&id| set.value(id) != 1_000.0).count();
@@ -142,7 +146,7 @@ fn dispatch_neither_allocates_nor_frees() {
         .expect("known");
     assert_no_allocations("armed blocks", || {
         for _ in 0..8 {
-            audio.process(&events);
+            audio.process(&mut events);
         }
     });
     assert!(learn.poll().is_some(), "the gate ran real capture");
@@ -161,14 +165,14 @@ fn capturing_with_reservations_neither_allocates_nor_frees() {
     ];
     config.reserved_nrpns = vec![NrpnReservation::new(None, Some(2), 5_000, 5_010).expect("legal")];
     let (mut learn, mut audio) = Learn::new(&set, config);
-    let events = events();
+    let mut events = events();
 
     learn
         .arm(ids[0], Takes::CONTROLLER | Takes::NOTE)
         .expect("known");
     assert_no_allocations("armed blocks with reservations", || {
         for _ in 0..8 {
-            audio.process(&events);
+            audio.process(&mut events);
         }
     });
     let Some(Learned::Mapped { mapping, .. }) = learn.poll() else {
@@ -178,6 +182,37 @@ fn capturing_with_reservations_neither_allocates_nor_frees() {
         !matches!(mapping.source.control, Control::Cc(4 | 5)),
         "a reserved controller was captured: {mapping:?}"
     );
+}
+
+#[test]
+fn an_exclusive_learn_neither_allocates_nor_frees() {
+    let set = set();
+    let ids: Vec<_> = set.ids().collect();
+    let mut config = Config::default();
+    config.exclusive = true;
+    let (mut learn, mut audio) = Learn::new(&set, config);
+    // Runs a block and returns how many messages learn removed. Each block is
+    // a new list, because learn removes messages from it.
+    let mut removed = |what: &str| {
+        let mut block = events();
+        let sent = block.as_slice().len();
+        assert_no_allocations(what, || audio.process(&mut block));
+        sent - block.as_slice().len()
+    };
+
+    assert_eq!(removed("a block with nothing mapped"), 0);
+    learn
+        .arm(ids[0], Takes::CONTROLLER | Takes::NOTE)
+        .expect("known");
+    assert_ne!(removed("a block that teaches"), 0);
+    learn.cancel();
+    for (index, &id) in ids.iter().enumerate() {
+        learn.map(id, Mapping::new(source(index))).expect("legal");
+    }
+    assert_ne!(removed("the first block after a publish"), 0);
+    for _ in 0..64 {
+        assert_ne!(removed("a warm block"), 0);
+    }
 }
 
 /// A target that counts what it is told, allocating nothing.
@@ -202,11 +237,13 @@ fn staging_ui_targets_and_polling_neither_allocate_nor_free() {
         let id = learn.register(key, Box::new(Counting)).expect("free");
         learn.map(id, Mapping::new(source(index))).expect("legal");
     }
-    let events = events();
-    assert_no_allocations("the first block after a publish", || audio.process(&events));
+    let mut events = events();
+    assert_no_allocations("the first block after a publish", || {
+        audio.process(&mut events)
+    });
     assert_no_allocations("warm blocks and busy polls", || {
         for _ in 0..8 {
-            audio.process(&events);
+            audio.process(&mut events);
             assert!(learn.poll().is_none());
         }
     });
@@ -227,11 +264,11 @@ fn dispatch_to_parameters_made_at_run_time_neither_allocates_nor_frees() {
         })
         .collect();
     let (mut learn, mut audio) = Learn::new(&set, Config::default());
-    let events = events();
+    let mut events = events();
     // Under the audio thread's mark too: a store let go here would panic.
-    let block = |audio: &mut hapto_learn::LearnAudio| {
+    let mut block = |audio: &mut hapto_learn::LearnAudio| {
         let _mark = audio_thread::enter();
-        audio.process(&events);
+        audio.process(&mut events);
     };
 
     for (index, param) in made.iter().enumerate() {

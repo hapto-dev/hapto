@@ -30,6 +30,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   value that the page only reads, so Rust code that writes every field of one
   out adds it. The comment on `Values` in every page's bindings changes, so
   `cargo hapto check` fails for a page until its bindings are written again.
+- **Breaking.** `LearnAudio::process` takes `&mut EventList`, because learn
+  can now remove messages from the block (`Config::exclusive`). A test that
+  runs learn's audio side passes `&mut events`.
 - **Breaking.** The protocol is at version 6, so a page must be built again
   with the plugin. A parameter's state carries its MIDI learn, `learn`, which
   `hapto_bridge::ParamState` holds as a `LearnState`, which is `Off`, `Armed`,
@@ -406,6 +409,13 @@ Nothing is released yet. Not built: the CLAP exporter.
   `hapto_ump::Origin::Plugin`, which tells it from the host's.
   `Driver::sent_midi` takes what was sent, for a test with no host.
 - `hapto_midi::NoteOff::new` makes a note-off from a key and a velocity.
+- `hapto_learn::Config::exclusive` keeps a learned controller out of the MIDI
+  that the plugin reads. With it on, an expression pedal that a piano's user
+  taught to the output level no longer moves the expression too. Learn removes
+  from the block each message that drives a target, and each that it captures
+  while a target is armed. A note-off still reaches the plugin, and so do a
+  footswitch that comes up to 0 (controllers 64 to 69) and a channel mode
+  message (120 to 127). It's off by default.
 - A plugin declares the orchestral articulations that it plays on each channel
   through `Plugin::articulations`, as a `hapto_midi::Articulations` of
   variations by `Classification` and subclass, and may change them at run

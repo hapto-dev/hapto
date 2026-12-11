@@ -1042,7 +1042,7 @@ fn a_plugin_that_writes_no_idle_still_has_its_parts_ticked<S: Shell>() {
         handed.level.as_ref().expect("handed").set(0.5);
         let mut events = EventList::with_capacity(1);
         events.push(upgraded_cc(0, 74, 64));
-        handed.learn.as_mut().expect("handed").process(&events);
+        handed.learn.as_mut().expect("handed").process(&mut events);
     });
     host.tick();
     let history = handed(|handed| handed.history.clone()).expect("handed");

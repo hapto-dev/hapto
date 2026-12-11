@@ -2727,6 +2727,26 @@ packets took an origin of their own. It also found that a test's drain in a host
 could stop the queue for good, and that the docs didn't say that a note could
 start and end at frame 0.
 
+### D142. A learned controller and the plugin's MIDI
+
+[The decision](decisions.md#d142-a-learned-controller-and-the-plugins-midi)
+
+A plugin that kept a learned controller from playing it too copied learn's
+mappings to its processor at every tick. Its check read control changes alone
+and ignored the mapping's channel. On 2026-12-10, before the build, it was
+decided that a plugin may opt out of the rule that learn never filters the MIDI
+that a plugin reads (L5), and that this is off by default.
+
+While it was built, two orders changed, because a block that ran in between let
+the controller through. The poll had disarmed before it published the new
+mapping, and a block had read the mappings before the arm.
+
+A review on 2026-12-11 changed which messages always stay. The build kept the
+release of the sustain, sostenuto and soft pedals. A portamento, legato or hold
+2 footswitch could stick on in the same way, so the rule now covers controllers
+64 to 69. And a panic button that the user had taught no longer ended a hanging
+note, so the channel mode messages stay as well.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

@@ -162,10 +162,15 @@ impl Processor for Reads {
 /// processor reads the gain, with learn's audio side in it, in pieces of up
 /// to 64 frames.
 fn learning() -> (Learn, Active<Reads>, ParamId) {
+    learning_with(Config::default())
+}
+
+/// [`learning`] with a learn of `config`.
+fn learning_with(config: Config) -> (Learn, Active<Reads>, ParamId) {
     let decl = ParamDecl::new("gain", "Gain", Kind::continuous(0.0, 1.0, 0.0, None), 0.0);
     let set = ParamSet::from_decls([decl]).expect("valid");
     let gain = set.id("gain").expect("declared");
-    let (learn, learn_audio) = Learn::new(&set, Config::default());
+    let (learn, learn_audio) = Learn::new(&set, config);
     let reads = Reads {
         set,
         gain,
@@ -210,6 +215,71 @@ fn a_learned_controller_is_written_before_the_processor_reads_in_its_own_block()
         [(1.0, 1)],
         "the controller's value, and the controller itself"
     );
+}
+
+/// [`learning`] with an exclusive learn.
+fn learning_exclusively() -> (Learn, Active<Reads>, ParamId) {
+    let mut config = Config::default();
+    config.exclusive = true;
+    learning_with(config)
+}
+
+#[test]
+fn an_exclusive_learn_s_controller_moves_its_parameter_and_never_reaches_the_processor() {
+    let (mut learn, mut audio, gain) = learning_exclusively();
+    learn
+        .map(gain, Mapping::new(Source::any(Control::Cc(7))))
+        .expect("mapped");
+    audio.events.push(upgraded_cc(10, 7, 127));
+    // SAFETY: as above.
+    unsafe { pieces(&mut audio, &MidiInbox::default(), 32, &[], &[]) };
+    assert_eq!(
+        audio.processor.pieces,
+        [(1.0, 0)],
+        "the block's one message"
+    );
+    let dropped = audio.midi.midi().dropped();
+    assert_eq!(dropped.messages, 0, "learn's messages aren't dropped ones");
+
+    // Another controller in the same block still arrives, and so does the
+    // learned one once it's unmapped.
+    learn.unmap(gain).expect("mapped");
+    audio.events.clear();
+    audio.events.push(upgraded_cc(10, 7, 0));
+    audio.events.push(upgraded_cc(11, 8, 0));
+    audio.processor.pieces.clear();
+    // SAFETY: as above.
+    unsafe { pieces(&mut audio, &MidiInbox::default(), 32, &[], &[]) };
+    assert_eq!(audio.processor.pieces, [(1.0, 2)]);
+}
+
+#[test]
+fn a_note_whose_note_on_an_exclusive_learn_removed_still_gets_its_note_off() {
+    let (mut learn, mut audio, gain) = learning_exclusively();
+    learn
+        .map(gain, Mapping::new(Source::any(Control::Note(60))))
+        .expect("mapped");
+    // A host that names its notes, as VST3 does, and one that doesn't.
+    for origin in [Origin::Note { id: 7 }, Origin::Midi2] {
+        for (status, offset) in [(0x9, 0), (0x8, 8)] {
+            let words = [0x4000_3C00 | status << 20, 0xFFFF_0000, 0, 0];
+            audio.events.push(Event {
+                origin,
+                ..Event::new(offset, words)
+            });
+        }
+        // SAFETY: as above.
+        unsafe { pieces(&mut audio, &MidiInbox::default(), 32, &[], &[]) };
+        // The note-off arrives alone, in case the plugin held the key before
+        // it was mapped.
+        let read: Vec<_> = audio.midi.midi().iter().collect();
+        assert!(
+            matches!(read[..], [(8, Message::NoteOff(off))] if off.key == Key::C4),
+            "{read:?}"
+        );
+        audio.events.clear();
+    }
+    assert_eq!(audio.processor.pieces, [(1.0, 1), (1.0, 1)]);
 }
 
 #[test]

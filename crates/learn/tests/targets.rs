@@ -89,7 +89,7 @@ fn rig() -> Rig {
 impl Rig {
     fn block(&mut self, values: &[u8]) {
         let changes: Vec<(u8, u8)> = values.iter().map(|&value| (7, value)).collect();
-        self.audio.process(&controllers(&changes));
+        self.audio.process(&mut controllers(&changes));
     }
 
     fn map(&mut self) {
@@ -358,7 +358,7 @@ fn a_target_panicking_as_a_restore_leaves_the_audio_side_on_the_new_table() {
         let mapping = Mapping::new(Source::any(Control::Cc(controller)));
         learning.map(target, mapping).expect("legal");
     }
-    audio.process(&controllers(&[(8, 127), (9, 127)]));
+    audio.process(&mut controllers(&[(8, 127), (9, 127)]));
     learning.poll();
     assert_eq!(*log.borrow(), ["begin", "apply 1.000"], "both bursts open");
     log.borrow_mut().clear();
@@ -375,7 +375,7 @@ fn a_target_panicking_as_a_restore_leaves_the_audio_side_on_the_new_table() {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| learning.restore(None)));
     assert!(restored.is_err(), "the pan target's end panicked");
     assert!(learning.is_empty());
-    audio.process(&controllers(&[(7, 127)]));
+    audio.process(&mut controllers(&[(7, 127)]));
     assert_eq!(set.value(gain), 0.5, "controller 7 no longer routes");
     drop(learning);
     ui.tick();
@@ -403,7 +403,7 @@ fn a_target_panicking_as_it_unmaps_leaves_the_table_published_and_saved() {
         .expect("free");
     let mapping = Mapping::new(Source::any(Control::Cc(8)));
     learn.borrow_mut().map(pan, mapping).expect("legal");
-    audio.process(&controllers(&[(8, 127)]));
+    audio.process(&mut controllers(&[(8, 127)]));
     learn.borrow_mut().poll();
     ui.tick();
     let saved = |session: &Session| session.save().expect("a section")[SESSION_KEY].clone();
@@ -629,7 +629,7 @@ fn learn_lets_a_parameter_go_at_the_poll_after_the_plugin_does() {
     assert_eq!(learn.len(), 1, "a clone still holds it");
     assert_eq!(learn.armed(), None, "the armed one let go");
 
-    audio.process(&controllers(&[(7, 127)]));
+    audio.process(&mut controllers(&[(7, 127)]));
     assert_eq!(copy.get(), 12.0, "a learned write reaches its store");
     drop(copy);
     assert_eq!(learn.len(), 1, "until the next poll");
@@ -645,7 +645,7 @@ fn a_capture_for_a_parameter_the_plugin_let_go_of_maps_nothing() {
     learn.arm(&volume, Takes::CONTROLLER).expect("known");
     drop(volume);
 
-    audio.process(&controllers(&[(7, 127)]));
+    audio.process(&mut controllers(&[(7, 127)]));
     assert!(learn.poll().is_none(), "no mapping to report");
     assert_eq!(learn.armed(), None);
     assert!(learn.is_empty());

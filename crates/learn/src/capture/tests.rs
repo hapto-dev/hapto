@@ -59,10 +59,27 @@ fn takes_debugs_as_the_kinds_it_takes() {
 #[cfg(loom)]
 mod loom_models {
     use std::sync::Arc;
+    // `std`'s, because it counts across the interleavings.
+    use std::sync::atomic::AtomicUsize;
+
+    use loom::sync::atomic::{AtomicBool, Ordering};
 
     use super::super::{Arm, Policy, Slots, Stager, Takes};
     use crate::parse::{Message, Value};
     use crate::{Control, CustomId, TargetId};
+
+    /// An arm that takes controllers, and the audio thread's side of it.
+    fn armed() -> (Arm, Stager) {
+        let slots = Arc::new(Slots::default());
+        let mut arm = Arm::new(Arc::clone(&slots));
+        arm.arm(TargetId::Custom(CustomId(0)), Takes::CONTROLLER);
+        let policy = Policy {
+            channel_mode: true,
+            ccs: Vec::new(),
+            nrpns: Vec::new(),
+        };
+        (arm, Stager::new(slots, policy))
+    }
 
     /// NRPN 300's data entry, with its low byte or without.
     fn data_entry(low: Option<u8>) -> Message {
@@ -84,15 +101,7 @@ mod loom_models {
     #[test]
     fn loom_a_low_byte_in_the_next_block_is_never_missed() {
         loom::model(|| {
-            let slots = Arc::new(Slots::default());
-            let mut arm = Arm::new(Arc::clone(&slots));
-            arm.arm(TargetId::Custom(CustomId(0)), Takes::CONTROLLER);
-            let policy = Policy {
-                channel_mode: true,
-                ccs: Vec::new(),
-                nrpns: Vec::new(),
-            };
-            let mut stager = Stager::new(slots, policy);
+            let (mut arm, mut stager) = armed();
             let audio = loom::thread::spawn(move || {
                 for message in [data_entry(None), data_entry(Some(5))] {
                     stager.block(|offers| offers.offer(&message));
@@ -110,5 +119,56 @@ mod loom_models {
                 .expect("a poll after both blocks learns it");
             assert!(!mapping.coarse, "the low byte came in the next block");
         });
+    }
+
+    /// The audio thread runs two blocks of one controller while the UI polls
+    /// twice, maps it, and arms another target for notes. An exclusive learn
+    /// has to remove the controller from both blocks, so each one has to find
+    /// it captured or mapped, whichever of the two arms it reads. Weakening
+    /// the release of either of the arm's stores fails, and so does weakening
+    /// its acquire.
+    ///
+    /// The model has its own copy of the order in which `Learn::commit`
+    /// publishes and disarms, and in which `LearnAudio::process` reads the
+    /// table after the arm. Both orders are needed, but a change to either of
+    /// those functions fails only the threaded test in `tests/exclusive.rs`.
+    #[test]
+    fn loom_a_controller_is_captured_or_mapped_in_every_block() {
+        // Counts the interleavings in which a poll maps the controller.
+        let commits = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&commits);
+        loom::model(move || {
+            let (mut arm, mut stager) = armed();
+            let seven = Message {
+                control: Control::Cc(7),
+                group: 0,
+                channel: 0,
+                value: Value::Seven(127),
+            };
+            // Stands in for the published table, which is std's and not
+            // loom's. It's read relaxed, as `triple_buffer` first reads
+            // whether a new table is waiting.
+            let mapped = Arc::new(AtomicBool::new(false));
+            let table = Arc::clone(&mapped);
+            let audio = loom::thread::spawn(move || {
+                for _ in 0..2 {
+                    stager.block(|offers| {
+                        let mapped = table.load(Ordering::Relaxed);
+                        offers.offer(&seven);
+                        assert!(offers.captures(&seven) || mapped);
+                    });
+                }
+            });
+            for _ in 0..2 {
+                if arm.capture().is_some() {
+                    mapped.store(true, Ordering::Relaxed);
+                    arm.disarm();
+                    arm.arm(TargetId::Custom(CustomId(0)), Takes::NOTE);
+                    counted.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            audio.join().expect("the audio thread");
+        });
+        assert_ne!(commits.load(Ordering::Relaxed), 0, "no poll mapped it");
     }
 }

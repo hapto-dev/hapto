@@ -381,6 +381,13 @@ block brings is captured on the audio thread, and the next tick commits it.
 To keep controllers off a parameter, write `learnable = false` in its
 `#[param]` mark, and learn then refuses it.
 
+A processor that plays MIDI reads a learned controller too. So if a piano's
+user teaches the expression pedal to the output level, the pedal moves both
+the level and the piano's expression. A plugin that shouldn't do both sets
+[`Config::exclusive`](../crates/learn/src/mappings.rs), and learn then removes
+the messages that it uses before the processor reads the block. The gain plays
+no MIDI, so it leaves this off.
+
 The plugin declares `midi_input: true` in its `INFO`; learn refuses a plugin
 that does not. The gain writes nothing more for learn, because the page
 protocol carries it (section 9). The page's Learn button arms learn on the

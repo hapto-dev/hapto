@@ -140,7 +140,7 @@ fn a_mapping_learned_after_the_session_ticks_waits_a_tick_for_the_save() {
         .borrow_mut()
         .arm(on, Takes::CONTROLLER)
         .expect("a target");
-    audio.process(&common::upgraded_cc(74, 64));
+    audio.process(&mut common::upgraded_cc(74, 64));
     // The first mapping's target, as the next save would write it.
     let saved = || {
         session.save().and_then(|saved| {
@@ -205,7 +205,7 @@ fn drag_and_learn(driver: &Driver, ui: &UiParams, on: ParamId) {
     let mut audio = driver.learn_audio().expect("learn is on");
     let armed = driver.with_learn(|learn| learn.arm(on, Takes::CONTROLLER));
     assert_eq!(armed, Some(Ok(())), "learn takes the parameter");
-    audio.process(&common::upgraded_cc(74, 64));
+    audio.process(&mut common::upgraded_cc(74, 64));
     driver.tick();
 }
 
@@ -268,12 +268,12 @@ fn the_driver_hands_out_learn_s_audio_side_while_learn_is_on_and_keeps_the_parts
         .expect("mapped");
     // Taken after the mapping was made, as a later activation takes it.
     let mut audio = driver.learn_audio().expect("learn is on");
-    audio.process(&common::upgraded_cc(74, 0));
+    audio.process(&mut common::upgraded_cc(74, 0));
     assert!(!params.on.get(), "its first block read the mapping");
 
     drop(parts);
     let mut audio = driver.learn_audio().expect("the driver keeps the parts");
-    audio.process(&common::upgraded_cc(74, 127));
+    audio.process(&mut common::upgraded_cc(74, 127));
     assert!(params.on.get(), "the new audio side reads the mapping");
 }
 

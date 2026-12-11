@@ -82,8 +82,11 @@ fn block() -> EventList {
 
 #[library_benchmark]
 #[bench::first_block(mapped(), block())]
-fn dispatch(mut state: (Learn, LearnAudio), events: EventList) -> ((Learn, LearnAudio), EventList) {
-    state.1.process(black_box(&events));
+fn dispatch(
+    mut state: (Learn, LearnAudio),
+    mut events: EventList,
+) -> ((Learn, LearnAudio), EventList) {
+    state.1.process(black_box(&mut events));
     (state, events)
 }
 
