@@ -878,6 +878,6 @@ more than 2 % higher. A benchmark function is what is counted, so each hands
 back the state its setup made, and freeing it falls outside the count. A base
 without the benchmarks is run alone. On a pull request they cover the EQ's
 block, a host write, learn's dispatch, UMP decoding, walking audio by frame and
-by channel, and a voice placed by its pan. Instruction counts say nothing about
-time or cache behaviour. The runner's version must equal the `iai-callgrind`
-dependency's.
+by channel, a voice placed by its pan, and a `Poly`'s notes and rendered
+voices. Instruction counts say nothing about time or cache behaviour. The
+runner's version must equal the `iai-callgrind` dependency's.
