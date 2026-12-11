@@ -75,11 +75,11 @@ export interface UseParamBase {
   step: (steps: number) => void;
   /** Sets the parameter to the default that its declaration gives. */
   reset: () => void;
-  /** Sets the parameter from text that a user typed, read in the
-      parameter's units as `ParamDecl::parse_real` in `hapto-params` reads
-      it: "-6 dB", "-6", a choice's label, or "on" or "off". Text that it
-      can't read changes nothing, and `text` then shows the value as it
-      was. */
+  /** Sets the parameter from text that a user typed, read as
+      `ParamDecl::parse_real` in `hapto-params` reads it: "-6 dB", "-6", a
+      choice's label, or "on" or "off", or what the declaration's own parse
+      reads, such as "1.5 kHz". Text that it can't read changes nothing, and
+      `text` then shows the value as it was. */
   enter: (text: string) => void;
   /** The parameter's MIDI learn, as the plugin reports it: "armed" while
       learn waits for a controller to drive the parameter, "learned" while

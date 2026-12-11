@@ -407,7 +407,8 @@ impl<P: Plugin> TestHost<P> {
     /// If the instance writes an unterminated or non-UTF-8 text, or more than
     /// the whole length it answered.
     pub fn text(&self, index: u32, normalized: f64, capacity: usize) -> (String, usize) {
-        let mut buffer = vec![0u8; capacity];
+        // Not zeroed, so a text the instance leaves unterminated shows.
+        let mut buffer = vec![b'#'; capacity];
         // SAFETY: `self.instance` is the live instance `new` made (only
         // `release`, which takes the host by `&mut`, frees it), and `buffer`
         // is valid for writing `capacity` bytes during the call.
@@ -420,8 +421,14 @@ impl<P: Plugin> TestHost<P> {
                 capacity,
             )
         };
-        let length = buffer.iter().position(|&byte| byte == 0).unwrap_or(0);
-        assert!(capacity == 0 || length < capacity, "terminated");
+        let length = if capacity == 0 {
+            0
+        } else {
+            buffer
+                .iter()
+                .position(|&byte| byte == 0)
+                .expect("a terminated text")
+        };
         assert!(length <= whole, "no more than the whole text");
         buffer.truncate(length);
         (String::from_utf8(buffer).expect("UTF-8"), whole)

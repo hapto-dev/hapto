@@ -96,7 +96,9 @@ pub use midi::{
     BLOCK_SYSEX_BYTES, Dropped, Iter, MESSAGES, Midi, MidiList, MidiOut, Packets, packets_of,
 };
 pub use spans::{Span, Spans};
-pub use values::{Centred, Channel, Group, Key, NoteId, Pedal, Pitch, Program};
+pub use values::{
+    Centred, Channel, Group, Key, NoteId, Pedal, Pitch, Program, key_name, parse_key_name,
+};
 pub use voices::{
     Expression, NoteEvent, NoteTracker, Poly, TrackedId, TrackedNote, Voice, VoiceAudio, VoiceFrame,
 };

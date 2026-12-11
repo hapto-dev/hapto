@@ -6,7 +6,8 @@
 //! two can never be confused.
 
 use crate::decl::shortest_decimal;
-use crate::{Kind, ParamDecl, Range};
+use crate::text::strip_unit;
+use crate::{Kind, ParamDecl, Range, audio_thread};
 
 impl Kind {
     /// The number of values the kind lays out, 0 meaning continuous.
@@ -102,7 +103,7 @@ fn places(value: f32) -> usize {
 }
 
 /// `1.2500` to `1.25`, `3.00` to `3`.
-fn trim_zeros(mut text: String) -> String {
+pub(crate) fn trim_zeros(mut text: String) -> String {
     if text.contains('.') {
         let kept = text.trim_end_matches('0').trim_end_matches('.').len();
         text.truncate(kept);
@@ -111,7 +112,7 @@ fn trim_zeros(mut text: String) -> String {
 }
 
 /// `-0.00` to `0.00`: a value that rounds to zero shows no sign.
-fn unsigned_zero(text: String) -> String {
+pub(crate) fn unsigned_zero(text: String) -> String {
     match text.strip_prefix('-') {
         Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
         _ => text,
@@ -122,11 +123,19 @@ impl ParamDecl {
     /// `value`, in real units, as a host or a value box shows it, without
     /// the unit.
     ///
-    /// A continuous range shows 2 decimals. A stepped one shows as many as
-    /// its start or its step needs, with trailing zeros trimmed. An
-    /// off-lattice end shows the shortest text that reads back as itself, so a
-    /// value box can still reach it. A bool shows On or Off and a choice its
-    /// label.
+    /// It is the text of the declaration's [`format`](Self::format), when it
+    /// has one, given `value` snapped. Otherwise a continuous range shows 2
+    /// decimals. A stepped one shows as many as its start or its step needs,
+    /// with trailing zeros trimmed. An off-lattice end shows the shortest
+    /// text that reads back as itself, so a value box can still reach it. A
+    /// bool shows On or Off and a choice its label.
+    ///
+    /// Thread: any but audio.
+    ///
+    /// # Panics
+    ///
+    /// When the declaration's format panics, and in a debug build on a thread
+    /// that [`audio_thread::enter`] marks.
     ///
     /// # Examples
     ///
@@ -140,6 +149,10 @@ impl ParamDecl {
     /// assert_eq!(mode.format_real(1.0), "Shelf");
     /// ```
     pub fn format_real(&self, value: f32) -> String {
+        audio_thread::assert_not_here("ParamDecl::format_real");
+        if let Some(format) = self.format {
+            return format(self.kind.snap(value).unwrap_or(self.kind.start()));
+        }
         match self.kind {
             Kind::Continuous(range) => {
                 if !is_stepped(&range) {
@@ -161,13 +174,23 @@ impl ParamDecl {
     }
 
     /// Text a user typed, read as a value in real units, not snapped: the
-    /// write that takes it snaps. The unit may follow the number.
+    /// write that takes it snaps. The unit may follow the number, in any ASCII
+    /// case, where the character before it isn't a letter.
     ///
-    /// A bool reads `on`, `true` or `1`, in any case, as on, `off`, `false`
-    /// or `0` as off, and any other text as nothing. A choice reads its
-    /// label; an unknown label reads as `current`, so a renamed label never
-    /// jumps to the first choice. A number that is not finite reads as
-    /// nothing.
+    /// The declaration's [`parse`](Self::parse), when it has one, reads the
+    /// text as [`with_parse`](Self::with_parse) says, and an infinity it
+    /// returns reads as that end of the range. Otherwise a bool reads `on`,
+    /// `true` or `1`, in any case, as on, `off`, `false` or `0` as off, and
+    /// any other text as nothing. A choice reads its label, and an unknown
+    /// label reads as `current`, so a renamed label never jumps to the first
+    /// choice. A number that is not finite reads as nothing.
+    ///
+    /// Thread: any but audio.
+    ///
+    /// # Panics
+    ///
+    /// When the declaration's parse panics, and in a debug build on a thread
+    /// that [`audio_thread::enter`] marks.
     ///
     /// # Examples
     ///
@@ -184,16 +207,18 @@ impl ParamDecl {
     /// assert_eq!(mode.parse_real("unknown", 1.0), Some(1.0)); // keeps the current value
     /// ```
     pub fn parse_real(&self, text: &str, current: f32) -> Option<f32> {
+        audio_thread::assert_not_here("ParamDecl::parse_real");
         let text = text.trim();
+        let number = strip_unit(text, self.unit).unwrap_or(text).trim();
+        if let Some(parse) = self.parse {
+            return match parse(number)? {
+                value if value == f32::INFINITY => Some(self.kind.end()),
+                value if value == f32::NEG_INFINITY => Some(self.kind.start()),
+                value => Some(value).filter(|value| !value.is_nan()),
+            };
+        }
         match self.kind {
-            Kind::Continuous(_) => {
-                let number = text
-                    .strip_suffix(self.unit)
-                    .filter(|_| !self.unit.is_empty())
-                    .unwrap_or(text)
-                    .trim();
-                number.parse::<f32>().ok().filter(|value| value.is_finite())
-            }
+            Kind::Continuous(_) => number.parse::<f32>().ok().filter(|value| value.is_finite()),
             Kind::Bool => {
                 let is =
                     |words: [&str; 3]| words.iter().any(|word| text.eq_ignore_ascii_case(word));

@@ -218,6 +218,12 @@ trait Shell {
     /// Whether the running processor came with learn's audio side; `None`
     /// with no processor.
     fn holds_learn_audio(&self) -> Option<bool>;
+    /// The host's text of the gain at `normalized`; `None` when the plugin
+    /// refused the call.
+    fn text(&self, normalized: f64) -> Option<String>;
+    /// The gain's 0..1 that the host reads `text` as; `None` when the plugin
+    /// refused the call.
+    fn parse(&self, text: &str) -> Option<f64>;
 }
 
 /// A shell's test host that can create an instance its plugin runs on
@@ -360,6 +366,14 @@ impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
     fn holds_learn_audio(&self) -> Option<bool> {
         self.component().holds_learn_audio()
     }
+
+    fn text(&self, normalized: f64) -> Option<String> {
+        crate::vst3::TestHost::text(self, host_id("gain"), normalized)
+    }
+
+    fn parse(&self, text: &str) -> Option<f64> {
+        crate::vst3::TestHost::parse(self, host_id("gain"), text)
+    }
 }
 
 #[cfg(feature = "cabi")]
@@ -485,6 +499,17 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
 
     fn holds_learn_audio(&self) -> Option<bool> {
         crate::cabi::TestHost::holds_learn_audio(self)
+    }
+
+    /// No text is a refusal, because the interface answers a refused call
+    /// with an empty one.
+    fn text(&self, normalized: f64) -> Option<String> {
+        let (text, whole) = crate::cabi::TestHost::text(self, 0, normalized, 64);
+        (whole > 0).then_some(text)
+    }
+
+    fn parse(&self, text: &str) -> Option<f64> {
+        crate::cabi::TestHost::parse(self, 0, text)
     }
 }
 
@@ -623,6 +648,22 @@ impl<P: Plugin> Shell for crate::au::TestHost<P> {
     fn holds_learn_audio(&self) -> Option<bool> {
         crate::au::TestHost::holds_learn_audio(self)
     }
+
+    /// The host speaks in the gain's own units, which this converts from and
+    /// to its 0..1.
+    fn text(&self, normalized: f64) -> Option<String> {
+        let set = self.engine().set();
+        let decl = set.decl(set.by_host_id(host_id("gain"))?);
+        let value = decl.kind.denormalize(normalized);
+        crate::au::TestHost::text(self, host_id("gain"), Some(value)).ok()
+    }
+
+    fn parse(&self, text: &str) -> Option<f64> {
+        let set = self.engine().set();
+        let decl = set.decl(set.by_host_id(host_id("gain"))?);
+        let value = crate::au::TestHost::parse(self, host_id("gain"), text).ok()?;
+        Some(decl.kind.normalize(value))
+    }
 }
 
 /// The left channel of an Audio Units render, as a host plays it. A render
@@ -712,6 +753,7 @@ mod handoff;
 mod live_values;
 mod relay;
 mod sent_midi;
+mod text;
 mod told;
 
 through_every_shell!(

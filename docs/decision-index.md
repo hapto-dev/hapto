@@ -3092,6 +3092,32 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/alloc_gate.rs`: `a_learned_write_that_the_host_hears_and_the_quiet_ticks_after_it_do_not_allocate`
 - `crates/params/src/origin.rs`: `Origin`
 
+### D145. A parameter's own text
+
+[Record section](decisions.md#d145-a-parameters-own-text)
+
+- `crates/params/src/decl.rs`: `ParamDecl::format`, `ParamDecl::parse`, `ParamDecl::with_format`, `ParamDecl::with_parse`, `same_format`, `same_parse`
+- `crates/params/src/meta.rs`: `ParamDecl::format_real`, `ParamDecl::parse_real`
+- `crates/params/src/declare.rs`: `FloatDecl::with_format`, `FloatDecl::with_parse`, `FloatDecl::declare`, `RunTime::store`
+- `crates/params/src/set.rs`: `DeclError::TextNotContinuous`, `DeclError::UnitInText`, `ParamSetBuilder::check`, `unit_shown_once`
+- `crates/params/src/text.rs`: module, `hertz`, `parse_hertz`, `milliseconds`, `parse_milliseconds`, `decibels`, `parse_decibels`, `strip_unit`
+- `crates/host/src/cabi/mod.rs`: `text`, `parse`
+- `crates/host/src/au/params.rs`: `string_from_value`, `value_from_string`
+- `crates/midi/src/values.rs`: `key_name`, `parse_key_name`
+- `crates/macros/src/lib.rs`: `OPTIONS`
+- `crates/bridge/src/dispatcher.rs`: `text`
+- `crates/host/src/au/test_host.rs`: `TestHost::text`, `TestHost::parse`
+- `examples/eq/src/params.rs`: `frequency`
+- test `crates/params/tests/text.rs`: module
+- test `crates/params/tests/derive.rs`: `a_derived_struct_declares_what_the_one_written_by_hand_declares`, `a_mark_takes_a_closure_that_captures_nothing_as_its_format`
+- test `crates/params/src/declare/derive_refusals.rs`: `FormatOnBool`, `ParseOnChoice`
+- test `crates/params/src/declare/refusals.rs`: `ParseOnBool`, `FormatOnChoice`, `CapturingFormat`
+- test `crates/midi/tests/key_name.rs`: module
+- test `crates/host/src/engine/tests/text.rs`: module, `a_declaration_s_format_and_parse_are_what_the_host_shows_and_reads`, `a_format_or_a_parse_that_panics_is_a_fault_of_the_call_that_asked`
+- test `crates/bridge/tests/dispatcher.rs`: `a_declaration_s_format_is_the_page_s_text_and_its_parse_reads_an_entry`
+- test `examples/eq/tests/vst3.rs`: `a_frequency_shows_in_hertz_or_kilohertz_and_reads_either`
+- test `examples/eq/tests/cabi.rs`: `a_frequency_shows_in_hertz_or_kilohertz_and_reads_either`
+
 ## The page
 
 ### B1. The page seeds after subscribing

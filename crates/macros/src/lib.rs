@@ -44,7 +44,15 @@ use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Error, Expr, Field, Fields, Ident, Token, parse_macro_input};
 
 /// The options a declaration takes, each its `with_` method.
-const OPTIONS: &[&str] = &["step", "skew_centre", "unit", "group", "learnable"];
+const OPTIONS: &[&str] = &[
+    "step",
+    "skew_centre",
+    "unit",
+    "group",
+    "learnable",
+    "format",
+    "parse",
+];
 
 /// The flags a declaration takes, each its `as_` method.
 const FLAGS: &[&str] = &["bypass"];
@@ -366,8 +374,8 @@ mod tests {
         let error = known(&format_ident!("stepp"), OPTIONS, "an option").unwrap_err();
         assert_eq!(
             error.to_string(),
-            "`stepp` is not an option of a parameter: they are step, skew_centre, unit, group and \
-             learnable"
+            "`stepp` is not an option of a parameter: they are step, skew_centre, unit, group, \
+             learnable, format and parse"
         );
         let error = known(&format_ident!("bypas"), FLAGS, "a flag").unwrap_err();
         assert_eq!(

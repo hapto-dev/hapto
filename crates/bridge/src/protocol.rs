@@ -94,10 +94,11 @@ pub enum PageMessage {
         /// The parameter's key (`ParamDecl::key`).
         param: String,
     },
-    /// Sets a parameter from text that a user typed, read in its units as
+    /// Sets a parameter from text that a user typed, read as
     /// [`ParamDecl::parse_real`](hapto_params::ParamDecl::parse_real) reads
-    /// it, as a `set` does. Text that it cannot read leaves the parameter as
-    /// it is. Answered as a `set` is.
+    /// it, through the declaration's own parse where it has one, as a `set`
+    /// does. Text that it cannot read leaves the parameter as it is.
+    /// Answered as a `set` is.
     Enter {
         /// The parameter's key (`ParamDecl::key`).
         param: String,

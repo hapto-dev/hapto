@@ -45,6 +45,26 @@ fn the_adapter_lists_every_parameter_with_its_key() {
 }
 
 #[test]
+fn a_frequency_shows_in_hertz_or_kilohertz_and_reads_either() {
+    let host = TestHost::<ExampleEq>::new();
+    let declarations = declarations();
+    let index = |key: &str| {
+        let index = declarations
+            .iter()
+            .position(|decl| decl.key == key)
+            .expect("declared");
+        (index as u32, declarations[index].kind)
+    };
+    let (high, kind) = index("high.freq");
+    assert_eq!(host.text(high, kind.normalize(16_000.0), 64).0, "16.00 kHz");
+    assert_eq!(host.parameter(high).expect("listed").unit, "");
+    assert_eq!(host.parse(high, "4.9 kHz"), Some(kind.normalize(4_900.0)));
+    assert_eq!(host.parse(high, "loud"), None);
+    let (low, kind) = index("low.freq");
+    assert_eq!(host.text(low, kind.normalize(116.0), 64).0, "116 Hz");
+}
+
+#[test]
 fn audio_through_the_c_interface_matches_the_processor_driven_directly() {
     let host = TestHost::<ExampleEq>::new();
     assert_eq!(host.activate(RATE, MAX_FRAMES, Width::STEREO), Ok(()));

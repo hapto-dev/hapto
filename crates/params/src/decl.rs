@@ -701,7 +701,11 @@ impl Range {
 ///
 /// assert_eq!(GAIN.default_value(), 0.0);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
+///
+/// Two declarations are equal when every field is. The format and the parse
+/// are compared by address, so one function may compare unequal to itself
+/// when the compiler made two copies of it.
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ParamDecl {
     /// The stable identity: saved states key the value by it and the page
@@ -731,16 +735,73 @@ pub struct ParamDecl {
     /// and its menu on the page offers Learn and Forget. It is true unless
     /// [`with_learnable`](Self::with_learnable) turns it off.
     pub learnable: bool,
+    /// The plugin's own text for a value, which
+    /// [`with_format`](Self::with_format) sets. `None` shows Hapto's text.
+    pub format: Option<fn(f32) -> String>,
+    /// The plugin's own reading of typed text, which
+    /// [`with_parse`](Self::with_parse) sets. `None` reads text as Hapto
+    /// does.
+    pub parse: Option<fn(&str) -> Option<f32>>,
+}
+
+impl PartialEq for ParamDecl {
+    fn eq(&self, other: &Self) -> bool {
+        // Destructured whole, so a new field can't be left out.
+        let ParamDecl {
+            key,
+            name,
+            unit,
+            group,
+            kind,
+            default,
+            bypass,
+            learnable,
+            format,
+            parse,
+        } = *self;
+        key == other.key
+            && name == other.name
+            && unit == other.unit
+            && group == other.group
+            && kind == other.kind
+            && default == other.default
+            && bypass == other.bypass
+            && learnable == other.learnable
+            && same_format(format, other.format)
+            && same_parse(parse, other.parse)
+    }
+}
+
+/// Whether two formats are both unset, or the same function by address.
+pub(crate) fn same_format(a: Option<fn(f32) -> String>, b: Option<fn(f32) -> String>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => std::ptr::fn_addr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Whether two parses are both unset, or the same function by address.
+pub(crate) fn same_parse(
+    a: Option<fn(&str) -> Option<f32>>,
+    b: Option<fn(&str) -> Option<f32>>,
+) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => std::ptr::fn_addr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 impl ParamDecl {
     /// A declaration with the four things every parameter has: its key, its
     /// display name, what it holds and where it starts.
     ///
-    /// It has no unit, sits at the top level, isn't the bypass, and is
-    /// learnable. The `with_` methods and [`as_bypass`](Self::as_bypass) set
-    /// those. Outside this crate these are the only way to make one.
-    /// [`ParamDecl`] shows one built and read.
+    /// It has no unit, sits at the top level, isn't the bypass, is
+    /// learnable, and shows and reads text as Hapto does. The `with_`
+    /// methods and [`as_bypass`](Self::as_bypass) set those. Outside this
+    /// crate these are the only way to make one. [`ParamDecl`] shows one
+    /// built and read.
     pub const fn new(key: &'static str, name: &'static str, kind: Kind, default: f32) -> ParamDecl {
         ParamDecl {
             key,
@@ -751,6 +812,8 @@ impl ParamDecl {
             default,
             bypass: false,
             learnable: true,
+            format: None,
+            parse: None,
         }
     }
 
@@ -795,6 +858,115 @@ impl ParamDecl {
     #[must_use]
     pub const fn with_learnable(mut self, learnable: bool) -> ParamDecl {
         self.learnable = learnable;
+        self
+    }
+
+    /// Sets the text that hosts and the page show for a value, in place of
+    /// the text [`format_real`](Self::format_real) writes itself.
+    ///
+    /// - **The value.** `format` gets a legal value, snapped to the range and
+    ///   its steps, or the range's start for a value that isn't finite.
+    /// - **The unit.** Its text is what comes before the
+    ///   [`unit`](Self::unit). A host that shows a unit shows it beside the
+    ///   text, VST3 in a column of its own, and the page after a space. So a
+    ///   text whose unit changes with the value, such as hertz and kilohertz,
+    ///   or that shows a word such as "Off" at some values, writes its own
+    ///   unit, and the declaration has none.
+    /// - **A unit written twice.** Building the set calls `format` at the
+    ///   range's start, the default and the end, and
+    ///   [`ParamSetBuilder::add`](crate::ParamSetBuilder::add) refuses a
+    ///   declaration whose unit already ends one of those texts, after a
+    ///   character that isn't a letter, with
+    ///   [`DeclError::UnitInText`](crate::DeclError::UnitInText). It can't
+    ///   see a word such as "Off" followed by the unit.
+    /// - **Typed text.** Without a [`with_parse`](Self::with_parse), typed
+    ///   text is read as [`parse_real`](Self::parse_real) reads it, as a
+    ///   number in the parameter's own units. So a format that shows the
+    ///   value in other units, such as a percentage of 0 to 1, needs a parse.
+    /// - **Kinds.** Only a continuous kind takes one, because a bool's text
+    ///   is On and Off and a choice's is its labels.
+    ///   [`ParamSetBuilder::add`](crate::ParamSetBuilder::add) refuses one on
+    ///   another kind with
+    ///   [`DeclError::TextNotContinuous`](crate::DeclError::TextNotContinuous).
+    /// - **Panics.** A panic in `format` reaches the call that asked for the
+    ///   text, as a panic in any plugin code there does. An exporter catches
+    ///   it and counts a fault, and VST3's call answers `kInternalError`.
+    ///
+    /// The [`text`](crate::text) module has formats for hertz, milliseconds
+    /// and decibels, each with its parse.
+    ///
+    /// Thread: any but audio, and on several threads at once, because a host
+    /// asks for text from any thread. So `format` must not read the plugin's
+    /// state.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_params::{Kind, ParamDecl, text};
+    ///
+    /// const CUTOFF: ParamDecl =
+    ///     ParamDecl::new("cutoff", "Cutoff", Kind::continuous(20.0, 20_000.0, 1.0, None), 1_000.0)
+    ///         .with_format(text::hertz)
+    ///         .with_parse(text::parse_hertz);
+    ///
+    /// assert_eq!(CUTOFF.format_real(12_000.0), "12.00 kHz");
+    /// assert_eq!(CUTOFF.format_real(440.4), "440 Hz"); // snapped to the step first
+    /// assert_eq!(CUTOFF.parse_real("1.5 kHz", 0.0), Some(1_500.0));
+    /// ```
+    #[must_use]
+    #[doc(alias = "stringFromValue", alias = "value_to_string")]
+    pub const fn with_format(mut self, format: fn(f32) -> String) -> ParamDecl {
+        self.format = Some(format);
+        self
+    }
+
+    /// Sets how text that a user typed reads as a value, in place of the
+    /// reading [`parse_real`](Self::parse_real) does itself.
+    ///
+    /// - **The text.** `parse` gets the text with the whitespace at both
+    ///   ends trimmed. When the text then ends with the declaration's
+    ///   [`unit`](Self::unit), in any ASCII case, and the character before
+    ///   the unit isn't a letter, it gets the text without the unit and
+    ///   without the whitespace before it. So it reads what
+    ///   [`with_format`](Self::with_format)'s function writes, and with the
+    ///   unit "s", "250 ms" reaches it whole.
+    /// - **No value.** `None` means the text names no value. VST3's call then
+    ///   answers `kResultFalse`, the C interface's `false` and Audio Units'
+    ///   `kAudioUnitErr_InvalidPropertyValue`, and the page's `enter` changes
+    ///   nothing.
+    /// - **A value.** What it returns is written as any write is, so it
+    ///   clamps to the range and snaps to its steps. An infinity reads as the
+    ///   end it points to, so a parse can name an end without knowing the
+    ///   range, as "-inf" names a gain's bottom. NaN names no value.
+    /// - **Kinds and panics.** As for [`with_format`](Self::with_format).
+    ///
+    /// Thread: any but audio, and on several threads at once, as for
+    /// [`with_format`](Self::with_format).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_params::{Kind, ParamDecl};
+    ///
+    /// // Reads "1/4" as a quarter, and a plain number as itself.
+    /// fn fraction(text: &str) -> Option<f32> {
+    ///     let (top, bottom) = text.split_once('/').unwrap_or((text, "1"));
+    ///     Some(top.trim().parse::<f32>().ok()? / bottom.trim().parse::<f32>().ok()?)
+    /// }
+    ///
+    /// const LENGTH: ParamDecl =
+    ///     ParamDecl::new("length", "Length", Kind::continuous(0.0, 4.0, 0.0, None), 1.0)
+    ///         .with_unit("beats")
+    ///         .with_parse(fraction);
+    ///
+    /// assert_eq!(LENGTH.parse_real("1/4 beats", 0.0), Some(0.25)); // the unit is removed first
+    /// assert_eq!(LENGTH.parse_real("1/0", 0.0), Some(4.0)); // infinity: the range's end
+    /// assert_eq!(LENGTH.parse_real("half", 0.0), None);
+    /// ```
+    #[must_use]
+    #[doc(alias = "valueFromString", alias = "string_to_value")]
+    pub const fn with_parse(mut self, parse: fn(&str) -> Option<f32>) -> ParamDecl {
+        self.parse = Some(parse);
         self
     }
 }

@@ -56,6 +56,31 @@ fn the_host_lists_every_parameter_by_its_key_hash() {
 }
 
 #[test]
+fn a_frequency_shows_in_hertz_or_kilohertz_and_reads_either() {
+    let host = TestHost::<ExampleEq>::new();
+    // The host's id, the 0..1 of a frequency, and the place in the list.
+    let param = |key: &str| {
+        let index = DECLARATIONS
+            .iter()
+            .position(|decl| decl.key == key)
+            .expect("declared");
+        let kind = DECLARATIONS[index].kind;
+        (host_id(key), move |hz: f32| kind.normalize(hz), index)
+    };
+    let (high, at, index) = param("high.freq");
+    assert_eq!(host.text(high, at(12_000.0)).as_deref(), Some("12.00 kHz"));
+    assert_eq!(host.text(high, at(1_500.0)).as_deref(), Some("1.50 kHz"));
+    // Its text has the unit, so the host is given none to show beside it.
+    assert_eq!(host.parameter(index).expect("listed").units, "");
+    assert_eq!(host.parse(high, "12.00 kHz"), Some(at(12_000.0)));
+    assert_eq!(host.parse(high, "2k"), Some(at(2_000.0)));
+    assert_eq!(host.parse(high, "8000 Hz"), Some(at(8_000.0)));
+    assert_eq!(host.parse(high, "bright"), None);
+    let (lowmid, at, _) = param("lowmid.freq");
+    assert_eq!(host.text(lowmid, at(440.0)).as_deref(), Some("440 Hz"));
+}
+
+#[test]
 fn audio_through_the_exporter_matches_the_processor_driven_directly() {
     let mut host = running();
     let (mut plugin, saved) = built();

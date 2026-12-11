@@ -13,6 +13,11 @@
 //!   With the `derive` feature, `#[derive(Params)]` writes `declare` from a
 //!   mark on each field, and `#[derive(Choices)]` writes a choice's enum.
 //!   [`ParamSetBuilder`] builds a set from a plain table of [`ParamDecl`]s.
+//! - Hosts and the page show a value as [`ParamDecl::format_real`] writes it
+//!   and read typed text as [`ParamDecl::parse_real`] reads it. A float's
+//!   declaration can replace both with [`FloatDecl::with_format`] and
+//!   [`with_parse`](FloatDecl::with_parse), and the [`text`] module has
+//!   common pairs.
 //! - One handle per writer: [`AudioParams`] (host and [learned
 //!   writes][learned-write], and the processor's own edits, which the host
 //!   hears), [`UiParams`] (user [`Gesture`]s, [`Edit`]s, undo replays) and
@@ -133,6 +138,7 @@ mod origin;
 mod param;
 mod program;
 mod set;
+pub mod text;
 mod ui;
 mod value;
 mod watch;
@@ -176,8 +182,10 @@ pub use watch::Watch;
 /// - the leading items are the arguments of the declaration's `new`, as
 ///   written: the key, the name, a float's range, and the default;
 /// - `name = value` is its `with_name(value)`: `step`, `skew_centre`, `unit`,
-///   `group` and `learnable`, so `learnable = false` keeps MIDI learn off
-///   it;
+///   `group`, `learnable`, `format` and `parse`, so `learnable = false` keeps
+///   MIDI learn off it, and `format = text::hertz` shows a frequency in
+///   hertz and kilohertz. A float takes them all, and a bool or a choice
+///   only `group` and `learnable`;
 /// - a lone lowercase word is its `as_word()`: `bypass`. `true` and `false`
 ///   are values, and a constant is written in capitals.
 ///
@@ -200,7 +208,7 @@ pub use watch::Watch;
 /// # Examples
 ///
 /// ```
-/// use hapto_params::{Bool, Choice, Choices, Float, ParamSet, Params};
+/// use hapto_params::{Bool, Choice, Choices, Float, ParamSet, Params, text};
 ///
 /// #[derive(Debug, Clone, Copy, PartialEq, Choices)]
 /// enum Mode {
@@ -210,7 +218,10 @@ pub use watch::Watch;
 ///
 /// #[derive(Params)]
 /// struct Band {
-///     #[param("low.freq", "Frequency", 20.0..=500.0, 100.0, unit = "Hz", group = "Low")]
+///     #[param(
+///         "low.freq", "Frequency", 20.0..=2_000.0, 100.0,
+///         group = "Low", format = text::hertz, parse = text::parse_hertz,
+///     )]
 ///     freq: Float,
 /// }
 ///
@@ -233,6 +244,7 @@ pub use watch::Watch;
 /// assert_eq!(drive.mode.get(), Mode::Warm);
 /// assert_eq!(set.bypass(), Some(drive.bypass.id()));
 /// assert_eq!(set.decl(drive.low.freq.id()).group, "Low");
+/// assert_eq!(set.decl(drive.low.freq.id()).format_real(1_500.0), "1.50 kHz");
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 #[cfg(feature = "derive")]

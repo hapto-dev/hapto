@@ -28,7 +28,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   makes [parameters at run time](docs/glossary.md#parameter-made-at-run-time),
   in no set. Plain values and lists are here too (`value.rs`, `list.rs`), and
   the [live values](docs/glossary.md#live-value) that the audio thread writes
-  for a page (`live.rs`).
+  for a page (`live.rs`). `meta.rs` writes a parameter's text and reads
+  typed text, through the declaration's format and parse where it has them,
+  and `text.rs` has common pairs.
 - `crates/macros`: `#[derive(Params)]` and `#[derive(Choices)]`, which
   `params` re-exports under its `derive` feature, `#[commands]`, which `host`
   re-exports and which makes an impl block's methods a plugin's commands
@@ -469,7 +471,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 - Any but audio: the host's save and load, and its text and query calls. Save
   and load go through `SavedState`. Text and query calls read the declarations,
   the parameter store, and the latency, tail and layout the main thread last
-  read. None touches the plugin ([whether a plugin must be Send][send]).
+  read. None touches the plugin ([whether a plugin must be Send][send]). A
+  declaration's format and parse run on the thread of the host's call, so they
+  must not read the plugin's state ([a parameter's own text][text]).
 - Which thread is main: VST3 builds the plugin at `initialize`, on the thread
   that calls it, which stays its main thread, and the Audio Units exporter
   builds it at `Open` the same way. When that thread is the process's main
@@ -529,6 +533,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 [panic]: docs/decisions.md#d60-a-panic-inside-a-hosts-call
 [run-time]: docs/decisions.md#d96-parameters-made-at-run-time
 [send]: docs/decisions.md#d51-whether-a-plugin-must-be-send
+[text]: docs/decisions.md#d145-a-parameters-own-text
 [tick]: docs/decisions.md#d53-what-ticks-a-plugin-with-no-editor-open
 [unlisted]: docs/decisions.md#d108-the-host-is-told-of-state-it-does-not-list
 [versions]: docs/decisions.md#d84-the-saved-blocks-two-versions

@@ -54,6 +54,66 @@ struct FloatArgumentsOnBool;
 /// ```
 struct OptionTheKindLacks;
 
+/// A format on a bool, whose text is On and Off.
+///
+/// ```compile_fail,E0599
+/// use hapto_params::{Bool, Params, text};
+///
+/// #[derive(Params)]
+/// struct P {
+///     #[param("on", "On", false, format = text::hertz)]
+///     on: Bool,
+/// }
+/// ```
+///
+/// ```
+/// use hapto_params::{Float, Params, text};
+///
+/// #[derive(Params)]
+/// struct P {
+///     #[param("freq", "Frequency", 20.0..=20_000.0, 1_000.0, format = text::hertz)]
+///     freq: Float,
+/// }
+/// ```
+struct FormatOnBool;
+
+/// A parse on a choice, whose text is its labels.
+///
+/// ```compile_fail,E0599
+/// use hapto_params::{Choice, Choices, Params, text};
+///
+/// #[derive(Clone, Copy, Choices)]
+/// enum Mode {
+///     Clean,
+///     Warm,
+/// }
+///
+/// #[derive(Params)]
+/// struct P {
+///     #[param("mode", "Mode", Mode::Clean, parse = text::parse_hertz)]
+///     mode: Choice<Mode>,
+/// }
+/// ```
+///
+/// ```
+/// use hapto_params::{Choice, Choices, Float, Params, text};
+///
+/// #[derive(Clone, Copy, Choices)]
+/// enum Mode {
+///     Clean,
+///     Warm,
+/// }
+///
+/// #[derive(Params)]
+/// struct P {
+///     #[param("mode", "Mode", Mode::Clean)]
+///     mode: Choice<Mode>,
+///     #[param("freq", "Frequency", 20.0..=20_000.0, 1_000.0, parse = text::parse_hertz)]
+///     freq: Float,
+/// }
+/// ```
+struct ParseOnChoice;
+
 /// A flag the kind does not have: only a bool can be the bypass.
 ///
 /// ```compile_fail,E0599

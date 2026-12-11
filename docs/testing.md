@@ -275,6 +275,8 @@ thread until its guard drops. These assert the mark is absent:
   `PluginHandle`'s sends, a `Handoff`'s calls, and a `Channel`'s sends, its
   `is_closed` until its page is gone and its last clone's drop);
 - a `MidiSender`'s send, which allocates;
+- `ParamDecl::format_real` and `parse_real`, which allocate and may run a
+  declaration's format or parse;
 - the handles a set hands out once (`ParamSet::take_ui`,
   `ParamSet::take_host_event_drain`);
 - the drops of `AudioParams`, `LearnAudio`, `HostEventDrain`, `LiveWriter`,

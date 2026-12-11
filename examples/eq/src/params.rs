@@ -1,7 +1,11 @@
-//! The EQ's parameters: what every format, the saved block and the same EQ
-//! written straight in JUCE share.
+//! The EQ's parameters, which every format and the saved block share.
+//!
+//! The same EQ written straight in JUCE (`bench/juce-eq/EqParams.h`) has the
+//! same keys, names, ranges, skew centres and defaults, which its parity
+//! check compares. Its text is JUCE's own, with "Hz" as its frequencies'
+//! label.
 
-use hapto_params::{Bool, BoolDecl, Declarer, Float, FloatDecl, Params};
+use hapto_params::{Bool, BoolDecl, Declarer, Float, FloatDecl, Params, text};
 
 use crate::dsp::Shape;
 
@@ -196,7 +200,8 @@ const fn decibels(
 }
 
 /// A frequency in hertz, skewed so `centre`, the range's geometric middle,
-/// sits halfway.
+/// sits halfway. It shows in hertz below 1 kHz and in kilohertz from there,
+/// so its text has the unit and the declaration has none.
 const fn frequency(
     key: &'static str,
     name: &'static str,
@@ -207,7 +212,8 @@ const fn frequency(
     FloatDecl::new(key, name, start..=end, default)
         .with_step(1.0)
         .with_skew_centre(centre)
-        .with_unit("Hz")
+        .with_format(text::hertz)
+        .with_parse(text::parse_hertz)
         .with_group(group)
         .checked()
 }

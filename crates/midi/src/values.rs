@@ -55,6 +55,87 @@ impl fmt::Display for Key {
     }
 }
 
+/// Returns the name of the key whose number is `number`, rounded, for a
+/// parameter whose value is a key's number: C4 for 60. A number that no key
+/// has shows as itself.
+///
+/// It is a format for `FloatDecl::with_format` in `hapto-params`, and
+/// [`parse_key_name`] reads it back.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_midi::key_name;
+///
+/// assert_eq!(key_name(60.0), "C4");
+/// assert_eq!(key_name(61.2), "C#4");
+/// assert_eq!(key_name(0.0), "C-1");
+/// assert_eq!(key_name(128.0), "128"); // past G9
+/// ```
+pub fn key_name(number: f32) -> String {
+    let rounded = number.round();
+    if (0.0..=127.0).contains(&rounded) {
+        // Whole and inside 0 to 127, so the cast is exact.
+        Key::from_wire(rounded as u8).to_string()
+    } else {
+        format!("{rounded}")
+    }
+}
+
+/// Returns the number of the key that `text` names, as a parameter whose
+/// value is a key's number reads it: a letter, then `#` or `b` or neither,
+/// then the octave, all in any case, so `C4`, `c#4`, `Db4` and `DB4`. A
+/// number reads as itself. `None` for other text, and for a name past the
+/// keys MIDI has.
+///
+/// It is a parse for `FloatDecl::with_parse` in `hapto-params`, and reads
+/// what [`key_name`] writes.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_midi::parse_key_name;
+///
+/// assert_eq!(parse_key_name("A4"), Some(69.0));
+/// assert_eq!(parse_key_name("db4"), Some(61.0));
+/// assert_eq!(parse_key_name("G9"), Some(127.0));
+/// assert_eq!(parse_key_name("G#9"), None); // no key has it
+/// assert_eq!(parse_key_name("64"), Some(64.0));
+/// ```
+pub fn parse_key_name(text: &str) -> Option<f32> {
+    let text = text.trim();
+    if let Ok(number) = text.parse::<f32>() {
+        return number.is_finite().then_some(number);
+    }
+    let mut chars = text.chars();
+    let class: i16 = match chars.next()?.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+    let rest = chars.as_str();
+    let (shift, octave) = if let Some(octave) = rest.strip_prefix(['#', '♯']) {
+        (1, octave)
+    } else if let Some(octave) = rest.strip_prefix(['b', 'B', '♭']) {
+        (-1, octave)
+    } else {
+        (0, rest)
+    };
+    let octave: i16 = octave.trim().parse().ok()?;
+    let number = octave
+        .checked_add(1)?
+        .checked_mul(12)?
+        .checked_add(class)?
+        .checked_add(shift)?;
+    let key = Key::new(u8::try_from(number).ok()?)?;
+    Some(f32::from(key.wire()))
+}
+
 /// A UMP group, carried as 0 to 15 and shown as 1 to 16.
 ///
 /// # Examples
