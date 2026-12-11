@@ -879,6 +879,13 @@ C interface's refusal and dropped the fault, because no other plugin can lose
 its parts once the engine keeps them, and a mistake in a plugin's source fails
 the first time it runs.
 
+The pull request's review, the same day, found that a plugin's own tests never
+met the refusal, because `cabi::TestHost::new` binds every plugin to its
+thread. A `Send` plugin that only turned learn on passed its tests, and the
+JUCE adapter then got no instance and showed a plugin with no parameters that
+played silence. `cabi_test_host!` and the instance that the `juce_settings`
+test makes were added for it.
+
 ### D92. When a saved plain value is captured
 
 [The decision](decisions.md#d92-when-a-saved-plain-value-is-captured)

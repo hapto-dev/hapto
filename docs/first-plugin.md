@@ -238,6 +238,14 @@ The parts hold the main thread's handles, so a plugin that keeps them is not
 `Send`, and runs on the thread that created it. The example EQ keeps only its
 parameters and drops its parts, so it stays `Send`.
 
+The C interface, which the JUCE adapter drives, binds a `Send` plugin to no
+thread, so nothing there ticks parts that the plugin dropped. It refuses one
+whose dropped parts hold learn, undo, a saved value or a parameter made at run
+time, and the line it writes says to keep the `Parts` in a field.
+`hapto_host::cabi_test_host!` makes a plugin's instance as the adapter does,
+and the `juce_settings` test that `cargo hapto juce` writes makes one, so a
+refused plugin fails that test.
+
 `INFO` is what a host reads before it creates an instance: the name it lists,
 the ids it knows the plugin by, the category its browser files it under. Who
 the plugin is sits in the manifest, with the package's version and

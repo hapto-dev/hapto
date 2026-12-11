@@ -50,7 +50,7 @@ pub use header::header;
 pub use juce::{juce_param_id, juce_settings};
 #[cfg(any(test, feature = "test-host"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "test-host")))]
-pub use test_host::{AudioSide, HostCall, MidiBlock, ParamInfo, Refused, TestHost};
+pub use test_host::{AudioSide, BoundTestHost, HostCall, MidiBlock, ParamInfo, Refused, TestHost};
 
 use crate::boundary::guard;
 use crate::engine::{LOAN_WAIT, Outcome, Release, Setup};

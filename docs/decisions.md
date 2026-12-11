@@ -2545,6 +2545,12 @@ in a field, then panics inside its guard, as for a refused declaration.
 Keeping them makes the plugin not `Send`, so the interface binds it to its
 creating thread, where its parts are ticked.
 
+`cabi::TestHost::new` binds every plugin to its thread, so a test made with it
+never meets the refusal. `cabi_test_host!` makes the test host from the table
+that `export_cabi!` answers for the plugin's type. The `juce_settings` test
+that `cargo hapto juce` writes makes one instance with it, so a refused plugin
+fails a test of its own before it fails to load in a host.
+
 An activation ticks the parts too, before `Plugin::activate` and inside the same
 borrow of the plugin. A host may load a project and activate with no tick
 between, and render at once; the standalone app does so at every start. A load

@@ -1582,6 +1582,14 @@ fn an_unbound_instance_holds_no_driver_and_no_timer() {
     assert_eq!(bound.release(), crate::engine::Release::Free);
 }
 
+#[test]
+#[should_panic(expected = "create answered null")]
+fn a_test_host_made_as_the_export_makes_it_meets_the_refusal_of_a_send_plugin() {
+    // `TestHost::new` binds this plugin to its thread, where its learn works
+    // (the test below), so only the export's own table shows the refusal.
+    let _refused = crate::cabi_test_host!(SendLearner);
+}
+
 /// Turns learn on and drops its parts, so it is `Send`.
 struct SendLearner;
 

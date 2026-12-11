@@ -321,6 +321,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_host::cabi_test_host!` makes a C interface test host whose instance
+  comes from the table that `export_cabi!` answers for the plugin, as the JUCE
+  adapter makes it, where `cabi::TestHost::new` binds every plugin to its
+  thread. The `juce_settings` test that `cargo hapto juce` writes makes one
+  instance with it, so a `Send` plugin that the C interface refuses fails that
+  test.
 - `cargo hapto info` checks the tools and libraries that building and running
   a plugin need, and says what to install for each one that is missing, too
   old or unusable, as `tauri info` does for a Tauri app. Everywhere it checks

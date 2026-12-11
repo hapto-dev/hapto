@@ -26,3 +26,10 @@ fn the_juce_settings_match_the_probes_info() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("hapto-juce.cmake");
     hapto_testkit::drift::check_generated(&path, &settings.replace(XTASK, HERE));
 }
+
+#[test]
+fn the_c_interface_makes_an_instance() {
+    // Through the table that the adapter finds, which binds the probe to no
+    // thread, because it drops its parts and so is `Send`.
+    let _host = hapto_host::cabi_test_host!(MidiProbe);
+}
