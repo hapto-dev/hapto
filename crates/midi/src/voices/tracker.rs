@@ -159,6 +159,26 @@ fn notes_for(slots: &mut [Option<Sounding>], key: NoteKey) -> impl Iterator<Item
         .filter(move |note| note.takes(&key) && newest.is_none_or(|newest| note.started == newest))
 }
 
+/// Returns the place that a new note takes, which is the first free one or
+/// else the one whose note ranks lowest by [`Sounding::rank`]. It returns
+/// `None` for a tracker with no room.
+///
+/// A free place ranks below every note, so the scan stops at the first one,
+/// and a note-on into an idle tracker reads only the places before it.
+fn place_for_new_note(slots: &[Option<Sounding>]) -> Option<usize> {
+    let mut lowest: Option<(usize, (u8, u64))> = None;
+    for (index, slot) in slots.iter().enumerate() {
+        let Some(note) = slot else {
+            return Some(index);
+        };
+        let rank = note.rank();
+        if lowest.is_none_or(|(_, low)| rank < low) {
+            lowest = Some((index, rank));
+        }
+    }
+    lowest.map(|(index, _)| index)
+}
+
 /// Resets the bend ranges of the zone of `group` whose master is `master` to
 /// MPE's, 2 for the master and 48 for each member that `zones` gives it.
 fn reset_bend_ranges(channels: &mut Channels, group: Group, zones: Zones, master: Channel) {
@@ -516,7 +536,7 @@ impl NoteTracker {
         for note in notes.filter(|note| note.hold != Hold::Released) {
             if let Some(damper) = dampers.get_mut(usize::from(note.on.key.wire())) {
                 // The pedals' lift is already in, so this one adds none.
-                *damper = damper.min(note.damper(Pedal::UP));
+                *damper = damper.min(note.damper(|| Pedal::UP));
             }
         }
         dampers
@@ -595,10 +615,10 @@ impl NoteTracker {
         if on.attribute.semitones().is_some() {
             own.pitch = None;
         }
-        let rank = |(_, slot): &(usize, &mut Option<Sounding>)| {
-            slot.as_ref().map_or((0, 0), Sounding::rank)
+        let Some(index) = place_for_new_note(&self.slots) else {
+            return;
         };
-        let Some((index, slot)) = self.slots.iter_mut().enumerate().min_by_key(rank) else {
+        let Some(slot) = self.slots.get_mut(index) else {
             return;
         };
         if let Some(note) = slot {

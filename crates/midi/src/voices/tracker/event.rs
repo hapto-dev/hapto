@@ -108,7 +108,7 @@ impl<'a> TrackedNote<'a> {
     /// Returns what the note plays at now, held or released.
     pub fn expression(&self) -> Expression<'a> {
         let (group, channel) = (self.on.group, self.on.channel);
-        let damper = self.note.damper(self.shared.sustain(group, channel));
+        let damper = self.note.damper(|| self.shared.sustain(group, channel));
         let (channel, master) = self.shared.sources(group, channel);
         let sources = Sources {
             own: &self.note.own,

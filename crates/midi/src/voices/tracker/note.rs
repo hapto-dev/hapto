@@ -75,11 +75,16 @@ impl Sounding {
         (hold, self.started)
     }
 
-    pub(super) fn damper(&self, sustain: Pedal) -> f32 {
+    /// Returns the note's damper, given its sustain pedal.
+    ///
+    /// It calls `sustain` only for a note whose key is up and that the
+    /// sostenuto pedal doesn't hold, because rendering reads every note's
+    /// damper in every block, and most notes are held by their keys.
+    pub(super) fn damper(&self, sustain: impl FnOnce() -> Pedal) -> f32 {
         match self.hold {
             Hold::Key => 0.0,
             _ if self.sostenuto => 0.0,
-            _ => 1.0 - sustain.depth(),
+            _ => 1.0 - sustain().depth(),
         }
     }
 
