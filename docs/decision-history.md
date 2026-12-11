@@ -2757,6 +2757,13 @@ atomics between its main thread and its processor. Before the build, it was
 settled that a remap is one of learn's own targets and not a second system,
 that the newer mapping wins, and that a page types the remaps' names.
 
+A review on 2026-12-11 asked that the rule for a pedal's release cover every
+remap's own controller, whatever its number. That was built and taken out the
+same day. An audit found that a remap of an expression pedal then read the 0
+that its pedal passed through as it taught something else, and nothing after
+it, which left the instrument silent. The rule stays with the footswitches'
+controllers, and a remap outside them is an Open item.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

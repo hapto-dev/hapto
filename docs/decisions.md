@@ -7819,8 +7819,8 @@ reads 64 whichever controller the pedal sends.
   remap. The armed target may take that controller, and the plugin would then
   never read the release.
 - **A pedal's release.** D142's rule holds for what the plugin would read, so a
-  sustain, sostenuto or soft pedal that comes up reaches the plugin as it
-  teaches, whichever controller plays it and whichever way round. The own
+  remap on a footswitch's controller, 64 to 69, comes up in the plugin as its
+  pedal teaches, whichever controller plays it and whichever way round. The own
   controller of a remap that another one plays is removed even at 0, because it
   would lift a pedal that the other one holds down.
 - **Reserved controllers.** A remap may be taught any remap's own controller,
@@ -7851,6 +7851,11 @@ Open:
 - A pedal that's down while its controller changes, as when the user forgets the
   controller or loads a project, stays down until the new one moves. A pedal
   that the user teaches by pressing it comes up when the user lets go.
+- A remap on a controller outside 64 to 69 reads no release that learn takes,
+  so a switch there can stay down, and a wheel can stay where it was. Its 0
+  can't always stay, because 0 isn't where every controller rests: an
+  expression pedal at 0 is silence. A remap could name the value that it rests
+  at. That would settle this item, and D142's for a remap's own controller.
 - A remap whose controller another target takes is no longer reversed.
 - The user can teach a control change or an NRPN, but not a pitch bend or a
   channel pressure.

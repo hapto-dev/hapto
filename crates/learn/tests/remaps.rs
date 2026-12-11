@@ -24,6 +24,8 @@ use common::{Rig, cc, midi2, on, upgraded};
 const SUSTAIN: Remap = Remap::new("sustain", 64);
 const SOSTENUTO: Remap = Remap::new("sostenuto", 66);
 const SOFT: Remap = Remap::new("soft", 67);
+/// A footswitch that isn't one of a piano's pedals.
+const LEGATO: Remap = Remap::new("legato", 68);
 
 /// The config of a piano, whose three pedals are remaps.
 fn piano() -> Config {
@@ -459,6 +461,31 @@ fn a_pedal_that_teaches_something_else_comes_up_in_the_plugin() {
 }
 
 #[test]
+fn a_footswitch_that_is_no_piano_pedal_comes_up_in_the_plugin_too() {
+    let legato = |exclusive: bool| {
+        let mut config = Config::default();
+        config.remaps = vec![LEGATO];
+        config.exclusive = exclusive;
+        Rig::new(2, 0.5, config)
+    };
+    // The switch that plays the remap is down when a slider is armed, and
+    // comes up before the tick.
+    let mut taught = legato(false);
+    taught.learn.map(LEGATO, on_channel(5, 0)).expect("legal");
+    assert_eq!(played(&mut taught, &[cc(5, 127)]), [(0, 68, 127)]);
+    let gain = taught.ids[0];
+    taught.learn.arm(gain, Takes::CONTROLLER).expect("known");
+    assert_eq!(played(&mut taught, &[cc(5, 0)]), [(0, 68, 0)]);
+
+    // The same on the remap's own controller, which an exclusive learn takes.
+    let mut own = legato(true);
+    assert_eq!(played(&mut own, &[cc(68, 127)]), [(0, 68, 127)]);
+    let gain = own.ids[0];
+    own.learn.arm(gain, Takes::CONTROLLER).expect("known");
+    assert_eq!(played(&mut own, &[cc(68, 0)]), [(0, 68, 0)]);
+}
+
+#[test]
 fn what_teaches_a_remap_is_removed_and_the_next_one_plays_it() {
     let mut rig = rig();
     // It takes no note, whatever it's armed with.
@@ -786,7 +813,7 @@ fn a_project_whose_entries_clash_loads_the_same_whatever_their_order() {
 /// often.
 fn source() -> impl Strategy<Value = Source> {
     let control = prop_oneof![
-        prop::sample::select(vec![4_u8, 5, 64, 67]).prop_map(Control::Cc),
+        prop::sample::select(vec![4_u8, 5, 64, 67, 68]).prop_map(Control::Cc),
         Just(Control::Nrpn(300)),
     ];
     let field = || prop::option::of(0_u8..2);
@@ -799,7 +826,7 @@ fn source() -> impl Strategy<Value = Source> {
 
 /// A message, in MIDI 1.0 or MIDI 2.0.
 fn message() -> impl Strategy<Value = Event> {
-    let controller = || prop::sample::select(vec![4_u8, 5, 64, 66, 67, 123]);
+    let controller = || prop::sample::select(vec![4_u8, 5, 64, 66, 67, 68, 123]);
     let value = || prop::sample::select(vec![0_u32, 1, 0x1234_5678, u32::MAX]);
     let voice = prop_oneof![
         (controller(), value())
@@ -825,7 +852,18 @@ fn message() -> impl Strategy<Value = Event> {
 }
 
 /// The model's targets: the remaps, then two parameters.
-const REMAPS: [Remap; 3] = [SUSTAIN, SOSTENUTO, SOFT];
+const REMAPS: [Remap; 4] = [SUSTAIN, SOSTENUTO, SOFT, LEGATO];
+
+/// How many targets the model has.
+const TARGETS: usize = REMAPS.len() + 2;
+
+/// The config of the model's plugin.
+fn modelled(exclusive: bool) -> Config {
+    let mut config = Config::default();
+    config.remaps = REMAPS.to_vec();
+    config.exclusive = exclusive;
+    config
+}
 
 /// One mapping of the model: a target's place, its source and whether it's
 /// reversed.
@@ -909,13 +947,13 @@ fn model(
     (!hidden || is_up(&plugin_reads)).then_some(plugin_reads)
 }
 
-/// Whether the plugin reads `event` as one of the piano's pedals coming up.
+/// Whether the plugin reads `event` as a footswitch coming up.
 fn is_up(event: &Event) -> bool {
     match event.channel_voice().map(|voice| voice.message) {
         Some(ChannelMessage::ControlChange { controller, value }) => {
-            let pedal = REMAPS.iter().any(|remap| remap.controller() == controller);
+            let footswitch = (64..=69).contains(&controller);
             let midi1 = event.origin != Origin::Midi2;
-            pedal && (value == 0 || midi1 && value >> 25 == 0)
+            footswitch && (value == 0 || midi1 && value >> 25 == 0)
         }
         _ => false,
     }
@@ -971,14 +1009,12 @@ proptest! {
     /// but one whose mapping heard a message.
     #[test]
     fn the_plugin_reads_what_a_model_says(
-        taught in prop::collection::vec((0_usize..5, source(), prop::bool::ANY), 0..8),
-        armed in prop::option::of(0_usize..5),
+        taught in prop::collection::vec((0..TARGETS, source(), prop::bool::ANY), 0..8),
+        armed in prop::option::of(0..TARGETS),
         exclusive: bool,
         sent in prop::collection::vec(message(), 0..24),
     ) {
-        let mut config = piano();
-        config.exclusive = exclusive;
-        let mut rig = Rig::new(2, 0.25, config);
+        let mut rig = Rig::new(2, 0.25, modelled(exclusive));
         let params = [rig.ids[0], rig.ids[1]];
         let target = |place: usize| -> TargetId {
             match REMAPS.get(place) {
@@ -995,7 +1031,7 @@ proptest! {
             rig.learn.map(target(place), mapping).expect("legal");
             teach(&mut mappings, (place, source, reversed), exclusive);
         }
-        for place in 0..5 {
+        for place in 0..TARGETS {
             let expected = mappings.iter().find(|taught| taught.0 == place);
             let now = rig.learn.mapping(target(place));
             prop_assert_eq!(now.map(|mapping| mapping.source), expected.map(|taught| taught.1));
@@ -1010,7 +1046,7 @@ proptest! {
             .filter_map(|event| model(event, &mappings, armed, exclusive))
             .collect();
         prop_assert_eq!(read(&mut rig, &sent), expected);
-        for (index, place) in [(0, 3), (1, 4)] {
+        for (index, place) in [(0, REMAPS.len()), (1, REMAPS.len() + 1)] {
             if !mappings.iter().any(|taught| taught.0 == place) {
                 prop_assert_eq!(rig.value(index), 0.25);
             }
@@ -1018,9 +1054,9 @@ proptest! {
     }
 }
 
-/// The foot pedals of the test below, by controller: the plugin's own three,
+/// The foot pedals of the test below, by controller: the plugin's own four,
 /// and two that a user may teach it.
-const PEDALS: [u8; 5] = [4, 5, 64, 66, 67];
+const PEDALS: [u8; 6] = [4, 5, 64, 66, 67, 68];
 
 /// One thing that a user does, with a pedal's or a target's place in its list.
 #[derive(Debug, Clone, Copy)]
@@ -1038,10 +1074,10 @@ fn act() -> impl Strategy<Value = Act> {
     prop_oneof![
         3 => (0..PEDALS.len()).prop_map(Act::Press),
         3 => Just(Act::LetGo),
-        3 => (0_usize..5).prop_map(Act::Arm),
+        3 => (0..TARGETS).prop_map(Act::Arm),
         1 => Just(Act::Cancel),
         3 => Just(Act::Tick),
-        1 => (0_usize..5).prop_map(Act::Forget),
+        1 => (0..TARGETS).prop_map(Act::Forget),
     ]
 }
 
@@ -1061,14 +1097,13 @@ proptest! {
     /// controller only while every pedal is up.
     #[test]
     fn no_pedal_stays_down_in_the_plugin(
-        taught: [Option<usize>; 3],
+        taught: [Option<usize>; 4],
         acts in prop::collection::vec(act(), 0..40),
-        upside_down: [bool; 5],
+        upside_down: [bool; 6],
         exclusive: bool,
         reserved: bool,
     ) {
-        let mut config = piano();
-        config.exclusive = exclusive;
+        let mut config = modelled(exclusive);
         if reserved {
             let pedals = CcReservation::new(None, None, 64, 67).expect("legal");
             config.reserved_ccs = vec![pedals];
