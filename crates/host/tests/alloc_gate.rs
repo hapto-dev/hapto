@@ -12,7 +12,8 @@
 //!   with the host's MIDI and parameter writes between renders.
 //! - A processor's take of a value that the plugin handed it.
 //! - A plugin's idle tick when nothing changed, which every instance runs
-//!   about 60 times a second.
+//!   about 60 times a second, and the quiet ticks of a burst that the host
+//!   hears.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -322,6 +323,77 @@ impl Plugin for Learned {
     fn activate(&mut self, _: &ProcessSetup) -> Echo {
         Echo
     }
+}
+
+/// A plugin whose learn tells the host what a controller writes, with
+/// controller 7 mapped to its gain.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct Telling;
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Plugin for Telling {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.telling",
+        ..Listening::INFO
+    };
+    type Params = Gain;
+    type Processor = Silent;
+
+    fn new(_: Gain, mut parts: Parts) -> Self {
+        let mut config = Config::default();
+        config.tell_host = true;
+        parts.midi_learn(config);
+        let gain = parts.set().id("gain").expect("declared");
+        let volume = Mapping::new(Source::any(Control::Cc(7)));
+        parts.learn().map(gain, volume).expect("legal");
+        Telling
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn a_learned_write_that_the_host_hears_and_the_quiet_ticks_after_it_do_not_allocate() {
+    use hapto_host::cabi::{HaptoPacket, HostCall, MidiBlock, TestHost};
+
+    let host = TestHost::<Telling>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let mut out = [HaptoPacket::NONE; 4];
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    let mut block = |value: u32| {
+        let midi_in = [HaptoPacket {
+            frame: 0,
+            words: [0x20B0_0700 | value, 0, 0, 0],
+        }];
+        let midi = MidiBlock {
+            midi_in: &midi_in,
+            midi_out: &mut out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi);
+    };
+    block(10);
+    host.idle();
+    host.calls();
+    assert_no_allocations("blocks whose learned writes the host will hear", || {
+        for value in 20..40 {
+            block(value);
+        }
+    });
+    host.idle();
+    assert_eq!(host.calls().len(), 1, "the newest value");
+    assert_no_allocations("the quiet ticks of a burst", || {
+        for _ in 1..hapto_params::RELAY_IDLE_TICKS {
+            host.idle();
+        }
+    });
+    host.idle();
+    assert_eq!(host.calls(), [HostCall::End(0)]);
+    assert_eq!(host.faults(), 0);
 }
 
 #[cfg(all(feature = "cabi", feature = "test-host"))]

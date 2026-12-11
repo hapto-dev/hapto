@@ -1050,3 +1050,51 @@ fn every_fourteen_bit_nrpn_value_reads_centre_anchored_fine_or_coarse() {
         assert_eq!(coarse.value(0), stored(seven(high)), "high byte {high}");
     }
 }
+
+#[test]
+fn a_learned_write_reaches_the_host_only_when_learn_tells_it_and_one_made_at_run_time_never_does() {
+    use hapto_params::{Declarer, FloatDecl, HostEvent};
+    for tell_host in [false, true] {
+        let mut config = Config::default();
+        config.tell_host = tell_host;
+        let mut rig = rig_with(1, config);
+        let mut host = rig.set.take_host_event_drain().expect("the first drain");
+        let decl = FloatDecl::new("volume", "Volume", 0.0..=1.0, 0.5);
+        let (volume, _) = Declarer::run_time_one(&rig.set, Box::new(|_| None), decl);
+        rig.map(0, Source::any(Control::Cc(7)));
+        rig.learn
+            .map(&volume, Mapping::new(Source::any(Control::Cc(8))))
+            .expect("legal");
+        rig.block(&[cc(7, 127), cc(8, 127)]);
+        let mut heard = Vec::new();
+        host.drain(|event| heard.push(event));
+        let told = [
+            HostEvent::Begin(rig.ids[0]),
+            HostEvent::Value {
+                id: rig.ids[0],
+                normalized: 1.0,
+            },
+        ];
+        let expected: &[HostEvent] = if tell_host { &told } else { &[] };
+        assert_eq!(heard, expected, "{tell_host}");
+        assert_eq!((rig.value(0), volume.get()), (1.0, 1.0));
+        host.finish(|_| {});
+
+        // Turned the other way from the next block on.
+        rig.learn.set_tell_host(!tell_host);
+        assert_eq!(rig.learn.config().tell_host, !tell_host);
+        rig.block(&[cc(7, 0)]);
+        let mut heard = Vec::new();
+        host.drain(|event| heard.push(event));
+        let told = [
+            HostEvent::Begin(rig.ids[0]),
+            HostEvent::Value {
+                id: rig.ids[0],
+                normalized: 0.0,
+            },
+        ];
+        let expected: &[HostEvent] = if tell_host { &[] } else { &told };
+        assert_eq!(heard, expected, "turned to {}", !tell_host);
+        host.finish(|_| {});
+    }
+}

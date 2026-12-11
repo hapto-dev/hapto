@@ -212,6 +212,15 @@ The loop itself is plain DSP.
 Open: Hapto has no smoothing yet. The gain is read once per block, at its
 start, so a change steps there, and a large one can click.
 
+A processor that changes one of its own parameters, as JUCE's
+`setValueNotifyingHost` does from `processBlock`, writes it with
+[`AudioParams::edit`](../crates/params/src/set.rs). The plugin takes the handle
+in `new` with `parts.set().audio()` and gives each processor a clone. The host
+hears the change at the next tick as one gesture, so it can record it as
+automation. A change that follows from MIDI that the host records itself, such
+as a message that changes an instrument's setting, is an `AudioParams::sync`
+instead: the host re-reads the value and records nothing.
+
 ## 3. The plugin and its parts
 
 [`Plugin`](../crates/host/src/plugin.rs) is the main thread's half. Its
@@ -372,6 +381,15 @@ activation takes learn's audio side, a
 block's MIDI before the processor. Learned writes then land before the
 parameters are read, in the block the controller arrived in, and the
 processor holds nothing of learn.
+
+The host doesn't hear what a controller writes, because most hosts map MIDI to
+parameters themselves, and the plugin's edits would compete with theirs. A
+plugin whose host should show the value, and record it as automation, sets
+`tell_host` in learn's [`Config`](../crates/learn/src/mappings.rs). Each
+movement then reaches the host as one gesture, as a user's drag does. Leave it
+off when the controller's MIDI is recorded too, because on playback the recorded
+MIDI and the automation lane would both drive the parameter. The gain leaves it
+off.
 
 To learn, the page asks the native side to arm learn on the gain, and the
 native side calls `Learn::arm` on the gain's id with `Takes::CONTROLLER`, as

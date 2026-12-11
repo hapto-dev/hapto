@@ -39,6 +39,10 @@ COMMAND = [
 ]
 # Directories that hold no source of the repository's own.
 SKIPPED_DIRECTORIES = {"target", "node_modules", ".git"}
+# The longest the run may take, build included, in seconds. Each model ends in
+# seconds, so a run past this has a model that explores too many
+# interleavings, and stopping it says so rather than leaving it running.
+TIME_LIMIT = 20 * 60
 
 
 def crate_name(path: pathlib.Path, root: pathlib.Path = ROOT) -> str:
@@ -136,9 +140,26 @@ def main() -> int:
         return 1
     env = dict(os.environ)
     env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " --cfg loom").strip()
-    run = subprocess.run(
-        COMMAND, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-    )
+    try:
+        run = subprocess.run(
+            COMMAND,
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=TIME_LIMIT,
+        )
+    except subprocess.TimeoutExpired as expired:
+        if expired.stdout:
+            output = expired.stdout
+            sys.stdout.write(output if isinstance(output, str) else output.decode(errors="replace"))
+        print(
+            f"the loom run took longer than {TIME_LIMIT} seconds: bound the model that "
+            "explores too many interleavings, with fewer threads or operations",
+            file=sys.stderr,
+        )
+        return 1
     sys.stdout.write(run.stdout)
     if run.returncode != 0:
         return run.returncode

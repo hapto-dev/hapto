@@ -203,6 +203,51 @@ pub struct Config {
     /// A plugin on `hapto-host` leaves this empty and names them in
     /// `Plugin::REMAPS`. `Parts::midi_learn` panics otherwise.
     pub remaps: Vec<Remap>,
+    /// Whether the host hears what a learned controller writes to a
+    /// parameter, so that it shows the value and can record it as
+    /// automation. Off by default, because most hosts map MIDI to parameters
+    /// themselves, and the plugin's edits would compete with theirs. Leave it
+    /// off when the controller's MIDI is recorded too, because on playback the
+    /// recorded MIDI and the automation lane would both drive the parameter.
+    /// [`Learn::set_tell_host`] changes it later.
+    ///
+    /// While it's on, each burst of a controller's movement reaches the host
+    /// as one gesture: a begin, the newest value at each main-thread tick,
+    /// and an end once the controller has rested for about a second. In VST3
+    /// these are `beginEdit`, `performEdit` and `endEdit`. The host hears
+    /// none of a burst that begins while the user holds the parameter's
+    /// control, and stops hearing one once they take hold of it. The host
+    /// hears only a change of the value, snapped to the parameter's steps,
+    /// and undo records none of it. A parameter made at run time, which no
+    /// host lists, and a target that learn writes on the UI thread are never
+    /// told.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_learn::{Config, Control, Learn, Mapping, Source};
+    /// use hapto_params::HostEvent;
+    #[doc = include_str!("../doc/setup.rs")]
+    /// let mut config = Config::default();
+    /// config.tell_host = true;
+    /// let (mut learn, mut audio) = Learn::new(&set, config);
+    /// learn.map(gain, Mapping::new(Source::any(Control::Cc(20))))?;
+    ///
+    /// // The player turns controller 20, and at the next tick the host hears
+    /// // a gesture begin, with the gain's new value.
+    /// let mut host = set.take_host_event_drain().ok_or("the first drain")?;
+    /// audio.process(&mut block(&[(20, 127)]));
+    /// let mut heard = Vec::new();
+    /// host.drain(|event| heard.push(event));
+    /// let top = HostEvent::Value {
+    ///     id: gain,
+    ///     normalized: 1.0,
+    /// };
+    /// assert_eq!(heard, [HostEvent::Begin(gain), top]);
+    /// # host.finish(|_| {});
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub tell_host: bool,
 }
 
 impl Default for Config {
@@ -214,6 +259,7 @@ impl Default for Config {
             reserve_channel_mode: true,
             exclusive: false,
             remaps: Vec::new(),
+            tell_host: false,
         }
     }
 }
@@ -462,9 +508,34 @@ impl Learn {
         (learn, audio)
     }
 
-    /// Returns the policy it was made with.
+    /// Returns its policy: the one it was made with, and the relay as
+    /// [`set_tell_host`](Self::set_tell_host) last set it.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Turns on or off whether the host hears what a learned controller
+    /// writes to a parameter, as [`Config::tell_host`] says, from the next
+    /// block on, so a plugin can offer the choice in a menu. A burst that the
+    /// host hears already ends as usual.
+    ///
+    /// Thread: any but audio.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_learn::{Config, Learn};
+    #[doc = include_str!("../doc/setup.rs")]
+    /// let (mut learn, _audio) = Learn::new(&set, Config::default());
+    /// learn.set_tell_host(true);
+    /// assert!(learn.config().tell_host);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn set_tell_host(&mut self, on: bool) {
+        if self.config.tell_host != on {
+            self.config.tell_host = on;
+            self.publish();
+        }
     }
 
     /// Replaces the audio side with a fresh one, for a new activation.
@@ -1059,6 +1130,7 @@ impl Learn {
         let customs = &self.customs;
         let routes = self.mappings.iter().filter_map(|(target, mapping)| {
             let route = match target {
+                TargetId::Param(id) if self.config.tell_host => Route::Told(*id),
                 // It takes no value. The fates hold what plays it.
                 TargetId::Remap(_) => return None,
                 TargetId::Param(id) => Route::Param(*id),

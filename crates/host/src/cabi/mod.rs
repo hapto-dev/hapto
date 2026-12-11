@@ -373,7 +373,7 @@ unsafe extern "C" fn set<P: Plugin>(pointer: *mut HaptoInstance, index: u32, nor
     let _audio = audio_thread::enter();
     instance.guard((), || {
         if let Some((id, _)) = param(instance, index) {
-            instance.host_write(id, normalized);
+            instance.echoed_write(id, normalized);
         }
     });
 }

@@ -160,6 +160,18 @@ struct Heard {
     other: usize,
 }
 
+/// One edit of the gain that a shell's host heard: a gesture's begin, a
+/// value as the host's 0 to 1, or an end, or a request to re-read every
+/// value. An Audio Units host hears no value with the event, so its value is
+/// `None`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Edit {
+    Begin,
+    Value(Option<f64>),
+    End,
+    Reread,
+}
+
 /// The sample rate, in hertz, that every shell activates at.
 const SAMPLE_RATE: f64 = 48_000.0;
 
@@ -192,6 +204,10 @@ trait Shell {
     fn tick(&mut self);
     /// What the plugin told the host since the last call.
     fn heard(&self) -> Heard;
+    /// The edits of the gain that the plugin told the host since the last
+    /// call, and its requests to re-read every value, which
+    /// [`heard`](Self::heard) counts too. It drops the rest.
+    fn edits(&self) -> Vec<Edit>;
     /// The tail the host reads.
     fn tail(&self) -> u32;
     /// The saved block, through the host's save.
@@ -310,6 +326,21 @@ impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
         }
     }
 
+    fn edits(&self) -> Vec<Edit> {
+        use crate::vst3::HostCall;
+        let gain = host_id("gain");
+        let edit = |call| match call {
+            HostCall::Begin(id) if id == gain => Some(Edit::Begin),
+            HostCall::Perform(id, value) if id == gain => Some(Edit::Value(Some(value))),
+            HostCall::End(id) if id == gain => Some(Edit::End),
+            HostCall::Restart(flags) if flags & crate::vst3::RESTART_VALUES != 0 => {
+                Some(Edit::Reread)
+            }
+            _ => None,
+        };
+        self.calls().into_iter().filter_map(edit).collect()
+    }
+
     fn tail(&self) -> u32 {
         crate::vst3::TestHost::tail(self)
     }
@@ -422,6 +453,20 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
         heard
     }
 
+    fn edits(&self) -> Vec<Edit> {
+        use crate::cabi::HostCall;
+        let edit = |call| match call {
+            HostCall::Begin(0) => Some(Edit::Begin),
+            HostCall::Perform(0, value) => Some(Edit::Value(Some(value))),
+            HostCall::End(0) => Some(Edit::End),
+            HostCall::Restart(flags) if flags & crate::cabi::RESTART_VALUES != 0 => {
+                Some(Edit::Reread)
+            }
+            _ => None,
+        };
+        self.calls().into_iter().filter_map(edit).collect()
+    }
+
     fn tail(&self) -> u32 {
         crate::cabi::TestHost::tail(self)
     }
@@ -515,6 +560,47 @@ impl<P: Plugin> Shell for crate::au::TestHost<P> {
             state,
             other: told.len() - 2 * state,
         }
+    }
+
+    fn edits(&self) -> Vec<Edit> {
+        use crate::au::Told;
+        let gain = host_id("gain");
+        thread_local! {
+            /// Whether a gesture on the gain is open, from one call to the
+            /// next, because a burst's values come at later ticks than its
+            /// begin. Each test runs its host on a thread of its own.
+            static OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        // A request to re-read every value reaches a listener as a value
+        // change of each parameter, with no gesture open, because the event
+        // system turns a change of any parameter into one for each.
+        let mut open = OPEN.get();
+        let mut edits = Vec::new();
+        for told in self.told() {
+            let edit = match told {
+                Told::Begin(id) if id == gain => {
+                    open = true;
+                    Edit::Begin
+                }
+                Told::End(id) if id == gain => {
+                    open = false;
+                    Edit::End
+                }
+                Told::Value(id) if id == gain && open => Edit::Value(None),
+                Told::Value(id)
+                    if id == gain
+                        || id == objc2_audio_toolbox::kAUParameterListener_AnyParameter =>
+                {
+                    Edit::Reread
+                }
+                _ => continue,
+            };
+            if !(edit == Edit::Reread && edits.last() == Some(&Edit::Reread)) {
+                edits.push(edit);
+            }
+        }
+        OPEN.set(open);
+        edits
     }
 
     fn tail(&self) -> u32 {
@@ -624,6 +710,7 @@ macro_rules! through_every_shell {
 mod before_activation;
 mod handoff;
 mod live_values;
+mod relay;
 mod sent_midi;
 mod told;
 

@@ -154,6 +154,30 @@ fn dispatch_neither_allocates_nor_frees() {
 }
 
 #[test]
+fn dispatch_that_tells_the_host_neither_allocates_nor_frees() {
+    let set = set();
+    let ids: Vec<_> = set.ids().collect();
+    let mut config = Config::default();
+    config.tell_host = true;
+    let (mut learn, mut audio) = Learn::new(&set, config);
+    let mut host = set.take_host_event_drain().expect("the first drain");
+    for (index, &id) in ids.iter().enumerate() {
+        learn.map(id, Mapping::new(source(index))).expect("legal");
+    }
+    let mut events = events();
+    audio.process(&mut events);
+    assert_no_allocations("blocks whose learned writes the host hears", || {
+        for _ in 0..64 {
+            audio.process(&mut events);
+        }
+    });
+    let mut told = 0_usize;
+    host.drain(|_| told += 1);
+    assert!(told > TARGETS, "the gate ran real relays");
+    host.finish(|_| {});
+}
+
+#[test]
 fn capturing_with_reservations_neither_allocates_nor_frees() {
     // A plugin that reserves controllers makes every captured controller
     // check them, on the audio thread.

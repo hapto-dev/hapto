@@ -833,6 +833,7 @@ impl Edit {
     /// in a session participant's apply, which writes through
     /// [`ProgramParams::sync`](crate::ProgramParams::sync) instead; and when
     /// `param` is a typed parameter of another instance.
+    #[doc(alias = "setValueNotifyingHost")]
     pub fn write<P: Writable>(&mut self, param: P, value: P::Value) -> bool {
         let Some(which) = self.state.find(param.named(Token(())).0) else {
             return false;

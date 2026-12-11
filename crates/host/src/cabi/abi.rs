@@ -688,14 +688,15 @@ c_structs! {
     pub struct HaptoHost {
         /// Handed back to every callback.
         pub context: *mut c_void,
-        /// The user started changing the parameter at `index`.
+        /// A gesture on the parameter at `index` began, which is a user's
+        /// drag, the plugin's own edit, or a relayed burst.
         #[args(context, index)]
         pub begin_edit: Option<unsafe extern "C" fn(*mut c_void, u32)>,
         /// The parameter at `index` now holds `normalized`, already stored:
         /// tell the host, and do not write it back.
         #[args(context, index, normalized)]
         pub perform_edit: Option<unsafe extern "C" fn(*mut c_void, u32, f64)>,
-        /// The user finished changing the parameter at `index`.
+        /// The gesture on the parameter at `index` ended.
         #[args(context, index)]
         pub end_edit: Option<unsafe extern "C" fn(*mut c_void, u32)>,
         /// `flags` holds `HAPTO_RESTART_VALUES` and `HAPTO_RESTART_LATENCY`,

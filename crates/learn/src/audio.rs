@@ -87,8 +87,9 @@ impl LearnAudio {
     /// - Takes the newest table that the UI side published, without waiting,
     ///   locking, allocating or freeing.
     /// - Writes each mapped parameter in the block that its message arrived
-    ///   in, as a learned write, with no gesture, no undo step and no notice
-    ///   to the host.
+    ///   in, as a learned write, with no gesture and no undo step. The host
+    ///   hears of it only if [`Config::tell_host`](crate::Config::tell_host)
+    ///   is on.
     /// - Stages a mapped UI-tier target's newest value for
     ///   [`Learn::poll`](crate::Learn::poll), and while a target is armed,
     ///   the newest legal message for the poll to learn.
@@ -147,6 +148,7 @@ impl LearnAudio {
                 offers.offer(&message);
                 table.dispatch(&message, |route, value| match route {
                     Route::Param(target) => self.params.learned_write(*target, value),
+                    Route::Told(target) => self.params.learned_edit(*target, value),
                     Route::Staged(staging) => staging.stage(value),
                     Route::RunTime(param) => param.learned_write(value),
                 });

@@ -28,10 +28,13 @@ pub(crate) use param_cell::{LISTED, ParamCell};
 use crate::declare::rules;
 use crate::host_events::{HostEventDrain, HostQueue};
 use crate::live::LiveValues;
+use crate::param::Naming;
+use crate::param::sealed::Token;
 use crate::program::ProgramParams;
 use crate::ui::UiParams;
 use crate::{
-    Kind, Origin, ParamDecl, ParamId, RangeError, Reading, RestoreClock, audio_thread, host_id,
+    Kind, Origin, ParamDecl, ParamId, RangeError, Reading, RestoreClock, Writable, audio_thread,
+    host_id,
 };
 
 /// The longest key, in bytes: AAX truncates longer ones, which would merge
@@ -853,10 +856,12 @@ impl ParamSet {
 
 /// The audio thread's handle to the parameters.
 ///
-/// Its writes are host-shaped, as [`Origin`] says, and constant-time: none
-/// blocks or allocates. Each stores and publishes whether or not the value
-/// changed; watches deduplicate. Drop it off the audio thread: if it holds the
-/// set's last reference, dropping it frees the set.
+/// Its writes are constant-time, and none blocks or allocates. The host hears
+/// the processor's own [`edit`](Self::edit) at the next tick, and re-reads its
+/// values after a [`sync`](Self::sync). It never hears
+/// [`host_write`](Self::host_write), which carries its own automation, or
+/// [`learned_write`](Self::learned_write). Drop it off the audio thread,
+/// because if it holds the set's last reference, dropping it frees the set.
 ///
 /// # Examples
 ///
@@ -969,6 +974,164 @@ impl AudioParams {
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn learned_write(&self, id: ParamId, normalized: f64) {
         self.set.cell(id).learned_write(normalized);
+    }
+
+    /// Writes a learned controller's value as
+    /// [`learned_write`](Self::learned_write) does when it changes the value,
+    /// and the host hears it as it hears an [`edit`](Self::edit). Learn
+    /// writes this way while its `Config::tell_host` is on. It takes the
+    /// learned 0 to 1, not real units.
+    #[doc(hidden)]
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn learned_edit(&self, id: ParamId, normalized: f64) {
+        let cell = self.set.cell(id);
+        let Some(value) = cell.decl().learned_value(normalized) else {
+            return;
+        };
+        if value.to_bits() == cell.value().to_bits() {
+            return;
+        }
+        let changes = cell.store_then_publish(value, Origin::Learn, || {});
+        self.set.host().relay(id, changes);
+    }
+
+    /// Writes `value` as the plugin's own edit from the audio thread, as a
+    /// processor does when it changes one of its own parameters. Returns
+    /// whether it changed the value. A value that isn't finite is refused, a
+    /// value that changes nothing writes nothing, and so does a typed
+    /// parameter of another instance.
+    ///
+    /// It does what JUCE's `setValueNotifyingHost` does from `processBlock`,
+    /// but it takes real units, and the host hears it at the main thread's
+    /// next tick as a gesture. Edits close together are one gesture: a begin,
+    /// the newest value at each tick, and an end at the
+    /// [`RELAY_IDLE_TICKS`](crate::RELAY_IDLE_TICKS)th tick with no new value,
+    /// about a second. The host can then record it as automation. While the
+    /// user holds the parameter, the host hears none of a burst that begins
+    /// then, and stops hearing one when they take hold of it. Undo records
+    /// none of it, and the page shows the value at its next tick. A change
+    /// that follows from MIDI that the host records itself is a
+    /// [`sync`](Self::sync) instead.
+    ///
+    /// `param` is a typed parameter, by reference, or a [`ParamId`], and
+    /// `value` is of its type, as [`UiParams::write`](crate::UiParams::write)
+    /// takes it. A parameter made at run time is stored, and the host, which
+    /// doesn't list it, hears only that its project changed.
+    ///
+    /// Thread: any, the audio thread included.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use hapto_params as sp;
+    /// # let set = sp::ParamSet::from_decls([
+    /// #     sp::ParamDecl::new("gain", "Gain", sp::Kind::continuous(-60.0, 12.0, 0.1, None), 0.0),
+    /// # ])?;
+    /// # let gain = set.id("gain").expect("declared");
+    /// use hapto_params::{HostEvent, RELAY_IDLE_TICKS};
+    ///
+    /// let mut drain = set.take_host_event_drain().expect("the first drain");
+    /// let audio = set.audio();
+    ///
+    /// // A message in the block sets the gain twice.
+    /// assert!(audio.edit(gain, -6.04)); // snapped to -6
+    /// assert!(audio.edit(gain, -12.0));
+    /// assert!(!audio.edit(gain, -12.0), "no change");
+    ///
+    /// // The tick after the block tells the host the newest value.
+    /// let mut heard = Vec::new();
+    /// drain.drain(|event| heard.push(event));
+    /// drain.tick(|event| heard.push(event));
+    /// let newest = HostEvent::Value {
+    ///     id: gain,
+    ///     normalized: set.decl(gain).kind.normalize(-12.0),
+    /// };
+    /// assert_eq!(heard, [HostEvent::Begin(gain), newest]);
+    ///
+    /// // The gesture ends once the value has rested for about a second.
+    /// heard.clear();
+    /// for _ in 0..RELAY_IDLE_TICKS {
+    ///     drain.drain(|event| heard.push(event));
+    ///     drain.tick(|event| heard.push(event));
+    /// }
+    /// assert_eq!(heard, [HostEvent::End(gain)]);
+    /// # Ok::<(), hapto_params::DeclError>(())
+    /// ```
+    #[doc(alias = "setValueNotifyingHost")]
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn edit<P: Writable>(&self, param: P, value: P::Value) -> bool {
+        self.write_own(param, value, true)
+    }
+
+    /// Writes `value` as the plugin's own sync from the audio thread, so the
+    /// host re-reads its values at the next tick and records no automation.
+    /// Returns whether it changed the value, and takes `param` and `value` as
+    /// [`edit`](Self::edit) does.
+    ///
+    /// Use it for a change that follows from MIDI that the host records
+    /// itself, such as a message that changes an instrument's setting. A
+    /// change that the host should record as automation is an
+    /// [`edit`](Self::edit). A relayed value of the parameter that waits for
+    /// the tick then goes untold, because the store no longer holds it.
+    ///
+    /// Thread: any, the audio thread included.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use hapto_params as sp;
+    /// # let set = sp::ParamSet::from_decls([
+    /// #     sp::ParamDecl::new("gain", "Gain", sp::Kind::continuous(-60.0, 12.0, 0.1, None), 0.0),
+    /// # ])?;
+    /// # let gain = set.id("gain").expect("declared");
+    /// let mut drain = set.take_host_event_drain().expect("the first drain");
+    /// assert!(set.audio().sync(gain, -6.0));
+    ///
+    /// // The host is asked to re-read every value, and told no gesture.
+    /// assert!(set.take_rescan());
+    /// drain.drain(|event| panic!("no gesture: {event:?}"));
+    /// # Ok::<(), hapto_params::DeclError>(())
+    /// ```
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn sync<P: Writable>(&self, param: P, value: P::Value) -> bool {
+        self.write_own(param, value, false)
+    }
+
+    /// Whether the host hears a relayed burst of the parameter now. A shell
+    /// whose host sends each told value back to the plugin ignores the host's
+    /// writes of it meanwhile, so an old value never steps the parameter
+    /// back.
+    #[doc(hidden)]
+    pub fn relaying(&self, id: ParamId) -> bool {
+        self.set.host().telling(id)
+    }
+
+    /// The plugin's own write from the audio thread: an edit, which the relay
+    /// tells the host, or a sync, which asks it to re-read every value.
+    fn write_own<P: Writable>(&self, param: P, value: P::Value, edit: bool) -> bool {
+        let named = param.named(Token(()));
+        let (cell, listed) = match named.0 {
+            Naming::Id(id) => (self.set.cell(id), Some(id)),
+            Naming::Store(cell) if self.set.owns(cell) => (cell, Some(cell.id())),
+            Naming::Store(cell) if self.set.made(cell) => (cell, None),
+            Naming::Store(_) => return false,
+        };
+        let Some(value) = cell.decl().edit_value(P::encode(value, Token(()))) else {
+            return false;
+        };
+        if value.to_bits() == cell.value().to_bits() {
+            return false;
+        }
+        let host = self.set.host();
+        let changes = cell.store_then_publish(value, Origin::Program, || match (listed, edit) {
+            (Some(_), false) => host.request_rescan(),
+            (None, true) => host.mark_unlisted(),
+            (Some(_), true) | (None, false) => {}
+        });
+        if let (Some(id), true) = (listed, edit) {
+            host.relay(id, changes);
+        }
+        true
     }
 }
 

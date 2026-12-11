@@ -460,8 +460,8 @@ impl<P: Plugin, H> Main<P, H> {
 ///   one. It tells after the plugin's parts and its idle ran, so a host
 ///   that saves as it is told saves the new state. A load is no such
 ///   change, and drops the ones before it; neither is a learned
-///   controller's write, which tells the host nothing for a listed
-///   parameter either.
+///   controller's write, which a host hears of a listed parameter only as an
+///   edit, while learn's relay is on.
 /// - **Faults** are counted and reported as the [`faults`](crate::faults)
 ///   module says. An instance's are reported in [`idle`](Self::idle) and
 ///   [`release`](Self::release).
@@ -708,19 +708,32 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.answers.tail.load(Ordering::Acquire)
     }
 
-    /// A host write that always lands, as the C interface's host and an Audio
-    /// Units host make one, on any thread.
-    #[cfg(any(feature = "cabi", hapto_au))]
+    /// A host write that always lands, as an Audio Units host makes one, on
+    /// any thread. An Audio Units host reads a parameter that it's told of,
+    /// and sends nothing back.
+    #[cfg(hapto_au)]
     pub(crate) fn host_write(&self, id: ParamId, normalized: f64) {
         self.host.host_write(id, normalized);
     }
 
     /// A host write through a controller: ignored while the host is
-    /// processing, since it sends the same value through `process`. Any
-    /// thread.
+    /// processing, since it sends the same value through `process`, and
+    /// while the relay tells the host of the parameter, since a VST3 host
+    /// sends each told value back. Any thread.
     #[cfg(feature = "vst3")]
     pub(crate) fn controller_write(&self, id: ParamId, normalized: f64) {
-        if !self.processing.load(Ordering::Acquire) {
+        if !self.processing.load(Ordering::Acquire) && !self.host.relaying(id) {
+            self.host.host_write(id, normalized);
+        }
+    }
+
+    /// A write from a host that sends each value that it's told back to the
+    /// plugin, as the C interface's JUCE adapter does: ignored while the relay
+    /// tells the host of the parameter, so an old value never steps it back.
+    /// Any thread.
+    #[cfg(feature = "cabi")]
+    pub(crate) fn echoed_write(&self, id: ParamId, normalized: f64) {
+        if !self.host.relaying(id) {
             self.host.host_write(id, normalized);
         }
     }
@@ -1142,14 +1155,16 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.faults.record(Fault::AudioOutlived);
     }
 
-    /// Tells the host of the edits the plugin made since the last call, of
-    /// a sync's request to re-read every value, a latency that moved, the
-    /// controllers it routes after the shell brought them in line with
-    /// learn, or articulations that changed, and then of state it does not
-    /// list that changed (the **Unlisted state** rule above).
+    /// Tells the host of the edits the plugin made since the last call and of
+    /// the writes that the audio thread relayed, then of a sync's request to
+    /// re-read every value, a latency that moved, the controllers it routes
+    /// after the shell brought them in line with learn, or articulations that
+    /// changed, and then of state it does not list that changed (the
+    /// **Unlisted state** rule above).
     fn tell_host(&self, main: &Main<P, H>) {
         if let Ok(mut drain) = main.drain.try_borrow_mut() {
             drain.drain(|event| self.emit(main, event));
+            drain.tick(|event| self.emit(main, event));
         }
         // The plugin's answers come before anything is taken or kept, so a
         // panic in one of them leaves the rest for the next tick.
@@ -1243,6 +1258,15 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let params = self.set.take_unlisted();
         let saved = self.saved.take_changed();
         params || saved
+    }
+
+    /// Ends the relay's bursts for the host, as nothing will tick the
+    /// instance again to end them.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn end_relayed(&self, main: &Main<P, H>) {
+        if let Ok(mut drain) = main.drain.try_borrow_mut() {
+            drain.end_bursts(|event| self.emit(main, event));
+        }
     }
 
     /// Ends every gesture the host still has open, as it stops listening.

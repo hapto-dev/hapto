@@ -276,12 +276,13 @@ typedef struct HaptoProcess {
 typedef struct HaptoHost {
     // Handed back to every callback.
     void* context;
-    // The user started changing the parameter at `index`.
+    // A gesture on the parameter at `index` began, which is a user's
+    // drag, the plugin's own edit, or a relayed burst.
     void (*begin_edit)(void* context, uint32_t index);
     // The parameter at `index` now holds `normalized`, already stored:
     // tell the host, and do not write it back.
     void (*perform_edit)(void* context, uint32_t index, double normalized);
-    // The user finished changing the parameter at `index`.
+    // The gesture on the parameter at `index` ended.
     void (*end_edit)(void* context, uint32_t index);
     // `flags` holds `HAPTO_RESTART_VALUES` and `HAPTO_RESTART_LATENCY`,
     // or'd together, or `HAPTO_RESTART_STATE` alone. One `idle` calls it

@@ -184,3 +184,36 @@ fn writing_a_live_value_does_not_allocate() {
         });
     }
 }
+
+#[test]
+fn relayed_edits_and_the_drains_that_tell_them_do_not_allocate() {
+    // The audio thread edits; the main thread's drain tells the host, ages
+    // the bursts at quiet ticks and ends them, all inside the gate.
+    let set = ParamSet::from_decls(
+        ["a", "b", "c", "d"]
+            .map(|key| ParamDecl::new(key, key, Kind::continuous(0.0, 100.0, 1.0, None), 0.0)),
+    )
+    .expect("valid");
+    let audio = set.audio();
+    let mut host = set.take_host_event_drain().expect("drain");
+    let ids: Vec<_> = set.ids().collect();
+    let mut count = 0_u32;
+
+    for round in 0..32_u16 {
+        assert_no_allocations("relayed edits from the audio thread", || {
+            for &id in &ids {
+                audio.edit(id, f32::from(round));
+                audio.learned_edit(id, f64::from(round % 7) / 7.0);
+            }
+        });
+        assert_no_allocations("a drain that tells them, then quiet ticks", || {
+            host.drain(|event| count += u32::from(matches!(event, HostEvent::Value { .. })));
+            for _ in 0..=hapto_params::RELAY_IDLE_TICKS {
+                host.drain(|_| count += 1);
+                host.tick(|_| count += 1);
+            }
+        });
+    }
+    assert!(count > 0, "the gate ran real relays");
+    host.finish(|_| {});
+}

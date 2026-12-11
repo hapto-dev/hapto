@@ -2798,6 +2798,15 @@ that no event told a plugin that a key came up under a pedal, and that many of
 - `dampers` covers every channel and skips released notes.
 - `KeyUp` came.
 
+### D144. The audio thread's writes and the host
+
+[The decision](decisions.md#d144-the-audio-threads-writes-and-the-host)
+
+On 2026-12-10 the owners decided that H4's relay is off by default and that a
+plugin can turn it on. The build also settled whether a processor's own writes
+take the same relay, because the host of an instrument that wrote its settings'
+parameters on the audio thread never heard them.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

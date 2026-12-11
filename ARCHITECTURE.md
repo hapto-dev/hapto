@@ -299,7 +299,14 @@ Read these in order to change what happens to a block.
    own, in no set, and its typed parameter reads it the same way.
 6. A write from the page or an editor goes the other way: `UiParams` stores into
    the same cell, and at the next tick the `HostEventDrain` (a
-   [drain](docs/glossary.md#drain)) tells the host.
+   [drain](docs/glossary.md#drain)) tells the host. A parameter write made on
+   the audio thread, the processor's own `AudioParams::edit` or a learned write
+   while learn's `Config::tell_host` is on, keeps the change count that it
+   published for the drain and puts the parameter in a ring, which the drain
+   empties at the tick. The drain tells the host one gesture for each burst of
+   them (the [relay](docs/glossary.md#relay)), and the VST3 and C interface
+   shells ignore the host's writes of a parameter meanwhile, because their
+   hosts send each told value back.
 7. What the processor shows the page, such as a level, waits for the tick too.
    The processor writes it to a `LiveWriter` (`crates/params/src/live.rs`), and
    the next tick takes the newest for the page. While the plugin isn't active,
@@ -338,7 +345,7 @@ with automation that overflows the room. The allocation gates (`alloc_gate.rs`
 in `crates/host/tests` and `examples/eq/tests`) fail on an allocation in the
 block. The loom models
 check the hand-offs (`scripts/run-loom.py`): the parameter cell, the host event
-drain, learn's staged value and its capture staging, and in
+drain and its relay's ring, learn's staged value and its capture staging, and in
 `boundary/loom_models.rs` the main-thread state, the processor slot and the
 queue that MIDI from other threads waits in.
 [docs/testing.md](docs/testing.md) says what each proves and how to run it, and

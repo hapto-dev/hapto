@@ -29,6 +29,9 @@ use crate::{Curve, Mapping};
 pub(crate) enum Route {
     /// A parameter's store, as a learned write.
     Param(ParamId),
+    /// A parameter's store, as a learned write that the host hears
+    /// ([`Config::tell_host`](crate::Config::tell_host)).
+    Told(ParamId),
     /// A UI-tier target's staging slot, which the table owns while it can
     /// reach it, so a block in flight never writes one that is gone.
     Staged(Arc<Staging>),

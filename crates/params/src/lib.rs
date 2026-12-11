@@ -14,9 +14,10 @@
 //!   mark on each field, and `#[derive(Choices)]` writes a choice's enum.
 //!   [`ParamSetBuilder`] builds a set from a plain table of [`ParamDecl`]s.
 //! - One handle per writer: [`AudioParams`] (host and [learned
-//!   writes][learned-write]), [`UiParams`] (user [`Gesture`]s, [`Edit`]s, undo
-//!   replays) and [`ProgramParams`] ([syncs][sync] and a saved state's
-//!   [`Load`], a [restore]).
+//!   writes][learned-write], and the processor's own edits, which the host
+//!   hears), [`UiParams`] (user [`Gesture`]s, [`Edit`]s, undo replays) and
+//!   [`ProgramParams`] ([syncs][sync] and a saved state's [`Load`], a
+//!   [restore]).
 //! - A typed parameter, [`Float`], [`Bool`] or [`Choice`], is a parameter as
 //!   plugin code holds it: it carries its store, and [`get`](Float::get)
 //!   returns an `f32`, a `bool` or the plugin's own enum, on any thread.
@@ -148,7 +149,7 @@ pub use declare::{
     discriminant_is_position, key_is_new, label_is_valid,
 };
 pub use events::{GestureRecord, HostEvent, RunTimeRecord};
-pub use host_events::HostEventDrain;
+pub use host_events::{HostEventDrain, RELAY_IDLE_TICKS};
 pub use host_id::{RESERVED_HOST_IDS, host_id};
 pub use list::{Derived, List, ListCommit, ListTracker, TrackedList};
 pub use live::{LiveValue, LiveWriter};

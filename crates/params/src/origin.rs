@@ -5,9 +5,10 @@
 ///
 /// | Origin | Thread | Host told | Gesture | Undo records | UI shows it |
 /// | --- | --- | --- | --- | --- | --- |
-/// | [`Host`](Self::Host), [`Restore`](Self::Restore), [`Learn`](Self::Learn) | any, audio included | never | never | never | on the next poll with no gesture open |
+/// | [`Host`](Self::Host), [`Restore`](Self::Restore) | any, audio included | never | never | never | on the next poll with no gesture open |
+/// | [`Learn`](Self::Learn) | audio | never, unless learn's `Config::tell_host` relays it | never | never | on the next poll with no gesture open |
 /// | [`User`](Self::User) | UI | begin, value, end | yes; nested and multi-control gestures collapse | one step per gesture | at once |
-/// | [`Program`](Self::Program) | UI for an edit, any but audio for a sync | an edit as a gesture; a sync as a request to re-read | an edit joins the count | never, for a parameter | an edit at once; a sync on the next poll with no gesture open |
+/// | [`Program`](Self::Program) | UI for an edit, any but audio for a sync, audio for [`AudioParams::edit`](crate::AudioParams::edit) and [`sync`](crate::AudioParams::sync) | an edit as a gesture; an audio edit as a relayed burst; a sync as a request to re-read | an edit through `UiParams` joins the count | never, for a parameter | an edit at once; a sync and an audio edit on the next poll with no gesture open |
 /// | [`Replay`](Self::Replay) | UI | as one complete gesture | its own | never | at once |
 ///
 /// Every origin snaps the value to the parameter's range, and none stores a
@@ -56,8 +57,11 @@ pub enum Origin {
     /// own setters, which record as the user's whoever calls them.
     User,
     /// The plugin's own code writing a parameter: an [`Edit`](crate::Edit),
-    /// which opens a gesture as a user's write does, or a
-    /// [`sync`](crate::ProgramParams::sync), which opens none.
+    /// which opens a gesture as a user's write does, a
+    /// [`sync`](crate::ProgramParams::sync), which opens none, or an
+    /// [`AudioParams::edit`](crate::AudioParams::edit) or
+    /// [`sync`](crate::AudioParams::sync) from the audio thread, which the
+    /// host hears or re-reads at the next tick.
     Program,
     /// Undo or redo re-applying a step.
     Replay,

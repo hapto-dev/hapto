@@ -64,7 +64,7 @@ comments never cite an id: they state the reason in words, and
 | D25 | [Who owns the SysEx manufacturer ID that a MIDI-CI identity needs? (D24)](#d25-the-sysex-manufacturer-id) | None: a business answer. The working group's helper uses `0x7D`, which is reserved for non-commercial use. | held |
 | D26 | [How does a debug build load the page from a dev server? (B5)](#d26-loading-the-page-from-a-dev-server) | `HAPTO_PAGE_DEV_URL`, read in debug builds only: set, `hapto-webview` loads that URL, so Vite's hot reload works; unset, it serves the bundled page. | decided |
 | D27 | [What runs the generator? (B3)](#d27-what-runs-the-generator) | An xtask: `cargo xtask gen` writes the files that the repository generates from its own code. `cargo hapto` has a plugin's standalone app write the plugin's page map (D109). | decided |
-| D28 | [Which threads may make a program write? (P6, P11)](#d28-threads-that-may-make-a-program-write) | An edit runs on the UI thread only and joins the parameter's gesture count. A sync runs on any thread but audio. | decided |
+| D28 | [Which threads may make a program write? (P6, P11)](#d28-threads-that-may-make-a-program-write) | An edit through `UiParams` runs on the UI thread only and joins the parameter's gesture count. The processor's own `AudioParams::edit` and `sync` run on the audio thread and join no count (D144). A sync through `ProgramParams` runs on any thread but audio. | decided |
 | D29 | [Do plain values have gestures? (U3, U4, U5, U16, L7)](#d29-gestures-on-plain-values) | Yes. A plain value has its own gesture count and token, so one drag on any control is one undo step. | decided |
 | D30 | [An NRPN data entry sent with only its high byte. (L2)](#d30-an-nrpn-data-entry-with-only-its-high-byte) | A binding whose capture saw a low byte reads 14 bits, moves only with a low byte, and skips a high byte sent alone; one whose capture saw none scales the high byte as 7-bit. | decided |
 | D31 | [What identifies a parameter to VST3, CLAP and AU hosts: its declaration index or a hash of its key? (P10, H5)](#d31-what-identifies-a-parameter-to-hosts) | A hash of the key, so a later version of a plugin can insert, reorder, regroup or remove parameters without orphaning automation. The hash function is fixed forever. | decided |
@@ -180,6 +180,7 @@ comments never cite an id: they state the reason in words, and
 | D141 | [How does a plugin give its processor something large that a worker thread loaded, such as a sample, while the processor plays? (D9, D127)](#d141-values-that-the-plugin-hands-its-processor) | Through a `Handoff<T>`, which `Parts::handoff` returns. Its `send` hands over a value from any thread but audio, and each activation's processor takes the newest from a `HandoffReceiver<T>` of its own, which it plays through `&mut T`. The audio thread never drops a value, and Hapto frees one that was replaced at the next tick. A value outlives the activation, unless the plugin clears it. | to confirm |
 | D142 | [Can a plugin keep a learned controller out of the MIDI that it reads? (L5)](#d142-a-learned-controller-and-the-plugins-midi) | Yes, with `Config::exclusive`, which is off by default. Before the processor reads a block, learn then removes each message that a mapping matches, and each that it captures while a target is armed. A note-off still reaches the processor, and so do a footswitch that comes up to 0 and a channel mode message. | to confirm |
 | D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, and the newer mapping wins. | to confirm |
+| D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -223,7 +224,8 @@ begin or end.
 reaches the host as one gesture; several values changed together share it. A
 sync (preset recall, randomise) changes values with no gesture and asks the host
 to re-read them (VST3's values-changed restart, CLAP's value rescan), so no
-automation lane is touched.
+automation lane is touched. An edit that the processor makes on the audio thread
+reaches the host at the next tick, one gesture for each burst (D144).
 
 ### D2. Undo's before-state on mid-gesture enrollment
 
@@ -700,11 +702,14 @@ map has the same writer as any other plugin's.
 **Question and C++ Seam.** Which threads may make a program write? (P6, P11) Any
 but audio; only a UI-thread write told the host (D1).
 
-**Rust.** An edit runs on the UI thread only and joins the parameter's gesture
-count (P11), so an edit during a user's drag shares the drag's bracket. A sync
-runs on any thread but audio. Its request that the host re-read values is a flag
-each exporter reads on its own main thread, not a queued event, since CLAP
-allows its rescan only there.
+**Rust.** An edit through `UiParams` runs on the UI thread only and joins the
+parameter's gesture count (P11), so an edit during a user's drag shares the
+drag's bracket. The processor's own `AudioParams::edit` runs on the audio
+thread, joins no count, and reaches the host through the relay at the next tick
+(D144). A sync through `ProgramParams` runs on any thread but audio, and the
+processor's `AudioParams::sync` on the audio thread. Its request that the host
+re-read values is a flag each exporter reads on its own main thread, not a
+queued event, since CLAP allows its rescan only there.
 
 ### D29. Gestures on plain values
 
@@ -3561,9 +3566,10 @@ changed and however often since the last tick.
 - **What does not.** A load: neither the restore, nor the capture after an
   apply, nor the values and mappings a load assigns to parameters made at run
   time. A registration's first capture. A capture that saves what was saved
-  already, or that is refused. A learned controller's write, which tells the
-  host nothing for a listed parameter either. Anything written to a listed
-  parameter, since its edit or its sync (D1) reaches the host already.
+  already, or that is refused. A learned controller's write, which a host hears
+  of a listed parameter only as an edit, while learn's relay is on (D144).
+  Anything written to a listed parameter, since its edit or its sync (D1)
+  reaches the host already.
 - **A load drops what was not told before it.** It replaces the state, so a
   change that no tick had told yet is not told after it. Otherwise a plugin
   that changes anything as it is made would open every project as changed.
@@ -7976,6 +7982,110 @@ channel's would then never damp a keyboard on another.
 
 [History](decision-history.md#d137-notes-tracked-apart-from-voices)
 
+### D144. The audio thread's writes and the host
+
+**Question and C++ Seam.** Does the host hear a parameter write made on the
+audio thread? (H4, D1, D28, P6) A learned controller wrote its parameter with no
+word to the host, so the host showed the old value and couldn't record the move.
+A processor that changes one of its own parameters had no write that the host
+hears. The C++ Seam relayed learned writes, off by default, as H4 says. JUCE's
+`setValueNotifyingHost`, called from `processBlock`, reaches a VST3 host as an
+output parameter change in `process`, with no gesture, because its wrapper drops
+a gesture that isn't on the message thread. It reaches an Audio Units host as a
+value event, sent from the audio thread.
+
+**Rust.** H4's relay, which tells the host at the main thread's tick and never
+stores the value again.
+
+- **What it tells.** `AudioParams::edit(param, value)`, the processor's own
+  write in real units, of a typed parameter or by id, is always relayed. It
+  returns whether it changed the value. A learned write is relayed when the
+  plugin sets `Config::tell_host`, which is off by default because most hosts
+  map MIDI themselves (H4), and `Learn::set_tell_host` changes it later. A write
+  that changes nothing isn't relayed, and the host hears the snapped value that
+  the store holds. Undo records none of it. A parameter made at run time, which
+  no host lists, is stored, and the host hears only that its project changed.
+- **A sync from the audio thread.** `AudioParams::sync` writes as
+  `ProgramParams::sync` does: the host re-reads every value at the next tick and
+  records no automation. It's for a change that follows from MIDI that the host
+  records itself, such as a message that changes an instrument's setting. An
+  edit there would put the message's effect in an automation lane too, which
+  Touch would undo a moment later and every playback would write again.
+- **Bursts.** Each burst reaches the host as one gesture: a begin, the newest
+  value at each tick, and an end at the 60th tick with no new value
+  (`RELAY_IDLE_TICKS`), about a second. A controller turned a step at a time, a
+  quarter of a second apart, stays one gesture. Learn's bursts of a UI-tier
+  target end after 15 ticks, which is a different job: they make a sweep one
+  undo step. `HostEventDrain::tick` ages the bursts once per main-thread tick,
+  apart from `drain`, which may run more often. Every shell tells the relay
+  through `HostLink::tell`, as it tells a user's drag. In VST3 that's
+  `beginEdit`, `performEdit` and `endEdit`, in Audio Units the gesture and value
+  events, and in the C interface the host's `begin_edit`, `perform_edit` and
+  `end_edit`. The standalone app has no host to tell.
+- **The user.** A gesture of the plugin's own `Edit` counts as the user's, as H4
+  says.
+- **A write that came after.** The relay keeps the change count of each
+  parameter's newest relayed write, and tells the host only when the store's
+  count is still that one. So a user's click, a sync, a restore or a host's
+  write after a relayed write leaves the relayed value untold, which a host that
+  sends a told value back would otherwise apply over the newer one.
+- **The echo.** A VST3 host sends each told value back to the processor in a
+  later block, and so does the JUCE adapter through the C interface's `set`.
+  While the relay tells the host of a parameter, those two shells ignore the
+  host's writes of it, all of them and not only those equal to a told value,
+  because an echo of an older value would step the parameter back. An Audio
+  Units host reads a parameter that it's told of and sends nothing back, so its
+  writes always land.
+- **Edge cases.** A deactivation doesn't end a burst, which ends at its 60th
+  quiet tick, because ticks go on. A release, or a host's new handler, ends it
+  as it ends a user's gesture. On Linux, a VST3 host that ticks the instance
+  only from editors' frames stops ticking it when the last frame goes, so the
+  relay's bursts end then. A host that calls back into the plugin from
+  `beginEdit` finds the drain borrowed, so a nested tick does nothing. Every
+  listed parameter is automatable, so none is left out for that. While the host
+  automates the parameter, it hears the relay as it hears a user's drag, and
+  takes it or not by its automation mode.
+- **The page.** Nothing changes there. The page shows an edit or a learned write
+  at its next tick, as it shows a host's.
+
+Open:
+
+- VST3 also has `outputParameterChanges`, which is sample-accurate, and which
+  the specification intends for a change that the processor makes. A host that
+  records only those hears nothing of the relay.
+- The host gets one value per tick, so it records a burst at the tick's rate,
+  about 60 a second, and not at the block's.
+- While the relay tells a VST3 host or the JUCE adapter of a parameter, the
+  host's own automation of it is ignored too. Whether a host sends back each
+  told value, and how late, isn't checked against Cubase, Live or Reaper.
+
+To confirm, the choices made beyond the owners':
+
+- the names `AudioParams::edit`, `AudioParams::sync`, `Config::tell_host`,
+  `Learn::set_tell_host` and `RELAY_IDLE_TICKS`
+- a processor's own edit, always relayed, with no option
+- the 60 quiet ticks that end a burst
+- a burst that stops telling the host at the tick when a gesture opens, and not
+  only at a tick with a value
+- an edit that returns whether it changed the value, and is no edit when it
+  didn't
+- every host write of the parameter ignored while the relay tells a VST3 or C
+  interface host of it
+
+**Alternatives.** The relay could have been VST3's `outputParameterChanges`, as
+JUCE's is, which is sample-accurate. But it carries no gesture, which a host's
+touch and latch modes need, and Audio Units and the C interface have nothing
+like it. The option could have covered the processor's own edits too, but a
+processor that calls `edit` asks for the host to record it, and one that doesn't
+calls `sync`. The tick could have scanned every parameter for a flag, as the
+drain does for the UI's edits, but a plugin with thousands of parameters would
+then pay for that at every tick while a controller moves, so the audio thread
+puts each parameter that it writes in a ring, once. The shells could have
+ignored only an echo equal to the last told value, but an echo of an older value
+would still step the parameter back.
+
+[History](decision-history.md#d144-the-audio-threads-writes-and-the-host)
+
 ## How to read this
 
 Each rule has an id, the **invariant**, **why** it exists, and its **Rust**
@@ -8115,13 +8225,13 @@ it.
 
 | | Host-shaped: host automation, restore, learned controller | User edit | Plugin's own code |
 | --- | --- | --- | --- |
-| Thread | any, the audio thread included | UI | UI for an edit, any but audio for a sync (D28) |
+| Thread | any, the audio thread included | UI | UI for an edit, audio for the processor's `AudioParams::edit` and `sync`, any but audio for a sync (D28, D144) |
 | Snaps | yes | yes | yes |
-| Host told | never | begin, value, end | see D1 |
+| Host told | never, except a learned write through the relay while learn's `Config::tell_host` is on (D144) | begin, value, end | see D1 |
 | Gesture | never | yes, counted (P11) | an edit joins the count (D28); a sync never |
 | Undo | never | one step per gesture | never for a parameter |
 | Surfaces see it | on their next poll, held back while a gesture is open (P12) | at once | an edit at once; a sync on the next poll, held back while a gesture is open (P12, D34) |
-| Must never | block, allocate, make a system call, echo to the host, open a gesture | run on the audio thread, open a gesture for a click that changes nothing (P5, D32) | run on the audio thread, record a parameter step |
+| Must never | block, allocate, make a system call, echo to the host, open a gesture | run on the audio thread, open a gesture for a click that changes nothing (P5, D32) | record a parameter step |
 
 An undo or redo replay is a user edit to the host (one complete gesture) and is
 never recorded (U9). A restore and a learned write use the real-units write
@@ -8133,15 +8243,17 @@ main-thread-only, nor pass for a user edit (commit `81978b0`). A restore must be
 silent and leave undo clean. A learned controller must reach the DSP in the
 block it arrived in without touching undo.
 
-**Rust.** The origin is part of the type: the audio thread holds a handle that
-can only make host-shaped writes; the UI handle's user write needs a gesture
-token or a one-shot call; a program write states its intent (D1). C++'s "only on
-the UI thread" gate on host notification was a VST3 artefact. In Rust an edit
-runs on the UI thread, and a sync's re-read request is a flag each exporter
-reads on its own main thread (D28), so the gate goes and the intent replaces it.
-The types that lock (a plain value, a list, the session, a load) are `Send` and
-`Sync`, so the compiler cannot keep them off the audio thread; a debug build
-checks it with the audio-thread mark the exporters hold around the block (D67).
+**Rust.** The origin is part of the type: the audio thread holds a handle whose
+writes are host-shaped, apart from the processor's own `edit` and `sync`, which
+the host hears at the next tick (D144); the UI handle's user write needs a
+gesture token or a one-shot call; a program write states its intent (D1). C++'s
+"only on the UI thread" gate on host notification was a VST3 artefact. In Rust
+an edit runs on the UI thread, and a sync's re-read request is a flag each
+exporter reads on its own main thread (D28), so the gate goes and the intent
+replaces it. The types that lock (a plain value, a list, the session, a load)
+are `Send` and `Sync`, so the compiler cannot keep them off the audio thread; a
+debug build checks it with the audio-thread mark the exporters hold around the
+block (D67).
 
 Pinned by: `undo_host_param_test` "host automation on an enrolled parameter
 records NOTHING"; `host_parameter_test` "a UI edit notifies the host; a host
@@ -8186,7 +8298,9 @@ does not fan out onChanged; the drain reconciles it once".
 
 **Invariant.** A restore writes real units directly, with no 0..1 round trip:
 snap, store, publish. A learned controller converts its 0..1 value to real units
-once and writes the same way. Both have every guarantee of P7.
+once and writes the same way. Both have every guarantee of P7. A learned write
+stays silent unless learn's `Config::tell_host` is on, and then the relay tells
+the host (H4).
 
 **Why.** Real to 0..1 to real is not the identity in float on a skewed range,
 which would break "a saved block round-trips exactly".
@@ -9543,10 +9657,15 @@ Pinned by: `midi_membrane_test` "midi: the host-notify relay is off by default",
 "midi: the opt-in relay brackets a burst in exactly one host gesture", "midi:
 the relay stays out of the way while the user owns the value".
 
-**Rust.** The relay only notifies; it never stores again. The C++ relay
-re-entered the host write from the UI thread, which could overwrite a newer
-value the audio thread had stored, and sent the unsnapped value for stepped
-parameters. In CLAP the relay is output events from `process`.
+**Rust.** Learn's `Config::tell_host` turns the relay on, and the processor's
+own `AudioParams::edit` shares it (D144). The relay only notifies; it never
+stores again. The C++ relay re-entered the host write from the UI thread, which
+could overwrite a newer value the audio thread had stored, and sent the
+unsnapped value for stepped parameters. The Rust relay tells the host the
+snapped value that the store holds, and nothing of a write that a later one
+replaced. A burst ends about a second after its last value, and stops telling
+the host at the tick when a gesture opens, whether or not that tick carries a
+value. In CLAP the relay would be output events from `process`.
 
 ### H5. Smaller boundary rules
 
