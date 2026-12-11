@@ -237,7 +237,10 @@ return (
 - `reversed` says whether the controller's values are reversed, for a pedal that
   sends its highest value while it's up, and `setReversed(reversed)` sets it.
   The remap stays reversed when it's taught another controller. It can't be set
-  while `controller` is undefined, so a page disables its switch then.
+  while `controller` is undefined, so a page disables its switch then. The
+  plugin reads the change when the controller next moves, so a pedal that reads
+  as down when it's reversed stays down until the user presses it once. A page
+  can ask for that press.
 
 A remap has no native menu, so a page that wants one draws it.
 

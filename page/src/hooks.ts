@@ -200,7 +200,11 @@ export interface UseRemapResult {
   cancelLearning: () => void;
   /** Reverses the controller's values, or stops reversing them. The remap
       stays reversed when it's taught another controller. While no controller
-      plays it, this does nothing. */
+      plays it, this does nothing.
+
+      The plugin reads the change when the controller next moves. So a pedal
+      that reads as down when it's reversed stays down until the user presses
+      it once, which a page can ask for. */
   setReversed: (reversed: boolean) => void;
   /** Set once the client has failed (protocol mismatch). Writes are then dropped. */
   failure: Error | undefined;

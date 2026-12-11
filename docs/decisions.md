@@ -7851,6 +7851,10 @@ Open:
 - A pedal that's down while its controller changes, as when the user forgets the
   controller or loads a project, stays down until the new one moves. A pedal
   that the user teaches by pressing it comes up when the user lets go.
+- A pedal that reads as down when the user reverses it stays down until it next
+  moves, because the plugin reads the reversed value from the controller's next
+  message. Learn could play the controller's last value again under the new
+  curve.
 - A remap on a controller outside 64 to 69 reads no release that learn takes,
   so a switch there can stay down, and a wheel can stay where it was. Its 0
   can't always stay, because 0 isn't where every controller rests: an

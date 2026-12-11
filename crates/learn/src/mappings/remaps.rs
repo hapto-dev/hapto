@@ -54,7 +54,9 @@ impl Learn {
     /// remap stays reversed when the user teaches it another controller. While
     /// no controller plays it, this does nothing.
     ///
-    /// The plugin reads the reversed value once the controller next moves.
+    /// The plugin reads the reversed value once the controller next moves. So
+    /// a pedal that reads as down when it's reversed stays down until the user
+    /// presses it once.
     ///
     /// # Errors
     ///
