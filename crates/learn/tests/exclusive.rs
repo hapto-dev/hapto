@@ -294,7 +294,7 @@ fn everything_else_stays_unchanged_and_in_order() {
 fn a_pedal_taught_while_it_was_down_still_lifts() {
     let mut rig = rig(1);
     let target = rig.ids[0];
-    for pedal in [64, 66, 67] {
+    for pedal in 64..=69 {
         assert_eq!(read(&mut rig, &[cc(pedal, 127)]), [0]);
         rig.learn.arm(target, Takes::CONTROLLER).expect("known");
         // The release that teaches the pedal reaches the plugin, and so does
@@ -306,12 +306,20 @@ fn a_pedal_taught_while_it_was_down_still_lifts() {
         assert_eq!(rig.value(0), 0.0);
         rig.learn.unmap(target).expect("mapped");
     }
-    rig.map(0, Source::any(Control::Cc(65)));
-    assert_eq!(
-        read(&mut rig, &[cc(65, 0)]),
-        NONE,
-        "no pedal that holds a note"
-    );
+    rig.map(0, Source::any(Control::Cc(70)));
+    assert_eq!(read(&mut rig, &[cc(70, 0)]), NONE, "no footswitch");
+}
+
+#[test]
+fn a_mapped_channel_mode_message_still_reaches_the_plugin() {
+    let mut rig = rig(1);
+    for mode in 120..=127 {
+        // A mapping made by hand, as a project's load makes one.
+        rig.map(0, Source::any(Control::Cc(mode)));
+        let sent = [cc(mode, 127), cc(mode, 0), cc2(mode, u32::MAX)];
+        assert_eq!(read(&mut rig, &sent), [0, 1, 2], "controller {mode}");
+        assert_eq!(rig.value(0), 1.0, "and it moved its target");
+    }
 }
 
 #[test]
@@ -482,13 +490,14 @@ fn removed(event: &Event, mappings: &[Source], armed: Option<Takes>) -> bool {
         return false;
     };
     let control = match voice.message {
-        // A pedal's release, and the controllers that learn can't bind.
+        // A footswitch's release, a channel mode message, and the controllers
+        // that learn can't bind.
         ChannelMessage::ControlChange {
-            controller: 64,
+            controller: 64..=69,
             value: 0,
         }
         | ChannelMessage::ControlChange {
-            controller: 96..=101,
+            controller: 96..=101 | 120..=127,
             ..
         } => return false,
         ChannelMessage::ControlChange { controller, .. } => Control::Cc(controller),
@@ -505,9 +514,7 @@ fn removed(event: &Event, mappings: &[Source], armed: Option<Takes>) -> bool {
                 .channel
                 .is_none_or(|channel| channel == voice.channel)
     });
-    // Learn captures no channel mode message unless its config allows it.
-    let mode = matches!(control, Control::Cc(120..=127));
-    mapped || (!mode && armed.is_some_and(|takes| takes.accepts(control)))
+    mapped || armed.is_some_and(|takes| takes.accepts(control))
 }
 
 proptest! {

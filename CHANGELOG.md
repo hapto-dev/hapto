@@ -413,8 +413,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   that the plugin reads. With it on, an expression pedal that a piano's user
   taught to the output level no longer moves the expression too. Learn removes
   from the block each message that drives a target, and each that it captures
-  while a target is armed. A note-off still reaches the plugin, and so does a
-  pedal that comes up to 0. It's off by default.
+  while a target is armed. A note-off still reaches the plugin, and so do a
+  footswitch that comes up to 0 (controllers 64 to 69) and a channel mode
+  message (120 to 127). It's off by default.
 - A plugin declares the orchestral articulations that it plays on each channel
   through `Plugin::articulations`, as a `hapto_midi::Articulations` of
   variations by `Classification` and subclass, and may change them at run

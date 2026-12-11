@@ -151,9 +151,11 @@ pub struct Config {
     ///   still reaches the plugin.
     /// - A note-off always reaches the plugin, so a note that was held when the
     ///   user taught its key still ends.
-    /// - A pedal's release reaches the plugin if the pedal sends 0 when it's
-    ///   up. So a sustain (64), sostenuto (66) or soft (67) pedal that was
-    ///   down when the user taught it still comes up.
+    /// - A footswitch's release reaches the plugin if the switch sends 0 when
+    ///   it's up. So a sustain pedal, or any other of controllers 64 to 69,
+    ///   that was down when the user taught it still comes up.
+    /// - A channel mode message, 120 to 127, always reaches the plugin, so a
+    ///   panic button that the user taught still ends a hanging note.
     /// - The plugin keeps the last value that it read of any other controller.
     ///   For example, a piano whose expression pedal was at 0 when the user
     ///   taught it stays silent until the user forgets the pedal and moves it.

@@ -177,7 +177,7 @@ comments never cite an id: they state the reason in words, and
 | D139 | [How does a plugin refresh its page's values at each tick, and make them, without a line of its own for each? (U7, D106, D128)](#d139-values-that-skip-equal-writes) | With `Value::set_if_changed`, which writes a value only if it differs from the one held, under one lock. An equal value is no write, so it moves no change count, keeps the origin, records nothing for undo and posts nothing. And with `ValueFields::new`, which the derive writes and which makes a struct whose values all have defaults. | to confirm |
 | D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
 | D141 | [How does a plugin give its processor something large that a worker thread loaded, such as a sample, while the processor plays? (D9, D127)](#d141-values-that-the-plugin-hands-its-processor) | Through a `Handoff<T>`, which `Parts::handoff` returns. Its `send` hands over a value from any thread but audio, and each activation's processor takes the newest from a `HandoffReceiver<T>` of its own, which it plays through `&mut T`. The audio thread never drops a value, and Hapto frees one that was replaced at the next tick. A value outlives the activation, unless the plugin clears it. | to confirm |
-| D142 | [Can a plugin keep a learned controller out of the MIDI that it reads? (L5)](#d142-a-learned-controller-and-the-plugins-midi) | Yes, with `Config::exclusive`, which is off by default. Before the processor reads a block, learn then removes each message that a mapping matches, and each that it captures while a target is armed. A note-off still reaches the processor, and so does a pedal that comes up to 0. | to confirm |
+| D142 | [Can a plugin keep a learned controller out of the MIDI that it reads? (L5)](#d142-a-learned-controller-and-the-plugins-midi) | Yes, with `Config::exclusive`, which is off by default. Before the processor reads a block, learn then removes each message that a mapping matches, and each that it captures while a target is armed. A note-off still reaches the processor, and so do a footswitch that comes up to 0 and a channel mode message. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -7719,11 +7719,18 @@ of `Config` is.
 - **What stays.** Everything else stays, in its order, such as SysEx, per-note
   controllers and note-offs. A note-off stays because a note that was held when
   its key was mapped would otherwise never end.
-- **A pedal's release.** The sustain (64), sostenuto (66) or soft (67) pedal at
-  0 stays too, even when it drives a target, because a pedal that was down when
-  the user taught it would otherwise stay down. A release does nothing in a
-  plugin whose pedal is up, so learn doesn't track which pedals are down. It
-  removes every other value, because a piano plays a half-pressed pedal.
+- **A footswitch's release.** A footswitch at 0 stays too, even when it drives
+  a target, because one that was down when the user taught it would otherwise
+  stay down. The footswitches are controllers 64 to 69: the sustain pedal,
+  portamento, the sostenuto and soft pedals, legato and hold 2. A release does
+  nothing in a plugin whose switch is up, so learn doesn't track which are
+  down. It removes every other value, because a piano plays a half-pressed
+  pedal.
+- **A channel mode message.** Controllers 120 to 127, such as All Notes Off,
+  stay too, because a panic button that the user taught must still end a
+  hanging note. Learn captures none of them unless the plugin turns
+  `reserve_channel_mode` off, but a mapping made by hand, or loaded with a
+  project, may listen to one.
 - **The block after the poll.** Learn removes the taught controller from every
   block, because the poll publishes its mapping before it disarms, and a block
   reads the arm before the mappings.
@@ -7737,7 +7744,7 @@ Open:
 - The plugin keeps the last value that it read of a controller before the user
   taught it. So an expression pedal taught while it's at 0 leaves a piano
   silent. Learn could send the plugin the controller's resting value as it maps
-  it, which would also replace the rule for pedals.
+  it, which would also replace the rule for footswitches.
 - A pedal that rests above 0 stays down if it was down when the user taught it.
 - A plugin whose processor learns controllers of its own, as a piano's may for
   its pedals, can't learn one that already drives a target, because the
@@ -7753,9 +7760,10 @@ Open:
   plays the key again under another id, learn removes the new note-on, and the
   new note-off then ends the held note.
 
-To confirm, the choice made beyond the owners':
+To confirm:
 
-- a pedal's release that stays
+- the messages that always stay, a footswitch's release and the channel mode
+  messages
 
 **Alternatives.** It could have been on by default, but then a plugin's own MIDI
 code would lose messages that the plugin never asked to lose. A plugin could

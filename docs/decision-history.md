@@ -2741,6 +2741,12 @@ While it was built, two orders changed, because a block that ran in between let
 the controller through. The poll had disarmed before it published the new
 mapping, and a block had read the mappings before the arm.
 
+A review on 2026-12-11 changed which messages always stay. The build kept the
+release of the sustain, sostenuto and soft pedals. A portamento, legato or hold
+2 footswitch could stick on in the same way, so the rule now covers controllers
+64 to 69. And a panic button that the user had taught no longer ended a hanging
+note, so the channel mode messages stay as well.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

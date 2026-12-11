@@ -154,7 +154,7 @@ impl LearnAudio {
                         return true;
                     };
                     let used = offers.captures(&message) || table.matches(&message);
-                    !used || releases_a_pedal(&message)
+                    !used || always_stays(&message)
                 });
             }
         });
@@ -172,10 +172,17 @@ impl LearnAudio {
     }
 }
 
-/// Returns whether `message` is the sustain (64), sostenuto (66) or soft (67)
-/// pedal at 0. Learn never removes it, because a plugin that read the pedal as
-/// down would hold it down for good.
-fn releases_a_pedal(message: &Message) -> bool {
-    matches!(message.control, Control::Cc(64 | 66 | 67))
-        && matches!(message.value, Value::Seven(0) | Value::ThirtyTwo(0))
+/// Returns whether learn leaves `message` in the block though it used it.
+///
+/// - A footswitch at 0, which is controllers 64 to 69: the sustain pedal,
+///   portamento, the sostenuto and soft pedals, legato and hold 2. A plugin
+///   that read one as down would keep it down for good.
+/// - A channel mode message, 120 to 127, such as All Notes Off. A plugin that
+///   never read it would leave a hanging note sounding.
+fn always_stays(message: &Message) -> bool {
+    match message.control {
+        Control::Cc(64..=69) => matches!(message.value, Value::Seven(0) | Value::ThirtyTwo(0)),
+        Control::Cc(120..=127) => true,
+        _ => false,
+    }
 }
