@@ -82,6 +82,7 @@ use crate::faults::{Fault, Faults, report_refused_declarations};
 use crate::handle;
 use crate::layout::Width;
 use crate::mailbox::Mailbox;
+use crate::midi_sender::MidiInbox;
 use crate::{
     Driver, LoadError, MAX_EVENTS, MAX_FRAMES, Parts, Plugin, SavedState, Tail, first_width, widths,
 };
@@ -500,6 +501,9 @@ pub(crate) struct Engine<P: Plugin, H> {
     /// What other threads send to the instance's main thread, which a release
     /// closes on every path.
     mailbox: Arc<Mailbox>,
+    /// The MIDI that the plugin sent to its own processor, which waits for
+    /// the next block.
+    midi_inbox: Arc<MidiInbox>,
     audio: AudioSlot<Option<Active<P::Processor>>>,
     main: MainThread<Main<P, H>>,
 }
@@ -585,6 +589,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let set = Arc::clone(parts.set());
         let saved = Arc::clone(parts.saved());
         let mailbox = Arc::clone(parts.mailbox());
+        let midi_inbox = Arc::clone(parts.midi_inbox());
+        midi_inbox.hand_to_engine();
         let driver = Driver::of(&parts);
         let drain = set
             .take_host_event_drain()
@@ -639,6 +645,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             timer_handle: Mutex::new(None),
             automation: AudioSlot::new(automation),
             mailbox,
+            midi_inbox,
             audio: AudioSlot::new(None),
             main: bind(main),
         });
@@ -868,7 +875,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             .on_thread
             .as_ref()
             .and_then(|on_thread| on_thread.driver.learn_audio());
-        let previous = install(&self.audio, &self.reset, audio, main.upgrade.take());
+        let previous = install(
+            &self.audio,
+            &self.reset,
+            &self.midi_inbox,
+            audio,
+            main.upgrade.take(),
+        );
         self.answers.set_layout(layout);
         main.active.set(true);
         if let Some(previous) = previous {
@@ -947,6 +960,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
         main.ticking.set(true);
         let _ticking = Clear(&main.ticking);
+        self.midi_inbox.tick();
         match main.plugin.try_borrow_mut() {
             Ok(mut plugin) => {
                 // First, so that the plugin's code reads what the page shows.

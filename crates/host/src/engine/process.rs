@@ -32,6 +32,7 @@ use super::{Engine, HostLink, Points, Setup};
 use crate::boundary::{AudioSlot, Channels, FlushDenormals};
 use crate::faults::Fault;
 use crate::layout::Width;
+use crate::midi_sender::MidiInbox;
 use crate::{Audio, Block, Event, EventList, Plugin, ProcessSetup, Processor, Status};
 
 /// The longest SysEx, in data bytes, that the engine's decoder joins, and that
@@ -587,6 +588,19 @@ fn keep<R>(audio: &mut Active<R>, midi: impl FnOnce(&mut MidiIn<'_>)) {
     }
 }
 
+/// Adds what the plugin sent to its own processor to the block's `events`, at
+/// frame 0 and ahead of the host's MIDI, and returns how many SysEx were lost
+/// on the way.
+fn add_sent(inbox: &MidiInbox, events: &mut EventList) -> u32 {
+    let host_events = events.as_slice().len();
+    let lost = inbox.take(|event| events.push(event));
+    events.add_dropped(lost.messages);
+    // The host's events were pushed first, so this moves them after the sent
+    // ones.
+    events.as_mut_slice().rotate_left(host_events);
+    lost.sysex
+}
+
 /// What a block found in the audio slot.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Held<T> {
@@ -662,9 +676,13 @@ impl PendingReset {
 /// after the activation still finds the number or the bank that the host's
 /// MIDI 1.0 selected before it. The upgrade moves while the slot is held, so
 /// no block runs on the new processor without it.
+///
+/// What the plugin sent to the processor before, through `inbox`, is dropped
+/// while the slot is held, because only its holder may empty the inbox.
 pub(super) fn install<R>(
     slot: &AudioSlot<Option<Active<R>>>,
     reset: &PendingReset,
+    inbox: &MidiInbox,
     mut audio: Active<R>,
     kept: Option<Upgrade>,
 ) -> Option<Active<R>> {
@@ -673,6 +691,7 @@ pub(super) fn install<R>(
     }
     let mut held = slot.hold();
     reset.0.store(false, Ordering::Release);
+    inbox.clear();
     if let Some(previous) = held.as_mut() {
         std::mem::swap(&mut audio.upgrade, &mut previous.upgrade);
     }
@@ -698,6 +717,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// - `midi` hands over the host's MIDI, which is upgraded as it arrives,
     ///   and learn's audio side runs over it if the plugin's parts have learn
     ///   on.
+    /// - What the plugin sent to its own processor goes ahead of that MIDI.
     /// - The processor runs, in pieces if the block is longer than the
     ///   activation promised.
     /// - `sent` gets the MIDI that the processor sent, at the block's frames,
@@ -800,7 +820,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 return Outcome::Silent;
             }
             // SAFETY: this function's contract.
-            let status = unsafe { pieces(audio, frames, inputs, outputs) };
+            let status = unsafe { pieces(audio, &self.midi_inbox, frames, inputs, outputs) };
             self.blocks.played();
             // `sent` is the exporter's code too. The block has already
             // played, so a panic in it is counted and the block stands.
@@ -828,10 +848,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 /// wait for the second half of a 14-bit pair. In a block that plays in
 /// pieces, a controller in a later piece applies from the block's start.
 ///
-/// The block's MIDI is decoded once, after learn, and each piece gets the
-/// messages and packets that fall in it, at frames from its own start. A
-/// message past the block's end plays at the last frame of the last piece,
-/// because dropping it could lose a note-off and leave a note hanging.
+/// What the plugin sent through `inbox` joins the block's events after learn,
+/// so playing the page's keys never teaches one to a parameter.
+///
+/// The block's MIDI is then decoded once, and each piece gets the messages
+/// and packets that fall in it, at frames from its own start. A message past
+/// the block's end plays at the last frame of the last piece, because
+/// dropping it could lose a note-off and leave a note hanging.
 ///
 /// The first piece also reports the block's drops, which were lost before
 /// any piece ran, at unknown frames. It is the earliest that a processor can
@@ -849,6 +872,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 /// As [`Engine::process`].
 unsafe fn pieces<R: Processor>(
     audio: &mut Active<R>,
+    inbox: &MidiInbox,
     frames: usize,
     inputs: &[*mut f32],
     outputs: &[*mut f32],
@@ -867,8 +891,9 @@ unsafe fn pieces<R: Processor>(
     if let Some(learn) = learn {
         learn.process(events);
     }
+    let sysex_lost = add_sent(inbox, events);
     midi.read(events, frames);
-    midi.add_sysex_dropped(*sysex_dropped);
+    midi.add_sysex_dropped(sysex_dropped.saturating_add(sysex_lost));
     out_events.clear();
     let mut status = Status::Continue;
     let mut offset = 0;
@@ -927,9 +952,12 @@ mod loom_models {
 
     use std::num::NonZeroUsize;
 
+    use hapto_midi::{Key, NoteOn};
+
     use super::{Active, Held, PendingReset, install, run_held};
     use crate::boundary::AudioSlot;
     use crate::layout::Width;
+    use crate::midi_sender::{MidiInbox, MidiSender};
 
     /// A processor that says which activation built it.
     #[derive(Debug)]
@@ -997,13 +1025,55 @@ mod loom_models {
                 asked.ask();
                 held
             });
-            let old = install(&slot, &reset, audio(2).expect("built"), None);
+            let built = audio(2).expect("built");
+            let old = install(&slot, &reset, &MidiInbox::default(), built, None);
             let held = block.join().expect("the audio thread");
 
             assert_eq!(old.map(|old| old.processor.0), Some(1));
             if held == Held::Ran(2) {
                 assert!(reset.take(), "the reset asked after the new one ran");
             }
+        });
+    }
+
+    /// A block that takes what the plugin sent races an activation that drops
+    /// it. Whatever the interleaving, a block on the first processor takes
+    /// both of the notes sent before, because the activation empties the
+    /// inbox only once it holds the slot, and one on the new processor takes
+    /// neither. Either way the inbox still hands over what is sent after.
+    #[test]
+    fn loom_an_activation_empties_the_inbox_while_no_block_takes_from_it() {
+        loom::model(|| {
+            let slot = Arc::new(AudioSlot::new(audio(1)));
+            let inbox = std::sync::Arc::new(MidiInbox::default());
+            let sender = MidiSender::new(&inbox, 1);
+            let send_two = || {
+                for key in [Key::C4, Key::A4] {
+                    sender.send(NoteOn::new(key, 1.0));
+                }
+            };
+            let take = |inbox: &MidiInbox| {
+                let mut taken = 0;
+                inbox.take(|_| taken += 1);
+                taken
+            };
+            send_two();
+            let (audio_side, blocks) = (Arc::clone(&slot), std::sync::Arc::clone(&inbox));
+            let block = loom::thread::spawn(move || {
+                run_held(&audio_side, |audio: &mut Active<Built>| {
+                    (audio.processor.0, take(&blocks))
+                })
+            });
+            let reset = PendingReset::new();
+            install(&slot, &reset, &inbox, audio(2).expect("built"), None);
+            let held = block.join().expect("the audio thread");
+
+            assert!(
+                matches!(held, Held::Ran((1, 2) | (2, 0)) | Held::Idle),
+                "{held:?}"
+            );
+            send_two();
+            assert_eq!(take(&inbox), 2, "what is sent after the activation");
         });
     }
 }

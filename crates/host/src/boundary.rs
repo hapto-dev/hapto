@@ -26,9 +26,6 @@ mod channels;
 // make at run time.
 #[cfg(all(target_os = "macos", hapto_editor))]
 mod classes;
-// The Audio Units exporter's MIDI queue, which its unit tests and loom model
-// build on every system.
-#[cfg(any(hapto_au, loom, test))]
 pub(crate) mod queue;
 mod system_menu;
 mod window;

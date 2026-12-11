@@ -398,6 +398,14 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `@hapto/page` has `useFalling(level, rate)`, which lets a meter rise at once
   and fall gradually.
 - `hapto_audio::Audio::peaks` returns each channel's peak, for a level meter.
+- `hapto_host::MidiSender`, which a plugin gets from `Parts::midi_sender`,
+  sends MIDI to the plugin's own processor, so a keyboard on its page plays
+  notes. The processor reads them in `block.midi`, at frame 0 of the next block
+  and ahead of the host's own MIDI, in every format. MIDI learn doesn't read
+  them, and the host doesn't record them. Each packet's origin is
+  `hapto_ump::Origin::Plugin`, which tells it from the host's.
+  `Driver::sent_midi` takes what was sent, for a test with no host.
+- `hapto_midi::NoteOff::new` makes a note-off from a key and a velocity.
 - A plugin declares the orchestral articulations that it plays on each channel
   through `Plugin::articulations`, as a `hapto_midi::Articulations` of
   variations by `Classification` and subclass, and may change them at run

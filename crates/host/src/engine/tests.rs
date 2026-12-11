@@ -183,6 +183,8 @@ trait Shell {
     const ROUTES_CONTROLLERS: bool;
     /// A block of 8 frames of `input` in place; the left channel after it.
     fn play(&mut self, input: f32) -> [f32; 8];
+    /// A silent block of 8 frames, with the host's note-on of C4 at the first.
+    fn play_c4(&mut self);
     /// A write of the gain through the host's controller.
     fn write(&mut self, normalized: f64);
     fn gain(&self) -> f64;
@@ -268,6 +270,20 @@ impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
         let block = &mut [&mut left[..], &mut right[..]];
         assert_eq!(self.process_in_place(block, 8, &[]), Ok(()));
         left
+    }
+
+    fn play_c4(&mut self) {
+        let (mut left, mut right) = ([0.0; 8], [0.0; 8]);
+        let block = &mut [&mut left[..], &mut right[..]];
+        let c4 = crate::vst3::BusEvent::NoteOn {
+            offset: 0,
+            channel: 0,
+            pitch: 60,
+            velocity: 1.0,
+            tuning: 0.0,
+            id: 1,
+        };
+        assert_eq!(self.process_events(block, 8, &[c4], &[]), Ok(()));
     }
 
     fn write(&mut self, normalized: f64) {
@@ -364,6 +380,20 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
         left
     }
 
+    fn play_c4(&mut self) {
+        let c4 = crate::cabi::HaptoPacket {
+            frame: 0,
+            words: [0x4090_3C00, 0xFFFF_0000, 0, 0],
+        };
+        let midi = crate::cabi::MidiBlock {
+            midi_in: &[c4],
+            midi_out: &mut [],
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        self.process_with_midi(&mut [&mut [0.0; 8], &mut [0.0; 8]], 8, midi);
+    }
+
     fn write(&mut self, normalized: f64) {
         self.set(0, normalized);
     }
@@ -448,6 +478,11 @@ impl<P: Plugin> Shell for crate::au::TestHost<P> {
     fn play(&mut self, input: f32) -> [f32; 8] {
         self.set_input(input);
         left_as_played(self.render(8, 2))
+    }
+
+    fn play_c4(&mut self) {
+        assert_eq!(self.midi([0x90, 60, 127], 0), Ok(()));
+        self.play(0.0);
     }
 
     fn write(&mut self, normalized: f64) {
@@ -589,6 +624,7 @@ macro_rules! through_every_shell {
 mod before_activation;
 mod handoff;
 mod live_values;
+mod sent_midi;
 mod told;
 
 through_every_shell!(

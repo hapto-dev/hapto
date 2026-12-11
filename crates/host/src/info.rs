@@ -242,7 +242,8 @@ pub struct PluginInfo {
     /// stereo, and refuses to build a plugin that offers a wider one. The C
     /// interface takes any width up to [`MAX_CHANNELS`].
     pub layouts: &'static [Width],
-    /// Whether it takes MIDI input (for MIDI learn, or notes).
+    /// Whether it takes MIDI input (for MIDI learn, or notes). A
+    /// [`MidiSender`](crate::MidiSender) needs it too.
     ///
     /// The C interface and the VST3 exporter take it from their host, and the
     /// standalone app from the computer's inputs. VST3 uses a hidden proxy

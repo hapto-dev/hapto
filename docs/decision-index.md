@@ -2961,6 +2961,26 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/engine/tests/handoff.rs`: module, `a_processor_plays_a_value_from_the_block_after_the_send`, `a_tick_frees_the_value_that_the_processor_replaced`, `a_deactivation_frees_the_value_that_the_processor_replaced`, `a_value_plays_on_after_a_deactivation_and_an_activation`, `a_value_sent_while_inactive_plays_once_active`, `a_value_plays_on_after_an_activation_while_active`, `a_value_cleared_plays_no_more_and_the_tick_frees_it`, `the_last_value_is_freed_as_the_instance_ends`, `a_value_whose_drop_panics_is_one_fault`, `a_tick_of_an_instance_bound_to_no_thread_frees_the_value_replaced_too`
 - test `crates/host/tests/alloc_gate.rs`: `a_processor_s_take_of_a_value_handed_to_it_does_not_allocate`, `an_idle_tick_of_a_plugin_s_parts_does_not_allocate`
 
+### D136. MIDI from a plugin to its own processor
+
+[Record section](decisions.md#d136-midi-from-a-plugin-to-its-own-processor)
+
+- `crates/host/src/midi_sender.rs`: module, `ROOM`, `LATE_TICKS`, `MidiSender`, `MidiSender::send`, `MidiInbox`, `MidiInbox::hand_to_engine`, `MidiInbox::push`, `MidiInbox::lose`, `MidiInbox::clear`, `MidiInbox::take`, `Lost`, `is_note_on`
+- `crates/host/src/parts.rs`: `Parts::midi_sender`, `Parts::midi_inbox`, `Driver::sent_midi`
+- `crates/host/src/boundary/queue.rs`: module, `Queue::push_whole`, `Queue::claim`, `Queue::drain`
+- `crates/host/src/engine/process.rs`: `add_sent`, `install`, `pieces`
+- `crates/host/src/engine/mod.rs`: `Engine::build`, `Engine::tick`
+- `crates/ump/src/lib.rs`: `Origin::Plugin`
+- `crates/midi/src/message.rs`: `NoteOff::new`
+- test `crates/host/src/engine/tests/sent_midi.rs`: module, `what_a_plugin_sends_lands_at_frame_0_of_the_next_block_ahead_of_the_host_s_midi`, `an_activation_drops_what_was_sent_before_it_ends`, `a_block_after_half_a_second_without_one_drops_the_note_ons_that_wait`, `a_reset_leaves_what_was_sent_before_it`, `a_driver_takes_no_sent_midi_from_a_plugin_that_a_host_runs`, `a_block_before_the_first_message_sent_counts_as_one`, `what_a_plugin_sends_waits_through_a_block_of_no_frames`, `what_a_plugin_sends_itself_and_passes_on_goes_out_through_vst3`, `what_a_plugin_sends_itself_and_passes_on_goes_out_through_the_c_interface`, `what_a_plugin_sends_lands_ahead_of_the_app_s_midi_and_goes_out_with_it`
+- test `crates/host/src/engine/process/tests.rs`: `what_the_plugin_sends_is_in_the_first_piece_ahead_of_the_block_s_own_events`, `learn_reads_nothing_that_the_plugin_sends`, `sent_messages_that_find_no_room_are_in_the_block_s_drops`
+- test `crates/host/src/engine/process.rs`: `loom_an_activation_empties_the_inbox_while_no_block_takes_from_it`
+- test `crates/host/src/midi_sender.rs`: `a_message_that_finds_no_room_is_lost_whole_and_counted_once`, `what_found_no_room_before_an_activation_is_not_counted_after_it`, `a_sysex_waits_whole`, `a_clone_on_another_thread_sends_to_the_same_processor`, `a_message_on_a_group_past_the_plugin_s_is_dropped_and_a_debug_build_says_so`, `a_send_on_the_audio_thread_panics`
+- test `crates/host/src/boundary/queue.rs`: `packets_pushed_whole_go_in_together_or_not_at_all`, `packets_pushed_whole_go_round_the_end_of_the_slots`, `a_drain_stops_at_what_was_pushed_before_it_began`
+- test `crates/host/src/boundary/loom_models.rs`: `loom_packets_pushed_whole_come_out_of_one_drain_side_by_side`, `loom_packets_pushed_whole_into_a_full_queue_go_in_together_or_not_at_all`
+- test `crates/host/tests/plugin.rs`: `a_midi_sender_is_refused_to_a_plugin_that_takes_no_midi`, `a_midi_sender_sends_on_each_group_that_the_plugin_declares_and_no_other`
+- test `crates/host/tests/alloc_gate.rs`: `a_block_with_what_the_plugin_sent_does_not_allocate`
+
 ## The page
 
 ### B1. The page seeds after subscribing

@@ -148,6 +148,7 @@ mod info;
 pub mod ipc;
 mod mailbox;
 mod menu;
+mod midi_sender;
 mod parts;
 mod plugin;
 mod spans;
@@ -521,6 +522,7 @@ pub use hapto_midi::{Message, Midi, MidiOut, Span, Spans};
 pub use info::{AuCodes, Category, Feature, NoteController, PluginInfo};
 #[doc(hidden)]
 pub use info::{check_info, first_width, widths};
+pub use midi_sender::MidiSender;
 pub use parts::{Driver, Maker, Parts};
 pub use plugin::{Plugin, Processor, Tail};
 pub use state::{LoadError, MAX_STATE_BYTES, STATE_VERSION, SavedState};

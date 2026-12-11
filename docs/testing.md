@@ -274,6 +274,7 @@ thread until its guard drops. These assert the mark is absent:
   `Session`, `Load::restore`, the load hold that undo replays take, a
   `PluginHandle`'s sends, a `Handoff`'s calls, and a `Channel`'s sends, its
   `is_closed` until its page is gone and its last clone's drop);
+- a `MidiSender`'s send, which allocates;
 - the handles a set hands out once (`ParamSet::take_ui`,
   `ParamSet::take_host_event_drain`);
 - the drops of `AudioParams`, `LearnAudio`, `HostEventDrain`, `LiveWriter`,
@@ -298,7 +299,8 @@ process path,
 automation walk and channel staging (`crates/host/src/boundary/channels.rs`),
 the VST3 exporter's MIDI in and out, its note expressions, its pool and a
 note's attributes, the Audio Units exporter's render
-(`crates/host/src/au/render.rs`) and MIDI queue
+(`crates/host/src/au/render.rs`), a plugin's MIDI to its own processor
+(`crates/host/src/midi_sender.rs`), the queue of MIDI from other threads
 (`crates/host/src/boundary/queue.rs`), a plugin's handoffs
 (`crates/host/src/handoff.rs`), the MIDI crate's decoder, block lists and
 encoder, the devices crate's rings, reader and writer, and the example EQ's
@@ -524,6 +526,10 @@ Two tools cover what real threads cannot make happen on demand:
   - the exporters' reset request: a reset asked once a block ran on the
     processor an activation installs is kept, since the activation clears the
     old request while it holds the slot (`crates/host/src/engine/process.rs`);
+  - the inbox of what a plugin sends to its own processor: an activation empties
+    it while it holds the slot, so a block on the old processor takes all of
+    what was sent before and one on the new processor takes none, and the inbox
+    works on (`crates/host/src/engine/process.rs`);
   - the exporters' main-thread state bound to no thread: a tick that tries once
     and a call that waits by trying again never touch it at once. The call
     borrows it a second time inside its loan and lets the outer loan go first.
@@ -547,11 +553,15 @@ Two tools cover what real threads cannot make happen on demand:
     first entry pushed after what found no room, or once the ring is empty if
     nothing came after, and a device's close after every packet it pushed
     (`crates/midi-devices/src/ring.rs`);
-  - the Audio Units exporter's MIDI queue, which two producers fill while a
-    render drains it. Each packet that fits comes out once and whole, a
-    producer's packets stay in order, and what found no room is counted
-    (`crates/host/src/boundary/queue.rs`,
-    `crates/host/src/boundary/loom_models.rs`).
+  - the queue that an Audio Units host's MIDI and a plugin's own wait in,
+    which two producers fill while the audio thread drains it. Each packet that
+    fits comes out once and whole, a producer's packets stay in order, and what
+    found no room is counted (`crates/host/src/boundary/queue.rs`,
+    `crates/host/src/boundary/loom_models.rs`);
+  - the same queue given the packets of one message: they come out of one drain
+    side by side, with another producer pushing meanwhile. Into a full queue
+    that a drain empties meanwhile, they all go in or none does, and what
+    waited still comes out (`crates/host/src/boundary/loom_models.rs`).
 
   Both sides of the ring's models run on threads of their own. A model whose
   own thread read while a spawned one pushed ran in one interleaving only, so

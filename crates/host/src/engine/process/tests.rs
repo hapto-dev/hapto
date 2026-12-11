@@ -2,6 +2,8 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use hapto_learn::{Config, Control, Learn, Learned, Mapping, Source, Takes};
+use hapto_midi::controller::{MOD_WHEEL, VOLUME};
+use hapto_midi::{Channel, Group, Key, Message, NoteOn};
 use hapto_params::{Kind, ParamDecl, ParamId, ParamSet};
 use hapto_ump::{
     Attribute, ChannelMessage, ChannelVoice, EventList, Midi1Message, Midi1Voice, Origin, Upgrade,
@@ -9,7 +11,8 @@ use hapto_ump::{
 
 use super::{Active, Rank, Role, ends_a_sound, fill, keep, pieces};
 use crate::layout::{AnyLayout, Width};
-use crate::{Block, Event, Processor, Status};
+use crate::midi_sender::{MidiInbox, MidiSender};
+use crate::{Block, Event, MAX_EVENTS, Processor, Status};
 
 /// What one piece handed the processor: its frames, each event's offset and
 /// tag, and the drops its list reported.
@@ -80,7 +83,7 @@ fn each_piece_gets_its_own_events_and_what_it_sends_lands_at_the_block_s_frames(
         audio.events.push(note(offset, tag));
     }
     // SAFETY: a layout of no channels, so no buffer is read or written.
-    let status = unsafe { pieces(&mut audio, 150, &[], &[]) };
+    let status = unsafe { pieces(&mut audio, &MidiInbox::default(), 150, &[], &[]) };
     assert_eq!(status, Status::Continue);
 
     let piece = |frames, events: &[(u32, u32)], dropped| Piece {
@@ -110,10 +113,10 @@ fn a_block_of_one_piece_hands_its_events_on_and_the_next_starts_clean() {
     audio.events.push(note(5, 1));
     audio.events.push(note(80, 2));
     // SAFETY: as above.
-    unsafe { pieces(&mut audio, 32, &[], &[]) };
+    unsafe { pieces(&mut audio, &MidiInbox::default(), 32, &[], &[]) };
     audio.events.clear();
     // SAFETY: as above.
-    unsafe { pieces(&mut audio, 16, &[], &[]) };
+    unsafe { pieces(&mut audio, &MidiInbox::default(), 16, &[], &[]) };
 
     assert_eq!(
         audio.processor.pieces,
@@ -200,7 +203,7 @@ fn a_learned_controller_is_written_before_the_processor_reads_in_its_own_block()
         .expect("mapped");
     audio.events.push(upgraded_cc(10, 7, 127));
     // SAFETY: a layout of no channels, so no buffer is read or written.
-    unsafe { pieces(&mut audio, 32, &[], &[]) };
+    unsafe { pieces(&mut audio, &MidiInbox::default(), 32, &[], &[]) };
 
     assert_eq!(
         audio.processor.pieces,
@@ -217,7 +220,7 @@ fn a_controller_in_a_later_piece_is_read_by_every_piece_of_its_block() {
         .expect("mapped");
     audio.events.push(upgraded_cc(100, 7, 127));
     // SAFETY: as above.
-    unsafe { pieces(&mut audio, 150, &[], &[]) };
+    unsafe { pieces(&mut audio, &MidiInbox::default(), 150, &[], &[]) };
 
     assert_eq!(
         audio.processor.pieces,
@@ -233,7 +236,7 @@ fn a_controller_a_block_brings_while_a_target_is_armed_is_learned_at_the_next_po
     learn.arm(gain, Takes::CONTROLLER).expect("a target");
     audio.events.push(upgraded_cc(0, 74, 64));
     // SAFETY: as above.
-    unsafe { pieces(&mut audio, 16, &[], &[]) };
+    unsafe { pieces(&mut audio, &MidiInbox::default(), 16, &[], &[]) };
 
     assert!(
         matches!(learn.poll(), Some(Learned::Mapped { .. })),
@@ -243,6 +246,89 @@ fn a_controller_a_block_brings_while_a_target_is_armed_is_learned_at_the_next_po
         learn.mapping(gain).map(|mapping| mapping.source.control),
         Some(Control::Cc(74))
     );
+}
+
+/// Returns an inbox and a sender into it.
+fn inbox() -> (Arc<MidiInbox>, MidiSender) {
+    let inbox = Arc::default();
+    let sender = MidiSender::new(&inbox, 1);
+    (inbox, sender)
+}
+
+#[test]
+fn what_the_plugin_sends_is_in_the_first_piece_ahead_of_the_block_s_own_events() {
+    let mut audio = audio();
+    let (inbox, sender) = inbox();
+    for velocity in [0.25, 0.5] {
+        sender.send(NoteOn::new(Key::C4, velocity));
+    }
+    for (offset, tag) in [(0, 1), (10, 2), (70, 3)] {
+        audio.events.push(note(offset, tag));
+    }
+    // SAFETY: a layout of no channels, so no buffer is read or written.
+    unsafe { pieces(&mut audio, &inbox, 100, &[], &[]) };
+
+    let events = audio.events.as_slice();
+    let origins: Vec<Origin> = events.iter().map(|event| event.origin).collect();
+    let (plugin, host) = (Origin::Plugin, Origin::Midi2);
+    assert_eq!(origins, [plugin, plugin, host, host, host]);
+    // The sent notes are MIDI 2.0's, with the velocity in the second word.
+    let velocities = events.iter().map(|event| event.words[1] >> 24);
+    assert_eq!(velocities.collect::<Vec<u32>>(), [0x40, 0x80, 0, 0, 0]);
+    let pieces = audio.processor.pieces.iter().map(|piece| &piece.events[..]);
+    let pieces: Vec<&[(u32, u32)]> = pieces.collect();
+    assert_eq!(pieces, [&[(0, 0), (0, 0), (0, 1), (10, 2)][..], &[(6, 3)]]);
+}
+
+#[test]
+fn learn_reads_nothing_that_the_plugin_sends() {
+    let (mut learn, mut audio, gain) = learning();
+    let (inbox, sender) = inbox();
+    let (group, channel) = (Group::FIRST, Channel::FIRST);
+    learn
+        .map(gain, Mapping::new(Source::any(Control::Cc(7))))
+        .expect("mapped");
+    sender.send(VOLUME.message(group, channel, 1.0));
+    // SAFETY: as above.
+    unsafe { pieces(&mut audio, &inbox, 16, &[], &[]) };
+    assert_eq!(
+        audio.processor.pieces,
+        [(0.0, 1)],
+        "the controller, which didn't move the gain"
+    );
+
+    audio.events.clear();
+    learn
+        .arm(gain, Takes::CONTROLLER | Takes::NOTE)
+        .expect("a target");
+    sender.send(MOD_WHEEL.message(group, channel, 0.5));
+    sender.send(NoteOn::new(Key::C4, 1.0));
+    // SAFETY: as above.
+    unsafe { pieces(&mut audio, &inbox, 16, &[], &[]) };
+    assert_eq!(audio.processor.pieces.last(), Some(&(0.0, 2)));
+    assert!(learn.poll().is_none(), "neither was learned");
+}
+
+#[test]
+fn sent_messages_that_find_no_room_are_in_the_block_s_drops() {
+    let mut audio = audio();
+    let (inbox, sender) = inbox();
+    // The inbox has room for all but two, and the block for six packets.
+    for _ in 0..MAX_EVENTS + 2 {
+        sender.send(NoteOn::new(Key::C4, 1.0));
+    }
+    sender.send(Message::SysEx {
+        group: Group::FIRST,
+        data: &[1],
+    });
+    audio.events.push(note(5, 1));
+    // SAFETY: as above.
+    unsafe { pieces(&mut audio, &inbox, 16, &[], &[]) };
+    let midi = audio.midi.midi();
+    let dropped = midi.dropped();
+    assert_eq!(midi.packets().len(), 6, "five sent, and the host's own");
+    assert_eq!(dropped.messages, 2 + MAX_EVENTS as u64 - 5);
+    assert_eq!(dropped.sysex, 1);
 }
 
 /// A MIDI 1.0 control change at `offset`, as a host sends it.
@@ -429,7 +515,7 @@ fn what_a_piece_sends_past_its_end_goes_at_its_last_frame() {
     let max_frames = NonZeroUsize::new(4).expect("not 0");
     let mut audio = Active::around(Late, Width::new(0, 0), max_frames, 0, 4, 16);
     // SAFETY: a layout of no channels, so no buffer is read or written.
-    let status = unsafe { pieces(&mut audio, 10, &[], &[]) };
+    let status = unsafe { pieces(&mut audio, &MidiInbox::default(), 10, &[], &[]) };
     assert_eq!(status, Status::Continue);
     let sent: Vec<_> = audio.out_events.as_slice().iter().map(tagged).collect();
     assert_eq!(
@@ -485,7 +571,7 @@ fn what_a_processor_sends_on_a_group_past_the_plugin_s_is_dropped_and_a_debug_bu
     let mut audio = Active::around(Second, Width::new(0, 0), max_frames, 0, 4, 1);
     let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // SAFETY: a layout of no channels, so no buffer is read or written.
-        unsafe { pieces(&mut audio, 4, &[], &[]) }
+        unsafe { pieces(&mut audio, &MidiInbox::default(), 4, &[], &[]) }
     }));
     assert_eq!(played.is_err(), cfg!(debug_assertions));
     if let Err(panic) = played {

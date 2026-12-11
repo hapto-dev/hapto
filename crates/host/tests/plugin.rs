@@ -400,6 +400,54 @@ fn learn_is_refused_to_a_plugin_that_takes_no_midi() {
 }
 
 #[test]
+#[should_panic(expected = "a MIDI sender needs MIDI input")]
+fn a_midi_sender_is_refused_to_a_plugin_that_takes_no_midi() {
+    let (_, parts) = Parts::for_plugin::<Minimal>().expect("valid declarations");
+    parts.midi_sender();
+}
+
+/// A [`Listening`] on two groups of MIDI.
+struct TwoGroups;
+
+impl Plugin for TwoGroups {
+    const INFO: PluginInfo = PluginInfo {
+        midi_groups: 2,
+        ..Listening::INFO
+    };
+    type Params = OnParams;
+    type Processor = Silent;
+
+    fn new(_: OnParams, _: Parts) -> Self {
+        TwoGroups
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
+#[test]
+fn a_midi_sender_sends_on_each_group_that_the_plugin_declares_and_no_other() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use hapto_host::midi::{Group, Key, NoteOn};
+
+    let (_, parts) = Parts::for_plugin::<TwoGroups>().expect("valid declarations");
+    let (driver, sender) = (Driver::of(&parts), parts.midi_sender());
+    let send = |group| {
+        let mut note = NoteOn::new(Key::C4, 1.0);
+        note.group = Group::number(group);
+        sender.send(note);
+    };
+    send(1);
+    send(2);
+    assert_eq!(driver.sent_midi().len(), 2);
+    let sent = catch_unwind(AssertUnwindSafe(|| send(3)));
+    assert_eq!(sent.is_err(), cfg!(debug_assertions), "a mistake");
+    assert_eq!(driver.sent_midi(), []);
+}
+
+#[test]
 #[should_panic(expected = "MIDI learn's session key is taken")]
 fn learn_turned_on_twice_panics() {
     let (_, mut parts) = Parts::for_plugin::<Listening>().expect("valid declarations");
