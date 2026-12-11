@@ -203,6 +203,14 @@ protocol, which only the WebView transport sends and only the editor reads
 ([keys.ts](../page/src/keys.ts), [the
 decision](decisions.md#d107-the-keyboard-goes-back-to-the-host)).
 
+### Handoff
+
+What hands a plugin's processor a value while the processor plays, such as a
+sample that a worker thread loaded. The processor takes the newest value at the
+top of a block, and the next [tick](#tick) frees the one that it replaced
+([`Handoff`](../crates/host/src/handoff.rs), [the
+decision](decisions.md#d141-values-that-the-plugin-hands-its-processor)).
+
 ### Held
 
 Several senses:
@@ -469,7 +477,8 @@ target the plugin registers, written on the UI thread in [bursts](#burst)
 The main thread's turn, about 60 times a second for the instance's life,
 editor open or not. "Once per UI tick" means from that turn: Hapto first takes
 the [live values](#live-value), then runs `Learn::poll`, `SessionUi::tick`,
-`History::tick` and the capture of the values `Parts::saved_value` made, through
+`History::tick` and the capture of the values `Parts::saved_value` made, and
+frees the [handoffs](#handoff)' replaced values, through
 [`Driver::tick`](../crates/host/src/parts.rs), then runs the calls of the
 plugin's [commands](#command) that wait and the closures that its
 [handles](#plugin-handle) sent, and then calls

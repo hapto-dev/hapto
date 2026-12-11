@@ -1317,6 +1317,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "triple_buffer",
  "ts-rs",
  "windows-sys 0.61.2",
  "x11rb",

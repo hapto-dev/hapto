@@ -582,6 +582,15 @@ one. A plain command, or a `with` closure, that shows a modal dialog holds the
 plugin while the dialog is open, so the host's calls that need the plugin are
 refused meanwhile, as they are during `idle`.
 
+What a command loads for the processor, such as a sample or an impulse response,
+goes through a `Handoff`. The plugin makes one with `parts.handoff()` in `new`,
+gives each activation's processor its `receiver()`, and calls `send` with what
+was loaded. The processor calls `take_newest` at the top of each block and plays
+the value through `get_mut`. Hapto frees a value that was replaced, so the audio
+thread never does. A value outlives the activation, so a plugin clears one that
+suits one sample rate alone. [The handoff's
+docs](../crates/host/src/handoff.rs) show a small player.
+
 MIDI learn needs no command. A parameter's state carries its learn, which
 `useParam` gives as `learn`: `"armed"` while learn waits for a controller,
 `"learned"` while one drives the parameter, `"unavailable"` where learn can't

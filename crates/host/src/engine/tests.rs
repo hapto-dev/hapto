@@ -587,6 +587,7 @@ macro_rules! through_every_shell {
 
 // After the macro, which its bodies run through.
 mod before_activation;
+mod handoff;
 mod live_values;
 mod told;
 

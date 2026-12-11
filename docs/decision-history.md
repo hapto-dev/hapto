@@ -2694,6 +2694,14 @@ them at each tick. The first design sent the page the newest value alone, so a
 meter had to keep its own maximum. Before the build, on 2026-12-10, a level
 meter became what the design was for first.
 
+### D141. Values that the plugin hands its processor
+
+[The decision](decisions.md#d141-values-that-the-plugin-hands-its-processor)
+
+A plugin that loaded its sounds on a worker thread wrote two rings of its own,
+one to its processor and one back, and freed at its idle what came back. Built
+on 2026-12-10.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

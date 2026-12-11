@@ -158,10 +158,12 @@ What keeps that true:
   Windows MIDI Services runs for the rest of the process and is never joined,
   because it starts the service, which can take seconds, and then holds the
   backend's watchers. A panic there sets the service's state, which a test
-  that waits for the service reads. Two tests
-  leave a thread behind. `crates/params/tests/drops.rs` runs each drop on a
-  worker it gives up on after a bound, and only when it fails, since the
-  regression it pins is a deadlock. And
+  that waits for the service reads. Three tests leave a thread behind.
+  `crates/params/tests/drops.rs` and
+  `a_value_s_drop_may_call_its_handoff_whatever_frees_it`
+  (`crates/host/src/handoff/tests.rs`) run each drop on a worker they give up
+  on after a bound, and only when they fail, since the regression they pin is a
+  deadlock. And
   `a_thread_that_never_ends_is_left_running_once_the_wait_is_over`
   (`crates/midi-devices/src/thread.rs`) leaves the thread under test running
   on purpose, and doesn't join the helper thread that runs the join, so a
@@ -270,12 +272,12 @@ thread until its guard drops. These assert the mark is absent:
 
 - every call that locks (`Value`, `List`, a `LiveValue`'s `get` and `writer`,
   `Session`, `Load::restore`, the load hold that undo replays take, a
-  `PluginHandle`'s sends, and a `Channel`'s sends, its `is_closed` until its
-  page is gone and its last clone's drop);
+  `PluginHandle`'s sends, a `Handoff`'s calls, and a `Channel`'s sends, its
+  `is_closed` until its page is gone and its last clone's drop);
 - the handles a set hands out once (`ParamSet::take_ui`,
   `ParamSet::take_host_event_drain`);
-- the drops of `AudioParams`, `LearnAudio`, `HostEventDrain`, `LiveWriter` and
-  the typed parameters (`Float`, `Bool`, `Choice`).
+- the drops of `AudioParams`, `LearnAudio`, `HostEventDrain`, `LiveWriter`,
+  `HandoffReceiver` and the typed parameters (`Float`, `Bool`, `Choice`).
 
 An exporter holds the guard around everything its process call runs. So every
 test that drives the plugin through an exporter fails at the first lock on the
@@ -297,7 +299,8 @@ automation walk and channel staging (`crates/host/src/boundary/channels.rs`),
 the VST3 exporter's MIDI in and out, its note expressions, its pool and a
 note's attributes, the Audio Units exporter's render
 (`crates/host/src/au/render.rs`) and MIDI queue
-(`crates/host/src/boundary/queue.rs`), the MIDI crate's decoder, block lists and
+(`crates/host/src/boundary/queue.rs`), a plugin's handoffs
+(`crates/host/src/handoff.rs`), the MIDI crate's decoder, block lists and
 encoder, the devices crate's rings, reader and writer, and the example EQ's
 filters and block. A site that cannot fail says why in an `#[expect(..., reason
 = "...")]`.
@@ -378,7 +381,9 @@ audio thread's entry points. These carry it, in `hapto-host`:
   the audio-thread mark. The VST3 exporter does not build for Linux, so its
   marks are compiled on Windows and macOS and never run under the sanitizer;
 - the Audio Units exporter's `render` (`crates/host/src/au/render.rs`), which
-  builds on macOS alone, so its mark is never run under the sanitizer either.
+  builds on macOS alone, so its mark is never run under the sanitizer either;
+- a handoff's receiver (`crates/host/src/handoff.rs`), which a plugin's
+  processor calls.
 
 The parameter store's audio-side reads and writes (`crates/params/src/set.rs`,
 `host_events.rs`), a live value's writes (`live.rs`), learn's audio side
@@ -585,6 +590,11 @@ Windows. Seven need a real timer, one reads 64 MiB of stream, which is too slow
 to interpret, and one makes real windows. The
 channel staging's model test, which tries 86,730 ways a host can hand its
 buffers, runs every 863rd of them, about a hundred, under miri.
+
+Miri also checks a plugin's handoff, which rests on `triple_buffer`, whose
+atomics aren't loom's. The test that hands values over on two threads
+(`crates/host/src/handoff/tests.rs`) runs on the real crate, and an ordering too
+weak for it shows as a data race.
 
 The nightly workflow runs this under both models, on Linux and again on Windows,
 because the VST3 view attaches to an X11 window on one and an `HWND` on the

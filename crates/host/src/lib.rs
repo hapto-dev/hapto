@@ -21,7 +21,8 @@
 //! calls the functions of the impl block that [`commands`] marks, which the
 //! plugin names in [`Plugin::COMMANDS`], and shows the values of a struct
 //! that derives [`ValueFields`], which the plugin names in
-//! [`Plugin::VALUES`].
+//! [`Plugin::VALUES`]. What a plugin loads for its processor, such as a sample,
+//! goes through a [`Handoff`].
 //! [`SavedState`] is the saved block, the plugin's parameters and session as
 //! one JSON object, saved and loaded from any thread but audio.
 //!
@@ -142,6 +143,7 @@ mod commands;
 mod data_folder;
 mod editor;
 mod handle;
+mod handoff;
 mod info;
 pub mod ipc;
 mod mailbox;
@@ -196,6 +198,7 @@ pub use audio::{Block, Event, EventList, MAX_EVENTS, MAX_FRAMES, ProcessSetup, S
 pub use boundary::{ParentWindow, SystemMenu};
 pub use commands::{CommandMethods, Commands};
 pub use handle::{Ended, PluginHandle};
+pub use handoff::{Handoff, HandoffReceiver};
 // Public only so that the standalone app and the WebView use the same data
 // folder.
 #[doc(hidden)]
@@ -286,7 +289,8 @@ pub use hapto_macros::ValueFields;
 /// alias of either works. An async command's arguments are decoded at the tick,
 /// and its result answers the call at the first tick after its future ends.
 /// When the instance ends first, the command is aborted at its next `.await`.
-/// The third example shows one.
+/// The third example shows one, and [`Handoff`]'s shows one that loads a sample
+/// for the processor.
 ///
 /// The block's type must be the plugin, and for a block that isn't generic
 /// the macro checks while compiling that its `impl Plugin` names the block,

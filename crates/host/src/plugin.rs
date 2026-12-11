@@ -266,8 +266,9 @@ pub trait Plugin: Sized + 'static {
 
     /// Takes the processor back when the host deactivates.
     ///
-    /// What it holds is freed here and never on the audio thread. By default
-    /// it is dropped.
+    /// What it holds is freed here, and never on the audio thread. The value
+    /// of a [`Handoff`](crate::Handoff) isn't freed, because the next
+    /// activation's processor gets it. By default the processor is dropped.
     ///
     /// Thread: main.
     fn deactivate(&mut self, processor: Self::Processor) {

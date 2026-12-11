@@ -93,6 +93,8 @@ ts-rs.workspace = true
 # The runtime that runs the plugin's async commands, and the one-shot channel
 # that returns a closure's result from the plugin's tick.
 tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
+# The hand-off of a plugin's values to its processor.
+triple_buffer.workspace = true
 vst3 = { workspace = true, optional = true }
 # The host's window an editor opens in, as every toolkit takes one.
 raw-window-handle.workspace = true
