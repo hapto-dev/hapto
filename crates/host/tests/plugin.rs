@@ -10,7 +10,10 @@ use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::{
     AuCodes, Block, Category, Driver, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
-use hapto_params::{Bool, BoolDecl, Declarer, Kind, ParamDecl, ParamSet, Params};
+use hapto_learn::Takes;
+use hapto_params::{
+    Bool, BoolDecl, Declarer, Kind, ParamDecl, ParamId, ParamSet, Params, UiParams,
+};
 use hapto_session::Session;
 use serde_json::json;
 
@@ -194,11 +197,23 @@ impl hapto_session::Participant for Zoom {
     }
 }
 
+/// Writes `on` through `ui` as a user's drag, has learn's audio side learn
+/// a controller for it as a block's MIDI arrives, then runs `driver`'s tick,
+/// which records the drag and commits the mapping.
+fn drag_and_learn(driver: &Driver, ui: &UiParams, on: ParamId) {
+    assert!(ui.write(on, 0.0), "the drag writes");
+    let mut audio = driver.learn_audio().expect("learn is on");
+    let armed = driver.with_learn(|learn| learn.arm(on, Takes::CONTROLLER));
+    assert_eq!(armed, Some(Ok(())), "learn takes the parameter");
+    audio.process(&common::upgraded_cc(74, 64));
+    driver.tick();
+}
+
 #[test]
 fn one_tick_applies_a_restore_saves_a_learned_mapping_and_records_a_gesture() {
     use std::cell::RefCell;
 
-    use hapto_learn::{Config, SESSION_KEY, Takes};
+    use hapto_learn::{Config, SESSION_KEY};
     use hapto_undo::Bound;
 
     let (params, mut parts) = Parts::for_plugin::<Listening>().expect("valid declarations");
@@ -224,11 +239,7 @@ fn one_tick_applies_a_restore_saves_a_learned_mapping_and_records_a_gesture() {
 
     // A drag, and a controller learned in the same tick.
     let on = params.on.id();
-    parts.ui().write(on, 0.0);
-    let mut audio = driver.learn_audio().expect("learn is on");
-    parts.learn().arm(on, Takes::CONTROLLER).expect("a target");
-    audio.process(&common::upgraded_cc(74, 64));
-    driver.tick();
+    drag_and_learn(&driver, parts.ui(), on);
     assert!(
         parts.learn().mapping(on).is_some(),
         "the tick committed the mapping"
@@ -242,7 +253,7 @@ fn one_tick_applies_a_restore_saves_a_learned_mapping_and_records_a_gesture() {
 }
 
 #[test]
-fn the_driver_hands_out_learn_s_audio_side_only_while_learn_is_on_and_the_parts_live() {
+fn the_driver_hands_out_learn_s_audio_side_while_learn_is_on_and_keeps_the_parts() {
     use hapto_learn::{Config, Control, Mapping, Source};
 
     let (params, mut parts) = Parts::for_plugin::<Listening>().expect("valid declarations");
@@ -261,29 +272,34 @@ fn the_driver_hands_out_learn_s_audio_side_only_while_learn_is_on_and_the_parts_
     assert!(!params.on.get(), "its first block read the mapping");
 
     drop(parts);
-    assert!(driver.learn_audio().is_none(), "the parts are gone");
+    let mut audio = driver.learn_audio().expect("the driver keeps the parts");
+    audio.process(&common::upgraded_cc(74, 127));
+    assert!(params.on.get(), "the new audio side reads the mapping");
 }
 
-/// A plugin that saves a label and then drops its parts, as one does whose
-/// `new` keeps them in no field.
-#[cfg(all(feature = "vst3", feature = "test-host"))]
-struct Forgetful;
+/// Turns undo and learn on and makes a saved value in `new`, then drops its
+/// parts and keeps only the handles that it reads.
+struct Forgetful {
+    history: hapto_undo::History,
+    label: hapto_params::Value<String>,
+}
 
-#[cfg(all(feature = "vst3", feature = "test-host"))]
 impl Plugin for Forgetful {
     const INFO: PluginInfo = PluginInfo {
         name: "Forgetful",
         id: "dev.hapto.forgetful",
-        ..Minimal::INFO
+        ..Listening::INFO
     };
     type Params = OnParams;
     type Processor = Silent;
 
     fn new(_: OnParams, mut parts: Parts) -> Self {
-        parts
-            .saved_value("label", String::new())
+        let history = parts.undo(hapto_undo::Bound::default());
+        parts.midi_learn(hapto_learn::Config::default());
+        let label = parts
+            .saved_value("label", String::from("Untitled"))
             .expect("a free key");
-        Forgetful
+        Forgetful { history, label }
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Silent {
@@ -291,24 +307,41 @@ impl Plugin for Forgetful {
     }
 }
 
-#[cfg(all(feature = "vst3", feature = "test-host"))]
 #[test]
-fn parts_dropped_with_a_saved_value_in_them_are_one_fault_and_unused_parts_are_none() {
-    let host = hapto_host::vst3::TestHost::<Forgetful>::new();
-    host.expect_faults(1);
-    host.tick();
-    host.tick();
-    assert_eq!(host.faults(), 1, "counted once, not at each tick");
+fn a_plugin_that_drops_its_parts_in_new_still_saves_records_undo_and_learns() {
+    use hapto_host::EditorParts;
+    use hapto_learn::SESSION_KEY;
 
-    // `Listening` drops its parts too, with nothing in them to tick.
-    let host = hapto_host::vst3::TestHost::<Listening>::new();
-    host.tick();
-    assert_eq!(host.faults(), 0);
+    let (params, parts) = Parts::for_plugin::<Forgetful>().expect("valid declarations");
+    let driver = Driver::of(&parts);
+    let editor = EditorParts::of(&parts);
+    let saved = Arc::clone(parts.saved());
+    let on = params.on.id();
+    let plugin = Forgetful::new(params, parts);
+
+    // The plugin's saved value, a user's drag through its editor's parts,
+    // and a learned controller, all in one tick.
+    plugin.label.set(String::from("Drums"));
+    drag_and_learn(&driver, editor.ui(), on);
+
+    assert_eq!(plugin.history.len(), 1, "the drag is one undo step");
+    let mapped = driver.with_learn(|learn| learn.mapping(on).is_some());
+    assert_eq!(mapped, Some(true), "the tick committed the mapping");
+    let block: serde_json::Value = serde_json::from_slice(&saved.save()).expect("JSON");
+    assert_eq!(block["extra"]["label"], "Drums", "the saved value");
+    assert_eq!(
+        block["extra"][SESSION_KEY]["mappings"][0]["target"], "on",
+        "the learned mapping"
+    );
 }
 
-/// A plugin that saves a label and lets its parts go at its first idle.
+/// A plugin that lets its parts go at its first idle, and sets its saved
+/// label at its next.
 #[cfg(all(feature = "vst3", feature = "test-host"))]
-struct LetsGo(Option<Parts>);
+struct LetsGo {
+    parts: Option<Parts>,
+    label: hapto_params::Value<String>,
+}
 
 #[cfg(all(feature = "vst3", feature = "test-host"))]
 impl Plugin for LetsGo {
@@ -321,10 +354,13 @@ impl Plugin for LetsGo {
     type Processor = Silent;
 
     fn new(_: OnParams, mut parts: Parts) -> Self {
-        parts
+        let label = parts
             .saved_value("label", String::new())
             .expect("a free key");
-        LetsGo(Some(parts))
+        LetsGo {
+            parts: Some(parts),
+            label,
+        }
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Silent {
@@ -332,21 +368,28 @@ impl Plugin for LetsGo {
     }
 
     fn idle(&mut self) {
-        self.0 = None;
+        if self.parts.take().is_none() {
+            self.label.set(String::from("Drums"));
+        }
     }
 }
 
 #[cfg(all(feature = "vst3", feature = "test-host"))]
 #[test]
-fn parts_dropped_after_new_are_one_fault_at_the_next_tick() {
+fn parts_dropped_after_new_still_save_through_an_exporter_and_are_no_fault() {
     let host = hapto_host::vst3::TestHost::<LetsGo>::new();
-    host.expect_faults(1);
-    // The idle drops the parts after this tick read them.
+    // The first idle drops the parts, the second sets the label, and the
+    // third tick saves it.
     host.tick();
+    host.tick();
+    host.tick();
+    let block: serde_json::Value =
+        serde_json::from_slice(&host.save().expect("saved")).expect("JSON");
+    assert_eq!(
+        block["extra"]["label"], "Drums",
+        "the engine ticks the parts"
+    );
     assert_eq!(host.faults(), 0);
-    host.tick();
-    host.tick();
-    assert_eq!(host.faults(), 1, "counted once, not at each tick");
 }
 
 #[test]

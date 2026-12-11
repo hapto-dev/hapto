@@ -37,12 +37,22 @@ use saved::{SavedValue, Synced};
 /// MIDI learn once the plugin turns them on.
 ///
 /// Hapto builds them for each instance and hands them to [`Plugin::new`], with
-/// the parameters the plugin's [`Params`](Plugin::Params) declared, and ticks
-/// them before each [`idle`](Plugin::idle) and each
-/// [`activate`](Plugin::activate) for as long as the plugin keeps them
-/// ([`Driver::tick`] says what the tick does). They hold the main
-/// thread's handles, so a plugin that keeps them is not `Send`. One that
-/// wants to be drops them and keeps its parameters, which are.
+/// the parameters that the plugin's [`Params`](Plugin::Params) declared. It
+/// ticks them before each [`idle`](Plugin::idle) and each
+/// [`activate`](Plugin::activate) for the instance's life, whether the plugin
+/// keeps them or not ([`Driver::tick`] says what the tick does).
+///
+/// So a plugin keeps them only if it calls them after `new`, for example to
+/// reach learn or to make parameters at run time. One that only turns undo or
+/// learn on and makes its saved values in `new` keeps the handles that those
+/// calls return, and drops the parts.
+///
+/// They hold the main thread's handles, so a plugin that keeps them is not
+/// `Send`. One that wants to be `Send` drops them and keeps its parameters,
+/// which are. Through the C interface such a plugin is bound to no thread,
+/// so nothing could tick its parts there, and the interface refuses it when
+/// its parts hold learn, undo, a saved value or a parameter made at run time.
+/// It keeps its parts instead, which binds it to its thread.
 ///
 /// # Examples
 ///
@@ -132,7 +142,7 @@ pub struct Parts {
     set: Arc<ParamSet>,
     saved: Arc<SavedState>,
     params: UiParams,
-    /// What the tick reaches, which a [`Driver`] holds weakly.
+    /// What the tick reaches, which a [`Driver`] shares.
     ticked: Rc<Ticked>,
     /// The plugin's info: whether it declares MIDI input, which learn
     /// needs, and what its editor's parts hold.
@@ -180,21 +190,36 @@ struct Ticked {
     /// Learn's revision when the tick last handed a save the mappings of
     /// the parameters made at run time.
     learned_at: Cell<Option<u64>>,
-    /// Set as the parts are dropped with undo, learn or a saved value in
-    /// them, for the [`Driver`] that outlives them.
-    lost: Rc<Cell<bool>>,
-}
-
-impl Drop for Ticked {
-    fn drop(&mut self) {
-        let needs_tick = self.history.get().is_some()
-            || self.learn.get().is_some()
-            || !self.values.get_mut().is_empty();
-        self.lost.set(needs_tick);
-    }
 }
 
 impl Ticked {
+    /// Returns what the tick reaches over `session` and `saved`, with undo,
+    /// learn and the saved values not yet made.
+    fn new(session: SessionUi, saved: Arc<SavedState>) -> Ticked {
+        Ticked {
+            session,
+            history: OnceCell::new(),
+            learn: OnceCell::new(),
+            values: RefCell::new(Vec::new()),
+            saved,
+            learned_at: Cell::new(None),
+        }
+    }
+
+    /// Returns learn's main-thread side, once the plugin has turned it on.
+    fn learn(&self) -> Option<Rc<RefCell<Learn>>> {
+        self.learn.get().cloned()
+    }
+
+    /// Runs `f` on learn's main-thread side and returns its result, or
+    /// returns `None` if the plugin hasn't turned learn on or learn is
+    /// borrowed, as while the plugin holds the guard that [`Parts::learn`]
+    /// returns.
+    fn with_learn<R>(&self, f: impl FnOnce(&mut Learn) -> R) -> Option<R> {
+        let mut learn = self.learn.get()?.try_borrow_mut().ok()?;
+        Some(f(&mut learn))
+    }
+
     /// Runs one tick, in the order [`Driver::tick`] gives.
     fn tick(&self) {
         if let Some(learn) = self.learn.get() {
@@ -247,15 +272,10 @@ impl Parts {
             saved: Arc::clone(&saved),
             // Both were made above, so each hands out its first handle.
             params: set.take_ui().expect("a new set's first UI handle"),
-            ticked: Rc::new(Ticked {
-                session: session.take_ui().expect("a new session's first UI handle"),
-                history: OnceCell::new(),
-                learn: OnceCell::new(),
-                values: RefCell::new(Vec::new()),
+            ticked: Rc::new(Ticked::new(
+                session.take_ui().expect("a new session's first UI handle"),
                 saved,
-                learned_at: Cell::new(None),
-                lost: Rc::default(),
-            }),
+            )),
             set,
             info: P::INFO,
             mailbox: Arc::new(Mailbox::new::<P>()),
@@ -600,8 +620,8 @@ impl Parts {
     }
 }
 
-/// What an exporter's engine holds to run a plugin's [`Parts`]: a link to
-/// them that does not keep them alive.
+/// The handle that an exporter's engine runs a plugin's [`Parts`] through,
+/// which keeps what their tick needs alive.
 ///
 /// Hapto makes one for each instance before [`Plugin::new`] takes the parts.
 /// Through it the engine [ticks](Self::tick) the parts before each
@@ -613,14 +633,17 @@ impl Parts {
 /// would. Such a test also calls the plugin's commands with
 /// [`call`](Self::call), reads what their channels sent with
 /// [`messages`](Self::messages), and runs what the plugin's handles sent with
-/// [`run_posted`](Self::run_posted). Clones share the link.
+/// [`run_posted`](Self::run_posted). It keeps what the parts' tick needs
+/// for as long as it lives, as the engine's driver does for the instance's
+/// life, so the parts are ticked after the plugin drops them. Clones share
+/// that state.
 ///
 /// # Examples
 ///
-/// A test ticks the parts as the engine does, and once the plugin that kept
-/// them is dropped, a tick does nothing. The [`Parts`] example records an
-/// undo step, and the [`idle`](Plugin::idle) example learns a controller and
-/// saves its mapping.
+/// A test ticks the parts as the engine does, and the tick still works
+/// after the plugin that held them is dropped. The [`Parts`] example records
+/// an undo step, and the [`idle`](Plugin::idle) example learns a controller
+/// and saves its mapping.
 ///
 /// ```
 #[doc = include_str!("../doc/gain.rs")]
@@ -640,24 +663,22 @@ impl Parts {
 /// driver.tick();
 /// assert_eq!(saved_label()?, "Drums");
 ///
-/// // The parts went with the plugin, so nothing is captured any more.
+/// // The driver keeps the parts, so a change is still captured once the
+/// // plugin that held them is gone.
 /// drop(gain);
 /// label.set(String::from("Bass"));
 /// driver.tick();
-/// assert_eq!(saved_label()?, "Drums");
+/// assert_eq!(saved_label()?, "Bass");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone)]
 pub struct Driver {
-    ticked: Weak<Ticked>,
-    /// What other threads send to the instance's main thread, which outlives
-    /// the parts.
+    /// What the tick reaches, which the driver keeps alive.
+    ticked: Rc<Ticked>,
+    /// What other threads send to the instance's main thread.
     mailbox: Arc<Mailbox>,
     /// What the channels of the commands that it called sent.
     heard: Rc<RefCell<Heard>>,
-    /// Whether the parts were dropped with undo, learn or a saved value in
-    /// them, until [`take_lost`](Self::take_lost) reads it.
-    lost: Rc<Cell<bool>>,
 }
 
 /// A weak link to the parts' learn. It returns learn once the plugin has
@@ -669,17 +690,12 @@ impl LearnLink {
     /// Returns learn's main-thread side while the parts live and learn is
     /// on.
     pub(crate) fn get(&self) -> Option<Rc<RefCell<Learn>>> {
-        self.0.upgrade()?.learn.get().cloned()
+        self.0.upgrade()?.learn()
     }
 
-    /// Runs `f` on learn's main-thread side and returns its result, or
-    /// returns `None` if the plugin hasn't turned learn on, its parts are
-    /// gone, or learn is borrowed, as while the plugin holds the guard
-    /// that [`Parts::learn`] returns.
+    /// As [`Ticked::with_learn`], or `None` once the parts are gone.
     pub(crate) fn with<R>(&self, f: impl FnOnce(&mut Learn) -> R) -> Option<R> {
-        let learn = self.get()?;
-        let mut learn = learn.try_borrow_mut().ok()?;
-        Some(f(&mut learn))
+        self.0.upgrade()?.with_learn(f)
     }
 }
 
@@ -700,19 +716,10 @@ impl Driver {
     /// Thread: main.
     pub fn of(parts: &Parts) -> Driver {
         Driver {
-            ticked: Rc::downgrade(&parts.ticked),
+            ticked: Rc::clone(&parts.ticked),
             mailbox: Arc::clone(&parts.mailbox),
             heard: Rc::default(),
-            lost: Rc::clone(&parts.ticked.lost),
         }
-    }
-
-    /// Returns whether the plugin dropped its parts, since the last call,
-    /// with undo, learn or a saved value in them. Nothing ticks those from
-    /// then on, so the engine counts it as a fault. Parts with none of the
-    /// three count none.
-    pub(crate) fn take_lost(&self) -> bool {
-        self.lost.take()
     }
 
     /// Calls the plugin's command `command` with `args`, as a page's call
@@ -917,24 +924,28 @@ impl Driver {
         }
     }
 
-    /// Returns learn's main-thread side while the parts live and learn is
-    /// on, for an engine that tells its host which controllers learn listens
-    /// to.
+    /// Whether a tick has work to do for the parts: learn or undo is on, or
+    /// the plugin made a saved value or a parameter at run time. An engine
+    /// that holds no driver refuses a plugin whose parts have work, because
+    /// nothing would tick them.
+    #[cfg(feature = "cabi")]
+    pub(crate) fn has_work(&self) -> bool {
+        let ticked = &self.ticked;
+        ticked.learn.get().is_some()
+            || ticked.history.get().is_some()
+            || !ticked.values.borrow().is_empty()
+            || !ticked.saved.run_time().is_empty()
+    }
+
+    /// Returns learn's main-thread side while learn is on, for an engine
+    /// that tells its host which controllers learn listens to.
     ///
     /// Thread: main.
     pub(crate) fn learn(&self) -> Option<Rc<RefCell<Learn>>> {
-        self.learn_link().get()
-    }
-
-    /// Returns a weak link to learn.
-    fn learn_link(&self) -> LearnLink {
-        LearnLink(Weak::clone(&self.ticked))
+        self.ticked.learn()
     }
 
     /// Runs one main-thread tick of every part, in the one order that works.
-    /// Once the parts are dropped, it does nothing. So a plugin that drops
-    /// its parts with undo, learn or a saved value in them stops all three,
-    /// which an exporter's engine counts as a fault of the instance, once.
     /// It runs none of the closures that the plugin's handles sent, which
     /// [`run_posted`](Self::run_posted) runs.
     ///
@@ -988,13 +999,11 @@ impl Driver {
     /// alive, or a learn target's code calls [`Parts::learn`] during the
     /// poll.
     pub fn tick(&self) {
-        if let Some(ticked) = self.ticked.upgrade() {
-            ticked.tick();
-        }
+        self.ticked.tick();
     }
 
     /// Returns a fresh audio side of learn for one activation, or `None`
-    /// while learn is off or once the parts are dropped.
+    /// while learn is off.
     ///
     /// The engine takes one at each activation and runs it over each block's
     /// MIDI before the processor's call. The one it replaces keeps the
@@ -1011,42 +1020,48 @@ impl Driver {
     /// While the guard [`Parts::learn`] returned is alive. The engine never
     /// holds one when it calls this.
     pub fn learn_audio(&self) -> Option<LearnAudio> {
-        let ticked = self.ticked.upgrade()?;
-        let audio = ticked.learn.get()?.borrow_mut().replace_audio();
+        let audio = self.ticked.learn.get()?.borrow_mut().replace_audio();
         Some(audio)
     }
 
     /// Runs `f` on learn's main-thread side and returns its result, or
-    /// returns `None` if the plugin hasn't turned learn on, its parts are
-    /// gone, or learn is borrowed, as while the plugin holds the guard that
-    /// [`Parts::learn`] returns. A test arms learn and reads a mapping this
-    /// way, as the page does through
+    /// returns `None` if the plugin hasn't turned learn on or learn is
+    /// borrowed, as while the plugin holds the guard that [`Parts::learn`]
+    /// returns. A test arms learn and reads a mapping this way, as the page
+    /// does through
     /// [`EditorParts::with_learn`](crate::EditorParts::with_learn).
     ///
     /// Thread: main.
     pub fn with_learn<R>(&self, f: impl FnOnce(&mut Learn) -> R) -> Option<R> {
-        self.learn_link().with(f)
+        self.ticked.with_learn(f)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::future;
-    use std::rc::{Rc, Weak};
+    use std::rc::Rc;
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::Driver;
+    use hapto_params::ParamSet;
+    use hapto_session::Session;
+
+    use super::{Driver, Ticked};
+    use crate::SavedState;
     use crate::mailbox::Mailbox;
 
     #[test]
     #[should_panic(expected = "the command `forever` didn't end within 100ms")]
     fn a_command_that_never_ends_fails_its_call_once_the_wait_is_over() {
+        let (set, ()) = ParamSet::declare::<()>().expect("no declarations");
+        let session = Session::new(&set);
+        let saved = Arc::new(SavedState::new(&set, &session));
+        let session = session.take_ui().expect("a new session's first UI handle");
         let driver = Driver {
-            ticked: Weak::new(),
+            ticked: Rc::new(Ticked::new(session, saved)),
             mailbox: Arc::new(Mailbox::new::<u32>()),
             heard: Rc::default(),
-            lost: Rc::default(),
         };
         let forever = Box::pin(future::pending());
         let _ = driver.drive(forever, &mut 0_u32, "forever", Duration::from_millis(100));

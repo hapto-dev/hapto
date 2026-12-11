@@ -463,9 +463,8 @@ thread_local! {
     static TRIM: RefCell<Option<Value<f32>>> = const { RefCell::new(None) };
 }
 
-/// Keeps its parts, and scales by a saved value it reads as it activates.
+/// Scales by a saved value that it reads as it activates.
 struct Trimmed {
-    _parts: Parts,
     trim: Value<f32>,
 }
 
@@ -489,10 +488,7 @@ impl Plugin for Trimmed {
     fn new(_params: Level, mut parts: Parts) -> Self {
         let trim = parts.saved_value("trim", 1.0_f32).expect("a free key");
         TRIM.set(Some(trim.clone()));
-        Trimmed {
-            _parts: parts,
-            trim,
-        }
+        Trimmed { trim }
     }
 
     fn activate(&mut self, _setup: &ProcessSetup) -> Fixed {

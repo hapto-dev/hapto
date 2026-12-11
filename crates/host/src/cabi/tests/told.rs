@@ -26,10 +26,8 @@ thread_local! {
     static HANDED: RefCell<Option<Handed>> = const { RefCell::new(None) };
 }
 
-/// Keeps its parts and one saved value, which the host does not list.
-struct Noted {
-    _parts: Parts,
-}
+/// Has one saved value, which the host does not list.
+struct Noted;
 
 impl Plugin for Noted {
     const INFO: PluginInfo = Probe::INFO;
@@ -45,7 +43,7 @@ impl Plugin for Noted {
             program: parts.set().program(),
             mode: parts.set().id("mode").expect("declared"),
         }));
-        Noted { _parts: parts }
+        Noted
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Through {

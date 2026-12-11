@@ -10,7 +10,7 @@ use super::abi::{
     HaptoHost, HaptoInstance, HaptoLayout, HaptoPacket, HaptoParamInfo, HaptoPlugin, HaptoProcess,
     MIDI_OUT_1,
 };
-use super::{CChar, HaptoStr, plugin, plugin_moving};
+use super::{CChar, HaptoStr, Table, plugin, plugin_moving};
 use crate::Plugin;
 use crate::layout::Width;
 
@@ -115,6 +115,71 @@ pub struct ParamInfo {
     pub default_normalized: f64,
 }
 
+/// Makes a [`TestHost`](crate::cabi::TestHost) whose instance comes from the
+/// table that [`export_cabi!`](crate::export_cabi) answers for the plugin, as
+/// the JUCE adapter makes it: bound to no thread for a plugin that is `Send`,
+/// and to this thread for one that is not.
+///
+/// [`TestHost::new`](crate::cabi::TestHost::new) binds every plugin to its
+/// thread, so it never meets what the interface refuses of a `Send` plugin:
+/// one that dropped parts with learn, undo, a saved value or a parameter made
+/// at run time in them. A crate that exports through the C interface makes
+/// its plugin this way in one test, so that the refusal fails that test and
+/// not the plugin's first load in a host.
+///
+/// It takes the plugin's own type. In generic code every plugin reads as
+/// bound to its thread.
+///
+/// # Panics
+///
+/// When `create` answers null, as it does for a plugin that the interface
+/// refuses.
+///
+/// # Examples
+///
+/// ```
+#[doc = include_str!("../../doc/gain.rs")]
+/// // The gain keeps its parts, so it is not `Send`, and its instance is
+/// // bound to this thread.
+/// let host = hapto_host::cabi_test_host!(Gain);
+/// assert_eq!(host.parameter_count(), 1);
+/// ```
+#[cfg_attr(docsrs, doc(cfg(all(feature = "cabi", feature = "test-host"))))]
+#[macro_export]
+macro_rules! cabi_test_host {
+    ($plugin:ty) => {{
+        // A `Send` plugin's constructor, else the trait's (see `Table`).
+        #[allow(
+            unused_imports,
+            reason = "unused for a `Send` plugin, whose constructor is the inherent one"
+        )]
+        use $crate::cabi::BoundTestHost as _;
+        <$crate::cabi::Table<$plugin>>::test_host()
+    }};
+}
+
+/// The test host of a plugin that is not `Send`, which
+/// [`cabi_test_host!`](crate::cabi_test_host) makes; see [`Table`].
+#[doc(hidden)]
+pub trait BoundTestHost<P: Plugin> {
+    /// A test host from [`plugin`]'s table.
+    fn test_host() -> TestHost<P>;
+}
+
+impl<P: Plugin> BoundTestHost<P> for Table<P> {
+    fn test_host() -> TestHost<P> {
+        TestHost::create(plugin::<P>(), false)
+    }
+}
+
+impl<P: Plugin + Send> Table<P> {
+    /// A test host from [`plugin_moving`]'s table, made on this thread.
+    #[doc(hidden)]
+    pub fn test_host() -> TestHost<P> {
+        TestHost::create(plugin_moving::<P>(), false)
+    }
+}
+
 /// A host of the C interface for tests, holding one instance of `P`.
 ///
 /// Made on the test's thread, which becomes the instance's main thread.
@@ -161,6 +226,11 @@ const MAX_CHANNELS: usize = 16;
 impl<P: Plugin> TestHost<P> {
     /// Creates the instance, with callbacks that record what it tells the
     /// host.
+    ///
+    /// It binds every plugin to this thread. [`cabi_test_host!`] makes the
+    /// instance from the table that the export answers for the plugin.
+    ///
+    /// [`cabi_test_host!`]: crate::cabi_test_host
     ///
     /// # Panics
     ///

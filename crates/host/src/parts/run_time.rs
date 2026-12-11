@@ -15,8 +15,10 @@ use crate::state::Assigned;
 /// participant whose apply brings a tree of owners back after a load.
 ///
 /// [`Parts::maker`] makes one. Clones share one instance's parts. It stays
-/// on the main thread, and once the plugin's parts are dropped it still
-/// makes parameters, with nothing to learn them.
+/// on the main thread, and once the instance's parts are gone it still
+/// makes parameters, with nothing to learn them. It holds the parts weakly,
+/// because learn, which the parts own, may own a target that keeps a
+/// `Maker`, and a strong link would then keep the parts alive for good.
 ///
 /// # Examples
 ///

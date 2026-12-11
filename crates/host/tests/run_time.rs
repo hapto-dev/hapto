@@ -812,6 +812,9 @@ fn midi_learnable_in_the_block_the_controller_arrives_in() {
     plugin.deactivate(processor);
     drop(learn);
     drop(reopened);
+    // The driver keeps the parts too, as an engine keeps them until the
+    // instance ends.
+    drop(driver);
     assert!(store.upgrade().is_none());
 }
 

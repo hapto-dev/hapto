@@ -278,9 +278,8 @@ thread_local! {
     static FRAGILE: RefCell<Option<Value<Fragile>>> = const { RefCell::new(None) };
 }
 
-/// Keeps its parts and a [`Fragile`] value, and plays the listed gain.
+/// Has a [`Fragile`] value, and plays the listed gain.
 struct Brittle {
-    _parts: Parts,
     gain: Gain,
 }
 
@@ -294,10 +293,7 @@ impl Plugin for Brittle {
             .saved_value("fragile", Fragile(false))
             .expect("a free key");
         FRAGILE.set(Some(fragile));
-        Brittle {
-            _parts: parts,
-            gain,
-        }
+        Brittle { gain }
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Adder {

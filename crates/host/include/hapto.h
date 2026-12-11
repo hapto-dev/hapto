@@ -326,7 +326,9 @@ typedef struct HaptoPlugin {
     bool (*layout)(uint32_t index, HaptoLayout* layout);
     // A new instance, or null. `host` is copied, and may be null. Any
     // thread, which becomes the main thread of a plugin that cannot
-    // move between threads.
+    // move between threads. A plugin that can move also answers null
+    // when it dropped parts that the main thread's tick must reach, and
+    // writes a line that says so.
     HaptoInstance* (*create)(const HaptoHost* host);
     // Deactivates and frees the instance, ending every gesture the host
     // still has open.

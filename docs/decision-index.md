@@ -1039,20 +1039,23 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/cabi/juce.rs`: `juce_settings`
 - `crates/host/src/engine/mod.rs`: `Engine::new_unbound`, `Engine::build`, `Engine::tick`, `Engine::activate`, `Main::on_thread`, `OnThread`
 - `crates/host/src/engine/process.rs`: `Active::learn`, `pieces`
-- `crates/host/src/faults.rs`: module, `report_refused_declarations`
-- `crates/host/src/parts.rs`: module, `Parts`, `Parts::for_plugin`, `Parts::undo`, `Parts::midi_learn`, `Parts::learn`, `Ticked`, `Ticked::tick`, `Driver`, `Driver::of`, `Driver::tick`, `Driver::learn_audio`
+- `crates/host/src/faults.rs`: module, `report_refused_declarations`, `report_unticked_parts`
+- `crates/host/src/cabi/test_host.rs`: `cabi_test_host`, `BoundTestHost`, `Table::test_host`
+- test `crates/cli/template/tests/juce_settings.rs.tmpl`: `the_c_interface_makes_an_instance`
+- `crates/host/src/parts.rs`: module, `Parts`, `Parts::for_plugin`, `Parts::undo`, `Parts::midi_learn`, `Parts::learn`, `Ticked`, `Ticked::tick`, `Driver`, `Driver::of`, `Driver::tick`, `Driver::learn_audio`, `Driver::has_work`
+- `crates/host/src/state/run_time.rs`: `RunTimeSaved::is_empty`
 - `crates/host/src/plugin.rs`: `Plugin`, `Plugin::Params`, `Plugin::new`, `Plugin::activate`, `Plugin::idle`, `Processor::process`
 - `examples/eq/src/lib.rs`: `ExampleEq`
 - `examples/eq/src/params.rs`: `EqParams`, `BandParams::declare`
 - `examples/gain/src/lib.rs`: `Gain`, `GainParams`
-- test `crates/host/src/cabi/tests.rs`: `Unbuilt`, `a_refused_declaration_builds_no_instance_and_says_why_through_the_cabi_exporter`, `Busy`, `an_unbound_instance_holds_no_driver_and_no_timer`, `a_tick_while_the_plugin_is_busy_skips_hapto_s_tick_and_its_idle`, `SelfActivating`, `an_activation_refused_while_the_plugin_is_busy_ticks_no_parts`, `an_unbound_instance_takes_no_audio_side_of_learn`, `Learner`, `a_release_refused_on_another_thread_drops_learn_s_audio_side_there`
+- test `crates/host/src/cabi/tests.rs`: `Unbuilt`, `a_refused_declaration_builds_no_instance_and_says_why_through_the_cabi_exporter`, `Busy`, `an_unbound_instance_holds_no_driver_and_no_timer`, `a_tick_while_the_plugin_is_busy_skips_hapto_s_tick_and_its_idle`, `SelfActivating`, `an_activation_refused_while_the_plugin_is_busy_ticks_no_parts`, `SendLearner`, `a_test_host_made_as_the_export_makes_it_meets_the_refusal_of_a_send_plugin`, `the_c_interface_refuses_a_send_plugin_whose_dropped_parts_have_work`, `learn_undo_a_saved_value_or_a_parameter_made_at_run_time_is_work_for_a_tick`, `Learner`, `a_release_refused_on_another_thread_drops_learn_s_audio_side_there`
 - test `crates/host/src/engine/process/tests.rs`: `a_learned_controller_is_written_before_the_processor_reads_in_its_own_block`, `a_controller_in_a_later_piece_is_read_by_every_piece_of_its_block`, `a_controller_a_block_brings_while_a_target_is_armed_is_learned_at_the_next_poll`
-- test `crates/host/src/engine/tests.rs`: `Restoring`, `Idleless`, `Learning`, `Unlearned`, `the_parameters_new_is_handed_are_the_ones_the_host_writes`, `hapto_ticks_the_parts_before_the_plugin_s_idle`, `a_plugin_that_writes_no_idle_still_has_its_parts_ticked`, `a_plugin_that_dropped_its_parts_is_ticked_with_nothing_reported`, `each_activation_takes_learn_s_audio_side_and_drops_the_last_off_the_audio_thread`, `an_activation_takes_no_audio_side_of_learn_while_learn_is_off`, `an_activation_takes_no_audio_side_of_learn_from_parts_the_plugin_dropped`
+- test `crates/host/src/engine/tests.rs`: `Restoring`, `Idleless`, `Learning`, `Unlearned`, `the_parameters_new_is_handed_are_the_ones_the_host_writes`, `hapto_ticks_the_parts_before_the_plugin_s_idle`, `a_plugin_that_writes_no_idle_still_has_its_parts_ticked`, `a_plugin_that_turned_nothing_on_reports_nothing_as_it_ticks`, `each_activation_takes_learn_s_audio_side_and_drops_the_last_off_the_audio_thread`, `an_activation_takes_no_audio_side_of_learn_while_learn_is_off`, `Released`, `Making`, `the_engine_keeps_the_parts_that_the_plugin_dropped_until_the_instance_ends`
 - test `crates/host/src/engine/tests/before_activation.rs`: module, `Sessioned`, `a_load_before_an_activation_plays_in_the_first_block`, `an_activation_while_active_applies_a_load_made_since_the_last`, `a_load_an_activation_applied_is_applied_once_and_never_told`, `a_participant_busy_at_an_activation_takes_the_load_at_the_next_tick`, `a_change_an_activation_captures_is_told_at_the_next_tick_and_not_inside_it`, `Brittle`, `a_panic_in_an_activation_s_tick_is_a_fault_and_the_activation_goes_on`
 - test `crates/host/src/standalone/tests.rs`: `Trimmed`, `a_load_before_an_activation_plays_in_the_first_block`
 - test `crates/host/src/vst3/tests.rs`: `Unbuilt`, `a_refused_declaration_builds_no_instance_and_says_why_through_the_vst3_exporter`
 - test `crates/host/tests/alloc_gate.rs`: `an_idle_tick_of_a_plugin_s_parts_does_not_allocate`, `an_idle_tick_through_the_engine_does_not_allocate`, `a_block_through_the_engine_with_learn_on_does_not_allocate`
-- test `crates/host/tests/plugin.rs`: `one_tick_applies_a_restore_saves_a_learned_mapping_and_records_a_gesture`, `learn_is_refused_to_a_plugin_that_takes_no_midi`, `the_driver_hands_out_learn_s_audio_side_only_while_learn_is_on_and_the_parts_live`
+- test `crates/host/tests/plugin.rs`: `one_tick_applies_a_restore_saves_a_learned_mapping_and_records_a_gesture`, `learn_is_refused_to_a_plugin_that_takes_no_midi`, `the_driver_hands_out_learn_s_audio_side_while_learn_is_on_and_keeps_the_parts`, `a_plugin_that_drops_its_parts_in_new_still_saves_records_undo_and_learns`, `Forgetful`, `LetsGo`, `parts_dropped_after_new_still_save_through_an_exporter_and_are_no_fault`
 - test `crates/host/tests/saved_values.rs`: `a_participant_may_make_a_saved_value_and_sync_from_an_apply_the_tick_runs`
 
 ### D92. When a saved plain value is captured
@@ -1176,7 +1179,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/parts.rs`: `Parts::info`
 - `crates/webview/src/lib.rs`: `Page::new`
 - `crates/host/src/engine/editor.rs`: module, `EditorSlot`, `EditorSlot::open`, `EditorSlot::tell`, `EditorSlot::tick`, `Panicked`
-- test `crates/host/src/engine/tests.rs`: `an_editor_writes_through_its_parts_after_the_plugin_dropped_them`, `two_editors_write_as_a_user_through_the_parts_that_the_plugin_keeps`
+- test `crates/host/src/engine/tests.rs`: `an_editor_writes_through_its_parts_after_the_plugin_dropped_them`, `Undoable`, `two_editors_write_as_a_user_and_undo_records_one_step`
 - test `crates/host/src/standalone/tests.rs`: `an_editor_writes_through_its_parts_after_the_plugin_dropped_them`
 - test `crates/host/src/vst3/view/tests.rs`: `a_plugin_with_no_editor_offers_no_view`, `attaching_tells_the_editor_its_scale_and_size_then_opens_it`, `a_tick_reaches_an_open_editor_and_not_a_closed_one`, `two_views_each_have_an_editor_of_their_own`, `an_editor_whose_tick_panics_is_closed_and_the_others_tick_on`
 
@@ -2803,10 +2806,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/boundary/classes.rs`: module, `class`, `module_token`
 - `crates/host/src/boundary/window.rs`: `ParentWindow::host_menus`, `ParentWindow::system_menu`
 - `crates/host/src/editor.rs`: `EditorParts::with_learn`, `EditorParts::has_learn`
-- `crates/host/src/parts.rs`: `Driver::with_learn`, `Driver::learn_link`, `LearnLink`, `LearnLink::with`, `Ticked::lost`, `Driver::take_lost`
-- `crates/host/src/faults.rs`: `Fault::LostParts`
-- test `crates/host/tests/plugin.rs`: `parts_dropped_with_a_saved_value_in_them_are_one_fault_and_unused_parts_are_none`, `parts_dropped_after_new_are_one_fault_at_the_next_tick`
-- test `crates/host/src/cabi/tests.rs`: `an_unbound_instance_counts_the_parts_its_plugin_dropped_with_a_saved_value`
+- `crates/host/src/parts.rs`: `Driver::with_learn`, `Ticked::learn`, `Ticked::with_learn`, `LearnLink`, `LearnLink::with`
 - `crates/webview/src/lib.rs`: `Page::with_learn_texts`, `LearnTexts`
 - `crates/webview/src/menus.rs`: module, `Popups`, `ParamMenus`, `ParamMenus::answer`, `ParamMenus::runner`, `ParamMenus::learn_items`, `run_ours`, `own`, `page_item`
 - `crates/webview/src/native.rs`: `Native`, `Native::tick`, `ParamLearn`, `ParamLearn::state`, `PartsLearning`, `armed`

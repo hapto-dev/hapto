@@ -135,11 +135,12 @@ gestures that closed.
 
 ### Driver
 
-What runs a plugin's [parts](#parts): a link to them that does not keep them
-alive, which an exporter's engine holds. The engine ticks it just before
-`Plugin::idle` and before each [activation](#activation), and takes learn's
-audio side from it as each activation ends. A test with no host makes one from
-the parts ([`Driver`](../crates/host/src/parts.rs)).
+The handle that runs a plugin's [parts](#parts), which keeps what their tick
+needs alive. An exporter's engine holds one for the instance's life, but the
+C interface's engine for a `Send` plugin holds none. The engine ticks it just
+before `Plugin::idle` and before each [activation](#activation), and
+takes learn's audio side from it as each activation ends. A test with no host
+makes one from the parts ([`Driver`](../crates/host/src/parts.rs)).
 
 ### Edit
 
@@ -307,7 +308,7 @@ restore applies to it on a later tick
 One instance's parameter set, the session and the saved state over it, and
 its undo history and learn once the plugin turns them on. Hapto builds them from
 the plugin's declarations and hands them to `Plugin::new`, and ticks them
-through a [driver](#driver) while the plugin keeps them
+through a [driver](#driver) for the instance's life
 ([`Parts`](../crates/host/src/parts.rs)).
 
 ### Pass

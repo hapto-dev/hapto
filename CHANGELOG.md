@@ -11,6 +11,14 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- The engine keeps a plugin's parts for the instance's life, so learn, undo
+  and saved values that a plugin sets up in `new` keep working after it drops
+  the parts. A plugin keeps its parts only to call them after `new`. The C
+  interface binds a `Send` plugin to no thread, so it refuses one whose
+  dropped parts hold learn, undo, a saved value or a parameter made at run
+  time, and the line it writes says to keep the parts. A test's `Driver`
+  keeps the parts too, so a test that checks that they are freed drops its
+  driver first. The example gain no longer keeps its parts.
 - **Breaking.** The protocol is at version 6, so a page must be built again
   with the plugin. A parameter's state carries its MIDI learn, `learn`, which
   `hapto_bridge::ParamState` holds as a `LearnState`, which is `Off`, `Armed`,
@@ -313,6 +321,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_host::cabi_test_host!` makes a C interface test host whose instance
+  comes from the table that `export_cabi!` answers for the plugin, as the JUCE
+  adapter makes it, where `cabi::TestHost::new` binds every plugin to its
+  thread. The `juce_settings` test that `cargo hapto juce` writes makes one
+  instance with it, so a `Send` plugin that the C interface refuses fails that
+  test.
 - `cargo hapto info` checks the tools and libraries that building and running
   a plugin need, and says what to install for each one that is missing, too
   old or unusable, as `tauri info` does for a Tauri app. Everywhere it checks
@@ -357,9 +371,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   learn target, so its menu has no Learn or Forget, its state's learn is
   `unavailable`, and learn refuses it with `LearnError::NotLearnable`.
   `Learn::is_target` says which parameters learn takes. The example gain
-  drops its learn command, its learn value and its idle. A plugin that drops
-  its `Parts` with undo, learn or a saved value in them is a fault of its
-  instance, reported once, where it used to stop all three with no word.
+  drops its learn command, its learn value and its idle.
 - `@hapto/page/mocks`, a fake of a plugin's window for a test of a page's
   components, as Tauri's `@tauri-apps/api/mocks` fakes its IPC.
   `mockWebView({ params, values, invoke })` sends the page a snapshot of those
@@ -598,9 +610,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   instance, with the reason in the fault report. `Parts::undo` and
   `Parts::midi_learn` turn undo and learn on, and return no `Result`: a
   mistake in the plugin's source, such as either turned on twice, panics with
-  what to change, which refuses the instance. While a plugin keeps its parts,
-  Hapto ticks them and the session before each `Plugin::idle`, which holds only
-  the plugin's own work; a plugin never ticks them. It ticks them before each
+  what to change, which refuses the instance. Hapto ticks the parts and the
+  session before each `Plugin::idle` for the instance's life, so a plugin
+  never ticks them, and `idle` holds only the plugin's own work. It ticks them
+  before each
   activation too, so a project a host loads and plays at once, with no tick
   between, plays its saved session from the first block. With learn on, each
   activation takes learn's audio side and each block runs it over the block's

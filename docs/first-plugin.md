@@ -238,6 +238,14 @@ The parts hold the main thread's handles, so a plugin that keeps them is not
 `Send`, and runs on the thread that created it. The example EQ keeps only its
 parameters and drops its parts, so it stays `Send`.
 
+The C interface, which the JUCE adapter drives, binds a `Send` plugin to no
+thread, so nothing there ticks parts that the plugin dropped. It refuses one
+whose dropped parts hold learn, undo, a saved value or a parameter made at run
+time, and the line it writes says to keep the `Parts` in a field.
+`hapto_host::cabi_test_host!` makes a plugin's instance as the adapter does,
+and the `juce_settings` test that `cargo hapto juce` writes makes one, so a
+refused plugin fails that test.
+
 `INFO` is what a host reads before it creates an instance: the name it lists,
 the ids it knows the plugin by, the category its browser files it under. Who
 the plugin is sits in the manifest, with the package's version and
@@ -378,8 +386,8 @@ drives the gain from then on, and the gain's state tells the page so.
 
 ## 7. The idle tick
 
-About 60 times a second on the main thread, Hapto ticks the parts the plugin
-keeps: [`Driver::tick`](../crates/host/src/parts.rs) runs learn, the session,
+About 60 times a second on the main thread, Hapto ticks the instance's parts.
+[`Driver::tick`](../crates/host/src/parts.rs) runs learn, the session,
 the history and the saved values in the one order that works, and owns the
 reasons for it. The plugin writes nothing for it. `Plugin::idle` is for a
 plugin's own main-thread work, and runs right after Hapto's tick and the page's
@@ -387,18 +395,9 @@ commands, so it sees a restore applied, a learned mapping committed and what the
 commands did. The gain has no work of its own there, so it leaves `idle` as
 the trait gives it.
 
-The plugin still keeps its parts for as long as it lives, in a field that it
-never reads, because a tick reaches only parts that are alive:
-
-```rust
-/// Kept for the plugin's life, because the engine ticks the parts, and
-/// with them learn, undo and the saved label, only while they're alive.
-_parts: Parts,
-```
-
-A plugin that drops its parts with learn, undo or a saved value in them still
-loads, but none of the three works from then on, and Hapto reports that once
-as a fault of the instance.
+The gain keeps only the handles that it reads, its history and its label, and
+drops the parts at the end of `new`. Hapto keeps the parts and ticks them for
+the instance's life.
 
 ## 8. Test it through a host
 

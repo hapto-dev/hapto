@@ -183,18 +183,20 @@ What keeps that true:
   `hapto_host::vst3::TestHost` drives a plugin through the VST3 exporter's own
   COM interfaces, its editor's view included (`TestHost::view`).
   `hapto_host::cabi::TestHost` drives it through the C interface's table, as the
-  JUCE adapter calls it. On macOS, with the `au` feature,
-  `hapto_host::au::TestHost` registers the plugin's component in the test's own
-  process and drives it through AudioToolbox, its listeners, render callback and
-  Cocoa view included. A call that the plugin may refuse returns `Result<(),
-  Refused>`. The VST3 host's `Refused` carries the `tresult`, the C interface's
-  stands for its `false`, and the Audio Units host's carries the status that the
-  component or AudioToolbox returned, so a test pins what the host was told. The
-  three exist only with `hapto-host`'s `test-host` feature, which a plugin crate
-  turns on in its dev-dependencies, so a shipping plugin carries none of them.
-  When dropped, each checks that its instance had no fault on any thread, less
-  the faults the test declares with `expect_faults`. A test that provokes one on
-  purpose declares it and checks that the count moved by exactly one.
+  JUCE adapter calls it, and `hapto_host::cabi_test_host!` makes that host from
+  the table that the export answers for the plugin. On macOS, with the `au`
+  feature, `hapto_host::au::TestHost` registers the plugin's component in the
+  test's own process and drives it through AudioToolbox, its listeners, render
+  callback and Cocoa view included. A call that the plugin may refuse returns
+  `Result<(), Refused>`. The VST3 host's `Refused` carries the `tresult`, the C
+  interface's stands for its `false`, and the Audio Units host's carries the
+  status that the component or AudioToolbox returned, so a test pins what the
+  host was told. The three exist only with `hapto-host`'s `test-host` feature,
+  which a plugin crate turns on in its dev-dependencies, so a shipping plugin
+  carries none of them. When dropped, each checks that its instance had no fault
+  on any thread, less the faults the test declares with `expect_faults`. A test
+  that provokes one on purpose declares it and checks that the count moved by
+  exactly one.
 
   `hapto_host::play::Play`, under the same feature, plays an instrument with no
   host, through the standalone exporter: MIDI 1.0's bytes, MIDI 2.0's

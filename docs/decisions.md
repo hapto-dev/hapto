@@ -127,7 +127,7 @@ comments never cite an id: they state the reason in words, and
 | D88 | [What does a test host answer for a call the plugin refused? (D60)](#d88-a-call-a-test-host-was-refused) | `Err(Refused)`: the VST3 host's carries the `tresult` it was answered, the C interface's stands for its `false`. | decided |
 | D89 | [How does plugin code name a parameter and read its value? (P1, P10)](#d89-how-plugin-code-names-a-parameter) | As a typed parameter, `Float`, `Bool` or `Choice<E>`, that carries its store and is read with `get`, as an `f32`, a `bool` or the plugin's enum, on any thread. `ParamSet::bind` makes one by key, once, and checks the declaration. `Changes` holds a stamp and asks once per block whether any of the parameters it is given moved. | decided |
 | D90 | [How does a plugin declare its parameters? (P1, P10, D89)](#d90-how-a-plugin-declares-its-parameters) | In one function that returns them: `Params::declare` adds each through a `Declarer`, and a typed declaration, `FloatDecl`, `BoolDecl` or `ChoiceDecl<E>`, hands back its kind of parameter. A mistake is a compile error where it can be, through `checked`, and otherwise one `DeclError` when `ParamSet::declare` builds the set. | decided |
-| D91 | [Who builds a plugin's parameter set, session and saved state? (D51, D52, D53, D90)](#d91-who-builds-a-plugins-parts) | Hapto, once per instance: `Parts::for_plugin` declares the plugin's `Params` and builds the set, the session and the saved state over it, and `Plugin::new` takes the parameters and the `Parts`. The plugin owns its parts, and Hapto ticks them before each `idle` and each activation through a `Driver`, a link that does not keep them alive, and runs learn's audio side before each block, taken through it at each activation; a plugin never ticks them or runs learn, and a test with no host does both through a `Driver`. | decided |
+| D91 | [Who builds a plugin's parameter set, session and saved state? (D51, D52, D53, D90)](#d91-who-builds-a-plugins-parts) | Hapto, once per instance: `Parts::for_plugin` declares the plugin's `Params` and builds the set, the session and the saved state over it, and `Plugin::new` takes the parameters and the `Parts`. Hapto ticks the parts before each `idle` and each activation through a `Driver`, which keeps what the tick needs for the instance's life, and runs learn's audio side before each block, which it takes through the driver at each activation. A plugin never ticks them or runs learn, and a test with no host does both through a `Driver`. The C interface refuses a `Send` plugin whose dropped parts have work for a tick. | decided |
 | D92 | [When does a plain value saved through `Parts::saved_value` reach the session? (D44, D91)](#d92-when-a-saved-plain-value-is-captured) | At the tick: `Driver::tick` ends with `Parts::sync`, which captures each saved value whose change count moved, and skips one whose newest write was its own apply's, which the session's apply pass captured already. A save between a change and the next tick holds the value from before the change. | decided |
 | D93 | [How does a plugin declare a struct of parameters without writing `declare`? (D90)](#d93-a-derive-that-writes-declare) | `#[derive(Params)]`, under `hapto-params`'s `derive` feature: a `#[param(...)]` mark on each field holds the declaration's arguments, then `name = value` options and lone-word flags, and the field's type names the kind through `Declared`. Each declaration is a named constant ending in `checked`, so `cargo check` refuses a mistake on the mark, two fields with one key included. | decided |
 | D94 | [How does a plugin name a choice's values without writing `Choices`? (D89, D93)](#d94-a-derive-that-writes-choices) | `#[derive(Choices)]`, under the same `derive` feature: the labels and both mappings in the order of the variants, a label being the variant's name unless a `#[choice("...")]` mark gives one. A written discriminant must be the variant's position, and a bad label is refused on itself: `cargo check` evaluates both checks. | decided |
@@ -1078,8 +1078,9 @@ Hapto builds the plugin's `Arc<SavedState>`, which is `Send + Sync`, with its
 parts, and the exporter keeps it (D91). The host's save and load calls, on
 whatever thread they arrive, go through it and never touch the plugin, and the
 set the host is shown is the one it saves (`SavedState::set`, D52). A plugin
-that is `Send` keeps its parameters and drops its parts. Both exporters assert
-this to their hosts with
+that is `Send` keeps its parameters and drops its parts, and the C interface
+refuses one whose dropped parts have work for a tick (D91). Both exporters
+assert this to their hosts with
 `unsafe` in the boundary module they share (`MainThread`).
 
 **Alternatives.** The alternatives were a `Send` plugin beside a separate
@@ -2516,9 +2517,11 @@ twice; `undo` panics while a history the plugin made itself is alive. Neither
 returns a `Result` (D95).
 
 Hapto ticks the parts, just before each `Plugin::idle`, so a plugin never
-does, and `idle` holds only the plugin's own work. The engine makes a `Driver`
-from the parts before `Plugin::new` takes them: a weak link to what the tick
-needs, so a plugin that dropped its parts is not ticked. `Driver::tick` runs in
+does, and `idle` holds only the plugin's own work. Before `Plugin::new` takes
+the parts, the engine makes a `Driver` from them, and the driver keeps what the
+tick needs for the instance's life. So a plugin keeps its parts only if it
+calls them after `new`, and Hapto ticks the parts of a plugin that drops them.
+`Driver::tick` runs in
 the one order that works: learn's poll, so a mapping it commits reaches the
 same tick's save; the session's tick, which applies a restore (D13); the
 history's (D20); then the capture of the saved plain values (D92). It holds
@@ -2532,6 +2535,21 @@ The driver is not `Send`, and nor are the editor's parts (D100), so the
 engine keeps them, beside the timer, only for a plugin bound to its thread, and
 a plugin that is `Send` holds no parts. A test
 with no host makes a `Driver` from the parts and ticks through it.
+
+A `Send` plugin that the C interface binds to no thread has no driver, so
+nothing would tick parts that it dropped. When those parts have work for a
+tick, which is learn or undo turned on, a saved value, or a parameter made at
+run time, the C interface refuses the instance as it is created. The exporter
+writes a line with the plugin's name that tells the author to keep the `Parts`
+in a field, then panics inside its guard, as for a refused declaration.
+Keeping them makes the plugin not `Send`, so the interface binds it to its
+creating thread, where its parts are ticked.
+
+`cabi::TestHost::new` binds every plugin to its thread, so a test made with it
+never meets the refusal. `cabi_test_host!` makes the test host from the table
+that `export_cabi!` answers for the plugin's type. The `juce_settings` test
+that `cargo hapto juce` writes makes one instance with it, so a refused plugin
+fails a test of its own before it fails to load in a host.
 
 An activation ticks the parts too, before `Plugin::activate` and inside the same
 borrow of the plugin. A host may load a project and activate with no tick
@@ -2565,6 +2583,15 @@ To confirm, the choices made beyond the owner's for the tick at an activation:
 that it is the parts' tick alone, that it runs at every activation and not
 only when a load is owed, and that a load while active is left as it is.
 
+To confirm, the choices made beyond the owner's for the parts that the driver
+keeps:
+
+- the run-time `Maker` and the editor's parts linked to the parts weakly,
+  because learn, which the parts own, may own a target that keeps either one,
+  and a strong link would then keep the parts alive for good
+- what counts as work for the C interface's refusal: learn or undo turned on,
+  a saved value, or a parameter made at run time
+
 Hapto runs learn's audio side too, so a plugin's processor never does. At each
 activation, after `Plugin::activate` returns and inside the plugin's borrow,
 the engine takes a fresh one through `Driver::learn_audio` (D50) and keeps it
@@ -2575,8 +2602,8 @@ first piece. The processor then reads learned writes in the block their
 controller arrived in, and learn counts a host's blocks, which times its wait
 for the second half of a 14-bit pair. In a block that plays in pieces, a
 controller in a later piece applies from the block's start, as the host's
-automation does. A plugin with learn off, one that dropped its parts, and so
-a `Send` one, has none. Learn borrowed at an activation panics twice: at the
+automation does. A plugin with learn off has none. Learn
+borrowed at an activation panics twice: at the
 tick's poll, which is contained and counted, and at the take, inside the
 exporter's guard, so the activation fails, with two faults, rather than going
 on without learn. `Parts` hands out no audio side. `Parts::learn` still lends
@@ -2590,9 +2617,19 @@ the same construction in every plugin and tied nothing to the table the trait
 named; and the engine owning the parts and ticking them, lending them to each
 call. Through the C interface a `Send` plugin's calls may arrive on different
 threads, and a clone of a handle the plugin kept on the first would then be
-used on another, so that is unsound. Hapto's tick leaves ownership alone: the
-plugin keeps its parts, and the engine reaches them only on the plugin's own
-thread.
+used on another, so that is unsound. So the plugin keeps the parts' handles,
+and the engine keeps what the tick needs. It keeps that for a plugin bound to
+its thread alone, and reaches it on that thread.
+
+A driver that held what the tick needs weakly was built first and left. A
+plugin that dropped its parts, or kept them in no field, lost learn, undo and
+its saved values with no error, so every plugin that turned them on kept a
+field that it never read. For a `Send` plugin through the C interface whose
+dropped parts have work, the alternatives to the refusal were binding its
+engine to the creating thread, which changes the threads a host may call on
+with no error, leaving its state unticked with no error, and leaving it
+unticked with a fault of the instance, which loads a plugin whose learn, undo
+and saved values don't work.
 
 For a load made before an activation, the alternatives were the whole tick at
 the activation, which would call the host from inside its own `setActive` or
@@ -3028,10 +3065,10 @@ editor. The parts hold the parameter set's one UI handle, so
 `ParamSet::take_ui` returns `None` while the instance lives in an exporter that
 shows an editor. A plugin's own values for its editor stay on the plugin, which
 `editor` borrows, and its commands are its own methods, which the editor calls
-through its parts (D126). Open: MIDI learn joins the editor's parts when
-learn reaches the page. The parts are made before `Plugin::new` turns learn on,
-so they will reach it through a weak link to the plugin's parts, as the parts'
-driver does.
+through its parts (D126). The editor's parts are made before `Plugin::new`
+turns learn on, so they reach learn through a weak link. The engine's driver
+keeps learn for the instance's life (D91), so the link holds while an editor
+uses it (D134).
 Hapto calls `Plugin::editor` each time a host asks for a view where one
 can attach: on Windows, Linux and macOS (D101). `Editor` knows no
 toolkit: `size`, read once; `open` with the host's window as a
@@ -6850,15 +6887,6 @@ Open:
   frees a menu, and gtk-rs marks it unsafe.
 - No test runs the AppKit menu or the GTK menu. The macOS and Linux lanes
   could, with a timer that chooses an item, as the Win32 test does.
-- The gain keeps its `Parts` in a field that it never reads, because only
-  parts that are alive are ticked. A later change is to have the engine keep
-  them alive for the instance's life. Until then, a plugin that drops its
-  parts with undo, learn or a saved value in them is a fault of its instance,
-  `Fault::LostParts`, whose line says to keep them. A plugin that is `Send`
-  can't keep them, so it counts the fault as it is made. Parts with none of
-  the three count none. Open: a participant that the plugin registers itself
-  through `Parts::session` stops getting loads too once the parts drop, and
-  that isn't counted.
 
 To confirm, the choices made beyond the owner's:
 

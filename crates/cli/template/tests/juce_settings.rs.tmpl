@@ -1,6 +1,10 @@
 //! The drift gate for the plugin's JUCE adapter settings: `hapto-juce.cmake`
 //! is its own `INFO`, generated. `cargo hapto juce` rewrites it; so does
-//! `HAPTO_BLESS=1 cargo test --test juce_settings`.
+//! `HAPTO_BLESS=1 cargo test --test juce_settings`. With it, a test that the
+//! C interface makes an instance, as the adapter does.
+//!
+//! The crate's dev-dependencies need `hapto-host` with its `cabi` and
+//! `test-host` features, and `hapto-testkit`.
 
 use std::path::Path;
 
@@ -21,4 +25,12 @@ fn the_juce_settings_match_the_plugins_info() {
     );
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("hapto-juce.cmake");
     hapto_testkit::drift::check_generated(&path, &settings.replace(XTASK, HERE));
+}
+
+#[test]
+fn the_c_interface_makes_an_instance() {
+    // Through the table that the adapter finds. The interface refuses a
+    // `Send` plugin that dropped parts with learn, undo, a saved value or a
+    // parameter made at run time in them, and its line says what to change.
+    let _host = hapto_host::cabi_test_host!({{type}});
 }

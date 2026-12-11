@@ -837,8 +837,8 @@ fn a_release_reports_the_faults_no_tick_reported<S: Shell>() {
     );
 }
 
-/// What a plugin here that keeps its parts hands the test, which runs it on
-/// the test's own thread.
+/// What a plugin here hands the test, which runs it on the test's own
+/// thread.
 #[derive(Default)]
 struct Handed {
     /// The number the plugin's participant holds.
@@ -901,10 +901,8 @@ fn with_zoom(block: &[u8], zoom: f64) -> Vec<u8> {
     serde_json::to_vec(&block).expect("JSON writes")
 }
 
-/// Keeps its parts and a participant, and notes in its idle what the
-/// participant holds.
+/// Keeps a participant, and notes in its idle what the participant holds.
 struct Restoring {
-    _parts: Parts,
     _zoom: Registration,
 }
 
@@ -916,7 +914,6 @@ impl Plugin for Restoring {
     fn new(_: Gain, parts: Parts) -> Self {
         Restoring {
             _zoom: zoom(&parts),
-            _parts: parts,
         }
     }
 
@@ -929,9 +926,9 @@ impl Plugin for Restoring {
     }
 }
 
-/// Keeps its parts, with undo, learn and a participant, and writes no idle.
+/// Turns undo and learn on, keeps a participant, and writes no idle. It
+/// drops its parts, which the engine keeps.
 struct Idleless {
-    _parts: Parts,
     _zoom: Registration,
 }
 
@@ -961,7 +958,6 @@ impl Plugin for Idleless {
             handed.learn = Some(learn);
         });
         Idleless {
-            _parts: parts,
             _zoom: registration,
         }
     }
@@ -983,7 +979,7 @@ through_every_shell!(
 
 through_every_shell!(
     Probe:
-    a_plugin_that_dropped_its_parts_is_ticked_with_nothing_reported,
+    a_plugin_that_turned_nothing_on_reports_nothing_as_it_ticks,
 );
 
 fn hapto_ticks_the_parts_before_the_plugin_s_idle<S: Shell>() {
@@ -1026,7 +1022,7 @@ fn a_plugin_that_writes_no_idle_still_has_its_parts_ticked<S: Shell>() {
     host.expect_faults(0);
 }
 
-fn a_plugin_that_dropped_its_parts_is_ticked_with_nothing_reported<S: Shell>() {
+fn a_plugin_that_turned_nothing_on_reports_nothing_as_it_ticks<S: Shell>() {
     let mut host = S::create();
     written();
     for _ in 0..3 {
@@ -1036,10 +1032,9 @@ fn a_plugin_that_dropped_its_parts_is_ticked_with_nothing_reported<S: Shell>() {
     host.expect_faults(0);
 }
 
-/// Keeps its parts with learn on, so each activation takes learn's audio
-/// side.
+/// Turns learn on and drops its parts, which the engine keeps, so each
+/// activation takes learn's audio side.
 struct Learning {
-    _parts: Parts,
     params: Gain,
 }
 
@@ -1053,10 +1048,7 @@ impl Plugin for Learning {
 
     fn new(params: Gain, mut parts: Parts) -> Self {
         parts.midi_learn(Config::default());
-        Learning {
-            _parts: parts,
-            params,
-        }
+        Learning { params }
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Adder {
@@ -1064,9 +1056,8 @@ impl Plugin for Learning {
     }
 }
 
-/// Keeps its parts with learn off.
+/// Leaves learn off.
 struct Unlearned {
-    _parts: Parts,
     params: Gain,
 }
 
@@ -1075,11 +1066,8 @@ impl Plugin for Unlearned {
     type Params = Gain;
     type Processor = Adder;
 
-    fn new(params: Gain, parts: Parts) -> Self {
-        Unlearned {
-            _parts: parts,
-            params,
-        }
+    fn new(params: Gain, _: Parts) -> Self {
+        Unlearned { params }
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Adder {
@@ -1097,10 +1085,68 @@ through_every_shell!(
     an_activation_takes_no_audio_side_of_learn_while_learn_is_off,
 );
 
+thread_local! {
+    /// Learn's main-thread side of the last [`Released`] made, held weakly.
+    static RELEASED_LEARN: RefCell<std::rc::Weak<RefCell<hapto_learn::Learn>>> =
+        const { RefCell::new(std::rc::Weak::new()) };
+}
+
+/// A learn target that keeps a maker, as a target over a tree of
+/// parameters made at run time would. Learn owns it, so a maker that kept
+/// the parts alive would make a cycle.
+struct Making {
+    _maker: crate::Maker,
+    _editor: crate::EditorParts,
+}
+
+impl hapto_learn::Target for Making {
+    fn begin(&mut self) {}
+
+    fn apply(&mut self, _: f64) {}
+
+    fn end(&mut self) {}
+}
+
+/// Turns learn on, hands the test a weak link to it, and drops its parts.
+struct Released(Gain);
+
+impl Plugin for Released {
+    const INFO: PluginInfo = Learning::INFO;
+    type Params = Gain;
+    type Processor = Adder;
+
+    fn new(params: Gain, mut parts: Parts) -> Self {
+        parts.midi_learn(Config::default());
+        let target = Box::new(Making {
+            _maker: parts.maker(),
+            _editor: crate::EditorParts::of(&parts),
+        });
+        parts.learn().register("tree", target).expect("a free key");
+        let learn = Driver::of(&parts).learn().expect("learn is on");
+        RELEASED_LEARN.set(Rc::downgrade(&learn));
+        Released(params)
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Adder {
+        Adder(self.0.clone())
+    }
+}
+
 through_every_shell!(
-    Probe:
-    an_activation_takes_no_audio_side_of_learn_from_parts_the_plugin_dropped,
+    Released:
+    the_engine_keeps_the_parts_that_the_plugin_dropped_until_the_instance_ends,
 );
+
+fn the_engine_keeps_the_parts_that_the_plugin_dropped_until_the_instance_ends<S: Shell>() {
+    let alive = || RELEASED_LEARN.with_borrow(|learn| learn.strong_count() > 0);
+    let mut host = S::create();
+    assert_eq!(host.activate(), Ok(()));
+    host.tick();
+    assert!(alive(), "the engine keeps the parts");
+    host.deactivate();
+    drop(host);
+    assert!(!alive(), "the instance's end frees them");
+}
 
 fn each_activation_takes_learn_s_audio_side_and_drops_the_last_off_the_audio_thread<S: Shell>() {
     let mut host = S::create();
@@ -1120,20 +1166,12 @@ fn each_activation_takes_learn_s_audio_side_and_drops_the_last_off_the_audio_thr
     host.expect_faults(0);
 }
 
-fn an_activation_takes_no_audio_side_of_learn<S: Shell>() {
+fn an_activation_takes_no_audio_side_of_learn_while_learn_is_off<S: Shell>() {
     let mut host = S::create();
     assert_eq!(host.activate(), Ok(()));
     assert_eq!(host.holds_learn_audio(), Some(false));
     assert_eq!(host.play(1.0), [1.0; 8]);
     host.expect_faults(0);
-}
-
-fn an_activation_takes_no_audio_side_of_learn_while_learn_is_off<S: Shell>() {
-    an_activation_takes_no_audio_side_of_learn::<S>();
-}
-
-fn an_activation_takes_no_audio_side_of_learn_from_parts_the_plugin_dropped<S: Shell>() {
-    an_activation_takes_no_audio_side_of_learn::<S>();
 }
 
 /// A shell's test host whose plugin's editor a view opens.
@@ -1280,31 +1318,26 @@ fn an_editor_writes_through_its_parts_after_the_plugin_dropped_them<S: Editing>(
 
 #[cfg(any(feature = "vst3", hapto_au))]
 thread_local! {
-    /// The history that a [`KeepsItsParts`] made, for its test to read.
-    static KEPT_HISTORY: RefCell<Option<History>> = const { RefCell::new(None) };
+    /// The history that an [`Undoable`] made, for its test to read.
+    static UNDOABLE_HISTORY: RefCell<Option<History>> = const { RefCell::new(None) };
 }
 
-/// A plugin that keeps its parts, with undo on, and whose editors write
-/// through the editor's parts.
+/// A plugin with undo on, whose editors write through the editor's parts.
 #[cfg(any(feature = "vst3", hapto_au))]
-struct KeepsItsParts {
+struct Undoable {
     gain: Gain,
-    _parts: Parts,
 }
 
 #[cfg(any(feature = "vst3", hapto_au))]
-impl Plugin for KeepsItsParts {
+impl Plugin for Undoable {
     const INFO: PluginInfo = Probe::INFO;
     type Params = Gain;
     type Processor = Adder;
 
     fn new(gain: Gain, mut parts: Parts) -> Self {
         let history = parts.undo(Bound::default());
-        KEPT_HISTORY.with_borrow_mut(|kept| *kept = Some(history));
-        KeepsItsParts {
-            gain,
-            _parts: parts,
-        }
+        UNDOABLE_HISTORY.with_borrow_mut(|kept| *kept = Some(history));
+        Undoable { gain }
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Adder {
@@ -1321,15 +1354,15 @@ impl Plugin for KeepsItsParts {
 
 #[cfg(any(feature = "vst3", hapto_au))]
 through_every_shell!(
-    Editing KeepsItsParts:
-    two_editors_write_as_a_user_through_the_parts_that_the_plugin_keeps,
+    Editing Undoable:
+    two_editors_write_as_a_user_and_undo_records_one_step,
 );
 
 /// Each view's editor gets the editor's parts while another holds them, and
 /// a write through them is a user's: the host is told of it, and undo
 /// records it as one step.
 #[cfg(any(feature = "vst3", hapto_au))]
-fn two_editors_write_as_a_user_through_the_parts_that_the_plugin_keeps<S: Editing>() {
+fn two_editors_write_as_a_user_and_undo_records_one_step<S: Editing>() {
     let mut host = S::create();
     let (_first, _second) = (host.open_editor(), host.open_editor());
     let _ = host.heard();
@@ -1339,7 +1372,7 @@ fn two_editors_write_as_a_user_through_the_parts_that_the_plugin_keeps<S: Editin
     host.tick();
     assert_eq!(host.gain(), 0.5, "the editors' writes");
     assert!(host.heard().other > 0, "the host is told of the edit");
-    let steps = KEPT_HISTORY.with_borrow(|kept| kept.as_ref().map(History::len));
+    let steps = UNDOABLE_HISTORY.with_borrow(|kept| kept.as_ref().map(History::len));
     assert_eq!(steps, Some(1), "one undo step");
 }
 
