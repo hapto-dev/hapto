@@ -84,3 +84,38 @@ struct NoTypeScript;
 /// const VALUES: Values = Values::fields::<PanelValues>();
 /// ```
 struct NotDerived;
+
+/// Values made at their defaults, one of which has none.
+///
+/// ```compile_fail,E0277
+/// use hapto_host::ValueFields;
+/// use hapto_params::{ParamSet, Value};
+///
+/// #[derive(Clone, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+/// struct Name(String);
+///
+/// #[derive(ValueFields)]
+/// struct PanelValues {
+///     name: Value<Name>,
+/// }
+///
+/// let set = ParamSet::from_decls([]).expect("valid");
+/// let values = PanelValues::new(&set);
+/// ```
+///
+/// ```
+/// use hapto_host::ValueFields;
+/// use hapto_params::{ParamSet, Value};
+///
+/// #[derive(Clone, Default, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+/// struct Name(String);
+///
+/// #[derive(ValueFields)]
+/// struct PanelValues {
+///     name: Value<Name>,
+/// }
+///
+/// let set = ParamSet::from_decls([]).expect("valid");
+/// let values = PanelValues::new(&set);
+/// ```
+struct NoDefault;

@@ -79,9 +79,10 @@ impl<T> Shared<T> {
 /// A plain value has its own gestures, from [`begin`](Self::begin), with no
 /// host to tell.
 ///
-/// `T`'s `Clone` runs under the value's lock, which is not reentrant, so a
-/// `Clone` that calls the same value deadlocks. Its `Drop` runs after the
-/// unlock and may call it.
+/// `T`'s `Clone`, and its `PartialEq` in
+/// [`set_if_changed`](Self::set_if_changed), run under the value's lock, which
+/// is not reentrant, so one that calls the same value deadlocks. Its `Drop`
+/// runs after the unlock and may call it.
 ///
 /// # Examples
 ///
@@ -188,6 +189,39 @@ impl<T: Clone> Value<T> {
         self.write(value, Author::Own);
     }
 
+    /// Writes `value` as [`set`](Self::set) does if it differs from the value
+    /// held, and returns whether it did. A plugin that refreshes a value at
+    /// each tick calls it, so that a page is sent only what changed.
+    ///
+    /// An equal value is no write. The change count and the
+    /// [`Origin`] stay those of the write that stored the value, and undo
+    /// records nothing. An open gesture doesn't take it, so a gesture whose
+    /// writes are all equal records no step.
+    ///
+    /// The comparison and the write happen under one lock, so a write from
+    /// another thread never lands between them. A value that isn't equal to
+    /// itself, such as a NaN, is written at every call.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_params::{ParamSet, Value};
+    ///
+    /// let set = ParamSet::from_decls([])?;
+    /// let status = Value::new(String::from("Idle"), &set);
+    ///
+    /// assert!(status.set_if_changed(String::from("Loading")));
+    /// assert!(!status.set_if_changed(String::from("Loading")));
+    /// assert_eq!(status.changes(), 1);
+    /// # Ok::<(), hapto_params::DeclError>(())
+    /// ```
+    pub fn set_if_changed(&self, value: T) -> bool
+    where
+        T: PartialEq,
+    {
+        self.write_if(value, Author::Own, |held, value| held != value)
+    }
+
     /// Writes `value` derived from a change with `origin`, which it passes on
     /// for the next derivation.
     ///
@@ -269,19 +303,31 @@ impl<T: Clone> Value<T> {
     }
 
     fn write(&self, value: T, author: Author) {
+        self.write_if(value, author, |_, _| true);
+    }
+
+    /// Writes `value` if `differs`, given the value held and `value`, returns
+    /// true, and returns whether it wrote it.
+    fn write_if(&self, value: T, author: Author, differs: impl FnOnce(&T, &T) -> bool) -> bool {
         let (origin, recorded) = author.resolve(self.shared.clock.applying());
         let stamp = self.shared.clock.stamp();
-        // Both clones are made before the lock, so a panicking `Clone`
-        // changes nothing. What the write replaces is declared before the
-        // guard, so it drops after the unlock on every path, since a `T`'s
-        // `Drop` may call this value.
-        let stored = value.clone();
-        let mut rebase = matches!(origin, Origin::Restore | Origin::Replay).then(|| value.clone());
+        // What the write makes and replaces is declared before the guard, so
+        // it drops after the unlock on every path, since a `T`'s `Drop` may
+        // call this value.
+        let stored;
+        let mut rebase;
         let old;
         let stale;
         let mut gesture = (None, None);
         let mut coalesced = None;
         let mut state = self.shared.lock();
+        if !differs(&state.value, &value) {
+            return false;
+        }
+        // Both clones come before the first change, so a panicking `Clone`
+        // changes nothing.
+        stored = value.clone();
+        rebase = matches!(origin, Origin::Restore | Origin::Replay).then(|| value.clone());
         old = std::mem::replace(&mut state.value, stored);
         state.origin = origin;
         stale = if origin == Origin::Replay {
@@ -336,6 +382,7 @@ impl<T: Clone> Value<T> {
         drop(state);
         self.shared.changes.fetch_add(1, Ordering::Release);
         drop((old, stale, gesture, coalesced));
+        true
     }
 
     fn close(&self) {

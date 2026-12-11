@@ -14,8 +14,10 @@ mod refusals;
 
 use std::any::{TypeId, type_name};
 
+use hapto_params::ParamSet;
+
 use crate::typescript::{TypeScript, interface};
-use private::{BindValue, Field};
+use private::{BindValue, Field, MakeFields};
 
 /// The values of a plugin's page: the fields of a struct that derives
 /// [`ValueFields`], each keyed by its name.
@@ -164,7 +166,8 @@ impl std::fmt::Debug for Values {
 /// Each field is a `Value<T>` whose `T` implements `Clone`, `Serialize`,
 /// `DeserializeOwned` and `ts_rs::TS`, so that the page reads and writes it
 /// as JSON and its TypeScript names its type. The first paragraph of a
-/// field's doc comment is the doc comment of its key in TypeScript.
+/// field's doc comment is the doc comment of its key in TypeScript. Where
+/// each `T` implements `Default` too, [`new`](Self::new) makes the struct.
 ///
 /// The derive refuses a generic struct, because the page's TypeScript names
 /// each value's type, and an enum or a struct without named fields, because
@@ -207,6 +210,39 @@ pub trait ValueFields: 'static {
     /// Each field, in its order.
     #[doc(hidden)]
     const FIELDS: &'static [Field];
+
+    /// Returns the struct with each value at its type's [`Default`], tied to
+    /// `set`, which is [`Parts::set`](crate::Parts::set).
+    ///
+    /// It builds only if each value's type has a default. A plugin makes the
+    /// fields itself if one has none, or if one comes from elsewhere, as a
+    /// [saved value](crate::Parts::saved_value) does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../doc/gain.rs")]
+    /// use hapto_host::ValueFields;
+    /// use hapto_params::Value;
+    ///
+    /// #[derive(ValueFields)]
+    /// struct PanelValues {
+    ///     title: Value<String>,
+    ///     held: Value<u32>,
+    /// }
+    ///
+    /// let (_params, parts) = Parts::for_plugin::<Gain>()?;
+    /// let values = PanelValues::new(parts.set());
+    /// assert_eq!(values.title.get(), "");
+    /// assert_eq!(values.held.get(), 0);
+    /// # Ok::<(), hapto_params::DeclError>(())
+    /// ```
+    fn new(set: &ParamSet) -> Self
+    where
+        Self: MakeFields<ParamSet>,
+    {
+        Self::make(set)
+    }
 
     /// Hands each field to `to`, keyed by its name.
     #[doc(hidden)]

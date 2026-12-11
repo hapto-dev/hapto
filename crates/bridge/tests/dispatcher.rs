@@ -554,6 +554,17 @@ fn a_load_an_undo_and_the_plugins_own_write_of_a_value_reach_the_page_at_the_nex
 }
 
 #[test]
+fn a_value_refreshed_at_each_tick_is_posted_only_as_it_changes() {
+    let mut plugin = Plugin::listening();
+    for zoom in [1.0, 2.0, 2.0, 2.0, 1.0] {
+        plugin.zoom.set_if_changed(zoom);
+        plugin.native.tick();
+    }
+    let posted = [value("zoom", json!(2.0)), value("zoom", json!(1.0))];
+    assert_eq!(plugin.page_got(), posted);
+}
+
+#[test]
 fn a_set_value_is_the_users_write_one_undo_step_and_is_answered() {
     let mut plugin = Plugin::listening();
     plugin.page_sends(set_value("label", json!("Lead")));

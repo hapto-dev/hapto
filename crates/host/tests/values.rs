@@ -10,6 +10,7 @@ use hapto_host::{
     Processor, Status, ValueFields, Values, page_bindings,
 };
 use hapto_params::Value;
+use hapto_undo::Bound;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -272,4 +273,74 @@ fn a_struct_that_a_macro_derives_for_binds_its_fields() {
     let mut keys = Keys::default();
     ValueFields::bind(&passed, &mut keys);
     assert_eq!(keys.0, ["level"]);
+}
+
+/// Values whose types all have defaults.
+#[derive(ValueFields)]
+struct Defaults {
+    title: Value<String>,
+    r#type: Value<Option<u32>>,
+    /// Named as `new`'s own argument is.
+    set: Value<Vec<f32>>,
+}
+
+#[test]
+fn new_makes_each_value_at_its_default_in_the_set_that_it_is_given() {
+    let (_, mut parts) = Parts::for_plugin::<Plain>().expect("declared");
+    let values = Defaults::new(parts.set());
+    assert_eq!(values.title.get(), "");
+    assert_eq!(values.r#type.get(), None);
+    assert!(values.set.get().is_empty());
+    // A history refuses a value of another set.
+    let history = parts.undo(Bound::default());
+    assert_eq!(history.enroll(&values.title, "Rename"), Ok(()));
+}
+
+/// Types of a plugin's own with the names that a type parameter often has.
+/// What the derive writes must not hide them.
+mod short_names {
+    use super::*;
+
+    #[derive(Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+    struct Set(u32);
+
+    #[derive(Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+    struct B(u32);
+
+    #[derive(ValueFields)]
+    struct T {
+        set: Value<Set>,
+        b: Value<B>,
+    }
+
+    /// Structs of values with the names.
+    mod of_values {
+        use super::*;
+
+        #[derive(ValueFields)]
+        pub(super) struct Set {
+            first: Value<u32>,
+        }
+
+        #[derive(ValueFields)]
+        pub(super) struct B {
+            second: Value<u32>,
+        }
+    }
+
+    /// The keys that an editor binds `values` under.
+    fn keys(values: &impl ValueFields) -> Vec<&'static str> {
+        let mut keys = Keys::default();
+        values.bind(&mut keys);
+        keys.0
+    }
+
+    #[test]
+    fn a_type_of_the_plugin_s_may_have_any_short_name() {
+        let (_, parts) = Parts::for_plugin::<Plain>().expect("declared");
+        let set = parts.set();
+        assert_eq!(keys(&T::new(set)), ["set", "b"]);
+        assert_eq!(keys(&of_values::Set::new(set)), ["first"]);
+        assert_eq!(keys(&of_values::B::new(set)), ["second"]);
+    }
 }
