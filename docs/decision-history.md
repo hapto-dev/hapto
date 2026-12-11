@@ -2747,6 +2747,16 @@ release of the sustain, sostenuto and soft pedals. A portamento, legato or hold
 64 to 69. And a panic button that the user had taught no longer ended a hanging
 note, so the channel mode messages stay as well.
 
+### D143. A remap
+
+[The decision](decisions.md#d143-a-remap)
+
+An instrument whose user chooses the controller of each pedal had to write a
+learn system of its own for them, with commands, a saved value, a menu, and
+atomics between its main thread and its processor. Before the build, it was
+settled that a remap is one of learn's own targets and not a second system,
+that the newer mapping wins, and that a page types the remaps' names.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

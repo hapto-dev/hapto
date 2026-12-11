@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import { useEffect } from "react";
 import { describe, expect, test } from "vitest";
 
 import { createClient, type Client } from "../src/client";
@@ -422,7 +423,24 @@ describe("useParam's learn and menu", () => {
     act(() => t.native.send({ type: "param", state: { ...state(0.5), learn: "learned" } }));
     expect(result.current.learn).toBe("learned");
     act(() => result.current.forgetController());
-    expect(writes()).toEqual(["learn", "forget"]);
+    act(() => result.current.cancelLearning());
+    expect(writes()).toEqual(["learn", "forget", "cancelLearn"]);
+  });
+
+  test("a component that goes or changes its parameter cancels the learn that it had armed", () => {
+    const { t, useParam } = setup();
+    const useCancelled = (id: "gain" | "pan") => {
+      const param = useParam(id);
+      useEffect(() => param.cancelLearning, [param.cancelLearning]);
+    };
+    const { rerender, unmount } = renderHook(({ id }: { id: "gain" | "pan" }) => useCancelled(id), {
+      initialProps: { id: "gain" },
+    });
+    expect(t.native.received.slice(1)).toEqual([]);
+    rerender({ id: "pan" });
+    expect(t.native.received.slice(1)).toEqual([{ type: "cancelLearn", param: "gain" }]);
+    unmount();
+    expect(t.native.received.slice(2)).toEqual([{ type: "cancelLearn", param: "pan" }]);
   });
 
   test("a learn that changes during a drag shows at once, and the drag keeps its value", () => {

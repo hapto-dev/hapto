@@ -23,6 +23,7 @@ import {
   type ComputedWrite,
   type LearnMenuWrite,
   type ParamWrite,
+  type RemapWrite,
   type ValueWrite,
 } from "../src/held";
 import { memoryTransport } from "../src/transport";
@@ -44,10 +45,10 @@ function generator(seed: number): () => number {
   };
 }
 
-type Op = ParamWrite | ValueWrite | ComputedWrite | LearnMenuWrite | { type: "invoke"; args: number };
+type Op = ParamWrite | ValueWrite | ComputedWrite | LearnMenuWrite | RemapWrite | { type: "invoke"; args: number };
 
 /** Whether a message or an op is a barrier: a call, a step, a reset, an
-    enter, or a request about learn or a menu. */
+    enter, or a request about learn, a menu or a remap. */
 const isBarrier = <M extends PageMessage | Op>(
   message: M,
 ): message is Extract<M, { type: "invoke" | "step" | "reset" | "enter" | LearnType }> =>
@@ -57,9 +58,20 @@ const isBarrier = <M extends PageMessage | Op>(
   message.type === "enter" ||
   LEARN_TYPES.has(message.type);
 
-/** The types of the requests about learn and menus, which wait as
+/** The types of the requests about learn, menus and remaps, which wait as
     barriers. */
-const LEARN_TYPE_LIST = ["learn", "forget", "menu", "listMenu", "choose"] as const;
+const LEARN_TYPE_LIST = [
+  "learn",
+  "forget",
+  "cancelLearn",
+  "menu",
+  "listMenu",
+  "choose",
+  "learnRemap",
+  "forgetRemap",
+  "cancelLearnRemap",
+  "reverseRemap",
+] as const;
 type LearnType = (typeof LEARN_TYPE_LIST)[number];
 const LEARN_TYPES: ReadonlySet<string> = new Set(LEARN_TYPE_LIST);
 
@@ -100,11 +112,12 @@ function randomOps(random: () => number): Op[] {
     else if ((pick -= edit) < 0) {
       // Unique counts and texts, so each step or enter that goes out names the
       // one it was.
-      const kind = Math.floor(random() * 4);
+      const kind = Math.floor(random() * 5);
       if (kind === 0) ops.push({ type: "step", param, steps: ++edits });
       else if (kind === 1) ops.push({ type: "reset", param });
       else if (kind === 2) ops.push({ type: "enter", param, text: `${++edits}` });
-      else ops.push({ type: "choose", param, item: `${++edits}` });
+      else if (kind === 3) ops.push({ type: "choose", param, item: `${++edits}` });
+      else ops.push({ type: "reverseRemap", remap: param, reversed: ++edits % 2 === 0 });
     } else {
       ops.push({ type: "gestureBegin", param });
       for (let i = Math.floor(random() * (dragSets + 1)); i > 0; i--) ops.push(setOf(param));
@@ -355,6 +368,7 @@ test("held writes and barriers keep their order, gestures, values at each barrie
     const client = createClient(t.page);
     const bound = new Map(PARAMS.map((param) => [param, client.bindParam(param, () => {})]));
     const boundValues = new Map(PARAMS.map((key) => [key, client.bindValue(key, () => {})]));
+    const boundRemaps = new Map(PARAMS.map((key) => [key, client.bindRemap(key, () => {})]));
     for (const op of ops) {
       if (op.type === "invoke") {
         client.invoke("c", op.args).catch(() => {});
@@ -362,6 +376,11 @@ test("held writes and barriers keep their order, gestures, values at each barrie
       }
       if (op.type === "setValue") {
         boundValues.get(op.key)?.set(op.value);
+        continue;
+      }
+      if ("remap" in op) {
+        const remap = boundRemaps.get(op.remap);
+        if (op.type === "reverseRemap") remap?.reverse(op.reversed);
         continue;
       }
       const param = bound.get(op.param);

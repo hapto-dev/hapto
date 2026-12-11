@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use ::vst3::Steinberg::Vst::{BusDirections, BusDirections_, Midi2Controller, RestartFlags_};
 use ::vst3::Steinberg::{kInvalidArgument, kResultFalse, kResultTrue};
-use hapto_learn::{Config, Control, Learn, Mapping, Source, Takes};
+use hapto_learn::{Config, Control, Learn, Mapping, Remap, Source, Takes};
 use hapto_params::{FloatDecl, ParamId, RESERVED_HOST_IDS};
 use hapto_ump::scale::unit_to_32;
 
@@ -30,6 +30,9 @@ thread_local! {
     /// ticks, as an editor's code would.
     static PARTS: RefCell<Option<Rc<RefCell<Parts>>>> = const { RefCell::new(None) };
 }
+
+/// The learner's sustain pedal.
+const SUSTAIN: Remap = Remap::new("sustain", 64);
 
 /// A plugin that takes `GROUPS` groups of MIDI, turns learn on, and keeps
 /// its parts where a test reaches them.
@@ -56,6 +59,7 @@ impl<const GROUPS: u8> Plugin for Learner<GROUPS> {
         midi_groups: GROUPS,
         ..<Sender<Quiet, false> as Plugin>::INFO
     };
+    const REMAPS: &'static [Remap] = &[SUSTAIN];
     type Params = Table;
     type Processor = Quiet;
 
@@ -253,6 +257,30 @@ fn a_mapping_s_controller_is_listed_for_the_host_and_again_after_a_load() {
     host.tick();
     assert!(remapped(&host), "the load moved the mappings");
     assert_eq!(listed(&host), [(pool(0), 4, 300)]);
+}
+
+#[test]
+fn a_remap_s_controller_is_listed_for_the_host_and_plays_the_remap() {
+    let mut host = learner();
+    learn(|learn, _| learn.map(SUSTAIN, Mapping::new(nrpn(300, 4)))).expect("mapped");
+    host.tick();
+    assert!(remapped(&host));
+    assert_eq!(listed(&host), [(pool(0), 4, 300)]);
+
+    // The assignable controller arrives as the sustain pedal, at full width.
+    play(&mut host, &[], &[(pool(0), &[(3, 1.0)])]);
+    assert_eq!(assignables_heard(&host), []);
+    let heard = host.component().heard(|midi| {
+        midi.packets()
+            .map(|packet| packet.words)
+            .collect::<Vec<_>>()
+    });
+    let sustain = [0x40B4_4000, u32::MAX, 0, 0];
+    assert_eq!(heard, Some(vec![sustain]));
+
+    learn(|learn, _| learn.unmap(SUSTAIN)).expect("mapped");
+    host.tick();
+    assert_eq!(listed(&host), []);
 }
 
 #[test]

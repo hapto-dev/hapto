@@ -13,6 +13,7 @@ import {
   type UseCommandResult,
   type UseLiveValueResult,
   type UseParamResult,
+  type UseRemapResult,
   type UseValueResult,
 } from "../src/hooks";
 import { memoryTransport } from "../src/transport";
@@ -33,10 +34,13 @@ interface Values {
   readonly clipped: boolean;
 }
 
-const { useParam, useValue, useEvent, useCommand } = createHooks<Params, Events, Commands, Values>(
-  createClient(memoryTransport().page),
-  PARAMS,
-);
+const { useParam, useRemap, useValue, useEvent, useCommand } = createHooks<
+  Params,
+  Events,
+  Commands,
+  Values,
+  "sustain" | "soft"
+>(createClient(memoryTransport().page), PARAMS);
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 function assertType<_T extends true>(): void {}
@@ -74,6 +78,17 @@ export function typeChecks(): void {
   useParam("clipWarning");
   // @ts-expect-error a value's key is not a parameter id
   useParam("label");
+
+  const sustain = useRemap("sustain");
+  assertType<Equal<typeof sustain, UseRemapResult>>();
+  assertType<Equal<typeof sustain.controller, string | undefined>>();
+  sustain.setReversed(true);
+  // @ts-expect-error typo'd remap key
+  useRemap("sustian");
+  // @ts-expect-error a parameter id is not a remap's key
+  useRemap("gain");
+  // @ts-expect-error a remap's key is not a parameter id
+  useParam("sustain");
 
   const label = useValue("label");
   assertType<Equal<typeof label, UseValueResult<string>>>();
@@ -150,8 +165,8 @@ createHooks<Params, Events, { bad: string }, Values>(createClient(memoryTranspor
 // @ts-expect-error the parameter map is not optional
 createHooks(createClient(memoryTransport().page));
 
-// A page that names no events, commands or values passes the map alone, and a
-// name passed to their hooks is still an error.
+// A page that names no events, commands, values or remaps passes the map
+// alone, and a name passed to their hooks is still an error.
 export function noEventsCommandsOrValues(): void {
   const bare = createHooks(createClient(memoryTransport().page), PARAMS);
   bare.useParam("gain");
@@ -161,6 +176,8 @@ export function noEventsCommandsOrValues(): void {
   bare.useEvent("clipWarnin", () => {});
   // @ts-expect-error the page names no values
   bare.useValue("lable");
+  // @ts-expect-error the page names no remaps
+  bare.useRemap("sustain");
 }
 // @ts-expect-error a parameter map's entry names the parameter's kind
 createHooks(createClient(memoryTransport().page), { gain: { name: "Gain" } });

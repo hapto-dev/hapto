@@ -7,7 +7,7 @@ use std::error::Error;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use hapto_learn::Learn;
+use hapto_learn::{Learn, Remap};
 use hapto_params::UiParams;
 use serde_json::Value as Json;
 
@@ -205,6 +205,8 @@ pub struct EditorParts {
     calls: Rc<CallQueue>,
     /// The values of the plugin's page.
     values: Values,
+    /// The plugin's remaps.
+    remaps: &'static [Remap],
     /// The plugin's MIDI learn, which the plugin may turn on after these
     /// parts were made.
     learn: LearnLink,
@@ -221,6 +223,7 @@ impl EditorParts {
             ui: parts.ui().clone(),
             calls: Rc::new(CallQueue::new(Arc::clone(parts.mailbox()))),
             values: parts.values(),
+            remaps: parts.remaps(),
             learn: parts.learn_link(),
         }
     }
@@ -272,6 +275,14 @@ impl EditorParts {
     /// ```
     pub fn with_learn<R>(&self, f: impl FnOnce(&mut Learn) -> R) -> Option<R> {
         self.learn.with(f)
+    }
+
+    /// Returns the remaps that [`Plugin::REMAPS`](crate::Plugin::REMAPS)
+    /// names. Learn takes them once the plugin turns it on.
+    ///
+    /// Thread: main.
+    pub fn remaps(&self) -> &'static [Remap] {
+        self.remaps
     }
 
     /// Hands each field of `values` to `to`, keyed by its name. An editor

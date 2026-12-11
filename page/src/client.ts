@@ -7,9 +7,17 @@ import {
   type MenuItem,
   type NativeMessage,
   type ParamState,
+  type RemapState,
   type ValueState,
 } from "./generated/protocol";
-import { heldQueue, type ComputedWrite, type LearnMenuWrite, type ParamWrite, type ValueWrite } from "./held";
+import {
+  heldQueue,
+  type ComputedWrite,
+  type LearnMenuWrite,
+  type ParamWrite,
+  type RemapWrite,
+  type ValueWrite,
+} from "./held";
 import { nextFreeId } from "./ids";
 import { malformed, reasonOf, versionOf } from "./native";
 import type { Transport } from "./transport";
@@ -49,6 +57,10 @@ export interface BoundParam {
   /** Forgets the controller that drives the parameter, and stops learn
       waiting for one. It waits as `learn` does. */
   forget(): void;
+  /** Stops learn waiting for a controller on the parameter, which keeps the
+      one that drives it. Learn that waits on anything else goes on waiting.
+      It waits until the snapshot as `learn` does. */
+  cancelLearn(): void;
   /** Pops the parameter's menu up at `x`, `y`, in CSS pixels from the
       page's top left corner, with the host's items where the host offers
       a menu, then Learn and Forget, then `items`. It is the host's menu
@@ -88,6 +100,32 @@ export interface BoundValue {
   dispose(): void;
 }
 
+/** One of the plugin's remaps, as a control sees it: a controller that the
+    plugin reads, such as its sustain pedal, and that the user may replace
+    with another one. */
+export interface BoundRemap {
+  /** Arms the plugin's MIDI learn on the remap, so the next controller that
+      reaches the plugin plays it. The native side answers with the remap's
+      state, whose `learn` is then "armed". In a plugin with learn off it
+      changes nothing. Until the snapshot arrives it waits in order, as a
+      held call does. */
+  learn(): void;
+  /** Gives the remap its own controller back, not reversed, and stops learn
+      waiting for one. It waits as `learn` does. */
+  forget(): void;
+  /** Stops learn waiting for a controller on the remap, which keeps the one
+      that plays it. Learn that waits on anything else goes on waiting. It
+      waits until the snapshot as `learn` does. */
+  cancelLearn(): void;
+  /** Reverses the values of the controller that plays the remap, or stops
+      reversing them. It waits as `learn` does. */
+  reverse(reversed: boolean): void;
+  /** The latest state the native side sent, or undefined before the snapshot. */
+  current(): RemapState | undefined;
+  /** Stops `onState`. */
+  dispose(): void;
+}
+
 export interface Client {
   /** Calls `onState` with every state the native side sends for this
       parameter after the call, an unchanged one included: the native side
@@ -99,6 +137,9 @@ export interface Client {
       every `setValue`, and that answer is news to a control still showing
       its own value. A value's key is its own, never a parameter's. */
   bindValue(key: string, onValue: (value: unknown) => void): BoundValue;
+  /** Calls `onState` with every state the native side sends for this remap
+      after the call. A remap's key is its own, never a parameter's. */
+  bindRemap(key: string, onState: (state: RemapState) => void): BoundRemap;
   /** Runs a native command. Rejects with the native message on `err`, and with
       the failure once the client has failed. Until the snapshot arrives the call
       waits and goes out after it, behind every write made before it; a reject
@@ -214,6 +255,8 @@ export function openClient(transport: Transport): AbandonableClient {
   const paramHandlers = new Map<string, Set<(state: ParamState) => void>>();
   const values = new Map<string, unknown>();
   const valueHandlers = new Map<string, Set<(value: unknown) => void>>();
+  const remaps = new Map<string, RemapState>();
+  const remapHandlers = new Map<string, Set<(state: RemapState) => void>>();
   const eventHandlers = new Map<string, Set<(payload: unknown) => void>>();
   // What takes the item chosen in each parameter's newest menu, with the
   // ids of that menu's items.
@@ -257,6 +300,13 @@ export function openClient(transport: Transport): AbandonableClient {
     values.set(state.key, state.value);
     for (const handler of [...(valueHandlers.get(state.key) ?? [])]) {
       isolate(() => handler(state.value));
+    }
+  }
+
+  function storeRemap(state: RemapState): void {
+    remaps.set(state.remap, state);
+    for (const handler of [...(remapHandlers.get(state.remap) ?? [])]) {
+      isolate(() => handler(state));
     }
   }
 
@@ -304,6 +354,7 @@ export function openClient(transport: Transport): AbandonableClient {
         stopReadyRetry();
         for (const state of message.params) store(state);
         for (const state of message.values) storeValue(state);
+        for (const state of message.remaps ?? []) storeRemap(state);
         ready = true;
         flush();
         return;
@@ -315,6 +366,9 @@ export function openClient(transport: Transport): AbandonableClient {
         return;
       case "value":
         storeValue(message.state);
+        return;
+      case "remap":
+        storeRemap(message.state);
         return;
       case "reply": {
         // A reply that arrives before the snapshot answers a call of the page
@@ -402,7 +456,7 @@ export function openClient(transport: Transport): AbandonableClient {
 
   // Sends `message`, or holds it until the snapshot, and returns whether it
   // went or waits.
-  function write(message: ParamWrite | ValueWrite | ComputedWrite | LearnMenuWrite): boolean {
+  function write(message: ParamWrite | ValueWrite | ComputedWrite | LearnMenuWrite | RemapWrite): boolean {
     if (failed || disposed) return false;
     if (!ready || flushing) return held.write(message);
     transport.send(message);
@@ -429,6 +483,7 @@ export function openClient(transport: Transport): AbandonableClient {
         enter: (text) => write({ type: "enter", param: id, text }),
         learn: () => write({ type: "learn", param: id }),
         forget: () => write({ type: "forget", param: id }),
+        cancelLearn: () => write({ type: "cancelLearn", param: id }),
         menu: (x, y, items, onChosen) => {
           if (failed || disposed || !Number.isFinite(x) || !Number.isFinite(y)) return;
           // Kept before the send, since a transport may deliver the answer
@@ -468,6 +523,17 @@ export function openClient(transport: Transport): AbandonableClient {
       return {
         set: (value) => write({ type: "setValue", key, value }),
         current: () => values.get(key),
+        dispose: remove,
+      };
+    },
+    bindRemap(key, onState) {
+      const remove = add(remapHandlers, key, onState);
+      return {
+        learn: () => write({ type: "learnRemap", remap: key }),
+        forget: () => write({ type: "forgetRemap", remap: key }),
+        cancelLearn: () => write({ type: "cancelLearnRemap", remap: key }),
+        reverse: (reversed) => write({ type: "reverseRemap", remap: key, reversed }),
+        current: () => remaps.get(key),
         dispose: remove,
       };
     },

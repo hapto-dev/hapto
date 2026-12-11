@@ -13,7 +13,8 @@
 # }
 #
 # /// The items of the example's `impl Plugin` that it doesn't show: all but its
-# /// `COMMANDS` and `VALUES`, and its `new` too for a plugin that `$new` makes.
+# /// `COMMANDS`, `VALUES` and `REMAPS`, and its `new` too for a plugin that
+# /// `$new` makes.
 # macro_rules! rest_of_plugin {
 #     () => {
 #         const INFO: PluginInfo = PluginInfo {

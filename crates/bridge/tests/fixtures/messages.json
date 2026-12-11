@@ -1,6 +1,6 @@
 {
   "page": [
-    { "name": "ready", "message": { "type": "ready", "protocol": 7 } },
+    { "name": "ready", "message": { "type": "ready", "protocol": 8 } },
     { "name": "gesture begin", "message": { "type": "gestureBegin", "param": "gain" } },
     { "name": "set", "message": { "type": "set", "param": "gain", "normalized": 0.25 } },
     { "name": "gesture end", "message": { "type": "gestureEnd", "param": "gain" } },
@@ -16,6 +16,7 @@
     { "name": "set value", "message": { "type": "setValue", "key": "label", "value": "Lead" } },
     { "name": "learn", "message": { "type": "learn", "param": "gain" } },
     { "name": "forget", "message": { "type": "forget", "param": "gain" } },
+    { "name": "cancel learn", "message": { "type": "cancelLearn", "param": "gain" } },
     {
       "name": "menu with the page's items",
       "message": {
@@ -36,14 +37,18 @@
     },
     { "name": "menu with no items of the page's", "message": { "type": "menu", "param": "gain", "x": 0.5, "y": 0.5, "items": [] } },
     { "name": "list menu", "message": { "type": "listMenu", "param": "gain" } },
-    { "name": "choose", "message": { "type": "choose", "param": "gain", "item": "learn" } }
+    { "name": "choose", "message": { "type": "choose", "param": "gain", "item": "learn" } },
+    { "name": "learn remap", "message": { "type": "learnRemap", "remap": "sustain" } },
+    { "name": "forget remap", "message": { "type": "forgetRemap", "remap": "sustain" } },
+    { "name": "cancel learn on a remap", "message": { "type": "cancelLearnRemap", "remap": "sustain" } },
+    { "name": "reverse remap", "message": { "type": "reverseRemap", "remap": "sustain", "reversed": true } }
   ],
   "native": [
     {
       "name": "snapshot",
       "message": {
         "type": "snapshot",
-        "protocol": 7,
+        "protocol": 8,
         "params": [
           { "param": "gain", "normalized": 0.5, "text": "-6.0 dB", "learn": "off" },
           { "param": "mode", "normalized": 0.75, "text": "Warm", "learn": "learned", "controller": "CC 20 on channel 2" },
@@ -52,9 +57,22 @@
         "values": [
           { "key": "label", "value": "Untitled" },
           { "key": "sample", "value": null }
+        ],
+        "remaps": [
+          { "remap": "sustain", "learn": "learned", "controller": "CC 4 on channel 2", "reversed": true },
+          { "remap": "soft", "learn": "off", "reversed": false }
         ]
       }
     },
+    {
+      "name": "snapshot with no remaps",
+      "message": { "type": "snapshot", "protocol": 8, "params": [], "values": [] }
+    },
+    {
+      "name": "remap",
+      "message": { "type": "remap", "state": { "remap": "sustain", "learn": "armed", "controller": "CC 64", "reversed": false } }
+    },
+    { "name": "remap that no controller plays", "message": { "type": "remap", "state": { "remap": "sustain", "learn": "off", "reversed": false } } },
     { "name": "param", "message": { "type": "param", "state": { "param": "gain", "normalized": 0.75, "text": "3.0 dB", "learn": "armed" } } },
     { "name": "param armed for another controller", "message": { "type": "param", "state": { "param": "gain", "normalized": 0.75, "text": "3.0 dB", "learn": "armed", "controller": "NRPN 300" } } },
     {
@@ -116,14 +134,18 @@
     { "name": "steps past i32", "text": "{\"type\":\"step\",\"param\":\"a\",\"steps\":2147483648}" },
     { "name": "step without a count", "text": "{\"type\":\"step\",\"param\":\"a\"}" },
     { "name": "entry without text", "text": "{\"type\":\"enter\",\"param\":\"a\"}" },
-    { "name": "unknown field in a reset", "text": "{\"type\":\"reset\",\"param\":\"a\",\"x\":0}" }
+    { "name": "unknown field in a reset", "text": "{\"type\":\"reset\",\"param\":\"a\",\"x\":0}" },
+    { "name": "remap learn without its remap", "text": "{\"type\":\"learnRemap\"}" },
+    { "name": "remap learn that names a parameter", "text": "{\"type\":\"learnRemap\",\"param\":\"gain\"}" },
+    { "name": "remap reversed without saying which way", "text": "{\"type\":\"reverseRemap\",\"remap\":\"sustain\"}" },
+    { "name": "remap reversed as text", "text": "{\"type\":\"reverseRemap\",\"remap\":\"sustain\",\"reversed\":\"true\"}" }
   ],
   "refusedAsNative": [
     { "name": "unknown field in a param message", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":0.5,\"text\":\"\",\"learn\":\"off\"},\"x\":0}" },
     { "name": "unknown field in a parameter state", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":0.5,\"text\":\"\",\"learn\":\"off\",\"x\":0}}" },
     { "name": "position above 1 in a parameter state", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":1.5,\"text\":\"\",\"learn\":\"off\"}}" },
-    { "name": "position as null in a snapshot", "text": "{\"type\":\"snapshot\",\"protocol\":7,\"params\":[{\"param\":\"gain\",\"normalized\":null,\"text\":\"\",\"learn\":\"off\"}],\"values\":[]}" },
-    { "name": "snapshot without values", "text": "{\"type\":\"snapshot\",\"protocol\":7,\"params\":[]}" },
+    { "name": "position as null in a snapshot", "text": "{\"type\":\"snapshot\",\"protocol\":8,\"params\":[{\"param\":\"gain\",\"normalized\":null,\"text\":\"\",\"learn\":\"off\"}],\"values\":[]}" },
+    { "name": "snapshot without values", "text": "{\"type\":\"snapshot\",\"protocol\":8,\"params\":[]}" },
     { "name": "unknown field in a value state", "text": "{\"type\":\"value\",\"state\":{\"key\":\"label\",\"value\":1,\"x\":0}}" },
     { "name": "value state without a value", "text": "{\"type\":\"value\",\"state\":{\"key\":\"label\"}}" },
     { "name": "value state without a key", "text": "{\"type\":\"value\",\"state\":{\"value\":\"Lead\"}}" },
@@ -143,7 +165,12 @@
     { "name": "menu item whose enabled is a number in a list", "text": "{\"type\":\"menuItems\",\"param\":\"gain\",\"items\":[{\"kind\":\"item\",\"id\":\"a\",\"text\":\"A\",\"enabled\":1,\"checked\":false}]}" },
     { "name": "learn state that isn't one", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":0.5,\"text\":\"\",\"learn\":\"on\"}}" },
     { "name": "controller that isn't text", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":0.5,\"text\":\"\",\"learn\":\"learned\",\"controller\":20}}" },
-    { "name": "menu chosen without its item", "text": "{\"type\":\"menuChosen\",\"param\":\"gain\"}" }
+    { "name": "menu chosen without its item", "text": "{\"type\":\"menuChosen\",\"param\":\"gain\"}" },
+    { "name": "remap state without its reversed", "text": "{\"type\":\"remap\",\"state\":{\"remap\":\"sustain\",\"learn\":\"off\"}}" },
+    { "name": "unknown field in a remap state", "text": "{\"type\":\"remap\",\"state\":{\"remap\":\"sustain\",\"learn\":\"off\",\"reversed\":false,\"x\":0}}" },
+    { "name": "remap state whose reversed is a number", "text": "{\"type\":\"remap\",\"state\":{\"remap\":\"sustain\",\"learn\":\"off\",\"reversed\":1}}" },
+    { "name": "remaps that aren't a list", "text": "{\"type\":\"snapshot\",\"protocol\":8,\"params\":[],\"values\":[],\"remaps\":{}}" },
+    { "name": "remap without its reversed in a snapshot", "text": "{\"type\":\"snapshot\",\"protocol\":8,\"params\":[],\"values\":[],\"remaps\":[{\"remap\":\"sustain\",\"learn\":\"off\"}]}" }
   ],
   "nativeLimits": [
     { "name": "reply to the largest call", "message": { "type": "reply", "call": 4294967295, "result": { "status": "ok", "value": null } } },

@@ -12,7 +12,7 @@ use std::task::{Context as TaskContext, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use hapto_learn::{Config, Learn, LearnAudio};
+use hapto_learn::{Config, Learn, LearnAudio, Remap};
 use hapto_params::{DeclError, Declaration, ParamSet, Params, UiParams, Value};
 use hapto_session::{Session, SessionError, SessionUi};
 use hapto_undo::{Bound, History};
@@ -155,6 +155,8 @@ pub struct Parts {
     midi_inbox: Arc<MidiInbox>,
     /// The values of the plugin's page, which its editor binds.
     values: Values,
+    /// The remaps that learn takes once it's on, and the plugin's page shows.
+    remaps: &'static [Remap],
 }
 
 /// Raises `panic` again, as a test with no host does with a closure's panic.
@@ -285,6 +287,7 @@ impl Parts {
             mailbox: Arc::new(Mailbox::new::<P>()),
             midi_inbox: Arc::default(),
             values: P::VALUES,
+            remaps: P::REMAPS,
         };
         Ok((params, parts))
     }
@@ -313,6 +316,11 @@ impl Parts {
     /// copy.
     pub(crate) fn values(&self) -> Values {
         self.values
+    }
+
+    /// Returns the plugin's remaps, which its editor's parts copy.
+    pub(crate) fn remaps(&self) -> &'static [Remap] {
+        self.remaps
     }
 
     /// Returns a weak link to learn, which its editor's parts keep, because
@@ -384,18 +392,25 @@ impl Parts {
     /// ([`PluginInfo::midi_input`](crate::PluginInfo::midi_input)): no
     /// controller would ever reach learn. And when learn's section key,
     /// [`SESSION_KEY`](hapto_learn::SESSION_KEY), is taken: learn is on
-    /// already, or a participant the plugin registered holds it. In an
-    /// exporter, the instance is then not built.
+    /// already, or a participant the plugin registered holds it. And when
+    /// `config` names remaps, because the page gets only those that
+    /// [`Plugin::REMAPS`] names, or two of those have one key or one
+    /// controller. In an exporter, the instance is then not built.
     ///
     /// # Examples
     ///
     /// The [`idle`](Plugin::idle) example turns learn on and learns a
     /// controller.
-    pub fn midi_learn(&mut self, config: Config) {
+    pub fn midi_learn(&mut self, mut config: Config) {
         assert!(
             self.info.midi_input,
             "MIDI learn needs MIDI input: set the plugin's PluginInfo::midi_input"
         );
+        assert!(
+            config.remaps.is_empty(),
+            "the config names remaps: name them in Plugin::REMAPS, so its page has them too"
+        );
+        config.remaps = self.remaps.to_vec();
         // Each activation takes an audio side of its own.
         let (learn, _audio) = Learn::new(&self.set, config);
         let learn = Rc::new(RefCell::new(learn));

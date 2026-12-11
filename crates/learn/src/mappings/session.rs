@@ -9,7 +9,7 @@ use serde_json::Value as Json;
 
 use super::{Custom, Learn};
 use crate::TargetId;
-use crate::saved::{SCHEMA, SESSION_KEY, decode, encode};
+use crate::saved::{REMAP, SCHEMA, SESSION_KEY, decode, encode};
 
 impl Learn {
     /// Returns the `midiLearn` section: schema 1, one entry per mapping and
@@ -32,23 +32,27 @@ impl Learn {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn save(&self) -> Section {
-        let mut entries: Vec<(&str, Section)> = self
+        let mut entries: Vec<(String, Section)> = self
             .mappings
             .iter()
             // A parameter made at run time is saved beside its value, under
             // its owner's scope: its key alone names no one parameter.
             .filter(|(target, _)| !matches!(target, TargetId::RunTime(_)))
             .filter_map(|(&target, mapping)| {
-                let key = self.key(target)?;
-                Some((key, encode(key, mapping)))
+                let key = match target {
+                    TargetId::Remap(remap) => format!("{REMAP}{}", remap.key()),
+                    _ => self.key(target)?.to_owned(),
+                };
+                let entry = encode(&key, mapping);
+                Some((key, entry))
             })
             .chain(
                 self.held
                     .iter()
-                    .map(|(key, entry)| (key.as_str(), entry.clone())),
+                    .map(|(key, entry)| (key.clone(), entry.clone())),
             )
             .collect();
-        entries.sort_by(|a, b| a.0.cmp(b.0));
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
         // Keys inserted in order, as `encode` does.
         let mut section = serde_json::Map::new();
         section.insert(
@@ -128,16 +132,21 @@ impl Learn {
 
     /// Puts each entry of a readable section in the table, or holds it for a
     /// target not registered yet. Unpublished.
+    ///
+    /// The remaps' entries land last, in the order of their keys. So when two
+    /// entries clash, the same one wins whatever order they were saved in.
     fn insert_entries(&mut self, section: Option<&Section>) {
         let entries = section
             .and_then(|section| section.get("mappings"))
             .and_then(Json::as_array)
             .map_or(&[][..], Vec::as_slice);
+        let mut remaps = Vec::new();
         for entry in entries {
             let Some((key, mapping)) = decode(entry) else {
                 continue;
             };
             match self.target_for(&key) {
+                Some(TargetId::Remap(remap)) => remaps.push((remap, mapping)),
                 Some(target) => {
                     if self.check(target, &mapping).is_ok() {
                         self.insert(target, mapping);
@@ -146,6 +155,14 @@ impl Learn {
                 None => {
                     self.held.insert(key, entry.clone());
                 }
+            }
+        }
+        // Stable, so a key's last entry wins, as another target's does.
+        remaps.sort_by_key(|&(remap, _)| remap);
+        for (remap, mapping) in remaps {
+            let target = TargetId::Remap(remap);
+            if self.check(target, &mapping).is_ok() {
+                self.insert(target, mapping);
             }
         }
     }

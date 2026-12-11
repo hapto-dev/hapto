@@ -25,7 +25,7 @@ use serde_json::Value as Json;
 
 use crate::{
     CallResult, LearnState, MenuItem, NativeMessage, Outbox, PROTOCOL_VERSION, PageMessage,
-    ParamState, Position, ValueState,
+    ParamState, Position, RemapState, ValueState,
 };
 
 /// A page's call of one of the plugin's commands, as a [`Dispatcher`] hands
@@ -51,7 +51,7 @@ use crate::{
 /// let into = Rc::clone(&kept);
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_calls(move |call: Call| into.borrow_mut().push(call));
-/// native.receive(r#"{"type":"ready","protocol":7}"#);
+/// native.receive(r#"{"type":"ready","protocol":8}"#);
 /// native.receive(r#"{"type":"invoke","call":1,"command":"rename","args":{"name":"Lead"}}"#);
 ///
 /// let call = kept.borrow_mut().remove(0);
@@ -115,7 +115,7 @@ struct Outgoing {
 /// # let ui = set.take_ui().expect("the first UI handle");
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_calls(|call: Call| call.answer.send(Err("learn is armed already".into())));
-/// native.receive(r#"{"type":"ready","protocol":7}"#);
+/// native.receive(r#"{"type":"ready","protocol":8}"#);
 /// native.receive(r#"{"type":"invoke","call":3,"command":"learn"}"#);
 /// native.tick();
 /// let posted = native.outbox_mut().last().expect("the reply");
@@ -184,7 +184,7 @@ impl Answer {
 ///         call.channels.end(7);
 ///     },
 /// );
-/// native.receive(r#"{"type":"ready","protocol":7}"#);
+/// native.receive(r#"{"type":"ready","protocol":8}"#);
 /// native.receive(r#"{"type":"invoke","call":1,"command":"load","args":{"progress":"__CHANNEL__:7"}}"#);
 /// native.outbox_mut().clear();
 /// native.tick();
@@ -303,8 +303,14 @@ pub struct LearnReading {
 ///         self.0.set(Some(param));
 ///     }
 ///
-///     fn forget(&mut self, _param: ParamId) {
-///         self.0.set(None);
+///     fn forget(&mut self, param: ParamId) {
+///         self.cancel(param);
+///     }
+///
+///     fn cancel(&mut self, param: ParamId) {
+///         if self.0.get() == Some(param) {
+///             self.0.set(None);
+///         }
 ///     }
 /// }
 ///
@@ -313,7 +319,7 @@ pub struct LearnReading {
 /// let armed = Armed::default();
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_learning(armed.clone());
-/// native.receive(r#"{"type":"ready","protocol":7}"#);
+/// native.receive(r#"{"type":"ready","protocol":8}"#);
 /// native.receive(r#"{"type":"learn","param":"gain"}"#);
 /// assert!(armed.0.get().is_some());
 /// let posted = native.outbox_mut().last().cloned().unwrap_or_default();
@@ -322,8 +328,8 @@ pub struct LearnReading {
 /// ```
 pub trait Learning {
     /// Returns a count that goes up whenever a parameter's learn state or its
-    /// controller may have changed, so a tick reads each parameter's learn
-    /// again only then.
+    /// controller, or a remap's state, may have changed, so a tick reads each
+    /// of them again only then.
     fn changes(&mut self) -> u64;
 
     /// Returns `param`'s learn now, or `None` while learn can't be read, as
@@ -338,6 +344,42 @@ pub trait Learning {
     /// Forgets the controller that drives `param`, if one does, and stops
     /// learn waiting for one on it.
     fn forget(&mut self, param: ParamId);
+
+    /// Stops learn waiting for a controller on `param`, which keeps the one
+    /// that drives it. It leaves learn that waits on anything else as it is.
+    fn cancel(&mut self, param: ParamId);
+
+    /// Returns each remap's state now, in the order that the plugin names
+    /// them, or `None` while learn can't be read. Unless it's given, the
+    /// plugin has no remaps, so the methods below are never called.
+    fn remaps(&self) -> Option<Vec<RemapState>> {
+        Some(Vec::new())
+    }
+
+    /// Arms learn on the remap `remap`, so the next controller that arrives
+    /// plays it. With learn off, it arms nothing.
+    fn learn_remap(&mut self, remap: &str) {
+        let _ = remap;
+    }
+
+    /// Gives the remap `remap` its own controller back, not reversed, and
+    /// stops learn waiting for one on it.
+    fn forget_remap(&mut self, remap: &str) {
+        let _ = remap;
+    }
+
+    /// Stops learn waiting for a controller on the remap `remap`, which keeps
+    /// the one that plays it. It leaves learn that waits on anything else as
+    /// it is.
+    fn cancel_remap(&mut self, remap: &str) {
+        let _ = remap;
+    }
+
+    /// Reverses the values of the controller that plays the remap `remap`, or
+    /// stops reversing them.
+    fn reverse_remap(&mut self, remap: &str, reversed: bool) {
+        let _ = (remap, reversed);
+    }
 }
 
 /// The [`Learning`] of a dispatcher that was given none, under which learn
@@ -360,6 +402,8 @@ impl Learning for NoLearning {
     fn learn(&mut self, _param: ParamId) {}
 
     fn forget(&mut self, _param: ParamId) {}
+
+    fn cancel(&mut self, _param: ParamId) {}
 }
 
 /// A page's request about a parameter's menu, as a [`Dispatcher`] hands it
@@ -387,7 +431,7 @@ impl Learning for NoLearning {
 ///         MenuCall::List { list, .. } => list.send(Vec::new()),
 ///         MenuCall::Choose { .. } => {}
 ///     });
-/// native.receive(r#"{"type":"ready","protocol":7}"#);
+/// native.receive(r#"{"type":"ready","protocol":8}"#);
 /// native.receive(
 ///     r#"{"type":"menu","param":"gain","x":1.5,"y":2.5,"items":[{"kind":"item","id":"copy","text":"Copy"}]}"#,
 /// );
@@ -665,7 +709,7 @@ where
 /// let values = BoundValues::new().value("label", &label);
 /// let mut native = Dispatcher::new(ui, values, Vec::<String>::new());
 ///
-/// native.receive(r#"{"type":"ready","protocol":7}"#);
+/// native.receive(r#"{"type":"ready","protocol":8}"#);
 /// native.receive(r#"{"type":"setValue","key":"label","value":"Lead"}"#);
 /// assert_eq!(label.get(), "Lead");
 ///
@@ -800,6 +844,9 @@ pub struct Refusals {
     /// Value writes that name a key the plugin does not bind, dropped
     /// unanswered: no value has a state to answer with.
     pub unknown_values: u64,
+    /// Messages that name a remap the plugin does not have, dropped
+    /// unanswered.
+    pub unknown_remaps: u64,
     /// Value writes whose value does not decode to the bound value's type,
     /// each storing nothing and answered with the value the plugin holds.
     pub mistyped_values: u64,
@@ -861,8 +908,11 @@ struct Shown {
 ///   another page's call. Until [`with_calls`](Self::with_calls) says where
 ///   they go, the dispatcher answers each call with an error, as a plugin
 ///   with no commands would.
+/// - **Learn.** A message about a parameter's learn or about a remap goes to
+///   the [`Learning`], and is answered with the parameter's or the remap's
+///   state, changed or not.
 /// - **Changes.** While a session is live, each tick posts the state of each
-///   listed parameter and each bound value that moved since the last post,
+///   listed parameter, bound value and remap that moved since the last post,
 ///   whatever moved it: the host, undo, a load, learn, the plugin's own write
 ///   or another surface. Nothing moved costs one check per parameter and per
 ///   value, and no allocation.
@@ -898,7 +948,7 @@ struct Shown {
 ///         .collect::<Result<Vec<_>, _>>()
 /// };
 ///
-/// native.receive(r#"{"type":"ready","protocol":7}"#);
+/// native.receive(r#"{"type":"ready","protocol":8}"#);
 /// assert!(matches!(answers(&mut native)?[..], [NativeMessage::Snapshot { .. }]));
 ///
 /// // A drag: its set is answered with the snapped value, as text in its unit.
@@ -928,6 +978,9 @@ pub struct Dispatcher<O> {
     outgoing: Rc<RefCell<Outgoing>>,
     outbox: O,
     params: Box<[Listed]>,
+    /// Each remap's state as last posted, in the order that the plugin names
+    /// them.
+    remaps: Vec<RemapState>,
     /// In the order they were bound.
     values: Box<[Shown]>,
     /// Each bound value's index in `values`, by key.
@@ -937,11 +990,11 @@ pub struct Dispatcher<O> {
     session: u64,
     refusals: Refusals,
     learning: Box<dyn Learning>,
-    /// What `learning` said its changes were when the parameters' learn was
-    /// last read.
+    /// What `learning` said its changes were when the parameters' learn and
+    /// the remaps were last read.
     learned: u64,
-    /// Whether a parameter's learn couldn't be read since, so the next tick
-    /// reads every parameter's again.
+    /// Whether learn couldn't be read since, so the next tick reads every
+    /// parameter's again, and the remaps.
     unread: bool,
     menus: Box<dyn FnMut(MenuCall)>,
 }
@@ -987,6 +1040,7 @@ impl<O: Outbox> Dispatcher<O> {
             outgoing: Rc::default(),
             outbox,
             params,
+            remaps: Vec::new(),
             values,
             value_keys: by_key,
             session: 0,
@@ -1014,7 +1068,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
     ///     .with_calls(|call: Call| call.answer.send(Ok(serde_json::json!("1.0.0"))));
-    /// native.receive(r#"{"type":"ready","protocol":7}"#);
+    /// native.receive(r#"{"type":"ready","protocol":8}"#);
     /// native.receive(r#"{"type":"invoke","call":1,"command":"version"}"#);
     /// native.tick();
     /// assert_eq!(
@@ -1029,9 +1083,9 @@ impl<O: Outbox> Dispatcher<O> {
     }
 
     /// Reaches the plugin's MIDI learn through `learning`, so each
-    /// parameter's state carries its learn, and the page's `learn` and
-    /// `forget` arm it and forget it. Until it is given, every parameter's
-    /// learn is off.
+    /// parameter's state carries its learn, the page's `learn`, `forget` and
+    /// `cancelLearn` reach it, and the page has the plugin's remaps. Until it
+    /// is given, every parameter's learn is off, and there are no remaps.
     pub fn with_learning(mut self, learning: impl Learning + 'static) -> Self {
         self.learning = Box::new(learning);
         self
@@ -1089,16 +1143,27 @@ impl<O: Outbox> Dispatcher<O> {
             } => self.invoke(call, command, args),
             PageMessage::SetValue { key, value } => self.set_value(&key, value),
             PageMessage::Learn { param } => {
-                if let Some(index) = self.listed(&param) {
-                    self.learning.learn(self.params[index].id);
-                    self.answer(index);
-                }
+                self.teach_param(&param, |learning, id| learning.learn(id));
             }
             PageMessage::Forget { param } => {
-                if let Some(index) = self.listed(&param) {
-                    self.learning.forget(self.params[index].id);
-                    self.answer(index);
-                }
+                self.teach_param(&param, |learning, id| learning.forget(id));
+            }
+            PageMessage::CancelLearn { param } => {
+                self.teach_param(&param, |learning, id| learning.cancel(id));
+            }
+            PageMessage::LearnRemap { remap } => {
+                self.teach_remap(&remap, |learning| learning.learn_remap(&remap));
+            }
+            PageMessage::ForgetRemap { remap } => {
+                self.teach_remap(&remap, |learning| learning.forget_remap(&remap));
+            }
+            PageMessage::CancelLearnRemap { remap } => {
+                self.teach_remap(&remap, |learning| learning.cancel_remap(&remap));
+            }
+            PageMessage::ReverseRemap { remap, reversed } => {
+                self.teach_remap(&remap, |learning| {
+                    learning.reverse_remap(&remap, reversed);
+                });
             }
             PageMessage::Menu { param, x, y, items } => {
                 if let Some(index) = self.listed(&param) {
@@ -1141,7 +1206,7 @@ impl<O: Outbox> Dispatcher<O> {
         }
     }
 
-    /// Posts the state of each listed parameter and each bound value that
+    /// Posts the state of each listed parameter, remap and bound value that
     /// moved since it was last posted, then the result of each call answered
     /// since, while a page session is live. Call it once per tick, after the
     /// plugin's own idle work, so the page hears what that tick changed.
@@ -1153,8 +1218,8 @@ impl<O: Outbox> Dispatcher<O> {
         if !self.live() {
             return;
         }
-        // The parameters' learn is read again only when `learning` says that
-        // it may have changed.
+        // The parameters' learn and the remaps are read again only when
+        // `learning` says that they may have changed.
         let changes = self.learning.changes();
         let learned = std::mem::replace(&mut self.learned, changes) != changes
             || std::mem::take(&mut self.unread);
@@ -1171,6 +1236,14 @@ impl<O: Outbox> Dispatcher<O> {
                 };
             if moved || relearned {
                 self.post_state(index);
+            }
+        }
+        if learned {
+            let before = self.read_remaps();
+            for index in 0..self.remaps.len() {
+                if !before.contains(&self.remaps[index]) {
+                    self.post_remap(index);
+                }
             }
         }
         for index in 0..self.values.len() {
@@ -1204,7 +1277,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert!(native.outbox_mut().is_empty(), "no page yet");
     ///
-    /// native.receive(r#"{"type":"ready","protocol":7}"#);
+    /// native.receive(r#"{"type":"ready","protocol":8}"#);
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert_eq!(
     ///     native.outbox_mut().last().map(String::as_str),
@@ -1241,7 +1314,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let gain = set.id("gain").expect("declared");
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui.clone(), BoundValues::new(), Vec::<String>::new());
-    /// native.receive(r#"{"type":"ready","protocol":7}"#);
+    /// native.receive(r#"{"type":"ready","protocol":8}"#);
     /// native.receive(r#"{"type":"gestureBegin","param":"gain"}"#);
     /// assert!(ui.is_open(gain));
     ///
@@ -1302,6 +1375,7 @@ impl<O: Outbox> Dispatcher<O> {
             listed.watch = self.ui.watch(listed.id);
         }
         self.learned = self.learning.changes();
+        self.read_remaps();
         self.set_live(true);
         let params = (0..self.params.len())
             .map(|index| self.state(index))
@@ -1313,6 +1387,7 @@ impl<O: Outbox> Dispatcher<O> {
             protocol: PROTOCOL_VERSION,
             params,
             values,
+            remaps: self.remaps.clone(),
         });
     }
 
@@ -1324,6 +1399,45 @@ impl<O: Outbox> Dispatcher<O> {
             self.refusals.unknown_params += 1;
         }
         index
+    }
+
+    /// Runs `message`, which the page sent about the learn of the parameter
+    /// that `key` names, and answers with the parameter's state, changed or
+    /// not.
+    fn teach_param(&mut self, key: &str, message: impl FnOnce(&mut dyn Learning, ParamId)) {
+        if let Some(index) = self.listed(key) {
+            message(&mut *self.learning, self.params[index].id);
+            self.answer(index);
+        }
+    }
+
+    /// Runs `message`, which the page sent about the remap `remap`, and
+    /// answers with the remap's state, changed or not. Another remap that it
+    /// changed is posted at the next tick, as `learning` counts the change.
+    fn teach_remap(&mut self, remap: &str, message: impl FnOnce(&mut dyn Learning)) {
+        let Some(index) = self.remaps.iter().position(|state| state.remap == remap) else {
+            self.refusals.unknown_remaps += 1;
+            return;
+        };
+        message(&mut *self.learning);
+        let mut states = self.learning.remaps().into_iter().flatten();
+        if let Some(state) = states.find(|state| state.remap == remap) {
+            self.remaps[index] = state;
+        }
+        self.post_remap(index);
+    }
+
+    /// Reads the remaps' states again, and returns those last posted. Where
+    /// learn can't be read, they stay as they were, and the next tick reads
+    /// them again.
+    fn read_remaps(&mut self) -> Vec<RemapState> {
+        match self.learning.remaps() {
+            Some(states) => std::mem::replace(&mut self.remaps, states),
+            None => {
+                self.unread = true;
+                self.remaps.clone()
+            }
+        }
     }
 
     /// Writes the value that `to` returns for the listed parameter that `key`
@@ -1400,6 +1514,11 @@ impl<O: Outbox> Dispatcher<O> {
     fn post_state(&mut self, index: usize) {
         let state = self.state(index);
         self.post(&NativeMessage::Param { state });
+    }
+
+    fn post_remap(&mut self, index: usize) {
+        let state = self.remaps[index].clone();
+        self.post(&NativeMessage::Remap { state });
     }
 
     fn post_value(&mut self, index: usize) {

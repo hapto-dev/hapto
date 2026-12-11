@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { position, type BoundParam, type BoundValue, type Client } from "./client";
-import type { LearnState, ParamState } from "./generated/protocol";
+import { position, type BoundParam, type BoundRemap, type BoundValue, type Client } from "./client";
+import type { LearnState, ParamState, RemapState } from "./generated/protocol";
 import { fromProtocol, toProtocol, type ParamMenuItem } from "./menu";
 import type { WebViewGlobals } from "./transport";
 import { windowClient } from "./window";
@@ -101,6 +101,10 @@ export interface UseParamBase {
   /** Forgets the controller that drives the parameter, and stops learn
       waiting for one. */
   forgetController: () => void;
+  /** Stops learn waiting for a controller on the parameter, which keeps the
+      one that drives it. Learn that waits on another parameter or a remap
+      goes on waiting. It also works as an effect's cleanup. */
+  cancelLearning: () => void;
   /** Pops the parameter's menu up at `x`, `y`, in CSS pixels from the
       page's top left corner, as a right-click on `useControl`'s element
       does. It is the host's menu where the host offers one, with the
@@ -162,6 +166,46 @@ export type UseParamResult<P> = P extends { kind: "continuous" }
       ? ChoiceParam<Label>
       : AnyParam;
 
+/** What `useRemap` returns for one of the plugin's remaps: a controller that
+    the plugin reads, such as its sustain pedal, and that the user may replace
+    with another one. */
+export interface UseRemapResult {
+  /** The remap's key. */
+  id: string;
+  /** The remap's MIDI learn, as the plugin reports it: "armed" while learn
+      waits for a controller to play it, "learned" while a controller other
+      than its own plays it, "unavailable" in a plugin with learn off, and
+      "off" otherwise, as before the snapshot. */
+  learn: LearnState;
+  /** The name in English of the controller that plays the remap, its own one
+      included, such as "CC 64" or "CC 4 on channel 2". It is undefined while
+      none does, because another target has the remap's own controller, and
+      before the snapshot. While `learn` is "armed", it names the controller
+      that plays the remap until learn takes another. */
+  controller: string | undefined;
+  /** Whether the controller's values are reversed, for a pedal that sends its
+      highest value while it's up. */
+  reversed: boolean;
+  /** Arms the plugin's MIDI learn on the remap, so the next controller that
+      reaches the plugin plays it, and does nothing else. `learn` shows
+      "armed" once the native side answers. */
+  learnController: () => void;
+  /** Gives the remap its own controller back, not reversed, and takes that
+      controller from whatever keeps it from the remap. It also stops learn
+      waiting for one. */
+  forgetController: () => void;
+  /** Stops learn waiting for a controller on the remap, which keeps the one
+      that plays it. Learn that waits on another remap or a parameter goes on
+      waiting. It also works as an effect's cleanup. */
+  cancelLearning: () => void;
+  /** Reverses the controller's values, or stops reversing them. The remap
+      stays reversed when it's taught another controller. While no controller
+      plays it, this does nothing. */
+  setReversed: (reversed: boolean) => void;
+  /** Set once the client has failed (protocol mismatch). Writes are then dropped. */
+  failure: Error | undefined;
+}
+
 /** What `useValue` returns for a value that the page only reads, because the
     plugin's processor writes it, such as a level. */
 export interface UseLiveValueResult<T> {
@@ -209,8 +253,15 @@ export interface UseCommandResult<Args, Returns> {
   error: Error | undefined;
 }
 
-export interface Hooks<Params extends ParamMap<Params>, Events, Commands extends CommandMap<Commands>, Values> {
+export interface Hooks<
+  Params extends ParamMap<Params>,
+  Events,
+  Commands extends CommandMap<Commands>,
+  Values,
+  Remaps extends string = never,
+> {
   useParam<K extends Extract<keyof Params, string>>(id: K): UseParamResult<Params[K]>;
+  useRemap(key: Remaps): UseRemapResult;
   useValue<K extends WritableKey<Values>>(key: K): UseValueResult<Values[K]>;
   useValue<K extends Extract<keyof Values, string>>(key: K): UseLiveValueResult<Values[K]>;
   useEvent<K extends Extract<keyof Events, string>>(
@@ -248,6 +299,20 @@ function updated(prev: Shown, next: Shown): Shown {
     prev.text === next.text &&
     prev.learn === next.learn &&
     prev.controller === next.controller;
+  return same ? prev : next;
+}
+
+/** What `useRemap` shows of a remap. */
+type ShownRemap = Pick<RemapState, "learn" | "controller" | "reversed">;
+
+/** What `useRemap` shows before the snapshot. */
+const NO_REMAP_SHOWN: ShownRemap = { learn: "off", reversed: false };
+
+/** Returns `next`, or `prev` when the two show the same, so that React skips
+    the render. */
+function updatedRemap(prev: ShownRemap, next: ShownRemap): ShownRemap {
+  const same =
+    prev.learn === next.learn && prev.controller === next.controller && prev.reversed === next.reversed;
   return same ? prev : next;
 }
 
@@ -301,22 +366,23 @@ function useFailure(client: Client): Error | undefined {
 }
 
 /**
- * Creates `useParam`, `useValue`, `useEvent` and `useCommand` for one page, on
- * `client`. A plugin's page imports its hooks from the bindings that `cargo
- * hapto` writes, which call {@link webviewHooks}, so a page calls this only
- * for a client on a transport of its own, such as a test's `memoryTransport`.
- * Call it once at module scope with the parameter map, `PARAMS`, and the types
- * of the page's events, commands and values. The value map gives each key the
- * type serde writes for the value bound under it, `readonly` for one that the
- * plugin's processor writes:
+ * Creates `useParam`, `useRemap`, `useValue`, `useEvent` and `useCommand` for
+ * one page, on `client`. A plugin's page imports its hooks from the bindings
+ * that `cargo hapto` writes, which call {@link webviewHooks}, so a page calls
+ * this only for a client on a transport of its own, such as a test's
+ * `memoryTransport`. Call it once at module scope with the parameter map,
+ * `PARAMS`, and the types of the page's events, commands, values and remaps.
+ * The value map gives each key the type serde writes for the value bound under
+ * it, `readonly` for one that the plugin's processor writes, and the remaps
+ * are a union of their keys:
  *
  * ```ts
- * export const { useParam, useValue, useEvent, useCommand } =
- *   createHooks<Params, Events, Commands, Values>(createClient(transport), PARAMS);
+ * export const { useParam, useRemap, useValue, useEvent, useCommand } =
+ *   createHooks<Params, Events, Commands, Values, "sustain" | "soft">(createClient(transport), PARAMS);
  * ```
  *
- * A page with no events, commands or values passes the map alone, and the
- * compiler infers its type:
+ * A page with no events, commands, values or remaps passes the map alone, and
+ * the compiler infers its type:
  *
  * ```ts
  * export const { useParam } = createHooks(createClient(transport), PARAMS);
@@ -335,8 +401,9 @@ export function createHooks<
   Events = Empty,
   Commands extends CommandMap<Commands> = Empty,
   Values = Empty,
->(client: Client, params: Params): Hooks<Params, Events, Commands, Values> {
-  return hooksOn<Params, Events, Commands, Values>(() => client, params);
+  Remaps extends string = never,
+>(client: Client, params: Params): Hooks<Params, Events, Commands, Values, Remaps> {
+  return hooksOn<Params, Events, Commands, Values, Remaps>(() => client, params);
 }
 
 /**
@@ -361,8 +428,12 @@ export function webviewHooks<
   Events = Empty,
   Commands extends CommandMap<Commands> = Empty,
   Values = Empty,
->(params: Params, scope: WebViewGlobals = globalThis as WebViewGlobals): Hooks<Params, Events, Commands, Values> {
-  return hooksOn<Params, Events, Commands, Values>(() => windowClient(scope).client, params);
+  Remaps extends string = never,
+>(
+  params: Params,
+  scope: WebViewGlobals = globalThis as WebViewGlobals,
+): Hooks<Params, Events, Commands, Values, Remaps> {
+  return hooksOn<Params, Events, Commands, Values, Remaps>(() => windowClient(scope).client, params);
 }
 
 /** The hooks on the client that `getClient` returns, which it may make on
@@ -375,7 +446,8 @@ function hooksOn<
   Events = Empty,
   Commands extends CommandMap<Commands> = Empty,
   Values = Empty,
->(getClient: () => Client, params: Params): Hooks<Params, Events, Commands, Values> {
+  Remaps extends string = never,
+>(getClient: () => Client, params: Params): Hooks<Params, Events, Commands, Values, Remaps> {
   function useParam<K extends Extract<keyof Params, string>>(id: K): UseParamResult<Params[K]> {
     const [shown, setShown] = useState<Shown>(NOTHING_SHOWN);
     const draggingRef = useRef(false);
@@ -471,6 +543,13 @@ function hooksOn<
     }, []);
     const learnController = useCallback(() => boundRef.current?.learn(), []);
     const forgetController = useCallback(() => boundRef.current?.forget(), []);
+    const cancelLearning = useCallback(() => {
+      // Its own binding, because a component's cleanup runs after the hook's
+      // has disposed of the hook's binding, or bound another parameter.
+      const bound = client.bindParam(id, () => {});
+      bound.cancelLearn();
+      bound.dispose();
+    }, [id, client]);
     const openMenu = useCallback((x: number, y: number, items: readonly ParamMenuItem[] = []) => {
       const actions = new Map<string, () => void>();
       boundRef.current?.menu(x, y, toProtocol(items, actions), (id) => actions.get(id)?.());
@@ -515,6 +594,7 @@ function hooksOn<
       controller: shown.controller,
       learnController,
       forgetController,
+      cancelLearning,
       openMenu,
       listMenu,
       failure,
@@ -522,6 +602,46 @@ function hooksOn<
     // The map's type and the map are one object, so the kind read here is the
     // kind that the result's type was picked by.
     return withKind(base, info, setOn, setChoice) as UseParamResult<Params[K]>;
+  }
+
+  function useRemap(key: Remaps): UseRemapResult {
+    const [shown, setShown] = useState<ShownRemap>(NO_REMAP_SHOWN);
+    const boundRef = useRef<BoundRemap | null>(null);
+    const client = getClient();
+    const failure = useFailure(client);
+
+    // Layout effect so the cached state is on screen before first paint.
+    useLayoutEffect(() => {
+      const bound = client.bindRemap(key, (state) => setShown((prev) => updatedRemap(prev, state)));
+      boundRef.current = bound;
+      setShown(bound.current() ?? NO_REMAP_SHOWN);
+      return () => {
+        bound.dispose();
+        boundRef.current = null;
+      };
+    }, [key, client]);
+
+    const learnController = useCallback(() => boundRef.current?.learn(), []);
+    const forgetController = useCallback(() => boundRef.current?.forget(), []);
+    const cancelLearning = useCallback(() => {
+      // Its own binding, as in `useParam`.
+      const bound = client.bindRemap(key, () => {});
+      bound.cancelLearn();
+      bound.dispose();
+    }, [key, client]);
+    const setReversed = useCallback((reversed: boolean) => boundRef.current?.reverse(reversed), []);
+    const { learn, controller, reversed } = shown;
+    return {
+      id: key,
+      learn,
+      controller,
+      reversed,
+      learnController,
+      forgetController,
+      cancelLearning,
+      setReversed,
+      failure,
+    };
   }
 
   function useValue<K extends Extract<keyof Values, string>>(key: K): UseValueResult<Values[K]> {
@@ -624,5 +744,5 @@ function hooksOn<
     return { run, pending, data, error };
   }
 
-  return { useParam, useValue, useEvent, useCommand };
+  return { useParam, useRemap, useValue, useEvent, useCommand };
 }

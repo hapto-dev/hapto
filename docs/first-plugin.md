@@ -388,6 +388,12 @@ the level and the piano's expression. A plugin that shouldn't do both sets
 the messages that it uses before the processor reads the block. The gain plays
 no MIDI, so it leaves this off.
 
+An instrument reads 64 as its sustain pedal, but a foot pedal may send another
+controller. To let the user teach the instrument that one, name the pedal in
+[`Plugin::REMAPS`](../crates/host/src/plugin.rs), as
+`Remap::new("sustain", 64)`. Learn then rewrites the other controller into 64
+before the processor reads the block, so the processor needs no code for it.
+
 The plugin declares `midi_input: true` in its `INFO`; learn refuses a plugin
 that does not. The gain writes nothing more for learn, because the page
 protocol carries it (section 9). The page's Learn button arms learn on the
@@ -609,8 +615,8 @@ MIDI learn needs no command. A parameter's state carries its learn, which
 drive it, and `"off"` otherwise. Its `controller` names the controller that
 drives the parameter, such as `"CC 20 on channel 2"`, which the gain's page
 shows beside its Learn button. Its `learnController` arms learn on the
-parameter, as that button does, and `forgetController` forgets the
-controller. A right-click on a
+parameter, as that button does, `cancelLearning` stops learn waiting, and
+`forgetController` forgets the controller. A right-click on a
 control made with `useControl` opens the parameter's menu. It is the host's
 own menu where the host offers one through VST3, as Cubase does, with the
 host's items first, and the system's elsewhere. Learn and Forget come next,
@@ -625,7 +631,9 @@ const control = useControl(gain, {
 ```
 
 A page that draws its own menu reads the same items from `listMenu`, as
-[the page's README](../page/README.md#menus-and-midi-learn) shows.
+[the page's README](../page/README.md#menus-and-midi-learn) shows. An instrument
+that names its pedals in `Plugin::REMAPS` shows and teaches each one with
+`useRemap`, as [the README](../page/README.md#remaps) shows too.
 
 A command has the same signature on every system, because the page's types must
 match on each, so the macro refuses a `#[cfg]` on a command. Code that differs

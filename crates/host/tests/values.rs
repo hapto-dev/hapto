@@ -9,6 +9,7 @@ use hapto_host::{
     AuCodes, Block, Category, Commands, Driver, EditorParts, Parts, Plugin, PluginInfo,
     ProcessSetup, Processor, Status, ValueFields, Values, page_bindings,
 };
+use hapto_learn::Remap;
 use hapto_params::{LiveValue, Value};
 use hapto_undo::Bound;
 use serde::de::DeserializeOwned;
@@ -26,7 +27,7 @@ impl Processor for Through {
 }
 
 /// Writes the items of a test plugin's `impl Plugin` that no test reads: all
-/// but its `COMMANDS`, its `VALUES` and its `new`.
+/// but its `COMMANDS`, its `VALUES`, its `REMAPS` and its `new`.
 macro_rules! rest_of_plugin {
     () => {
         const INFO: PluginInfo = PluginInfo {
@@ -214,6 +215,32 @@ fn bindings_whose_commands_take_no_channel_import_none() {
         bindings.contains("export interface Values {\n}"),
         "{bindings}"
     );
+}
+
+/// A plugin with remaps.
+struct Pedals;
+
+impl Plugin for Pedals {
+    const REMAPS: &'static [Remap] = &[Remap::new("sustain", 64), Remap::new("una \"corda\"", 67)];
+    rest_of_plugin!();
+
+    fn new(_params: (), _parts: Parts) -> Self {
+        Pedals
+    }
+}
+
+#[test]
+fn the_bindings_of_a_plugin_with_remaps_name_them_and_bind_their_hook() {
+    let bindings = page_bindings::<Pedals>("");
+    for part in [
+        "export type Remaps = \"sustain\" | \"una \\\"corda\\\"\";\n",
+        "export const { useParam, useRemap, useValue, useCommand } = \
+         webviewHooks<Params, HAPTO_EMPTY, Commands, Values, Remaps>(PARAMS);\n",
+    ] {
+        assert!(bindings.contains(part), "{part:?} in {bindings}");
+    }
+    let without = page_bindings::<Plain>("");
+    assert!(!without.contains("Remap"), "{without}");
 }
 
 #[test]

@@ -49,8 +49,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   [participants](docs/glossary.md#participant).
 - `crates/learn`: MIDI learn and the audio thread's dispatch table. Its
   capture and dispatch words are packed by `field.rs`, the controllers a plugin
-  reserves are in `reservation.rs`, and the section it saves is
-  `mappings/session.rs`.
+  reserves are in `reservation.rs`, those that the user may replace with others
+  are in `remap.rs`, and the section it saves is `mappings/session.rs`.
 - `crates/ump`: Universal MIDI Packets, the event list MIDI travels in, and
   MIDI 2.0's channel voice messages, which everything above the exporters
   reads (`voice.rs`). An exporter translates MIDI 1.0's (`midi1.rs`) up on the
@@ -101,7 +101,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   `MidiSender` (`midi_sender.rs`), and waits for the next block.
   The values that its page shows are the fields of a struct that the plugin
   names (`values.rs`), and `typescript.rs` writes the page's bindings, the
-  types of the commands and values and the hooks bound to them.
+  types of the commands and values, the remaps' keys and the hooks bound to
+  them.
   `engine/editor.rs` drives an editor for
   each view a host asks for, and the VST3 exporter's view is `vst3/view.rs`,
   with each system's
@@ -113,8 +114,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   drives the same engine for an app with no host, and `Play` (`play.rs`, under
   `test-host`) drives it for a plugin's tests.
 - `crates/bridge`: the page protocol, its native side (`Dispatcher`, which
-  answers a page and tells it of every change to the parameters and to the
-  values a plugin binds for it in `Values`, and hands its calls on as a `Call`),
+  answers a page and tells it of every change to the parameters, to the remaps
+  and to the values a plugin binds for it in `Values`, and hands its calls on
+  as a `Call`),
   the TypeScript generated from it
   through ts-rs, and a plugin's parameter map (`param_map.rs`), written without
   ts-rs.
@@ -259,10 +261,11 @@ Read these in order to change what happens to a block.
    MIDI, so learned writes land before the processor reads. A learned write to
    a parameter made at run time goes through the store learn's table holds
    for it. Learn also removes the messages that it used, if the plugin turned
-   on its `Config::exclusive`. What the plugin sent through its `MidiSender`s
-   then goes ahead of the block's MIDI, so learn never reads it. The block's
-   MIDI is then decoded once into the activation's `MidiList` (`crates/midi`),
-   and `pieces` calls
+   on its `Config::exclusive`, and rewrites those of a controller that the
+   user taught to one of the plugin's [remaps](docs/glossary.md#remap). What
+   the plugin sent through its `MidiSender`s then goes ahead of the block's
+   MIDI, so learn never reads it. The block's MIDI is then decoded once into
+   the activation's `MidiList` (`crates/midi`), and `pieces` calls
    `Processor::process` with a `Block` (`crates/host/src/audio.rs`) in
    [pieces](docs/glossary.md#piece) of at most the activation's `max_frames`,
    each with its share of the messages as `block.midi`.

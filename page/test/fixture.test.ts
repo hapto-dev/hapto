@@ -24,6 +24,7 @@ describe("the shared message fixture", () => {
     const client = createClient(t.page);
     const bound = client.bindParam("gain", () => {});
     const label = client.bindValue("label", () => {});
+    const sustain = client.bindRemap("sustain", () => {});
     for (const { message } of fixture.page) {
       switch (message.type) {
         case "ready":
@@ -60,6 +61,9 @@ describe("the shared message fixture", () => {
         case "forget":
           bound.forget();
           break;
+        case "cancelLearn":
+          bound.cancelLearn();
+          break;
         case "menu":
           bound.menu(message.x, message.y, message.items, () => {});
           break;
@@ -68,6 +72,18 @@ describe("the shared message fixture", () => {
           break;
         case "choose":
           bound.choose(message.item);
+          break;
+        case "learnRemap":
+          sustain.learn();
+          break;
+        case "forgetRemap":
+          sustain.forget();
+          break;
+        case "cancelLearnRemap":
+          sustain.cancelLearn();
+          break;
+        case "reverseRemap":
+          sustain.reverse(message.reversed);
           break;
         default: {
           const unhandled: never = message;
@@ -90,6 +106,7 @@ describe("the shared message fixture", () => {
     const states: unknown[] = [];
     const values: unknown[] = [];
     const events: unknown[] = [];
+    const remaps: unknown[] = [];
     const gain = client.bindParam("gain", (state) => states.push(state));
     // A menu, and two lists of a menu's items, for the fixture's answers.
     const chosen: string[] = [];
@@ -100,6 +117,7 @@ describe("the shared message fixture", () => {
     gain.listMenu((items) => lists.push(items));
     client.bindValue("label", (value) => values.push(value));
     client.onEvent("learned", (payload) => events.push(payload));
+    client.bindRemap("sustain", (state) => remaps.push(state));
     const calls = [1, 2, 3].map((n) => client.invoke(`command${n}`, null).then(
       (value) => ({ ok: value }),
       (error: Error) => ({ err: error.message }),
@@ -108,11 +126,17 @@ describe("the shared message fixture", () => {
     client.onFailure((failure) => failures.push(failure));
 
     const seen = new Set<string>();
-    for (const { message } of fixture.native) {
+    for (const { name, message } of fixture.native) {
       seen.add(message.type);
       t.native.send(JSON.parse(JSON.stringify(message)));
       switch (message.type) {
         case "snapshot":
+          if (name === "snapshot with no remaps") {
+            expect(remaps).toHaveLength(1);
+            break;
+          }
+          expect(remaps).toEqual([message.remaps?.[0]]);
+          expect(client.bindRemap("soft", () => {}).current()).toEqual(message.remaps?.[1]);
           expect(client.bindParam("mode", () => {}).current()).toEqual(message.params[1]);
           expect(client.bindValue("sample", () => {}).current()).toBe(null);
           expect(values).toEqual([message.values[0]?.value]);
@@ -122,6 +146,9 @@ describe("the shared message fixture", () => {
           break;
         case "value":
           expect(values.at(-1)).toEqual(message.state.value);
+          break;
+        case "remap":
+          expect(remaps.at(-1)).toEqual(message.state);
           break;
         case "event":
           expect(events.at(-1)).toEqual(message.payload);
@@ -161,6 +188,7 @@ describe("the shared message fixture", () => {
       "menuItems",
       "param",
       "reject",
+      "remap",
       "reply",
       "snapshot",
       "value",

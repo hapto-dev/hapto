@@ -8,11 +8,11 @@ use std::rc::Rc;
 
 use hapto_bridge::{
     Answer, BoundValues, Call, Channels, Dispatcher, LearnReading, LearnState, Learning, MenuCall,
-    Outbox,
+    Outbox, RemapState,
 };
 use hapto_host::EditorParts;
 use hapto_host::ipc::Reply;
-use hapto_learn::{Learn, Takes, TargetId};
+use hapto_learn::{Control, Learn, Remap, Takes, TargetId};
 use hapto_params::ParamId;
 use serde_json::Value as Json;
 
@@ -104,10 +104,79 @@ impl ParamLearn {
         });
     }
 
+    /// Stops learn waiting for a controller on `target`, if it does.
+    fn cancel(&self, target: TargetId) {
+        self.0.with_learn(|learn| {
+            if armed(learn) == Some(target) {
+                learn.cancel();
+            }
+        });
+    }
+
+    /// Runs what Learn in `param`'s menu does: it arms learn on `param`, or
+    /// stops learn waiting on it, as when the user chooses Learn while it's
+    /// checked.
+    pub(crate) fn learn_or_cancel(&self, param: ParamId) {
+        match self.read(param) {
+            Some(reading) if reading.state == LearnState::Armed => self.cancel(param.into()),
+            _ => self.learn(param),
+        }
+    }
+
+    /// Returns each remap's state, or `None` while learn can't be read, as
+    /// while the plugin holds it.
+    fn remaps(&self) -> Option<Vec<RemapState>> {
+        let remaps = self.0.remaps().iter();
+        if !self.0.has_learn() {
+            // With learn off, its own controller plays each remap.
+            let own = |remap: &Remap| RemapState {
+                remap: remap.key().to_owned(),
+                learn: LearnState::Unavailable,
+                controller: Some(Control::Cc(remap.controller()).to_string()),
+                reversed: false,
+            };
+            return Some(remaps.map(own).collect());
+        }
+        self.0
+            .with_learn(|learn| remaps.map(|&remap| remap_state(learn, remap)).collect())
+    }
+
+    /// Returns the remap whose key is `key`.
+    fn remap(&self, key: &str) -> Option<Remap> {
+        let mut remaps = self.0.remaps().iter();
+        remaps.find(|remap| remap.key() == key).copied()
+    }
+
+    /// Runs `message` on learn, and on the remap whose key is `key`.
+    fn on_remap(&self, key: &str, message: impl FnOnce(&mut Learn, Remap)) {
+        if let Some(remap) = self.remap(key) {
+            self.0.with_learn(|learn| message(learn, remap));
+        }
+    }
+
     /// Returns learn's revision and its armed target, or `None` while learn
     /// is off or can't be read.
     fn seen(&self) -> Option<(u64, Option<TargetId>)> {
         self.0.with_learn(|learn| (learn.revision(), armed(learn)))
+    }
+}
+
+/// Returns `remap`'s state in `learn`. It's learned while a controller other
+/// than its own plays it, so one that's only reversed isn't.
+fn remap_state(learn: &Learn, remap: Remap) -> RemapState {
+    let mapping = learn.played_by(remap);
+    let own = Control::Cc(remap.controller());
+    RemapState {
+        remap: remap.key().to_owned(),
+        learn: if armed(learn) == Some(TargetId::Remap(remap)) {
+            LearnState::Armed
+        } else if mapping.is_some_and(|mapping| mapping.source.control != own) {
+            LearnState::Learned
+        } else {
+            LearnState::Off
+        },
+        controller: mapping.map(|mapping| mapping.source.to_string()),
+        reversed: mapping.is_some_and(|mapping| mapping.curve.is_inverted()),
     }
 }
 
@@ -150,6 +219,38 @@ impl Learning for PartsLearning {
 
     fn forget(&mut self, param: ParamId) {
         self.learn.forget(param);
+    }
+
+    fn cancel(&mut self, param: ParamId) {
+        self.learn.cancel(param.into());
+    }
+
+    fn remaps(&self) -> Option<Vec<RemapState>> {
+        self.learn.remaps()
+    }
+
+    fn learn_remap(&mut self, remap: &str) {
+        self.learn.on_remap(remap, |learn, remap| {
+            // Learn takes every remap that the plugin names.
+            let _ = learn.arm(remap, Takes::CONTROLLER);
+        });
+    }
+
+    fn forget_remap(&mut self, remap: &str) {
+        self.learn.on_remap(remap, Learn::reset);
+    }
+
+    fn cancel_remap(&mut self, remap: &str) {
+        if let Some(remap) = self.learn.remap(remap) {
+            self.learn.cancel(remap.into());
+        }
+    }
+
+    fn reverse_remap(&mut self, remap: &str, reversed: bool) {
+        self.learn.on_remap(remap, |learn, remap| {
+            // Refused only when learn is full, which leaves it as it was.
+            let _ = learn.set_reversed(remap, reversed);
+        });
     }
 }
 
@@ -271,7 +372,7 @@ mod tests {
     use hapto_learn::{Control, Mapping, Source};
 
     use super::*;
-    use crate::fixtures::{READY, engine_panel, listener, meter, panel};
+    use crate::fixtures::{READY, SOFT, SUSTAIN, engine_panel, listener, meter, panel, piano};
     use crate::menus::{NoPopups, Popups};
 
     #[test]
@@ -439,6 +540,205 @@ mod tests {
         let mapped = learning.changes();
         assert_ne!(mapped, first);
         assert_eq!(learning.changes(), mapped, "nothing changed since");
+    }
+
+    /// Returns the native side of the piano's page, ready, with what it posts.
+    fn piano_page() -> (Parts, ParamId, Native<Posted>, Posted) {
+        let (mut parts, editor_parts, bypass) = piano();
+        parts.midi_learn(hapto_learn::Config::default());
+        let posted = Posted::default();
+        let native = native(editor_parts, posted.clone(), Rc::new(NoPopups));
+        native.deliver(READY);
+        posted.0.borrow_mut().clear();
+        (parts, bypass, native, posted)
+    }
+
+    /// What [`states_posted`] returns when the page got nothing.
+    const NONE: [&str; 0] = [];
+
+    /// Returns each state in `posted` since the last call, as its remap or
+    /// parameter, its learn, its controller and whether it's reversed, and
+    /// takes the posts.
+    fn states_posted(posted: &Posted) -> Vec<String> {
+        let texts = std::mem::take(&mut *posted.0.borrow_mut());
+        let state = |text: &String| {
+            let message: Json = serde_json::from_str(text).expect("JSON");
+            let field = |name: &str| message["state"][name].as_str().unwrap_or("-").to_owned();
+            let name = match message["type"].as_str() {
+                Some("remap") => field("remap"),
+                _ => field("param"),
+            };
+            let reversed = message["state"]["reversed"] == true;
+            let [learn, controller] = ["learn", "controller"].map(field);
+            format!(
+                "{name} {learn} {controller}{}",
+                if reversed { " reversed" } else { "" }
+            )
+        };
+        texts.iter().map(state).collect()
+    }
+
+    #[test]
+    fn a_page_teaches_reverses_and_forgets_a_remap() {
+        let (parts, _, native, posted) = piano_page();
+        native.deliver(r#"{"type":"learnRemap","remap":"sustain"}"#);
+        assert_eq!(states_posted(&posted), ["sustain armed CC 64"]);
+        assert_eq!(
+            parts.learn().armed().map(|(target, _)| target),
+            Some(SUSTAIN.into())
+        );
+        native.tick();
+        assert_eq!(states_posted(&posted), NONE, "the soft pedal isn't armed");
+        // Reversed while it's armed and its own controller plays it, it isn't
+        // a learned one.
+        native.deliver(r#"{"type":"reverseRemap","remap":"sustain","reversed":true}"#);
+        assert_eq!(states_posted(&posted), ["sustain armed CC 64 reversed"]);
+        parts.learn().cancel();
+        native.tick();
+        assert_eq!(states_posted(&posted), ["sustain off CC 64 reversed"]);
+
+        let foot = Source {
+            control: Control::Cc(4),
+            group: Some(0),
+            channel: Some(1),
+        };
+        parts
+            .learn()
+            .map(SUSTAIN, Mapping::new(foot))
+            .expect("mapped");
+        native.tick();
+        assert_eq!(
+            states_posted(&posted),
+            ["sustain learned CC 4 on channel 2"]
+        );
+        native.deliver(r#"{"type":"forgetRemap","remap":"sustain"}"#);
+        assert_eq!(states_posted(&posted), ["sustain off CC 64"]);
+        assert!(parts.learn().is_empty());
+        native.tick();
+        assert_eq!(states_posted(&posted), NONE);
+    }
+
+    #[test]
+    fn a_learn_that_ends_with_no_mapping_reaches_the_page() {
+        let (parts, _, native, posted) = piano_page();
+        native.deliver(r#"{"type":"learnRemap","remap":"sustain"}"#);
+        native.tick();
+        assert_eq!(states_posted(&posted), ["sustain armed CC 64"]);
+        parts.learn().cancel();
+        native.tick();
+        assert_eq!(states_posted(&posted), ["sustain off CC 64"]);
+    }
+
+    #[test]
+    fn a_page_s_cancel_stops_learn_waiting_on_its_own_target_alone() {
+        let (parts, bypass, native, posted) = piano_page();
+        let four = Mapping::new(Source::any(Control::Cc(4)));
+        let five = Mapping::new(Source::any(Control::Cc(5)));
+        parts.learn().map(bypass, four).expect("mapped");
+        parts.learn().map(SUSTAIN, five).expect("mapped");
+        native.tick();
+        posted.0.borrow_mut().clear();
+
+        native.deliver(r#"{"type":"learn","param":"bypass"}"#);
+        native.deliver(r#"{"type":"cancelLearnRemap","remap":"sustain"}"#);
+        assert_eq!(
+            states_posted(&posted),
+            ["bypass armed CC 4", "sustain learned CC 5"]
+        );
+        assert!(parts.learn().armed().is_some());
+        native.deliver(r#"{"type":"cancelLearn","param":"bypass"}"#);
+        assert_eq!(states_posted(&posted), ["bypass learned CC 4"]);
+        assert!(parts.learn().armed().is_none());
+
+        native.deliver(r#"{"type":"learnRemap","remap":"sustain"}"#);
+        native.deliver(r#"{"type":"cancelLearn","param":"bypass"}"#);
+        native.deliver(r#"{"type":"cancelLearnRemap","remap":"soft"}"#);
+        assert_eq!(
+            states_posted(&posted),
+            [
+                "sustain armed CC 5",
+                "bypass learned CC 4",
+                "soft off CC 67"
+            ]
+        );
+        assert!(parts.learn().armed().is_some());
+        native.deliver(r#"{"type":"cancelLearnRemap","remap":"sustain"}"#);
+        assert_eq!(states_posted(&posted), ["sustain learned CC 5"]);
+        assert!(parts.learn().armed().is_none());
+    }
+
+    #[test]
+    fn a_page_keeps_its_remaps_while_the_plugin_holds_learn() {
+        let (parts, _, native, posted) = piano_page();
+        {
+            let _learn = parts.learn();
+            // The answer to the write can't read learn, so the tick tries to.
+            native.deliver(r#"{"type":"set","param":"bypass","normalized":1}"#);
+            native.tick();
+        }
+        native.tick();
+        native.tick();
+        let posts = states_posted(&posted);
+        assert!(
+            posts.iter().all(|post| post.starts_with("bypass")),
+            "{posts:?}"
+        );
+        native.deliver(r#"{"type":"learnRemap","remap":"soft"}"#);
+        assert_eq!(states_posted(&posted), ["soft armed CC 67"]);
+    }
+
+    #[test]
+    fn a_controller_that_goes_from_one_target_to_another_reaches_the_page_for_both() {
+        let (parts, bypass, native, posted) = piano_page();
+        let four = Mapping::new(Source::any(Control::Cc(4)));
+        parts.learn().map(bypass, four).expect("mapped");
+        native.tick();
+        assert_eq!(states_posted(&posted), ["bypass learned CC 4"]);
+        parts.learn().map(SUSTAIN, four).expect("mapped");
+        native.tick();
+        assert_eq!(
+            states_posted(&posted),
+            ["bypass off -", "sustain learned CC 4"]
+        );
+        // The soft pedal is taught the sustain pedal's own controller, and
+        // then the bypass takes the controller that plays the sustain pedal,
+        // so nothing plays it.
+        let own = Mapping::new(Source::any(Control::Cc(SUSTAIN.controller())));
+        parts.learn().map(SOFT, own).expect("mapped");
+        parts.learn().map(bypass, four).expect("mapped");
+        native.tick();
+        assert_eq!(
+            states_posted(&posted),
+            ["bypass learned CC 4", "sustain off -", "soft learned CC 64"]
+        );
+        // The sustain pedal takes its own back.
+        native.deliver(r#"{"type":"forgetRemap","remap":"sustain"}"#);
+        native.tick();
+        assert_eq!(
+            states_posted(&posted),
+            ["sustain off CC 64", "soft off CC 67"]
+        );
+    }
+
+    #[test]
+    fn a_plugin_with_learn_off_shows_each_remap_on_its_own_controller_and_teaches_none() {
+        let (_parts, editor_parts, _) = piano();
+        let posted = Posted::default();
+        let native = native(editor_parts, posted.clone(), Rc::new(NoPopups));
+        native.deliver(READY);
+        let snapshot: Json = serde_json::from_str(&posted.0.borrow()[0]).expect("JSON");
+        let sustain = &snapshot["remaps"][0];
+        assert_eq!(sustain["learn"], "unavailable");
+        assert_eq!(sustain["controller"], "CC 64");
+        posted.0.borrow_mut().clear();
+        for message in [
+            r#"{"type":"learnRemap","remap":"soft"}"#,
+            r#"{"type":"reverseRemap","remap":"soft","reversed":true}"#,
+            r#"{"type":"forgetRemap","remap":"soft"}"#,
+        ] {
+            native.deliver(message);
+            assert_eq!(states_posted(&posted), ["soft unavailable CC 67"]);
+        }
     }
 
     #[test]
@@ -675,6 +975,13 @@ mod tests {
             [learn, forget],
             "Learn checked while it waits, and Forget enabled"
         );
+        // Chosen while it's checked, Learn stops the wait.
+        for state in ["off", "armed"] {
+            popups.choose("hapto:learn");
+            native.deliver(MENU);
+            native.tick();
+            assert_eq!(learn_posted(&posted), [state]);
+        }
         popups.choose("hapto:forget");
         native.deliver(MENU);
         native.tick();

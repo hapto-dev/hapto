@@ -848,8 +848,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 /// wait for the second half of a 14-bit pair. In a block that plays in
 /// pieces, a controller in a later piece applies from the block's start.
 ///
-/// Nothing reads the block's MIDI before learn does, because learn removes the
-/// messages that it uses if its `Config::exclusive` is on.
+/// Nothing reads the block's MIDI before learn does, because learn rewrites a
+/// controller that plays one of the plugin's remaps, and removes the messages
+/// that it uses if its `Config::exclusive` is on.
 ///
 /// What the plugin sent through `inbox` joins the block's events after learn,
 /// so playing the page's keys never teaches one to a parameter, and learn

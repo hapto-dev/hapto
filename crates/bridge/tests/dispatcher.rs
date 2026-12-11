@@ -1154,6 +1154,7 @@ fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
                     NativeMessage::Reject { .. } => "reject",
                     NativeMessage::Param { .. } => "param",
                     NativeMessage::Value { .. } => "value",
+                    NativeMessage::Remap { .. } => "remap",
                     NativeMessage::Reply { .. } => "reply",
                     NativeMessage::Channel { .. } => "channel",
                     NativeMessage::ChannelEnd { .. } => "channelEnd",
@@ -1182,15 +1183,25 @@ fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
             // A plugin without learn answers with the state, still off.
             ("learn", vec!["param"]),
             ("forget", vec!["param"]),
+            ("cancel learn", vec!["param"]),
             // With no menus given, a menu opens nothing and a list holds
             // no items.
             ("menu with the page's items", vec![]),
             ("menu with no items of the page's", vec![]),
             ("list menu", vec!["menuItems"]),
             ("choose", vec![]),
+            // The plugin has no remaps.
+            ("learn remap", vec![]),
+            ("forget remap", vec![]),
+            ("cancel learn on a remap", vec![]),
+            ("reverse remap", vec![]),
         ]
     );
-    assert_eq!(plugin.native.refusals(), Refusals::default());
+    let refused = Refusals {
+        unknown_remaps: 4,
+        ..Refusals::default()
+    };
+    assert_eq!(plugin.native.refusals(), refused);
     // The fixture's writes reached the gain, the last an entry of -6 dB, and
     // its value write reached the label.
     let gain = plugin.gain();

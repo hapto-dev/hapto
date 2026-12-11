@@ -12,7 +12,8 @@
 //!   packets (MIDI 1.0 is upgraded first), looks them up in the snapshot, and
 //!   writes each mapped parameter as a [learned write][glossary-learned-write].
 //!   The plugin reads every packet too, unless [`Config::exclusive`] is on,
-//!   which removes those that learn used.
+//!   which removes those that learn used. It reads a controller that the user
+//!   taught to a [`Remap`], such as its sustain pedal, as the pedal's own.
 //! - [`Learn::poll`], once per UI [tick][glossary-tick], commits a captured
 //!   controller and writes every other [`Target`] the plugin registers, one
 //!   gesture per [burst][glossary-burst].
@@ -101,6 +102,7 @@ mod curve;
 mod field;
 mod mappings;
 mod parse;
+mod remap;
 mod reservation;
 mod saved;
 mod scale;
@@ -113,6 +115,7 @@ pub use audio::LearnAudio;
 pub use capture::{Learned, Takes};
 pub use curve::{Curve, CurveError};
 pub use mappings::{Config, DEFAULT_MAX_MAPPINGS, Learn, LearnError, Mapping};
+pub use remap::Remap;
 pub use reservation::{CcReservation, NrpnReservation, ReservationError};
 pub use saved::SESSION_KEY;
 pub use source::{Control, Source};

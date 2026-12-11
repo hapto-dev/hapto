@@ -5,8 +5,9 @@
 // plugin runs a call at its next tick, so a write that goes out after a call
 // and before that tick takes effect before it. A held step, reset or enter is
 // a barrier too, because the native side works out its value from the value
-// before it. So is a request about a parameter's MIDI learn or its menu,
-// because the native side must apply the writes made before it first.
+// before it. So is a request about a parameter's MIDI learn or its menu, or
+// about a remap, because the native side must apply the writes made before it
+// first.
 // Between two barriers each parameter has a run of pieces, in the order they
 // were made:
 //
@@ -47,16 +48,20 @@ export type ComputedWrite = Extract<PageMessage, { type: "step" | "reset" | "ent
 
 /** A request about a parameter's MIDI learn or its menu. */
 export type LearnMenuWrite = Extract<PageMessage, { type: (typeof LEARN_MENU)[number] }>;
+/** A request about a remap. */
+export type RemapWrite = Extract<PageMessage, { type: (typeof REMAP)[number] }>;
 /** A write that waits as a barrier. */
-type BarrierWrite = ComputedWrite | LearnMenuWrite;
+type BarrierWrite = ComputedWrite | LearnMenuWrite | RemapWrite;
 
 /** The types of the requests about learn and menus. */
-const LEARN_MENU = ["learn", "forget", "menu", "listMenu", "choose"] as const;
+const LEARN_MENU = ["learn", "forget", "cancelLearn", "menu", "listMenu", "choose"] as const;
+/** The types of the requests about remaps. */
+const REMAP = ["learnRemap", "forgetRemap", "cancelLearnRemap", "reverseRemap"] as const;
 /** The types of the writes that wait as barriers. */
-const BARRIERS: ReadonlySet<string> = new Set(["step", "reset", "enter", ...LEARN_MENU]);
+const BARRIERS: ReadonlySet<string> = new Set(["step", "reset", "enter", ...LEARN_MENU, ...REMAP]);
 
 /** Whether `write` waits as a barrier: a computed one, or a request about
-    learn or a menu. */
+    learn, a menu or a remap. */
 const isBarrier = (write: ParamWrite | ValueWrite | BarrierWrite): write is BarrierWrite =>
   BARRIERS.has(write.type);
 /** A call to a native command. */
@@ -77,7 +82,7 @@ export type InvokeMessage = Extract<PageMessage, { type: "invoke" }>;
     written in, so at most `HELD_BARRIERS + 1`. */
 export const HELD_PER_PARAM = 16;
 /** The most barriers that wait: calls, steps, resets, enters and requests
-    about learn and menus. Past it the next call is refused, and the next
+    about learn, menus and remaps. Past it the next call is refused, and the next
     of the others is dropped. */
 export const HELD_BARRIERS = 256;
 
@@ -199,8 +204,8 @@ export interface Census {
 export interface HeldQueue {
   /** Holds a write. Past the cap it drops a whole piece, as `HELD_PER_PARAM`
       states; a value's write replaces the key's held one until a barrier
-      comes between. A step, reset, enter or request about learn or a menu
-      is a barrier, which is dropped when `HELD_BARRIERS` barriers wait
+      comes between. A step, reset, enter or request about learn, a menu or
+      a remap is a barrier, which is dropped when `HELD_BARRIERS` barriers wait
       already. Returns false when it dropped the write. */
   write(write: ParamWrite | ValueWrite | BarrierWrite): boolean;
   /** Holds a call, a barrier after every write held so far. Holds nothing

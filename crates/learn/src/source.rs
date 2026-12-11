@@ -19,6 +19,7 @@ use std::fmt;
 use hapto_midi::Key;
 
 use crate::field::Field;
+use crate::parse::Message;
 
 /// The kind of message a binding listens to, and its number.
 ///
@@ -113,7 +114,7 @@ impl Control {
 
     /// Returns whether this is a controller that is never bound, as
     /// [`Control::Cc`] says.
-    pub(crate) fn never_binds(self) -> bool {
+    pub(crate) const fn never_binds(self) -> bool {
         matches!(self, Control::Cc(96..=101))
     }
 }
@@ -198,6 +199,26 @@ impl Source {
 
     pub(crate) fn key(&self) -> u64 {
         key(self.control, self.group, self.channel)
+    }
+
+    /// Returns whether it listens to `message`.
+    pub(crate) fn hears(&self, message: &Message) -> bool {
+        self.control == message.control
+            && self.group.is_none_or(|group| group == message.group)
+            && self
+                .channel
+                .is_none_or(|channel| channel == message.channel)
+    }
+
+    /// Returns whether a message could reach both it and `other`.
+    pub(crate) fn overlaps(&self, other: &Source) -> bool {
+        let meets = |ours: Option<u8>, theirs: Option<u8>| match (ours, theirs) {
+            (Some(ours), Some(theirs)) => ours == theirs,
+            _ => true,
+        };
+        self.control == other.control
+            && meets(self.group, other.group)
+            && meets(self.channel, other.channel)
     }
 }
 
