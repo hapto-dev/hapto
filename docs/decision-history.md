@@ -2764,6 +2764,40 @@ that its pedal passed through as it taught something else, and nothing after
 it, which left the instrument silent. The rule stays with the footswitches'
 controllers, and a remap outside them is an Open item.
 
+### D137. Notes tracked apart from voices
+
+[The decision](decisions.md#d137-notes-tracked-apart-from-voices)
+
+An instrument whose undamped strings ring with no note couldn't use `Poly`, and
+wrote the rules for keys and pedals again. On 2026-12-10 it was decided to
+build a tracker, so that a plugin that plays its notes another way doesn't
+write those rules itself. These were decided with it:
+
+- It serves plugin developers in general, with a mono synth, an arpeggiator and
+  an engine with voices of its own beside a piano.
+- It follows notes, in place of a piano's keys, which the first sketch
+  followed.
+- `Poly`'s API and behaviour stay as they were.
+
+The first sketch had a `legato` flag on a start and an event for each
+key's damper. The first build gave every event the newest note still held, and
+a plugin read the dampers of one channel at a time.
+
+Reviewers audited it the same day. Thirty million random messages to `Poly` and
+to main's gave no difference. One reviewer wrote five programs against the
+tracker, and found that an engine that kept its voices by id left two sounding,
+because it overlooked that a start named the note whose place it took. They
+found that the note held in each event served only last-note priority, that the
+piano's example read the dampers of channel 1 alone, and that a released note
+could keep a key's damper off its string after a zone change. They also found
+that no event told a plugin that a key came up under a pedal, and that many of
+`Poly`'s rules could break with no test failing. These changed:
+
+- A note that loses its place is a `Cut`, before the new note's start.
+- The events give no note held, so a mono synth asks for it after each message.
+- `dampers` covers every channel and skips released notes.
+- `KeyUp` came.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

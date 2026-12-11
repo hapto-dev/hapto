@@ -1,4 +1,5 @@
-//! MPE's zones, for a [`Poly`](super::Poly) that opts in to them.
+//! MPE's zones, for a [`NoteTracker`](super::NoteTracker) that opts in to
+//! them.
 
 use crate::values::{Channel, Group};
 
@@ -85,7 +86,7 @@ impl Zones {
 
 const LAST: Channel = Channel::number(16);
 
-/// Every group's zones, for a `Poly` playing MPE.
+/// Every group's zones, for a tracker that follows MPE.
 pub(super) type Mpe = [Zones; 16];
 
 /// Returns the master channel of the zone that `channel` of `group` is a

@@ -6,6 +6,8 @@
 //! - A list and decoder run past each of their rooms.
 //! - Voices playing every message that they act on, with MPE on, a note's
 //!   own messages on more keys than they keep, and a reset.
+//! - A note tracker that follows the same messages and reports its notes, and
+//!   each way of reading or dropping them.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -15,8 +17,8 @@ use hapto_audio::AudioBuf;
 use hapto_audio::layout::Mono;
 use hapto_midi::controller::{self, number};
 use hapto_midi::{
-    Centred, Channel, Decoder, Expression, Group, Key, Message, MidiList, MidiOut, NoteId, NoteKey,
-    NoteOff, NoteOn, Pitch, Poly, Voice, VoiceAudio,
+    Centred, Channel, Decoder, Expression, Group, Key, Message, MidiList, MidiOut, NoteEvent,
+    NoteId, NoteKey, NoteOff, NoteOn, NoteTracker, Pitch, Poly, Voice, VoiceAudio,
 };
 use hapto_testkit::alloc::assert_no_allocations;
 use hapto_ump::{Event, EventList};
@@ -377,4 +379,39 @@ fn playing_voices_does_not_allocate() {
         heard
     });
     assert!(heard > 0.0, "the voices played");
+}
+
+#[test]
+fn tracking_notes_does_not_allocate() {
+    let mut notes = NoteTracker::new(8).with_mpe();
+    let messages = every_message();
+    let (seen, pitch) = assert_no_allocations("notes tracked, read and reset", || {
+        let (mut seen, mut pitch) = ([0_usize; 4], 0.0_f32);
+        for round in 0..4 {
+            for message in &messages {
+                notes.handle(message, |event| {
+                    let kind = match event {
+                        NoteEvent::Start { .. } => 0,
+                        NoteEvent::KeyUp { .. } => 1,
+                        NoteEvent::Release { .. } => 2,
+                        NoteEvent::Cut { .. } => 3,
+                    };
+                    seen[kind] += 1;
+                });
+                for note in notes.held().rev() {
+                    let found = notes.get(note.id).map(|note| note.expression());
+                    pitch = pitch.max(found.map_or(0.0, |found| found.pitch.semitones()));
+                }
+                let dampers = notes.dampers();
+                assert!(dampers.iter().all(|damper| (0.0..=1.0).contains(damper)));
+                if round % 2 == 0 {
+                    notes.retain(|note| note.is_held());
+                }
+            }
+            notes.reset();
+        }
+        (seen, pitch)
+    });
+    assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
+    assert!(pitch > 0.0, "the notes were held");
 }

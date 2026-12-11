@@ -173,6 +173,7 @@ comments never cite an id: they state the reason in words, and
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 | D135 | [How does the dev host play the computer's MIDI devices into the plugin in each format, and show each message? (D111, D114, D115, D116)](#d135-midi-in-the-dev-host) | As the app opens them, with a host's translation in each format. In VST3 the test host turns MIDI into note events, points on the plugin's MIDI mapping and data events with the exporter's own conversions, and turns the plugin's events back into UMP. The C interface gets UMP as the app hands it over. The MIDI tab switches each device, the session keeps the switches, and Activity shows each message in and out. | to confirm |
 | D136 | [How does a plugin send MIDI to its own processor, as a keyboard on its page does? (D23, D114, D116, D126, D133)](#d136-midi-from-a-plugin-to-its-own-processor) | Through a `MidiSender`, which the plugin gets from its parts and whose `send` takes any `Message`. The engine plays what was sent at frame 0 of the next block, ahead of the host's MIDI, so the processor reads it in `block.midi` in every format. Learn doesn't read it, the host doesn't record it, and an activation drops what was sent before it ends. | to confirm |
+| D137 | [How does a plugin that doesn't play its notes on `Poly`'s voices follow them? (D116, D117)](#d137-notes-tracked-apart-from-voices) | With `hapto-midi`'s `NoteTracker`, which `Poly` is built on. It reports when a note starts, when its key comes up under a pedal that holds it, when it is released and when it is cut off. It lists the notes held, oldest first, and gives each note's `Expression` and the damper of every key. A released note stays tracked until the plugin drops it or a new note takes its place. | to confirm |
 | D138 | [How does a page name the controller that drives a parameter? (D134)](#d138-the-controller-that-drives-a-parameter) | By a name that Rust makes, such as "CC 20 on channel 2", which is the `Display` of learn's `Source`. A parameter's state carries it beside its learn, and `useParam` returns it as `controller`. Forget in the parameter's menu names the controller too, unless the plugin sets the menu's labels. | to confirm |
 | D139 | [How does a plugin refresh its page's values at each tick, and make them, without a line of its own for each? (U7, D106, D128)](#d139-values-that-skip-equal-writes) | With `Value::set_if_changed`, which writes a value only if it differs from the one held, under one lock. An equal value is no write, so it moves no change count, keeps the origin, records nothing for undo and posts nothing. And with `ValueFields::new`, which the derive writes and which makes a struct whose values all have defaults. | to confirm |
 | D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
@@ -4701,7 +4702,9 @@ loops over spans itself. `Spans` moved down to `hapto-midi` and `Status` to
 the layout as well as the voice, so `handle`, which renders nothing, knows
 which voice's methods to call. The layout is `StereoOut` unless named, on
 `Voice`, `Poly` and `VoiceAudio` alike, since most instruments are stereo:
-`impl Voice for Sine` and `Poly<Sine>`.
+`impl Voice for Sine` and `Poly<Sine>`. A `NoteTracker` follows `Poly`'s notes
+by the rules below, and a plugin without `Poly`'s voices uses one on its own
+(D137).
 
 A note-on takes an idle voice, then a released one, then one only a pedal
 holds, then one whose key is held, the oldest of each first. A second note-on
@@ -7880,6 +7883,98 @@ keys could have come from `Config` alone, but then the bindings couldn't type
 them.
 
 [History](decision-history.md#d143-a-remap)
+
+### D137. Notes tracked apart from voices
+
+**Question and C++ Seam.** How does a plugin that doesn't play its notes on
+`Poly`'s voices follow them? (D116, D117) `Poly` both followed the notes and
+gave them voices, so a mono synth, an arpeggiator, an engine with voices of its
+own and a piano each had to write the rules for keys, pedals and MPE again. The
+C++ Seam had neither.
+
+**Rust.** `hapto-midi`'s `NoteTracker` follows notes by D117's rules, and
+`Poly` is a tracker with a voice for each of its places. It follows notes
+rather than a piano's keys.
+
+- **The places.** `NoteTracker::new(room)` makes a fixed number of places, and
+  a note-on takes one by D117's rule for voices. So `Poly` keeps a voice for
+  each place, and an engine of the plugin's own can do the same, with
+  `TrackedId::index`.
+- **The events.** `handle` takes a message and a closure, and calls the
+  closure with a `NoteEvent` each time the message does something to a note. A
+  note starts (`Start`), its key comes up while a pedal holds it (`KeyUp`), it
+  is released (`Release`), or it ends at once, because All Sound Off came or a
+  new note takes its place (`Cut`). A note that loses its place is cut just
+  before the new one starts, so an engine that finds its voices by their
+  notes' ids leaves none sounding. Each event gives its `TrackedNote`.
+- **The notes held.** `held` lists them oldest first, and from its back newest
+  first. A mono synth asks for the newest or the lowest after each message,
+  and attacks, glides or releases as that note changes. It asks once `handle`
+  returns, because the closure can't reach the tracker.
+- **Released notes.** A released note stays tracked, so its expression follows
+  MIDI 2.0's per-note controllers while its sound fades. A plugin that renders
+  a sound for each note drops a note with `retain` once its sound ends, as
+  `Poly` does. Otherwise a new note can cut a sound that still fades while a
+  silent note keeps its place. A plugin with one sound for each key drops
+  every released note, so that none is cut after its key is struck again.
+- **Ids.** A `TrackedId` is the note's place and the count of notes before it,
+  so no two notes share one, even where a host reuses a note id.
+- **Dampers.** `dampers` returns the damper of each of the 128 keys, on the
+  scale of `Expression::damper`, and includes the keys with no note, because
+  an undamped string rings in sympathy. The sustain pedal furthest down on any
+  channel lifts every damper, and a key that is down or that the sostenuto
+  pedal holds keeps its own off the string. A plugin that plays its channels
+  apart has a tracker for each. A damper moves with no event of its own, so a
+  plugin reads them for each span, as it reads an expression.
+- **The reset.** `reset` drops every note with no event, and clears and keeps
+  what `Poly::reset` does.
+- **`Poly`.** Its API and its behaviour are as they were, and it plays its
+  voices from the tracker's events as a plugin would.
+
+Open: a note released because its key was struck again keeps the sostenuto
+pedal's mark, which an MPE zone change doesn't clear. Its `Expression::damper`
+then stays at 0 while it fades. `dampers` skips released notes, but clearing
+the mark would change what `Poly`'s voices read. A note that `retain` drops
+while it is held is held no more, so a plugin that reads the dampers, or plays
+the notes held, has to keep its held notes even when they are silent. All Sound
+Off cuts the notes tracked, so a plugin whose sound goes on with no note, as a
+piano's sympathetic strings do, reads the message itself.
+
+To confirm, the choices made beyond the owner's:
+
+- the names `NoteEvent`, `TrackedNote`, `TrackedId`, `KeyUp` and `Cut`
+- a closure that `handle` calls, as the first sketch had, in place of an
+  iterator that it returns
+- a mono synth that asks for the notes held, in place of an event that says a
+  start is legato
+- a note that loses its place as a `Cut`
+- `NoteEvent` exhaustive, so that a plugin's `match` has to say what each does
+- `retain`, as `Vec::retain`, in place of a call that ends one note by its id,
+  and letting it drop a held note as `Poly` does
+- `dampers` for every key and channel at once with no event, in place of a
+  query for one key or an event when dampers move, and on
+  `Expression::damper`'s scale, where 0 is off the string
+
+**Alternatives.** Each event could have given the newest note still held, as
+the first form did. But that serves only last-note priority, and it needs
+every change that a message makes to be collected before the first event, so
+that none gives as held a note that the same message released. A start could
+have named the note whose place it took, but an engine that finds its voices
+by id could overlook that and leave a voice sounding. `handle` could have
+returned the events as an iterator, as `Decoder::decode` does, but that needs
+the same list, and it would keep the tracker borrowed just as the call does.
+The events could have come through a trait with a method for each, as JUCE's
+`Listener` does, which needs a type to hold what a closure captures. The
+tracker could have followed a piano's keys, as its first sketch did, which
+serves no mono synth, arpeggiator or MPE. A released note could have left at
+once, which loses its expression while it fades. The tracker could have kept a
+value of the plugin's in each place, as `NoteTracker<T>`, which a table indexed
+by `TrackedId::index` does without a type parameter. Each key's damper could
+have been an event, but one move of the sustain pedal would then be 128.
+`dampers` could have followed one channel, but a piano that reads the first
+channel's would then never damp a keyboard on another.
+
+[History](decision-history.md#d137-notes-tracked-apart-from-voices)
 
 ## How to read this
 

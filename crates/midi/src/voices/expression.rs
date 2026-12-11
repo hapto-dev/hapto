@@ -10,10 +10,12 @@ use crate::values::{Centred, Key, Pitch};
 /// [`Voice`](super::Voice) to render.
 ///
 /// [`Poly`](super::Poly) computes it for each span, so it holds until the
-/// next message. A MIDI 2.0 per-note controller replaces the channel's once
-/// it arrives. With MPE on, a note on a member channel also follows its zone's
-/// master channel, as [`Poly::with_mpe`](super::Poly::with_mpe) describes. A
-/// test starts from [`Expression::at`] and sets the public fields it needs.
+/// next message, and a plugin with a tracker of its own reads it with
+/// [`TrackedNote::expression`](super::TrackedNote::expression). A MIDI 2.0
+/// per-note controller replaces the channel's once it arrives. With MPE on, a
+/// note on a member channel also follows its zone's master channel, as
+/// [`NoteTracker::with_mpe`](super::NoteTracker::with_mpe) describes. A test
+/// starts from [`Expression::at`] and sets the public fields it needs.
 ///
 /// # Examples
 ///
