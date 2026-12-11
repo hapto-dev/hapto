@@ -24,8 +24,9 @@ use crate::commands::private::{Begun, Context, Opening, Task};
 use crate::handle;
 use crate::handoff::Handoff;
 use crate::mailbox::{Mailbox, Panic, Returned};
+use crate::midi_sender::{MidiInbox, MidiSender};
 use crate::values::Values;
-use crate::{Plugin, PluginInfo, SavedState, async_runtime};
+use crate::{Event, Plugin, PluginInfo, SavedState, async_runtime};
 
 mod run_time;
 mod saved;
@@ -145,11 +146,13 @@ pub struct Parts {
     params: UiParams,
     /// What the tick reaches, which a [`Driver`] shares.
     ticked: Rc<Ticked>,
-    /// The plugin's info: whether it declares MIDI input, which learn
-    /// needs, and what its editor's parts hold.
+    /// The plugin's info: whether it declares MIDI input, which learn and a
+    /// [`MidiSender`] need, and what its editor's parts hold.
     info: PluginInfo,
     /// What other threads send to the instance's main thread.
     mailbox: Arc<Mailbox>,
+    /// What the plugin sends to its own processor.
+    midi_inbox: Arc<MidiInbox>,
     /// The values of the plugin's page, which its editor binds.
     values: Values,
 }
@@ -280,6 +283,7 @@ impl Parts {
             set,
             info: P::INFO,
             mailbox: Arc::new(Mailbox::new::<P>()),
+            midi_inbox: Arc::default(),
             values: P::VALUES,
         };
         Ok((params, parts))
@@ -288,6 +292,11 @@ impl Parts {
     /// Returns the mailbox that the plugin's handles send to.
     pub(crate) fn mailbox(&self) -> &Arc<Mailbox> {
         &self.mailbox
+    }
+
+    /// Returns the inbox that the plugin's MIDI senders send to.
+    pub(crate) fn midi_inbox(&self) -> &Arc<MidiInbox> {
+        &self.midi_inbox
     }
 
     /// Returns the parameter set, which the host lists.
@@ -418,6 +427,25 @@ impl Parts {
             .get()
             .expect("MIDI learn is off: call Parts::midi_learn first")
             .borrow_mut()
+    }
+
+    /// Returns a sender of MIDI to the plugin's own processor.
+    ///
+    /// A plugin whose page plays notes keeps one, as [`MidiSender`] shows. For
+    /// MIDI to the host, use [`Block::midi_out`](crate::Block::midi_out).
+    ///
+    /// # Panics
+    ///
+    /// When the plugin declares no MIDI input
+    /// ([`PluginInfo::midi_input`](crate::PluginInfo::midi_input)), because
+    /// its processor gets no MIDI. In an exporter, the instance is then not
+    /// built.
+    pub fn midi_sender(&self) -> MidiSender {
+        assert!(
+            self.info.midi_input,
+            "a MIDI sender needs MIDI input: set the plugin's PluginInfo::midi_input"
+        );
+        MidiSender::new(&self.midi_inbox, self.info.midi_groups)
     }
 
     /// Returns a plain value that starts at `default` and is saved with the
@@ -645,11 +673,11 @@ impl Parts {
 /// test that builds a plugin with no host, which does both as the engine
 /// would. Such a test also calls the plugin's commands with
 /// [`call`](Self::call), reads what their channels sent with
-/// [`messages`](Self::messages), and runs what the plugin's handles sent with
-/// [`run_posted`](Self::run_posted). It keeps what the parts' tick needs
-/// for as long as it lives, as the engine's driver does for the instance's
-/// life, so the parts are ticked after the plugin drops them. Clones share
-/// that state.
+/// [`messages`](Self::messages), runs what the plugin's handles sent with
+/// [`run_posted`](Self::run_posted), and takes what its MIDI senders sent with
+/// [`sent_midi`](Self::sent_midi). It keeps what the parts' tick needs for as
+/// long as it lives, as the engine's driver does for the instance's life, so
+/// the parts are ticked after the plugin drops them. Clones share that state.
 ///
 /// # Examples
 ///
@@ -692,6 +720,8 @@ pub struct Driver {
     ticked: Rc<Ticked>,
     /// What other threads send to the instance's main thread.
     mailbox: Arc<Mailbox>,
+    /// What the plugin sends to its own processor.
+    midi_inbox: Arc<MidiInbox>,
     /// What the channels of the commands that it called sent.
     heard: Rc<RefCell<Heard>>,
 }
@@ -734,6 +764,7 @@ impl Driver {
             set: Arc::clone(&parts.set),
             ticked: Rc::clone(&parts.ticked),
             mailbox: Arc::clone(&parts.mailbox),
+            midi_inbox: Arc::clone(&parts.midi_inbox),
             heard: Rc::default(),
         }
     }
@@ -900,6 +931,32 @@ impl Driver {
     pub fn run_posted<P: 'static>(&self, plugin: &mut P) {
         self.mailbox.check::<P>();
         handle::run_posted(&self.mailbox, plugin, raise);
+    }
+
+    /// Takes the packets of the MIDI that the plugin's [`MidiSender`]s sent
+    /// since the last call, in the order they were sent.
+    ///
+    /// It is for a test with no host, which puts them in the next block that
+    /// it hands the processor, ahead of the block's own MIDI. Each is as the
+    /// engine plays it, at frame 0 and with the origin
+    /// [`Origin::Plugin`](hapto_ump::Origin::Plugin). The [`MidiSender`]
+    /// example takes a key's.
+    ///
+    /// Thread: main.
+    ///
+    /// # Panics
+    ///
+    /// When a host runs the plugin, because its engine takes the packets, and
+    /// two that take them at once would lose some.
+    pub fn sent_midi(&self) -> Vec<Event> {
+        assert!(
+            !self.midi_inbox.has_engine(),
+            "Driver::sent_midi is for a test with no host: in a host, the engine \
+             takes what the plugin sends"
+        );
+        let mut sent = Vec::new();
+        self.midi_inbox.take(|event| sent.push(event));
+        sent
     }
 
     /// Polls `task` on the calling thread until it ends, with the runtime
@@ -1090,6 +1147,7 @@ mod tests {
             set,
             ticked: Rc::new(Ticked::new(session, saved)),
             mailbox: Arc::new(Mailbox::new::<u32>()),
+            midi_inbox: Arc::default(),
             heard: Rc::default(),
         };
         let forever = Box::pin(future::pending());

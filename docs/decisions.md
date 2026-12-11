@@ -172,6 +172,7 @@ comments never cite an id: they state the reason in words, and
 | D133 | [How many UMP groups of MIDI does a plugin take and send, and how does VST3 carry them? (D22, D59, D116)](#d133-a-plugins-groups-as-vst3-event-buses) | As many as `PluginInfo::midi_groups` declares, 1 to 16, which `manifest_info!` makes 1 unless it is given. Every format drops a packet on a group past them. The VST3 exporter offers an event bus for each group, in and out as the plugin takes and sends MIDI, named Group 1 onward, carries each bus's MIDI on its group, and gives each group 2,080 hidden controller proxies of its own, the first group's at the ids that a host saved. Learn's MIDI 2.0 assignable controllers take the pool's proxies on each group, and a mapping on one channel of any group takes one on each of the plugin's groups. | decided |
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 | D135 | [How does the dev host play the computer's MIDI devices into the plugin in each format, and show each message? (D111, D114, D115, D116)](#d135-midi-in-the-dev-host) | As the app opens them, with a host's translation in each format. In VST3 the test host turns MIDI into note events, points on the plugin's MIDI mapping and data events with the exporter's own conversions, and turns the plugin's events back into UMP. The C interface gets UMP as the app hands it over. The MIDI tab switches each device, the session keeps the switches, and Activity shows each message in and out. | to confirm |
+| D136 | [How does a plugin send MIDI to its own processor, as a keyboard on its page does? (D23, D114, D116, D126, D133)](#d136-midi-from-a-plugin-to-its-own-processor) | Through a `MidiSender`, which the plugin gets from its parts and whose `send` takes any `Message`. The engine plays what was sent at frame 0 of the next block, ahead of the host's MIDI, so the processor reads it in `block.midi` in every format. Learn doesn't read it, the host doesn't record it, and an activation drops what was sent before it ends. | to confirm |
 | D138 | [How does a page name the controller that drives a parameter? (D134)](#d138-the-controller-that-drives-a-parameter) | By a name that Rust makes, such as "CC 20 on channel 2", which is the `Display` of learn's `Source`. A parameter's state carries it beside its learn, and `useParam` returns it as `controller`. Forget in the parameter's menu names the controller too, unless the plugin sets the menu's labels. | to confirm |
 | D139 | [How does a plugin refresh its page's values at each tick, and make them, without a line of its own for each? (U7, D106, D128)](#d139-values-that-skip-equal-writes) | With `Value::set_if_changed`, which writes a value only if it differs from the one held, under one lock. An equal value is no write, so it moves no change count, keeps the origin, records nothing for undo and posts nothing. And with `ValueFields::new`, which the derive writes and which makes a struct whose values all have defaults. | to confirm |
 | D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
@@ -7585,6 +7586,118 @@ the new value, but a processor that used that alone would play one block and
 stop.
 
 [History](decision-history.md#d141-values-that-the-plugin-hands-its-processor)
+
+### D136. MIDI from a plugin to its own processor
+
+**Question and C++ Seam.** How does a plugin send MIDI to its own processor, as
+a keyboard on its page does? (D23, D114, D116, D126, D133) Not checked against
+C++.
+
+**Rust.** Through a `MidiSender`, which `Parts::midi_sender` returns. Its `send`
+takes any `Message`, as `MidiOut::send` does, and the engine plays what was sent
+at the start of the next block. So the processor reads it in `block.midi` and
+needs no code for it, in every format.
+
+- **In the block.** The sent messages are at frame 0, in the order they were
+  sent, ahead of the host's own MIDI in that block. A block of no frames plays
+  nothing, so they wait for the next block with frames. A block may start
+  between two sends, so a chord's notes can start in different blocks.
+- **Learn.** They join the block once learn's audio side has read it. So a key
+  clicked on the page while learn is armed isn't learned, and a controller sent
+  from the page moves no parameter that learned it.
+- **The origin.** Each packet has the origin `Origin::Plugin`. So a plugin that
+  maps the host's controllers to its own, as a piano does for a pedal that the
+  user taught it, can leave its page's alone. A processor that passes such a
+  packet on sends it to the host like any other.
+- **The host.** It doesn't record them, because they don't come from its track.
+- **Activation.** An activation drops what was sent before it ends, so nothing
+  sent while the plugin is inactive plays, and nothing sent from `Plugin::new`
+  or `Plugin::activate` does. So a plugin gives its new processor its program
+  directly.
+- **Late notes.** A note-on is dropped if the host has run no block for half a
+  second, so the keys clicked meanwhile don't all sound when its blocks return.
+  Any other message waits. A host that bypasses an Audio Unit runs none, for
+  example. The engine counts its ticks since the last block, because the audio
+  thread must not read a clock.
+- **The queue.** They wait in the queue that the Audio Units exporter keeps its
+  host's MIDI in, whose audio side neither waits, locks nor allocates, and which
+  has loom models. It holds 2,048 packets, as many as a block takes, and the
+  first message sent makes it, so a plugin that sends none takes no memory for
+  it. It adds the packets of one message together, and a drain takes only what
+  was added before it began, so no drain takes part of a message.
+- **No room.** A message that finds no room is dropped, and the next block's
+  `Midi::dropped` counts it, as it counts the MIDI that the host's side lost. So
+  a processor that acts on a loss acts on this one too. `send` returns nothing,
+  as `MidiOut::send` does.
+- **Groups.** A message on a group past the plugin's `midi_groups` never
+  reaches the processor, as a host's doesn't (D133). Sending one is the
+  plugin's mistake, so a debug build panics at the send, as it does for a block
+  whose processor sends one out. A release build drops it and counts it, as it
+  counts a host's.
+- **Threads.** A sender is `Send`, `Sync` and `Clone`, because the queue takes
+  packets from any thread. It sends from any thread but audio, because a send
+  allocates, and a debug build panics at one made under the audio-thread mark
+  (D67).
+- **A plugin without MIDI input.** `Parts::midi_sender` panics, as
+  `Parts::midi_learn` does (L11). The processor would get no MIDI, and the
+  plugin's author fixes it in its source.
+- **Tests.** `Driver::sent_midi` takes what was sent, so that a test with no
+  host can put it in the next block that it hands the processor. It panics in a
+  host, where the engine takes it, because two drains at once would leave the
+  queue unable to drain again.
+- **A note-off's constructor.** `NoteOff::new` makes one from a key, as
+  `NoteOn::new` makes a note-on, because a page's keyboard has no note-on left
+  when a key is let go.
+
+Open:
+
+- A sent note and a host's note on the same key, channel and group aren't kept
+  apart, because one decoder reads both. A note-off sent for the key ends both
+  notes. So does the host's, but a host that names its notes, as VST3 does, ends
+  only its own. A plugin that needs them apart sends its notes on a channel
+  that the host doesn't play, where they miss the host's pedals and bends.
+- A key pressed and let go between two blocks starts and ends at frame 0, so an
+  instrument with a short release may not sound it. Spreading such events over
+  the block would sound them.
+- A SysEx waits whole, but a block that the host's MIDI has nearly filled may
+  take only part of it. And a message sent on the group of a SysEx that a host
+  spreads over several blocks cuts that SysEx short, as any message between its
+  packets does.
+- A note-off is lost when the page has filled the queue while the host runs no
+  block, as a fader that moves for half a minute does. The next block counts it.
+- A reset runs before the block's MIDI, so a message sent just before the reset
+  plays after it.
+- A sender on another thread may be partway through a push while an activation
+  empties the queue. What other threads pushed behind it then stays, and plays
+  after the activation.
+- A host that has stopped running blocks plays nothing that the page sends.
+  VST3 and Audio Units give a plugin no call that asks for a block.
+
+To confirm, the choices made beyond the owner's:
+
+- frame 0, ahead of the host's own MIDI
+- what an activation drops
+- note-ons alone dropped after half a second without a block
+- the names `MidiSender`, `Parts::midi_sender`, `Driver::sent_midi` and
+  `Origin::Plugin`
+- a loss counted in `Midi::dropped`, with nothing returned from `send`
+- the panics: for a plugin without MIDI input, for `Driver::sent_midi` in a
+  host, and in a debug build for a group past the plugin's
+- a sender that any thread may keep
+- `NoteOff::new`
+
+**Alternatives.** Each plugin could have kept a ring and a message type of its
+own. The sender could have had a new ring, from a crate such as `rtrb` or like
+the one in `hapto-midi-devices`, but `hapto-host` already had a queue that takes
+packets from any thread. `send` could have returned an error for a full queue,
+but a page has nothing to do with one. The engine could have kept a sent note
+apart from a host's by giving it an id, as VST3 gives a host's note one. But a
+host that doesn't name its notes would still end both, and a plugin's MIDI out
+would send that id to a host that never made it. A message could have been
+dropped for its own age, whatever it was, but a fader or a program change that
+is dropped leaves the page and the processor apart from then on.
+
+[History](decision-history.md#d136-midi-from-a-plugin-to-its-own-processor)
 
 ## How to read this
 

@@ -137,8 +137,9 @@ pub struct Block<'a, L: Layout> {
     /// The MIDI that arrived, decoded once by the engine.
     ///
     /// It holds each [`Message`](crate::Message) at its frame, in the order
-    /// that it came, with its packets. Read it as often as needed, like a
-    /// `MidiBuffer`.
+    /// that it came, with its packets. What the plugin's
+    /// [`MidiSender`](crate::MidiSender)s sent comes first, at frame 0. Read
+    /// it as often as needed, like a `MidiBuffer`.
     pub midi: Midi<'a>,
     /// The MIDI to send, in time order, as messages or unchanged packets.
     ///

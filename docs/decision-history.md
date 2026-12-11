@@ -2702,6 +2702,31 @@ A plugin that loaded its sounds on a worker thread wrote two rings of its own,
 one to its processor and one back, and freed at its idle what came back. Built
 on 2026-12-10.
 
+### D136. MIDI from a plugin to its own processor
+
+[The decision](decisions.md#d136-midi-from-a-plugin-to-its-own-processor)
+
+A plugin with a keyboard on its page had to write a ring and a message type of
+its own for the keys. On 2026-12-10, before the build, it was decided that
+learn doesn't read what the plugin sends, so that playing the page's keys while
+learn is armed teaches a parameter nothing.
+
+While it was built, the sender's queue became the one that the Audio Units
+exporter already had, in place of a new ring. D133 merged meanwhile, so the
+sender drops a message on a group past the plugin's, as the engine does with a
+host's.
+
+On 2026-12-10 an audit before the pull request found that a message was dropped
+once it had waited half a second, unless it ended a sound. So a program change
+or a fader moved while a host ran no block was dropped with no count, and the
+page and the processor disagreed from then on. Now only note-ons are, and the
+block is timed in place of each message. The audit found that a drain could stop
+inside a SysEx that was pushed while it ran, and that nothing let a plugin with
+its own controller mapping tell its page's controllers from the host's, so the
+packets took an origin of their own. It also found that a test's drain in a host
+could stop the queue for good, and that the docs didn't say that a note could
+start and end at frame 0.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

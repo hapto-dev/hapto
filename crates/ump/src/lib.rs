@@ -156,6 +156,9 @@ pub enum Origin {
         /// The host's id for the note, below `0x8000_0000`.
         id: u32,
     },
+    /// Sent by the plugin to its own processor, as a keyboard on the plugin's
+    /// page sends its notes, and not by the host.
+    Plugin,
 }
 
 impl Event {

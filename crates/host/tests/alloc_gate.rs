@@ -6,6 +6,7 @@
 //! - A block through an exporter with learn's audio side in it.
 //! - A block of the host's MIDI through the VST3 exporter, in and back out.
 //! - MIDI past every room and note table, through the C interface and VST3.
+//! - A block with the MIDI that a plugin sends to its own processor.
 //! - The standalone exporter's audio side around the engine.
 //! - A render through the Audio Units exporter, as AudioToolbox calls it,
 //!   with the host's MIDI and parameter writes between renders.
@@ -453,6 +454,81 @@ fn a_block_that_fills_the_room_past_the_part_kept_for_a_note_off_does_not_alloca
     // The 1,792 of the wheel's points that end no sound fit, then the
     // note-off, each time.
     assert_eq!(sent, 8 * (1_792 + 1));
+    assert_eq!(host.faults(), 0);
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+std::thread_local! {
+    /// The sender of the [`Sending`] made last.
+    static SENDER: std::cell::RefCell<Option<hapto_host::MidiSender>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A [`Learned`] that sends MIDI to its own processor.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct Sending {
+    _learned: Learned,
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Plugin for Sending {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.sending",
+        ..Learned::INFO
+    };
+    type Params = Gain;
+    type Processor = Echo;
+
+    fn new(params: Gain, parts: Parts) -> Self {
+        SENDER.set(Some(parts.midi_sender()));
+        Sending {
+            _learned: Learned::new(params, parts),
+        }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Echo {
+        Echo
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn a_block_with_what_the_plugin_sent_does_not_allocate() {
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+    use hapto_host::midi::{Group, Key, Message, NoteOn};
+
+    let host = TestHost::<Sending>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let sender = SENDER.take().expect("a plugin was made");
+    let sysex = Message::SysEx {
+        group: Group::FIRST,
+        data: &[1],
+    };
+    let midi_in = [HaptoPacket {
+        frame: 0,
+        words: [0x4090_4500, 0xFFFF_0000, 0, 0],
+    }];
+    let mut out = vec![HaptoPacket::NONE; 2_048];
+    let (mut left, mut right) = (vec![0.25f32; 600], vec![-0.25f32; 600]);
+    // How many notes are sent before a SysEx, up to more than find room, the
+    // block's frames, and how many packets it plays with the host's note.
+    for (notes, frames, packets) in [(1, 256, 3), (0, 256, 2), (3_000, 600, 2_048), (2, 1, 4)] {
+        for _ in 0..notes {
+            sender.send(NoteOn::new(Key::C4, 1.0));
+        }
+        sender.send(sysex);
+        let sent = assert_no_allocations("a block with what the plugin sent", || {
+            let midi = MidiBlock {
+                midi_in: &midi_in,
+                midi_out: &mut out,
+                midi_1_out: false,
+                midi_in_dropped: 0,
+            };
+            let block = &mut [&mut left[..frames], &mut right[..frames]];
+            host.process_with_midi(block, frames, midi).1
+        });
+        assert_eq!(sent, packets, "{notes} notes sent");
+    }
     assert_eq!(host.faults(), 0);
 }
 

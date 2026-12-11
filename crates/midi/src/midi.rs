@@ -97,9 +97,10 @@ pub struct Dropped {
     /// each message.
     ///
     /// They are packets past a list's room, messages past the decoded room,
-    /// and messages that the host's side lost before they reached Hapto. No
-    /// one can read what they were, so a note-off may be among them and leave
-    /// its note sounding.
+    /// messages that the host's side lost before they reached Hapto, and
+    /// messages that the plugin sent to itself with no room to wait in. No one
+    /// can read what they were, so a note-off may be among them and leave its
+    /// note sounding.
     pub messages: u64,
     /// Whole SysEx messages dropped, one for each: too long for the room,
     /// cut short, past the block's room, or begun on another group while one

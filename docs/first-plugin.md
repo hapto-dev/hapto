@@ -591,6 +591,11 @@ thread never does. A value outlives the activation, so a plugin clears one that
 suits one sample rate alone. [The handoff's
 docs](../crates/host/src/handoff.rs) show a small player.
 
+An instrument's keyboard on the page plays its keys through commands too. The
+plugin keeps a `MidiSender` from `parts.midi_sender()`, and a command sends a
+note-on or a note-off with it, which the processor reads in its next block's
+MIDI. The [sender's docs](../crates/host/src/midi_sender.rs) show one.
+
 MIDI learn needs no command. A parameter's state carries its learn, which
 `useParam` gives as `learn`: `"armed"` while learn waits for a controller,
 `"learned"` while one drives the parameter, `"unavailable"` where learn can't

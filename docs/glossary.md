@@ -300,8 +300,9 @@ Two senses:
   ([`Origin`](../crates/params/src/origin.rs)).
 - **A packet's origin**: where a MIDI packet came from before it reached a
   block: sent as MIDI 2.0, or sent as MIDI 1.0 and upgraded on the way in, a
-  data entry high byte sent alone marked apart. A reader narrows a value back
-  to the width it was sent at by it
+  data entry high byte sent alone marked apart, or sent by the plugin to its own
+  processor. A reader narrows a value back to the width it was sent at by it,
+  and tells a plugin's own packets from the host's
   ([`hapto_ump::Origin`](../crates/ump/src/lib.rs)).
 
 ### Parameter made at run time

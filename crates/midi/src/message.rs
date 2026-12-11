@@ -39,8 +39,8 @@ pub struct NoteOn {
 }
 
 impl NoteOn {
-    /// Returns a note-on for `key` on the first group and channel, as the
-    /// plugin's own note 0 with no attribute, for testing a voice on its own.
+    /// Returns a note-on for `key` at `velocity`, on the first group and
+    /// channel, as the plugin's own note 0 with no attribute.
     pub fn new(key: Key, velocity: f32) -> Self {
         NoteOn {
             id: NoteId::own(0),
@@ -179,6 +179,30 @@ pub struct NoteOff {
 }
 
 impl NoteOff {
+    /// Returns a note-off for `key` at `velocity`, on the first group and
+    /// channel, as the plugin's own note 0 with no attribute.
+    ///
+    /// [`NoteOn::off`] returns the one that ends a note-on.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_midi::{Key, NoteOff, NoteOn};
+    ///
+    /// let off = NoteOff::new(Key::A4, 0.5);
+    /// assert_eq!(off, NoteOn::new(Key::A4, 1.0).off(0.5));
+    /// ```
+    pub fn new(key: Key, velocity: f32) -> Self {
+        NoteOff {
+            id: NoteId::own(0),
+            group: Group::FIRST,
+            channel: Channel::FIRST,
+            key,
+            velocity,
+            attribute: Attribute::NONE,
+        }
+    }
+
     /// Returns the note-off's attribute as it came, which Hapto doesn't read,
     /// or `None` if there is none.
     ///

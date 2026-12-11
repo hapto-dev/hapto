@@ -97,6 +97,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   through the instance's mailbox (`mailbox.rs`), which its release closes. A
   plugin hands its processor a value while that plays, such as a sample that a
   worker loaded, through a [handoff](docs/glossary.md#handoff) (`handoff.rs`).
+  The MIDI that a plugin sends to its own processor goes through a
+  `MidiSender` (`midi_sender.rs`), and waits for the next block.
   The values that its page shows are the fields of a struct that the plugin
   names (`values.rs`), and `typescript.rs` writes the page's bindings, the
   types of the commands and values and the hooks bound to them.
@@ -256,9 +258,10 @@ Read these in order to change what happens to a block.
    activation took through the parts' `Driver`, runs once over the block's
    MIDI, so learned writes land before the processor reads. A learned write to
    a parameter made at run time goes through the store learn's table holds
-   for it. The block's MIDI is then decoded once into the activation's
-   `MidiList` (`crates/midi`), and `pieces` calls `Processor::process` with a
-   `Block` (`crates/host/src/audio.rs`) in
+   for it. What the plugin sent through its `MidiSender`s then goes ahead of
+   the block's MIDI, so learn never reads it. The block's MIDI is then decoded
+   once into the activation's `MidiList` (`crates/midi`), and `pieces` calls
+   `Processor::process` with a `Block` (`crates/host/src/audio.rs`) in
    [pieces](docs/glossary.md#piece) of at most the activation's `max_frames`,
    each with its share of the messages as `block.midi`.
    `Channels::run` (`boundary/channels.rs`) builds each piece's channels in
@@ -331,7 +334,7 @@ block. The loom models
 check the hand-offs (`scripts/run-loom.py`): the parameter cell, the host event
 drain, learn's staged value and its capture staging, and in
 `boundary/loom_models.rs` the main-thread state, the processor slot and the
-Audio Units exporter's MIDI queue.
+queue that MIDI from other threads waits in.
 [docs/testing.md](docs/testing.md) says what each proves and how to run it, and
 which audio-path modules deny the lints that refuse indexing, `unwrap` and
 unchecked arithmetic.

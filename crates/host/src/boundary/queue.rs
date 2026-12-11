@@ -1,11 +1,13 @@
-//! The MIDI that the host hands the component between renders, waiting for
-//! the next render.
+//! The [`Queue`] of MIDI packets that wait for the audio thread.
 //!
-//! A host may hand MIDI over on the render thread or on any other, so the
-//! queue takes packets from any number of threads, and the thread that holds
-//! the render's buffers takes them all out. Neither side waits, locks or
-//! allocates, because each slot is claimed and published with atomics, in
-//! the bounded queue that Dmitry Vyukov describes.
+//! What a plugin's [`MidiSender`](crate::MidiSender) sends waits in one for
+//! the next block, and what an Audio Units host hands over between renders
+//! waits in one for the next render.
+//!
+//! Either may come on any thread, so the queue takes packets from any number
+//! of threads, and one thread at a time takes them all out. Neither side
+//! waits, locks or allocates, because each slot is claimed and published with
+//! atomics, in the bounded queue that Dmitry Vyukov describes.
 
 // Audio-path code: a panic here ends a host, so indexing, unwrap, expect,
 // panic and unchecked arithmetic are refused, and a site that is provably
@@ -26,7 +28,7 @@ use loom::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 #[cfg(not(loom))]
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-/// One packet and the frame of the next render that it is due at.
+/// One packet and the frame of the next render or block that it is due at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Timed {
     pub(crate) offset: u32,
@@ -42,18 +44,18 @@ struct Slot {
     words: [AtomicU32; 4],
 }
 
-/// The MIDI waiting for the next render, `ROOM` packets at most. Past that a
-/// packet is dropped and counted.
+/// The MIDI that waits, `ROOM` packets at most.
 ///
-/// The Audio Units exporter uses the default room. A loom model uses a small
-/// one so that it can fill the queue in a few steps.
+/// The Audio Units exporter uses the default room, and a plugin's
+/// [`MidiSender`](crate::MidiSender) as much as a block takes. A loom model
+/// uses a small one so that it can fill the queue in a few steps.
 pub(crate) struct Queue<const ROOM: usize = 4096> {
     slots: Box<[Slot]>,
     /// The next position a producer claims.
     tail: AtomicUsize,
     /// The next position the consumer takes.
     head: AtomicUsize,
-    /// Packets dropped because the queue was full.
+    /// Packets that [`push`](Self::push) dropped because the queue was full.
     dropped: AtomicU32,
 }
 
@@ -90,52 +92,92 @@ impl<const ROOM: usize> Queue<ROOM> {
 
     /// Adds a packet, or drops and counts it if the queue is full. Any
     /// thread.
+    #[cfg_attr(
+        not(any(hapto_au, test)),
+        expect(
+            dead_code,
+            reason = "only the Audio Units exporter pushes one packet at a time"
+        )
+    )]
     pub(crate) fn push(&self, packet: Timed) {
+        if !self.push_whole(&[packet]) {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Adds all of `packets` so that no drain takes some without the rest, or
+    /// adds none and returns `false` if the queue has no room for them all.
+    /// Any thread.
+    pub(crate) fn push_whole(&self, packets: &[Timed]) -> bool {
+        let Some(first) = self.claim(packets.len()) else {
+            return false;
+        };
+        // The first packet is published last. A drain stops at a slot that
+        // isn't published yet, so one that finds the first finds the rest.
+        for (index, packet) in packets.iter().enumerate().rev() {
+            let position = first.wrapping_add(index);
+            let slot = self.slot(position);
+            slot.offset.store(packet.offset, Ordering::Relaxed);
+            for (word, value) in slot.words.iter().zip(packet.words) {
+                word.store(value, Ordering::Relaxed);
+            }
+            slot.sequence
+                .store(position.wrapping_add(1), Ordering::Release);
+        }
+        true
+    }
+
+    /// Claims `count` slots in a row for a producer to fill, and returns the
+    /// first one's position, or `None` if that many aren't free.
+    fn claim(&self, count: usize) -> Option<usize> {
+        if count > ROOM {
+            return None;
+        }
         let mut position = self.tail.load(Ordering::Relaxed);
         loop {
-            let slot = self.slot(position);
-            // How far the slot's sequence number is from this position. Both
+            // The drain frees the slots in order, so when the last of them is
+            // free, so are the ones before it.
+            let last = position.wrapping_add(count.saturating_sub(1));
+            // How far the slot's sequence number is from its position. Both
             // wrap, so the difference is read as signed.
-            let ahead = slot
+            let ahead = self
+                .slot(last)
                 .sequence
                 .load(Ordering::Acquire)
-                .wrapping_sub(position)
+                .wrapping_sub(last)
                 .cast_signed();
             if ahead == 0 {
                 match self.tail.compare_exchange_weak(
                     position,
-                    position.wrapping_add(1),
+                    position.wrapping_add(count),
                     Ordering::Relaxed,
                     Ordering::Relaxed,
                 ) {
-                    Ok(_) => {
-                        slot.offset.store(packet.offset, Ordering::Relaxed);
-                        for (word, value) in slot.words.iter().zip(packet.words) {
-                            word.store(value, Ordering::Relaxed);
-                        }
-                        slot.sequence
-                            .store(position.wrapping_add(1), Ordering::Release);
-                        return;
-                    }
+                    Ok(_) => return Some(position),
                     Err(now) => position = now,
                 }
             } else if ahead < 0 {
                 // The slot still holds a packet from a lap ago, so the queue
                 // is full.
-                self.dropped.fetch_add(1, Ordering::Relaxed);
-                return;
+                return None;
             } else {
                 position = self.tail.load(Ordering::Relaxed);
             }
         }
     }
 
-    /// Takes every packet that waits, in the order it came, and returns how
-    /// many were dropped since the last call. Only the thread that holds the
-    /// render's buffers calls it, so there is one consumer at a time.
+    /// Takes the packets that wait, in the order they came, and returns how
+    /// many [`push`](Self::push) dropped since the last call.
+    ///
+    /// One thread at a time calls it, the one that holds the render's buffers
+    /// or the processor.
     pub(crate) fn drain(&self, mut each: impl FnMut(Timed)) -> u32 {
         let mut position = self.head.load(Ordering::Relaxed);
-        loop {
+        // Read once, so a producer that keeps pushing can't keep the drain
+        // from returning. The tail moves past all of a push at once, so the
+        // drain takes no push in part.
+        let end = self.tail.load(Ordering::Relaxed);
+        while position != end {
             let slot = self.slot(position);
             if slot.sequence.load(Ordering::Acquire) != position.wrapping_add(1) {
                 break;
@@ -225,5 +267,49 @@ mod tests {
             .collect();
         expected.sort_unstable();
         assert_eq!(offsets, expected);
+    }
+
+    /// Takes what waits in `queue`.
+    fn taken<const ROOM: usize>(queue: &Queue<ROOM>) -> Vec<Timed> {
+        let mut taken = Vec::new();
+        queue.drain(|packet| taken.push(packet));
+        taken
+    }
+
+    #[test]
+    fn packets_pushed_whole_go_in_together_or_not_at_all() {
+        let queue = Queue::<4>::new();
+        let packets: Vec<Timed> = (0..6).map(packet).collect();
+        assert!(queue.push_whole(&packets[..3]));
+        assert!(!queue.push_whole(&packets[3..5]), "room for one more");
+        assert!(!queue.push_whole(&packets[..5]), "more than it ever holds");
+        assert!(queue.push_whole(&packets[3..4]), "which fills it");
+        assert_eq!(taken(&queue), packets[..4]);
+        assert_eq!(queue.drain(|_| {}), 0, "only `push` counts");
+    }
+
+    #[test]
+    fn packets_pushed_whole_go_round_the_end_of_the_slots() {
+        let queue = Queue::<4>::new();
+        let packets: Vec<Timed> = (0..4).map(packet).collect();
+        // The next push starts at the third slot.
+        assert!(queue.push_whole(&packets[..2]));
+        queue.clear();
+        assert!(queue.push_whole(&packets));
+        assert_eq!(taken(&queue), packets);
+    }
+
+    #[test]
+    fn a_drain_stops_at_what_was_pushed_before_it_began() {
+        let queue = Queue::<4>::new();
+        let packets: Vec<Timed> = (0..4).map(packet).collect();
+        queue.push(packet(9));
+        let mut first = Vec::new();
+        queue.drain(|packet| {
+            first.push(packet);
+            assert!(queue.push_whole(&packets), "the slot it took is free");
+        });
+        assert_eq!(first, [packet(9)], "none of the four pushed meanwhile");
+        assert_eq!(taken(&queue), packets);
     }
 }

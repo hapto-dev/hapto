@@ -146,14 +146,13 @@ fn tagged(producer: u32, index: u32) -> Timed {
     }
 }
 
-/// The Audio Units exporter's MIDI queue, with room for two packets. This
-/// thread pushes two packets and another pushes one, while the render thread
-/// drains it once, and it is drained again once all three are done. Whatever
-/// the interleaving, the first packets that fit the room come out, every
-/// packet comes out whole and once, this thread's packets come out in the
-/// order it pushed them, and each one that found the queue full is counted as
-/// dropped. Then a queue filled past its room on one thread counts the
-/// packet that found no room.
+/// The MIDI queue, with room for two packets. This thread pushes two packets
+/// and another pushes one, while the audio thread drains it once, and it is
+/// drained again once all three are done. Whatever the interleaving, the first
+/// packets that fit the room come out, every packet comes out whole and once,
+/// this thread's packets come out in the order it pushed them, and each one
+/// that found the queue full is counted as dropped. Then a queue filled past
+/// its room on one thread counts the packet that found no room.
 ///
 /// This thread pushes after it starts the others, so loom's first run drains
 /// after every push, and its search then moves the drain earlier. Loom keeps
@@ -214,5 +213,99 @@ fn loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order() {
         let mut count = 0;
         assert_eq!(queue.drain(|_| count += 1), 1, "one past the room");
         assert_eq!(count, ROOM);
+    });
+}
+
+/// Asserts that `taken`, what one drain took, holds all of the pair that
+/// producer 1 pushed whole, side by side and in order, or none of it, and that
+/// every packet is whole.
+fn assert_pair_is_whole(taken: &[Timed]) {
+    for packet in taken {
+        assert_eq!(packet.words, [packet.offset; 4], "torn: {taken:?}");
+    }
+    let tags: Vec<u32> = taken.iter().map(|packet| packet.offset).collect();
+    let first = tags.iter().position(|&tag| tag == 11);
+    let second = tags.iter().position(|&tag| tag == 12);
+    assert_eq!(second, first.map(|index| index + 1), "split: {tags:?}");
+}
+
+/// The MIDI queue with room for three packets, whose slots have all held one
+/// before. This thread pushes two packets whole and another pushes one, while
+/// the audio thread drains it once, and it is drained again once all three are
+/// done. Whatever the interleaving, all three come out once, and no drain takes
+/// one of the two without the other or with the third between them.
+///
+/// This thread pushes last, as in the model above.
+#[test]
+fn loom_packets_pushed_whole_come_out_of_one_drain_side_by_side() {
+    loom::model(|| {
+        let queue = Arc::new(Queue::<3>::new());
+        for index in 0..3 {
+            queue.push(tagged(3, index));
+        }
+        queue.clear();
+        let other = {
+            let queue = Arc::clone(&queue);
+            loom::thread::spawn(move || queue.push(tagged(2, 1)))
+        };
+        let audio = {
+            let queue = Arc::clone(&queue);
+            loom::thread::spawn(move || {
+                let mut taken = Vec::new();
+                queue.drain(|packet| taken.push(packet));
+                taken
+            })
+        };
+        let pair = [tagged(1, 1), tagged(1, 2)];
+        assert!(queue.push_whole(&pair), "room for all three");
+        other.join().expect("the other producer's thread");
+        let taken = audio.join().expect("the audio thread");
+        let mut rest = Vec::new();
+        let dropped = queue.drain(|packet| rest.push(packet));
+
+        assert_pair_is_whole(&taken);
+        assert_pair_is_whole(&rest);
+        let mut tags: Vec<u32> = taken
+            .iter()
+            .chain(&rest)
+            .map(|packet| packet.offset)
+            .collect();
+        tags.sort_unstable();
+        assert_eq!((tags, dropped), (vec![11, 12, 21], 0));
+    });
+}
+
+/// The MIDI queue with room for two packets, full. One thread pushes two
+/// packets whole while the audio thread drains the queue, and it is drained
+/// again once both are done. Whatever the interleaving, the two that waited
+/// come out first. Then both of the others come out if the push found room for
+/// them, and neither does if it found none.
+#[test]
+fn loom_packets_pushed_whole_into_a_full_queue_go_in_together_or_not_at_all() {
+    loom::model(|| {
+        let queue = Arc::new(Queue::<ROOM>::new());
+        for index in 1..=2 {
+            queue.push(tagged(3, index));
+        }
+        let audio = {
+            let queue = Arc::clone(&queue);
+            loom::thread::spawn(move || {
+                let mut taken = Vec::new();
+                queue.drain(|packet| taken.push(packet));
+                taken
+            })
+        };
+        let producer = {
+            let queue = Arc::clone(&queue);
+            loom::thread::spawn(move || queue.push_whole(&[tagged(1, 1), tagged(1, 2)]))
+        };
+        let mut taken = audio.join().expect("the audio thread");
+        let pushed = producer.join().expect("the producer's thread");
+        queue.drain(|packet| taken.push(packet));
+
+        assert_pair_is_whole(&taken);
+        let tags: Vec<u32> = taken.iter().map(|packet| packet.offset).collect();
+        let expected: &[u32] = if pushed { &[31, 32, 11, 12] } else { &[31, 32] };
+        assert_eq!(tags, expected);
     });
 }
