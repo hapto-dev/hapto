@@ -189,15 +189,11 @@ pub(super) unsafe fn write_events(
                     event,
                     expression,
                     edge,
-                }) => {
-                    let order = match edge {
-                        Edge::On => [Some(event), expression],
-                        Edge::Off => [expression, Some(event)],
-                    };
-                    order.into_iter().fold(0_u32, |lost, event| {
+                }) => in_order(event, expression, edge)
+                    .into_iter()
+                    .fold(0_u32, |lost, event| {
                         lost.saturating_add(event.map_or(1, |event| u32::from(!add(event))))
-                    })
-                }
+                    }),
                 Some(Native::Lost) => 1,
                 None => {
                     let mut refused = 0_u32;
@@ -229,7 +225,7 @@ fn note_id(packet: &Event) -> int32 {
 }
 
 /// What a MIDI 2.0 packet becomes in VST3's own events.
-enum Native {
+pub(in crate::vst3) enum Native {
     /// VST3's event for it.
     Event(VstEvent),
     /// A note-on or note-off on its `edge`, and the integer note expression
@@ -245,9 +241,28 @@ enum Native {
     Lost,
 }
 
+/// Returns a note's `event` and the `expression` that carries its attribute
+/// in the order that they go out on the note's `edge`: a note-on's attribute
+/// after it, and a note-off's before it. An attribute that has no host id to
+/// go on is `None`, which its reader counts as lost.
+pub(in crate::vst3) fn in_order(
+    event: VstEvent,
+    expression: Option<VstEvent>,
+    edge: Edge,
+) -> [Option<VstEvent>; 2] {
+    match edge {
+        Edge::On => [Some(event), expression],
+        Edge::Off => [expression, Some(event)],
+    }
+}
+
 /// Converts a MIDI 2.0 note, a note's pressure or its own message to a VST3
 /// event, or returns `None` for another packet, which goes out downgraded.
-fn native(packet: &Event, notes: &mut Notes, declared: &[NoteController]) -> Option<Native> {
+pub(in crate::vst3) fn native(
+    packet: &Event,
+    notes: &mut Notes,
+    declared: &[NoteController],
+) -> Option<Native> {
     let voice = packet.channel_voice()?;
     let (offset, group, channel, id) = (packet.offset, voice.group, voice.channel, note_id(packet));
     Some(match voice.message {
@@ -474,7 +489,7 @@ fn system_event(offset: u32, word: u32) -> Option<VstEvent> {
 
 /// Converts a MIDI 1.0 message to its VST3 event, or returns `None` if VST3
 /// doesn't carry it.
-fn midi_1_event(offset: u32, voice: Midi1Voice) -> Option<VstEvent> {
+pub(in crate::vst3) fn midi_1_event(offset: u32, voice: Midi1Voice) -> Option<VstEvent> {
     let channel = voice.channel;
     let unit = |value: u8| f32::from(value) / 127.0;
     let cc =
@@ -502,7 +517,7 @@ fn midi_1_event(offset: u32, voice: Midi1Voice) -> Option<VstEvent> {
 
 /// Sends a whole SysEx message, framed by F0 and F7, from the block's room,
 /// and returns false if it doesn't fit or the host refuses it.
-fn sysex(
+pub(in crate::vst3) fn sysex(
     block: &mut Vec<u8>,
     framed: &[u8],
     offset: u32,

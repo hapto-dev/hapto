@@ -845,9 +845,11 @@ frame, none, and one past the maximum, which a graph of the last blocks
 shows. The sound is the same whatever the cut, so a click or a change in it
 is the plugin's. It also stops and starts processing, and picks the test
 signal. Parameters lists them as the host does, with a control for each.
+MIDI lists the computer's MIDI devices with a switch for each, and the dev
+host passes their MIDI as a host of the format does.
 Activity logs what the plugin told the host, the gestures, the restarts and
-a change to state the host does not list, and what the dev host did to the
-plugin. State shows the saved block and whether
+a change to state the host does not list, what the dev host did to the
+plugin, and each MIDI message. State shows the saved block and whether
 the plugin took it; a block it refused is kept for the next run rather than
 saved over. The binary needs nothing more for it: the command builds it with
 `hapto-standalone`'s `dev-host` feature.
@@ -861,8 +863,8 @@ again; the server goes on. The dev host stands in for none of these: a real
 host's quirks are what it cannot show.
 
 The app and its dev host (`--host`) run on Windows, Linux and macOS. On macOS
-the window is an AppKit window, the app plays through the system's default
-output, and it lists no MIDI devices yet. On Linux the windows are X11 windows,
+the window is an AppKit window, and the app plays through the system's default
+output. On Linux the windows are X11 windows,
 which XWayland shows on a Wayland desktop, and the app plays through ALSA's
 default device, which PipeWire or PulseAudio serves on a desktop. With
 `hapto-standalone`'s `pipewire` feature, the app plays through PipeWire by

@@ -11,6 +11,8 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- The VST3 test host holds as many events in a block as the engine takes, and
+  4,096 points across its queues, without allocating.
 - The engine keeps a plugin's parts for the instance's life, so learn, undo
   and saved values that a plugin sets up in `new` keep working after it drops
   the parts. A plugin keeps its parts only to call them after `new`. The C
@@ -321,6 +323,21 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- The dev host plays the computer's MIDI devices into the plugin as the app
+  opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
+  as a host does, with notes as events, controllers, channel pressure and the
+  pitch bend as the parameters that the plugin's MIDI mapping names, and SysEx
+  as data events, and it turns the plugin's events back into MIDI. The C
+  interface gets the devices' MIDI as the app hands it over. The MIDI tab
+  switches each device on or off and rescans the list, and the session keeps
+  each switch that differs from the plugin's filter. Activity shows each
+  message in and out, and how many the format dropped.
+- Each test host's audio side has a `process_midi` that plays a block with
+  MIDI in and out. The VST3 test host's translates UMP as a VST3 host does,
+  with the exporter's own conversions, and the C interface test host's passes
+  UMP as it is.
+- `hapto_midi_devices::Devices::rescan` reads the system's list of MIDI
+  devices at once.
 - `hapto_host::cabi_test_host!` makes a C interface test host whose instance
   comes from the table that `export_cabi!` answers for the plugin, as the JUCE
   adapter makes it, where `cabi::TestHost::new` binds every plugin to its
@@ -836,8 +853,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   stdin closes and, on macOS, when the app menu's Quit ends it. On Linux its
   window is an X11 window, it plays through ALSA's default device, and its page
   runs in the helper beside its executable, which `cargo hapto dev` builds and
-  puts there. On macOS its window is an AppKit window, it plays through
-  CoreAudio's default output, and it lists no MIDI devices yet. With the
+  puts there. On macOS its window is an AppKit window, and it plays through
+  CoreAudio's default output. With the
   `pipewire` feature, it plays through PipeWire by default when PipeWire is
   running with an audio output, as a node named after the plugin, and the node
   follows the default output. `--audio`, or `App::with_audio` in code, chooses

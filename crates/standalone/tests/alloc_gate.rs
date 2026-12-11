@@ -3,7 +3,8 @@
 //!
 //! The gate covers the shipped app's callback, through the standalone
 //! exporter with MIDI in from every input and out to every output, and the
-//! dev host's, through the VST3 exporter and the C interface. Each runs for
+//! dev host's, through the VST3 exporter and the C interface, with and
+//! without MIDI. Each runs for
 //! every way of cutting blocks, every test signal, and devices of fewer and
 //! more channels than the plugin.
 //!
@@ -222,6 +223,61 @@ mod where_the_app_runs {
                 }
                 assert_eq!(host.faults(), 0, "{format:?}");
             }
+        }
+    }
+
+    #[cfg(hapto_dev_host)]
+    #[test]
+    fn the_dev_hosts_callback_with_midi_in_and_out_does_not_allocate() {
+        use hapto_standalone::gate::dev::{DevHost, Format};
+
+        // A MIDI 1.0 note, a controller's sweep, the pitch bend, an RPN, a
+        // MIDI 2.0 note, and SysEx, so each kind that the VST3 host
+        // translates plays. Together the inputs send 208 messages a buffer,
+        // with 80 points on one controller, so the gate checks the VST3 test
+        // host's room for events and points. The buffers play eight times,
+        // so more points pass in all than a room that is never cleared
+        // holds.
+        const MESSAGES: [[u32; 4]; 13] = [
+            [0x2090_3C7F, 0, 0, 0],
+            [0x20B0_0110, 0, 0, 0],
+            [0x20B0_0120, 0, 0, 0],
+            [0x20B0_0130, 0, 0, 0],
+            [0x20B0_0140, 0, 0, 0],
+            [0x20B0_0150, 0, 0, 0],
+            [0x20E0_0040, 0, 0, 0],
+            [0x20B0_6500, 0, 0, 0],
+            [0x20B0_6400, 0, 0, 0],
+            [0x20B0_0602, 0, 0, 0],
+            [0x20B0_2600, 0, 0, 0],
+            [0x4091_3E00, 0xFFFF_0000, 0, 0],
+            [0x3002_7E01, 0, 0, 0],
+        ];
+        let mut buffer = vec![0.0f32; 4096 * 2];
+        for format in [Format::Vst3, Format::Cabi] {
+            let (mut inputs, reader) = hapto_midi_devices::inputs(64);
+            let (mut outputs, writer) = hapto_midi_devices::outputs(4096);
+            for output in 0..hapto_midi_devices::MAX_OUTPUTS {
+                outputs.take(output);
+            }
+            let mut host =
+                DevHost::start_with_midi::<Thru>(format, 2, 48_000.0, 1024, reader, writer)
+                    .expect("started");
+            let what = format!("the dev host's callback, with MIDI in and out: {format:?}");
+            assert_no_allocations(&what, || {
+                for frames in [BUFFERS; 8].into_iter().flatten() {
+                    for input in 0..hapto_midi_devices::MAX_INPUTS {
+                        let at = hapto_midi_devices::Instant::from_nanos(0);
+                        for words in MESSAGES {
+                            inputs.push(input, at, words);
+                        }
+                    }
+                    host.play(&mut buffer[..frames * 2]);
+                }
+            });
+            assert_eq!(host.faults(), 0, "{what}");
+            let sent = outputs.take(0).map_or(0, |taken| taken.len());
+            assert!(sent > 0, "{what}: the plugin's MIDI reached the outputs");
         }
     }
 }

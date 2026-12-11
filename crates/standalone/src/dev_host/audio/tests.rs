@@ -126,7 +126,14 @@ impl<D: Device<Id = ()> + Default> System for Fixed<D> {
 /// The audio of a plugin on `D`, which is always the default output, with
 /// `kept` settings.
 fn on<D: Device<Id = ()> + Default>(kept: Option<&str>) -> Audio<Fixed<D>> {
-    Audio::open(Fixed(PhantomData), Width::STEREO, Signal::Silence, kept).expect("a default")
+    Audio::open(
+        Fixed(PhantomData),
+        Width::STEREO,
+        Signal::Silence,
+        kept,
+        no_midi(),
+    )
+    .expect("a default")
 }
 
 /// What a test's system says of its outputs, shared by every device opened
@@ -242,8 +249,14 @@ fn started(
     system: &Rc<TestSystem>,
     kept: Option<&str>,
 ) -> Audio<Rc<TestSystem>> {
-    let mut audio =
-        Audio::open(Rc::clone(system), Width::STEREO, Signal::Silence, kept).expect("a default");
+    let mut audio = Audio::open(
+        Rc::clone(system),
+        Width::STEREO,
+        Signal::Silence,
+        kept,
+        no_midi(),
+    )
+    .expect("a default");
     audio.start_first(hosted);
     let _started = audio.events();
     audio
@@ -662,4 +675,9 @@ fn a_move_clears_the_note_of_an_earlier_refusal() {
         assert_eq!(audio.shown().device, "Device 2", "{format:?}");
         assert_eq!(note(&audio), "", "{format:?}: a move leaves no note");
     }
+}
+
+/// The MIDI of a plugin that opens no device.
+fn no_midi() -> crate::dev_host::midi::DevMidi {
+    crate::dev_host::midi::DevMidi::none()
 }

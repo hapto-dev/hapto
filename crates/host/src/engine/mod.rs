@@ -51,6 +51,8 @@ pub(crate) use automation::Point;
 pub(crate) use automation::Points;
 #[cfg(hapto_editor)]
 pub(crate) use editor::{EditorSlot, Opened};
+#[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
+pub(crate) use process::Arrivals;
 #[cfg(hapto_hosted)]
 pub(crate) use process::MidiIn;
 #[cfg(hapto_exporter)]

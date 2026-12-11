@@ -14,17 +14,19 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use hapto_host::cabi::{HaptoPacket, MidiBlock};
 use hapto_host::layout::Width;
 use hapto_host::standalone::StandaloneBlock;
 use hapto_host::vst3::{HostCall, RESTART_LATENCY, RESTART_VALUES, TestView};
-use hapto_host::{Event, Plugin, cabi, vst3};
+use hapto_host::{Event, EventList, MAX_EVENTS, Plugin, cabi, vst3};
 
 use super::format::{Call, Format};
+use super::midi::MidiLog;
 use super::pending::Pending;
 use crate::block::Render;
 
-/// The most changes one block carries: the VST3 test host's audio side sends
-/// up to this many queues with no allocation.
+/// The most of the settings window's changes that one VST3 block carries.
+/// The rest wait for the next block.
 const MAX_CHANGES: usize = 64;
 
 /// A parameter as the host lists it.
@@ -102,12 +104,20 @@ pub(crate) trait Hosted {
     /// meanwhile.
     fn stop(&self);
     /// Activates for `sample_rate`, blocks of up to `max_frames` and
-    /// `layout`, starts processing, and returns the audio side.
+    /// `layout`, starts processing, and returns the audio side. The audio
+    /// side plays each block's MIDI into the plugin as the format's host
+    /// does, and counts in `log` what reached the plugin in no form.
     ///
     /// # Errors
     ///
     /// Returns which call the plugin refused.
-    fn start(&self, sample_rate: f64, max_frames: usize, layout: Width) -> Result<Box<dyn Render>>;
+    fn start(
+        &self,
+        sample_rate: f64,
+        max_frames: usize,
+        layout: Width,
+        log: &MidiLog,
+    ) -> Result<Box<dyn Render>>;
 }
 
 /// Makes the plugin in `format`.
@@ -256,7 +266,13 @@ impl<P: Plugin> Hosted for Vst3<P> {
         let _deactivated = self.host.deactivate();
     }
 
-    fn start(&self, sample_rate: f64, max_frames: usize, layout: Width) -> Result<Box<dyn Render>> {
+    fn start(
+        &self,
+        sample_rate: f64,
+        max_frames: usize,
+        layout: Width,
+        log: &MidiLog,
+    ) -> Result<Box<dyn Render>> {
         self.host
             .arrange(layout)
             .context("VST3 setBusArrangements")?;
@@ -270,32 +286,42 @@ impl<P: Plugin> Hosted for Vst3<P> {
             side: self.host.audio_side(),
             pending: Arc::clone(&self.pending),
             changes: [(0, 0.0); MAX_CHANGES],
+            out: EventList::with_capacity(MAX_EVENTS),
+            log: log.clone(),
         }))
     }
 }
 
-/// The VST3 host's audio side, with the settings window's changes for each
-/// block.
+/// The VST3 host's audio side, with the settings window's changes and the
+/// block's MIDI for each block, as a VST3 host sends them.
 struct Vst3Audio {
     side: vst3::AudioSide<'static>,
     pending: Arc<Pending>,
     changes: [(u32, f64); MAX_CHANGES],
+    /// The plugin's MIDI out from the block.
+    out: EventList,
+    log: MidiLog,
 }
 
 impl Render for Vst3Audio {
-    // Open: the dev host passes the formats no MIDI yet.
-    fn render(&mut self, block: StandaloneBlock<'_, '_>, _sent: &mut dyn FnMut(&[Event])) {
+    fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
         let StandaloneBlock {
             inputs,
             outputs,
             frames,
+            midi,
             ..
         } = block;
         let count = self.pending.take(&mut self.changes);
         let changes = self.changes.get(..count).unwrap_or_default();
+        self.out.clear();
         // A refusal is the exporter's to count as a fault, which the
         // settings window shows.
-        let _played = self.side.process(inputs, outputs, frames, changes);
+        let played =
+            (self.side).process_midi(inputs, outputs, frames, changes, midi, &mut self.out);
+        let dropped = played.unwrap_or(0).saturating_add(self.out.dropped());
+        self.log.count_dropped(u64::from(dropped));
+        sent(self.out.as_slice());
     }
 }
 
@@ -410,29 +436,58 @@ impl<P: Plugin> Hosted for Cabi<P> {
         self.host.deactivate();
     }
 
-    fn start(&self, sample_rate: f64, max_frames: usize, layout: Width) -> Result<Box<dyn Render>> {
+    fn start(
+        &self,
+        sample_rate: f64,
+        max_frames: usize,
+        layout: Width,
+        _log: &MidiLog,
+    ) -> Result<Box<dyn Render>> {
         self.host
             .activate(sample_rate, max_frames, layout)
             .context("the C interface's activate")?;
         Ok(Box::new(CabiAudio {
             side: self.host.audio_side(),
+            midi_in: Vec::with_capacity(MAX_EVENTS),
+            midi_out: vec![HaptoPacket::NONE; MAX_EVENTS],
+            out: Vec::with_capacity(MAX_EVENTS),
         }))
     }
 }
 
-/// The C interface host's audio side.
+/// The C interface host's audio side, with the block's MIDI as packets, as
+/// the app's devices hand them over.
 struct CabiAudio {
     side: cabi::AudioSide<'static>,
+    midi_in: Vec<HaptoPacket>,
+    /// The room for the plugin's packets out.
+    midi_out: Vec<HaptoPacket>,
+    /// The plugin's packets out, as the app sends them.
+    out: Vec<Event>,
 }
 
 impl Render for CabiAudio {
-    fn render(&mut self, block: StandaloneBlock<'_, '_>, _sent: &mut dyn FnMut(&[Event])) {
+    fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
         let StandaloneBlock {
             inputs,
             outputs,
             frames,
+            midi,
             ..
         } = block;
-        let _status = self.side.process(inputs, outputs, frames);
+        self.midi_in.clear();
+        self.midi_in
+            .extend(midi.iter().take(MAX_EVENTS).copied().map(HaptoPacket::from));
+        let block = MidiBlock {
+            midi_in: &self.midi_in,
+            midi_out: &mut self.midi_out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        let (_status, count) = self.side.process_midi(inputs, outputs, frames, block);
+        self.out.clear();
+        self.out
+            .extend(self.midi_out.iter().take(count).copied().map(Event::from));
+        sent(&self.out);
     }
 }

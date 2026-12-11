@@ -37,11 +37,22 @@ pub(crate) trait Render: Send + 'static {
     ///
     /// A plugin can have no channels, and a block no frames.
     fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event]));
+
+    /// Takes `start`, when the next block's first frame plays on the MIDI
+    /// devices' clock, before [`render`](Self::render) plays it. The dev
+    /// host's log stamps each message with it. The default ignores it.
+    fn starts_at(&mut self, start: Instant) {
+        let _ = start;
+    }
 }
 
 impl Render for Box<dyn Render> {
     fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
         (**self).render(block, sent);
+    }
+
+    fn starts_at(&mut self, start: Instant) {
+        (**self).starts_at(start);
     }
 }
 
@@ -452,6 +463,7 @@ impl<R: Render> Player<R> {
             }
         };
         let block = StandaloneBlock::new(&inputs[..ins], &mut outputs[..outs]);
+        self.render.starts_at(start);
         self.render.render(block.with_midi(length, midi), &mut sent);
         if let Some(writer) = &self.midi_out {
             dropped.outputs.store(writer.dropped(), Ordering::Relaxed);

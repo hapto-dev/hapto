@@ -542,6 +542,32 @@ fn each_group_s_messages_go_out_on_its_own_bus_unless_the_host_deactivated_it() 
 }
 
 #[test]
+fn an_audio_side_reads_what_a_later_group_sends_back_on_its_group() {
+    let host = playing::<Grouped<Thru>>();
+    let note = hapto_ump::ChannelVoice {
+        group: 0,
+        channel: 0,
+        message: hapto_ump::ChannelMessage::NoteOn {
+            note: 60,
+            velocity: 0xFFFF,
+            attribute: hapto_ump::Attribute::NONE,
+        },
+    }
+    .event(0);
+    let (mut left, mut right) = ([0.0_f32; 16], [0.0_f32; 16]);
+    let input = [0.0_f32; 16];
+    let mut out = crate::EventList::with_capacity(crate::MAX_EVENTS);
+    let mut side = host.audio_side();
+    let outputs = &mut [&mut left[..], &mut right[..]];
+    let dropped = side.process_midi(&[&input, &input], outputs, 16, &[], &[note], &mut out);
+    assert_eq!(dropped, Ok(0));
+    let mut groups: Vec<u8> = out.as_slice().iter().map(crate::Event::group).collect();
+    groups.sort_unstable();
+    assert_eq!(groups, [0, 1], "the note, and the second group's volume");
+    assert_eq!(out.dropped(), 0);
+}
+
+#[test]
 fn what_a_later_group_sends_goes_out_with_its_own_notes() {
     let mut host = playing::<Grouped<Thru>>();
     // Two notes under one id, the second group's half a semitone up, then a

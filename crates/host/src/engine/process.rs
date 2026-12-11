@@ -390,8 +390,11 @@ const ENDING_SHARE: usize = 8;
 ///
 /// Each packet keeps its rank and the order that it came in, so the packets
 /// sort by frame, rank and then that order, and no two are equal.
+///
+/// The VST3 test host reads a plugin's events back into MIDI through one, as
+/// the exporter reads a host's.
 #[derive(Debug)]
-struct Arrivals {
+pub(crate) struct Arrivals {
     packets: Vec<(Event, Rank, usize)>,
     /// How many groups of MIDI the plugin takes.
     groups: u8,
@@ -407,7 +410,9 @@ struct Arrivals {
 }
 
 impl Arrivals {
-    fn with_room(room: usize, groups: u8) -> Self {
+    /// Makes room for `room` packets, for a plugin that takes `groups`
+    /// groups of MIDI. Allocates.
+    pub(crate) fn with_room(room: usize, groups: u8) -> Self {
         Arrivals {
             packets: Vec::with_capacity(room),
             groups,
@@ -460,7 +465,7 @@ impl Arrivals {
 
     /// Takes what `midi` pushes, in the room left by `reserved` packets, and
     /// puts it in time order.
-    fn take(&mut self, reserved: usize, midi: impl FnOnce(&mut MidiIn<'_>)) {
+    pub(crate) fn take(&mut self, reserved: usize, midi: impl FnOnce(&mut MidiIn<'_>)) {
         self.packets.clear();
         self.reserved = reserved;
         self.dropped = 0;
@@ -470,6 +475,20 @@ impl Arrivals {
         // without allocating, keeps the order that they came in.
         self.packets
             .sort_unstable_by_key(|&(event, rank, order)| (event.offset, rank, order));
+    }
+
+    /// Returns the packets that the last [`take`](Self::take) kept, in time
+    /// order.
+    #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
+    pub(crate) fn packets(&self) -> impl Iterator<Item = &Event> {
+        self.packets.iter().map(|(event, ..)| event)
+    }
+
+    /// Returns how many messages the last [`take`](Self::take) dropped,
+    /// whole SysEx messages among them.
+    #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
+    pub(crate) fn dropped(&self) -> u32 {
+        self.dropped.saturating_add(self.sysex)
     }
 }
 

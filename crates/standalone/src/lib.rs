@@ -277,6 +277,9 @@ impl<P: Plugin> App<P> {
 
     /// Opens only the MIDI inputs that `filter` passes, for a plugin that
     /// takes MIDI.
+    ///
+    /// In the dev host, the MIDI tab's switch for an input overrides this
+    /// filter, and the session keeps the switch.
     #[must_use]
     pub fn with_midi_inputs(
         mut self,
@@ -293,6 +296,9 @@ impl<P: Plugin> App<P> {
     /// would loop the plugin's MIDI back to it through a virtual port that is
     /// both an input and an output, drive gear no one asked it to, and hold
     /// every port from other apps.
+    ///
+    /// In the dev host, the MIDI tab's switch for an output overrides this
+    /// filter, and the session keeps the switch.
     #[must_use]
     pub fn with_midi_outputs(
         mut self,
@@ -351,16 +357,16 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
         options::Command::Run(options) => options,
     };
     options.audio = options.audio.or(app.audio);
-    if options.host {
-        #[cfg(hapto_dev_host)]
-        return dev_host::run::<P>(&options);
-        #[cfg(not(hapto_dev_host))]
-        anyhow::bail!("--host needs hapto-standalone's dev-host feature");
-    }
     // The call returns an error if the app has set a name itself, and that
     // name stays.
     let name = app.midi_name.as_deref().unwrap_or(P::INFO.name);
     let _ = hapto_midi_devices::set_app_name(name);
+    if options.host {
+        #[cfg(hapto_dev_host)]
+        return dev_host::run::<P>(&options, &app.filters, app.midi_api);
+        #[cfg(not(hapto_dev_host))]
+        anyhow::bail!("--host needs hapto-standalone's dev-host feature");
+    }
     app::run::<P>(&options, app.filters, app.midi_api)
 }
 

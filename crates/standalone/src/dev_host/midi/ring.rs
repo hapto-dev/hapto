@@ -1,0 +1,105 @@
+//! A ring of the MIDI messages that the audio thread logs for the main
+//! thread, with one producer and one consumer.
+//!
+//! Its slots are atomics, so neither side waits, locks or allocates, and no
+//! `unsafe` is needed. The audio thread pushes and the main thread pops. Two
+//! audio threads never push at once, because the dev host drops a stream
+//! before it starts the next.
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+
+/// One logged message: when its block started on the MIDI devices' clock,
+/// in nanoseconds, its frame in the block, whether it went into the plugin,
+/// and its packet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Entry {
+    pub(super) at: u64,
+    pub(super) frame: u32,
+    pub(super) incoming: bool,
+    pub(super) words: [u32; 4],
+}
+
+/// One slot of the ring, which holds an [`Entry`].
+#[derive(Debug, Default)]
+struct Slot {
+    at: AtomicU64,
+    frame: AtomicU32,
+    incoming: AtomicBool,
+    words: [AtomicU32; 4],
+}
+
+/// The ring.
+#[derive(Debug)]
+pub(super) struct Ring {
+    slots: Box<[Slot]>,
+    /// The slot count minus one. The count is a power of two.
+    mask: usize,
+    /// Entries pushed so far, wrapping. Only the producer stores it.
+    head: AtomicUsize,
+    /// Entries popped so far, wrapping. Only the consumer stores it.
+    tail: AtomicUsize,
+}
+
+impl Ring {
+    /// Makes a ring that holds at least `room` entries. Allocates.
+    pub(super) fn with_room(room: usize) -> Ring {
+        let count = room.max(1).next_power_of_two();
+        Ring {
+            slots: (0..count).map(|_| Slot::default()).collect(),
+            mask: count - 1,
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+        }
+    }
+
+    /// Adds `entry`, or returns `false` if the ring is full.
+    ///
+    /// Thread: the producer's. Allocates nothing.
+    pub(super) fn push(&self, entry: Entry) -> bool {
+        let head = self.head.load(Ordering::Relaxed);
+        // The consumer's store of `tail` follows its last read of a slot, so
+        // a slot that it freed is never written while it is read.
+        let tail = self.tail.load(Ordering::Acquire);
+        if head.wrapping_sub(tail) > self.mask {
+            return false;
+        }
+        let Some(slot) = self.slots.get(head & self.mask) else {
+            return false;
+        };
+        slot.at.store(entry.at, Ordering::Relaxed);
+        slot.frame.store(entry.frame, Ordering::Relaxed);
+        slot.incoming.store(entry.incoming, Ordering::Relaxed);
+        for (word, value) in slot.words.iter().zip(entry.words) {
+            word.store(value, Ordering::Relaxed);
+        }
+        // The slot's writes happen before the consumer sees the new head.
+        self.head.store(head.wrapping_add(1), Ordering::Release);
+        true
+    }
+
+    /// Takes the oldest entry, or returns `None` if the ring is empty.
+    ///
+    /// Thread: the consumer's. Allocates nothing.
+    pub(super) fn pop(&self) -> Option<Entry> {
+        let tail = self.tail.load(Ordering::Relaxed);
+        let head = self.head.load(Ordering::Acquire);
+        if tail == head {
+            return None;
+        }
+        let slot = self.slots.get(tail & self.mask)?;
+        let entry = Entry {
+            at: slot.at.load(Ordering::Relaxed),
+            frame: slot.frame.load(Ordering::Relaxed),
+            incoming: slot.incoming.load(Ordering::Relaxed),
+            words: slot
+                .words
+                .each_ref()
+                .map(|word| word.load(Ordering::Relaxed)),
+        };
+        self.tail.store(tail.wrapping_add(1), Ordering::Release);
+        Some(entry)
+    }
+}

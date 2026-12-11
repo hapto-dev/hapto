@@ -25,11 +25,13 @@
 
 mod activity;
 mod audio;
+mod describe;
 mod format;
 mod hosted;
 mod layout;
 mod learned;
 mod message;
+mod midi;
 mod panel;
 mod pending;
 mod saved;
@@ -41,6 +43,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context as _, Result};
 use hapto_host::Plugin;
 use hapto_host::vst3::{ChildWindow, TestView};
+use hapto_midi_devices::MidiApi;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -51,12 +54,15 @@ use crate::app::{
 };
 use crate::device::{AudioSystem, LOOK};
 use crate::options::Options;
+use crate::routing::Filters;
 use crate::session::{RELAUNCH, Session};
 use activity::Activity;
 use audio::Audio;
 pub use format::Format;
 pub(crate) use hosted::{Hosted, host};
 use message::{About, BarShown, Message, Shown};
+pub(crate) use midi::DevMidi;
+use midi::MidiSettings;
 use panel::Panel;
 use saved::{FirstLoad, LastSave};
 
@@ -64,13 +70,18 @@ use saved::{FirstLoad, LastSave};
 const SHOW: Duration = Duration::from_millis(100);
 
 /// Runs `P` in the dev host until its window closes, or its format is
-/// switched.
+/// switched, with the MIDI devices that `filters` pass, through `api`
+/// where it names one, as the app opens them.
 ///
 /// # Errors
 ///
 /// Returns why it could not run: no audio device, a call the plugin
-/// refused, no window.
-pub(crate) fn run<P: Plugin>(options: &Options) -> Result<ExitCode> {
+/// refused, no window, or no way to reach MIDI devices through `api`.
+pub(crate) fn run<P: Plugin>(
+    options: &Options,
+    filters: &Filters,
+    api: Option<MidiApi>,
+) -> Result<ExitCode> {
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
         .context("the window's event loop")?;
@@ -98,12 +109,19 @@ pub(crate) fn run<P: Plugin>(options: &Options) -> Result<ExitCode> {
     if let Some(line) = silence_note(P::INFO.name, hapto_host::first_width::<P>(), options.signal) {
         eprintln!("{line}");
     }
+    let kept_midi = session
+        .midi()
+        .map(|text| MidiSettings::read(&text))
+        .unwrap_or_default();
+    let (takes, sends) = (P::INFO.midi_input, P::INFO.midi_output);
+    let midi = DevMidi::new(P::INFO.name, takes, sends, filters, api, &kept_midi)?;
     let kept = session.audio();
     let mut audio = Audio::open(
         AudioSystem::new(options.audio.as_deref(), P::INFO.name, P::INFO.id)?,
         hapto_host::first_width::<P>(),
         options.signal,
         kept.as_deref(),
+        midi,
     )?;
     audio.start_first(&*hosted);
     if let Some(running) = audio.running()
@@ -275,6 +293,15 @@ impl DevHost {
     fn tick(&mut self, event_loop: &ActiveEventLoop) {
         self.hosted.tick();
         let now = Instant::now();
+        // MIDI goes first, because most of it played before this tick. A
+        // message stamped after the tick's time moves the calls logged with
+        // it later, because the log never goes back in time.
+        let (seen, lines) = self.audio.tick_midi(now, activity::KEPT);
+        self.activity.midi(seen);
+        for line in lines {
+            eprintln!("{line}");
+            self.activity.note(line, now);
+        }
         self.activity.calls(self.hosted.calls(), now);
         self.follow_the_view();
         match self.panel_messages() {
@@ -353,6 +380,27 @@ impl DevHost {
                     settings.page = PageState::Ready;
                 }
             }
+            Message::MidiDevice {
+                direction,
+                name,
+                on,
+            } => {
+                self.audio.pick_midi(direction, &name, on);
+                self.keep_midi();
+            }
+            Message::Rescan => {
+                self.audio.rescan_midi();
+                let note = "The MIDI tab's Rescan reads the system's list of devices again";
+                self.activity.note(note.to_owned(), Instant::now());
+            }
+        }
+    }
+
+    /// Keeps the MIDI settings for the next run.
+    fn keep_midi(&self) {
+        let settings = self.audio.midi().settings();
+        if let Err(error) = self.session.set_midi(&settings.write()) {
+            eprintln!("the MIDI settings: {error:#}");
         }
     }
 
@@ -407,6 +455,7 @@ impl DevHost {
             first_load: opened.then_some(&self.first_load),
             started: self.started,
             audio: self.audio.shown(),
+            midi: self.audio.midi().shown(),
         };
         settings.panel.run(&shown.script());
         told.activity = self.activity.last();

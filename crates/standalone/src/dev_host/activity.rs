@@ -1,6 +1,9 @@
-//! The settings window's Activity log: what the plugin told the host, and
-//! what the dev host did to the plugin, each stamped with the time since the
-//! run began.
+//! The settings window's Activity log. It holds what the plugin told the
+//! host, what the dev host did to the plugin, and each MIDI message in and
+//! out, each stamped with the time since the run began. A MIDI message is
+//! stamped with the time that its frame played. No entry is stamped before
+//! the entry logged before it, so the time from one entry to the next is
+//! never negative.
 //!
 //! Open: a call is stamped when the dev host takes it from its test host, at
 //! the next tick, not when the plugin made it, so the time between two calls
@@ -13,6 +16,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use super::format::Call;
+use super::midi::Seen;
 
 /// How many entries the log keeps for a settings window that opens later.
 pub(crate) const KEPT: usize = 1000;
@@ -25,6 +29,8 @@ pub(crate) enum What {
     /// What the dev host did to the plugin: a reactivation, a new cut,
     /// processing stopped.
     Note(String),
+    /// A MIDI message that went into the plugin, or that the plugin sent.
+    Midi(Seen),
 }
 
 /// An entry of the log.
@@ -68,6 +74,14 @@ impl Activity {
         self.push(What::Note(text), now);
     }
 
+    /// Logs each MIDI message in `seen`, in order, at the time that it
+    /// played.
+    pub(crate) fn midi(&mut self, seen: Vec<Seen>) {
+        for seen in seen {
+            self.push(What::Midi(seen), seen.at);
+        }
+    }
+
     /// Returns the number of the last entry logged, 0 for none.
     pub(crate) fn last(&self) -> u64 {
         self.count
@@ -82,9 +96,10 @@ impl Activity {
 
     fn push(&mut self, what: What, now: Instant) {
         self.count += 1;
+        let last = self.entries.back().map_or(Duration::ZERO, |entry| entry.at);
         self.entries.push_back(Entry {
             number: self.count,
-            at: now.saturating_duration_since(self.start),
+            at: now.saturating_duration_since(self.start).max(last),
             what,
         });
         if self.entries.len() > KEPT {

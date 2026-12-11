@@ -25,9 +25,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use hapto_host::layout::Width;
+use hapto_midi_devices::Direction;
 
 use super::hosted::Hosted;
 use super::message::AudioShown;
+use super::midi::{DevMidi, Seen};
 use crate::block::{Plan, Player, Render};
 use crate::device::{
     Answer, AudioSystem, DeviceError, Look, Output, OutputId, Playing, answer, look, say_once,
@@ -139,6 +141,9 @@ pub(crate) struct Audio<S: System = AudioSystem> {
     ran: Option<Settings>,
     /// The stream playing the plugin's blocks, while it processes.
     stream: Option<<S::Output as Device>::Stream>,
+    /// The MIDI that each stream plays. It's declared after `stream`, so it
+    /// drops after the stream has stopped.
+    midi: DevMidi,
     /// Why processing is stopped, or what the last change refused; cleared
     /// when the plugin processes again.
     note: Option<String>,
@@ -156,7 +161,8 @@ pub(crate) struct Audio<S: System = AudioSystem> {
 impl<S: System> Audio<S> {
     /// Opens `system`'s default output for a plugin laid out as `layout`,
     /// with `signal` on its inputs and `kept`, the settings a session kept,
-    /// where the device still takes them, and else its own rate.
+    /// where the device still takes them, and else its own rate. Each
+    /// stream plays `midi`.
     ///
     /// # Errors
     ///
@@ -166,6 +172,7 @@ impl<S: System> Audio<S> {
         layout: Width,
         signal: Signal,
         kept: Option<&str>,
+        midi: DevMidi,
     ) -> Result<Self> {
         let output = system.open_default_output()?;
         let rates = output.rates();
@@ -182,6 +189,7 @@ impl<S: System> Audio<S> {
             settings,
             ran: None,
             stream: None,
+            midi,
             note: None,
             events: Vec::new(),
             waits: false,
@@ -250,11 +258,18 @@ impl<S: System> Audio<S> {
     /// [`start`](Self::start) does, but for the undoing.
     fn play(&mut self, hosted: &dyn Hosted) -> Result<()> {
         let Settings { rate, max, .. } = self.settings;
-        let render = hosted.start(f64::from(rate), max, self.layout)?;
+        let render = self
+            .midi
+            .render(hosted, f64::from(rate), max, self.layout)?;
         let channels = self.output.channels();
         let plan = Arc::clone(&self.plan);
         let player = Player::new(render, self.layout, channels, f64::from(rate), max, plan);
-        self.stream = Some(self.output.start(rate, player)?);
+        let player = self.midi.wire(player);
+        let stream = self.output.start(rate, player).inspect_err(|_| {
+            // No stream plays the devices, so they go back to other apps.
+            self.midi.stop();
+        })?;
+        self.stream = Some(stream);
         self.ran = Some(self.settings);
         Ok(())
     }
@@ -482,6 +497,32 @@ impl<S: System> Audio<S> {
     /// Ends the device's blocks: none runs once this returns.
     pub(crate) fn silence(&mut self) {
         drop(self.stream.take());
+        self.midi.stop();
+    }
+
+    /// Returns the MIDI that each stream plays.
+    pub(crate) fn midi(&self) -> &DevMidi {
+        &self.midi
+    }
+
+    /// Follows the MIDI devices, and returns what [`DevMidi::tick`]
+    /// returns.
+    pub(crate) fn tick_midi(
+        &mut self,
+        now: std::time::Instant,
+        most: usize,
+    ) -> (Vec<Seen>, Vec<String>) {
+        self.midi.tick(now, most)
+    }
+
+    /// Switches MIDI devices on or off, as [`DevMidi::pick`] does.
+    pub(crate) fn pick_midi(&mut self, direction: Direction, name: &str, on: bool) {
+        self.midi.pick(direction, name, on);
+    }
+
+    /// Reads the system's list of MIDI devices again at the next tick.
+    pub(crate) fn rescan_midi(&mut self) {
+        self.midi.rescan();
     }
 
     /// Returns what changed since the last call, in words, for the Activity

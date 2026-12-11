@@ -4,12 +4,15 @@
 #[cfg(test)]
 mod tests;
 
+use hapto_midi_devices::Direction;
 use serde_json::{Value as Json, json};
 
 use super::activity::{Entry, KEPT, What};
 use super::audio::khz;
+use super::describe::describe;
 use super::format::Format;
 use super::hosted::Param;
+use super::midi::DeviceShown;
 use super::saved::FirstLoad;
 use crate::app::EditorShown;
 use crate::block::preview;
@@ -45,6 +48,16 @@ pub(crate) enum Message {
     Settings,
     /// The settings window's page has loaded, and takes updates.
     Ready,
+    /// Switch the MIDI devices of this direction and name on or off.
+    MidiDevice {
+        direction: Direction,
+        /// Their name, as the system shows it.
+        name: String,
+        /// Whether they are switched on.
+        on: bool,
+    },
+    /// Read the system's list of MIDI devices again.
+    Rescan,
 }
 
 impl Message {
@@ -52,8 +65,10 @@ impl Message {
     /// 0, "value": 0.5}`, `{"kind": "format", "name": "cabi"}`, `{"kind":
     /// "audio", "rate": 48000}`, with any of `rate`, `max` and `blocks`,
     /// `{"kind": "signal", "name": "sine"}`, `{"kind": "reactivate"}`,
-    /// `{"kind": "processing", "on": false}`, `{"kind": "settings"}` or
-    /// `{"kind": "ready"}`. `None` for anything else.
+    /// `{"kind": "processing", "on": false}`, `{"kind": "settings"}`,
+    /// `{"kind": "ready"}`, `{"kind": "midiDevice", "direction":
+    /// "input", "name": "Keys", "on": true}` or `{"kind": "rescan"}`.
+    /// `None` for anything else.
     pub(crate) fn read(text: &str) -> Option<Message> {
         let value: Json = serde_json::from_str(text).ok()?;
         match value["kind"].as_str()? {
@@ -68,6 +83,16 @@ impl Message {
             "processing" => Some(Message::Processing(value["on"].as_bool()?)),
             "settings" => Some(Message::Settings),
             "ready" => Some(Message::Ready),
+            "midiDevice" => Some(Message::MidiDevice {
+                direction: match value["direction"].as_str()? {
+                    "input" => Direction::Input,
+                    "output" => Direction::Output,
+                    _ => return None,
+                },
+                name: value["name"].as_str()?.to_owned(),
+                on: value["on"].as_bool()?,
+            }),
+            "rescan" => Some(Message::Rescan),
             _ => None,
         }
     }
@@ -162,6 +187,9 @@ pub(crate) struct Shown<'a> {
     pub(crate) started: u64,
     /// The audio the plugin runs with.
     pub(crate) audio: AudioShown<'a>,
+    /// Each MIDI device that the plugin uses, inputs first, as the MIDI
+    /// tab shows it.
+    pub(crate) midi: &'a [DeviceShown],
 }
 
 /// What the settings window shows of the audio.
@@ -216,6 +244,9 @@ impl Shown<'_> {
             "load": self.first_load.map(first_load),
             "started": self.started,
             "audio": self.audio.json(),
+            "midi": {
+                "devices": self.midi.iter().map(device).collect::<Vec<_>>(),
+            },
         });
         format!("window.update({state})")
     }
@@ -260,6 +291,21 @@ impl AudioShown<'_> {
     }
 }
 
+fn device(shown: &DeviceShown) -> Json {
+    let listed = &shown.listed;
+    json!({
+        "direction": match listed.device.direction() {
+            Direction::Input => "input",
+            Direction::Output => "output",
+        },
+        "name": listed.device.name(),
+        "on": listed.wanted,
+        "open": listed.open,
+        "why": listed.why,
+        "picked": shown.picked(),
+    })
+}
+
 fn param(param: &Param) -> Json {
     json!({
         "title": param.title,
@@ -285,6 +331,21 @@ fn entry(entry: &Entry) -> Json {
             "kind": "note",
             "text": text,
         }),
+        What::Midi(seen) => {
+            let described = describe(seen.words);
+            json!({
+                "number": entry.number,
+                "at": at,
+                "kind": "midi",
+                "incoming": seen.direction == Direction::Input,
+                "frame": seen.frame,
+                "data": described.data,
+                "group": described.group,
+                "channel": described.channel,
+                "name": described.kind,
+                "fields": described.fields,
+            })
+        }
     }
 }
 

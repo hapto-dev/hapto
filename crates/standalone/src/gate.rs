@@ -95,9 +95,11 @@ pub mod dev {
 
     pub use crate::dev_host::Format;
 
+    use hapto_midi_devices::{InputsReader, OutputsWriter};
+
     use super::{Blocks, Callback, Signal};
     use crate::block::{Plan, Player};
-    use crate::dev_host::{Hosted, host};
+    use crate::dev_host::{DevMidi, Hosted, host};
 
     /// The dev host's callback, with the plugin it plays in one format,
     /// started as the dev host starts it. It stops the plugin as it drops.
@@ -129,9 +131,39 @@ pub mod dev {
             sample_rate: f64,
             max: usize,
         ) -> anyhow::Result<DevHost> {
+            Self::started::<P>(format, device_channels, sample_rate, max, None)
+        }
+
+        /// As [`start`](Self::start), with the MIDI that `midi` reads
+        /// played into the plugin as the format's host plays it, and the
+        /// plugin's MIDI sent to `out`. Each message also goes to the log,
+        /// as in the dev host, though nothing reads the log here.
+        ///
+        /// # Errors
+        ///
+        /// Returns which call the plugin refused.
+        pub fn start_with_midi<P: Plugin>(
+            format: Format,
+            device_channels: usize,
+            sample_rate: f64,
+            max: usize,
+            midi: InputsReader,
+            out: OutputsWriter,
+        ) -> anyhow::Result<DevHost> {
+            let streams = Some((midi, out));
+            Self::started::<P>(format, device_channels, sample_rate, max, streams)
+        }
+
+        fn started<P: Plugin>(
+            format: Format,
+            device_channels: usize,
+            sample_rate: f64,
+            max: usize,
+            streams: Option<(InputsReader, OutputsWriter)>,
+        ) -> anyhow::Result<DevHost> {
             let hosted = host::<P>(format);
             let layout = hapto_host::first_width::<P>();
-            let render = hosted.start(sample_rate, max, layout)?;
+            let render = DevMidi::none().render(&*hosted, sample_rate, max, layout)?;
             let plan = Plan::new(Blocks::Device, Signal::Silence);
             let player = Player::new(
                 render,
@@ -141,6 +173,10 @@ pub mod dev {
                 max,
                 Arc::clone(&plan),
             );
+            let player = match streams {
+                Some((midi, out)) => player.with_midi(Some(midi)).with_midi_out(Some(out)),
+                None => player,
+            };
             Ok(DevHost {
                 callback: Some(Callback::of(player)),
                 plan,

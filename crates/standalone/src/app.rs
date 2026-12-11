@@ -95,6 +95,9 @@ pub(crate) fn run<P: Plugin>(
     let mut midi = (takes || sends)
         .then(|| Midi::new(P::INFO.name, takes, sends, filters, api))
         .transpose()?;
+    if let Some(midi) = &mut midi {
+        print_lines(midi);
+    }
     let system = AudioSystem::new(options.audio.as_deref(), P::INFO.name, P::INFO.id)?;
     let audio = start_audio(&system, &plugin, options.signal, midi.as_mut())?;
     let mut app = App {
@@ -177,6 +180,7 @@ fn start_audio<P: Plugin>(
     let player = player.with_midi(reader).with_midi_out(writer);
     if let Some(midi) = midi.as_deref_mut() {
         midi.watch(player.dropped());
+        print_lines(midi);
     }
     let stream = output.start(rate, player).inspect_err(|_| {
         plugin.deactivate();
@@ -186,6 +190,13 @@ fn start_audio<P: Plugin>(
         }
     })?;
     Ok(Audio { stream, output })
+}
+
+/// Prints `midi`'s lines to the terminal.
+fn print_lines(midi: &mut Midi) {
+    for line in midi.take_lines() {
+        eprintln!("{line}");
+    }
 }
 
 /// The audio playing the plugin: the stream, then the device it plays on.
@@ -505,6 +516,7 @@ impl<P: Plugin> App<P> {
             self.check_audio();
             if let Some(midi) = &mut self.midi {
                 midi.tick(now);
+                print_lines(midi);
             }
             let faults = self.plugin.faults();
             if faults != self.shows.faults {

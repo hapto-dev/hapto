@@ -208,14 +208,18 @@ impl Devices {
             self.looks.marked(now);
         }
         if self.looks.due(now) {
-            self.refresh()
+            self.rescan()
         } else {
             Changes::default()
         }
     }
 
-    /// Reads the list now, and returns what came and went since the last read.
-    fn refresh(&mut self) -> Changes {
+    /// Reads the list now, whether or not it may have changed, and returns
+    /// what came and went since the last read. Call it when a person asks
+    /// for a rescan.
+    ///
+    /// Thread: main.
+    pub fn rescan(&mut self) -> Changes {
         let list = self
             .reader
             .as_ref()

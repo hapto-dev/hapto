@@ -3,12 +3,18 @@
 
 use std::time::{Duration, Instant};
 
+use hapto_midi_devices::{Device, Direction};
+use hapto_ump::{Midi1Message, Midi1Voice};
+
 use super::{About, AudioChange, AudioShown, BarShown, Message, Shown};
 use crate::app::EditorShown;
-use crate::dev_host::activity::Activity;
+use crate::dev_host::activity::{Activity, Entry};
+use crate::dev_host::describe::describe;
 use crate::dev_host::format::{Call, Format};
 use crate::dev_host::hosted::Param;
+use crate::dev_host::midi::{DeviceShown, Seen};
 use crate::dev_host::saved::FirstLoad;
+use crate::midi::Listed;
 use crate::settings::{Blocks, Settings};
 use crate::signal::Signal;
 
@@ -19,6 +25,44 @@ fn handed(script: &str) -> serde_json::Value {
         .and_then(|s| s.strip_suffix(')'))
         .expect("one call");
     serde_json::from_str(json).expect("JSON")
+}
+
+/// What the settings window shows of a plugin that takes and sends MIDI
+/// through the C interface, with `activity` in its log and `midi` its MIDI
+/// devices.
+fn shown<'a>(activity: Vec<&'a Entry>, midi: &'a [DeviceShown]) -> Shown<'a> {
+    Shown {
+        plugin: About {
+            name: "Keys",
+            id: "dev.test.keys",
+            version: "0.1.0",
+            midi_in: true,
+            midi_out: true,
+        },
+        format: Format::Cabi,
+        params: &[],
+        values: Vec::new(),
+        learned: None,
+        activity,
+        faults: 0,
+        latency: 0,
+        saved: None,
+        first_load: None,
+        started: 0,
+        audio: AudioShown {
+            device: "Speakers",
+            device_rate: 48_000,
+            channels: 2,
+            rates: &[48_000],
+            settings: Settings::starting(48_000),
+            signal: Signal::Silence,
+            processing: true,
+            played: 0,
+            recent: Vec::new(),
+            note: None,
+        },
+        midi,
+    }
 }
 
 #[test]
@@ -108,6 +152,27 @@ fn a_page_says_when_it_is_ready() {
 }
 
 #[test]
+fn the_midi_tab_s_switches_and_rescan_are_read() {
+    assert_eq!(
+        Message::read(r#"{"kind":"midiDevice","direction":"input","name":"Keys","on":false}"#),
+        Some(Message::MidiDevice {
+            direction: Direction::Input,
+            name: "Keys".into(),
+            on: false
+        })
+    );
+    assert_eq!(
+        Message::read(r#"{"kind":"midiDevice","direction":"output","name":"Synth","on":true}"#),
+        Some(Message::MidiDevice {
+            direction: Direction::Output,
+            name: "Synth".into(),
+            on: true
+        })
+    );
+    assert_eq!(Message::read(r#"{"kind":"rescan"}"#), Some(Message::Rescan));
+}
+
+#[test]
 fn anything_else_is_passed_over() {
     for text in [
         "not json",
@@ -115,6 +180,9 @@ fn anything_else_is_passed_over() {
         r#"{"kind":"set","index":0}"#,
         r#"{"kind":"format","name":"clap"}"#,
         r#"{"kind":"quit"}"#,
+        r#"{"kind":"midiDevice","direction":"both","name":"Keys","on":true}"#,
+        r#"{"kind":"midiDevice","direction":"input","on":true}"#,
+        r#"{"kind":"upgrade","on":true}"#,
         "[]",
     ] {
         assert_eq!(Message::read(text), None, "{text}");
@@ -154,10 +222,7 @@ fn what_is_shown_reaches_the_page_as_one_update() {
         params: &params,
         values: vec![(0.5, "0.0".into())],
         learned: Some(&learned),
-        activity: activity.since(0).collect(),
-        faults: 0,
         latency: 64,
-        saved: None,
         first_load: Some(&refused),
         started: 1_700_000_000_000,
         audio: AudioShown {
@@ -172,6 +237,7 @@ fn what_is_shown_reaches_the_page_as_one_update() {
             recent: vec![480, 0, 513],
             note: Some("refused"),
         },
+        ..shown(activity.since(0).collect(), &[])
     };
     let state = handed(&shown.script());
     let later = Shown {
@@ -211,6 +277,92 @@ fn what_is_shown_reaches_the_page_as_one_update() {
     assert_eq!(audio["processing"], true);
     assert_eq!(audio["recent"][2], 513);
     assert_eq!(audio["note"], "refused");
+}
+
+#[test]
+fn the_midi_tab_and_each_midi_message_reach_the_page() {
+    let start = Instant::now();
+    let mut activity = Activity::new(start);
+    let note = Midi1Voice {
+        group: 2,
+        channel: 9,
+        message: Midi1Message::NoteOn {
+            note: 60,
+            velocity: 100,
+        },
+    }
+    .words();
+    let control = Midi1Voice {
+        group: 0,
+        channel: 0,
+        message: Midi1Message::ControlChange {
+            controller: 1,
+            value: 2,
+        },
+    }
+    .words();
+    activity.midi(vec![
+        Seen {
+            direction: Direction::Input,
+            at: start + Duration::from_millis(3),
+            frame: 5,
+            words: note,
+        },
+        Seen {
+            direction: Direction::Output,
+            at: start + Duration::from_millis(4),
+            frame: 6,
+            words: control,
+        },
+    ]);
+    let device = |name, direction, open, why: Option<&str>, by_filter| DeviceShown {
+        listed: Listed {
+            device: Device::for_tests(name, direction),
+            wanted: true,
+            open,
+            why: why.map(str::to_owned),
+        },
+        by_filter,
+    };
+    let devices = [
+        device("Keys", Direction::Input, false, Some("in use"), false),
+        device("Synth", Direction::Output, true, None, true),
+    ];
+    let state = handed(&shown(activity.since(0).collect(), &devices).script());
+    let keys = &state["midi"]["devices"][0];
+    assert_eq!(
+        (
+            &keys["direction"],
+            &keys["name"],
+            &keys["on"],
+            &keys["open"]
+        ),
+        (&"input".into(), &"Keys".into(), &true.into(), &false.into())
+    );
+    assert_eq!(keys["why"], "in use");
+    assert_eq!(keys["picked"], true, "switched on over the filter");
+    let synth = &state["midi"]["devices"][1];
+    assert_eq!(
+        (&synth["direction"], &synth["name"]),
+        (&"output".into(), &"Synth".into())
+    );
+    assert!(synth["why"].is_null(), "open, so no reason");
+    assert_eq!(synth["picked"], false);
+    let (into, out) = (&state["activity"][0], &state["activity"][1]);
+    assert_eq!(
+        (&into["kind"], &into["incoming"]),
+        (&"midi".into(), &true.into())
+    );
+    assert_eq!(out["incoming"], false, "the plugin sent it");
+    assert_eq!((&into["at"], &into["frame"]), (&3_000.into(), &5.into()));
+    let described = describe(note);
+    assert_eq!(into["data"], described.data);
+    assert_eq!(
+        (&into["group"], &into["channel"]),
+        (&"3".into(), &"10".into())
+    );
+    assert_eq!(into["name"], described.kind);
+    assert_eq!(into["fields"][0][1], described.fields[0].1);
 }
 
 #[test]

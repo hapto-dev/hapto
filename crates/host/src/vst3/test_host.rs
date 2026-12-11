@@ -61,9 +61,12 @@ use crate::Plugin;
 use crate::engine::timer::pump;
 use crate::layout::Width;
 
+mod midi;
 mod run_loop;
 mod view;
 mod window;
+
+use midi::HostMidi;
 
 pub(crate) use run_loop::TestRunLoop;
 pub use view::TestView;
@@ -264,8 +267,8 @@ pub(crate) enum RunLoopIn {
 /// Processing takes the host's buffers either separate or in place, after a
 /// list of `(host id, 0..1)` changes, each sent as one queue of one point at
 /// the block's start, or [queues of points at sample
-/// offsets](Self::process_queues). A block of up to 16 channels and 64
-/// queues of up to 64 points allocates nothing in the host.
+/// offsets](Self::process_queues). A block of up to 16 channels and 256
+/// queues that share 4,096 points allocates nothing in the host.
 ///
 /// Its instance must have no fault, on any thread: it checks when dropped,
 /// allowing only the faults a test provokes on purpose and declares with
@@ -1336,6 +1339,11 @@ impl<P: Plugin> TestHost<P> {
     pub fn audio_side(&self) -> AudioSide<'_> {
         AudioSide {
             blocks: Blocks::new(self.plugin.clone(), self.processor.clone()),
+            midi: HostMidi::new(
+                P::INFO.midi_groups,
+                P::INFO.note_controllers,
+                |channel, controller| self.midi_mapping(channel, controller),
+            ),
             host: PhantomData,
         }
     }
@@ -1448,7 +1456,7 @@ impl Blocks {
         Blocks {
             plugin,
             processor,
-            changes: ComWrapper::new(Changes::with_queues(64)),
+            changes: ComWrapper::new(Changes::new()),
             events: ComWrapper::new(Events::new()),
             sent: ComWrapper::new(Events::new()),
             #[cfg(test)]
@@ -1466,6 +1474,40 @@ impl Blocks {
         frames: usize,
         changes: &[(u32, f64)],
     ) -> Result<(), Refused> {
+        self.apart(inputs, outputs, frames);
+        self.fill(changes);
+        self.send(frames, inputs.len())
+    }
+
+    /// Processes a block from `inputs` into `outputs` with what `midi` read
+    /// of the block's MIDI and changes, then reads what the plugin sent into
+    /// `out`, and returns how many packets reached the plugin in no form.
+    fn process_midi(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        midi: &mut HostMidi,
+        out: &mut crate::EventList,
+    ) -> Result<u32, Refused> {
+        self.apart(inputs, outputs, frames);
+        self.changes.fill(midi.queues());
+        self.events.fill_with(midi.events());
+        let processed = self.send(frames, inputs.len());
+        // The data events point at `midi`'s room, which the next block
+        // fills again.
+        self.events.clear();
+        self.sent.lend_copies();
+        let sent = self.sent.as_com_ref::<IEventList>().expect("events");
+        // SAFETY: the list and the copies that it lends are this side's own,
+        // and alive until the call returns.
+        unsafe { midi.read_sent(sent, out) };
+        processed.map(|()| midi.take_dropped())
+    }
+
+    /// Points the lists at `inputs` and `outputs`, each of at least
+    /// `frames` frames.
+    fn apart(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]], frames: usize) {
         assert!(inputs.iter().all(|channel| channel.len() >= frames));
         assert!(outputs.iter().all(|channel| channel.len() >= frames));
         self.inputs.clear();
@@ -1474,8 +1516,6 @@ impl Blocks {
         self.outputs.clear();
         self.outputs
             .extend(outputs.iter_mut().map(|channel| channel.as_mut_ptr()));
-        self.fill(changes);
-        self.send(frames, inputs.len())
     }
 
     fn process_in_place(
@@ -1698,14 +1738,18 @@ impl Blocks {
 /// ```
 pub struct AudioSide<'a> {
     blocks: Blocks,
+    /// What it makes of MIDI for the plugin, and of what the plugin sends.
+    midi: HostMidi,
     host: PhantomData<&'a ()>,
 }
 
-// SAFETY: its changes object and its queues are its own, reached through no
-// other reference: the component sees them only during a `process` call
-// this side makes. Moving the side therefore moves all access to them. Its
-// pointer lists are refilled at each block and read only during it. Its
-// interfaces are `ComPtr`s to a component that is `Send` and `Sync`.
+// SAFETY: its changes object, its queues and the pool of points they share
+// are its own, and no other reference reaches them. The component sees them
+// only during a `process` call that this side makes, and every `Rc` of the
+// pool is inside the changes object, so moving the side moves all access to
+// them. Its pointer lists and its MIDI's data events are refilled at each
+// block and read only during it. Its interfaces are `ComPtr`s to a
+// component that is `Send` and `Sync`.
 unsafe impl Send for AudioSide<'_> {}
 
 impl AudioSide<'_> {
@@ -1762,6 +1806,43 @@ impl AudioSide<'_> {
         queues: &[(u32, &[(i32, f64)])],
     ) -> Result<(), Refused> {
         self.blocks.process_queues(channels, frames, queues)
+    }
+
+    /// Processes `frames` frames from `inputs` into `outputs`, with
+    /// `changes`, each a parameter's id and value, at the block's start, and
+    /// `midi` played into the plugin as a VST3 host plays it. The plugin's
+    /// MIDI goes into `out` as packets, and `out` counts what finds no room
+    /// there.
+    ///
+    /// A host turns MIDI into VST3's note and data events, and into points
+    /// on the proxies that [`TestHost::midi_mapping`] returns. It turns the
+    /// plugin's events back into packets as Hapto's VST3 exporter reads a
+    /// host's. The test host's module docs say what each message becomes.
+    ///
+    /// Returns how many of `midi`'s packets reached the plugin in no form,
+    /// because VST3 has none for them, the plugin maps no proxy to their
+    /// controller, or the block had no room. An attribute that is left off
+    /// a note that plays counts too. It allocates nothing.
+    ///
+    /// # Errors
+    ///
+    /// The [`Refused`] answer to `process`.
+    ///
+    /// # Panics
+    ///
+    /// If a buffer is shorter than `frames`.
+    pub fn process_midi(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        changes: &[(u32, f64)],
+        midi: &[crate::Event],
+        out: &mut crate::EventList,
+    ) -> Result<u32, Refused> {
+        self.midi.read(midi, changes);
+        self.blocks
+            .process_midi(inputs, outputs, frames, &mut self.midi, out)
     }
 
     /// Returns the output bus's silence flags after this side's last block.
@@ -2031,24 +2112,35 @@ impl IComponentHandler3Trait for Recorder {
     }
 }
 
-/// The most points one of the host's queues holds without allocating.
-const QUEUE_POINTS: usize = 64;
+/// The most queues that one block holds without allocating.
+const QUEUES: usize = 256;
+/// The most points that one block's queues hold between them without
+/// allocating. [`AudioSide::process_midi`] puts each MIDI controller's values
+/// on a queue, so a fast sweep puts many points on one queue, and MPE puts
+/// points on many queues at once.
+const POINTS: usize = 4096;
+
+/// A block's points, which its queues share.
+type Pool = Rc<RefCell<Vec<(i32, f64)>>>;
 
 /// One parameter's points for a block.
 struct Queue {
     id: Cell<u32>,
-    points: RefCell<Vec<(i32, f64)>>,
+    pool: Pool,
+    /// Where its points start and end in the pool.
+    points: Cell<(usize, usize)>,
     /// How many points it reports, if a broken host claims more.
     claimed: Cell<Option<int32>>,
     /// How many points the plugin requested.
     reads: Cell<usize>,
 }
 
-impl Default for Queue {
-    fn default() -> Self {
+impl Queue {
+    fn new(pool: Pool) -> Self {
         Queue {
             id: Cell::new(0),
-            points: RefCell::new(Vec::with_capacity(QUEUE_POINTS)),
+            pool,
+            points: Cell::new((0, 0)),
             claimed: Cell::new(None),
             reads: Cell::new(0),
         }
@@ -2080,17 +2172,20 @@ impl IParamValueQueueTrait for Queue {
     }
 
     unsafe fn getPointCount(&self) -> int32 {
+        let (start, end) = self.points.get();
         self.claimed
             .get()
-            .unwrap_or_else(|| int32::try_from(self.points.borrow().len()).unwrap_or(int32::MAX))
+            .unwrap_or_else(|| int32::try_from(end - start).unwrap_or(int32::MAX))
     }
 
     unsafe fn getPoint(&self, index: int32, offset: *mut int32, value: *mut ParamValue) -> tresult {
         self.reads.set(self.reads.get().saturating_add(1));
-        let points = self.points.borrow();
+        let (start, end) = self.points.get();
+        let pool = self.pool.borrow();
         let point = usize::try_from(index)
             .ok()
-            .and_then(|index| points.get(index));
+            .filter(|&index| index < end - start)
+            .and_then(|index| pool.get(start + index));
         let (Some(&(at, normalized)), false, false) = (point, offset.is_null(), value.is_null())
         else {
             return kInvalidArgument;
@@ -2112,19 +2207,22 @@ impl IParamValueQueueTrait for Queue {
 /// A block's parameter changes, one queue each.
 struct Changes {
     queues: RefCell<Vec<ComWrapper<Queue>>>,
+    pool: Pool,
     count: Cell<usize>,
 }
 
 impl Changes {
-    /// Room for `count` changes a block, so a block of up to that many
-    /// allocates nothing.
-    fn with_queues(count: usize) -> Self {
+    /// Room for [`QUEUES`] changes a block with [`POINTS`] points between
+    /// them, so a block within that allocates nothing.
+    fn new() -> Self {
+        let pool = Rc::new(RefCell::new(Vec::with_capacity(POINTS)));
         Changes {
             queues: RefCell::new(
-                (0..count)
-                    .map(|_| ComWrapper::new(Queue::default()))
+                (0..QUEUES)
+                    .map(|_| ComWrapper::new(Queue::new(Rc::clone(&pool))))
                     .collect(),
             ),
+            pool,
             count: Cell::new(0),
         }
     }
@@ -2133,19 +2231,21 @@ impl Changes {
         let count = sends.len();
         let mut queues = self.queues.borrow_mut();
         while queues.len() < count {
-            queues.push(ComWrapper::new(Queue::default()));
+            queues.push(ComWrapper::new(Queue::new(Rc::clone(&self.pool))));
         }
+        let mut pool = self.pool.borrow_mut();
+        pool.clear();
         for (queue, send) in queues.iter().zip(sends) {
             let Queued(id, points) = send.into();
             queue.id.set(id);
             queue.claimed.set(None);
             queue.reads.set(0);
-            let mut held = queue.points.borrow_mut();
-            held.clear();
+            let start = pool.len();
             match points {
-                Values::Placed(points) => held.extend_from_slice(points),
-                Values::Start(values) => held.extend(values.iter().map(|&value| (0, value))),
+                Values::Placed(points) => pool.extend_from_slice(points),
+                Values::Start(values) => pool.extend(values.iter().map(|&value| (0, value))),
             }
+            queue.points.set((start, pool.len()));
         }
         self.count.set(count);
     }
@@ -2502,15 +2602,17 @@ impl<'a> BusEvent<'a> {
     }
 }
 
-/// The most events one block's list holds without allocating.
-const EVENTS: usize = 64;
+/// The most events one block's list holds without allocating, which is as
+/// many as the engine takes in a block and as many as it sends.
+const EVENTS: usize = crate::MAX_EVENTS;
 
 /// A block's events on the event bus.
 struct Events {
     list: RefCell<Vec<Event>>,
-    /// The bytes of each SysEx message the plugin added, in order. The data
-    /// events in `list` point at none of them, since the plugin writes its
-    /// next block's SysEx into the same room, so a host copies them.
+    /// The bytes of each SysEx message the plugin added, in order. A host
+    /// copies them, because the plugin writes its next block's SysEx into
+    /// the same room. The data events in `list` point at none of them until
+    /// [`lend_copies`](Self::lend_copies) points them there.
     sysex: RefCell<Vec<u8>>,
 }
 
@@ -2531,13 +2633,37 @@ impl Events {
 
     /// Fills the list with `events`, each on the bus that it names.
     fn fill<'e>(&self, events: impl Iterator<Item = (i32, BusEvent<'e>)>) {
-        let mut list = self.list.borrow_mut();
-        list.clear();
-        list.extend(events.map(|(bus, event)| {
+        self.fill_with(events.map(|(bus, event)| {
             let mut event = event.to_vst();
             event.busIndex = bus;
             event
         }));
+    }
+
+    /// Fills the list with `events`, which are in VST3's form already.
+    fn fill_with(&self, events: impl Iterator<Item = Event>) {
+        let mut list = self.list.borrow_mut();
+        list.clear();
+        list.extend(events);
+    }
+
+    /// Points each data event that the plugin added at its bytes among the
+    /// copies, so the list reads as a host's list does until the next block.
+    fn lend_copies(&self) {
+        let mut list = self.list.borrow_mut();
+        let sysex = self.sysex.borrow();
+        let mut rest: &[u8] = &sysex;
+        for event in list.iter_mut().filter(|event| event.r#type == DATA) {
+            // SAFETY: the type says which of the union's fields is set.
+            let data = unsafe { &mut event.__field0.data };
+            data.bytes = match rest.split_at_checked(data.size as usize) {
+                Some((bytes, after)) => {
+                    rest = after;
+                    bytes.as_ptr()
+                }
+                None => std::ptr::null(),
+            };
+        }
     }
 }
 

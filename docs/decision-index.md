@@ -2082,6 +2082,41 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/cabi_midi.rs`: `what_arrives_on_a_group_past_the_plugin_s_is_dropped_and_counted`
 - test `crates/host/src/vst3/tests/groups.rs`: module, `a_plugin_offers_an_event_bus_for_each_of_its_groups`, `each_bus_s_notes_reach_the_plugin_on_its_own_group`, `an_input_bus_that_the_host_deactivated_is_not_read`, `a_note_s_expression_and_attribute_name_it_on_its_own_bus`, `a_controller_on_a_later_bus_comes_through_its_group_s_own_proxy`, `a_later_group_s_proxy_is_read_and_written_as_the_first_group_s_is`, `each_kind_of_message_on_a_later_bus_reaches_the_plugin_on_its_group`, `each_group_s_proxies_are_listed_after_the_pool`, `the_plugin_s_own_automation_lands_after_every_group_s_proxies`, `each_group_s_messages_go_out_on_its_own_bus_unless_the_host_deactivated_it`, `what_a_later_group_sends_goes_out_with_its_own_notes`, `two_groups_sysex_messages_may_interleave`, `each_group_s_articulations_reach_its_own_bus_and_a_change_is_told`
 
+### D135. MIDI in the dev host
+
+[Record section](decisions.md#d135-midi-in-the-dev-host)
+
+- `crates/standalone/src/dev_host/midi.rs`: module, `Seen`, `MidiLog`, `MidiLog::count_dropped`, `MidiLog::see`, `Logged`, `Picks`, `Picks::over`, `MidiSettings`, `MidiSettings::read`, `MidiSettings::write`, `DeviceShown`, `DeviceShown::picked`, `DevMidi`, `DevMidi::new`, `DevMidi::none`, `DevMidi::render`, `DevMidi::wire`, `DevMidi::stop`, `DevMidi::tick`, `DevMidi::shown`, `DevMidi::pick`, `DevMidi::rescan`, `DevMidi::settings`, `LOG_ROOM`
+- test `crates/standalone/src/dev_host/midi/tests.rs`: `the_settings_read_back_as_they_were_written_and_a_line_they_cant_read_is_skipped`, `the_author_s_choice_of_a_device_wins_over_the_plugin_s_filter`, `a_switch_that_agrees_with_the_plugin_s_filter_is_not_kept_as_a_choice`, `a_device_s_switch_is_picked_when_it_differs_from_the_filter`, `the_kept_switches_come_back_and_a_new_one_is_kept`, `each_message_in_and_out_reaches_the_log_in_frame_order_at_its_frame_s_time`, `a_log_with_no_room_counts_what_it_missed_and_says_so_once`, `a_tick_takes_at_most_the_messages_it_asks_for_and_leaves_the_rest`
+- `crates/standalone/src/dev_host/midi/ring.rs`: module, `Ring`, `Ring::push`, `Ring::pop`
+- test `crates/standalone/src/dev_host/midi/ring/tests.rs`: `entries_come_out_in_the_order_they_went_in`, `a_full_ring_refuses_an_entry_until_one_is_taken`, `entries_pushed_on_one_thread_arrive_whole_and_in_order_on_another`
+- `crates/standalone/src/dev_host/describe.rs`: module, `Described`, `describe`
+- test `crates/standalone/src/dev_host/describe/tests.rs`: `a_message_is_described_as_the_monitor_shows_it`, `a_key_is_named_with_middle_c_in_octave_4`, `a_program_is_shown_from_1_in_either_protocol`
+- `crates/standalone/src/dev_host/hosted.rs`: `Hosted::start`, `Vst3Audio`, `CabiAudio`
+- test `crates/standalone/src/dev_host/hosted/tests.rs`: `a_note_goes_through_the_plugin_and_back_out_on_its_channel_at_its_frame_in_each_format`, `a_controller_goes_through_the_plugin_and_back_out_on_its_channel_in_each_format`, `an_rpn_that_a_device_sent_reaches_the_plugin_in_each_format`, `a_sysex_message_goes_through_the_plugin_and_back_out_in_each_format`, `a_message_that_vst3_has_no_event_for_reaches_the_log_s_count`
+- `crates/standalone/src/dev_host/audio.rs`: `Audio::midi`, `Audio::tick_midi`, `Audio::pick_midi`, `Audio::rescan_midi`
+- `crates/standalone/src/dev_host/mod.rs`: `DevHost::keep_midi`
+- `crates/standalone/src/dev_host/message.rs`: `Message::MidiDevice`, `Message::Rescan`, `device`
+- test `crates/standalone/src/dev_host/message/tests.rs`: `the_midi_tab_s_switches_and_rescan_are_read`, `the_midi_tab_and_each_midi_message_reach_the_page`
+- `crates/standalone/src/dev_host/activity.rs`: `Activity::midi`, `What::Midi`
+- test `crates/standalone/src/dev_host/activity/tests.rs`: `a_midi_message_is_stamped_when_it_played_but_never_before_the_entry_before_it`
+- `crates/standalone/src/dev_host/settings.html`: `buildMidi`, `showMidi`, `showDevices`, `deviceStatus`
+- `crates/standalone/src/block.rs`: `Render::starts_at`
+- `crates/standalone/src/midi.rs`: `Listed`, `Midi::listed`, `Midi::rescan`, `Midi::refilter`, `Midi::take_lines`, `Said::failure`
+- `crates/standalone/src/session.rs`: `Session::midi`, `Session::set_midi`
+- test `crates/standalone/src/session/tests.rs`: `the_dev_hosts_midi_settings_are_kept`
+- `crates/midi-devices/src/devices.rs`: `Devices::rescan`
+- `crates/host/src/vst3/test_host.rs`: `AudioSide::process_midi`, `Blocks::process_midi`, `Events::lend_copies`, `Changes::new`, `Pool`, `QUEUES`, `POINTS`, `EVENTS`
+- `crates/host/src/vst3/component.rs`: `Buses::of`
+- `crates/host/src/vst3/test_host/midi.rs`: module, `HostMidi`, `HostMidi::new`, `HostMidi::read`, `HostMidi::events`, `HostMidi::queues`, `HostMidi::read_sent`
+- test `crates/host/src/vst3/test_host/midi/tests.rs`: `midi_1_notes_reach_the_plugin_divided_by_127_and_a_note_on_at_velocity_0_ends_the_note`, `a_midi_2_note_keeps_its_velocity_and_tuning_and_velocity_0_sounds_at_the_lowest_step`, `a_note_that_a_device_sent_as_midi_1_reaches_the_plugin_as_a_midi_1_host_sends_it`, `controllers_pressure_and_the_bend_move_their_proxies_at_their_frames`, `an_rpn_and_an_nrpn_reach_the_proxies_of_the_four_controllers_that_carry_them`, `a_program_change_is_a_legacy_controller_event_and_its_bank_moves_the_bank_proxies`, `what_vst3_has_no_event_for_is_counted_and_a_clock_or_a_utility_message_is_not`, `a_sysex_message_joined_from_its_packets_is_one_data_event_with_its_bytes`, `a_sysex_message_as_long_as_the_engine_takes_reaches_the_plugin_and_a_longer_one_is_counted`, `events_and_points_go_in_frame_order_and_those_at_one_frame_keep_their_order`, `the_settings_changes_go_first_at_the_block_s_start`, `points_and_queues_past_the_room_are_dropped_and_counted`, `a_block_has_room_for_as_many_events_as_the_engine_takes`, `an_attribute_of_a_note_with_no_host_id_is_counted_and_its_note_still_plays`, `an_attribute_of_a_note_with_a_host_id_follows_its_note_on_and_leads_its_note_off`
+- test `crates/host/src/vst3/tests/groups.rs`: `an_audio_side_reads_what_a_later_group_sends_back_on_its_group`
+- test `crates/host/src/vst3/tests/midi_out.rs`: `a_note_s_tuning_goes_through_the_plugin_and_back_through_an_audio_side`, `the_system_messages_that_a_plugin_sends_come_back_through_an_audio_side`, `a_sysex_goes_through_the_plugin_and_back_whole_through_an_audio_side`
+- `crates/host/src/engine/process.rs`: `Arrivals`, `Arrivals::packets`, `Arrivals::dropped`
+- `crates/host/src/cabi/test_host.rs`: `AudioSide::process_midi`
+- `crates/standalone/src/gate.rs`: `DevHost::start_with_midi`
+- test `crates/standalone/tests/alloc_gate.rs`: `the_dev_hosts_callback_with_midi_in_and_out_does_not_allocate`
+
 ## Parameters
 
 ### P1. One store per parameter
