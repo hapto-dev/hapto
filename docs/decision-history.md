@@ -2668,6 +2668,15 @@ exporter's order, and counts one for a note with no host id. It reads back
 every event bus that the plugin sends on. It still sends on the first bus
 alone, which carries group 1, where a MIDI 1.0 device's input lands.
 
+### D138. The controller that drives a parameter
+
+[The decision](decisions.md#d138-the-controller-that-drives-a-parameter)
+
+Queued on 2026-12-10, because a plugin whose page named the controller beside
+each control listed learn's mappings at every tick to do so. Before the build,
+it was settled that Rust makes the name, as it makes a parameter's `text`, in
+place of the source's numbers for the page to put into words.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

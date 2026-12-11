@@ -3,9 +3,9 @@
 // do, so one of another shape fails the client instead of throwing inside it.
 // They accept every message the Rust encoder writes, and refuse each one the
 // shared fixture lists as refused. They differ from the Rust decoder only on
-// forms Rust never writes: an array in place of a struct, which serde reads,
-// and what `JSON.parse` erases before they run, such as a whole number written
-// `1.0` or a key given twice.
+// forms Rust never writes: an array in place of a struct, or a null in place
+// of a field left out, which serde reads, and what `JSON.parse` erases before
+// they run, such as a whole number written `1.0` or a key given twice.
 
 import type { NativeMessage } from "./generated/protocol";
 
@@ -28,24 +28,32 @@ const isBool = (value: unknown): boolean => typeof value === "boolean";
 const isLearnState = (value: unknown): boolean =>
   value === "off" || value === "armed" || value === "learned" || value === "unavailable";
 
-/** Why `value` is not an object of exactly `fields`, or undefined when it is.
-    A field the protocol does not name is refused, as the Rust decoder refuses
-    it. */
-function mismatch(value: unknown, fields: Fields): string | undefined {
+/** Why `value` is not an object of exactly `fields`, with any of the
+    `optional` ones, or undefined when it is. A field the protocol does not
+    name is refused, as the Rust decoder refuses it. */
+function mismatch(value: unknown, fields: Fields, optional: Fields = {}): string | undefined {
   if (!isObject(value)) return "not an object";
+  const known: Fields = { ...fields, ...optional };
   for (const key of Object.keys(value)) {
-    if (!Object.hasOwn(fields, key)) return `an unknown field ${JSON.stringify(key)}`;
+    if (!Object.hasOwn(known, key)) return `an unknown field ${JSON.stringify(key)}`;
   }
-  for (const [key, check] of Object.entries(fields)) {
-    if (!Object.hasOwn(value, key)) return `no ${key}`;
-    if (!check(value[key])) return `a ${key} of another shape`;
+  for (const [key, check] of Object.entries(known)) {
+    const present = Object.hasOwn(value, key);
+    if (!present && Object.hasOwn(fields, key)) return `no ${key}`;
+    if (present && !check(value[key])) return `a ${key} of another shape`;
   }
   return undefined;
 }
 
-const fits = (fields: Fields) => (value: unknown): boolean => mismatch(value, fields) === undefined;
+const fits =
+  (fields: Fields, optional?: Fields) =>
+  (value: unknown): boolean =>
+    mismatch(value, fields, optional) === undefined;
 
-const isParamState = fits({ param: isString, normalized: isPosition, text: isString, learn: isLearnState });
+const isParamState = fits(
+  { param: isString, normalized: isPosition, text: isString, learn: isLearnState },
+  { controller: isString },
+);
 
 /** A menu's item, as the native side writes it: an item's `enabled` and
     `checked` always, though the protocol's type leaves them optional. */

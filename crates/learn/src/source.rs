@@ -14,6 +14,10 @@
     )
 )]
 
+use std::fmt;
+
+use hapto_midi::Key;
+
 use crate::field::Field;
 
 /// The kind of message a binding listens to, and its number.
@@ -114,6 +118,21 @@ impl Control {
     }
 }
 
+/// Names the control as a musician does: "CC 20", "NRPN 300", or a note by its
+/// key, with middle C as "note C4".
+impl fmt::Display for Control {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Control::Cc(number) => write!(f, "CC {number}"),
+            Control::Nrpn(number) => write!(f, "NRPN {number}"),
+            Control::Note(number) => match Key::new(number) {
+                Some(key) => write!(f, "note {key}"),
+                None => write!(f, "note {number}"),
+            },
+        }
+    }
+}
+
 /// Where a binding listens: a control, and the UMP group and channel it
 /// must arrive on, each `None` for any. Two controllers on different
 /// groups stay apart.
@@ -182,6 +201,45 @@ impl Source {
     }
 }
 
+/// Names the source as a musician does: its control, then its channel and its
+/// group, counted from 1, where it has them.
+///
+/// The first group goes unnamed, because MIDI from a device without groups
+/// arrives there. A capture always takes its message's group, so almost every
+/// name would otherwise end in "group 1".
+///
+/// # Examples
+///
+/// ```
+/// use hapto_learn::{Control, Source};
+///
+/// let any = Source::any(Control::Cc(20));
+/// assert_eq!(any.to_string(), "CC 20");
+///
+/// // The second channel of the first group, then of the third.
+/// let second = Source { group: Some(0), channel: Some(1), ..any };
+/// assert_eq!(second.to_string(), "CC 20 on channel 2");
+/// let third = Source { group: Some(2), ..second };
+/// assert_eq!(third.to_string(), "CC 20 on channel 2, group 3");
+///
+/// // A note goes by its key's name.
+/// assert_eq!(Source::any(Control::Note(60)).to_string(), "note C4");
+/// ```
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let from_one = |number: u8| u16::from(number) + 1;
+        let channel = self.channel.map(from_one);
+        let group = self.group.filter(|&group| group != 0).map(from_one);
+        write!(f, "{}", self.control)?;
+        match (channel, group) {
+            (None, None) => Ok(()),
+            (Some(channel), None) => write!(f, " on channel {channel}"),
+            (None, Some(group)) => write!(f, " on group {group}"),
+            (Some(channel), Some(group)) => write!(f, " on channel {channel}, group {group}"),
+        }
+    }
+}
+
 /// The dispatch table's sort key: kind, number, group, channel, with "any"
 /// before every group and channel. Kind and number take the high bits, so
 /// every key for one control is one run of the table.
@@ -218,6 +276,50 @@ mod tests {
         controls.extend(fourteens.iter().map(|&n| Control::Nrpn(n)));
         controls.extend(sevens.iter().map(|&n| Control::Note(n)));
         controls
+    }
+
+    #[test]
+    fn a_control_goes_by_its_kind_and_number_and_a_note_by_its_key() {
+        let names = [
+            (Control::Cc(0), "CC 0"),
+            (Control::Cc(127), "CC 127"),
+            (Control::Nrpn(300), "NRPN 300"),
+            (Control::Nrpn(16383), "NRPN 16383"),
+            (Control::Note(0), "note C-1"),
+            (Control::Note(60), "note C4"),
+            (Control::Note(61), "note C#4"),
+            (Control::Note(127), "note G9"),
+            // Out of range, so no key has a name for it.
+            (Control::Note(200), "note 200"),
+        ];
+        for (control, name) in names {
+            assert_eq!(control.to_string(), name);
+            assert_eq!(Source::any(control).to_string(), name);
+        }
+    }
+
+    #[test]
+    fn a_source_names_its_channel_and_its_group_but_never_the_first_group() {
+        let names = [
+            (None, None, "CC 20"),
+            (None, Some(0), "CC 20 on channel 1"),
+            (None, Some(15), "CC 20 on channel 16"),
+            (Some(0), None, "CC 20"),
+            (Some(0), Some(1), "CC 20 on channel 2"),
+            (Some(1), None, "CC 20 on group 2"),
+            (Some(15), Some(1), "CC 20 on channel 2, group 16"),
+            // Out of range, where the name is only a number.
+            (Some(255), Some(255), "CC 20 on channel 256, group 256"),
+        ];
+        for (group, channel, name) in names {
+            let control = Control::Cc(20);
+            let source = Source {
+                control,
+                group,
+                channel,
+            };
+            assert_eq!(source.to_string(), name);
+        }
     }
 
     #[test]

@@ -165,6 +165,7 @@ dependencies = [
 name = "hapto-learn"
 version = "0.1.0"
 dependencies = [
+ "hapto-midi",
  "hapto-params",
  "hapto-session",
  "hapto-ump",

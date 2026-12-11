@@ -2844,7 +2844,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/parts.rs`: `Driver::with_learn`, `Ticked::learn`, `Ticked::with_learn`, `LearnLink`, `LearnLink::with`
 - `crates/webview/src/lib.rs`: `Page::with_learn_texts`, `LearnTexts`
 - `crates/webview/src/menus.rs`: module, `Popups`, `ParamMenus`, `ParamMenus::answer`, `ParamMenus::runner`, `ParamMenus::learn_items`, `run_ours`, `own`, `page_item`
-- `crates/webview/src/native.rs`: `Native`, `Native::tick`, `ParamLearn`, `ParamLearn::state`, `PartsLearning`, `armed`
+- `crates/webview/src/native.rs`: `Native`, `Native::tick`, `ParamLearn`, `ParamLearn::read`, `PartsLearning`, `armed`
 - `crates/webview/src/editor.rs`: `EditorPopups`, `EditorPopups::system_menu`, `EditorPopups::open_in`
 - `crates/webview/src/wire.rs`: `Request::Menu`, `FromHelper::Chosen`, `Menu`
 - `crates/webview/src/helper.rs`: `OpenPage::menu`, `OpenPage::popup_menu`, `OpenPage::close_menu`, `keep_right_clicks`, `add_items`
@@ -2863,7 +2863,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/params/tests/derive.rs`: `a_derived_struct_declares_what_the_one_written_by_hand_declares`
 - test `crates/learn/tests/saved.rs`: `a_parameter_declared_without_learn_is_no_target_and_its_saved_mapping_is_dropped`
 - test `crates/learn/tests/targets.rs`: `a_parameter_made_at_run_time_without_learn_is_no_target`
-- test `crates/webview/src/native.rs`: `a_parameter_s_menu_pops_up_at_the_tick_and_a_chosen_item_of_the_page_s_goes_back_to_it`, `learn_and_forget_in_a_parameter_s_menu_reach_the_plugin_s_learn`, `a_page_that_draws_its_own_menu_lists_learn_and_forget_and_runs_them`, `a_plugin_with_learn_off_shows_only_the_page_s_items`, `a_menu_asked_for_before_the_session_ended_never_pops_up`, `a_page_s_learn_and_forget_reach_the_plugin_s_learn_and_its_state_comes_back`, `a_parameter_declared_without_learn_has_no_learn_or_forget_in_its_menu`, `a_page_s_message_while_a_menu_is_up_reaches_the_dispatcher`, `a_host_s_menu_pops_up_with_learn_forget_and_the_page_s_items_and_takes_the_choice`, `a_page_drawn_menu_lists_the_host_s_items_first_and_runs_each_side_s`, `a_host_with_no_menu_for_the_parameter_and_no_items_of_ours_pops_nothing_up`, `only_the_newest_of_the_menus_asked_for_in_one_tick_pops_up`, `a_learned_parameter_armed_again_is_armed`, `a_page_s_learn_does_nothing_for_a_plugin_with_learn_off`, `a_page_s_message_while_the_plugin_holds_learn_is_answered_and_learn_is_read_after`, `the_texts_that_the_page_sets_label_learn_and_forget`, `a_menu_asked_for_while_the_plugin_holds_learn_has_only_the_page_s_items`
+- test `crates/webview/src/native.rs`: `a_parameter_s_menu_pops_up_at_the_tick_and_a_chosen_item_of_the_page_s_goes_back_to_it`, `learn_and_forget_in_a_parameter_s_menu_reach_the_plugin_s_learn`, `a_page_that_draws_its_own_menu_lists_learn_and_forget_and_runs_them`, `a_plugin_with_learn_off_shows_only_the_page_s_items`, `a_menu_asked_for_before_the_session_ended_never_pops_up`, `a_page_s_learn_and_forget_reach_the_plugin_s_learn_and_its_state_comes_back`, `a_parameter_declared_without_learn_has_no_learn_or_forget_in_its_menu`, `a_page_s_message_while_a_menu_is_up_reaches_the_dispatcher`, `a_host_s_menu_pops_up_with_learn_forget_and_the_page_s_items_and_takes_the_choice`, `a_page_drawn_menu_lists_the_host_s_items_first_and_runs_each_side_s`, `a_host_with_no_menu_for_the_parameter_and_no_items_of_ours_pops_nothing_up`, `only_the_newest_of_the_menus_asked_for_in_one_tick_pops_up`, `a_learned_parameter_armed_again_is_armed`, `a_page_s_learn_does_nothing_for_a_plugin_with_learn_off`, `a_page_s_message_while_the_plugin_holds_learn_is_answered_and_learn_is_read_after`, `the_texts_that_the_page_sets_label_learn_and_forget_and_never_name_the_controller`, `a_menu_asked_for_while_the_plugin_holds_learn_has_only_the_page_s_items`
 - test `crates/webview/src/platform/linux.rs`: `a_menu_s_choice_waits_for_its_open_page_and_a_closed_page_s_is_dropped`
 - test `crates/webview/src/wire.rs`: `every_frame_reads_back_as_it_was_written`
 - test `crates/host/src/boundary/system_menu.rs`: `the_system_menu_returns_the_id_of_the_item_chosen_in_a_submenu`, `an_item_after_a_submenu_is_numbered_past_the_submenu_s_items`, `a_system_menu_closed_without_a_choice_chooses_nothing`, `an_item_s_flags_gray_it_and_check_it_and_its_label_keeps_each_ampersand`
@@ -2875,6 +2875,28 @@ move its line here; when a decision gains code, add one.
 - test `page/test/useControl.test.tsx`: `a right-click opens the parameter's menu at the pointer, with the page's items`, `a control inside another opens its own menu alone`, `a right-click ends the drag that its press began, as a Ctrl press does on macOS`, `a page's listener that cancels every right-click, as a release build's does, still lets the menu open`, `a switch's right-click opens its menu too, with no items of the page's`
 - test `page/test/mocks.test.ts`: `chooses in a menu the item of the page's whose text menu returns`, `lists a menu's items with what listMenu returns, and none without it`, `chooses no disabled item, and fills in what a listed item leaves out`
 - test `examples/gain/page/src/Gain.test.tsx`: `a right-click on the gain opens its menu, whose Reset resets the gain`, `Learn is off where learn can't drive the gain`
+
+### D138. The controller that drives a parameter
+
+[Record section](decisions.md#d138-the-controller-that-drives-a-parameter)
+
+- `crates/learn/src/source.rs`: `Control`, `Source`
+- `crates/bridge/src/protocol.rs`: `PROTOCOL_VERSION`, `ParamState::controller`
+- `crates/bridge/src/dispatcher.rs`: `LearnReading`, `Learning::read`, `Dispatcher::tick`, `Dispatcher::state`
+- `crates/webview/src/native.rs`: `ParamLearn::read`, `PartsLearning`
+- `crates/webview/src/menus.rs`: `ParamMenus::labels`
+- `crates/webview/src/lib.rs`: `Page::with_learn_texts`
+- `page/src/hooks.ts`: `controller`, `shownOf`, `updated`
+- `page/src/native.ts`: `isParamState`
+- `page/src/mocks.ts`: `MockParam`, `paramState`
+- `examples/gain/page/src/Gain.tsx`: `LearnButton`
+- test `crates/learn/src/source.rs`: `a_control_goes_by_its_kind_and_number_and_a_note_by_its_key`, `a_source_names_its_channel_and_its_group_but_never_the_first_group`
+- test `crates/bridge/tests/learn_menus.rs`: `a_snapshot_names_the_controller_of_each_parameter_that_has_one`, `a_parameter_moved_to_another_controller_reaches_the_page_though_it_stays_learned`, `a_controller_s_name_stays_while_learn_waits_for_another_and_goes_once_it_is_forgotten`, `a_state_posted_for_another_reason_still_names_the_controller`
+- test `crates/bridge/tests/alloc_gate.rs`: `a_tick_reads_learn_once_for_each_change_to_it_and_otherwise_does_not_allocate`
+- test `crates/webview/src/native.rs`: `a_controller_s_name_reaches_the_page_as_it_is_mapped_replaced_and_forgotten`, `a_loaded_project_s_controllers_reach_the_page`, `learn_s_count_of_changes_moves_once_for_each_change`, `forget_names_the_controller_that_it_forgets`, `the_texts_that_the_page_sets_label_learn_and_forget_and_never_name_the_controller`
+- test `page/test/useParam.test.ts`: `names the controller that drives the parameter, and none before one does or once it is forgotten`, `a control that mounts later names the controller at once`, `a controller that changes during a drag shows at once, and the drag keeps its value`
+- test `page/test/mocks.test.ts`: `gives a parameter the controller that the test names, which is learned unless the test says otherwise`
+- test `examples/gain/page/src/Gain.test.tsx`: `shows which controller drives the gain`
 
 ## The page
 

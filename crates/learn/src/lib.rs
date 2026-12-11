@@ -24,7 +24,8 @@
 //! [`NrpnReservation`]) keeps a plugin's own numbers out of capture.
 //!
 //! A [`Source`] is a [`Control`] plus the UMP group and channel it must
-//! arrive on, each with an "any". A [`Curve`] shapes the value.
+//! arrive on, each with an "any", and its `Display` names it as a musician
+//! does, such as "CC 20 on channel 2". A [`Curve`] shapes the value.
 //!
 //! Invariants:
 //!

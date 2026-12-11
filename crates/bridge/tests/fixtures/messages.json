@@ -1,6 +1,6 @@
 {
   "page": [
-    { "name": "ready", "message": { "type": "ready", "protocol": 6 } },
+    { "name": "ready", "message": { "type": "ready", "protocol": 7 } },
     { "name": "gesture begin", "message": { "type": "gestureBegin", "param": "gain" } },
     { "name": "set", "message": { "type": "set", "param": "gain", "normalized": 0.25 } },
     { "name": "gesture end", "message": { "type": "gestureEnd", "param": "gain" } },
@@ -43,10 +43,10 @@
       "name": "snapshot",
       "message": {
         "type": "snapshot",
-        "protocol": 6,
+        "protocol": 7,
         "params": [
           { "param": "gain", "normalized": 0.5, "text": "-6.0 dB", "learn": "off" },
-          { "param": "mode", "normalized": 0.75, "text": "Warm", "learn": "learned" },
+          { "param": "mode", "normalized": 0.75, "text": "Warm", "learn": "learned", "controller": "CC 20 on channel 2" },
           { "param": "mix", "normalized": 0.25, "text": "25 %", "learn": "unavailable" }
         ],
         "values": [
@@ -56,6 +56,7 @@
       }
     },
     { "name": "param", "message": { "type": "param", "state": { "param": "gain", "normalized": 0.75, "text": "3.0 dB", "learn": "armed" } } },
+    { "name": "param armed for another controller", "message": { "type": "param", "state": { "param": "gain", "normalized": 0.75, "text": "3.0 dB", "learn": "armed", "controller": "NRPN 300" } } },
     {
       "name": "value",
       "message": { "type": "value", "state": { "key": "label", "value": { "name": "Lead", "tags": [1, null, "x"] } } }
@@ -121,8 +122,8 @@
     { "name": "unknown field in a param message", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":0.5,\"text\":\"\",\"learn\":\"off\"},\"x\":0}" },
     { "name": "unknown field in a parameter state", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":0.5,\"text\":\"\",\"learn\":\"off\",\"x\":0}}" },
     { "name": "position above 1 in a parameter state", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":1.5,\"text\":\"\",\"learn\":\"off\"}}" },
-    { "name": "position as null in a snapshot", "text": "{\"type\":\"snapshot\",\"protocol\":6,\"params\":[{\"param\":\"gain\",\"normalized\":null,\"text\":\"\",\"learn\":\"off\"}],\"values\":[]}" },
-    { "name": "snapshot without values", "text": "{\"type\":\"snapshot\",\"protocol\":6,\"params\":[]}" },
+    { "name": "position as null in a snapshot", "text": "{\"type\":\"snapshot\",\"protocol\":7,\"params\":[{\"param\":\"gain\",\"normalized\":null,\"text\":\"\",\"learn\":\"off\"}],\"values\":[]}" },
+    { "name": "snapshot without values", "text": "{\"type\":\"snapshot\",\"protocol\":7,\"params\":[]}" },
     { "name": "unknown field in a value state", "text": "{\"type\":\"value\",\"state\":{\"key\":\"label\",\"value\":1,\"x\":0}}" },
     { "name": "value state without a value", "text": "{\"type\":\"value\",\"state\":{\"key\":\"label\"}}" },
     { "name": "value state without a key", "text": "{\"type\":\"value\",\"state\":{\"value\":\"Lead\"}}" },
@@ -141,6 +142,7 @@
     { "name": "menu item without its id in a list", "text": "{\"type\":\"menuItems\",\"param\":\"gain\",\"items\":[{\"kind\":\"item\",\"text\":\"A\",\"enabled\":true,\"checked\":false}]}" },
     { "name": "menu item whose enabled is a number in a list", "text": "{\"type\":\"menuItems\",\"param\":\"gain\",\"items\":[{\"kind\":\"item\",\"id\":\"a\",\"text\":\"A\",\"enabled\":1,\"checked\":false}]}" },
     { "name": "learn state that isn't one", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":0.5,\"text\":\"\",\"learn\":\"on\"}}" },
+    { "name": "controller that isn't text", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":0.5,\"text\":\"\",\"learn\":\"learned\",\"controller\":20}}" },
     { "name": "menu chosen without its item", "text": "{\"type\":\"menuChosen\",\"param\":\"gain\"}" }
   ],
   "nativeLimits": [

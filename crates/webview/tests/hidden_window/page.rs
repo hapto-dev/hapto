@@ -58,7 +58,7 @@ const PAGE: &[Asset] = &[Asset {
       focus("handed back");
     }
   });
-  send({ type: "ready", protocol: 6 });
+  send({ type: "ready", protocol: 7 });
 </script></body></html>"#,
 }];
 

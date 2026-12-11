@@ -574,9 +574,11 @@ refused meanwhile, as they are during `idle`.
 MIDI learn needs no command. A parameter's state carries its learn, which
 `useParam` gives as `learn`: `"armed"` while learn waits for a controller,
 `"learned"` while one drives the parameter, `"unavailable"` where learn can't
-drive it, and `"off"` otherwise. Its
-`learnController` arms learn on the parameter, as the gain's Learn button
-does, and `forgetController` forgets the controller. A right-click on a
+drive it, and `"off"` otherwise. Its `controller` names the controller that
+drives the parameter, such as `"CC 20 on channel 2"`, which the gain's page
+shows beside its Learn button. Its `learnController` arms learn on the
+parameter, as that button does, and `forgetController` forgets the
+controller. A right-click on a
 control made with `useControl` opens the parameter's menu. It is the host's
 own menu where the host offers one through VST3, as Cubase does, with the
 host's items first, and the system's elsewhere. Learn and Forget come next,

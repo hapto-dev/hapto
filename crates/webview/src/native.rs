@@ -7,7 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use hapto_bridge::{
-    Answer, BoundValues, Call, Channels, Dispatcher, LearnState, Learning, MenuCall, Outbox,
+    Answer, BoundValues, Call, Channels, Dispatcher, LearnReading, LearnState, Learning, MenuCall,
+    Outbox,
 };
 use hapto_host::EditorParts;
 use hapto_host::ipc::Reply;
@@ -62,22 +63,28 @@ impl Reply for PageReply {
 pub(crate) struct ParamLearn(EditorParts);
 
 impl ParamLearn {
-    /// Returns `param`'s learn state, or `None` while learn can't be read, as
-    /// while the plugin holds it.
-    pub(crate) fn state(&self, param: ParamId) -> Option<LearnState> {
+    /// Returns `param`'s learn, or `None` while it can't be read, as while
+    /// the plugin holds it.
+    pub(crate) fn read(&self, param: ParamId) -> Option<LearnReading> {
         if !self.0.has_learn() {
-            return Some(LearnState::Unavailable);
+            return Some(LearnReading {
+                state: LearnState::Unavailable,
+                controller: None,
+            });
         }
         self.0.with_learn(|learn| {
-            if !learn.is_target(param) {
+            let mapping = learn.mapping(param);
+            let state = if !learn.is_target(param) {
                 LearnState::Unavailable
             } else if armed(learn) == Some(TargetId::Param(param)) {
                 LearnState::Armed
-            } else if learn.mapping(param).is_some() {
+            } else if mapping.is_some() {
                 LearnState::Learned
             } else {
                 LearnState::Off
-            }
+            };
+            let controller = mapping.map(|mapping| mapping.source.to_string());
+            LearnReading { state, controller }
         })
     }
 
@@ -133,8 +140,8 @@ impl Learning for PartsLearning {
         self.changes
     }
 
-    fn state(&self, param: ParamId) -> Option<LearnState> {
-        self.learn.state(param)
+    fn read(&self, param: ParamId) -> Option<LearnReading> {
+        self.learn.read(param)
     }
 
     fn learn(&mut self, param: ParamId) {
@@ -169,13 +176,14 @@ impl<O: Outbox> Native<O> {
     /// Creates the native side over the plugin's parameters and `values`,
     /// posting to `outbox`, whose page calls the plugin's commands and
     /// reaches learn through `parts`, and pops each parameter's menu up in
-    /// `popups`, with Learn and Forget labelled with `texts`.
+    /// `popups`, with Learn and Forget labelled with `texts` where the plugin
+    /// set them.
     pub(crate) fn new(
         parts: EditorParts,
         values: BoundValues,
         outbox: O,
         popups: SharedPopups,
-        texts: LearnTexts,
+        texts: Option<LearnTexts>,
     ) -> Self {
         let caller = parts.clone();
         let learn = ParamLearn(parts.clone());
@@ -259,7 +267,8 @@ mod tests {
     use std::rc::Rc;
 
     use hapto_bridge::BoundValues;
-    use hapto_host::{Chosen, ContextMenu, HostMenus, Menu, MenuItem, Menus, Parts};
+    use hapto_host::{Chosen, ContextMenu, Driver, HostMenus, Menu, MenuItem, Menus, Parts};
+    use hapto_learn::{Control, Mapping, Source};
 
     use super::*;
     use crate::fixtures::{READY, engine_panel, listener, meter, panel};
@@ -292,30 +301,49 @@ mod tests {
     /// Returns the native side over `parts`, which posts to `outbox` and pops
     /// its menus up in `popups`, with Hapto's usual texts.
     fn native<O: Outbox>(parts: EditorParts, outbox: O, popups: SharedPopups) -> Native<O> {
-        Native::new(
-            parts,
-            BoundValues::new(),
-            outbox,
-            popups,
-            LearnTexts::default(),
-        )
+        Native::new(parts, BoundValues::new(), outbox, popups, None)
     }
 
     /// Returns the learn state of the one parameter state in `posted` since
     /// the last call, and takes the posts.
     fn learn_posted(posted: &Posted) -> Vec<String> {
+        field_posted(posted, "learn")
+    }
+
+    /// Returns the controller's name in the one parameter state in `posted`
+    /// since the last call, or an empty one where the state has none, and
+    /// takes the posts.
+    fn controller_posted(posted: &Posted) -> Vec<String> {
+        field_posted(posted, "controller")
+    }
+
+    fn field_posted(posted: &Posted, field: &str) -> Vec<String> {
         posted
             .0
             .borrow_mut()
             .drain(..)
             .map(|text| {
                 let message: Json = serde_json::from_str(&text).expect("JSON");
-                message["state"]["learn"]
+                message["state"][field]
                     .as_str()
                     .unwrap_or_default()
                     .to_owned()
             })
             .collect()
+    }
+
+    /// Maps `control` to `param` on the second channel of the first group, as
+    /// learn does when a device sends it there.
+    fn map(parts: &Parts, param: ParamId, control: Control) {
+        let source = Source {
+            control,
+            group: Some(0),
+            channel: Some(1),
+        };
+        parts
+            .learn()
+            .map(param, Mapping::new(source))
+            .expect("mapped");
     }
 
     /// Returns the native side of the listener's page, ready, with what it
@@ -340,12 +368,8 @@ mod tests {
         );
         // A mapping made elsewhere, such as by a load, reaches the page at
         // the next tick.
-        let source = hapto_learn::Source::any(hapto_learn::Control::Cc(7));
         parts.learn().cancel();
-        parts
-            .learn()
-            .map(bypass, hapto_learn::Mapping::new(source))
-            .expect("mapped");
+        map(&parts, bypass, Control::Cc(7));
         native.tick();
         assert_eq!(learn_posted(&posted), ["learned"]);
         native.deliver(r#"{"type":"forget","param":"bypass"}"#);
@@ -356,15 +380,65 @@ mod tests {
     #[test]
     fn a_learned_parameter_armed_again_is_armed() {
         let (parts, bypass, native, posted) = learn_page();
-        let source = hapto_learn::Source::any(hapto_learn::Control::Cc(7));
-        parts
-            .learn()
-            .map(bypass, hapto_learn::Mapping::new(source))
-            .expect("mapped");
+        map(&parts, bypass, Control::Cc(7));
         native.tick();
         assert_eq!(learn_posted(&posted), ["learned"]);
         native.deliver(r#"{"type":"learn","param":"bypass"}"#);
         assert_eq!(learn_posted(&posted), ["armed"], "armed wins over learned");
+    }
+
+    #[test]
+    fn a_controller_s_name_reaches_the_page_as_it_is_mapped_replaced_and_forgotten() {
+        let (parts, bypass, native, posted) = learn_page();
+        map(&parts, bypass, Control::Cc(7));
+        native.tick();
+        assert_eq!(controller_posted(&posted), ["CC 7 on channel 2"]);
+        // The learn state stays learned, and the name alone changes.
+        map(&parts, bypass, Control::Nrpn(300));
+        native.tick();
+        assert_eq!(controller_posted(&posted), ["NRPN 300 on channel 2"]);
+        native.tick();
+        assert!(posted.0.borrow().is_empty(), "posted once");
+        // The controller still drives the bypass while learn waits.
+        native.deliver(r#"{"type":"learn","param":"bypass"}"#);
+        assert_eq!(controller_posted(&posted), ["NRPN 300 on channel 2"]);
+        native.deliver(r#"{"type":"forget","param":"bypass"}"#);
+        assert_eq!(controller_posted(&posted), [""]);
+    }
+
+    #[test]
+    fn a_loaded_project_s_controllers_reach_the_page() {
+        let (parts, bypass, native, posted) = learn_page();
+        let driver = Driver::of(&parts);
+        map(&parts, bypass, Control::Cc(7));
+        driver.tick();
+        let project = parts.saved().save();
+        map(&parts, bypass, Control::Cc(20));
+        driver.tick();
+        native.tick();
+        assert_eq!(controller_posted(&posted), ["CC 20 on channel 2"]);
+        // The project's controller takes the other's place, and the bypass
+        // stays learned.
+        parts.saved().load(&project).expect("loaded");
+        driver.tick();
+        native.tick();
+        assert_eq!(controller_posted(&posted), ["CC 7 on channel 2"]);
+    }
+
+    #[test]
+    fn learn_s_count_of_changes_moves_once_for_each_change() {
+        let (parts, editor_parts, bypass) = listener();
+        let mut learning = PartsLearning {
+            learn: ParamLearn(editor_parts),
+            seen: None,
+            changes: 0,
+        };
+        let first = learning.changes();
+        assert_eq!(learning.changes(), first, "nothing changed");
+        map(&parts, bypass, Control::Cc(7));
+        let mapped = learning.changes();
+        assert_ne!(mapped, first);
+        assert_eq!(learning.changes(), mapped, "nothing changed since");
     }
 
     #[test]
@@ -609,9 +683,33 @@ mod tests {
         assert_eq!(learn_posted(&posted), ["off"]);
     }
 
+    /// Returns the labels of the items in the bypass's menu, for a page that
+    /// draws its own.
+    fn menu_texts(native: &Native<Posted>, posted: &Posted) -> Vec<Json> {
+        native.deliver(r#"{"type":"listMenu","param":"bypass"}"#);
+        native.tick();
+        let answer = posted.0.borrow_mut().pop().expect("the menu's items");
+        let answer: Json = serde_json::from_str(&answer).expect("JSON");
+        let items = answer["items"].as_array().expect("items");
+        items.iter().map(|item| item["text"].clone()).collect()
+    }
+
     #[test]
-    fn the_texts_that_the_page_sets_label_learn_and_forget() {
-        let (_parts, editor_parts, _) = listener();
+    fn forget_names_the_controller_that_it_forgets() {
+        let (parts, bypass, native, posted) = learn_page();
+        let labels = menu_texts(&native, &posted);
+        assert_eq!(labels, ["Learn MIDI controller", "Forget MIDI controller"]);
+        map(&parts, bypass, Control::Cc(20));
+        let labels = menu_texts(&native, &posted);
+        assert_eq!(
+            labels,
+            ["Learn MIDI controller", "Forget CC 20 on channel 2"]
+        );
+    }
+
+    #[test]
+    fn the_texts_that_the_page_sets_label_learn_and_forget_and_never_name_the_controller() {
+        let (parts, editor_parts, bypass) = listener();
         let posted = Posted::default();
         let texts = LearnTexts {
             learn: "Apprendre".to_owned(),
@@ -622,15 +720,12 @@ mod tests {
             BoundValues::new(),
             posted.clone(),
             Rc::new(NoPopups),
-            texts,
+            Some(texts),
         );
         native.deliver(READY);
-        posted.0.borrow_mut().clear();
-        native.deliver(r#"{"type":"listMenu","param":"bypass"}"#);
-        native.tick();
-        let answer: Json = serde_json::from_str(&posted.0.borrow()[0]).expect("JSON");
-        assert_eq!(answer["items"][0]["text"], "Apprendre");
-        assert_eq!(answer["items"][1]["text"], "Oublier");
+        assert_eq!(menu_texts(&native, &posted), ["Apprendre", "Oublier"]);
+        map(&parts, bypass, Control::Cc(20));
+        assert_eq!(menu_texts(&native, &posted), ["Apprendre", "Oublier"]);
     }
 
     #[test]

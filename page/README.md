@@ -128,14 +128,26 @@ turn learn on and for a parameter declared with `learnable = false`, and
 parameter, and `forgetController()` forgets its controller and stops learn
 waiting for one. The plugin writes no code for either.
 
+`controller` is the name of the controller that drives the parameter, such as
+`"CC 20 on channel 2"`, and is undefined while none does. While learn waits
+for another controller, it names the one that still drives the parameter:
+
+```tsx
+const level = useParam("level");
+return <span>{level.learn === "armed" ? "Move a controller" : level.controller}</span>;
+```
+
+The name is always in English, because Hapto makes it and not the plugin.
+
 A right-click on a control made with `useControl`, or the keyboard's menu key,
 opens the parameter's menu at the point that the browser gives, as
 `openMenu(x, y, items)` does. It is the host's own menu, with the host's items
 first, where the host offers one through VST3, and the system's menu
 elsewhere. Learn and Forget come next where learn can drive the parameter,
 with the labels that the plugin's `Page::with_learn_texts` sets, then the
-page's own items, which `options.menu` gives. An item's `action` runs when the
-user chooses it:
+page's own items, which `options.menu` gives. Where the plugin sets no labels,
+Forget names the controller, as in "Forget CC 20 on channel 2". An item's
+`action` runs when the user chooses it:
 
 ```tsx
 const control = useControl(gain, {
@@ -220,7 +232,8 @@ client, which posts to `window.ipc`. `mockWebView` from `@hapto/page/mocks`
 fakes that window for a test, as Tauri's `mockIPC` fakes Tauri's IPC, and
 returns the fake's end, a `MockWebView`. Its `param(id, state)` and
 `value(key, value)` send the page a parameter's state and a value, and its
-`received` holds what the page sent, as the protocol's messages.
+`received` holds what the page sent, as the protocol's messages. A state that
+names a `controller` is learned unless its `learn` says otherwise.
 Messages cross as JSON, as in a WebView. The fake sends a snapshot of `params`
 and `values` in reply to the page's `ready`, so a component shows them before
 its first paint and a test reads them as soon as `render` returns. It replies

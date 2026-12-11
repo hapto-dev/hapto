@@ -52,6 +52,14 @@ test("Learn arms learn on the gain, and shows the state that the plugin reports"
   expect(screen.getByText("Move a controller on your MIDI device")).toBeTruthy();
 });
 
+test("shows which controller drives the gain", async () => {
+  const gain = { normalized: 0.5, text: "-24.0 dB" };
+  const { plugin } = await renderGain({ params: { gain: { ...gain, controller: "CC 20 on channel 2" } } });
+  expect(screen.getByText("CC 20 on channel 2 drives the gain")).toBeTruthy();
+  act(() => plugin.param("gain", gain));
+  expect(screen.getByText("No controller drives the gain")).toBeTruthy();
+});
+
 test("Learn is off where learn can't drive the gain", async () => {
   await renderGain({ params: { gain: { normalized: 0.5, text: "-24.0 dB", learn: "unavailable" } } });
   expect(screen.getByRole("button", { name: "Learn" })).toHaveProperty("disabled", true);

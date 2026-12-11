@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { position, type BoundParam, type BoundValue, type Client } from "./client";
-import type { LearnState } from "./generated/protocol";
+import type { LearnState, ParamState } from "./generated/protocol";
 import { fromProtocol, toProtocol, type ParamMenuItem } from "./menu";
 import type { WebViewGlobals } from "./transport";
 import { windowClient } from "./window";
@@ -87,6 +87,12 @@ export interface UseParamBase {
       with learn off or for a parameter declared without learn, and "off"
       otherwise. It is "off" before the snapshot. */
   learn: LearnState;
+  /** The name in English of the controller that drives the parameter, such
+      as "CC 20 on channel 2". It is always set while `learn` is "learned",
+      and it is undefined while no controller drives the parameter. While
+      `learn` is "armed", it names the controller that drives the parameter
+      until learn takes another. */
+  controller: string | undefined;
   /** Arms the plugin's MIDI learn on the parameter, so the next controller
       that reaches the plugin drives it. `learn` shows "armed" once the
       native side answers. Where learn can't drive the parameter it
@@ -201,10 +207,27 @@ interface Shown {
   value: number;
   text: string;
   learn: LearnState;
+  controller: string | undefined;
 }
 
 /** What `useParam` shows before the snapshot. */
-const NOTHING_SHOWN: Shown = { value: 0, text: "", learn: "off" };
+const NOTHING_SHOWN: Shown = { value: 0, text: "", learn: "off", controller: undefined };
+
+/** Returns what `useParam` shows of the native side's `state`. */
+function shownOf({ normalized, text, learn, controller }: ParamState): Shown {
+  return { value: normalized, text, learn, controller };
+}
+
+/** Returns `next`, or `prev` when the two show the same, so that React skips
+    the render. */
+function updated(prev: Shown, next: Shown): Shown {
+  const same =
+    prev.value === next.value &&
+    prev.text === next.text &&
+    prev.learn === next.learn &&
+    prev.controller === next.controller;
+  return same ? prev : next;
+}
 
 /** The index of a choice's last label, which sits at position 1. It is at
     least 1, as `hapto-params` makes it, so that a position never divides by
@@ -343,29 +366,19 @@ function hooksOn<
 
     // Layout effect so the cached state is on screen before first paint.
     useLayoutEffect(() => {
-      // The client passes on every state, repeats included; returning `prev`
-      // for an unchanged one lets React skip the render.
+      // The client passes on every state, repeats included.
       const bound = client.bindParam(id, (state) => {
+        const shown = shownOf(state);
         if (holdingRef.current) {
           heldRef.current = state;
-          setShown((prev) =>
-            prev.text === state.text && prev.learn === state.learn
-              ? prev
-              : { ...prev, text: state.text, learn: state.learn },
-          );
-          return;
+          setShown((prev) => updated(prev, { ...shown, value: prev.value }));
+        } else {
+          setShown((prev) => updated(prev, shown));
         }
-        setShown((prev) =>
-          prev.value === state.normalized && prev.text === state.text && prev.learn === state.learn
-            ? prev
-            : { value: state.normalized, text: state.text, learn: state.learn },
-        );
       });
       boundRef.current = bound;
       const cached = bound.current();
-      setShown(
-        cached ? { value: cached.normalized, text: cached.text, learn: cached.learn } : NOTHING_SHOWN,
-      );
+      setShown(cached ? shownOf(cached) : NOTHING_SHOWN);
 
       return () => {
         // An open gesture would otherwise leave the host recording automation.
@@ -476,6 +489,7 @@ function hooksOn<
       reset,
       enter,
       learn: shown.learn,
+      controller: shown.controller,
       learnController,
       forgetController,
       openMenu,

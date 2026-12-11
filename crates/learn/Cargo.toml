@@ -13,6 +13,7 @@ categories = ["multimedia::audio", "concurrency"]
 publish.workspace = true
 
 [dependencies]
+hapto-midi.workspace = true
 hapto-params.workspace = true
 hapto-session.workspace = true
 hapto-ump.workspace = true

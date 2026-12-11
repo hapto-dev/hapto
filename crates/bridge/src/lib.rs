@@ -75,7 +75,7 @@
 //! let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
 //!
 //! // The page is listening, then sets the mix.
-//! native.receive(r#"{"type":"ready","protocol":6}"#);
+//! native.receive(r#"{"type":"ready","protocol":7}"#);
 //! native.receive(r#"{"type":"set","param":"mix","normalized":0.5}"#);
 //!
 //! // The native side answered the ready with a snapshot, and the set with the
@@ -86,7 +86,7 @@
 //! let normalized = Position::new(0.5).ok_or("in range")?;
 //! let text = "50 %".into();
 //! let learn = LearnState::Unavailable;
-//! let state = ParamState { param: "mix".into(), normalized, text, learn };
+//! let state = ParamState { param: "mix".into(), normalized, text, learn, controller: None };
 //! assert_eq!(answer, NativeMessage::Param { state });
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -108,8 +108,8 @@ pub mod protocol;
 pub mod typescript;
 
 pub use dispatcher::{
-    Answer, BoundValues, Call, Channels, Dispatcher, Learning, MenuCall, MenuChoice, MenuList,
-    Refusals,
+    Answer, BoundValues, Call, Channels, Dispatcher, LearnReading, Learning, MenuCall, MenuChoice,
+    MenuList, Refusals,
 };
 pub use param_map::param_map;
 pub use protocol::{
@@ -137,6 +137,7 @@ pub use protocol::{NativeMessage, PageMessage};
 ///         normalized: Position::new(0.5).ok_or("in range")?,
 ///         text: "50 %".into(),
 ///         learn: LearnState::Off,
+///         controller: None,
 ///     },
 /// };
 /// page.post(&changed.encode());

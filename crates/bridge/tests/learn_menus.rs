@@ -1,7 +1,8 @@
 //! A parameter's MIDI learn and its menu through the native side: the learn
-//! state that each parameter's state carries, the page's learn and forget, and
-//! the requests about a menu that the dispatcher hands to the plugin's side,
-//! with a fake learn and a buffer standing in for the page.
+//! state and the controller's name that each parameter's state carries, the
+//! page's learn and forget, and the requests about a menu that the dispatcher
+//! hands to the plugin's side, with a fake learn and a buffer standing in for
+//! the page.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -9,18 +10,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use hapto_bridge::{
-    BoundValues, Dispatcher, LearnState, Learning, MenuCall, MenuItem, NativeMessage,
+    BoundValues, Dispatcher, LearnReading, LearnState, Learning, MenuCall, MenuItem, NativeMessage,
     PROTOCOL_VERSION, Refusals,
 };
 use hapto_params::{Kind, ParamDecl, ParamId, ParamSet};
 use serde_json::{Value, json};
 
-/// What the fake learn holds: each parameter's state, and how often it
+/// What the fake learn holds: each parameter's learn, and how often it
 /// changed.
 #[derive(Debug, Default)]
 struct Held {
     changes: u64,
-    states: HashMap<ParamId, LearnState>,
+    learn: HashMap<ParamId, LearnReading>,
     /// Whether learn can't be read now, as while the plugin holds it.
     busy: bool,
 }
@@ -30,12 +31,29 @@ struct Held {
 struct FakeLearn(Rc<RefCell<Held>>);
 
 impl FakeLearn {
-    /// Sets `param`'s state as learn's other surfaces would, and moves the
-    /// changes.
+    /// Sets `param`'s state as learn's other surfaces would, with no
+    /// controller, and moves the changes.
     fn set(&self, param: ParamId, state: LearnState) {
+        self.put(param, state, None);
+    }
+
+    /// Makes the controller named `controller` drive `param`, as a mapping
+    /// made elsewhere would, and moves the changes.
+    fn map(&self, param: ParamId, controller: &str) {
+        self.put(param, LearnState::Learned, Some(controller));
+    }
+
+    fn put(&self, param: ParamId, state: LearnState, controller: Option<&str>) {
         let mut held = self.0.borrow_mut();
-        held.states.insert(param, state);
+        held.learn.insert(param, reading(state, controller));
         held.changes += 1;
+    }
+}
+
+fn reading(state: LearnState, controller: Option<&str>) -> LearnReading {
+    LearnReading {
+        state,
+        controller: controller.map(str::to_owned),
     }
 }
 
@@ -44,9 +62,9 @@ impl Learning for FakeLearn {
         self.0.borrow().changes
     }
 
-    fn state(&self, param: ParamId) -> Option<LearnState> {
+    fn read(&self, param: ParamId) -> Option<LearnReading> {
         let held = self.0.borrow();
-        (!held.busy).then(|| held.states.get(&param).copied().unwrap_or_default())
+        (!held.busy).then(|| held.learn.get(&param).cloned().unwrap_or_default())
     }
 
     fn learn(&mut self, param: ParamId) {
@@ -123,10 +141,22 @@ impl Plugin {
     /// The learn state of each parameter state that the page got since the
     /// last call.
     fn learn_got(&mut self) -> Vec<(String, LearnState)> {
+        self.readings_got()
+            .into_iter()
+            .map(|(param, learn)| (param, learn.state))
+            .collect()
+    }
+
+    /// The learn state and the controller of each parameter state that the
+    /// page got since the last call.
+    fn readings_got(&mut self) -> Vec<(String, LearnReading)> {
         self.page_got()
             .into_iter()
             .map(|message| match message {
-                NativeMessage::Param { state } => (state.param, state.learn),
+                NativeMessage::Param { state } => {
+                    let learn = reading(state.learn, state.controller.as_deref());
+                    (state.param, learn)
+                }
                 other => panic!("a parameter's state, got {other:?}"),
             })
             .collect()
@@ -167,6 +197,71 @@ fn a_snapshot_carries_each_parameter_s_learn_state() {
         learned,
         [("gain", LearnState::Off), ("mix", LearnState::Learned)]
     );
+}
+
+#[test]
+fn a_snapshot_names_the_controller_of_each_parameter_that_has_one() {
+    let mut plugin = Plugin::new();
+    plugin.learn.map(plugin.id("mix"), "CC 20");
+    plugin.page_sends(ready());
+    let [NativeMessage::Snapshot { params, .. }] = &plugin.page_got()[..] else {
+        panic!("a snapshot");
+    };
+    let controllers: Vec<Option<&str>> = params
+        .iter()
+        .map(|state| state.controller.as_deref())
+        .collect();
+    assert_eq!(
+        controllers,
+        [None, Some("CC 20")],
+        "the gain's and the mix's"
+    );
+}
+
+#[test]
+fn a_parameter_moved_to_another_controller_reaches_the_page_though_it_stays_learned() {
+    let mut plugin = Plugin::listening();
+    let gain = plugin.id("gain");
+    for controller in ["CC 20", "CC 21"] {
+        plugin.learn.map(gain, controller);
+        plugin.native.tick();
+        let learned = reading(LearnState::Learned, Some(controller));
+        assert_eq!(plugin.readings_got(), [("gain".to_owned(), learned)]);
+        plugin.native.tick();
+        assert_eq!(plugin.page_got(), [], "posted once");
+    }
+}
+
+#[test]
+fn a_controller_s_name_stays_while_learn_waits_for_another_and_goes_once_it_is_forgotten() {
+    let mut plugin = Plugin::listening();
+    let gain = plugin.id("gain");
+    plugin.learn.map(gain, "CC 20");
+    plugin.native.tick();
+    plugin.page_got();
+    plugin.learn.put(gain, LearnState::Armed, Some("CC 20"));
+    plugin.native.tick();
+    let armed = reading(LearnState::Armed, Some("CC 20"));
+    assert_eq!(plugin.readings_got(), [("gain".to_owned(), armed)]);
+    plugin.page_sends(json!({ "type": "forget", "param": "gain" }));
+    let off = reading(LearnState::Off, None);
+    assert_eq!(plugin.readings_got(), [("gain".to_owned(), off)]);
+}
+
+#[test]
+fn a_state_posted_for_another_reason_still_names_the_controller() {
+    let mut plugin = Plugin::listening();
+    plugin.learn.map(plugin.id("gain"), "CC 20");
+    plugin.native.tick();
+    plugin.page_got();
+    let learned = reading(LearnState::Learned, Some("CC 20"));
+    plugin.page_sends(json!({ "type": "set", "param": "gain", "normalized": 0.5 }));
+    let expected = [("gain".to_owned(), learned)];
+    assert_eq!(plugin.readings_got(), expected);
+    // While learn can't be read, the state keeps the name that the page has.
+    plugin.learn.0.borrow_mut().busy = true;
+    plugin.page_sends(json!({ "type": "set", "param": "gain", "normalized": 0.25 }));
+    assert_eq!(plugin.readings_got(), expected);
 }
 
 #[test]
@@ -255,8 +350,8 @@ fn a_learn_state_is_read_again_only_when_learn_says_that_one_moved() {
         .learn
         .0
         .borrow_mut()
-        .states
-        .insert(mix, LearnState::Armed);
+        .learn
+        .insert(mix, reading(LearnState::Armed, None));
     plugin.native.tick();
     assert_eq!(plugin.page_got(), [], "its changes didn't move");
     plugin.learn.0.borrow_mut().changes += 1;

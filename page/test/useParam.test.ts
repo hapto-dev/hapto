@@ -89,6 +89,7 @@ describe("useParam", () => {
     act(() => t.native.send({ type: "param", state: state(0.8) }));
     act(() => t.native.send({ type: "param", state: state(0.9) }));
     expect(result.current.value).toBe(0.3);
+    expect(result.current.text).toBe("t0.9");
     act(() => result.current.onDragEnd());
     expect(result.current.value).toBe(0.9);
     expect(result.current.text).toBe("t0.9");
@@ -435,6 +436,42 @@ describe("useParam's learn and menu", () => {
     act(() => result.current.onDragEnd());
     expect(result.current.value).toBe(0.3);
     expect(result.current.learn).toBe("learned");
+  });
+
+  test("names the controller that drives the parameter, and none before one does or once it is forgotten", () => {
+    const { t, useParam } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    const controllers = [result.current.controller];
+    const shows = (controller?: string) => {
+      // The learn state stays learned as one controller replaces another.
+      const learned = controller === undefined ? {} : { learn: "learned" as const, controller };
+      act(() => t.native.send({ type: "param", state: { ...state(0.5), ...learned } }));
+      controllers.push(result.current.controller);
+    };
+    shows("CC 20");
+    shows("CC 21 on channel 2");
+    shows();
+    expect(controllers).toEqual([undefined, "CC 20", "CC 21 on channel 2", undefined]);
+  });
+
+  test("a control that mounts later names the controller at once", () => {
+    const { t, useParam } = setup();
+    t.native.send({ type: "param", state: { ...state(0.5), learn: "learned", controller: "CC 20" } });
+    const { result } = renderHook(() => useParam("gain"));
+    expect(result.current.controller).toBe("CC 20");
+  });
+
+  test("a controller that changes during a drag shows at once, and the drag keeps its value", () => {
+    const { t, useParam } = setup();
+    const { result } = renderHook(() => useParam("gain"));
+    act(() => t.native.send({ type: "param", state: { ...state(0.5), learn: "learned", controller: "CC 20" } }));
+    act(() => result.current.onDragStart());
+    act(() => result.current.onDrag(0.8));
+    act(() => t.native.send({ type: "param", state: { ...state(0.5), learn: "learned", controller: "CC 21" } }));
+    expect(result.current.controller).toBe("CC 21");
+    expect(result.current.value).toBe(0.8);
+    act(() => result.current.onDragEnd());
+    expect(result.current.controller).toBe("CC 21");
   });
 
   test("a menu sends the page's items, and the chosen one's action runs", () => {
