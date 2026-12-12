@@ -40,9 +40,9 @@ pub struct Discovery {
     /// The categories that the device supports.
     pub categories: Categories,
     /// The largest SysEx that it takes, in bytes, up to 28 bits. MIDI-CI asks
-    /// for at least 128, and at least 512 from a device that supports
-    /// profiles or Property Exchange. [`Message::wire_len`] says how a sender
-    /// compares a message with it.
+    /// for at least 128, and at least 512 from a device that supports Profile
+    /// Configuration or Property Exchange (its Appendix F).
+    /// [`Message::wire_len`] says how a sender compares a message with it.
     pub max_sysex: u32,
     /// The initiator's output path, which the reply repeats. An initiator
     /// with one output sends 0. Version 2 added it.

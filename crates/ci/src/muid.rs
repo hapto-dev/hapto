@@ -114,3 +114,37 @@ impl Muid {
         ))
     }
 }
+
+/// The MUIDs that a device takes after its first, after a collision or an
+/// Invalidate MUID, from a generator seeded with the first one's random bits.
+#[cfg(feature = "alloc")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Renewal(u32);
+
+#[cfg(feature = "alloc")]
+impl Renewal {
+    /// Returns a generator seeded with `random`.
+    pub(crate) const fn new(random: u32) -> Renewal {
+        // Different bits give different seeds, so two devices don't share a
+        // sequence. xorshift32 stays at 0 forever, so a seed of 0 is
+        // replaced.
+        let seed = random.rotate_left(13) ^ 0x9E37_79B9;
+        Renewal(if seed == 0 { 0x9E37_79B9 } else { seed })
+    }
+
+    /// Returns the next MUID that isn't `taken`. The caller's set of taken
+    /// MUIDs is small, so this ends after a try or two.
+    pub(crate) fn next(&mut self, taken: impl Fn(Muid) -> bool) -> Muid {
+        loop {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            self.0 = x;
+            let muid = Muid::from_random(x);
+            if !taken(muid) {
+                return muid;
+            }
+        }
+    }
+}

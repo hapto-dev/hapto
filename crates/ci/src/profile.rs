@@ -57,6 +57,31 @@ impl ProfileId {
         let [a, b, c, d, _] = self.0;
         ProfileId([a, b, c, d, level])
     }
+
+    /// Returns whether two IDs name the same profile, at any level for a
+    /// standard profile.
+    ///
+    /// An initiator names a level when it turns a profile on, such as `0x7F`
+    /// for the highest that the device supports, so a responder matches the
+    /// request with this. A manufacturer's profile has no level, so all five
+    /// bytes must match.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_ci::ProfileId;
+    ///
+    /// let supported = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+    /// assert!(supported.same_profile(supported.with_level(0x7F)));
+    /// let theirs = ProfileId([0x00, 0x21, 0x09, 0x00, 0x01]);
+    /// assert!(!theirs.same_profile(ProfileId([0x00, 0x21, 0x09, 0x00, 0x02])));
+    /// ```
+    #[must_use]
+    pub const fn same_profile(self, other: ProfileId) -> bool {
+        let [a, b, c, d, e] = self.0;
+        let [v, w, x, y, z] = other.0;
+        a == v && b == w && c == x && d == y && (self.is_standard() || e == z)
+    }
 }
 
 impl fmt::Debug for ProfileId {

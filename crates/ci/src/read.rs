@@ -5,7 +5,7 @@
 //! nothing indexes past the end. Bytes after the last field that the crate
 //! knows are ignored. MIDI-CI's section 5.3 asks that of a message from a
 //! later version, and the crate allows it at every version, so that a
-//! responder can answer a device that pads its messages. A conformance check
+//! responder can reply to a device that pads its messages. A conformance check
 //! finds the padding by comparing a message's length with its
 //! [`wire_len`](Message::wire_len).
 
@@ -86,18 +86,8 @@ impl<'a> Message<'a> {
     /// The message borrows `sysex`, and reading allocates nothing. It reads
     /// the fields of the message's own version, as [`Body`] says, and ignores
     /// bytes after them. Reading is lenient about what MIDI-CI allows, such as
-    /// a message's address, so that a responder can answer what it can, and
-    /// [`Message::check_rules`] checks those rules.
-    ///
-    /// # Errors
-    ///
-    /// - [`ReadError::NotSevenBit`] when a byte has its top bit set.
-    /// - [`ReadError::NotCi`] when the bytes don't start as a MIDI-CI message.
-    /// - [`ReadError::Address`] when the Device ID is a reserved one.
-    /// - [`ReadError::ShortHeader`] when the bytes end inside the header.
-    /// - [`ReadError::Version`] when the version sets a reserved bit.
-    /// - [`ReadError::Malformed`] when the bytes end before the body's last
-    ///   field.
+    /// a message's address, so that a responder can reply to what it can
+    /// read, and [`Message::check_rules`] checks those rules.
     ///
     /// # Examples
     ///
@@ -117,6 +107,16 @@ impl<'a> Message<'a> {
     /// assert_eq!(message.body, Body::DetailsInquiry { profile: piano, target: 0x40 });
     /// # Ok::<(), hapto_ci::ReadError>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`ReadError::NotSevenBit`] when a byte has its top bit set.
+    /// - [`ReadError::NotCi`] when the bytes don't start as a MIDI-CI message.
+    /// - [`ReadError::Address`] when the Device ID is a reserved one.
+    /// - [`ReadError::ShortHeader`] when the bytes end inside the header.
+    /// - [`ReadError::Version`] when the version sets a reserved bit.
+    /// - [`ReadError::Malformed`] when the bytes end before the body's last
+    ///   field.
     pub fn read(group: u8, sysex: &'a [u8]) -> Result<Message<'a>, ReadError> {
         if !sysex.is_ascii() {
             return Err(ReadError::NotSevenBit);

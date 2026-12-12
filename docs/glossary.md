@@ -299,6 +299,12 @@ that calls `initialize`. Through the C interface it is the creating thread for a
 plugin that is not `Send`, and any thread, on [loan](#loan), for one that is
 ([Threads](../ARCHITECTURE.md#threads)).
 
+### Offer
+
+A profile that a MIDI-CI device makes available at one channel, group or
+function block, on or off. A [`Device`](../crates/ci/src/responder/device.rs)
+lists its offers as `Offer`s, and the responder reports them to initiators.
+
 ### Origin
 
 Two senses:

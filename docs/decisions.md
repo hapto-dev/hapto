@@ -182,7 +182,7 @@ comments never cite an id: they state the reason in words, and
 | D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, and the newer mapping wins. | to confirm |
 | D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. | to confirm |
 | D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
-| D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages and `Message::check_rules` are built, and the rest is not. | to confirm |
+| D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the responder, the initiator and the conformance suite are built for management and Profile Configuration, and the profile modules, Property Exchange and Process Inquiry are not. | to confirm |
 | D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. A processor hears a change through `Processor::profile`, before `process` in the block after the change was decided, and writes a MIDI Message Report through `Processor::report`. | to confirm |
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. | to confirm |
 
@@ -674,8 +674,9 @@ exporter projects the plugin's declarations (D147) onto VST3's interfaces.
   Invalidate MUID names it. The helper's fixed MUIDs 64 and 65 are unused
   constants, because two instances in one host would collide on them. An
   instance drops a message that carries its own MUID as the source, which a
-  loopback port echoes back, and tells an echo from a real collision by its
-  product instance id.
+  loopback port echoes back, except a Discovery. A responder sends no
+  Discovery, so one from its own MUID is a collision with an initiator, which
+  it resolves as MIDI-CI's section 5.9.1 says.
 - **Threads.** The audio thread copies MIDI-CI's SysEx7 to the main thread
   over a fixed ring and never parses it. The replies leave over the next
   blocks, at frame 0, ahead of the plugin's own MIDI.
@@ -8276,14 +8277,22 @@ controller's firmware can use it as a plugin does.
   message allows and the values that MIDI-CI fixes for some fields. So a
   responder and a conformance check share one statement of the rules, and a
   test can still send a message that breaks one on purpose.
-- **The responder.** It answers for one device through a `Device` trait, which
-  `hapto-host` implements for every plugin. It covers management, Profile
-  Configuration, Property Exchange and Process Inquiry, on the main thread. It
-  cuts each reply to the peer's largest SysEx and ends a transaction that
-  passes the specification's 3 seconds.
+- **The responder.** It replies for one device through a `Device` trait,
+  which `hapto-host` implements for every plugin. The device keeps its
+  profiles' state, and the responder reads them again after each change that
+  it passes on and at each tick, and reports what changed. It covers
+  management, Profile Configuration, Property Exchange and Process Inquiry, on
+  the main thread. A reply larger than the initiator's largest SysEx goes out
+  as a NAK, because MIDI-CI splits only Property Exchange's replies. A
+  Property Exchange request that gets no reply within the specification's 3
+  seconds ends.
 - **The initiator.** It sends discoveries, profile inquiries, Set Profile On
-  and Off, details inquiries and Property Exchange requests, and keeps each
-  message's group. The dev host (D148) and tests use it.
+  and Off, details inquiries and Property Exchange requests, keeps the devices
+  that reply to its Discovery, and invalidates a MUID that two of them share.
+  The dev host (D148) and tests use it.
+- **Allocation.** The responder, the initiator and the suite keep lists, so
+  they sit behind an `alloc` feature, on by default. The message layer builds
+  without it, for a device's firmware without an allocator.
 - **Profiles.** A module for each published profile gives its ID, its details
   replies and its profile data as types that read and write, tested against
   the specification's own tables. The modules cover the Piano (M2-126),
@@ -8297,13 +8306,26 @@ controller's firmware can use it as a plugin does.
   zlib through `miniz_oxide`, with a cap on the size it inflates. ResourceList,
   DeviceInfo and ChannelList come from what Hapto knows, and ProgramList and
   the controller lists (M2-107, M2-117) from what the plugin declares.
-- **Conformance.** A suite checks any MIDI-CI device from the initiator's side.
-  The dev host runs it against the plugin, and `cargo hapto` against a device
-  on a MIDI port.
+- **Conformance.** A suite checks any MIDI-CI device from the initiator's side
+  through a port, for what the crate supports. It fails a device that breaks a
+  rule that MIDI-CI states with "shall", and warns on one that it states with
+  "should". It ignores its own echo and other devices on the port, and leaves
+  the device's profiles as it found them. The dev host runs it against the
+  plugin, `cargo hapto` against a device on a MIDI port, and a plugin's tests
+  against its `Device` in the same process.
 
-Built so far: the messages and the rules. Not built yet: the responder, the
-initiator, the profile modules, Property Exchange's `pe` feature and the
-conformance suite.
+Built so far: the messages, the rules, and the responder, the initiator and
+the conformance suite for management and Profile Configuration. Not built yet:
+the profile modules, Property Exchange's `pe` feature, and the parts of the
+responder, the initiator and the suite for Property Exchange and Process
+Inquiry, which the responder refuses with NAK 0x01 until then.
+
+Open: the conformance suite has run against this crate's responder and
+against JUCE 8.0.12's `juce_midi_ci` in the same process, but not yet over a
+MIDI port.
+
+Open: a device with several function blocks needs a responder for each,
+because MIDI-CI gives each its own MUID, and nothing joins them yet.
 
 Open: whether a profile's receiver logic, such as a piano's, moves into a crate
 of Hapto's own once a second plugin needs it.
@@ -8311,9 +8333,30 @@ of Hapto's own once a second plugin needs it.
 To confirm:
 
 - the responder, the initiator and the conformance suite in the one core crate
+- one responder for each function block, behind a `Device` trait whose offers
+  it reads again after each change and at each tick
 - each published profile's wire formats as types in the crate, with the
   receiver's logic left in the plugin
 - `serde_json` and `miniz_oxide` behind a `pe` feature
+- the `alloc` feature, on by default
+- a Set Profile On for a profile that is already on answered with its report
+  again, and a single-channel profile's reports with a count of 1
+- the Enabled and Disabled Reports always sent, and the Added and Removed
+  Reports only after a Profile Inquiry
+- no NAK to a message for every device but a Discovery that can't be read,
+  and a NAK in place of a reply larger than the initiator's largest SysEx
+- a peer that sent no Discovery taken to read 512 bytes, and any peer 128 at
+  least
+- no clock in the responder until Property Exchange needs one
+- a Discovery from the responder's own MUID always read as a collision, and
+  the Invalidate MUID that resolves one sent from the new MUID
+- 512 bytes asked of a responder that announces Profile Configuration
+- details target `0x00` counting 16 channels for each group
+- the initiator reading a second reply on one group to one Discovery as a
+  collision
+- the suite failing on a rule stated with "shall" and warning on one stated
+  with "should", and putting each profile back as it found it
+- the suite failing a reply that lists a profile both enabled and disabled
 
 **Alternatives.** `midi2`'s `ci` module holds a Discovery query only (D24), and
 a C++ library would bring a C++ build into every plugin. A JSON parser and
