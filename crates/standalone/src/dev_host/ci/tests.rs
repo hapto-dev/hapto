@@ -328,6 +328,16 @@ fn discover_finds_the_plugin_lists_its_profiles_and_reads_their_channels() {
     assert_eq!(most, [Some(1), Some(16)]);
     let json = rig.ci.json();
     assert_eq!(json["found"]["identity"]["manufacturer"], "7D 00 00");
+    // The family and the model in hex, as the manifest's key writes them.
+    assert_eq!(json["found"]["identity"]["family"], "0x03");
+    assert_eq!(json["found"]["identity"]["model"], "0x04");
+    assert!(
+        rig.texts()
+            .iter()
+            .any(|text| text.contains("family 0x03, model 0x04")),
+        "{:?}",
+        rig.texts()
+    );
     assert_eq!(json["profiles"][0]["where"], "channel 1 of group 1");
     assert_eq!(json["profiles"][0]["profile"], "7E 20 00 01 01");
     assert_eq!(rig.hosted.faults(), 0);

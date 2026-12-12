@@ -973,11 +973,17 @@ fn nak_meaning(status: u8) -> &'static str {
     }
 }
 
+/// Returns a family or model number in hex, as a manifest's `midi-ci` key
+/// writes it.
+fn hex_number(number: u16) -> String {
+    format!("{number:#04X}")
+}
+
 fn identity_json(identity: &Identity) -> Json {
     json!({
         "manufacturer": hex(&identity.manufacturer),
-        "family": identity.family,
-        "model": identity.model,
+        "family": hex_number(identity.family),
+        "model": hex_number(identity.model),
         "revision": identity.revision.map(|part| part.to_string()).join("."),
     })
 }
@@ -1045,8 +1051,8 @@ fn describe(message: &Message<'_>) -> String {
         Body::DiscoveryReply { device, .. } => format!(
             "Reply to Discovery: manufacturer {}, family {}, model {}, largest SysEx {} bytes",
             hex(&device.identity.manufacturer),
-            device.identity.family,
-            device.identity.model,
+            hex_number(device.identity.family),
+            hex_number(device.identity.model),
             device.max_sysex
         ),
         Body::InvalidateMuid { target } => format!("Invalidate MUID {:07X}", target.value()),

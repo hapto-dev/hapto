@@ -154,9 +154,9 @@
       },
       "found": {
         "identity": {
-          "family": 3,
+          "family": "0x03",
           "manufacturer": "7D 00 00",
-          "model": 4,
+          "model": "0x04",
           "revision": "0.1.0.0"
         },
         "maxSysex": 4096,
@@ -164,9 +164,9 @@
         "profiles": true
       },
       "identity": {
-        "family": 3,
+        "family": "0x03",
         "manufacturer": "7D 00 00",
-        "model": 4,
+        "model": "0x04",
         "revision": "0.1.0.0"
       },
       "log": [
@@ -178,7 +178,7 @@
         {
           "number": 2,
           "sent": false,
-          "text": "Reply to Discovery: manufacturer 7D 00 00, family 3, model 4, largest SysEx 4096 bytes, at the function block"
+          "text": "Reply to Discovery: manufacturer 7D 00 00, family 0x03, model 0x04, largest SysEx 4096 bytes, at the function block"
         },
         {
           "number": 3,
@@ -294,9 +294,9 @@
     "details": null,
     "found": null,
     "identity": {
-      "family": 3,
+      "family": "0x03",
       "manufacturer": "7D 00 00",
-      "model": 4,
+      "model": "0x04",
       "revision": "0.1.0.0"
     },
     "log": [],
