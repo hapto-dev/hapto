@@ -142,6 +142,7 @@ use crate::routing::{Filters, MidiCiOutputs};
 /// #         category: Category::Effect, features: &[], layouts: &[],
 /// #         midi_input: false, midi_output: false, midi_groups: 1,
 /// #         note_controllers: &[],
+/// #         registered_controllers: &[],
 /// #     };
 /// #     type Params = NoParams;
 /// #     type Processor = Pass;
@@ -221,6 +222,7 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// #         category: Category::Effect, features: &[], layouts: &[],
 /// #         midi_input: true, midi_output: true, midi_groups: 1,
 /// #         note_controllers: &[],
+/// #         registered_controllers: &[],
 /// #     };
 /// #     type Params = NoParams;
 /// #     type Processor = Pass;
@@ -400,6 +402,7 @@ impl<P: Plugin> App<P> {
     /// #         category: Category::Instrument, features: &[], layouts: &[],
     /// #         midi_input: true, midi_output: false, midi_groups: 1,
     /// #         note_controllers: &[],
+    /// #         registered_controllers: &[],
     /// #     };
     /// #     const MIDI_CI: Option<Identity> = Some(Identity {
     /// #         manufacturer: [0x7D, 0, 0], family: 1, model: 1, revision: [0, 1, 0, 0],

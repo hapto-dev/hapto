@@ -8,6 +8,10 @@
 //! - A note that a MIDI 2.0 source sent, and its pressure, become note events
 //!   with the note's 16-bit velocity and its pitch attribute's tuning, as the
 //!   exporter writes the plugin's own notes.
+//! - A registered controller that a MIDI 2.0 source sent, and that the plugin
+//!   maps to a parameter through `IMidiMapping2` on its channel of the first
+//!   event bus, becomes a point on that parameter, its 32 bits as the 0 to 1,
+//!   as a host that reads the list sends it.
 //! - Everything else becomes MIDI 1.0 first, by the specification's Default
 //!   Translation, so MIDI 1.0 reaches the plugin as a host that works in
 //!   MIDI 1.0 sends it. Its notes, their pressure and a program change
@@ -38,9 +42,13 @@ mod tests;
 
 use ::vst3::ComRef;
 use ::vst3::Steinberg::Vst::{Event as VstEvent, IEventList};
-use hapto_ump::{Downgrade, Event, EventList, MessageType, Midi1Message, Origin, SysExJoin};
+use hapto_ump::scale::unit_of_32;
+use hapto_ump::{
+    ChannelMessage, ChannelVoice, Downgrade, Event, EventList, MessageType, Midi1Message, Origin,
+    SysExJoin,
+};
 
-use super::{EVENTS, POINTS, QUEUES};
+use super::{EVENTS, POINTS, QUEUES, Registered};
 use crate::engine::{Arrivals, SYSEX_BYTES};
 use crate::info::NoteController;
 use crate::vst3::component::Buses;
@@ -75,6 +83,9 @@ pub(super) struct HostMidi {
     /// Each channel's proxy for each controller, at `channel *
     /// PER_CHANNEL + controller`, as `IMidiMapping` named them.
     proxies: Vec<Option<u32>>,
+    /// The registered controllers that `IMidiMapping2` maps to the plugin's
+    /// parameters on the first event bus.
+    registered: Vec<Registered>,
     /// The notes that a source sent under a host id, which the conversion of
     /// a note keeps.
     notes: Notes,
@@ -109,14 +120,17 @@ impl HostMidi {
     /// MIDI and declares the per-note controllers `declared`, and whose
     /// proxy for a channel's controller on its first event bus `proxy`
     /// returns, as a host asks `IMidiMapping`. Channels run from 0 to 15,
-    /// and controllers from 0 to 129, as VST3 numbers them.
+    /// and controllers from 0 to 129, as VST3 numbers them. `registered`
+    /// holds the registered controllers that `IMidiMapping2` lists.
     ///
     /// Thread: main.
     pub(super) fn new(
         groups: u8,
         declared: &'static [NoteController],
         proxy: impl Fn(i16, i16) -> Option<u32>,
+        mut registered: Vec<Registered>,
     ) -> HostMidi {
+        registered.retain(|mapped| mapped.bus == 0);
         let mut proxies = Vec::with_capacity(CHANNELS * PER_CHANNEL);
         for channel in 0..CHANNELS {
             for controller in 0..PER_CHANNEL {
@@ -128,6 +142,7 @@ impl HostMidi {
             declared,
             buses: Buses::of(groups),
             proxies,
+            registered,
             notes: Notes::new(),
             join: SysExJoin::with_room(SYSEX_BYTES),
             sysex: Vec::with_capacity(hapto_midi::BLOCK_SYSEX_BYTES),
@@ -245,6 +260,9 @@ impl HostMidi {
         }
         let sent_as_midi_1 = matches!(packet.origin, Origin::Midi1 | Origin::Midi1HighByte);
         if !sent_as_midi_1 {
+            if self.registered_controller(packet) {
+                return;
+            }
             match native(packet, &mut self.notes, self.declared) {
                 Some(Native::Event(event)) => {
                     self.event(event);
@@ -274,6 +292,29 @@ impl HostMidi {
         }
         let cannot = Downgrade::translate(packet, |midi_1| self.midi_1(&midi_1));
         self.count_dropped(cannot);
+    }
+
+    /// Moves the parameter that the plugin maps `packet`'s registered
+    /// controller to, and returns whether `packet` is a MIDI 2.0 registered
+    /// controller that the plugin maps.
+    fn registered_controller(&mut self, packet: &Event) -> bool {
+        let Some(ChannelVoice {
+            channel,
+            message: ChannelMessage::RegisteredController { bank, index, value },
+            ..
+        }) = packet.channel_voice()
+        else {
+            return false;
+        };
+        let mapped = self
+            .registered
+            .iter()
+            .find(|mapped| (mapped.channel, mapped.bank, mapped.index) == (channel, bank, index));
+        let Some(&Registered { id, .. }) = mapped else {
+            return false;
+        };
+        self.point(id, packet.offset, unit_of_32(value));
+        true
     }
 
     /// Reads a MIDI 1.0 packet, which the Default Translation made.

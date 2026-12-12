@@ -1,13 +1,15 @@
-//! How a host maps its MIDI controllers to the proxies. `IMidiMapping` and
-//! `IMidiMapping2` list them, and `IMidiLearn2` receives each controller that
-//! the host reports as it plays, so the pool can carry a MIDI 2.0 controller
-//! for learn.
+//! How a host maps its MIDI controllers to the proxies and to the plugin's
+//! own parameters. `IMidiMapping` and `IMidiMapping2` list them, and
+//! `IMidiLearn2` receives each controller that the host reports as it plays,
+//! so the pool can carry a MIDI 2.0 controller for learn.
 //!
 //! Cubase asks only `IMidiMapping2` when a plugin has it, so the grid is
-//! listed through both. A host reads the lists at load, and again inside each
-//! `restartComponent(kMidiCCAssignmentChanged)`, which a tick sends after the
-//! pool changed. Its read of the MIDI 2.0 list frees the slots that the pool
-//! let go, since the host no longer sends to them.
+//! listed through both. Only `IMidiMapping2` can name a MIDI 2.0 controller,
+//! so it alone lists the registered controllers that the plugin ties to its
+//! parameters, which never change. A host reads the lists at load, and again
+//! inside each `restartComponent(kMidiCCAssignmentChanged)`, which a tick
+//! sends after the pool changed. Its read of the MIDI 2.0 list frees the
+//! slots that the pool let go, since the host no longer sends to them.
 
 use ::vst3::Steinberg::Vst::{
     BusDirections, BusDirections_, BusIndex, CtrlNumber, IMidiLearn2Trait, IMidiMapping2Trait,
@@ -19,12 +21,13 @@ use ::vst3::Steinberg::{
     int16, int32, kInternalError, kInvalidArgument, kNotInitialized, kResultFalse, kResultTrue,
     tresult, uint32,
 };
+use hapto_params::host_id;
 
 use super::Component;
 use super::expression::event_channel;
-use super::midi::{GRID, GridProxy};
+use super::midi::{CHANNELS, GRID, GridProxy};
 use super::pool::{Assignable, Reported};
-use crate::Plugin;
+use crate::{Plugin, RegisteredController};
 
 /// The proxies that carry a host's MIDI 1.0 controllers, one for each
 /// channel and controller on each group's event bus, as JUCE's wrapper maps
@@ -54,9 +57,10 @@ impl<P: Plugin> IMidiMappingTrait for Component<P> {
     }
 }
 
-/// Each group's grid as the list of MIDI 1.0 controllers, and the pool's
-/// bound proxies as the list of MIDI 2.0 controllers, each on its group's
-/// input bus. A plugin that takes no MIDI lists none, and none goes out.
+/// Each group's grid as the list of MIDI 1.0 controllers, and the plugin's
+/// registered controllers and the pool's bound proxies as the list of
+/// MIDI 2.0 controllers, each on its group's input bus. A plugin that takes
+/// no MIDI lists none, and none goes out.
 impl<P: Plugin> IMidiMapping2Trait for Component<P> {
     unsafe fn getNumMidi2ControllerAssignments(&self, direction: BusDirections) -> uint32 {
         self.guard(0, || count(&self.midi2_list(direction)))
@@ -156,21 +160,59 @@ impl<P: Plugin> IMidiLearn2Trait for Component<P> {
 }
 
 impl<P: Plugin> Component<P> {
-    /// Returns the list of MIDI 2.0 controllers in `direction`: each proxy
-    /// that the pool binds, on the input of a plugin that takes MIDI.
+    /// Returns the list of MIDI 2.0 controllers in `direction`, on the input
+    /// of a plugin that takes MIDI. The plugin's registered controllers come
+    /// first, which never change, and then each proxy that the pool binds.
     fn midi2_list(&self, direction: BusDirections) -> Vec<Midi2ControllerParamIDAssignment> {
         if !maps_input::<P>(direction) {
             return Vec::new();
         }
-        self.pool
+        let bound = self
+            .pool
             .bound()
             .map(|(proxy, controller)| Midi2ControllerParamIDAssignment {
                 pId: proxy.id(),
                 busIndex: int32::from(controller.group),
                 channel: controller.channel,
                 controller: controller.into(),
-            })
-            .collect()
+            });
+        registered_list::<P>().chain(bound).collect()
+    }
+}
+
+/// Returns plugin `P`'s registered controllers as MIDI 2.0 assignments, each
+/// to its parameter on every channel of each group that `P` takes, group by
+/// group and channel by channel.
+///
+/// The engine refused to build an instance whose keys name no parameter, so
+/// each key's host id is one of the plugin's parameters.
+fn registered_list<P: Plugin>() -> impl Iterator<Item = Midi2ControllerParamIDAssignment> {
+    let declared = P::INFO.registered_controllers;
+    let channels = (0..CHANNELS).filter_map(|channel| u8::try_from(channel).ok());
+    (0..P::INFO.midi_groups).flat_map(move |group| {
+        channels.clone().flat_map(move |channel| {
+            declared
+                .iter()
+                .map(move |tied| registered(tied, group, channel))
+        })
+    })
+}
+
+/// Returns the assignment of `tied` on `channel` of `group`'s bus.
+fn registered(
+    tied: &RegisteredController,
+    group: u8,
+    channel: u8,
+) -> Midi2ControllerParamIDAssignment {
+    Midi2ControllerParamIDAssignment {
+        pId: host_id(tied.key()),
+        busIndex: int32::from(group),
+        channel,
+        controller: Midi2Controller {
+            // Bit 7 of the first byte marks a registered controller.
+            byte1: 0x80 | tied.bank(),
+            byte2: tied.index(),
+        },
     }
 }
 

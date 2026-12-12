@@ -1,12 +1,13 @@
 //! Tests of what the VST3 test host makes of MIDI for a plugin: notes as
-//! events, controllers as points on the plugin's proxies, SysEx as data
+//! events, controllers as points on the plugin's proxies, a registered
+//! controller that the plugin maps as points on its parameter, SysEx as data
 //! events, and a count of what VST3 has no event for.
 
 use hapto_ump::{
     Attribute, Bank, ChannelMessage, ChannelVoice, Event, Midi1Message, Midi1Voice, Origin, SysEx7,
 };
 
-use super::super::{BusEvent, EVENTS, POINTS, QUEUES};
+use super::super::{BusEvent, EVENTS, POINTS, QUEUES, Registered};
 use super::HostMidi;
 use crate::engine::SYSEX_BYTES;
 
@@ -17,9 +18,12 @@ fn proxy(channel: i16, controller: i16) -> u32 {
 
 /// The translation for a plugin that maps a proxy to each controller.
 fn translation() -> HostMidi {
-    HostMidi::new(1, &[], |channel, controller| {
-        Some(proxy(channel, controller))
-    })
+    HostMidi::new(
+        1,
+        &[],
+        |channel, controller| Some(proxy(channel, controller)),
+        Vec::new(),
+    )
 }
 
 /// A MIDI 1.0 packet of `message` on `channel`, at `offset`.
@@ -361,6 +365,50 @@ fn an_rpn_and_an_nrpn_reach_the_proxies_of_the_four_controllers_that_carry_them(
 }
 
 #[test]
+fn a_registered_controller_that_the_plugin_maps_moves_its_parameter_with_all_32_bits() {
+    // The plugin maps registered controller 0x3D:0 on channel 2 of the first
+    // bus to parameter 7, and the second bus's to parameter 8.
+    let mapped = [0, 1].map(|bus| Registered {
+        bus,
+        channel: 2,
+        bank: 0x3D,
+        index: 0,
+        id: 7 + u32::try_from(bus).expect("small"),
+    });
+    let mut host = HostMidi::new(
+        1,
+        &[],
+        |channel, controller| Some(proxy(channel, controller)),
+        mapped.to_vec(),
+    );
+    let azimuth = |value| ChannelMessage::RegisteredController {
+        bank: 0x3D,
+        index: 0,
+        value,
+    };
+    let as_midi_1 = Event {
+        origin: Origin::Midi1,
+        ..midi2(3, 2, azimuth(0x8000_0000))
+    };
+    let midi = [
+        midi2(1, 2, azimuth(0x0FA2_3E89)),
+        // On a channel that the plugin doesn't map it on, and sent as
+        // MIDI 1.0, it goes to the proxies as an RPN.
+        midi2(2, 5, azimuth(0)),
+        as_midi_1,
+    ];
+    let (events, queues, dropped) = play(&mut host, &midi, &[]);
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(dropped, 0);
+    let unit = f64::from(0x0FA2_3E89_u32) / f64::from(u32::MAX);
+    assert!(queues.contains(&(7, vec![(1, unit)])), "{queues:?}");
+    assert!(queues.contains(&(proxy(5, 101), vec![(2, 0x3D as f64 / 127.0)])));
+    assert!(queues.contains(&(proxy(2, 101), vec![(3, 0x3D as f64 / 127.0)])));
+    // The parameter, and the two RPNs' four controllers.
+    assert_eq!(queues.len(), 9, "{queues:?}");
+}
+
+#[test]
 fn a_program_change_is_a_legacy_controller_event_and_its_bank_moves_the_bank_proxies() {
     let mut host = translation();
     let message = ChannelMessage::ProgramChange {
@@ -390,9 +438,12 @@ fn a_program_change_is_a_legacy_controller_event_and_its_bank_moves_the_bank_pro
 
 #[test]
 fn what_vst3_has_no_event_for_is_counted_and_a_clock_or_a_utility_message_is_not() {
-    let mut host = HostMidi::new(1, &[], |channel, controller| {
-        (controller != 3).then(|| proxy(channel, controller))
-    });
+    let mut host = HostMidi::new(
+        1,
+        &[],
+        |channel, controller| (controller != 3).then(|| proxy(channel, controller)),
+        Vec::new(),
+    );
     let second_group = Midi1Voice {
         group: 1,
         channel: 0,

@@ -48,6 +48,7 @@ mod learn;
 mod midi;
 mod midi_out;
 mod note_controllers;
+mod registered;
 mod run_loop;
 mod told;
 
@@ -210,6 +211,7 @@ impl Plugin for Probe {
         midi_output: false,
         midi_groups: 1,
         note_controllers: &[],
+        registered_controllers: &[],
     };
     type Params = Table;
     type Processor = ProbeProcessor;
@@ -838,6 +840,7 @@ impl<const INPUTS: usize, const OUTPUTS: usize> Plugin for Shaped<INPUTS, OUTPUT
         midi_output: false,
         midi_groups: 1,
         note_controllers: &[],
+        registered_controllers: &[],
     };
     type Params = Table;
     type Processor = ShapedProcessor;
@@ -886,6 +889,7 @@ impl<R: Processor<Layout = Stereo> + Default, const SENDS: bool> Plugin for Send
         midi_output: SENDS,
         midi_groups: 1,
         note_controllers: &[],
+        registered_controllers: &[],
     };
     type Params = ();
     type Processor = R;

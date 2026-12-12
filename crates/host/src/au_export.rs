@@ -14,9 +14,11 @@
 /// everywhere needs no `cfg` on the system for this line.
 ///
 /// On every system it refuses to build for a plugin whose
-/// [`midi_groups`](crate::PluginInfo::midi_groups) or
-/// [`note_controllers`](crate::PluginInfo::note_controllers) break their
-/// fields' rules. On macOS it also refuses to build for:
+/// [`midi_groups`](crate::PluginInfo::midi_groups),
+/// [`note_controllers`](crate::PluginInfo::note_controllers) or
+/// [`registered_controllers`](crate::PluginInfo::registered_controllers)
+/// break the rules that their fields give for the build. On macOS it also
+/// refuses to build for:
 ///
 /// - A crate built with `panic = "abort"`, under which a panic ends the host.
 /// - An effect with no layout that has inputs, because Logic and `auval`

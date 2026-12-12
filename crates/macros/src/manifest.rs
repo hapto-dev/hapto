@@ -94,13 +94,15 @@ pub(crate) fn expand(input: Tokens) -> syn::Result<Tokens> {
 ///   that layout's own width, so only a processor in `AnyLayout` lists any.
 /// - `midi_groups`, 1, because most plugins take one group of MIDI or none,
 ///   and a plugin that takes none declares 1.
-/// - `note_controllers`, an empty list, because most plugins read no
-///   per-note controller.
-fn defaults() -> [(&'static str, Tokens); 3] {
+/// - `note_controllers` and `registered_controllers`, empty lists, because
+///   most plugins read no per-note controller and tie no registered
+///   controller to a parameter.
+fn defaults() -> [(&'static str, Tokens); 4] {
     [
         ("layouts", quote! { &[] }),
         ("midi_groups", quote! { 1 }),
         ("note_controllers", quote! { &[] }),
+        ("registered_controllers", quote! { &[] }),
     ]
 }
 
@@ -778,20 +780,27 @@ category = "effect"
             midi_input: true,
             midi_groups: 4,
             note_controllers: &[NoteController::registered(12)],
+            registered_controllers: &[RegisteredController::new(0, 1, "fine")],
         };
         let reads: Punctuated<FieldValue, Token![,]> = syn::parse_quote! {
             midi_input: true,
-            note_controllers: &[NoteController::registered(12)],
+            registered_controllers: &[RegisteredController::new(0, 1, "fine")],
         };
         let left_out = |fields| left_out(fields).to_string();
         assert_eq!(
             left_out(&typed),
-            quote! { layouts: &[], midi_groups: 1, note_controllers: &[], }.to_string()
+            quote! {
+                layouts: &[],
+                midi_groups: 1,
+                note_controllers: &[],
+                registered_controllers: &[],
+            }
+            .to_string()
         );
         assert_eq!(left_out(&listed), "");
         assert_eq!(
             left_out(&reads),
-            quote! { layouts: &[], midi_groups: 1, }.to_string()
+            quote! { layouts: &[], midi_groups: 1, note_controllers: &[], }.to_string()
         );
     }
 
