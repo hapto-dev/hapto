@@ -2835,21 +2835,19 @@ in "s", is still accepted.
 
 [The decision](decisions.md#d146-the-midi-ci-crate)
 
-Planned on 2026-12-11, when the owner started MIDI-CI with full support for
-the piano, drum and orchestral profiles in view. The owner wants an
-implementation complete enough to serve as a reference, because DAW makers
-building MIDI-CI support have few plugins to test against. A survey of JUCE
-8.0.12's `juce_midi_ci` set the comparison in the decision's alternatives. The
-owner chose, all as recommended:
+Planned on 2026-12-11, with full support for the piano, drum and orchestral
+profiles in view. The aim is an implementation complete enough to serve as a
+reference, because DAW makers building MIDI-CI support have few plugins to
+test against. A survey of JUCE 8.0.12's `juce_midi_ci` was part of the plan.
+One owner chose these, and the other has not confirmed them:
 
 - `serde_json` and `miniz_oxide` behind a `pe` feature, in place of a JSON
   parser and zlib written in the crate.
 - Each profile's wire formats in `hapto-ci`, with the receiver's logic left in
   the plugin, in place of a crate for profiles now.
 
-The rest of the shape came with the plan that the owner approved the same
-day. Reading the specifications found errors in them. Among them, M2-101's
-version byte names bit 7 among its reserved bits, M2-125 gives three lengths
+The rest of the shape came with the plan of the same day. Reading the
+specifications found errors in them. Among them, M2-125 gives three lengths
 for its details reply, and M2-117 declares `requireId`, which M2-103 doesn't
 define.
 
@@ -2857,22 +2855,24 @@ define.
 
 [The decision](decisions.md#d147-the-profiles-a-plugin-offers)
 
-Planned on 2026-12-11 with D146. The owner chose `Processor::profile`, called
-before `process`, in place of a message of Hapto's in `block.midi` or a change
-that each plugin forwards itself. The rest came with the plan that the owner
-approved the same day. The research found that the piano's details reply
-(M2-126, target 0x40) depends on the instrument that a plugin has loaded, and
-that the drum map's (M2-125) changes with a program, so the engine reads
-details at each tick, as it reads the offer.
+Planned on 2026-12-11 with D146. `Processor::profile`, called before
+`process`, was chosen in place of a message of Hapto's in `block.midi` or a
+change that each plugin forwards itself, and the rest came with the plan of
+the same day. One owner chose them, and the other has not confirmed them. The
+research found that the Piano Profile's details reply (M2-126, target 0x40)
+depends on the instrument that a plugin has loaded, and that the drum map's
+(M2-125) changes with a program, so the engine reads details at each tick, as
+it reads the offer.
 
 ### D148. The dev host as a MIDI-CI initiator
 
 [The decision](decisions.md#d148-the-dev-host-as-a-midi-ci-initiator)
 
-Planned on 2026-12-11 with D146. The owner chose to keep in-band answering out
-of VST3 plugins, with a switch in the dev host for experiments, in place of a
-switch that each plugin may turn on. The settings window's MIDI-CI tab, marked
-planned since 2026-11-18, becomes the initiator.
+Planned on 2026-12-11 with D146. In-band answering stays out of VST3 plugins,
+with a switch in the dev host for experiments, in place of a switch that each
+plugin may turn on. One owner chose that, and the other has not confirmed it.
+The settings window's MIDI-CI tab, marked planned since 2026-11-18, becomes
+the initiator.
 
 ## Rules
 
