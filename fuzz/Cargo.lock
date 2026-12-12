@@ -122,10 +122,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hapto-ci"
+version = "0.1.0"
+
+[[package]]
 name = "hapto-fuzz"
 version = "0.0.0"
 dependencies = [
  "hapto-bridge",
+ "hapto-ci",
  "hapto-host",
  "hapto-midi",
  "hapto-params",

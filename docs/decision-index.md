@@ -2140,7 +2140,14 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d146-the-midi-ci-crate)
 
-- no code site
+- `crates/ci/src/lib.rs`: module
+- `crates/ci/src/message.rs`: `Message`, `Body`, `Header`, `ReadError`, `WriteError`, `VERSION`
+- `crates/ci/src/read.rs`: module, `Message::read`
+- `crates/ci/src/write.rs`: module, `Message::write`, `Message::wire_len`
+- `crates/ci/src/profile.rs`: `ProfileId`, `ProfileIds`
+- test `crates/ci/tests/messages.rs`: module, `every_message_round_trips_at_version_2`, `every_message_round_trips_at_version_1_without_version_2_s_fields`, `a_later_minor_version_reads_with_the_fields_this_crate_knows`, `every_message_cut_short_is_malformed`
+- test `crates/ci/tests/properties.rs`: module, `whatever_reads_writes_back_and_reads_the_same`
+- test `crates/ci/tests/alloc_gate.rs`: `reading_and_writing_every_message_does_not_allocate`
 
 ### D147. The profiles a plugin offers
 

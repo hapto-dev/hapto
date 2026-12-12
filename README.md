@@ -49,7 +49,7 @@ export together. Read it first, then the crate overviews it links.
 ## Layout
 
 The Rust crates are in `crates/`: the core (`params`, `undo`, `session`,
-`learn`, `ump`, `midi`, `audio`), the parameters' derives and the manifest
+`learn`, `ump`, `ci`, `midi`, `audio`), the parameters' derives and the manifest
 reader (`macros`), a plugin's build script (`build`), the
 [exporters](docs/glossary.md#exporter) (`host`), the page protocol (`bridge`),
 the page in a plugin's window (`webview`), a plugin as an app of its own

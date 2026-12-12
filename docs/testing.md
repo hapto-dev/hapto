@@ -126,7 +126,7 @@ real-time sanitizer, which needs Linux.
 | `JUCE adapter` (Windows, started by hand) | The example EQ's VST3 build through the adapter passes the Steinberg validator, built from the VST3 SDK at the pinned commit, as the native `plugin validators` lane passes Hapto's own. Open: no lane runs MIDI through the adapter's own code, its SysEx split and join among it; the C interface's tests stand in for the plugin's side, and the MIDI probe built through the adapter checks it in a real host by hand. |
 | Nightly: `miri` | `hapto-host`'s tests, on Linux and on Windows, the core crates' unit tests and some integration tests find no undefined behaviour under Stacked Borrows and Tree Borrows (see [Miri](#miri)). |
 | Nightly: `rtsan` (Linux) | A canary that allocates inside a marked call aborts, and the allocation gates and the gate matrix pass under RealtimeSanitizer. See [Real-time sanitizer](#real-time-sanitizer). |
-| Nightly: `fuzz` | Each of six `cargo-fuzz` targets ran ten minutes with no crash, no panic and no broken fixpoint (see [Fuzzing](#fuzzing)). |
+| Nightly: `fuzz` | Each of seven `cargo-fuzz` targets ran ten minutes with no crash, no panic and no broken fixpoint (see [Fuzzing](#fuzzing)). |
 | Nightly: `soak` (Linux, Windows) | The matrix's conditions, drawn at random for 30 minutes, with random parameter moves, produced no allocation, fault, NaN, denormal or drift from the processor driven directly. |
 | Weekly: `soak` | The same for 3 hours. |
 
@@ -873,7 +873,7 @@ exporter's save and load.
 
 ## Fuzzing
 
-`fuzz/` (outside the Cargo workspace; it needs a nightly compiler) holds six
+`fuzz/` (outside the Cargo workspace; it needs a nightly compiler) holds seven
 `cargo-fuzz` targets, one per input boundary:
 
 - `ump_packets`: splitting a stream, decoding each voice message and encoding
@@ -885,7 +885,9 @@ exporter's save and load.
 - `page_message`: the page's JSON;
 - `saved_block`: a load of arbitrary bytes, then a save that must load back and
   save the same bytes;
-- `cabi_state`: the same through the C interface's state calls.
+- `cabi_state`: the same through the C interface's state calls;
+- `ci_messages`: a MIDI-CI message read from arbitrary bytes, written back and
+  read again as the same message.
 
 The seeds in `fuzz/corpus/` are real messages, saved blocks and hostile
 variants. The nightly lane starts from them plus the corpus earlier runs grew.

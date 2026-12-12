@@ -9,7 +9,7 @@ that a C interface drives. A UI is one React page in a WebView, talking to Rust
 through a transport the page does not choose.
 
 Three [tiers](docs/glossary.md#tier), dependencies pointing down only. The core
-is `params`, `undo`, `session`, `learn`, `ump`, `midi` and `audio`. The
+is `params`, `undo`, `session`, `learn`, `ump`, `ci`, `midi` and `audio`. The
 projections are `bridge` (the page) and `host` (plugin formats). Shells (a
 plugin crate, the JUCE adapter) sit on top and may depend on both. Each rule
 below links the entry of [the decision record](docs/decisions.md) that says why
@@ -59,6 +59,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   way in (`upgrade.rs`) and down on the way out (`downgrade.rs`), and
   `scale.rs` moves values between the two protocols' widths. A device's MIDI
   1.0 byte stream becomes packets, and packets bytes, in `bytes.rs`.
+- `crates/ci`: MIDI-CI's messages, every one that MIDI-CI v1.2 defines, read
+  from a SysEx's bytes (`read.rs`) and written back (`write.rs`), with the
+  header's types beside them (`muid.rs`, `address.rs`). It builds without
+  `std`, depends on nothing, and reads without allocating.
 - `crates/midi`: MIDI in musicians' terms: the values a message carries,
   each its own type (`values.rs`), the messages (`message.rs`), the decoder
   that reads packets into them (`decoder.rs`), a block's MIDI in and out,

@@ -47,6 +47,7 @@ LAYERS = {
     "hapto-build": 0,
     "hapto-params": 1,
     "hapto-ump": 1,
+    "hapto-ci": 1,
     "hapto-audio": 1,
     "hapto-undo": 2,
     "hapto-session": 2,

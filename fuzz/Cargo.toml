@@ -23,6 +23,7 @@ name = "hapto_fuzz"
 [dependencies]
 libfuzzer-sys = "0.4"
 hapto-ump = { path = "../crates/ump" }
+hapto-ci = { path = "../crates/ci" }
 hapto-midi = { path = "../crates/midi" }
 hapto-bridge = { path = "../crates/bridge" }
 hapto-host = { path = "../crates/host", features = ["cabi", "test-host"] }
@@ -68,6 +69,13 @@ bench = false
 [[bin]]
 name = "cabi_state"
 path = "fuzz_targets/cabi_state.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ci_messages"
+path = "fuzz_targets/ci_messages.rs"
 test = false
 doc = false
 bench = false

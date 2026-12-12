@@ -17,7 +17,7 @@ publish = false
 #   0  hapto-testkit (test tools), hapto-macros (the parameters' derives,
 #      `#[commands]` and `manifest_info!`), hapto-build (a plugin's build
 #      script, which builds its page in)
-#   1  hapto-params, hapto-ump, hapto-audio
+#   1  hapto-params, hapto-ump, hapto-audio, hapto-ci (MIDI-CI's messages)
 #   2  hapto-undo, hapto-session, hapto-midi (MIDI in musicians' terms)
 #   3  hapto-learn (the core's top), hapto-bridge (the page)
 #   4  hapto-host (plugin formats), hapto-midi-devices (the computer's MIDI

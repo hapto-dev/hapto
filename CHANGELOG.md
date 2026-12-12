@@ -387,6 +387,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   `hertz`, `milliseconds` and `decibels`, each with its parse, and
   `hapto_midi` has `key_name` and `parse_key_name`. The Audio Units test host
   has `text` and `parse`.
+- `hapto-ci`, a core crate that reads and writes every MIDI-CI v1.2 message,
+  from Discovery to Property Exchange and Process Inquiry. A `Message` holds
+  the header's fields and a `Body` with a variant for each message. Reading
+  allocates nothing, and the crate builds without `std`. Nothing in Hapto
+  answers MIDI-CI with it yet.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
   as a host does, with notes as events, controllers, channel pressure and the
