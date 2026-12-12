@@ -2136,6 +2136,24 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi/tests/tracker.rs`: module, `the_events_alone_tell_which_notes_are_held`, `a_key_comes_up_under_a_pedal_and_its_note_is_released_when_the_pedal_does`, `all_notes_off_brings_each_key_up_and_releases_the_notes_that_no_pedal_holds`, `a_full_tracker_cuts_a_released_note_then_a_pedal_held_one_then_the_oldest`, `a_key_struck_again_in_a_full_tracker_cuts_the_note_that_it_releases`, `a_mono_synth_goes_back_to_the_newest_note_held_or_to_the_lowest`, `the_notes_held_come_oldest_first_and_newest_first_from_the_back`, `notes_that_a_host_names_the_same_have_ids_of_their_own`, `an_id_never_finds_the_note_that_took_its_place`, `a_released_note_follows_its_controllers_until_the_plugin_drops_it`, `all_sound_off_cuts_the_channel_s_notes_held_and_released`, `a_reset_drops_every_note_and_keeps_what_a_sender_sets_once`, `the_sustain_pedal_furthest_down_on_any_channel_lifts_every_key_s_damper`, `a_key_s_damper_is_off_its_string_while_the_key_is_down`, `a_key_with_two_notes_keeps_its_damper_off_until_both_keys_come_up`, `the_sostenuto_pedal_keeps_off_the_dampers_of_the_keys_that_it_holds`, `a_zone_change_drops_the_dampers_that_a_master_s_sostenuto_pedal_held`
 - test `crates/midi/tests/alloc_gate.rs`: `tracking_notes_does_not_allocate`
 
+### D146. The MIDI-CI crate
+
+[Record section](decisions.md#d146-the-midi-ci-crate)
+
+- no code site
+
+### D147. The profiles a plugin offers
+
+[Record section](decisions.md#d147-the-profiles-a-plugin-offers)
+
+- no code site
+
+### D148. The dev host as a MIDI-CI initiator
+
+[Record section](decisions.md#d148-the-dev-host-as-a-midi-ci-initiator)
+
+- no code site
+
 ## Parameters
 
 ### P1. One store per parameter
