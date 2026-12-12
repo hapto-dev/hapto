@@ -34,6 +34,7 @@ hapto-undo = { path = "crates/undo" }
 hapto-session = { path = "crates/session" }
 hapto-learn = { path = "crates/learn" }
 hapto-ump = { path = "crates/ump" }
+hapto-ci = { path = "crates/ci" }
 hapto-midi = { path = "crates/midi" }
 hapto-audio = { path = "crates/audio" }
 hapto-host = { path = "crates/host" }

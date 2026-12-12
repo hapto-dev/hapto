@@ -21,6 +21,8 @@ id = "dev.hapto.midi-probe"
 vst3-class-id = "b8d2180f-d1b4-41e3-95fa-ff761806c582"
 au-codes = { subtype = "SmPr", manufacturer = "Hapt" }
 category = "instrument"
+# The research and development ID, which no product ships with.
+midi-ci = { manufacturer = [0x7D], family = 0x48, model = 1 }
 
 [lib]
 # The cdylib is the VST3 module, and on macOS the Audio Unit's module as
@@ -51,6 +53,8 @@ hapto-standalone = { workspace = true, optional = true }
 hapto-host = { workspace = true, features = ["cabi", "test-host"] }
 # The JUCE settings' drift gate (`tests/juce_settings.rs`).
 hapto-testkit.workspace = true
+# The MIDI-CI test's SysEx, split into packets and joined again.
+hapto-ump.workspace = true
 
 [lints]
 workspace = true

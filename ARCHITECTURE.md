@@ -113,7 +113,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   plugin hands its processor a value while that plays, such as a sample that a
   worker loaded, through a [handoff](docs/glossary.md#handoff) (`handoff.rs`).
   The MIDI that a plugin sends to its own processor goes through a
-  `MidiSender` (`midi_sender.rs`), and waits for the next block.
+  `MidiSender` (`midi_sender.rs`), and waits for the next block. For a plugin
+  that names a MIDI-CI identity, `engine/midi_ci.rs` holds the queues that
+  carry MIDI-CI's SysEx to the main thread and the replies and the profiles'
+  changes back, and the responder that the tick runs.
   The values that its page shows are the fields of a struct that the plugin
   names (`values.rs`), and `typescript.rs` writes the page's bindings, the
   types of the commands and values, the remaps' keys and the hooks bound to
@@ -271,6 +274,10 @@ Read these in order to change what happens to a block.
    block of no frames, such as a VST3 host's flush, plays nothing, and its
    MIDI is upgraded and kept in the activation for the next block with frames
    to play at its first frame, ahead of that block's own.
+   For a plugin that names a MIDI-CI identity, in a format that replies
+   in-band, the engine first takes each MIDI-CI SysEx out of the block's
+   MIDI and queues it for the tick (`engine/midi_ci.rs`), so neither learn
+   nor the processor reads it.
    When the plugin's parts have learn on, learn's audio side, which the
    activation took through the parts' `Driver`, runs once over the block's
    MIDI, so learned writes land before the processor reads. A learned write to
@@ -283,7 +290,9 @@ Read these in order to change what happens to a block.
    the activation's `MidiList` (`crates/midi`), and `pieces` calls
    `Processor::process` with a `Block` (`crates/host/src/audio.rs`) in
    [pieces](docs/glossary.md#piece) of at most the activation's `max_frames`,
-   each with its share of the messages as `block.midi`.
+   each with its share of the messages as `block.midi`. The responder's
+   replies go out first, at frame 0, and each change to the plugin's profiles
+   reaches `Processor::profile` before the first piece.
    `Channels::run` (`boundary/channels.rs`) builds each piece's channels in
    place, and `pieces` lends them to the processor as `Audio` in its
    layout. Channel `c` is the host's output buffer `c` when that overlaps no
@@ -338,8 +347,10 @@ like. `QUEUES` says whether the host sends automation as queues with each
 block. VST3 does, and the C interface and Audio Units don't.
 `ACTIVATION_TELLS_LATENCY` says whether the host reads the latency as an
 activation returns. `READS_ARTICULATIONS` says whether the host reads which
-orchestral articulations the plugin plays, which only VST3's does. The engine
-is generic over the trait, so one engine serves every shell.
+orchestral articulations the plugin plays, which only VST3's does.
+`ANSWERS_MIDI_CI` says whether the engine replies to MIDI-CI for the plugin
+in-band, which only the C interface's host lets it do so far. The engine is
+generic over the trait, so one engine serves every shell.
 
 | Host's call | VST3 (`vst3/component.rs`; the controller half in `vst3/component/controller.rs`) | C interface (`cabi/mod.rs`) | Audio Units (`au/selectors.rs`) | Standalone (`standalone.rs`) | `Engine` method |
 | --- | --- | --- | --- | --- | --- |
@@ -446,7 +457,8 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   first block. A tick, about 60 times a second, takes the plugin's live
   values, ticks the instance's parts, then runs the page's calls and the
   closures that the plugin's handles
-  sent, then calls `Plugin::idle`, then tells the host of the plugin's
+  sent, then calls `Plugin::idle`, then replies to MIDI-CI for a plugin that
+  names an identity, then tells the host of the plugin's
   [edits](docs/glossary.md#edit) and of state it does not list that changed,
   then ticks each open editor ([a plugin's editor][editor]); no editor runs a
   timer of its own. A page's messages arrive on this thread too, from its
@@ -504,12 +516,11 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 ## Decided, not built
 
 - The JUCE adapter's own editor, which brings the page to AU hosts.
-- MIDI-CI in the plugin: `hapto-ci`'s responder will reply in-band wherever a
-  host passes SysEx to the plugin, which is the standalone app, the C
-  interface, CLAP and Audio Units. A VST3 host speaks MIDI-CI for the plugin,
-  which states what it supports through VST3's interfaces. A plugin offers its
-  profiles through `Plugin::profiles` and names its own SysEx ID, and the dev
-  host tests it as an initiator.
+- MIDI-CI in the other formats: the engine replies in-band through the C
+  interface. The standalone app will once it pairs each input with its
+  output, and CLAP and Audio Units once their exporters send MIDI out. A VST3
+  host speaks MIDI-CI for the plugin, which states what it supports through
+  VST3's interfaces, and the dev host tests a plugin as an initiator.
 - Learn into a plain value: its target writes with `Origin::Learn` and opens
   no gesture, so a learned value is never an undo step and the target's
   `held` is `Value::gesture_open`. Hapto has no ready-made target for one.

@@ -291,8 +291,12 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/read.rs`: module, `Message::read`
 - `crates/ci/src/responder.rs`: `Responder`, `Responder::receive`, `Responder::invalidate`
 - test `crates/ci/tests/messages.rs`: `a_muid_keeps_its_edges`
+- `crates/host/src/engine/midi_ci.rs`: module, `CiQueues`, `take_ci`
+- `crates/host/src/engine/mod.rs`: `HostLink::ANSWERS_MIDI_CI`
 - test `crates/ci/tests/responder.rs`: `a_collision_before_the_muid_is_used_takes_a_new_one_and_replies_with_it`, `a_collision_after_the_muid_is_used_invalidates_it_from_the_new_one`, `an_echo_and_a_message_for_another_device_get_no_reply`, `an_invalidate_muid_for_the_responder_takes_a_new_one_without_a_reply`, `a_device_that_shuts_down_invalidates_its_muid`
+- test `crates/host/tests/midi_ci.rs`: `a_plugin_without_an_identity_hears_midi_ci_as_any_sysex`
 - test `crates/learn/tests/dispatch.rs`: `every_packet_reaches_the_processor_untouched_and_in_order`
+- test `examples/midi-probe/tests/midi_ci.rs`: module, `the_probe_passes_every_check_of_the_conformance_suite`
 
 ### D25. The SysEx manufacturer ID
 
@@ -2173,7 +2177,13 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d147-the-profiles-a-plugin-offers)
 
-- no code site
+- `crates/host/src/plugin.rs`: `Plugin::profiles`, `Plugin::set_profile`, `Plugin::profile_details`, `Plugin::profile_data`, `Processor::profile`
+- `crates/host/src/engine/midi_ci.rs`: `CiMain`, `CiMain::tick`
+- `crates/host/src/cabi/juce.rs`: `juce_settings`
+- `examples/midi-probe/src/lib.rs`: `MidiProbe`
+- test `crates/host/tests/midi_ci.rs`: module, `the_processor_hears_each_change_and_the_replies_leave_a_plugin_that_sends_no_midi`, `the_juce_adapter_says_that_a_plugin_with_an_identity_sends_midi`
+- test `crates/host/tests/alloc_gate.rs`: `midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate`
+- test `examples/midi-probe/tests/midi_ci.rs`: `an_initiator_finds_the_probe_and_turns_its_profile_off_and_on`
 
 ### D148. The dev host as a MIDI-CI initiator
 

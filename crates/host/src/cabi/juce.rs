@@ -88,10 +88,13 @@ pub fn juce_settings<P: Plugin>(source: &str) -> String {
         "set(HAPTO_PLUGIN_MIDI_INPUT {})",
         flag(info.midi_input)
     );
+    // The engine sends MIDI-CI's replies for a plugin that names an identity
+    // and takes MIDI, though the plugin sends no MIDI of its own.
+    let replies = P::MIDI_CI.is_some() && info.midi_input;
     let _ = writeln!(
         out,
         "set(HAPTO_PLUGIN_MIDI_OUTPUT {})",
-        flag(info.midi_output)
+        flag(info.midi_output || replies)
     );
     let categories: Vec<String> = info
         .vst3_categories()

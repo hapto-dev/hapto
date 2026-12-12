@@ -92,13 +92,6 @@ impl<const ROOM: usize> Queue<ROOM> {
 
     /// Adds a packet, or drops and counts it if the queue is full. Any
     /// thread.
-    #[cfg_attr(
-        not(any(hapto_au, test)),
-        expect(
-            dead_code,
-            reason = "only the Audio Units exporter pushes one packet at a time"
-        )
-    )]
     pub(crate) fn push(&self, packet: Timed) {
         if !self.push_whole(&[packet]) {
             self.dropped.fetch_add(1, Ordering::Relaxed);

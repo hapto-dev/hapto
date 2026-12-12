@@ -14,6 +14,7 @@ mod automation;
 mod blocks;
 #[cfg(hapto_editor)]
 mod editor;
+mod midi_ci;
 #[cfg(hapto_exporter)]
 pub(crate) mod module;
 mod process;
@@ -53,6 +54,7 @@ pub(crate) use automation::Points;
 use blocks::Blocks;
 #[cfg(hapto_editor)]
 pub(crate) use editor::{EditorSlot, Opened};
+use midi_ci::{CiMain, CiQueues};
 #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
 pub(crate) use process::Arrivals;
 #[cfg(hapto_hosted)]
@@ -190,6 +192,12 @@ pub(crate) trait HostLink: Clone + 'static {
     /// plays, so the engine reads them at creation and at each tick. Only
     /// VST3 has a call for it.
     const READS_ARTICULATIONS: bool;
+
+    /// Whether the engine replies to MIDI-CI for the plugin in-band: the
+    /// host passes the plugin SysEx and sends the SysEx that it sends back.
+    /// A host that speaks MIDI-CI for its plugins, as a VST3 host does,
+    /// would meet a second responder with a MUID of its own on its port.
+    const ANSWERS_MIDI_CI: bool;
 
     /// Tells the host of one edit.
     fn tell(&self, set: &ParamSet, event: HostEvent);
@@ -340,6 +348,9 @@ pub(crate) struct Main<P: Plugin, H> {
     /// them, so a tick allocates nothing, and a panic partway through a
     /// read leaves the kept ones whole.
     fresh: RefCell<Played>,
+    /// The responder and the profiles that the processor last heard of, for
+    /// a plugin with a MIDI-CI identity that takes MIDI.
+    ci: RefCell<Option<CiMain>>,
     /// Inside a tick: a release from one of the host's callbacks then
     /// leaks the engine, since the tick is still using it.
     ticking: Cell<bool>,
@@ -504,6 +515,9 @@ pub(crate) struct Engine<P: Plugin, H> {
     /// The MIDI that the plugin sent to its own processor, which waits for
     /// the next block.
     midi_inbox: Arc<MidiInbox>,
+    /// The queues of MIDI-CI between the threads, for a plugin with an
+    /// identity that takes MIDI. Each activation's audio side holds a clone.
+    ci: Option<Arc<CiQueues>>,
     audio: AudioSlot<Option<Active<P::Processor>>>,
     main: MainThread<Main<P, H>>,
 }
@@ -559,7 +573,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             // are `Send` (the bounds above), so the plugin holds no `Parts`,
             // which are not. So are the event drain, the upgrade kept between
             // activations, the articulations last told, the room that a tick
-            // reads them into, and the `Cell`s and `RefCell`s around them.
+            // reads them into, the MIDI-CI responder and the profiles last
+            // told, and the `Cell`s and `RefCell`s around them.
             // Everything that is not, the parts'
             // driver, the editor's parts, the timer slot and the editors, is
             // in `on_thread`, which is `None` here and stays so:
@@ -603,10 +618,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let answers = Answers::new(layout, &plugin);
         let mut played = played_room::<P, H>();
         read_articulations(&plugin, &mut played);
+        let ci = CiQueues::of::<P>(H::ANSWERS_MIDI_CI).map(Arc::new);
+        let ci_main = ci.as_deref().map(|queues| CiMain::new(&plugin, queues));
         let main = Main {
             reported: Cell::new(answers.latency.load(Ordering::Acquire)),
             articulations: RefCell::new(played.clone()),
             fresh: RefCell::new(played),
+            ci: RefCell::new(ci_main),
             plugin: RefCell::new(plugin),
             drain: RefCell::new(drain),
             host: RefCell::new(host),
@@ -646,6 +664,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             automation: AudioSlot::new(automation),
             mailbox,
             midi_inbox,
+            ci,
             audio: AudioSlot::new(None),
             main: bind(main),
         });
@@ -879,9 +898,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         if let Some(on_thread) = &main.on_thread {
             self.guard((), || on_thread.driver.tick_parts());
         }
-        let mut audio = Active::new(&mut *plugin, setup, layout, |midi| {
-            if midi { MAX_EVENTS } else { 0 }
-        });
+        let mut audio = Active::new(
+            &mut *plugin,
+            setup,
+            layout,
+            |midi| if midi { MAX_EVENTS } else { 0 },
+            self.ci.clone(),
+        );
         // Inside the plugin's borrow, so none of its methods holds learn's
         // guard, which would make the take panic.
         audio.learn = main
@@ -1000,6 +1023,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 plugin.idle();
                 // After the plugin's idle too, which may declare.
                 self.record_saved_faults();
+                // After the plugin's idle, so the profiles that idle changed
+                // are reported in this tick.
+                self.tick_ci(main, &mut *plugin);
             }
             // A host's callback into the plugin from inside one of its own:
             // the next tick runs instead.
@@ -1008,6 +1034,18 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.tell_host(main);
         #[cfg(hapto_editor)]
         self.tick_editors(main);
+    }
+
+    /// Replies to the MIDI-CI that came since the last tick and hands what
+    /// changed in the plugin's profiles to the processor's queue, for a
+    /// plugin with a MIDI-CI identity. Inside the plugin's borrow.
+    fn tick_ci(&self, main: &Main<P, H>, plugin: &mut P) {
+        let (Some(queues), Ok(mut ci)) = (self.ci.as_deref(), main.ci.try_borrow_mut()) else {
+            return;
+        };
+        if let Some(ci) = ci.as_mut() {
+            ci.tick(plugin, queues);
+        }
     }
 
     /// Runs the closures that the plugin's handles sent, each panic that

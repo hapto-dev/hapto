@@ -145,6 +145,7 @@ name = "hapto-host"
 version = "0.1.0"
 dependencies = [
  "hapto-audio",
+ "hapto-ci",
  "hapto-learn",
  "hapto-macros",
  "hapto-midi",

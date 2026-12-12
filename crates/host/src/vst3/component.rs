@@ -103,6 +103,9 @@ impl HostLink for Handler {
     const QUEUES: bool = true;
     /// The host reads them through `NoteOnOrchestralArticulation::IInfo`.
     const READS_ARTICULATIONS: bool = true;
+    // A VST3 host speaks MIDI-CI for its plugins, which state what they
+    // support through VST3's interfaces instead.
+    const ANSWERS_MIDI_CI: bool = false;
 
     fn tell(&self, set: &ParamSet, event: HostEvent) {
         // SAFETY: `self` holds a reference, so the host's handler is alive.

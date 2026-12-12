@@ -46,6 +46,9 @@ impl HostLink for Link {
     const ACTIVATION_TELLS_LATENCY: bool = true;
     const QUEUES: bool = false;
     const READS_ARTICULATIONS: bool = false;
+    // The app sends a plugin's MIDI to every output, so a reply waits for
+    // the app to pair each input with its output.
+    const ANSWERS_MIDI_CI: bool = false;
 
     fn tell(&self, _set: &ParamSet, _event: HostEvent) {}
 

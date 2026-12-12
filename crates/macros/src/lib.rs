@@ -140,6 +140,22 @@ pub fn manifest_info(input: TokenStream) -> TokenStream {
     }
 }
 
+/// Writes a plugin's MIDI-CI identity, an `Option<hapto_host::ci::Identity>`,
+/// from the `midi-ci` key of its manifest's `[package.metadata.hapto]`.
+///
+/// Documented, with an example, as `hapto_host::midi_ci`.
+#[cfg(feature = "manifest")]
+#[proc_macro]
+pub fn midi_ci(input: TokenStream) -> TokenStream {
+    match manifest::midi_ci::expand(input.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(error) => {
+            let errors = error.to_compile_error();
+            quote! { { #errors ::core::unreachable!() } }.into()
+        }
+    }
+}
+
 /// The `impl Params` for `input`, or every mistake found in it.
 fn params(input: &DeriveInput) -> syn::Result<Tokens> {
     let name = &input.ident;

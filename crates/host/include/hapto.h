@@ -230,7 +230,9 @@ typedef struct HaptoProcess {
     // null for none.
     //
     // The plugin writes them in the order that it sent them, each at a
-    // frame of the block. Under `HAPTO_MIDI_OUT_1` a message may become
+    // frame of the block. A plugin that names a MIDI-CI identity writes
+    // MIDI-CI's replies here too, at frame 0, though it declares no MIDI
+    // output of its own. Under `HAPTO_MIDI_OUT_1` a message may become
     // as many as four packets, so a block may write up to four times
     // `HAPTO_MAX_EVENTS`. What is whole, and what gives way:
     //
