@@ -35,6 +35,7 @@ cd page && npm ci && npm run typecheck && npm test                   # pull requ
 cd examples/gain/page && npm ci && npm run typecheck && npm test && npm run build   # pull request: the gain's page
 cargo test -p hapto-webview --features helper --test hidden_window -- --ignored   # by hand on Windows, in the macOS leg of `rust`, and in the linux and coverage lanes under xvfb-run: the page in a real WebView2, in WKWebView on the main thread, or in WebKitGTK through the page's helper, in windows never shown, except that on Linux two tests map theirs to read the page's pixels and send it keys through XTest
 cargo test -p hapto-example-gain --test page -- --ignored              # by hand, Windows, with the gain's page built: the same, for its page
+cargo test -p hapto-host --all-features --lib system_menu -- --ignored   # full run, in the Windows leg of `rust`, and by hand on Windows after a change to the system's menu: the menu pops up over a hidden window, and keys that the test posts choose an item in a submenu, the item after the submenu, or nothing. Leave the desktop alone while it runs, and if a menu stays up, click an item to let the run go on
 cargo build -p hapto-webview --features helper --bin hapto-webview-helper && xvfb-run -a cargo test -p hapto-standalone --features dev-host --test app   # by hand on Linux, and in the linux lane: the app and its dev host in Xvfb, with the helper that the build puts in the target folder
 cargo test -p hapto-standalone --features dev-host --test app   # by hand on macOS, and in the macOS leg of `rust`: the app and its dev host play a block to the default output, and each keeps its saved block when its stdin closes and when the app menu's Quit ends it
 cargo test -p hapto-midi-devices --test by_hand -- --ignored --nocapture --test-threads 1   # by hand on Windows, Linux and macOS: the computer's MIDI devices: their list, a chord on the system's synth at its times, every output, the output that pairs with each input, what a keyboard plays, a device replugged past every slot, and a device unplugged while notes go out to it; with a loopback port (HAPTO_LOOPBACK, HAPTO_LOOPBACK_IN), what the chord and every output sent coming back, a SysEx that an input's room holds, the notes an output's and an input's close end, and a message sent to the loopback's slot alone coming back named with the loopback input's slot, while one sent to another output's slot doesn't. No test without a device can open an output, so only these show that `Outputs::open` marks the output's ring read at once
@@ -51,6 +52,14 @@ cargo test -p cargo-hapto -- --ignored   # full run, Windows, Linux and macOS: `
 cargo hapto validate -p hapto-example-eq   # full run (the validator lane), Windows, Linux and macOS, with pluginval 1.0.4 on the PATH or in PLUGINVAL, and on macOS `auval -strict` on the component, in process and out of process
 cargo hapto validate -p hapto-example-midi-probe   # full run (the validator lane): the same, for a plugin that takes and sends MIDI
 ```
+
+A default `cargo test` ignores the tests that need something a machine may
+lack, such as a web engine, a MIDI device, PipeWire or a person at the
+keyboard, and the tests that run for minutes. On Windows it also ignores the
+tests of the system's menu (`crates/host/src/boundary/system_menu.rs`), because
+the menu takes the focus from the app in front. Each kind has its own line
+above, which runs it with `--ignored`. No lane passes `--include-ignored` to
+the whole workspace, because that would run every kind at once.
 
 On macOS, WebKit keeps each page's data store under
 `~/Library/WebKit/<program>/WebsiteDataStore`, whatever `HOME` a test sets, so
@@ -92,6 +101,7 @@ real-time sanitizer, which needs Linux.
 | `rust`: Clippy, default features and all features | No warning, including the workspace's doc and panic lints, with each feature set. |
 | `rust` (macOS): Clippy (the Audio Units exporter alone) | No warning in a build with the `au` feature alone, the only build that compiles the engine for Audio Units and no other exporter, so a `cfg` attribute that leaves Audio Units out shows there. |
 | `rust`: Test | Every test passes in debug, where contract assertions fire: the drift gates, the allocation gates and the example EQ's golden-file parity test included. On macOS the leg first installs BlackHole, a virtual output, so that the runner always has a default output. On macOS the CoreMIDI backend's tests run against virtual sources and destinations that they make themselves. Two tests make two sources or two destinations, to check the slot of each packet and a send to one slot. The Audio Units exporter's tests drive their plugins through `hapto_host::au::TestHost` (`crates/host/src/au/tests.rs` and the modules under `crates/host/src/au/tests/`). The view's tests, and those of an `Initialize` from another thread that the main thread runs, as macOS's out-of-process hosting needs, need the main thread, so `crates/host/tests/au_view.rs` runs them itself, one at a time on the main thread, through `libtest-mimic`. The app's test plays a block to it through the app and through its dev host, and checks that each keeps its saved block when its stdin closes and when the app menu's Quit ends it (`crates/standalone/tests/app.rs`). |
+| `rust` (Windows): The system's menu | Win32's context menu pops up over a hidden window, and the keys that a test posts choose an item in a submenu, the item after the submenu, or nothing. A default run ignores these tests, because the menu takes the focus from the app in front, and a runner has nobody at its desktop. |
 | `rust` (macOS): The page in a real web engine | The page tests that run by hand on Windows pass in WKWebView, through the VST3 exporter, in windows that are never shown. The page also refuses a host's view that is in no window, and the hand-back makes the host's view the window's first responder again. The tests' own runner, `tests/hidden_window/main.rs`, runs them one at a time on the main thread, and says why. |
 | `rust`: Clippy (release) | No warning with debug assertions off, where the code under `cfg(debug_assertions)` drops out. |
 | `rust`: Test (release) | Every test and doc test passes in optimised code with no debug assertions, which is what a host runs: the audio-thread mark's release half and the doc examples that read it included. |
@@ -624,9 +634,10 @@ MIRIFLAGS="-Zmiri-ignore-leaks -Zmiri-tree-borrows" cargo +nightly miri test -p 
 A release or destroy on another thread, or from a host callback inside a tick,
 must leak what a tick may still reach. Nine tests are ignored on Linux and on
 Windows. Seven need a real timer, one reads 64 MiB of stream, which is too slow
-to interpret, and one makes real windows. The
-channel staging's model test, which tries 86,730 ways a host can hand its
-buffers, runs every 863rd of them, about a hundred, under miri.
+to interpret, and one makes real windows. On Windows, miri also skips the
+tests of the system's menu, which make real windows and which every default
+run ignores. The channel staging's model test, which tries 86,730 ways a host
+can hand its buffers, runs every 863rd of them, about a hundred, under miri.
 
 Miri also checks a plugin's handoff, which rests on `triple_buffer`, whose
 atomics aren't loom's. The test that hands values over on two threads

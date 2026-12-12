@@ -473,6 +473,11 @@ mod tests {
 
     /// Pops a menu with a submenu up over a hidden window, presses `keys` in
     /// it, and returns the ids that it chose.
+    ///
+    /// The menu takes the focus from the app in front, and it stays up until
+    /// someone clicks when the posted keys don't reach it. So the tests that
+    /// call this are ignored in a normal run, and `docs/testing.md` says how
+    /// to run them.
     fn press_in_menu(keys: &'static [u16]) -> Vec<String> {
         let window = HiddenWindow::new().expect("a window");
         let raw = window.window_handle().expect("a handle").as_raw();
@@ -504,11 +509,13 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "pops up a real menu, which takes the focus from the app in front, so it runs only with --ignored"]
     fn the_system_menu_returns_the_id_of_the_item_chosen_in_a_submenu() {
         assert_eq!(press_in_menu(&[DOWN, DOWN, RIGHT, DOWN, RETURN]), ["c"]);
     }
 
     #[test]
+    #[ignore = "pops up a real menu, which takes the focus from the app in front, so it runs only with --ignored"]
     fn an_item_after_a_submenu_is_numbered_past_the_submenu_s_items() {
         assert_eq!(press_in_menu(&[DOWN, DOWN, DOWN, RETURN]), ["d"]);
     }
@@ -521,6 +528,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "pops up a real menu, which takes the focus from the app in front, so it runs only with --ignored"]
     fn a_system_menu_closed_without_a_choice_chooses_nothing() {
         assert_eq!(press_in_menu(&[ESCAPE]), Vec::<String>::new());
     }
