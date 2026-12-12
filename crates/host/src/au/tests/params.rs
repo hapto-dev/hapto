@@ -7,13 +7,11 @@ use objc2_audio_toolbox::{
     kAudioUnitErr_InvalidParameter, kAudioUnitErr_InvalidParameterValue,
     kAudioUnitErr_InvalidProperty, kAudioUnitErr_InvalidPropertyValue, kAudioUnitErr_InvalidScope,
     kAudioUnitProperty_ParameterInfo, kAudioUnitProperty_ParameterList,
-    kAudioUnitProperty_ParameterStringFromValue, kAudioUnitProperty_ParameterValueFromString,
     kAudioUnitProperty_ParameterValueStrings,
 };
-use objc2_core_foundation::{CFRetained, CFString};
 
 use super::{Effect, GAIN, GLOBAL, INPUT, MODE, OUTPUT, Refused, TestHost, text_of};
-use crate::au::params::{StringFromValue, ValueFromString, info};
+use crate::au::params::info;
 
 #[test]
 fn parameters_are_listed_in_declaration_order_with_their_ranges_and_units() {
@@ -52,47 +50,26 @@ fn parameters_are_listed_in_declaration_order_with_their_ranges_and_units() {
     assert_eq!(unit.parameter(GAIN), Ok(-6.0), "read back at once");
 }
 
-/// Returns the component's text of parameter `id` at `value`, or at its
-/// current value for none.
-fn string_from(unit: &TestHost<Effect>, id: u32, value: Option<f32>) -> Result<String, Refused> {
-    let request = StringFromValue {
-        param: id,
-        value: value.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
-        string: std::ptr::null(),
-    };
-    let answer = unit.ask(kAudioUnitProperty_ParameterStringFromValue, request)?;
-    Ok(text_of(answer.string))
-}
-
-/// Returns the value of parameter `id` that the component reads `text` as.
-fn value_from(unit: &TestHost<Effect>, id: u32, text: &str) -> Result<f32, Refused> {
-    let text = CFString::from_str(text);
-    let request = ValueFromString {
-        param: id,
-        string: CFRetained::as_ptr(&text).as_ptr(),
-        value: f32::NAN,
-    };
-    Ok(unit
-        .ask(kAudioUnitProperty_ParameterValueFromString, request)?
-        .value)
-}
-
 #[test]
 fn a_parameter_s_text_shows_a_given_value_or_the_current_one_and_text_reads_back_as_a_value() {
     let unit = TestHost::<Effect>::new();
-    assert_eq!(string_from(&unit, GAIN, Some(1.5)), Ok("1.5".to_owned()));
+    assert_eq!(unit.text(GAIN, Some(1.5)), Ok("1.5".to_owned()));
     assert_eq!(unit.set_parameter(GAIN, -3.0), Ok(()));
-    assert_eq!(string_from(&unit, GAIN, None), Ok("-3".to_owned()));
-    assert_eq!(string_from(&unit, MODE, Some(2.0)), Ok("C".to_owned()));
+    assert_eq!(unit.text(GAIN, None), Ok("-3".to_owned()));
+    assert_eq!(unit.text(MODE, Some(2.0)), Ok("C".to_owned()));
     assert_eq!(
-        string_from(&unit, 9_999, Some(0.0)),
+        unit.text(9_999, Some(0.0)),
         Err(Refused(kAudioUnitErr_InvalidParameter))
     );
 
-    assert_eq!(value_from(&unit, GAIN, "-6.5 dB"), Ok(-6.5));
-    assert_eq!(value_from(&unit, MODE, "b"), Ok(1.0));
+    assert_eq!(unit.parse(GAIN, "-6.5 dB"), Ok(-6.5));
+    // Made legal as a write would make it: clamped to the range, and snapped
+    // to its steps.
+    assert_eq!(unit.parse(GAIN, "99"), Ok(24.0));
+    assert_eq!(unit.parse(GAIN, "-6.54"), Ok(-6.5));
+    assert_eq!(unit.parse(MODE, "b"), Ok(1.0));
     assert_eq!(
-        value_from(&unit, GAIN, "loud"),
+        unit.parse(GAIN, "loud"),
         Err(Refused(kAudioUnitErr_InvalidPropertyValue))
     );
     assert_eq!(unit.parameter(GAIN), Ok(-3.0), "a read changes nothing");

@@ -122,6 +122,13 @@ pub enum DeclError {
     /// A typed declaration's default is outside its range, or not one of a
     /// choice's values. A plain [`ParamDecl`] snaps its default instead.
     DefaultOutsideRange(&'static str),
+    /// A bool or a choice has a [`format`](ParamDecl::format) or a
+    /// [`parse`](ParamDecl::parse), but its text is On and Off, or its
+    /// labels.
+    TextNotContinuous(&'static str),
+    /// A parameter has a unit, and its format's text already ends with it,
+    /// so hosts and the page would show the unit twice.
+    UnitInText(&'static str),
 }
 
 impl DeclError {
@@ -149,6 +156,10 @@ impl DeclError {
             DeclError::HostIdCollision { .. } => "two keys share one host id",
             DeclError::RangeRefused { error, .. } => error.rule(),
             DeclError::DefaultOutsideRange(_) => "a parameter's default is outside its range",
+            DeclError::TextNotContinuous(_) => "a bool or a choice has a format or a parse",
+            DeclError::UnitInText(_) => {
+                "a parameter has a unit, and its format's text already ends with it"
+            }
         }
     }
 }
@@ -200,11 +211,35 @@ impl fmt::Display for DeclError {
             DeclError::DefaultOutsideRange(key) => {
                 write!(f, "parameter {key:?} has a default outside its range")
             }
+            DeclError::TextNotContinuous(key) => write!(
+                f,
+                "parameter {key:?} is a bool or a choice, so it can't have a format or a parse"
+            ),
+            DeclError::UnitInText(key) => write!(
+                f,
+                "parameter {key:?} has a unit, and its format's text already ends with it"
+            ),
         }
     }
 }
 
 impl std::error::Error for DeclError {}
+
+/// Refuses a declaration whose format's text already ends with its unit, at
+/// the range's start, the default or the end, which no `const fn` can check
+/// because it calls the format.
+pub(crate) fn unit_shown_once(decl: &ParamDecl) -> Result<(), DeclError> {
+    if decl.format.is_none() || decl.unit.is_empty() {
+        return Ok(());
+    }
+    let ends_in_unit =
+        |value: f32| crate::text::ends_with_unit(decl.format_real(value).trim_end(), decl.unit);
+    let values = [decl.kind.start(), decl.default_value(), decl.kind.end()];
+    if values.into_iter().any(ends_in_unit) {
+        return Err(DeclError::UnitInText(decl.key));
+    }
+    Ok(())
+}
 
 /// Collects declarations and freezes them into a [`ParamSet`].
 ///
@@ -298,6 +333,10 @@ impl ParamSetBuilder {
         if decl.bypass && !decl.kind.is_boolean() {
             return Err(DeclError::BypassNotBool(key));
         }
+        if decl.kind.is_discrete() && (decl.format.is_some() || decl.parse.is_some()) {
+            return Err(DeclError::TextNotContinuous(key));
+        }
+        unit_shown_once(decl)?;
         if self.keys.contains(key) {
             return Err(DeclError::DuplicateKey(key));
         }

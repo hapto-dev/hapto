@@ -14,6 +14,18 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto_params::HostEventDrain` has `tick`, which an exporter calls once per
   main-thread tick, after `drain`, to end the relay's bursts, and `end_bursts`,
   which ends them at once. `drain` may run more often.
+- The example EQ's frequencies show in hertz below 1 kHz and in kilohertz from
+  there, such as "12.00 kHz", and read either back. Their text has the unit, so
+  they declare none, and a host shows none beside them.
+- `ParamDecl::format_real` and `parse_real` panic in a debug build on a thread
+  that `audio_thread::enter` marks. A typed number may end with its unit in
+  any ASCII case, so "-6 DB" reads as -6 dB, but not where a letter comes
+  before the unit, so "250 ms" doesn't read as 250 s.
+- Audio Units' value from string answers the value clamped to the range and
+  snapped to its steps, as a write makes it. The C interface's `text` writes an
+  empty, terminated text before anything else, so a call that is refused or
+  that panics leaves the caller one. `ParamDecl` and `FloatDecl` compare their
+  format and parse by address.
 - The VST3 test host holds as many events in a block as the engine takes, and
   4,096 points across its queues, without allocating.
 - The engine keeps a plugin's parts for the instance's life, so learn, undo
@@ -361,6 +373,20 @@ Nothing is released yet. Not built: the CLAP exporter.
   the C interface the host's edit callbacks. While the host hears a burst of a
   parameter, the VST3 exporter and the C interface ignore the host's writes of
   it, because their hosts send each told value back.
+- A parameter's own text. `FloatDecl::with_format` and `with_parse`, and the
+  derive's `format = ...` and `parse = ...`, give a float a format,
+  `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's
+  `stringFromValue` and `valueFromString` do, and `ParamDecl` has the same two
+  for a table. `ParamDecl::format_real` and `parse_real` call them, so every
+  host's text, the C interface and the page's `text` and `enter` use them. The
+  text comes before the unit, which a host shows beside it. A bool and a choice
+  keep their labels, so the derive's option on one fails `cargo check`, and a
+  table's bool or choice with a format or a parse is refused with
+  `DeclError::TextNotContinuous`. A unit that the format's text already ends
+  with is refused with `DeclError::UnitInText`. `hapto_params::text` has
+  `hertz`, `milliseconds` and `decibels`, each with its parse, and
+  `hapto_midi` has `key_name` and `parse_key_name`. The Audio Units test host
+  has `text` and `parse`.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
   as a host does, with notes as events, controllers, channel pressure and the

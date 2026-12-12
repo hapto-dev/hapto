@@ -166,7 +166,8 @@ pub(super) fn string_from_value(
 }
 
 /// Returns the request of `ParameterValueFromString` with the value that its
-/// text reads as.
+/// text reads as, made legal as a write would make it, so a host is never
+/// handed a value outside the range or between two steps.
 pub(super) fn value_from_string(
     set: &ParamSet,
     request: ValueFromString,
@@ -176,6 +177,7 @@ pub(super) fn value_from_string(
     let text = unsafe { text_of(request.string) }.ok_or(kAudioUnitErr_InvalidPropertyValue)?;
     let value = decl
         .parse_real(&text, set.value(id))
+        .and_then(|value| decl.edit_value(value))
         .ok_or(kAudioUnitErr_InvalidPropertyValue)?;
     Ok(ValueFromString { value, ..request })
 }

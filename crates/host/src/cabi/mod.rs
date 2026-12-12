@@ -388,20 +388,22 @@ unsafe extern "C" fn text<P: Plugin>(
     out: *mut CChar,
     capacity: usize,
 ) -> usize {
+    let room = !out.is_null() && capacity > 0;
+    if room {
+        // An empty text first, so a call that is refused or whose format
+        // panics still leaves the caller a terminated one.
+        // SAFETY: the header's contract: `out`, non-null here, is valid for
+        // writing `capacity` bytes during this call, and `capacity` is at
+        // least 1 here.
+        unsafe { *out = CChar(0) };
+    }
     // SAFETY: the header's contract: `pointer` is null or a live instance
     // from `create`, and no `destroy` frees it during this call.
     let Some(instance) = (unsafe { instance::<P>(pointer) }) else {
         return 0;
     };
     instance.guard(0, || {
-        let room = !out.is_null() && capacity > 0;
         let Some((_, decl)) = param(instance, index) else {
-            if room {
-                // SAFETY: the header's contract: `out`, non-null here, is
-                // valid for writing `capacity` bytes during this call, and
-                // `capacity` is at least 1 here.
-                unsafe { *out = CChar(0) };
-            }
             return 0;
         };
         let text = decl.format_real(decl.host_value(normalized));

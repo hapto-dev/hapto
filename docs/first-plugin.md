@@ -129,6 +129,36 @@ real units, then its options. Everything else follows from it: the host's id
   safe: a block saved before it loads with the new parameter at its default
   ([`SavedState::load`](../crates/host/src/state.rs)).
 
+A float shows as a number with its step's decimals, then its unit, so the
+gain shows "-6.1 dB". The options `format` and `parse` give a float text of its
+own, as JUCE's `stringFromValue` and `valueFromString` do. A filter's cutoff
+marked with `format = text::hertz, parse = text::parse_hertz` shows "440 Hz"
+and "12.00 kHz", and reads either back.
+
+- The format writes the text that comes before the unit, which a host shows
+  beside it. [`text::hertz`](../crates/params/src/text.rs) writes its own unit,
+  because the unit changes with the value, so the cutoff declares no `unit`.
+- A format that writes its unit at any value, or a word such as "Off",
+  declares no unit, or a host shows "440 Hz Hz" or "Off %". Building the set
+  refuses a unit that the format's text already ends with, but it can't see
+  the word.
+- A format that writes only the number goes with a unit, as
+  `|db| text::decibels(db, FLOOR)` does with `unit = "dB"`, which shows a gain
+  whose bottom mutes as "-inf dB". `FLOOR` is a constant that the range starts
+  at too, as in `FLOOR..=12.0`.
+- The parse reads what a user types into a host's box or the page's,
+  trimmed, and without the unit when the unit ends it. Without a parse, Hapto
+  reads a number in the parameter's own units, which refuses "12.00 kHz"
+  rather than read it as 12 Hz.
+- Each is a plain function, or a closure that captures nothing, so the
+  declaration stays a constant. A host asks for text on any thread but audio,
+  so neither reads the plugin's state.
+- A bool and a choice take neither, because their text is On and Off, or the
+  labels, and `cargo check` refuses the option on one.
+
+`hapto_params::text` has the pairs for hertz, milliseconds and decibels, and
+`hapto_midi::key_name` and `parse_key_name` show and read a key's name.
+
 The derive writes what you would write by hand: a `declare` that adds each
 field's declaration, `p.add(FloatDecl::new(...).with_step(0.1))`, and returns
 the struct. Write it yourself when the parameters are not one per field. The

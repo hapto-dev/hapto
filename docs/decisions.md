@@ -181,6 +181,7 @@ comments never cite an id: they state the reason in words, and
 | D142 | [Can a plugin keep a learned controller out of the MIDI that it reads? (L5)](#d142-a-learned-controller-and-the-plugins-midi) | Yes, with `Config::exclusive`, which is off by default. Before the processor reads a block, learn then removes each message that a mapping matches, and each that it captures while a target is armed. A note-off still reaches the processor, and so do a footswitch that comes up to 0 and a channel mode message. | to confirm |
 | D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, and the newer mapping wins. | to confirm |
 | D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. | to confirm |
+| D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
 
 **Open.** D25 is held until `hapto-ci` needs it. It keeps its recommendation
 until decided, and no rule depends on it.
@@ -6133,7 +6134,8 @@ so a page writes a parameter one way.
   step always moves a value that isn't at the end it moves toward, to the next
   `f32` where the step is too small for an `f32` to show. A reset goes to the
   default. An entry is read in the parameter's units by `ParamDecl::parse_real`,
-  and text that it can't read changes nothing. A bool reads on, true or 1 as on
+  or by the declaration's own parse (D145), and text that it can't read changes
+  nothing. A bool reads on, true or 1 as on
   and off, false or 0 as off, and any other text as nothing, for a host's text
   entry too (P17). Each one starts from the value that a write compares with,
   which is the value that the page's open drag shows or else the store's. It
@@ -8088,6 +8090,116 @@ would still step the parameter back.
 
 [History](decision-history.md#d144-the-audio-threads-writes-and-the-host)
 
+### D145. A parameter's own text
+
+**Question and C++ Seam.** How does a plugin show a parameter's value as text of
+its own, such as "12.00 kHz", "-inf" at a gain's bottom or a key's name, and
+read what a user types back? (P17, D90, D93, D125) A parameter showed only a
+number with the decimals of its step, a choice's label, or On and Off. The C++
+Seam's plugins gave JUCE's parameters a `stringFromValue` and a
+`valueFromString` of their own.
+
+**Rust.** A float's declaration takes a format, `fn(f32) -> String`, and a
+parse, `fn(&str) -> Option<f32>`: `FloatDecl::with_format` and `with_parse`,
+the derive's `format = …` and `parse = …`, and the same two on `ParamDecl`. A
+parameter made at run time takes them too. `ParamDecl::format_real` and
+`parse_real` call them, so every host, the C interface, the page's `text` and
+`enter`, and the dev host use them.
+
+- **Plain functions.** A declaration stays a `const`, so `checked` still
+  refuses a mistake at `cargo check` (D93). A closure that captures nothing is
+  one, as `|db| text::decibels(db, FLOOR)` is, where the range starts at the
+  constant `FLOOR` too.
+- **The unit.** The format's text is what comes before the unit, as JUCE's
+  label and nih-plug's unit are. A host shows the declaration's unit beside
+  the text, VST3 in `ParameterInfo::units`, and the page after a space. A text
+  whose unit changes with the value, or that shows a word such as "Off" at
+  some values, writes its own unit, and its declaration has none. A
+  declaration may have both, so "-inf" shows as "-inf dB" on the page.
+- **A unit written twice.** Building the set, or a parameter made at run time,
+  calls the format at the range's start, the default and the end, and refuses
+  with `DeclError::UnitInText` a declaration whose unit already ends one of
+  those texts, with at most one letter right before it, as "Hz" ends
+  "12.00 kHz". So `unit = "Hz"` with `text::hertz`, which hosts would show as
+  "440 Hz Hz", is refused, on a range that shows only kilohertz too.
+- **What a format is given.** A legal value, snapped to the range and its
+  steps, or the range's start for one that isn't finite, because Audio Units
+  passes the host's own number.
+- **What a parse is given.** The text with the whitespace at both ends
+  trimmed, and without the unit when it ends with the unit in any ASCII case
+  after a character that isn't a letter. So with the unit "s", "250 ms"
+  reaches the parse whole. Hapto's own reading removes the unit the same way.
+- **What a parse returns.** `None` names no value, so VST3's call answers
+  `kResultFalse`, the C interface's `false`, Audio Units'
+  `kAudioUnitErr_InvalidPropertyValue`, and the page's `enter` changes nothing
+  and is answered with the state (D15). A value is written as any is, so it
+  clamps to the range and snaps to its steps, and Audio Units answers it made
+  legal so, because a host takes the value it answers as it is. An infinity
+  reads as the end it points to, so a parse can name an end without knowing
+  the range, and NaN names no value.
+- **A format without a parse.** Typed text is read as Hapto reads it, a number
+  in the parameter's own units, which refuses "12.00 kHz" rather than read it
+  as 12 Hz. A format that shows other units, such as a percentage of 0 to 1,
+  needs a parse.
+- **Bool and choice.** They take neither, because a bool's text is On and Off
+  and a choice's is its labels, which Audio Units lists as value strings and
+  the page's map types. The derive's option on one fails `cargo check` with
+  the compiler's "no method" error (D93), and a table's with one is refused
+  with `DeclError::TextNotContinuous`. A bool that needs other words is a
+  choice of two labels, which hosts then show as a list and not as a switch.
+- **Threads.** Hapto never calls them on the audio thread, which
+  `format_real` and `parse_real` assert in a debug build. A host asks for text
+  on any other thread, Audio Units on several at once, so a format or a parse
+  must not read the plugin's state.
+- **A panic** in one is a fault of the host's call that asked, which its
+  exporter catches as it catches any panic in plugin code there.
+- **Common pairs.** `hapto_params::text` has `hertz`, `milliseconds` and
+  `decibels`, each with its parse, and `hapto_midi::key_name` and
+  `parse_key_name` show and read a key's name. There is no percentage, because
+  a range from 0 to 100 with the unit "%" already shows and reads as one.
+- **Saved projects.** The text is never saved.
+
+Open:
+
+- A later `BoolDecl::with_labels(off, on)` would give a bool other words and
+  keep it a bool.
+- A decimal comma, as in "1,5 s", reads as no value, in the common parses and
+  in Hapto's own reading.
+- A text that depends on another parameter, such as a time synced to the
+  tempo, can't be written per instance, because a format captures nothing.
+  Such a plugin declares two parameters.
+- The JUCE adapter cuts the text to the length that the host asks for. JUCE
+  passes that length to `stringFromValue`, so a JUCE plugin can write "12k",
+  but an AAX control surface with a short display shows "12.00 " here.
+- The check for a unit written twice sees three values, and no word such as
+  "Off" before the unit, so such a format declares no unit by its docs alone.
+
+To confirm, the choices made beyond the owners':
+
+- the unit as a label beside the format's text, and the refusal of a unit
+  that the text already ends with
+- the value snapped before the format sees it, and the unit removed before the
+  parse sees the text
+- an infinity from a parse read as an end of the range
+- the common pairs and their text, and the floor of `decibels` given through a
+  closure
+- `key_name` and `parse_key_name` in `hapto-midi`, where a number reads as
+  itself
+
+**Alternatives.** A boxed closure, as nih-plug's `Arc<dyn Fn>`, can capture
+state, but a declaration would no longer be a `const`. A format given the
+declaration would let `decibels` find the bottom itself, but the bottom is a
+constant the plugin already wrote. A bool's or a choice's format would disagree
+with the labels that Audio Units and the page list. A choice of many labels,
+such as a key's 129, could have become a stepped float with a key's name as its
+format, as the first sketch had it, but a stepped float is continuous to every
+host (D12), so VST3 would lose its list, Audio Units its value strings, and a
+host its menu of keys. A format with no parse could have refused all typed
+text, but a host's box would then never work for a format that only changes the
+decimals.
+
+[History](decision-history.md#d145-a-parameters-own-text)
+
 ## How to read this
 
 Each rule has an id, the **invariant**, **why** it exists, and its **Rust**
@@ -8529,7 +8641,9 @@ anyway: two writers racing, then a poll, shows the stored value.
   reads in any case, so a declaration whose labels are empty or differ only in
   case is refused: parsing would pick the first of two, and no text reads as an
   empty one. Parsing trims the typed text, so a label with whitespace at its
-  start or end is refused too, since no text reads as it either.
+  start or end is refused too, since no text reads as it either. A continuous
+  parameter's declaration may replace both the text and the parsing with a
+  format and a parse of its own (D145).
 - A text request with a maximum length of 0 or less means unlimited.
 
 **Why.** Hosts build automation grids from the step count; value boxes must

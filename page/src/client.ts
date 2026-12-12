@@ -45,8 +45,8 @@ export interface BoundParam {
   /** Sets the parameter to its default, and waits as `step` does. */
   reset(): void;
   /** Sets the parameter from text that a user typed, which the native side
-      reads in the parameter's units, and waits as `step` does. Text that the
-      native side can't read changes nothing. */
+      reads as the parameter's declaration says, and waits as `step` does.
+      Text that the native side can't read changes nothing. */
   enter(text: string): void;
   /** Arms the plugin's MIDI learn on the parameter, so the next controller
       that reaches the plugin drives it. The native side answers with the

@@ -5,7 +5,7 @@
 
 use hapto_params::{
     Bool, BoolDecl, Choice, ChoiceDecl, Choices, DeclError, Declarer, Float, FloatDecl, Kind,
-    ParamDecl, ParamSet, Params,
+    ParamDecl, ParamSet, Params, text,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,15 +43,24 @@ const fn first<A: Copy, B: Copy>(a: A, _: B) -> A {
     a
 }
 
+/// A gain's text, with its bottom as -inf.
+fn gain_text(db: f32) -> String {
+    text::decibels(db, -60.0)
+}
+
 /// Every option and the flag, each kind, an alias, constants and a nested
 /// struct.
 #[derive(Params)]
 struct Derived {
-    #[param("gain", "Gain", -60.0..=12.0, first::<f32, f32>(-6.0, 0.0), step = 0.1, unit = "dB")]
+    #[param(
+        "gain", "Gain", -60.0..=12.0, first::<f32, f32>(-6.0, 0.0),
+        step = 0.1, unit = "dB", format = gain_text,
+    )]
     gain: Float,
     #[param(
         CUTOFF_KEY, "Cutoff", 20.0..=TOP, 1_000.0,
-        skew_centre = 1_000.0, unit = "Hz", group = "Filter", learnable = false,
+        skew_centre = 1_000.0, group = "Filter", learnable = false,
+        format = text::hertz, parse = text::parse_hertz,
     )]
     cutoff: Hertz,
     #[param("on", "On", true, group = "Filter", learnable = false)]
@@ -85,14 +94,16 @@ impl Params for ByHand {
             gain: p.add(
                 FloatDecl::new("gain", "Gain", -60.0..=12.0, -6.0)
                     .with_step(0.1)
-                    .with_unit("dB"),
+                    .with_unit("dB")
+                    .with_format(gain_text),
             ),
             cutoff: p.add(
                 FloatDecl::new("cutoff", "Cutoff", 20.0..=20_000.0, 1_000.0)
                     .with_skew_centre(1_000.0)
-                    .with_unit("Hz")
                     .with_group("Filter")
-                    .with_learnable(false),
+                    .with_learnable(false)
+                    .with_format(text::hertz)
+                    .with_parse(text::parse_hertz),
             ),
             on: p.add(
                 BoolDecl::new("on", "On", true)
@@ -168,6 +179,32 @@ fn a_derived_struct_declares_what_the_one_written_by_hand_declares() {
     assert_eq!(derived.cutoff.get(), 1_000.0);
     assert!(derived.on.get());
     assert_eq!(derived.mode.get(), Mode::Warm);
+    // The format and the parse reach the declaration.
+    let cutoff = derived_set.decl(derived.cutoff.id());
+    assert_eq!(cutoff.format_real(12_000.0), "12.00 kHz");
+    assert_eq!(cutoff.parse_real("1.5 kHz", 0.0), Some(1_500.0));
+    assert_eq!(
+        derived_set.decl(derived.gain.id()).format_real(-60.0),
+        "-inf"
+    );
+}
+
+#[test]
+fn a_mark_takes_a_closure_that_captures_nothing_as_its_format() {
+    #[derive(Params)]
+    struct Fader {
+        #[param(
+            "fader", "Fader", -96.0..=6.0, 0.0,
+            unit = "dB", format = |db| text::decibels(db, -96.0), parse = text::parse_decibels,
+        )]
+        fader: Float,
+    }
+
+    let (set, fader) = ParamSet::declare::<Fader>().expect("valid declarations");
+    let decl = set.decl(fader.fader.id());
+    assert_eq!(decl.format_real(-96.0), "-inf");
+    assert_eq!(decl.format_real(-6.0), "-6.0");
+    assert_eq!(decl.parse_real("-inf dB", 0.0), Some(-96.0));
 }
 
 /// A derived struct that holds one written by hand.

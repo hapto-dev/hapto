@@ -2807,6 +2807,30 @@ plugin can turn it on. The build also settled whether a processor's own writes
 take the same relay, because the host of an instrument that wrote its settings'
 parameters on the audio thread never heard them.
 
+### D145. A parameter's own text
+
+[The decision](decisions.md#d145-a-parameters-own-text)
+
+The first sketch had a format and a parse as plain functions on a float's
+declaration, which `format_real` and `parse_real` call, so a declaration stays
+a `const`, and the derive's options for them. It left the unit, the common
+functions, bool and choice, a parse that fails, and parameters made at run
+time open. Each was settled while it was built, on 2026-12-11, as the record
+says.
+
+The first sketch also had a choice of 129 key labels as a stepped float with a
+key's name as its format. A review of the build kept it a choice, because a
+stepped float is continuous to every host, so hosts would lose its menu of
+keys. The same review asked for the refusal of a unit written twice, the unit
+removed only after a character that isn't a letter, and Audio Units' value from
+string made legal.
+
+A second review found that the refusal of a unit written twice read the unit as
+typed text does, so it missed "Hz" after the "k" of "1.00 kHz", and a range from
+1 kHz up passed with `unit = "Hz"`. The refusal now sees the unit with one
+letter right before it as well. A unit inside a longer word, as "2 bars" ends
+in "s", is still accepted.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

@@ -4,9 +4,10 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
+use crate::decl::{same_format, same_parse};
 use crate::param::ParamRef;
 use crate::param::sealed::{Sealed, Token};
-use crate::set::ParamCell;
+use crate::set::{ParamCell, unit_shown_once};
 use crate::{
     Bool, Choice, Choices, DeclError, Float, Kind, ParamDecl, ParamSet, ParamSetBuilder, Range,
 };
@@ -50,7 +51,9 @@ pub(crate) mod rules;
 /// assert_eq!(set.decl(params.gain.id()).unit, "dB");
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
+///
+/// Two declarations are equal as two [`ParamDecl`]s are.
+#[derive(Debug, Clone, Copy)]
 pub struct FloatDecl {
     key: &'static str,
     name: &'static str,
@@ -62,6 +65,40 @@ pub struct FloatDecl {
     unit: &'static str,
     group: &'static str,
     learnable: bool,
+    format: Option<fn(f32) -> String>,
+    parse: Option<fn(&str) -> Option<f32>>,
+}
+
+impl PartialEq for FloatDecl {
+    fn eq(&self, other: &Self) -> bool {
+        // Destructured whole, so a new field can't be left out.
+        let FloatDecl {
+            key,
+            name,
+            start,
+            end,
+            default,
+            step,
+            skew_centre,
+            unit,
+            group,
+            learnable,
+            format,
+            parse,
+        } = *self;
+        key == other.key
+            && name == other.name
+            && start == other.start
+            && end == other.end
+            && default == other.default
+            && step == other.step
+            && skew_centre == other.skew_centre
+            && unit == other.unit
+            && group == other.group
+            && learnable == other.learnable
+            && same_format(format, other.format)
+            && same_parse(parse, other.parse)
+    }
 }
 
 impl FloatDecl {
@@ -87,6 +124,8 @@ impl FloatDecl {
             unit: "",
             group: "",
             learnable: true,
+            format: None,
+            parse: None,
         }
     }
 
@@ -124,6 +163,78 @@ impl FloatDecl {
     #[must_use]
     pub const fn with_learnable(mut self, learnable: bool) -> Self {
         self.learnable = learnable;
+        self
+    }
+
+    /// Sets the text that hosts and the page show for a value, as
+    /// [`ParamDecl::with_format`] says. The text comes before the unit, so a
+    /// text that writes its own unit goes with no
+    /// [`with_unit`](Self::with_unit).
+    ///
+    /// Thread: any but audio, and on several threads at once, so `format`
+    /// must not read the plugin's state.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_params::{Declarer, Float, FloatDecl, ParamSet, Params, text};
+    ///
+    /// // Hertz below 1 kHz and kilohertz from there, so it has no unit.
+    /// const CUTOFF: FloatDecl = FloatDecl::new("cutoff", "Cutoff", 20.0..=20_000.0, 1_000.0)
+    ///     .with_step(1.0)
+    ///     .with_format(text::hertz)
+    ///     .with_parse(text::parse_hertz)
+    ///     .checked();
+    ///
+    /// // A gain whose bottom mutes, which shows as -inf, with dB after it.
+    /// const FLOOR: f32 = -60.0;
+    /// const GAIN: FloatDecl = FloatDecl::new("gain", "Gain", FLOOR..=12.0, 0.0)
+    ///     .with_step(0.1)
+    ///     .with_unit("dB")
+    ///     .with_format(|db| text::decibels(db, FLOOR))
+    ///     .with_parse(text::parse_decibels)
+    ///     .checked();
+    ///
+    /// struct Filter {
+    ///     cutoff: Float,
+    ///     gain: Float,
+    /// }
+    ///
+    /// impl Params for Filter {
+    ///     fn declare(p: &mut Declarer) -> Self {
+    ///         Filter { cutoff: p.add(CUTOFF), gain: p.add(GAIN) }
+    ///     }
+    /// }
+    ///
+    /// let (set, filter) = ParamSet::declare::<Filter>()?;
+    /// let cutoff = set.decl(filter.cutoff.id());
+    /// assert_eq!(cutoff.format_real(12_000.0), "12.00 kHz");
+    /// assert_eq!(cutoff.parse_real("440 Hz", 0.0), Some(440.0));
+    ///
+    /// let gain = set.decl(filter.gain.id());
+    /// assert_eq!(gain.format_real(-60.0), "-inf"); // the page shows "-inf dB"
+    /// assert_eq!(gain.parse_real("-inf dB", 0.0), Some(-60.0));
+    /// # Ok::<(), hapto_params::DeclError>(())
+    /// ```
+    #[must_use]
+    #[doc(alias = "stringFromValue", alias = "value_to_string")]
+    pub const fn with_format(mut self, format: fn(f32) -> String) -> Self {
+        self.format = Some(format);
+        self
+    }
+
+    /// Sets how text that a user typed reads as a value, as
+    /// [`ParamDecl::with_parse`] says. It gets the text without the unit,
+    /// and `None` reads as no value.
+    ///
+    /// Thread: any but audio, and on several threads at once, so `parse`
+    /// must not read the plugin's state.
+    ///
+    /// [`with_format`](Self::with_format) shows one.
+    #[must_use]
+    #[doc(alias = "valueFromString", alias = "string_to_value")]
+    pub const fn with_parse(mut self, parse: fn(&str) -> Option<f32>) -> Self {
+        self.parse = Some(parse);
         self
     }
 
@@ -450,10 +561,12 @@ impl Declaration for FloatDecl {
             Ok(range) => (Kind::Continuous(range), None),
             Err(error) => (STAND_IN, Some(error)),
         };
-        let decl = ParamDecl::new(self.key, self.name, kind, self.default)
+        let mut decl = ParamDecl::new(self.key, self.name, kind, self.default)
             .with_unit(self.unit)
             .with_group(self.group)
             .with_learnable(self.learnable);
+        decl.format = self.format;
+        decl.parse = self.parse;
         Float::from_cell(p.store(decl, refused))
     }
 }
@@ -858,6 +971,8 @@ impl RunTime {
     /// [`Declarer::run_time`] says.
     fn store(&mut self, decl: ParamDecl, refused: Option<DeclError>) -> Arc<ParamCell> {
         let key = decl.key;
+        // No set's builder checks it, so this does.
+        let refused = refused.or_else(|| unit_shown_once(&decl).err());
         if let Some(error) = refused {
             panic!("{key:?}, made at run time, was refused: {error}");
         }

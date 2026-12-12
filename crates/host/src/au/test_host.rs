@@ -36,7 +36,8 @@ use objc2_audio_toolbox::{
     kAudioUnitErr_PropertyNotWritable, kAudioUnitErr_TooManyFramesToProcess,
     kAudioUnitErr_Uninitialized, kAudioUnitProperty_ClassInfo, kAudioUnitProperty_CocoaUI,
     kAudioUnitProperty_Latency, kAudioUnitProperty_MaximumFramesPerSlice,
-    kAudioUnitProperty_ParameterList, kAudioUnitProperty_PresentPreset,
+    kAudioUnitProperty_ParameterList, kAudioUnitProperty_ParameterStringFromValue,
+    kAudioUnitProperty_ParameterValueFromString, kAudioUnitProperty_PresentPreset,
     kAudioUnitProperty_SetRenderCallback, kAudioUnitProperty_StreamFormat,
     kAudioUnitProperty_TailTime, kAudioUnitScope_Global, kAudioUnitScope_Input,
     kAudioUnitScope_Output,
@@ -529,12 +530,6 @@ impl<P: Plugin> TestHost<P> {
         self.handle().get_list(id, scope, element)
     }
 
-    /// Reads a global property that takes a request in the host's buffer.
-    #[cfg(test)]
-    pub(in crate::au) fn ask<T: AnyBitPattern>(&self, id: u32, request: T) -> Result<T, Refused> {
-        self.handle().ask(id, request)
-    }
-
     /// Sets a property to `value`, which is of the type that the property's
     /// header declares.
     #[cfg(test)]
@@ -745,6 +740,54 @@ impl<P: Plugin> TestHost<P> {
     pub fn normalized(&self, id: u32) -> f64 {
         let value = self.parameter(id).expect("a parameter");
         self.declared(id).kind.normalize(value)
+    }
+
+    /// Returns the text of the parameter with host id `id` at `value`, in
+    /// its own units, or at its current value for `None`, as the component
+    /// answers a host's `ParameterStringFromValue`.
+    ///
+    /// # Errors
+    ///
+    /// What the component refused the request with, such as
+    /// `kAudioUnitErr_InvalidParameter` for an id that it doesn't list.
+    ///
+    /// # Panics
+    ///
+    /// When the component answers with no string.
+    pub fn text(&self, id: u32, value: Option<f32>) -> Result<String, Refused> {
+        let request = params::StringFromValue {
+            param: id,
+            value: value.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+            string: std::ptr::null(),
+        };
+        let answer = self
+            .handle()
+            .ask(kAudioUnitProperty_ParameterStringFromValue, request)?;
+        let string = NonNull::new(answer.string.cast_mut()).expect("a string");
+        // SAFETY: the component handed the string to the host, which
+        // releases it.
+        Ok(unsafe { CFRetained::from_raw(string) }.to_string())
+    }
+
+    /// Returns the value, in its own units, that the component reads `text`
+    /// as for the parameter with host id `id`, as it answers a host's
+    /// `ParameterValueFromString`.
+    ///
+    /// # Errors
+    ///
+    /// What the component refused the request with, such as
+    /// `kAudioUnitErr_InvalidPropertyValue` for text that names no value.
+    pub fn parse(&self, id: u32, text: &str) -> Result<f32, Refused> {
+        let text = CFString::from_str(text);
+        let request = params::ValueFromString {
+            param: id,
+            string: CFRetained::as_ptr(&text).as_ptr(),
+            value: f32::NAN,
+        };
+        Ok(self
+            .handle()
+            .ask(kAudioUnitProperty_ParameterValueFromString, request)?
+            .value)
     }
 
     /// Returns the declaration of the parameter with host id `id`.
@@ -1153,7 +1196,6 @@ impl Handle<'_> {
     /// Reads a global property of type `T` that takes a request in the
     /// host's buffer, as the string and value conversions do, and returns
     /// the request as the component filled it in.
-    #[cfg(test)]
     pub(in crate::au) fn ask<T: AnyBitPattern>(self, id: u32, request: T) -> Result<T, Refused> {
         let mut value = MaybeUninit::new(request);
         self.read_into(id, GLOBAL, 0, &mut value)?;

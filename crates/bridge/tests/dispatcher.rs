@@ -12,7 +12,7 @@ use hapto_bridge::{
 };
 use hapto_params::{
     HostEvent, HostEventDrain, Kind, LiveValue, LiveWriter, Origin, ParamDecl, ParamId, ParamSet,
-    UiParams, host_id,
+    UiParams, host_id, text,
 };
 use hapto_undo::{Bound, History};
 use serde_json::{Value, json};
@@ -358,6 +358,70 @@ fn an_entry_is_read_in_the_parameters_units_and_unreadable_text_changes_nothing(
     assert_eq!(answered_text(&mut plugin), "-6 dB", "answered, unchanged");
     assert!(plugin.host_heard().is_empty());
     assert_eq!(plugin.native.refusals(), Refusals::default());
+}
+
+/// A gain's text, with its bottom as -inf.
+fn gain_text(db: f32) -> String {
+    text::decibels(db, -60.0)
+}
+
+#[test]
+fn a_declaration_s_format_is_the_page_s_text_and_its_parse_reads_an_entry() {
+    let set = ParamSet::from_decls([
+        ParamDecl::new(
+            "freq",
+            "Frequency",
+            Kind::continuous(20.0, 20_000.0, 1.0, None),
+            1_000.0,
+        )
+        .with_format(text::hertz)
+        .with_parse(text::parse_hertz),
+        ParamDecl::new(
+            "gain",
+            "Gain",
+            Kind::continuous(-60.0, 12.0, 0.1, None),
+            0.0,
+        )
+        .with_unit("dB")
+        .with_format(gain_text)
+        .with_parse(text::parse_decibels),
+    ])
+    .expect("valid declarations");
+    let ui = set.take_ui().expect("the first UI handle");
+    let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::new());
+    let texts = |native: &mut Dispatcher<Vec<String>>, sent: Value| {
+        native.receive(&sent.to_string());
+        std::mem::take(native.outbox_mut())
+            .iter()
+            .map(|text| serde_json::from_str(text).expect("a native message"))
+            .flat_map(|message| match message {
+                NativeMessage::Snapshot { params, .. } => params,
+                NativeMessage::Param { state } => vec![state],
+                other => panic!("a parameter's state, got {other:?}"),
+            })
+            .map(|state| state.text)
+            .collect::<Vec<_>>()
+    };
+
+    // The format's text, with the unit after it where the declaration has
+    // one.
+    assert_eq!(
+        texts(&mut native, ready(PROTOCOL_VERSION)),
+        ["1.00 kHz", "0.0 dB"]
+    );
+    let freq = set.id("freq").expect("declared");
+    let gain = set.id("gain").expect("declared");
+    assert_eq!(texts(&mut native, enter("freq", "12k")), ["12.00 kHz"]);
+    assert_eq!(set.value(freq), 12_000.0);
+    // The parse reads "-inf", without the unit, as the range's bottom.
+    assert_eq!(texts(&mut native, enter("gain", "-inf dB")), ["-inf dB"]);
+    assert_eq!(set.value(gain), -60.0);
+    // Text that the parse doesn't read changes nothing, and is answered.
+    assert_eq!(texts(&mut native, enter("freq", "fast")), ["12.00 kHz"]);
+    assert_eq!(set.value(freq), 12_000.0);
+    // A parsed value between steps snaps, and one past the end clamps.
+    assert_eq!(texts(&mut native, enter("freq", "440.4 Hz")), ["440 Hz"]);
+    assert_eq!(texts(&mut native, enter("freq", "50k")), ["20.00 kHz"]);
 }
 
 #[test]

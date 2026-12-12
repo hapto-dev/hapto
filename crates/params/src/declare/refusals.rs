@@ -238,3 +238,77 @@ struct ChoiceGivenOtherEnum;
 ///     hapto_params::BoolDecl::new("bypass", "Bypass", false).as_bypass();
 /// ```
 struct BypassOnFloat;
+
+/// `with_parse` on a `BoolDecl`: a bool's text is On and Off.
+///
+/// ```compile_fail,E0599
+/// fn on(text: &str) -> Option<f32> {
+///     (text == "yes").then_some(1.0)
+/// }
+///
+/// const ON: hapto_params::BoolDecl =
+///     hapto_params::BoolDecl::new("on", "On", false).with_parse(on);
+/// ```
+///
+/// ```
+/// fn on(text: &str) -> Option<f32> {
+///     (text == "yes").then_some(1.0)
+/// }
+///
+/// const ON: hapto_params::FloatDecl =
+///     hapto_params::FloatDecl::new("on", "On", 0.0..=1.0, 0.0).with_parse(on);
+/// ```
+struct ParseOnBool;
+
+/// `with_format` on a `ChoiceDecl`: a choice's text is its labels.
+///
+/// ```compile_fail,E0599
+/// use hapto_params::{ChoiceDecl, Choices};
+///
+/// #[derive(Clone, Copy)]
+/// enum Mode { Clean, Warm }
+///
+/// impl Choices for Mode {
+///     const LABELS: &'static [&'static str] = &["Clean", "Warm"];
+///     fn from_index(index: usize) -> Self { if index == 0 { Mode::Clean } else { Mode::Warm } }
+///     fn index(self) -> usize { self as usize }
+/// }
+///
+/// const MODE: ChoiceDecl<Mode> =
+///     ChoiceDecl::new("mode", "Mode", Mode::Clean).with_format(|index| format!("{index}"));
+/// ```
+///
+/// ```
+/// use hapto_params::{ChoiceDecl, Choices};
+///
+/// #[derive(Clone, Copy)]
+/// enum Mode { Clean, Warm }
+///
+/// impl Choices for Mode {
+///     const LABELS: &'static [&'static str] = &["Clean", "Warm"];
+///     fn from_index(index: usize) -> Self { if index == 0 { Mode::Clean } else { Mode::Warm } }
+///     fn index(self) -> usize { self as usize }
+/// }
+///
+/// const MODE: ChoiceDecl<Mode> = ChoiceDecl::new("mode", "Mode", Mode::Clean);
+/// ```
+struct FormatOnChoice;
+
+/// A format that captures a value: a declaration holds a plain function,
+/// which a closure is only when it captures nothing.
+///
+/// ```compile_fail,E0308
+/// use hapto_params::{FloatDecl, text};
+///
+/// let floor = -60.0;
+/// let gain = FloatDecl::new("gain", "Gain", -60.0..=12.0, 0.0)
+///     .with_format(move |db| text::decibels(db, floor));
+/// ```
+///
+/// ```
+/// use hapto_params::{FloatDecl, text};
+///
+/// let gain = FloatDecl::new("gain", "Gain", -60.0..=12.0, 0.0)
+///     .with_format(|db| text::decibels(db, -60.0));
+/// ```
+struct CapturingFormat;
