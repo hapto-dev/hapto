@@ -20,7 +20,9 @@
 //! - It refuses a byte with its top bit set, and a reserved value in a field
 //!   that decides what follows, such as the piano's command.
 //!
-//! Writing refuses only what the wire can't carry, such as a note past 127.
+//! Writing refuses only what the wire can't carry, such as a note past 127,
+//! and a type whose every value fits the wire returns its bytes without an
+//! error.
 //!
 //! The modules hold the wire formats alone. What a profile's MIDI messages
 //! mean to a receiver is the receiver's to implement.
@@ -32,6 +34,10 @@
 //! | [`drum_map`] | Default Drum Note Map | [`drum_map::Details`] | none |
 //! | [`mpe`] | MIDI Polyphonic Expression | [`Channels`], [`mpe::Details`] | [`mpe::Response`] |
 //! | [`drawbar_organ`] | Drawbar Organ | [`drawbar_organ::Details`] | none |
+//! | [`cc_map`] | Default Control Change Mapping | none | none |
+//! | [`rotary_speaker`] | Rotary Speaker | none | none |
+//! | [`gm2`] | General MIDI 2, on a function block | none | none |
+//! | [`gm2_channel`] | General MIDI 2 Single Channel | none | none |
 //!
 //! # Examples
 //!
@@ -69,11 +75,15 @@ use crate::WriteError;
 use crate::read::Reader;
 use crate::write::{Check, Sink, Slice, bits14};
 
+pub mod cc_map;
 pub mod drawbar_organ;
 pub mod drum_map;
+pub mod gm2;
+pub mod gm2_channel;
 pub mod mpe;
 pub mod orchestral;
 pub mod piano;
+pub mod rotary_speaker;
 
 /// The details target that every profile shares, which counts the channels
 /// that a profile plays on (the profiles' common rules, section 2.5.1).

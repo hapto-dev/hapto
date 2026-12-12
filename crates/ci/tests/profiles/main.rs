@@ -9,6 +9,9 @@
 //! - `mpe`: the MPE Profile's details reply, its channel response, and the
 //!   negotiation of channels in its Appendix A.
 //! - `drawbar_organ`: the Drawbar Organ Profile's levels and details reply.
+//! - `ids`: the IDs of the Default Control Change Mapping, Rotary Speaker and
+//!   both General MIDI 2 profiles, which define no details and no data, and
+//!   that the nine profiles' IDs differ.
 //!
 //! Each file reads its specification's own messages and tables, and writes
 //! them back to the same bytes. It also checks that the IDs are the
@@ -21,6 +24,7 @@ mod common;
 mod channels;
 mod drawbar_organ;
 mod drum_map;
+mod ids;
 mod mpe;
 mod orchestral;
 mod piano;
