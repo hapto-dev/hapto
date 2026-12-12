@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use hapto_params::{
-    DeclError, Declarer, Float, FloatDecl, Kind, ParamDecl, ParamSet, Params, audio_thread, text,
+    DeclError, Declarer, Float, FloatDecl, Kind, ParamDecl, ParamSet, Params, text,
 };
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
@@ -350,7 +350,7 @@ fn text_is_never_made_or_read_on_the_audio_thread() {
         .with_format(text::hertz)
         .with_parse(text::parse_hertz);
     let plain = ParamDecl::new("gain", "Gain", stepped(-60.0, 12.0, 0.1), 0.0);
-    let _audio = audio_thread::enter();
+    let _audio = hapto_params::audio_thread::enter();
     for decl in [decl, plain] {
         hapto_testkit::contract::expect_contract_panic(
             "ParamDecl::format_real must not run on the audio thread",
