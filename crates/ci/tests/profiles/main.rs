@@ -6,6 +6,8 @@
 //! - `orchestral`: the Orchestral Articulation Profile's two details replies.
 //! - `drum_map`: the Default Drum Note Map Profile's tables and its details
 //!   reply, in each of the three lengths that its specification gives.
+//! - `mpe`: the MPE Profile's details reply, its channel response, and the
+//!   negotiation of channels in its Appendix A.
 //!
 //! Each file reads its specification's own messages and tables, and writes
 //! them back to the same bytes. It also checks that the IDs are the
@@ -17,6 +19,7 @@ mod common;
 
 mod channels;
 mod drum_map;
+mod mpe;
 mod orchestral;
 mod piano;
 

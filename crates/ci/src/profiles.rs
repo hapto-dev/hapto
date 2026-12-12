@@ -30,6 +30,7 @@
 //! | [`piano`] | Piano | [`piano::Details`] | [`piano::Curve`] |
 //! | [`orchestral`] | Note-On Orchestral Articulation | [`orchestral::Details`], [`orchestral::Custom`] | none |
 //! | [`drum_map`] | Default Drum Note Map | [`drum_map::Details`] | none |
+//! | [`mpe`] | MIDI Polyphonic Expression | [`Channels`], [`mpe::Details`] | [`mpe::Response`] |
 //!
 //! # Examples
 //!
@@ -68,6 +69,7 @@ use crate::read::Reader;
 use crate::write::{Check, Sink, Slice, bits14};
 
 pub mod drum_map;
+pub mod mpe;
 pub mod orchestral;
 pub mod piano;
 
