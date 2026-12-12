@@ -2778,7 +2778,23 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#h4-the-learn-host-relay)
 
-- no code site
+- `crates/params/src/host_events.rs`: module, `RELAY_IDLE_TICKS`, `HostQueue::relay`, `HostQueue::take_relayed`, `HostQueue::telling`, `Burst`, `Relayed`, `HostEventDrain::drain`, `HostEventDrain::drain_relayed`, `HostEventDrain::tick`, `HostEventDrain::end_bursts`, `HostEventDrain::finish`
+- `crates/params/src/set.rs`: `AudioParams`, `AudioParams::edit`, `AudioParams::sync`, `AudioParams::learned_edit`, `AudioParams::relaying`, `AudioParams::write_own`
+- `crates/learn/src/mappings.rs`: `Config::tell_host`, `Learn::set_tell_host`, `Learn::publish`
+- `crates/learn/src/audio.rs`: `LearnAudio::process`
+- `crates/learn/src/table.rs`: `Route::Told`
+- `crates/host/src/engine/mod.rs`: `Engine::tell_host`, `Engine::end_relayed`, `Engine::controller_write`, `Engine::echoed_write`
+- `crates/host/src/engine/automation.rs`: `Points::queue`, `Points::point`
+- `crates/host/src/engine/timer_slot.rs`: `Engine::set_frame_run_loop`
+- `crates/host/src/cabi/mod.rs`: `set`
+- test `crates/params/tests/relay.rs`: module, `a_burst_is_one_gesture_with_the_newest_value_at_each_tick`, `a_learned_edit_is_told_only_when_it_changes_the_value`, `a_burst_that_begins_while_the_user_holds_the_parameter_is_not_told`, `a_burst_stops_telling_the_host_when_the_user_takes_hold_and_their_gesture_ends_it`, `a_finish_ends_the_burst_and_a_new_drain_hears_nothing_from_before_it`, `every_parameter_written_at_every_tick_is_told_once_at_each`, `a_parameter_written_again_leaves_the_others_in_the_ring`, `a_gesture_that_opens_with_no_write_stops_the_host_hearing_a_burst`, `a_controller_turned_a_step_a_third_of_a_second_stays_one_gesture`, `a_value_starts_the_burst_s_quiet_time_again`, `a_relayed_value_that_another_write_replaced_is_not_told`, `a_sync_from_the_audio_thread_asks_for_a_re_read_and_records_nothing`, `a_typed_parameter_is_edited_and_one_made_at_run_time_is_stored_untold`, `after_a_finish_a_burst_while_the_user_holds_the_parameter_is_not_told`, `ending_the_bursts_ends_the_gesture_that_the_host_hears_and_no_user_s`, `undo_records_none_of_it`, `the_host_hears_balanced_brackets_that_close_once_everything_rests`
+- test `crates/params/src/host_events.rs`: `loom_a_relay_racing_a_drain_is_heard_with_each_newest_value`, `loom_two_writers_lose_no_parameter_in_a_ring_of_two`, `loom_a_drain_made_while_the_audio_thread_edits_leaves_the_ring_in_step`
+- test `crates/host/src/engine/tests/relay.rs`: module, `a_learned_write_is_not_told_unless_the_plugin_turns_the_relay_on`, `a_learned_burst_is_one_gesture_with_the_snapped_value_at_each_tick`, `the_relay_stands_aside_while_the_user_holds_the_parameter`, `the_processor_s_own_edit_is_told_and_its_gesture_ends_after_a_deactivation`, `the_processor_s_own_sync_asks_the_host_to_re_read_and_drops_an_edit_waiting`, `a_relayed_value_that_the_user_replaced_before_the_tick_is_not_told`, `a_burst_open_as_the_instance_is_destroyed_is_ended`, `the_c_interface_ignores_the_values_that_its_host_sends_back_during_a_burst`, `a_vst3_host_s_values_sent_back_during_a_burst_are_ignored`
+- test `crates/host/src/vst3/tests.rs`: `a_burst_told_to_a_host_that_ticks_from_begin_edit_is_one_gesture`
+- test `crates/learn/tests/dispatch.rs`: `a_learned_write_reaches_the_host_only_when_learn_tells_it_and_one_made_at_run_time_never_does`
+- test `crates/params/tests/alloc_gate.rs`: `relayed_edits_and_the_drains_that_tell_them_do_not_allocate`
+- test `crates/learn/tests/alloc_gate.rs`: `dispatch_that_tells_the_host_neither_allocates_nor_frees`
+- test `crates/host/tests/alloc_gate.rs`: `a_learned_write_that_the_host_hears_and_the_quiet_ticks_after_it_do_not_allocate`
 
 ### H5. Smaller boundary rules
 
@@ -3052,6 +3068,29 @@ move its line here; when a decision gains code, add one.
 - test `page/test/useRemap.test.ts`: module, `shows no controller before the snapshot, and the remap's own after it`, `a control that mounts later shows the remap at once`, `follows each state that the plugin reports, and no other remap's`, `a state that repeats renders nothing`, `teaches, forgets, cancels and reverses the remap, in the order of the calls`, `a component that goes or changes its remap cancels the learn that it had armed`, `a hook whose key changes shows and teaches the new remap`, `a hook whose new key has no state shows none`, `a failed client shows its failure and sends nothing`
 - test `page/test/useParam.test.ts`: `a component that goes or changes its parameter cancels the learn that it had armed`
 - test `page/test/mocks.test.ts`: `gives a remap the state that the test names`
+
+### D144. The audio thread's writes and the host
+
+[Record section](decisions.md#d144-the-audio-threads-writes-and-the-host)
+
+- `crates/params/src/host_events.rs`: module, `RELAY_IDLE_TICKS`, `HostQueue::relay`, `HostQueue::take_relayed`, `HostQueue::telling`, `Burst`, `Relayed`, `HostEventDrain::drain`, `HostEventDrain::drain_relayed`, `HostEventDrain::tick`, `HostEventDrain::end_bursts`, `HostEventDrain::finish`
+- `crates/params/src/set.rs`: `AudioParams`, `AudioParams::edit`, `AudioParams::sync`, `AudioParams::learned_edit`, `AudioParams::relaying`, `AudioParams::write_own`
+- `crates/learn/src/mappings.rs`: `Config::tell_host`, `Learn::set_tell_host`, `Learn::publish`
+- `crates/learn/src/audio.rs`: `LearnAudio::process`
+- `crates/learn/src/table.rs`: `Route::Told`
+- `crates/host/src/engine/mod.rs`: `Engine::tell_host`, `Engine::end_relayed`, `Engine::controller_write`, `Engine::echoed_write`
+- `crates/host/src/engine/automation.rs`: `Points::queue`, `Points::point`
+- `crates/host/src/engine/timer_slot.rs`: `Engine::set_frame_run_loop`
+- `crates/host/src/cabi/mod.rs`: `set`
+- test `crates/params/tests/relay.rs`: module, `a_burst_is_one_gesture_with_the_newest_value_at_each_tick`, `a_learned_edit_is_told_only_when_it_changes_the_value`, `a_burst_that_begins_while_the_user_holds_the_parameter_is_not_told`, `a_burst_stops_telling_the_host_when_the_user_takes_hold_and_their_gesture_ends_it`, `a_finish_ends_the_burst_and_a_new_drain_hears_nothing_from_before_it`, `every_parameter_written_at_every_tick_is_told_once_at_each`, `a_parameter_written_again_leaves_the_others_in_the_ring`, `a_gesture_that_opens_with_no_write_stops_the_host_hearing_a_burst`, `a_controller_turned_a_step_a_third_of_a_second_stays_one_gesture`, `a_value_starts_the_burst_s_quiet_time_again`, `a_relayed_value_that_another_write_replaced_is_not_told`, `a_sync_from_the_audio_thread_asks_for_a_re_read_and_records_nothing`, `a_typed_parameter_is_edited_and_one_made_at_run_time_is_stored_untold`, `after_a_finish_a_burst_while_the_user_holds_the_parameter_is_not_told`, `ending_the_bursts_ends_the_gesture_that_the_host_hears_and_no_user_s`, `undo_records_none_of_it`, `the_host_hears_balanced_brackets_that_close_once_everything_rests`
+- test `crates/params/src/host_events.rs`: `loom_a_relay_racing_a_drain_is_heard_with_each_newest_value`, `loom_two_writers_lose_no_parameter_in_a_ring_of_two`, `loom_a_drain_made_while_the_audio_thread_edits_leaves_the_ring_in_step`
+- test `crates/host/src/engine/tests/relay.rs`: module, `a_learned_write_is_not_told_unless_the_plugin_turns_the_relay_on`, `a_learned_burst_is_one_gesture_with_the_snapped_value_at_each_tick`, `the_relay_stands_aside_while_the_user_holds_the_parameter`, `the_processor_s_own_edit_is_told_and_its_gesture_ends_after_a_deactivation`, `the_processor_s_own_sync_asks_the_host_to_re_read_and_drops_an_edit_waiting`, `a_relayed_value_that_the_user_replaced_before_the_tick_is_not_told`, `a_burst_open_as_the_instance_is_destroyed_is_ended`, `the_c_interface_ignores_the_values_that_its_host_sends_back_during_a_burst`, `a_vst3_host_s_values_sent_back_during_a_burst_are_ignored`
+- test `crates/host/src/vst3/tests.rs`: `a_burst_told_to_a_host_that_ticks_from_begin_edit_is_one_gesture`
+- test `crates/learn/tests/dispatch.rs`: `a_learned_write_reaches_the_host_only_when_learn_tells_it_and_one_made_at_run_time_never_does`
+- test `crates/params/tests/alloc_gate.rs`: `relayed_edits_and_the_drains_that_tell_them_do_not_allocate`
+- test `crates/learn/tests/alloc_gate.rs`: `dispatch_that_tells_the_host_neither_allocates_nor_frees`
+- test `crates/host/tests/alloc_gate.rs`: `a_learned_write_that_the_host_hears_and_the_quiet_ticks_after_it_do_not_allocate`
+- `crates/params/src/origin.rs`: `Origin`
 
 ## The page
 

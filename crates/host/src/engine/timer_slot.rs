@@ -150,8 +150,15 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             return;
         };
         self.stop_timer(&mut old);
-        if let Some(run_loop) = first {
-            self.start_timer(Source::RunLoop(run_loop));
+        match first {
+            Some(run_loop) => self.start_timer(Source::RunLoop(run_loop)),
+            // Nothing ticks the instance until a frame offers a run loop
+            // again, so a relayed burst would never end.
+            None => {
+                if let Ok(main) = self.main.lend() {
+                    self.end_relayed(&main);
+                }
+            }
         }
     }
 

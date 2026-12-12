@@ -106,6 +106,9 @@ struct ProbeState {
     panic_in_activate: bool,
     panic_in_idle: bool,
     edit: Option<(&'static str, f32)>,
+    /// A value that the next idle writes as an edit that the audio thread
+    /// would make, which the host hears as a burst.
+    relayed: Option<(&'static str, f32)>,
     sync: Option<(&'static str, f32)>,
     hold: bool,
     latency: u32,
@@ -256,6 +259,9 @@ impl Plugin for Probe {
         assert!(!probe(|state| state.panic_in_idle), "an idle call's bug");
         if let Some((key, value)) = probe(|state| state.edit.take()) {
             assert!(self.parts.ui().write(self.id(key), value));
+        }
+        if let Some((key, value)) = probe(|state| state.relayed.take()) {
+            assert!(self.parts.set().audio().edit(self.id(key), value));
         }
         if let Some((key, value)) = probe(|state| state.sync.take()) {
             self.program.sync(self.id(key), value);
@@ -1761,6 +1767,93 @@ fn a_tick_nested_inside_a_tick_does_nothing() {
         "left to leak, since the outer tick was still running"
     );
     assert_eq!(probe(|state| state.deactivations), 1, "deactivated");
+    assert_eq!(thread_faults(), faults);
+}
+
+/// A host's handler that ticks the instance again from `beginEdit`, as a
+/// nested message loop would, and records its calls.
+#[derive(Default)]
+struct Reentering {
+    tick: RefCell<Option<Box<dyn Fn()>>>,
+    calls: RefCell<Vec<HostCall>>,
+}
+
+impl Class for Reentering {
+    type Interfaces = (IComponentHandler,);
+}
+
+impl IComponentHandlerTrait for Reentering {
+    unsafe fn beginEdit(&self, id: ParamID) -> tresult {
+        self.calls.borrow_mut().push(HostCall::Begin(id));
+        if let Some(tick) = self.tick.borrow().as_ref() {
+            tick();
+        }
+        kResultOk
+    }
+
+    unsafe fn performEdit(&self, id: ParamID, normalized: ParamValue) -> tresult {
+        self.calls
+            .borrow_mut()
+            .push(HostCall::Perform(id, normalized));
+        kResultOk
+    }
+
+    unsafe fn endEdit(&self, id: ParamID) -> tresult {
+        self.calls.borrow_mut().push(HostCall::End(id));
+        kResultOk
+    }
+
+    unsafe fn restartComponent(&self, flags: int32) -> tresult {
+        self.calls.borrow_mut().push(HostCall::Restart(flags));
+        kResultOk
+    }
+}
+
+#[test]
+fn a_burst_told_to_a_host_that_ticks_from_begin_edit_is_one_gesture() {
+    let faults = thread_faults();
+    let component = initialized();
+    let tick = component.ticker();
+    let nested = component.ticker();
+    let controller = component
+        .to_com_ptr::<IEditController>()
+        .expect("its own controller");
+    let host = ComWrapper::new(Reentering::default());
+    let handler = host
+        .as_com_ref::<IComponentHandler>()
+        .expect("a handler")
+        .as_ptr();
+    // SAFETY: the component is alive while `component` holds it, `handler`
+    // is a live `IComponentHandler` that it takes a reference to, and this
+    // is the component's main thread.
+    unsafe { assert_eq!(controller.setComponentHandler(handler), kResultOk) };
+    *host.tick.borrow_mut() = Some(nested);
+
+    probe(|state| state.relayed = Some(("gain", 6.0)));
+    tick();
+    probe(|state| state.relayed = Some(("gain", 9.0)));
+    tick();
+    for _ in 0..hapto_params::RELAY_IDLE_TICKS {
+        tick();
+    }
+    let value = |real: f64| (real + 24.0) / 48.0;
+    assert_eq!(
+        *host.calls.borrow(),
+        [
+            HostCall::Begin(GAIN),
+            HostCall::Perform(GAIN, value(6.0)),
+            HostCall::Perform(GAIN, value(9.0)),
+            HostCall::End(GAIN),
+        ],
+        "the nested ticks did nothing"
+    );
+    // SAFETY: as above; unlinking ends nothing, since nothing is open.
+    unsafe {
+        assert_eq!(
+            controller.setComponentHandler(std::ptr::null_mut()),
+            kResultOk
+        )
+    };
     assert_eq!(thread_faults(), faults);
 }
 

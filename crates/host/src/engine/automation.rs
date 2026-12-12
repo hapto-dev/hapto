@@ -289,6 +289,11 @@ impl Points<'_> {
             return;
         }
         self.taken = self.taken.saturating_add(1);
+        // The host sends back each value that the relay tells it, a block or
+        // more later, which would step the parameter back.
+        if self.host.relaying(id) {
+            return;
+        }
         let Some((offset, normalized)) = read(last_index) else {
             return;
         };
@@ -348,6 +353,9 @@ impl Points<'_> {
     /// nothing, so the shell's own walk of the host's list is what bounds the
     /// block.
     pub(crate) fn point(&mut self, id: ParamId, offset: u32, normalized: f64) {
+        if self.host.relaying(id) {
+            return;
+        }
         let Some(automation) = self.automation.as_deref_mut() else {
             self.host.host_write(id, normalized);
             return;

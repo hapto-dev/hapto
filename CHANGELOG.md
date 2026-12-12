@@ -11,6 +11,9 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- `hapto_params::HostEventDrain` has `tick`, which an exporter calls once per
+  main-thread tick, after `drain`, to end the relay's bursts, and `end_bursts`,
+  which ends them at once. `drain` may run more often.
 - The VST3 test host holds as many events in a block as the engine takes, and
   4,096 points across its queues, without allocating.
 - The engine keeps a plugin's parts for the instance's life, so learn, undo
@@ -343,6 +346,21 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_params::AudioParams::edit` writes one of the processor's own parameters
+  from the audio thread, as JUCE's `setValueNotifyingHost` does from
+  `processBlock`, and the host hears it at the next tick as one gesture for each
+  burst, which ends about a second after the last value
+  (`hapto_params::RELAY_IDLE_TICKS`). It takes a typed parameter or an id, in
+  real units. `AudioParams::sync` writes one that the host re-reads and records
+  nothing of, for a change that follows from MIDI that the host records itself.
+- `hapto_learn::Config::tell_host`, off by default, has the host hear what a
+  learned controller writes to a parameter in the same way, and
+  `Learn::set_tell_host` changes it later. The host hears none of a burst while
+  the user holds the parameter, and nothing of a write that a later one
+  replaced. In VST3 these are `beginEdit`, `performEdit` and `endEdit`, and in
+  the C interface the host's edit callbacks. While the host hears a burst of a
+  parameter, the VST3 exporter and the C interface ignore the host's writes of
+  it, because their hosts send each told value back.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
   as a host does, with notes as events, controllers, channel pressure and the

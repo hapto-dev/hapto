@@ -76,10 +76,14 @@ sees it. A [live value](#live-value) is one that the page only reads.
 
 ### Burst
 
-A run of learned values for one UI-tier [target](#target), written as one
-gesture, so a controller sweep is one undo step. It closes after 15 ticks with
-no new value, or as soon as the user takes the control
-([`Target`](../crates/learn/src/target.rs)).
+Two kinds. A learned target's burst is a run of learned values for one UI-tier
+[target](#target), written as one gesture, so a controller sweep is one undo
+step. It closes after 15 ticks with no new value, or as soon as the user takes
+the control ([`Target`](../crates/learn/src/target.rs)). A [relay](#relay)'s
+burst is a run of parameter writes made on the audio thread, which the host
+hears as one gesture. It ends about a second after its last value
+([`RELAY_IDLE_TICKS`](../crates/params/src/host_events.rs)), and stops telling
+the host as soon as the user takes the parameter.
 
 ### Capture
 
@@ -144,10 +148,13 @@ makes one from the parts ([`Driver`](../crates/host/src/parts.rs)).
 
 ### Edit
 
-A program write that opens a gesture, so the host hears a begin, the values and
-an end, as for a user's drag. It runs on the UI thread and records no undo step
-([`UiParams::edit`](../crates/params/src/ui.rs)). In "the plugin's edits reach
-the host" the word covers user writes too: every write the host must be told of.
+A program write that the host hears as a gesture, as it hears a user's drag, and
+that records no undo step. On the UI thread,
+[`UiParams::edit`](../crates/params/src/ui.rs) opens the gesture at once. On the
+audio thread, [`AudioParams::edit`](../crates/params/src/set.rs) writes one
+value, and the [relay](#relay) tells the host at the next tick. In "the plugin's
+edits reach the host" the word covers user writes too: every write the host must
+be told of.
 
 ### Editor parts
 
@@ -264,8 +271,8 @@ or `AnyLayout` at each width its plugin lists.
 
 A write from MIDI learn, with [`Origin::Learn`](../crates/params/src/origin.rs).
 It lands on the audio thread in the block its message arrived in, opens no
-gesture, records no undo step and tells the host nothing
-([`LearnAudio`](../crates/learn/src/audio.rs)).
+gesture and records no undo step ([`LearnAudio`](../crates/learn/src/audio.rs)).
+The host hears it only through the [relay](#relay), when the plugin turns it on.
 
 ### Live value
 
@@ -298,8 +305,8 @@ Two senses:
 
 - **A write's origin**: who wrote a value: the host, a restore, a learned
   controller, a user, the plugin's own code, or an undo replay. Every write
-  names one, and the origin alone decides the write's side effects
-  ([`Origin`](../crates/params/src/origin.rs)).
+  names one, and the origin and the call that made the write decide its side
+  effects ([`Origin`](../crates/params/src/origin.rs)).
 - **A packet's origin**: where a MIDI packet came from before it reached a
   block: sent as MIDI 2.0, or sent as MIDI 1.0 and upgraded on the way in, a
   data entry high byte sent alone marked apart, or sent by the plugin to its own
@@ -357,6 +364,14 @@ One look at a value: its change count, the value and the origin of the write
 that stored it, taken together so none is newer than another
 ([`Reading`](../crates/params/src/origin.rs), from `ParamSet::read` and
 `Value::read`).
+
+### Relay
+
+How the host hears a parameter write made on the audio thread: the processor's
+own [`AudioParams::edit`](../crates/params/src/set.rs), and a
+[learned write](#learned-write) when learn's `Config::tell_host` is on. Each
+[burst](#burst) of writes reaches the host at the main thread's ticks as one
+gesture ([`HostEventDrain`](../crates/params/src/host_events.rs)).
 
 ### Remap
 

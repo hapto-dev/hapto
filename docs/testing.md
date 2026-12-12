@@ -515,6 +515,11 @@ Two tools cover what real threads cannot make happen on demand:
     `crates/learn/tests/exclusive.rs`);
   - the parameters' host event queue: a drain racing a gesture hears one
     balanced bracket (`crates/params/src/host_events.rs`);
+  - the same queue's relay: a drain racing the audio thread's edits of three
+    parameters hears each one's newest value, and no parameter twice, and
+    leaves the ring empty; two writers lose no parameter in a ring of two; and a
+    drain made while the audio thread edits leaves the ring in step with the
+    flags (`crates/params/src/host_events.rs`);
   - the parameters' count-then-value read: a read never has a count newer than
     its value (`crates/params/src/set/tests.rs`);
   - the parameters' store under two writers: a user's write on the UI thread
@@ -583,7 +588,9 @@ Two tools cover what real threads cannot make happen on demand:
 
 The `loom models` lane runs `RUSTFLAGS="--cfg loom" cargo test -p hapto-params
 -p hapto-learn -p hapto-host -p hapto-midi-devices --release --locked --lib
-loom_`.
+loom_`. Each model ends in seconds, because a model with more threads or
+operations can explore interleavings for hours, so `scripts/run-loom.py` stops
+a run that takes more than 20 minutes and fails it.
 The host's models need no feature, since its core builds without one. The cfg
 swaps the modelled atomics for loom's, which work only inside a model, so the
 lane runs the models alone (the `loom_` prefix). `loom` is pulled in only under

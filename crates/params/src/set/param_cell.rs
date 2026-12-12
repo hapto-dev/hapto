@@ -197,7 +197,8 @@ impl ParamCell {
     }
 
     /// Every write, in its one order: the value and its origin in one store,
-    /// then `between`, then the publish. The value is legal.
+    /// then `between`, then the publish. The value is legal. Returns the
+    /// change count that the write published.
     ///
     /// The publish is the count's release, which pairs with the acquire in
     /// [`changes`](Self::changes): a reader that loads the count and then the
@@ -205,7 +206,12 @@ impl ParamCell {
     /// `between` because `between` may tell the host, which can read the
     /// value back at once; nothing depends on `between` coming before the
     /// publish. A [`value`](Self::value) call may see the write sooner.
-    pub(crate) fn store_then_publish(&self, value: f32, origin: Origin, between: impl FnOnce()) {
+    pub(crate) fn store_then_publish(
+        &self,
+        value: f32,
+        origin: Origin,
+        between: impl FnOnce(),
+    ) -> u64 {
         // Relaxed: a release after this in program order makes the word
         // visible to a reader that acquires it. That is the count's below for
         // a watch, and for the host's drain the release `between` makes when
@@ -213,6 +219,6 @@ impl ParamCell {
         self.value
             .store(Packed::new(value, origin), Ordering::Relaxed);
         between();
-        self.changes.fetch_add(1, Ordering::Release);
+        self.changes.fetch_add(1, Ordering::Release).wrapping_add(1)
     }
 }
