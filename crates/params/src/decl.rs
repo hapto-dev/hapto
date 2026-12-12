@@ -875,8 +875,8 @@ impl ParamDecl {
     /// - **A unit written twice.** Building the set calls `format` at the
     ///   range's start, the default and the end, and
     ///   [`ParamSetBuilder::add`](crate::ParamSetBuilder::add) refuses a
-    ///   declaration whose unit already ends one of those texts, after a
-    ///   character that isn't a letter, with
+    ///   declaration whose unit already ends one of those texts, with at
+    ///   most one letter right before it, as "Hz" ends "12.00 kHz", with
     ///   [`DeclError::UnitInText`](crate::DeclError::UnitInText). It can't
     ///   see a word such as "Off" followed by the unit.
     /// - **Typed text.** Without a [`with_parse`](Self::with_parse), typed

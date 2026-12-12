@@ -8119,8 +8119,9 @@ parameter made at run time takes them too. `ParamDecl::format_real` and
 - **A unit written twice.** Building the set, or a parameter made at run time,
   calls the format at the range's start, the default and the end, and refuses
   with `DeclError::UnitInText` a declaration whose unit already ends one of
-  those texts, after a character that isn't a letter. So `unit = "Hz"` with
-  `text::hertz`, which hosts would show as "440 Hz Hz", is refused.
+  those texts, with at most one letter right before it, as "Hz" ends
+  "12.00 kHz". So `unit = "Hz"` with `text::hertz`, which hosts would show as
+  "440 Hz Hz", is refused, on a range that shows only kilohertz too.
 - **What a format is given.** A legal value, snapped to the range and its
   steps, or the range's start for one that isn't finite, because Audio Units
   passes the host's own number.

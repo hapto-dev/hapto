@@ -232,9 +232,8 @@ pub(crate) fn unit_shown_once(decl: &ParamDecl) -> Result<(), DeclError> {
     if decl.format.is_none() || decl.unit.is_empty() {
         return Ok(());
     }
-    let ends_in_unit = |value: f32| {
-        crate::text::strip_unit(decl.format_real(value).trim_end(), decl.unit).is_some()
-    };
+    let ends_in_unit =
+        |value: f32| crate::text::ends_with_unit(decl.format_real(value).trim_end(), decl.unit);
     let values = [decl.kind.start(), decl.default_value(), decl.kind.end()];
     if values.into_iter().any(ends_in_unit) {
         return Err(DeclError::UnitInText(decl.key));

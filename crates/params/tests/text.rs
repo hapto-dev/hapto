@@ -226,6 +226,16 @@ fn a_unit_that_the_format_already_writes_is_refused() {
         Err(DeclError::UnitInText("mix"))
     );
 
+    // After a prefix of one letter too, so a range that shows only kilohertz
+    // is refused as one that shows hertz is.
+    let high = ParamDecl::new("high", "High", stepped(1_000.0, 9_000.0, 1.0), 3_000.0)
+        .with_unit("Hz")
+        .with_format(text::hertz);
+    assert_eq!(
+        ParamSet::from_decls([high]).map(|_| ()),
+        Err(DeclError::UnitInText("high"))
+    );
+
     // Each of these writes the number alone, or a unit of its own inside a
     // word, so its declaration is accepted.
     const FLOOR: f32 = -60.0;

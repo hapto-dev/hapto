@@ -2825,6 +2825,12 @@ keys. The same review asked for the refusal of a unit written twice, the unit
 removed only after a character that isn't a letter, and Audio Units' value from
 string made legal.
 
+A second review found that the refusal of a unit written twice read the unit as
+typed text does, so it missed "Hz" after the "k" of "1.00 kHz", and a range from
+1 kHz up passed with `unit = "Hz"`. The refusal now sees the unit with one
+letter right before it as well. A unit inside a longer word, as "2 bars" ends
+in "s", is still accepted.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

@@ -235,3 +235,22 @@ pub(crate) fn strip_unit<'a>(text: &'a str, unit: &str) -> Option<&'a str> {
     let in_a_word = rest.chars().next_back().is_some_and(char::is_alphabetic);
     (end.eq_ignore_ascii_case(unit) && !in_a_word).then_some(rest)
 }
+
+/// Whether `text` ends in `unit`, in any ASCII case, with at most one letter
+/// right before it. So "12.00 kHz" ends in "Hz", and "2 bars" doesn't end in
+/// "s".
+pub(crate) fn ends_with_unit(text: &str, unit: &str) -> bool {
+    if unit.is_empty() {
+        return false;
+    }
+    let Some(cut) = text.len().checked_sub(unit.len()) else {
+        return false;
+    };
+    let (Some(rest), Some(end)) = (text.get(..cut), text.get(cut..)) else {
+        return false;
+    };
+    let mut before = rest.chars().rev();
+    let in_a_word = before.next().is_some_and(char::is_alphabetic)
+        && before.next().is_some_and(char::is_alphabetic);
+    end.eq_ignore_ascii_case(unit) && !in_a_word
+}

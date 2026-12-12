@@ -3100,7 +3100,7 @@ move its line here; when a decision gains code, add one.
 - `crates/params/src/meta.rs`: `ParamDecl::format_real`, `ParamDecl::parse_real`
 - `crates/params/src/declare.rs`: `FloatDecl::with_format`, `FloatDecl::with_parse`, `FloatDecl::declare`, `RunTime::store`
 - `crates/params/src/set.rs`: `DeclError::TextNotContinuous`, `DeclError::UnitInText`, `ParamSetBuilder::check`, `unit_shown_once`
-- `crates/params/src/text.rs`: module, `hertz`, `parse_hertz`, `milliseconds`, `parse_milliseconds`, `decibels`, `parse_decibels`, `strip_unit`
+- `crates/params/src/text.rs`: module, `hertz`, `parse_hertz`, `milliseconds`, `parse_milliseconds`, `decibels`, `parse_decibels`, `strip_unit`, `ends_with_unit`
 - `crates/host/src/cabi/mod.rs`: `text`, `parse`
 - `crates/host/src/au/params.rs`: `string_from_value`, `value_from_string`
 - `crates/midi/src/values.rs`: `key_name`, `parse_key_name`
