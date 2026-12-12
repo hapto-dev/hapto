@@ -61,7 +61,7 @@ comments never cite an id: they state the reason in words, and
 | D22 | [How do controllers reach learn in VST3, which delivers them only as parameter changes? (L2, L3)](#d22-controllers-reaching-learn-in-vst3) | The VST3 exporter owns hidden proxy parameters in a reserved id range: a 16 × 130 grid listed through both `IMidiMapping` and `IMidiMapping2`, and a fixed pool for MIDI 2.0 assignable controllers. The route was checked in Cubase with MIDI 1.0 controllers, and all of it is built. The pool holds 128 proxies, bound for learn's mappings and for what `IMidiLearn2` reports while learn is armed, and brought in line with learn at each tick, so the saved state gains nothing. Open: the pool hasn't been checked with a MIDI 2.0 source. | decided |
 | D23 | [How does the processor send MIDI?](#d23-how-the-processor-sends-midi) | `Processor::process` takes one `Block`: its audio in place, `midi`, the block's MIDI decoded once into messages with the packets they came in, and `midi_out`, which sends messages or packets into a list whose capacity `ProcessSetup::max_out_events` fixes at activation. | decided |
 | D24 | [Who answers MIDI-CI when a plugin must answer for itself?](#d24-answering-midi-ci) | `hapto-ci` answers in-band wherever a host passes SysEx to the plugin, which is the standalone app, the C interface, CLAP and Audio Units. A VST3 host speaks MIDI-CI for the plugin, so the VST3 exporter projects the plugin's declarations onto VST3's interfaces and answers nothing in-band. | to confirm |
-| D25 | [Who owns the SysEx manufacturer ID that a MIDI-CI identity needs? (D24)](#d25-the-sysex-manufacturer-id) | Each plugin, in its `[package.metadata.hapto]` table, beside its family and model. Hapto takes none. MIDI-CI allows `0x7D` in development only, and `0x7C` in a free product that offers only what MIDI-CI standardizes, so any other plugin needs its maker's own ID. | to confirm |
+| D25 | [Who owns the SysEx manufacturer ID that a MIDI-CI identity needs? (D24)](#d25-the-sysex-manufacturer-id) | Each plugin, in its `[package.metadata.hapto]` table, beside its family and model. Hapto takes none. MIDI-CI keeps `0x7D` off any released product, and allows `0x7C` in a released product that earns nothing, directly or indirectly, and uses only what MIDI-CI standardizes, so any other plugin that answers MIDI-CI itself needs its maker's own ID. | to confirm |
 | D26 | [How does a debug build load the page from a dev server? (B5)](#d26-loading-the-page-from-a-dev-server) | `HAPTO_PAGE_DEV_URL`, read in debug builds only: set, `hapto-webview` loads that URL, so Vite's hot reload works; unset, it serves the bundled page. | decided |
 | D27 | [What runs the generator? (B3)](#d27-what-runs-the-generator) | An xtask: `cargo xtask gen` writes the files that the repository generates from its own code. `cargo hapto` has a plugin's standalone app write the plugin's page map (D109). | decided |
 | D28 | [Which threads may make a program write? (P6, P11)](#d28-threads-that-may-make-a-program-write) | An edit through `UiParams` runs on the UI thread only and joins the parameter's gesture count. The processor's own `AudioParams::edit` and `sync` run on the audio thread and join no count (D144). A sync through `ProgramParams` runs on any thread but audio. | decided |
@@ -682,12 +682,11 @@ exporter projects the plugin's declarations (D147) onto VST3's interfaces.
 - **The parser.** It's Hapto's own, because `midi2` 0.11's `ci` module is
   marked work in progress and holds a Discovery query only.
 
-To confirm, the choices made beyond the owners':
+To confirm:
 
 - the standalone app answering each device, and opening the paired output
   that its filters would leave closed
 - Audio Units answering in-band, as the C interface and CLAP do
-- no in-band answering in VST3 but behind the dev host's switch
 - the replies at frame 0, ahead of the plugin's own MIDI
 
 **Alternatives.** Projection alone would leave the standalone app, the C
@@ -708,18 +707,20 @@ version. Hapto takes no identity, because a MIDI-CI peer reads the identity as
 the product's. A one-byte ID goes on the wire as the ID and two zero bytes.
 
 MIDI-CI's Appendix D gives a maker without an ID two special ones. `0x7D` is
-for research and development, and must not be on a product released to the
-public. `0x7C` may be on a released product that earns nothing, directly or
-indirectly, and only for Discovery, the standard profiles, the standard
-Property Exchange resources and Process Inquiry, never for a profile or a
-SysEx of the maker's own. So a plugin that is sold, or that offers a profile
-of its own, needs its maker's ID.
+for non-commercial use, such as research, and must not be on a product
+released to the public. `0x7C` may be on a released product that earns
+nothing, directly or indirectly, and only for Discovery and what it enables:
+the standard profiles, the standard Property Exchange resources, Process
+Inquiry and UMP Endpoint Discovery. It is never for a profile or a SysEx of
+the maker's own, nor for SysEx 8 or a Mixed Data Set. So a plugin that earns
+anything, directly or indirectly, or that uses a profile, a resource or a
+SysEx of its own, needs its maker's ID.
 
 Open: whether a plugin without the key answers in-band under `0x7D` in a
 debug build alone, under `0x7C`, or not at all, and how `cargo hapto` warns
 about a release build that still reports `0x7D`.
 
-To confirm, the choices made beyond the owners':
+To confirm:
 
 - each plugin owning its identity, with none for Hapto
 - the `midi-ci` key of `[package.metadata.hapto]`, with the revision taken
@@ -8297,7 +8298,7 @@ controller's firmware can use it as a plugin does.
 Open: whether a profile's receiver logic, such as a piano's, moves into a crate
 of Hapto's own once a second plugin needs it.
 
-To confirm, the choices made beyond the owners':
+To confirm:
 
 - the responder, the initiator and the conformance suite in the one core crate
 - each published profile's wire formats as types in the crate, with the
@@ -8347,7 +8348,7 @@ Open: whether the engine watches General MIDI's System On and Off for a plugin
 that offers the General MIDI 2 function block profile, which M2-118 asks to
 report.
 
-To confirm, the choices made beyond the owners':
+To confirm:
 
 - the offer read at each tick, as the articulations are
 - `set_profile` on the main thread, able to refuse, with the channels granted
@@ -8387,7 +8388,7 @@ on `hapto-ci`.
   to that device's paired output, so an outside initiator can check the plugin
   through a loopback port.
 
-To confirm, the choices made beyond the owners':
+To confirm:
 
 - the dev host's tab as the initiator, with the conformance suite run from it
 - the dev host playing the DAW in VST3, from the plugin's declarations
