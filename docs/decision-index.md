@@ -2202,16 +2202,20 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d148-the-dev-host-as-a-midi-ci-initiator)
 
-- `crates/standalone/src/dev_host/ci.rs`: module, `MidiCi`, `MidiCi::request`, `MidiCi::before_tick`, `MidiCi::after_tick`, `MidiCi::seen`, `CiRequest`, `SuitePort`
-- `crates/standalone/src/dev_host/midi.rs`: `Injection`, `Logged`
+- `crates/standalone/src/dev_host/ci.rs`: module, `MidiCi`, `MidiCi::request`, `MidiCi::tick`, `MidiCi::before_tick`, `MidiCi::after_tick`, `MidiCi::read`, `MidiCi::json`, `MidiCi::end_suite`, `CiRequest`, `SuitePort`, `FromSuite`
+- `crates/standalone/src/dev_host/midi.rs`: `Injection`, `Logged`, `first_group_sysex`, `DevMidi::injection`
+- `crates/standalone/src/dev_host/hosted.rs`: `Hosted::replies_in_band`, `Hosted::start`
 - `crates/standalone/src/dev_host/midi/ring.rs`: `Ring::push_whole`, `Ring::waiting`
 - `crates/standalone/src/dev_host/mod.rs`: `DevHost::tick`
-- `crates/standalone/src/dev_host/message.rs`: `ci_request`
-- `crates/standalone/src/dev_host/settings.html`: `showCi`
-- `crates/host/src/cabi/abi.rs`: `MIDI_CI_EVENTS`
-- test `crates/standalone/src/dev_host/ci/tests.rs`: module, `discover_finds_the_plugin_and_lists_its_profiles`, `a_profile_turned_off_and_on_shows_as_the_plugin_reports_it`, `a_profile_that_the_plugin_turns_on_itself_shows_from_its_report`, `details_at_target_0_show_the_channels_in_use_and_the_most`, `the_conformance_suite_passes_the_plugin_from_its_own_thread`, `an_exchange_with_no_block_waits_for_one_and_says_so`, `the_suite_stops_when_no_block_plays`, `the_tab_says_why_it_sends_nothing_where_it_cant_talk_to_the_plugin`
-- test `crates/standalone/src/dev_host/midi/tests.rs`: `the_midi_ci_tab_s_packets_go_in_first_at_frame_0_and_each_block_counts`, `a_message_too_long_for_the_tab_s_queue_goes_in_not_at_all`
-- test `crates/standalone/src/dev_host/message/tests.rs`: `the_midi_ci_tab_s_requests_are_read`
+- `crates/standalone/src/dev_host/message.rs`: `Message::Ci`, `ci_request`
+- `crates/standalone/src/dev_host/settings.html`: `showCi`, `ciButtons`
+- `crates/standalone/tests/fixtures/midi_ci_tab.json`: module
+- test `crates/standalone/src/dev_host/ci/tests.rs`: module, `discover_finds_the_plugin_lists_its_profiles_and_reads_their_channels`, `a_second_request_while_one_is_under_way_is_ignored`, `a_request_before_discover_gets_a_note_to_discover_first`, `a_profile_turned_on_and_off_shows_as_the_plugin_reports_it`, `a_profile_that_the_plugin_turns_on_itself_shows_from_its_report`, `a_full_inquiry_drops_a_profile_at_a_place_that_no_longer_replies`, `details_at_target_0_show_the_channels_in_use_and_the_most`, `details_at_target_0_that_are_not_four_bytes_long_leave_the_counts_as_they_were`, `the_suite_passes_the_plugin_and_the_tab_finds_it_again_afterwards`, `the_tab_reaches_the_plugin_under_the_muid_that_it_found_last`, `the_tab_takes_no_request_while_the_suite_runs`, `an_exchange_with_no_block_waits_for_one_and_notes_it`, `the_suite_stops_when_no_block_plays_and_a_new_run_reads_only_its_own_replies`, `a_reply_to_an_exchange_that_ran_out_of_time_reaches_no_later_one`, `an_exchange_counts_only_the_replies_to_the_muid_that_sent_it`, `an_exchange_waits_for_the_block_that_took_its_message_and_two_after_its_tick`, `an_idle_tab_shows_why_and_sends_nothing`, `the_page_s_fixture_has_the_tab_s_shape_and_posts_what_the_tab_reads`, `an_exchange_with_no_reply_says_so`, `a_suite_whose_thread_ends_without_results_says_so`, `a_suite_s_message_that_waits_when_the_suite_ends_is_not_sent`, `a_suite_s_message_too_long_for_the_queue_is_dropped_and_gets_no_reply`, `a_message_waits_while_the_queue_has_no_room_and_one_exchange_runs_at_a_time`, `quiet_ticks_leave_the_page_s_version_as_it_was`, `a_plugin_that_fills_its_midi_out_still_gets_its_replies_to_the_tab`
+- test `crates/standalone/src/dev_host/midi/tests.rs`: `the_midi_ci_tab_s_packets_go_in_first_at_frame_0_and_each_block_counts`, `a_message_too_long_for_the_tab_s_queue_does_not_go_in`, `the_plugin_s_midi_ci_goes_to_the_tab_and_its_other_midi_to_the_devices`, `the_tab_s_packets_wait_while_a_device_s_sysex_is_under_way_or_the_block_is_full`
+- test `crates/standalone/src/dev_host/midi/ring/tests.rs`: `a_whole_push_adds_every_entry_or_none`
+- test `crates/standalone/src/dev_host/message/tests.rs`: `the_midi_ci_tab_s_requests_are_read`, `the_page_s_fixture_holds_every_field_of_an_update`
+- test `page/test/devHostMidiCi.test.ts`: module
+- test `crates/host/tests/midi_ci.rs`: `a_processor_sends_no_more_than_its_own_room_beside_the_replies`
 
 ## Parameters
 

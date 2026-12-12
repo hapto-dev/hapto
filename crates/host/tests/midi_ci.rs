@@ -852,3 +852,58 @@ fn what_the_processor_of_a_plugin_that_declares_no_midi_out_sends_is_dropped() {
         "the reply alone, in SysEx7 packets"
     );
 }
+
+/// A plugin with an identity whose processor sends 3,000 notes in every
+/// block, more than the room that its plugin declares.
+struct Flood;
+
+impl Plugin for Flood {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.flood",
+        midi_output: true,
+        ..INFO
+    };
+    const MIDI_CI: Option<Identity> = IDENTITY;
+    type Params = ();
+    type Processor = Floods;
+
+    fn new(_: (), _: Parts) -> Self {
+        Flood
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Floods {
+        Floods
+    }
+}
+
+struct Floods;
+
+impl Processor for Floods {
+    type Layout = hapto_host::layout::StereoOut;
+
+    fn process(&mut self, block: Block<'_, Self::Layout>) -> Status {
+        let mut out = block.midi_out;
+        for _ in 0..3000 {
+            out.send_packet(Event::new(0, [0x2090_3C7F, 0, 0, 0]));
+        }
+        Status::Continue
+    }
+}
+
+#[test]
+fn a_processor_sends_no_more_than_its_own_room_beside_the_replies() {
+    let host = TestHost::<Flood>::new();
+    assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    let notes = |out: &[HaptoPacket]| {
+        out.iter()
+            .filter(|packet| packet.words[0] >> 28 == 0x2)
+            .count()
+    };
+    let out = play(&host, &[]);
+    assert_eq!(notes(&out), hapto_host::MAX_EVENTS, "no replies wait");
+    play(&host, &packets(&discovery()));
+    host.idle();
+    let out = play(&host, &[]);
+    assert_eq!(joined(&out).len(), 1, "the reply goes out");
+    assert_eq!(notes(&out), hapto_host::MAX_EVENTS, "beside its own room");
+}

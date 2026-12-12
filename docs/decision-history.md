@@ -3045,24 +3045,46 @@ the initiator.
 Built for the C interface on 2026-12-12. One owner chose these, all as
 recommended, and the other has not confirmed them:
 
-- The tab talks to the plugin that the dev host plays, through a queue into
-  its blocks, in place of a second instance that the tab would drive itself
-  and that would not share the plugin's state.
+- The tab sends its messages to the plugin that the dev host plays, through
+  a queue into its blocks, in place of a second instance that the tab would
+  drive itself and that would not share the plugin's state.
 - The conformance suite runs against that plugin from a thread of its own,
-  in place of a fresh instance that it could drive at once.
+  in place of a fresh instance that it could call directly, without waiting
+  for blocks.
 - In VST3 the tab shows what it can't do yet, and playing the DAW and the
-  switch wait for the plugin's declarations through VST3's interfaces.
-- A device's replies go to every output that is switched on until the app
-  pairs each input with its output, so an outside initiator on one loopback
-  port works now.
+  switch for in-band answering wait for the plugin's declarations through
+  VST3's interfaces.
+- The plugin's replies to a device went to every output that is switched on
+  until the app pairs each input with its output. The audit below changed
+  this.
 
 Building it found that the dev host's C interface gave the plugin's MIDI out
 the room of `HAPTO_MAX_EVENTS` alone, so the replies took the plugin's own
 room. It now gives `HAPTO_MIDI_CI_EVENTS` more, a constant that the C header
 gains, and so does the JUCE adapter. An exchange first ended after a fixed
-wait, but its message stayed queued and reached the plugin later, so a second
-Discovery found the plugin twice and read it as a collision. An exchange now
-waits as long as blocks take.
+wait, but its message stayed queued and reached the plugin later, so the
+plugin replied twice to a second Discovery, and the tab's initiator took the
+two replies for a MUID collision. An exchange now waits as long as blocks
+take.
+
+An audit of the change on 2026-12-12, by three reviewers for MIDI-CI's text,
+Rust correctness, and docs, tests and the page, found that the dev host broke
+D24's condition, which the other owner had just added, that a host sends a
+reply to the port that asked. It set `HAPTO_MIDI_CI` on every block and sent
+every reply, the tab's and the suite's included, to every device output. One
+owner chose, as recommended, to send none of the plugin's MIDI-CI to the
+devices until the app pairs each input with its output, so an outside
+initiator gets no reply until then. The other owner has not confirmed it.
+
+The audit also fixed these: after the suite, the tab kept the MUID that the
+suite had invalidated; a second Discover before the first reply made the tab
+invalidate the plugin's MUID; Turn on asked a multi-channel profile for one
+channel; a busy MIDI log ended an exchange before its replies were read; a
+full Profile Inquiry left the rows of a place that no longer replied; a stopped
+or timed-out suite could hand its replies to a later exchange; the tab's
+packets could land inside a device's SysEx; the C interface's list of packets
+out could grow on the audio thread; and a processor could send past its own
+room beside the replies' room.
 
 ## Rules
 

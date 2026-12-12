@@ -184,7 +184,7 @@ comments never cite an id: they state the reason in words, and
 | D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the responder, the initiator and the conformance suite are built for management and Profile Configuration, and the profile modules, Property Exchange and Process Inquiry are not. | to confirm |
 | D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives a change through `Processor::profile`, before `process` in the block after the tick that read the change, and writes a MIDI Message Report through `Processor::report`. Built through the C interface, apart from the report, the details that a profile sends as notifications and a format's own signal to its host. | to confirm |
-| D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built in the C interface, apart from decoded details, Property Exchange and VST3. | to confirm |
+| D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -705,8 +705,10 @@ the plugin's declarations (D147) onto VST3's interfaces.
   marked work in progress and holds a Discovery query only.
 
 Built so far: in-band replies through the C interface, in a block whose
-caller sets `HAPTO_MIDI_CI`, which the JUCE adapter does as Audio Units. Not
-built yet:
+caller sets `HAPTO_MIDI_CI`, which the JUCE adapter does as Audio Units. The
+dev host sets it too, for its MIDI-CI tab (D148), and sends none of the
+plugin's MIDI-CI to the computer's devices, so every reply goes to the tab
+that asked. Not built yet:
 
 - the standalone app, which first pairs each input with its output
 - Hapto's Audio Units exporter, which sends no MIDI out yet
@@ -4117,7 +4119,8 @@ hosts, in process, linked into the app.
   the plugin gives its value and the MIDI learn mappings in the saved block
   that name it, matched by
   the host id a mapping's key hashes to; the Activity log; the saved block; the
-  faults; and MIDI-CI, an initiator that talks to the plugin (D148). Its
+  faults; and MIDI-CI, an initiator that sends MIDI-CI to the plugin and
+  shows its replies (D148). Its
   header switches the format and shows whether the
   plugin processes, its latency and its faults; AU, AUv3 and CLAP show there
   too, out of reach. It opens beside the main window, and a close hides it, so
@@ -8505,13 +8508,21 @@ device or a DAW? (D24, D135, D146) Not applicable.
 
 - **The C interface.** The initiator sends real SysEx into the plugin that
   the dev host plays, as a device would. Each message goes through a queue
-  from the main thread into the plugin's next block, at frame 0, and the
-  replies come back in the plugin's MIDI out, which the main thread joins
-  into messages. One exchange runs at a time. It ends once a block has taken
-  the message, the plugin's tick has run after that block, and two more
-  blocks have played, so it waits for no clock. An exchange waits as long as
-  blocks take, and after about two seconds without one the tab says that the
-  plugin isn't processing.
+  from the main thread into the plugin's next block, at frame 0, and waits
+  while a device's SysEx on the first group is under way or the block has no
+  room for it. The plugin's SysEx out on that group comes back through a
+  ring of the tab's own, which the main thread joins into messages. One
+  exchange runs at a time, and it counts only the replies to the MUID that
+  sent it. It ends once a block has taken the message, the plugin's tick has
+  run after that block, and two more blocks have played, so its end depends
+  on blocks, not on a timeout. An exchange waits as long as blocks take. If
+  no block plays for about two seconds, the tab notes in its log that it
+  waits for one.
+- **One request at a time.** The tab ignores a request while one is under
+  way or waiting, so a second Discover can't make the plugin look like two
+  devices with one MUID. A full Profile Inquiry drops the profiles at a place
+  that no longer replies, and reads each profile's channels at target 0x00,
+  so Turn on asks a multi-channel profile for the most that it can use.
 - **VST3.** The dev host plays the DAW. It reads what the plugin declares
   through `IInfo`, note expressions and `IMidiMapping2`, shows what a host
   would see, and answers the computer's MIDI devices from that. A switch turns
@@ -8522,40 +8533,53 @@ device or a DAW? (D24, D135, D146) Not applicable.
   Exchange resources, and each transaction, decoded, in a log.
 - **Conformance.** A button runs `hapto-ci`'s suite against the live plugin
   from a thread of its own, which waits for each exchange while the main
-  thread ticks. The suite stops when no block plays for about two seconds.
+  thread ticks. Each exchange carries a number, so a reply never reaches the
+  wrong one. The suite stops when no block plays for about two seconds. It
+  ends by giving the plugin a new MUID, which the tab reads from the suite's
+  message, and the tab then finds the plugin again.
 - **Routing.** A device's MIDI-CI reaches the plugin, and the replies go back
   to that device's paired output, so an outside initiator can check the plugin
   through a loopback port.
 
-Built so far: the tab in the C interface, with the plugin's identity, the
-MUID, identity and largest SysEx that it finds, its profiles at each address
-with buttons to turn them on and off and to read details target 0x00, the
-conformance suite, and a log of the tab's messages, decoded. The dev host's C
-interface gives the plugin's MIDI out room for the replies. In VST3 the tab
-says that the host handles MIDI-CI. Not built yet:
+Built so far: the tab in the C interface. It shows the plugin's identity and
+the MUID, identity and largest SysEx that Discover finds, and lists the
+plugin's profiles at each address, with buttons to turn each on and off and
+to read its details at target 0x00. It runs the conformance suite, and logs
+its messages and the plugin's replies, decoded. The dev host's C interface
+gives the plugin's MIDI out room for the replies. In VST3 the tab shows that
+the host handles MIDI-CI. Not built yet:
 
 - playing the DAW in VST3 and the switch for in-band answering, which wait
   for the plugin's declarations through VST3's interfaces
 - each details reply decoded by `hapto-ci`'s profile types, which come with
   the profile modules, and Property Exchange's resources
 - a reply to a device on its paired output. Until the app pairs each input
-  with its output, the replies go to every output that is switched on.
+  with its output, the dev host sends none of the plugin's MIDI-CI to the
+  devices, so D24's condition holds, and an outside initiator gets no reply.
 
 To confirm:
 
 - the dev host's tab as the initiator, with the conformance suite run from it
 - the dev host playing the DAW in VST3, from the plugin's declarations
 - in-band answering in VST3 as the dev host's switch, not a plugin's option
-- the tab talking to the plugin that the dev host plays, through a queue into
-  its blocks, not to a second instance
+- the tab sending its messages to the plugin that the dev host plays, through
+  a queue into its blocks, not to a second instance
 - the suite run against that plugin from a thread of its own
 - the VST3 tab showing what it can't do yet, until the declarations are read
-- a device's replies going to every output until the app pairs them
+- none of the plugin's MIDI-CI going to the devices until the app pairs each
+  input with its output
 
 **Alternatives.** An author could test with an outside initiator alone, such
 as JUCE's CapabilityInquiryDemo, which needs a loopback port and shows nothing
 of the VST3 path. The VST3 switch could be the plugin's own option, but a
-plugin's author can't know whether a host speaks for the plugin (D24).
+plugin's author can't know whether a host speaks for the plugin (D24). The
+tab could drive a second instance of its own, but that instance wouldn't
+share the state of the plugin that the author plays. The suite could run
+against a fresh instance without waiting for blocks, but it would then not
+check the plugin that plays. The replies could go to every device output, so
+an outside initiator on one loopback port could check the plugin now, but
+the tab's own traffic would reach the devices too, against D24's condition
+that a reply goes to the port that asked.
 
 [History](decision-history.md#d148-the-dev-host-as-a-midi-ci-initiator)
 

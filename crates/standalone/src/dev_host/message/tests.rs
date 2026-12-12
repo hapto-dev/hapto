@@ -456,3 +456,19 @@ fn the_bar_shows_the_format_the_audio_and_the_faults() {
         "not taken for one it lacks: {note}"
     );
 }
+
+#[test]
+fn the_page_s_fixture_holds_every_field_of_an_update() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/midi_ci_tab.json"))
+            .expect("JSON");
+    let script = shown(Vec::new(), &[]).script();
+    let state: serde_json::Value =
+        serde_json::from_str(&script["window.update(".len()..script.len() - 1]).expect("JSON");
+    let without_tab = |state: &serde_json::Value| {
+        let mut shape = crate::dev_host::ci::tests::shape(state);
+        shape.as_object_mut().map(|fields| fields.remove("midiCi"));
+        shape
+    };
+    assert_eq!(without_tab(&fixture["state"]), without_tab(&state));
+}

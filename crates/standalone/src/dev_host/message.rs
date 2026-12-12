@@ -60,7 +60,7 @@ pub(crate) enum Message {
     },
     /// Read the system's list of MIDI devices again.
     Rescan,
-    /// Do what the MIDI-CI tab asks.
+    /// A request from the MIDI-CI tab.
     Ci(CiRequest),
 }
 
@@ -75,8 +75,9 @@ impl Message {
     /// MIDI-CI tab's `{"kind": "ci", "do": "discover"}`, with `inquire` and
     /// `suite` too, `{"kind": "ci", "do": "profile", "group": 0, "address":
     /// 0, "profile": [126, 32, 0, 1, 1], "on": false}` or `{"kind": "ci",
-    /// "do": "details", ..., "target": 0}`, whose profile and address are
-    /// as the profile's. `None` for anything else.
+    /// "do": "details", ..., "target": 0}`, which carries the group, the
+    /// address and the profile as the `profile` request does. `None` for
+    /// anything else.
     pub(crate) fn read(text: &str) -> Option<Message> {
         let value: Json = serde_json::from_str(text).ok()?;
         match value["kind"].as_str()? {
@@ -107,7 +108,8 @@ impl Message {
     }
 }
 
-/// Reads a request of the MIDI-CI tab.
+/// Reads a request from the MIDI-CI tab, or returns `None` for a malformed
+/// one.
 fn ci_request(value: &Json) -> Option<CiRequest> {
     let byte = |name: &str| u8::try_from(value[name].as_u64()?).ok();
     let group = || byte("group").filter(|group| *group < 16);

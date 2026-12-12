@@ -1,51 +1,56 @@
-//! The settings window's MIDI-CI tab: an initiator, on `hapto-ci`, that
-//! talks to the plugin that the dev host plays, as a device would.
+//! The settings window's MIDI-CI tab: an initiator, built on `hapto-ci`,
+//! that sends MIDI-CI to the plugin that the dev host plays, as a device
+//! would, and reads the replies.
 //!
 //! The tab sends each message through the [`Injection`] into the plugin's
-//! next block, and reads the plugin's replies from the MIDI that its blocks
-//! sent. One exchange runs at a time. It ends once a block has taken the
-//! message, the plugin's tick has run after that block, and two more blocks
-//! have played, so the replies are in the log. An exchange waits as long as
-//! blocks take, because its message stays queued for the next block, and a
-//! reply to it may still come. After about two seconds with no block, the
-//! tab says so.
+//! next block, and reads the replies from the SysEx that the plugin sent on
+//! its first group, which the blocks put in a ring of the tab's own. One
+//! exchange runs at a time. It ends once a block has taken the message, the
+//! plugin's tick has run after that block, and two more blocks have played,
+//! so its end depends on blocks, not on a timeout. An exchange waits as long
+//! as blocks take, because its message stays queued for the next block. If
+//! no block plays for about two seconds, the tab notes in its log that it
+//! waits for one.
 //!
 //! The conformance suite runs on a thread of its own through the same
 //! exchanges, because it waits for each reply, and the replies come from the
-//! main thread's ticks. After the same wait it stops, because a plugin that
-//! doesn't process can't pass it.
+//! main thread's ticks. Each exchange carries a number, so a reply never
+//! reaches the wrong one. The suite stops when no block plays for about two
+//! seconds, because a plugin that doesn't process can't pass it.
 //!
-//! Only the C interface replies in-band, so in VST3 the tab says why it
-//! sends nothing, as it does for a plugin that names no identity or takes no
-//! MIDI.
+//! The plugin replies in-band only through the C interface, so in VST3 the
+//! tab shows why it sends nothing, as it does for a plugin that names no
+//! identity or takes no MIDI.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::VecDeque;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hapto_host::Plugin;
 use hapto_host::ci::conformance::{self, Outcome, Port, Results};
 use hapto_host::ci::{
-    Address, Body, Categories, Discovered, Discovery, Identity, Initiator, Message, ProfileId,
+    Address, Body, Categories, Discovered, Discovery, Identity, Initiator, Message, Muid,
+    ProfileId, nak,
 };
-use hapto_midi_devices::Direction;
 use hapto_ump::{Event, SysEx7, SysExJoin};
 use serde_json::{Value as Json, json};
 
 use super::format::Format;
-use super::midi::{Injection, Seen};
+use super::hosted::Hosted;
+use super::midi::{INJECT_ROOM, Injection};
 
-/// The ticks that an exchange waits for a block before the tab says that no
-/// block plays and the suite stops, about two seconds.
+/// The ticks with no block after which the tab notes that it waits for one,
+/// and the suite stops, about two seconds.
 const STALL_TICKS: u32 = 120;
 
-/// How long the suite's thread waits for one exchange's replies, longer than
-/// [`STALL_TICKS`], so the main thread answers or stops the suite first.
+/// How long the suite's thread waits for one exchange's replies. It's longer
+/// than the two seconds of [`STALL_TICKS`], so the main thread sends the
+/// replies or stops the suite first.
 const SUITE_WAIT: Duration = Duration::from_secs(10);
 
 /// The lines of the tab's log that the page shows.
@@ -54,7 +59,17 @@ const LOG_KEPT: usize = 200;
 /// The largest SysEx that the tab announces in its Discovery.
 const MAX_SYSEX: u32 = 4096;
 
-/// What the page asks of the tab.
+/// The tab's own identity in its Discovery: MIDI-CI's special ID `0x7C`,
+/// which a product that earns nothing may use for Discovery and what it
+/// enables.
+const TAB_IDENTITY: Identity = Identity {
+    manufacturer: [0x7C, 0, 0],
+    family: 0,
+    model: 0,
+    revision: [0, 0, 0, 0],
+};
+
+/// A request that the page posts to the tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CiRequest {
     /// Find the plugin with a Discovery, then list its profiles.
@@ -89,16 +104,22 @@ struct Row {
     on: bool,
     /// The channels that it plays on, when a report or a details reply said.
     channels: Option<u16>,
+    /// The most channels that it can play on, when a details reply said.
+    most: Option<u16>,
 }
 
 impl Row {
     /// Returns whether the row is the profile `profile` at `address` of
     /// `group`. A function block has one place, whatever the group.
     fn is(&self, group: u8, address: Address, profile: ProfileId) -> bool {
-        self.profile == profile
-            && self.address == address
-            && (address == Address::FunctionBlock || self.group == group)
+        self.profile == profile && same_place((self.group, self.address), (group, address))
     }
+}
+
+/// Returns whether two addresses, each with its group, are one place. A
+/// function block has one place, whatever the group.
+fn same_place(a: (u8, Address), b: (u8, Address)) -> bool {
+    a.1 == b.1 && (a.1 == Address::FunctionBlock || a.0 == b.0)
 }
 
 /// The last reply to a details inquiry.
@@ -121,12 +142,17 @@ struct Line {
     text: String,
 }
 
-/// Who sent a message: the tab, or the suite on its thread.
+/// Who sent a message: the tab, or the suite on its thread, with the
+/// number of the suite's exchange.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Origin {
     Tab,
-    Suite,
+    Suite(u64),
 }
+
+/// The whole SysEx messages that came back in an exchange, each with its
+/// group.
+type Replies = Vec<(u8, Vec<u8>)>;
 
 /// A message that waits for its exchange.
 #[derive(Clone, Debug)]
@@ -140,41 +166,71 @@ struct Request {
 #[derive(Debug)]
 struct Exchange {
     origin: Origin,
-    /// The ticks since it was sent.
-    ticks: u32,
+    /// The MUID that sent it, whose replies are the exchange's, or `None`
+    /// for a message too short to name one, whose exchange takes every
+    /// reply.
+    asker: Option<Muid>,
     /// The blocks played when its message had left the queue, once it had.
     taken: Option<u64>,
     /// Whether the plugin's tick that runs next reads its message.
     ready: bool,
     /// The blocks played just after the plugin's tick that read it.
     ticked: Option<u64>,
-    /// The MIDI-CI that the plugin sent meanwhile, each with its group.
-    replies: Vec<(u8, Vec<u8>)>,
+    /// The MIDI-CI that the plugin sent to the asker or to every device
+    /// meanwhile.
+    replies: Replies,
+}
+
+/// What the suite's thread sends the main thread.
+#[derive(Debug)]
+enum FromSuite {
+    /// A message to exchange, with its number.
+    Exchange { id: u64, group: u8, bytes: Vec<u8> },
+    /// The suite's results, once it has run.
+    Done(Results),
 }
 
 /// The suite's thread, as the main thread reaches it.
 #[derive(Debug)]
 struct Suite {
-    requests: Receiver<(u8, Vec<u8>)>,
-    replies: Sender<Vec<(u8, Vec<u8>)>>,
-    done: Receiver<Results>,
+    from: Receiver<FromSuite>,
+    replies: Sender<(u64, Replies)>,
     /// The exchanges that it has asked for.
     exchanges: usize,
 }
 
-/// The suite's side: each exchange goes to the main thread, which sends the
-/// replies back once the exchange ends.
+/// The suite's side of the exchanges. It sends each message to the main
+/// thread, which sends the replies back with the exchange's number once the
+/// exchange ends.
 struct SuitePort {
-    requests: Sender<(u8, Vec<u8>)>,
-    replies: Receiver<Vec<(u8, Vec<u8>)>>,
+    to: Sender<FromSuite>,
+    replies: Receiver<(u64, Replies)>,
+    next: u64,
 }
 
 impl Port for SuitePort {
-    fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
-        if self.requests.send((group, sysex.to_vec())).is_ok()
-            && let Ok(back) = self.replies.recv_timeout(SUITE_WAIT)
+    fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Replies) {
+        let id = self.next;
+        self.next = self.next.wrapping_add(1);
+        let bytes = sysex.to_vec();
+        if self
+            .to
+            .send(FromSuite::Exchange { id, group, bytes })
+            .is_err()
         {
-            replies.extend(back);
+            return;
+        }
+        let until = Instant::now() + SUITE_WAIT;
+        // Replies to an earlier exchange, which ran out of time here, are
+        // dropped.
+        while let Ok((number, back)) = self
+            .replies
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+        {
+            if number == id {
+                replies.extend(back);
+                return;
+            }
         }
     }
 }
@@ -182,7 +238,7 @@ impl Port for SuitePort {
 /// The MIDI-CI tab's state, on the main thread.
 #[derive(Debug)]
 pub(crate) struct MidiCi {
-    /// Why the tab sends nothing, or `None` when it talks to the plugin.
+    /// Why the tab sends nothing, or `None` when it can reach the plugin.
     why: Option<&'static str>,
     /// The identity that the plugin names.
     identity: Option<Identity>,
@@ -190,29 +246,39 @@ pub(crate) struct MidiCi {
     join: SysExJoin,
     waiting: VecDeque<Request>,
     current: Option<Exchange>,
-    /// Whether a Profile Inquiry follows the Discovery's reply.
-    inquire_after: bool,
+    /// The places that replied to the Profile Inquiry under way, until the
+    /// function block's reply, which comes last.
+    listing: Option<Vec<(u8, Address)>>,
     profiles: Vec<Row>,
     details: Option<Details>,
     log: VecDeque<Line>,
     logged: u64,
     suite: Option<Suite>,
     results: Option<Results>,
+    /// Whether a Discover follows the suite, which takes the plugin's MUID.
+    rediscover: bool,
+    /// The blocks played at the last tick, and the ticks since that count
+    /// last moved.
+    blocks: u64,
+    idle_ticks: u32,
+    /// The reply packets that the ring had no room for, as last read.
+    missed: u64,
     /// Changes whenever what the page shows does.
     version: u64,
 }
 
 /// Why the tab is idle for a plugin without an identity.
 const NO_IDENTITY: &str = "The plugin names no MIDI-CI identity, so it takes no part in MIDI-CI. \
-     A midi-ci key in its manifest's [package.metadata.hapto] table names one.";
+                           A midi-ci key in its manifest's [package.metadata.hapto] table names \
+                           one.";
 
 /// Why the tab is idle for a plugin that takes no MIDI.
 const NO_MIDI: &str = "The plugin takes no MIDI, so it takes no part in MIDI-CI.";
 
 /// Why the tab is idle in VST3.
 const VST3: &str = "In VST3 the host handles MIDI-CI for the plugin, from what the plugin \
-     states through VST3's interfaces, which the dev host doesn't read yet. In the C interface \
-     the plugin replies itself, and the tab talks to it.";
+                    states through VST3's interfaces, which the dev host doesn't read yet. In \
+                    the C interface the plugin replies itself, and the tab sends it MIDI-CI.";
 
 impl MidiCi {
     /// Returns the tab of plugin `P` in `format`.
@@ -224,7 +290,7 @@ impl MidiCi {
             _ => None,
         };
         let me = Discovery {
-            identity: Identity::default(),
+            identity: TAB_IDENTITY,
             categories: Categories::PROFILES,
             max_sysex: MAX_SYSEX,
             output_path: 0,
@@ -240,13 +306,17 @@ impl MidiCi {
             join: SysExJoin::with_room(MAX_SYSEX as usize),
             waiting: VecDeque::new(),
             current: None,
-            inquire_after: false,
+            listing: None,
             profiles: Vec::new(),
             details: None,
             log: VecDeque::new(),
             logged: 0,
             suite: None,
             results: None,
+            rediscover: false,
+            blocks: 0,
+            idle_ticks: 0,
+            missed: 0,
             version: 0,
         }
     }
@@ -256,21 +326,35 @@ impl MidiCi {
         self.version
     }
 
-    /// Takes a request from the page. The tab ignores one while it can't
-    /// talk to the plugin or the suite runs.
+    /// Returns whether the tab has an exchange under way or waiting.
+    fn busy(&self) -> bool {
+        self.current.is_some() || !self.waiting.is_empty()
+    }
+
+    /// Returns the plugin as the tab found it last.
+    fn found(&self) -> Option<&Discovered> {
+        self.initiator.discovered().last()
+    }
+
+    /// Takes a request from the page. It ignores one while the tab can't
+    /// reach the plugin, has an exchange under way or waiting, or runs the
+    /// suite, so a second click before the page catches up does nothing.
     pub(crate) fn request(&mut self, request: CiRequest) {
-        if self.why.is_some() || self.suite.is_some() {
+        if self.why.is_some() || self.suite.is_some() || self.busy() {
             return;
         }
-        let to = self.initiator.discovered().first().map(|found| found.muid);
+        self.ask(request);
+    }
+
+    /// Queues the messages of `request`, whatever is under way.
+    fn ask(&mut self, request: CiRequest) {
+        let to = self.found().map(|found| found.muid);
         let mut sent = Vec::new();
         let mut out = |group: u8, bytes: &[u8]| sent.push((group, bytes.to_vec()));
         match (request, to) {
-            (CiRequest::Discover, _) => {
-                self.inquire_after = true;
-                self.initiator.discovery(0, &mut out);
-            }
+            (CiRequest::Discover, _) => self.initiator.discovery(0, &mut out),
             (CiRequest::Inquire, Some(to)) => {
+                self.listing = Some(Vec::new());
                 let body = Body::ProfileInquiry;
                 let _ = self
                     .initiator
@@ -320,77 +404,98 @@ impl MidiCi {
         self.version += 1;
     }
 
-    /// Returns the channels for a Set Profile On: as many as the profile
-    /// plays on now, or 1 at a channel and 0 at a group or a function block,
-    /// where MIDI-CI counts none.
+    /// Returns the channels to ask for in a Set Profile On. At a channel it's
+    /// as many as the profile plays on now, else the most that a details
+    /// reply gave, else 1, and never more than that most. At a group or a
+    /// function block it's 0, because MIDI-CI counts the whole group or
+    /// block there.
     fn channels_to_ask(&self, group: u8, address: Address, profile: ProfileId) -> u16 {
-        let known = self
+        let row = self
             .profiles
             .iter()
-            .find(|row| row.is(group, address, profile))
+            .find(|row| row.is(group, address, profile));
+        let most = row.and_then(|row| row.most).filter(|&most| most > 0);
+        let now = row
             .and_then(|row| row.channels)
             .filter(|&channels| channels > 0);
         match address {
-            Address::Channel(_) => known.unwrap_or(1),
+            Address::Channel(_) => now.or(most).unwrap_or(1).min(most.unwrap_or(u16::MAX)),
             Address::Group | Address::FunctionBlock => 0,
         }
     }
 
     /// Starts the conformance suite on a thread of its own.
     fn start_suite(&mut self) {
-        let (requests, asked) = mpsc::channel();
+        let (to, from) = mpsc::channel();
         let (replies, back) = mpsc::channel();
-        let (done, results) = mpsc::channel();
         let random = random();
         let spawned = std::thread::Builder::new()
             .name("MIDI-CI conformance".to_owned())
             .spawn(move || {
                 let mut port = SuitePort {
-                    requests,
+                    to: to.clone(),
                     replies: back,
+                    next: 0,
                 };
-                let _ = done.send(conformance::run(&mut port, 0, random));
+                let _ = to.send(FromSuite::Done(conformance::run(&mut port, 0, random)));
             });
         if let Err(error) = spawned {
             return self.note(&format!("The conformance suite didn't start: {error}."));
         }
         self.results = None;
+        self.rediscover = self.found().is_some();
         self.suite = Some(Suite {
-            requests: asked,
+            from,
             replies,
-            done: results,
             exchanges: 0,
         });
         self.note("The conformance suite started.");
     }
 
-    /// Takes the suite's requests and, once it ends, its results. Then sends
-    /// the next message, and marks when the current one has left the queue
-    /// and whether the plugin's tick about to run reads it.
+    /// Runs the plugin's tick between the tab's marks before and after it,
+    /// then reads what the plugin sent, as the dev host's tick does.
     ///
-    /// Thread: main, before the plugin's tick.
-    pub(crate) fn before_tick(&mut self, injection: &Injection) {
+    /// Thread: main.
+    pub(crate) fn tick(&mut self, hosted: &dyn Hosted, injection: &Injection) {
+        self.before_tick(injection);
+        hosted.tick();
+        self.after_tick(injection);
+        self.read(injection);
+    }
+
+    /// Takes what the suite's thread sent, then sends the next message, and
+    /// marks when the current one has left the queue and whether the
+    /// plugin's tick about to run reads it.
+    fn before_tick(&mut self, injection: &Injection) {
         self.take_suite();
         if self.current.is_none() {
             self.start_next(injection);
         }
+        // The queue after the send, and before the count: a block counted
+        // after the queue was seen empty ended after the block that took the
+        // message.
+        let empty = !injection.waiting();
         let blocks = injection.blocks();
+        self.idle_ticks = if blocks == self.blocks {
+            self.idle_ticks.saturating_add(1)
+        } else {
+            0
+        };
+        self.blocks = blocks;
+        if self.idle_ticks == STALL_TICKS {
+            self.stalled();
+        }
         if let Some(exchange) = &mut self.current {
-            exchange.ticks = exchange.ticks.saturating_add(1);
-            if exchange.taken.is_none() && !injection.waiting() {
+            if exchange.taken.is_none() && empty {
                 exchange.taken = Some(blocks);
             }
-            // A block that ended after the queue was seen empty took the
-            // message whole, so the inbox holds it for this tick.
             exchange.ready =
                 exchange.ticked.is_none() && exchange.taken.is_some_and(|taken| blocks > taken);
         }
     }
 
     /// Marks the plugin's tick that read the current message.
-    ///
-    /// Thread: main, after the plugin's tick.
-    pub(crate) fn after_tick(&mut self, injection: &Injection) {
+    fn after_tick(&mut self, injection: &Injection) {
         if let Some(exchange) = &mut self.current
             && exchange.ready
         {
@@ -399,51 +504,53 @@ impl MidiCi {
         }
     }
 
-    /// Reads the MIDI-CI in `seen`, the MIDI logged since the last tick, and
-    /// ends the current exchange once its replies are in. `blocks` is the
-    /// count of blocks played, read before the log, so each block that it
-    /// counts has logged what it sent.
-    ///
-    /// Thread: main.
-    pub(crate) fn seen(&mut self, blocks: u64, seen: &[Seen]) {
-        for packet in seen
-            .iter()
-            .filter(|packet| packet.direction == Direction::Output)
-        {
-            let joined = self.join.push(&Event::new(0, packet.words));
+    /// Reads the SysEx that the plugin sent since the last tick, and ends
+    /// the current exchange once its replies are in.
+    fn read(&mut self, injection: &Injection) {
+        // Before the ring, so each block that it counts has put its packets
+        // there.
+        let blocks = injection.blocks();
+        let mut packets = Vec::new();
+        let missed = injection.read(|words| packets.push(words));
+        if missed > self.missed {
+            self.missed = missed;
+            self.note("The plugin sent more SysEx than the tab could read, and some was lost.");
+        }
+        for words in packets {
+            let joined = self.join.push(&Event::new(0, words));
             if let Some(message) = joined.whole {
                 let (group, data) = (message.group, message.data().to_vec());
                 self.received(group, &data);
             }
         }
-        let Some(exchange) = &self.current else {
-            return;
-        };
-        // One block may have taken the replies' queue before the tick filled
-        // it, and the next one sends them.
-        let replied = exchange
-            .ticked
-            .is_some_and(|ticked| blocks >= ticked.saturating_add(2));
+        // A block that ran during the tick may have read the replies' queue
+        // before the tick filled it, so the replies may go out only in the
+        // block after it.
+        let replied = self.current.as_ref().is_some_and(|exchange| {
+            exchange
+                .ticked
+                .is_some_and(|ticked| blocks >= ticked.saturating_add(2))
+        });
         if replied {
             self.finish();
-        } else if exchange.ticks == STALL_TICKS {
-            match exchange.origin {
-                Origin::Tab => self.note(
-                    "Waiting for a block. Blocks play only while the plugin processes, and the                      message goes in with the next one.",
-                ),
-                Origin::Suite => self.stop_suite(),
-            }
         }
     }
 
-    /// Stops the suite, whose thread then finds no one to exchange with and
-    /// ends.
-    fn stop_suite(&mut self) {
-        self.suite = None;
-        self.waiting.retain(|request| request.origin == Origin::Tab);
-        self.note(
-            "The conformance suite stopped, because no block played for two seconds. Blocks              play only while the plugin processes.",
-        );
+    /// Follows a stall of about two seconds with no block: the suite stops,
+    /// and the tab notes that it waits.
+    fn stalled(&mut self) {
+        if self.suite.is_some() {
+            self.end_suite(None);
+            self.note(
+                "The conformance suite stopped, because no block played for two seconds. Blocks \
+                 play only while the plugin processes.",
+            );
+        } else if self.busy() {
+            self.note(
+                "Waiting for a block. Blocks play only while the plugin processes, and the \
+                 message goes in with the next one.",
+            );
+        }
     }
 
     /// Sends the next message that waits, if the queue has room for it.
@@ -453,6 +560,13 @@ impl MidiCi {
         };
         let mut packets = Vec::new();
         SysEx7::packets(request.group, &request.bytes, |words| packets.push(words));
+        if packets.len() > INJECT_ROOM {
+            // Too long ever to fit, so it goes nowhere.
+            if let Some(request) = self.waiting.pop_front() {
+                self.give_back(request.origin, Vec::new());
+            }
+            return self.note("A message was too long for the tab's queue, and was dropped.");
+        }
         if !injection.send(&packets) {
             return;
         }
@@ -464,39 +578,54 @@ impl MidiCi {
         {
             self.push_line(Some(true), describe(&message));
         }
+        // From the bytes, so a message that the suite breaks on purpose still
+        // names the MUID that its replies go to.
+        let asker = request
+            .bytes
+            .get(5..9)
+            .and_then(|bytes| Muid::from_bytes(bytes.try_into().ok()?));
         self.current = Some(Exchange {
             origin: request.origin,
-            ticks: 0,
+            asker,
             taken: None,
             ready: false,
             ticked: None,
             replies: Vec::new(),
         });
+        self.version += 1;
     }
 
-    /// Ends the current exchange, and hands the suite its replies.
+    /// Ends the current exchange, and hands the suite its replies. A suite
+    /// that has stopped gets none, and no new suite starts while its
+    /// exchange is under way.
     fn finish(&mut self) {
         let Some(exchange) = self.current.take() else {
             return;
         };
         match exchange.origin {
-            Origin::Suite => {
-                if let Some(suite) = &self.suite {
-                    let _ = suite.replies.send(exchange.replies);
-                }
-            }
             Origin::Tab if exchange.replies.is_empty() => self.note("No reply."),
-            Origin::Tab => {}
+            origin => self.give_back(origin, exchange.replies),
         }
         self.version += 1;
     }
 
+    /// Sends the suite the replies to its exchange of `origin`.
+    fn give_back(&self, origin: Origin, replies: Replies) {
+        if let (Origin::Suite(id), Some(suite)) = (origin, &self.suite) {
+            let _ = suite.replies.send((id, replies));
+        }
+    }
+
     /// Takes a whole SysEx that the plugin sent on `group`.
     fn received(&mut self, group: u8, data: &[u8]) {
-        if !matches!(data, [0x7E, _, 0x0D, ..]) {
+        let Ok(message) = Message::read(group, data) else {
             return;
-        }
-        if let Some(exchange) = &mut self.current {
+        };
+        if let Some(exchange) = &mut self.current
+            && exchange.asker.is_none_or(|asker| {
+                message.destination == asker || message.destination.is_broadcast()
+            })
+        {
             exchange.replies.push((group, data.to_vec()));
         }
         let mut sent = Vec::new();
@@ -525,36 +654,49 @@ impl MidiCi {
     fn apply(&mut self, message: &Message<'_>) {
         let (group, address) = (message.group, message.address);
         match message.body {
-            Body::DiscoveryReply { .. } if self.inquire_after => {
-                self.inquire_after = false;
-                self.request(CiRequest::Inquire);
-            }
+            // The tab discovers only to list the profiles next.
+            Body::DiscoveryReply { .. } => self.ask(CiRequest::Inquire),
             Body::ProfileReply { enabled, disabled } => {
-                let place = |row: &Row| {
-                    row.address == address
-                        && (address == Address::FunctionBlock || row.group == group)
-                };
-                let before: Vec<Row> = self.profiles.iter().copied().filter(place).collect();
-                self.profiles.retain(|row| !place(row));
+                let place = (group, address);
+                let before: Vec<Row> = self
+                    .profiles
+                    .iter()
+                    .copied()
+                    .filter(|row| same_place((row.group, row.address), place))
+                    .collect();
+                self.profiles
+                    .retain(|row| !same_place((row.group, row.address), place));
                 let listed = enabled
                     .iter()
                     .map(|profile| (profile, true))
                     .chain(disabled.iter().map(|profile| (profile, false)));
                 for (profile, on) in listed {
-                    let channels = before
-                        .iter()
-                        .find(|row| row.profile == profile)
-                        .and_then(|row| row.channels);
+                    let known = before.iter().find(|row| row.profile == profile);
                     self.profiles.push(Row {
                         group,
                         address,
                         profile,
                         on,
-                        channels,
+                        channels: known.and_then(|row| row.channels),
+                        most: known.and_then(|row| row.most),
                     });
                 }
-                self.profiles
-                    .sort_by_key(|row| (row.group, place_order(row.address), row.profile.0));
+                if let Some(listing) = &mut self.listing {
+                    listing.push(place);
+                }
+                // The function block's reply comes last, so a place that
+                // didn't reply lists no profile now.
+                if address == Address::FunctionBlock
+                    && let Some(listing) = self.listing.take()
+                {
+                    self.profiles.retain(|row| {
+                        listing
+                            .iter()
+                            .any(|&place| same_place((row.group, row.address), place))
+                    });
+                    self.ask_counts();
+                }
+                self.sort();
             }
             Body::ProfileEnabled { profile, channels } => {
                 self.set_row(group, address, profile, true, Some(channels));
@@ -570,14 +712,15 @@ impl MidiCi {
                 target,
                 data,
             } => {
-                if let (0x00, [in_use_low, in_use_high, ..]) = (target, data)
+                if let (0x00, &[a, b, c, d]) = (target, data)
                     && let Some(row) = self
                         .profiles
                         .iter_mut()
                         .find(|row| row.is(group, address, profile))
                 {
-                    let in_use = u16::from(*in_use_low) | u16::from(*in_use_high) << 7;
+                    let (in_use, most) = (seven_bits(a, b), seven_bits(c, d));
                     row.channels = (in_use > 0).then_some(in_use).or(row.channels);
+                    row.most = Some(most);
                 }
                 self.details = Some(Details {
                     group,
@@ -588,6 +731,26 @@ impl MidiCi {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// Asks for the details at target 0x00 of each profile at a channel
+    /// whose most channels the tab doesn't know yet, so Turn on can ask for
+    /// as many as a multi-channel profile plays on.
+    fn ask_counts(&mut self) {
+        let unknown: Vec<Row> = self
+            .profiles
+            .iter()
+            .copied()
+            .filter(|row| matches!(row.address, Address::Channel(_)) && row.most.is_none())
+            .collect();
+        for row in unknown {
+            self.ask(CiRequest::Details {
+                group: row.group,
+                address: row.address,
+                profile: row.profile,
+                target: 0x00,
+            });
         }
     }
 
@@ -610,51 +773,91 @@ impl MidiCi {
                 row.on = on;
                 row.channels = channels.or(row.channels);
             }
-            None => self.profiles.push(Row {
-                group,
-                address,
-                profile,
-                on,
-                channels,
-            }),
+            None => {
+                self.profiles.push(Row {
+                    group,
+                    address,
+                    profile,
+                    on,
+                    channels,
+                    most: None,
+                });
+                self.sort();
+            }
         }
     }
 
-    /// Takes the suite's requests and, once it has ended, its results.
+    /// Sorts the rows: by group, then channels, the group and the function
+    /// block, then profile.
+    fn sort(&mut self) {
+        self.profiles.sort_by_key(|row| {
+            let place = row.address.to_byte().unwrap_or(u8::MAX);
+            (row.group, place, row.profile.0)
+        });
+    }
+
+    /// Takes what the suite's thread sent: its messages to exchange and,
+    /// once it has run, its results.
     fn take_suite(&mut self) {
-        let Some(suite) = &mut self.suite else {
-            return;
-        };
-        let mut asked = Vec::new();
-        while let Ok(request) = suite.requests.try_recv() {
-            asked.push(request);
-        }
-        suite.exchanges = suite.exchanges.saturating_add(asked.len());
-        let ended = match suite.done.try_recv() {
-            Ok(results) => Some(Some(results)),
-            Err(TryRecvError::Disconnected) => Some(None),
-            Err(TryRecvError::Empty) => None,
-        };
-        for (group, bytes) in asked {
-            self.waiting.push_back(Request {
-                origin: Origin::Suite,
-                group,
-                bytes,
-            });
-        }
-        if !self.waiting.is_empty() {
-            self.version += 1;
-        }
-        if let Some(results) = ended {
-            self.suite = None;
-            let text = match &results {
-                Some(results) if results.passed() => "The conformance suite passed the plugin.",
-                Some(_) => "The conformance suite failed the plugin on a rule.",
-                None => "The conformance suite stopped without results.",
+        loop {
+            let Some(suite) = &self.suite else {
+                return;
             };
-            self.results = results;
-            self.note(text);
+            match suite.from.try_recv() {
+                Ok(message) => self.take_suite_message(message),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.end_suite(None);
+                    return self.note("The conformance suite stopped without results.");
+                }
+            }
         }
+    }
+
+    /// Takes one thing that the suite's thread sent.
+    fn take_suite_message(&mut self, message: FromSuite) {
+        match message {
+            FromSuite::Exchange { id, group, bytes } => {
+                // The tab forgets a MUID that the suite invalidates, as a
+                // device that saw the message would.
+                if let Ok(message) = Message::read(group, &bytes)
+                    && matches!(message.body, Body::InvalidateMuid { .. })
+                {
+                    let _ = self.initiator.receive(group, &bytes, &mut |_, _: &[u8]| {});
+                }
+                if let Some(suite) = &mut self.suite {
+                    suite.exchanges = suite.exchanges.saturating_add(1);
+                }
+                self.waiting.push_back(Request {
+                    origin: Origin::Suite(id),
+                    group,
+                    bytes,
+                });
+                self.version += 1;
+            }
+            FromSuite::Done(results) => {
+                let text = if results.passed() {
+                    "The conformance suite passed the plugin."
+                } else {
+                    "The conformance suite failed the plugin on at least one rule."
+                };
+                self.end_suite(Some(results));
+                self.note(text);
+            }
+        }
+    }
+
+    /// Ends the suite with `results`, if it has any: its exchanges that wait
+    /// are dropped, the one under way goes nowhere, and a Discover finds the
+    /// plugin again under the MUID that the suite left it.
+    fn end_suite(&mut self, results: Option<Results>) {
+        self.suite = None;
+        self.results = results;
+        self.waiting.retain(|request| request.origin == Origin::Tab);
+        if std::mem::take(&mut self.rediscover) {
+            self.ask(CiRequest::Discover);
+        }
+        self.version += 1;
     }
 
     /// Adds a note to the log.
@@ -680,9 +883,9 @@ impl MidiCi {
         json!({
             "why": self.why,
             "identity": self.identity.as_ref().map(identity_json),
-            "busy": self.current.is_some() || !self.waiting.is_empty(),
+            "busy": self.busy(),
             "suite": self.suite.as_ref().map(|suite| suite.exchanges),
-            "found": self.initiator.discovered().first().map(found_json),
+            "found": self.found().map(found_json),
             "profiles": self.profiles.iter().map(row_json).collect::<Vec<_>>(),
             "details": self.details.as_ref().map(details_json),
             "results": self.results.as_ref().map(results_json),
@@ -695,10 +898,36 @@ impl MidiCi {
     }
 }
 
-/// Returns where an address sorts in the tab's list: channels, then the
-/// group, then the function block.
-fn place_order(address: Address) -> u8 {
-    address.to_byte().unwrap_or(u8::MAX)
+#[cfg(test)]
+impl MidiCi {
+    /// Waits up to `wait` for the suite's thread to send its next message or
+    /// its results, when nothing else is under way, so a test's ticks never
+    /// get ahead of the thread.
+    fn wait_for_suite(&mut self, wait: Duration) {
+        if self.busy() {
+            return;
+        }
+        let Some(suite) = &self.suite else {
+            return;
+        };
+        if let Ok(message) = suite.from.recv_timeout(wait) {
+            self.take_suite_message(message);
+        }
+    }
+}
+
+/// Returns a count that MIDI-CI sends in two 7-bit bytes, low first.
+fn seven_bits(low: u8, high: u8) -> u16 {
+    u16::from(low) | u16::from(high) << 7
+}
+
+/// Returns `count` channels in words.
+fn channels(count: u16) -> String {
+    if count == 1 {
+        "1 channel".to_owned()
+    } else {
+        format!("{count} channels")
+    }
 }
 
 /// Returns `address` of `group` in words, such as "channel 1 of group 1".
@@ -711,6 +940,16 @@ fn place(group: u8, address: Address) -> String {
     }
 }
 
+/// Returns the channels of a Set Profile On or a report at `address` in
+/// words: the whole group or block where MIDI-CI counts none.
+fn reach(address: Address, count: u16) -> String {
+    match (address, count) {
+        (Address::Group, 0) => "the whole group".to_owned(),
+        (Address::FunctionBlock, 0) => "the whole function block".to_owned(),
+        _ => channels(count),
+    }
+}
+
 /// Returns bytes as hex, spaced.
 fn hex(bytes: &[u8]) -> String {
     bytes
@@ -718,6 +957,20 @@ fn hex(bytes: &[u8]) -> String {
         .map(|byte| format!("{byte:02X}"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Returns what a NAK's status code means.
+fn nak_meaning(status: u8) -> &'static str {
+    match status {
+        nak::NAK => "refused",
+        nak::MESSAGE_NOT_SUPPORTED => "message not supported",
+        nak::VERSION_NOT_SUPPORTED => "version not supported",
+        nak::ADDRESS_NOT_IN_USE => "address not in use",
+        nak::PROFILE_NOT_SUPPORTED => "profile not supported",
+        nak::MALFORMED => "malformed",
+        nak::BUSY => "busy",
+        _ => "another reason",
+    }
 }
 
 fn identity_json(identity: &Identity) -> Json {
@@ -747,16 +1000,17 @@ fn row_json(row: &Row) -> Json {
         "id": row.profile.0,
         "on": row.on,
         "channels": row.channels,
+        "most": row.most,
     })
 }
 
 fn details_json(details: &Details) -> Json {
     let text = match (details.target, details.data.as_slice()) {
-        (0x00, [a, b, c, d, ..]) => {
-            let in_use = u16::from(*a) | u16::from(*b) << 7;
-            let most = u16::from(*c) | u16::from(*d) << 7;
-            format!("{in_use} channels in use, of {most} at most")
-        }
+        (0x00, &[a, b, c, d]) => format!(
+            "{} in use, of {} at most",
+            channels(seven_bits(a, b)),
+            channels(seven_bits(c, d))
+        ),
         _ => format!("{} bytes", details.data.len()),
     };
     json!({
@@ -785,6 +1039,7 @@ fn results_json(results: &Results) -> Json {
 
 /// Returns `message` in words, with where it went.
 fn describe(message: &Message<'_>) -> String {
+    let at = message.address;
     let what = match &message.body {
         Body::Discovery(_) => "Discovery".to_owned(),
         Body::DiscoveryReply { device, .. } => format!(
@@ -796,7 +1051,13 @@ fn describe(message: &Message<'_>) -> String {
         ),
         Body::InvalidateMuid { target } => format!("Invalidate MUID {:07X}", target.value()),
         Body::Ack(ack) => format!("ACK of {:02X}", ack.original),
-        Body::Nak(nak) => format!("NAK of {:02X}, status {:02X}", nak.original, nak.status),
+        Body::Nak(nak) => format!(
+            "NAK of {:02X}: {} (status {:02X}), details {}",
+            nak.original,
+            nak_meaning(nak.status),
+            nak.status,
+            hex(&nak.details)
+        ),
         Body::ProfileInquiry => "Profile Inquiry".to_owned(),
         Body::ProfileReply { enabled, disabled } => {
             let list = |ids: &mut dyn Iterator<Item = ProfileId>| {
@@ -814,16 +1075,22 @@ fn describe(message: &Message<'_>) -> String {
             )
         }
         Body::SetProfileOn { profile, channels } => {
-            format!("Set Profile On {} for {channels} channels", hex(&profile.0))
+            format!(
+                "Set Profile On {} for {}",
+                hex(&profile.0),
+                reach(at, *channels)
+            )
         }
         Body::SetProfileOff { profile } => format!("Set Profile Off {}", hex(&profile.0)),
         Body::ProfileEnabled { profile, channels } => format!(
-            "Profile Enabled Report: {}, {channels} channels",
-            hex(&profile.0)
+            "Profile Enabled Report: {}, {}",
+            hex(&profile.0),
+            reach(at, *channels)
         ),
         Body::ProfileDisabled { profile, channels } => format!(
-            "Profile Disabled Report: {}, {channels} channels",
-            hex(&profile.0)
+            "Profile Disabled Report: {}, {}",
+            hex(&profile.0),
+            reach(at, *channels)
         ),
         Body::ProfileAdded { profile } => format!("Profile Added Report: {}", hex(&profile.0)),
         Body::ProfileRemoved { profile } => {
@@ -847,7 +1114,12 @@ fn describe(message: &Message<'_>) -> String {
         }
         other => format!("{other:?}"),
     };
-    format!("{what}, at {}", place(message.group, message.address))
+    let to = if message.destination.is_broadcast() {
+        ", to every device"
+    } else {
+        ""
+    };
+    format!("{what}, at {}{to}", place(message.group, at))
 }
 
 /// Returns 32 random bits for a MUID, hashed with the standard library's

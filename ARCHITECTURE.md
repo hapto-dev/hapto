@@ -201,9 +201,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   the plugin, and the plugin's MIDI out to them, as a host of the format does
   (`dev_host/midi.rs`, and the VST3 test host's `vst3/test_host/midi.rs`).
   Its MIDI-CI tab (`dev_host/ci.rs`) is an initiator that sends SysEx into the
-  plugin's next block through a queue, reads the replies from the plugin's
-  MIDI out, and runs `hapto-ci`'s conformance suite from a thread of its
-  own.
+  plugin's next block through a queue, reads the replies from a ring of the
+  plugin's SysEx out, and runs `hapto-ci`'s conformance suite from a thread
+  of its own. None of the plugin's MIDI-CI goes to the computer's devices
+  until the app pairs each input with its output.
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved
@@ -525,7 +526,8 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 
 - The JUCE adapter's own editor, which brings the page to AU hosts.
 - MIDI-CI in the other formats. The engine replies in-band through the C
-  interface, where the JUCE adapter allows it as Audio Units. The standalone
+  interface, where the JUCE adapter allows it as Audio Units, and the dev
+  host for its MIDI-CI tab alone. The standalone
   app will once it pairs each input with its output, Hapto's Audio Units
   exporter once it sends MIDI out, and CLAP once its exporter is built. In
   VST3 the host handles MIDI-CI for the plugin, and the plugin will state

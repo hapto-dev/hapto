@@ -63,8 +63,9 @@ impl Ring {
         self.push_whole(&[entry])
     }
 
-    /// Adds every one of `entries`, or none and returns `false` if the ring
-    /// lacks room for them all, so the consumer never pops part of them.
+    /// Adds all of `entries`, or none and returns `false` if the ring lacks
+    /// room for them all. One store of the head adds them, so the consumer
+    /// never finds only part of them in the ring.
     ///
     /// Thread: the producer's. Allocates nothing.
     pub(super) fn push_whole(&self, entries: &[Entry]) -> bool {

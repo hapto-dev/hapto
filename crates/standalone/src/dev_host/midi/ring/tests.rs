@@ -1,3 +1,6 @@
+//! The ring between the audio thread and the main thread: order, a full
+//! ring, a whole push, and entries across threads.
+
 use super::{Entry, Ring};
 
 fn entry(number: u32) -> Entry {

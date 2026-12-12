@@ -14,10 +14,10 @@
 //! lists them, with a control for each; the Activity log of what the plugin
 //! told the host and what the dev host did ([`activity`]); the saved block
 //! and how its first load went ([`saved`]); the faults; and MIDI-CI, an
-//! initiator that talks to the plugin as a device would ([`ci`]). A switch of
-//! format keeps the saved block and the format in the session and starts
-//! the app again: under `cargo hapto dev` by its exit code, which asks the
-//! command to, and otherwise by starting itself.
+//! initiator that sends MIDI-CI to the plugin as a device would ([`ci`]). A
+//! switch of format keeps the saved block and the format in the session and
+//! starts the app again: under `cargo hapto dev` by its exit code, which asks
+//! the command to, and otherwise by starting itself.
 //!
 //! Open: the plugin is linked in, so neither the module's loading nor its
 //! factory is the one a host meets; and the instance is stopped and
@@ -298,20 +298,15 @@ impl DevHost {
     }
 
     fn tick(&mut self, event_loop: &ActiveEventLoop) {
-        // MIDI-CI's tab tells which tick reads its message, and so when its
-        // replies are in the log.
+        // The MIDI-CI tab marks the tick that reads its message, from which it
+        // counts the blocks until its replies are in.
         let injection = self.audio.midi().injection().clone();
-        self.ci.before_tick(&injection);
-        self.hosted.tick();
-        self.ci.after_tick(&injection);
+        self.ci.tick(&*self.hosted, &injection);
         let now = Instant::now();
-        // Before the log, so each block that it counts has logged its MIDI.
-        let blocks = injection.blocks();
         // MIDI goes first, because most of it played before this tick. A
         // message stamped after the tick's time moves the calls logged with
         // it later, because the log never goes back in time.
         let (seen, lines) = self.audio.tick_midi(now, activity::KEPT);
-        self.ci.seen(blocks, &seen);
         self.activity.midi(seen);
         for line in lines {
             eprintln!("{line}");

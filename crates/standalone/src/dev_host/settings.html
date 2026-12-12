@@ -391,11 +391,11 @@
 
     <section class="tab" id="tab-midici" aria-label="MIDI-CI" hidden>
       <div class="row">
-        <h2>MIDI-CI, as a device asks</h2>
+        <h2>MIDI-CI, as a device sends it</h2>
         <div class="group">
-          <button type="button" class="action small" id="ci-discover">Discover</button>
-          <button type="button" class="action small" id="ci-inquire">Profile Inquiry</button>
-          <button type="button" class="action small" id="ci-suite">Run conformance</button>
+          <button type="button" class="action small" id="ci-discover" disabled>Discover</button>
+          <button type="button" class="action small" id="ci-inquire" disabled>Profile Inquiry</button>
+          <button type="button" class="action small" id="ci-suite" disabled>Run conformance</button>
         </div>
       </div>
       <div id="ci-why"></div>
@@ -406,7 +406,7 @@
       <h3>Conformance</h3>
       <div id="ci-results"></div>
       <h3>Messages</h3>
-      <div class="log ci-log"><table><tbody id="ci-log"></tbody></table></div>
+      <div class="log ci-log" id="ci-log-box" tabindex="0" aria-label="MIDI-CI messages"><table><tbody id="ci-log"></tbody></table></div>
     </section>
   </main>
 </div>
@@ -930,8 +930,8 @@
     },
   };
 
-  // The MIDI-CI tab, drawn again only when Rust sends it, which it does
-  // when it changed.
+  // The MIDI-CI tab's last state. The dev host sends a new one only when it
+  // changes, and the tab is drawn again only then.
   let ci = null;
 
   function buildCi() {
@@ -946,6 +946,8 @@
       return;
     }
     ci = next;
+    // A row's button that has the focus keeps it across the redraw.
+    const focused = document.activeElement?.closest("#ci-profiles button")?.dataset.key;
     const why = $("ci-why");
     if (ci.why !== null) {
       why.className = "callout plain";
@@ -954,9 +956,9 @@
       why.className = "help";
       why.replaceChildren(
         "Through the C interface the plugin replies to MIDI-CI itself. The tab sends each message "
-        + "into the plugin's next block, as a device's would arrive. A device's MIDI-CI reaches the "
-        + "plugin too, and its replies go to every MIDI output that is switched on, until the app "
-        + "pairs each input with its output.");
+        + "into the plugin's next block, as a device's message would arrive. A device's MIDI-CI "
+        + "reaches the plugin too, but its replies go to no MIDI output until the app pairs each "
+        + "input with its output, so no reply goes to a port that didn't ask.");
     }
     const facts = [];
     const identity = (id) => `manufacturer ${id.manufacturer}, family ${id.family}, model ${id.model}, `
@@ -976,10 +978,14 @@
     showCiResults();
     showCiLog();
     ciButtons();
+    if (focused !== undefined) {
+      document.querySelector(`#ci-profiles button[data-key="${CSS.escape(focused)}"]`)?.focus();
+    }
   }
 
-  // Each button works only while the tab can talk to the plugin, it has
-  // nothing under way, and blocks play.
+  // The buttons are on only while the tab can reach the plugin, has no
+  // exchange under way or waiting, isn't running the suite, and the plugin
+  // processes.
   function ciButtons() {
     const idle = ci.why === null && !ci.busy && ci.suite === null && state.audio.processing;
     $("ci-discover").disabled = !idle;
@@ -996,24 +1002,31 @@
       return;
     }
     box.className = "params";
-    const head = make("tr", {}, ["Where", "Profile", "State", "Channels", ""].map((text) =>
-      make("th", { scope: "col", text })));
+    const head = make("tr", {}, [
+      ...["Where", "Profile", "State", "Channels", "At most"].map((text) => make("th", { scope: "col", text })),
+      make("th", { scope: "col" }, [make("span", { class: "sr", text: "Actions" })]),
+    ]);
     const rows = ci.profiles.map((row) => {
       const at = { group: row.group, address: row.address, profile: row.id };
+      const name = `${row.profile} at ${row.where}`;
       const turn = make("button", {
         type: "button", class: "action small", text: row.on ? "Turn off" : "Turn on",
+        "aria-label": `${row.on ? "Turn off" : "Turn on"} ${name}`, "data-key": `turn ${name}`,
         onclick: () => post({ kind: "ci", do: "profile", ...at, on: !row.on }),
       });
       const details = make("button", {
         type: "button", class: "action small", text: "Details",
-        title: "Profile Details Inquiry, target 00: the channels in use and the most",
+        "aria-label": `Details of ${name}`, "data-key": `details ${name}`,
+        title: "Sends a Profile Details Inquiry for target 00, whose reply gives the channels in use and the most that the profile can use",
         onclick: () => post({ kind: "ci", do: "details", ...at, target: 0 }),
       });
+      const count = (value) => value === null ? "—" : String(value);
       return make("tr", {}, [
         make("td", { text: row.where }),
         make("td", { class: "mono", text: row.profile }),
         make("td", { text: row.on ? "on" : "off" }),
-        make("td", { class: "mono", text: row.channels === null ? "—" : String(row.channels) }),
+        make("td", { class: "mono", text: count(row.channels) }),
+        make("td", { class: "mono", text: count(row.most) }),
         make("td", {}, [make("div", { class: "group" }, [turn, details])]),
       ]);
     });
@@ -1027,7 +1040,7 @@
     const d = ci.details;
     box.replaceChildren(...[
       "Details", `${d.profile} at ${d.where}, target ${d.target}`,
-      "Bytes", d.bytes || "none", "Read", d.text,
+      "Bytes", d.bytes || "none", "Decoded", d.text,
     ].map((text, index) => make("span", { class: index % 2 ? "mono" : "", text })));
   }
 
@@ -1040,8 +1053,9 @@
     }
     if (ci.results === null) {
       box.className = "empty";
-      box.replaceChildren("Run conformance checks the plugin's MIDI-CI against the rules that hapto-ci knows, "
-        + "and puts its profiles back as it found them.");
+      box.replaceChildren("Run conformance checks the plugin's MIDI-CI against the rules that hapto-ci's "
+        + "suite covers, and puts the plugin's profiles back as it found them. It ends by giving the "
+        + "plugin a new MUID, and the tab then finds the plugin again.");
       return;
     }
     box.className = "params";
@@ -1056,15 +1070,22 @@
     box.replaceChildren(make("table", {}, [make("thead", {}, [head]), make("tbody", {}, rows)]));
   }
 
+  // The log stays at its newest line while it was there before the update.
   function showCiLog() {
+    const box = $("ci-log-box");
+    const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
     $("ci-log").replaceChildren(...ci.log.map((line) => {
-      const [look, arrow] = line.sent === null ? ["host", "·"] : line.sent ? ["out", "→"] : ["in", "←"];
+      // As in Activity: blue goes into the plugin, and orange comes out.
+      const [look, arrow, word] = line.sent === null
+        ? ["host", "·", "note"]
+        : line.sent ? ["in", "→", "sent"] : ["out", "←", "received"];
       return make("tr", {}, [
         make("td", { class: "right index", text: String(line.number), style: "width: 5ch" }),
-        make("td", { class: look, text: arrow, style: "width: 2ch" }),
+        make("td", { class: look, style: "width: 2ch" }, [arrow, make("span", { class: "sr", text: word })]),
         make("td", { class: look, text: line.text, title: line.text }),
       ]);
     }));
+    if (atEnd) box.scrollTop = box.scrollHeight;
   }
 
   window.update = (next) => {

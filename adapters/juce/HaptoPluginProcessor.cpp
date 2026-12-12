@@ -25,8 +25,8 @@ constexpr std::size_t eventHeader = sizeof (juce::int32) + sizeof (juce::uint16)
 // which addEvent still takes, would break the walk.
 constexpr std::size_t midiRoom = 4 * static_cast<std::size_t> (HAPTO_MAX_EVENTS);
 constexpr std::size_t sysexRoom = 65535 - eventHeader;
-// The room for the plugin's MIDI out, and for MIDI-CI's replies, which the
-// plugin writes as Audio Units.
+// The room for the plugin's MIDI out and for MIDI-CI's replies, which the
+// plugin writes only as Audio Units, where the adapter sets HAPTO_MIDI_CI.
 constexpr std::size_t midiOutRoom = midiRoom + static_cast<std::size_t> (HAPTO_MIDI_CI_EVENTS);
 // The most bytes one block's MIDI out takes in a MidiBuffer: each packet a
 // message of its own, at most six bytes and a SysEx's F0 and F7, and one

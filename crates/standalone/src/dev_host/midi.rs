@@ -16,7 +16,11 @@
 //! how many it missed.
 //!
 //! The MIDI-CI tab's SysEx goes the other way, through an [`Injection`] that
-//! each block reads first, at frame 0, ahead of the devices' MIDI.
+//! a block reads first, at frame 0, ahead of the devices' MIDI. The plugin's
+//! SysEx out on its first group comes back to the tab through a ring of its
+//! own, and for a plugin that replies to MIDI-CI in-band, the devices get
+//! none of its MIDI-CI. A device then gets no reply until the app pairs each
+//! input with its output, so no reply goes to a port that didn't ask.
 
 mod ring;
 #[cfg(test)]
@@ -39,16 +43,25 @@ use crate::midi::{Listed, Midi};
 use crate::routing::{Filter, Filters};
 use ring::{Entry, Ring};
 
+/// The packets of MIDI-CI's replies that a block of the C interface writes
+/// beside the plugin's own.
+const MIDI_CI_EVENTS: usize = hapto_host::cabi::MIDI_CI_EVENTS as usize;
+
 /// How many messages the ring holds between two of the main thread's reads.
 /// The rest are counted, not logged.
 const LOG_ROOM: usize = 4096;
 
-/// How many packets of the MIDI-CI tab's SysEx wait for a block, room for a
-/// message of 4,096 bytes and more.
-const INJECT_ROOM: usize = 1024;
+/// The packets of the MIDI-CI tab's SysEx that can wait for a block. A
+/// packet carries 6 bytes, so this holds a message of 4,096 bytes.
+pub(crate) const INJECT_ROOM: usize = 1024;
 
-/// The SysEx that the MIDI-CI tab sends into the plugin's next block, and a
-/// count of the blocks played, which shows the tab when a block took its
+/// The packets of the plugin's SysEx out on its first group that wait for
+/// the tab, several blocks' worth of MIDI-CI's replies.
+const REPLY_ROOM: usize = 4096;
+
+/// The SysEx that the MIDI-CI tab sends into the plugin's next block, the
+/// plugin's SysEx out on its first group, which the tab reads, and a count
+/// of the blocks played, from which the tab finds when a block took its
 /// message and when the blocks after the plugin's tick have played.
 ///
 /// The dev host keeps one for its run, so the stream that a reactivation
@@ -56,6 +69,9 @@ const INJECT_ROOM: usize = 1024;
 #[derive(Clone, Debug)]
 pub(crate) struct Injection {
     ring: Arc<Ring>,
+    replies: Arc<Ring>,
+    /// How many of the plugin's packets the replies' ring had no room for.
+    missed: Arc<AtomicU64>,
     blocks: Arc<AtomicU64>,
 }
 
@@ -64,8 +80,34 @@ impl Injection {
     fn new() -> Injection {
         Injection {
             ring: Arc::new(Ring::with_room(INJECT_ROOM)),
+            replies: Arc::new(Ring::with_room(REPLY_ROOM)),
+            missed: Arc::default(),
             blocks: Arc::default(),
         }
+    }
+
+    /// Takes each packet of SysEx that the plugin sent on its first group
+    /// since the last call, in order, and returns how many the ring had no
+    /// room for in all.
+    ///
+    /// Thread: main.
+    pub(crate) fn read(&self, mut each: impl FnMut([u32; 4])) -> u64 {
+        while let Some(entry) = self.replies.pop() {
+            each(entry.words);
+        }
+        self.missed.load(Ordering::Relaxed)
+    }
+
+    /// Takes the tab's packets as a block does, without counting a block.
+    #[cfg(test)]
+    pub(crate) fn take(&self) -> usize {
+        std::iter::from_fn(|| self.ring.pop()).count()
+    }
+
+    /// Counts a block, as a block does once it ends.
+    #[cfg(test)]
+    pub(crate) fn count_block(&self) {
+        self.blocks.fetch_add(1, Ordering::Release);
     }
 
     /// Queues `packets` at frame 0 of the plugin's next block, and returns
@@ -175,12 +217,40 @@ struct Logged {
     inner: Box<dyn Render>,
     log: MidiLog,
     injection: Injection,
-    /// The room for the tab's packets and the block's own, with room for both
+    /// The tab's packets followed by the block's own, with capacity for both
     /// from the start, so a block allocates nothing.
     merged: Vec<Event>,
+    /// Whether the plugin replies to MIDI-CI in-band, so its MIDI-CI goes to
+    /// the tab and not to the devices.
+    in_band: bool,
+    /// What the plugin sent, without its MIDI-CI, for the devices, with
+    /// capacity for a block's packets out from the start.
+    outgoing: Vec<Event>,
+    /// Whether a device's SysEx on the first group is under way at the end
+    /// of the last block, so the tab's packets wait.
+    device_sysex: bool,
+    /// Whether the plugin's MIDI-CI on the first group is under way, so its
+    /// packets stay off the devices.
+    plugin_ci: bool,
     rate: f64,
     /// When the next block starts.
     start: Instant,
+}
+
+/// Returns whether a SysEx on the first group is under way after `events`,
+/// starting from `open`. Any other message on the group but a real-time one
+/// ends one, as UMP's rules for SysEx say.
+fn first_group_sysex(open: bool, events: &[Event]) -> bool {
+    events.iter().fold(open, |open, event| {
+        if event.group() != 0 || !event.message_type().has_group() {
+            return open;
+        }
+        match event.sysex7() {
+            Some(packet) if packet.form.begins() => !packet.form.ends(),
+            Some(packet) => open && !packet.form.ends(),
+            None => open && event.is_real_time(),
+        }
+    })
 }
 
 impl Render for Logged {
@@ -194,25 +264,32 @@ impl Render for Logged {
             log,
             injection,
             merged,
+            in_band,
+            outgoing,
+            device_sysex,
+            plugin_ci,
             rate,
             start,
         } = self;
         let (rate, start) = (*rate, *start);
-        let block = if injection.ring.waiting() > 0 {
+        // The tab's packets wait while a device's SysEx on the first group is
+        // under way, which they would cut, and while the block has no room
+        // for them beside the devices' MIDI.
+        let waiting = injection.ring.waiting();
+        let room = MAX_EVENTS.saturating_sub(block.midi.len());
+        let own = block.midi;
+        let block = if waiting > 0 && !*device_sysex && waiting <= room {
             merged.clear();
-            while merged.len() < INJECT_ROOM {
-                let Some(entry) = injection.ring.pop() else {
-                    break;
-                };
+            while let Some(entry) = injection.ring.pop() {
                 merged.push(Event::new(0, entry.words));
             }
-            let room = merged.capacity().saturating_sub(merged.len());
-            merged.extend(block.midi.iter().take(room).copied());
+            merged.extend(own.iter().copied());
             let frames = block.frames;
             block.with_midi(frames, merged)
         } else {
             block
         };
+        *device_sysex = first_group_sysex(*device_sysex, own);
         let incoming = block.midi;
         let mut next = 0;
         let mut see_incoming_up_to = |frame: u32| {
@@ -222,13 +299,42 @@ impl Render for Logged {
             }
         };
         inner.render(block, &mut |events| {
+            outgoing.clear();
             for event in events {
                 // What went in at or before this message's frame goes first,
                 // so the log keeps the block's order.
                 see_incoming_up_to(event.offset);
                 log.see(Direction::Output, start, rate, event);
+                if !*in_band {
+                    continue;
+                }
+                let Some(packet) = event.sysex7().filter(|_| event.group() == 0) else {
+                    let cuts = event.group() == 0
+                        && event.message_type().has_group()
+                        && !event.is_real_time();
+                    *plugin_ci &= !cuts;
+                    outgoing.push(*event);
+                    continue;
+                };
+                if !injection.replies.push(Entry {
+                    at: 0,
+                    frame: event.offset,
+                    incoming: false,
+                    words: event.words,
+                }) {
+                    injection.missed.fetch_add(1, Ordering::Relaxed);
+                }
+                if packet.form.begins() {
+                    *plugin_ci = matches!(packet.data(), [0x7E, _, 0x0D, ..]);
+                }
+                if !*plugin_ci {
+                    outgoing.push(*event);
+                }
+                if packet.form.ends() {
+                    *plugin_ci = false;
+                }
             }
-            sent(events);
+            sent(if *in_band { outgoing } else { events });
         });
         see_incoming_up_to(u32::MAX);
         // After the log, so a block that counts has logged what it sent.
@@ -448,6 +554,10 @@ impl DevMidi {
             log: self.log.clone(),
             injection: self.injection.clone(),
             merged: Vec::with_capacity(INJECT_ROOM + MAX_EVENTS),
+            in_band: hosted.replies_in_band(),
+            outgoing: Vec::with_capacity(MAX_EVENTS + MIDI_CI_EVENTS),
+            device_sysex: false,
+            plugin_ci: false,
             rate,
             start: Instant::now(),
         }))
