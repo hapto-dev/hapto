@@ -4,6 +4,8 @@
 //! - `channels`: the reply to details target 0x00, which every profile shares.
 //! - `piano`: the Piano Profile's details and velocity curves.
 //! - `orchestral`: the Orchestral Articulation Profile's two details replies.
+//! - `drum_map`: the Default Drum Note Map Profile's tables and its details
+//!   reply, in each of the three lengths that its specification gives.
 //!
 //! Each file reads its specification's own messages and tables, and writes
 //! them back to the same bytes. It also checks that the IDs are the
@@ -14,6 +16,7 @@
 mod common;
 
 mod channels;
+mod drum_map;
 mod orchestral;
 mod piano;
 

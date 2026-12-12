@@ -29,6 +29,7 @@
 //! | --- | --- | --- | --- |
 //! | [`piano`] | Piano | [`piano::Details`] | [`piano::Curve`] |
 //! | [`orchestral`] | Note-On Orchestral Articulation | [`orchestral::Details`], [`orchestral::Custom`] | none |
+//! | [`drum_map`] | Default Drum Note Map | [`drum_map::Details`] | none |
 //!
 //! # Examples
 //!
@@ -66,6 +67,7 @@ use crate::WriteError;
 use crate::read::Reader;
 use crate::write::{Check, Sink, Slice, bits14};
 
+pub mod drum_map;
 pub mod orchestral;
 pub mod piano;
 
@@ -222,6 +224,14 @@ fn emit_bitmap(sink: &mut dyn Sink, bits: u64, bytes: u32) {
     for shift in (0..bytes).map(|byte| byte.saturating_mul(7)) {
         sink.put((bits >> shift & 0x7F) as u8);
     }
+}
+
+/// Returns what `emit` writes, for a format of `N` bytes whose every value
+/// fits the wire.
+fn fill<const N: usize>(emit: impl Fn(&mut dyn Sink)) -> [u8; N] {
+    let mut out = [0; N];
+    emit(&mut Slice::new(&mut out));
+    out
 }
 
 /// Returns what `emit` writes, which is exactly `N` bytes.
