@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{NOBODY_S, Outcome, Port, Suite, read};
+use crate::profiles::{self, Channels};
 use crate::{Address, Body, ProfileId};
 
 /// A rule that the suite checks, and where the specifications state it.
@@ -187,13 +188,16 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     fn channel_count(&mut self, listed: &Listed) -> (Outcome, u16) {
         let body = Body::DetailsInquiry {
             profile: listed.profile,
-            target: 0,
+            target: profiles::CHANNELS,
         };
         let replies = self.exchange_at(listed.group, listed.address, body);
         let reply = self.to_me(&replies).find(|message| {
             matches!(
                 message.body,
-                Body::DetailsReply { target: 0, .. } | Body::Nak(_)
+                Body::DetailsReply {
+                    target: profiles::CHANNELS,
+                    ..
+                } | Body::Nak(_)
             )
         });
         let name = describe(listed);
@@ -206,12 +210,13 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             // A Profile Details Inquiry is optional, so a NAK is a reply.
             Some(_) => return (Outcome::Passed, 0),
         };
-        let [a, b, c, d] = data else {
-            let reason = format!("{name}: {} bytes instead of 4", data.len());
-            return (Outcome::Failed(reason), 0);
+        let (in_use, most) = match Channels::read(data) {
+            Ok(reply) if data.len() == Channels::LEN => (reply.in_use, reply.max),
+            _ => {
+                let reason = format!("{name}: {} bytes instead of 4", data.len());
+                return (Outcome::Failed(reason), 0);
+            }
         };
-        let in_use = u16::from(*a) | u16::from(*b) << 7;
-        let most = u16::from(*c) | u16::from(*d) << 7;
         let outcome = if in_use > most {
             Outcome::Failed(format!(
                 "{name}: {in_use} channels in use of at most {most}"

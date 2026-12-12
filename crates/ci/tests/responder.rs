@@ -824,6 +824,26 @@ fn details_target_0_writes_counts_past_127_in_two_bytes() {
 }
 
 #[test]
+fn details_target_0_with_a_count_past_14_bits_becomes_a_nak() {
+    let mut device = TestDevice::default();
+    device.offers.push(Offer {
+        channels: 1,
+        max_channels: 0x4000,
+        ..Offer::channel(MPE, 0, 0, true)
+    });
+    let mut rig = Rig::new(device);
+    let sent = rig.send(rig.to_responder(
+        Address::Channel(0),
+        Body::DetailsInquiry {
+            profile: MPE,
+            target: 0,
+        },
+    ));
+    let (_, refusal) = the_nak(&sent);
+    assert_eq!((refusal.original, refusal.details), (0x28, MPE.0));
+}
+
+#[test]
 fn details_target_0_counts_16_channels_for_each_group_of_a_profile_there() {
     let mut device = TestDevice::default();
     device.offers.push(Offer::group(RESEARCH_GROUP, 0, true));
