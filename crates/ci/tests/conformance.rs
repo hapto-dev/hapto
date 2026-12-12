@@ -8,7 +8,7 @@
 //! - A device that doesn't reply fails the first check, and the suite stops.
 //! - A device that breaks one rule fails or warns on the check for that rule,
 //!   for the reason that it broke it, and passes the rest.
-//! - A device that doesn't announce Profile Configuration skips its four
+//! - A device that doesn't announce Profile Configuration skips its five
 //!   checks.
 
 #![cfg(feature = "alloc")]
@@ -61,6 +61,9 @@ enum Fault {
     NotCi,
     /// It sends its reports on the next group.
     ReportsOnNextGroup,
+    /// Its Reply to Profile Inquiry lists each enabled profile as disabled
+    /// too, as JUCE 8.0.12's does.
+    EnabledAlsoDisabled,
     /// It refuses a Profile Details Inquiry with a NAK, as a device that
     /// doesn't support the optional message does.
     NoDetails,
@@ -112,6 +115,15 @@ impl Faulty {
                 ..message
             })],
             (Fault::NoNaks, Body::Nak(_)) => vec![],
+            (Fault::EnabledAlsoDisabled, Body::ProfileReply { enabled, disabled }) => {
+                let both: Vec<ProfileId> = enabled.iter().chain(disabled.iter()).collect();
+                let on: Vec<ProfileId> = enabled.iter().collect();
+                let body = Body::ProfileReply {
+                    enabled: ProfileIds::new(&on),
+                    disabled: ProfileIds::new(&both),
+                };
+                vec![written(Message { body, ..message })]
+            }
             (Fault::ReportsOnNextGroup, _) if is_report => vec![written(Message {
                 group: message.group + 1,
                 ..message
@@ -381,7 +393,7 @@ fn passes_and_restores(device: TestDevice) -> TestDevice {
             .all(|check| check.outcome == Outcome::Passed),
         "{results}"
     );
-    assert_eq!(results.checks.len(), 14);
+    assert_eq!(results.checks.len(), 15);
     assert_eq!(device.offers, before);
     device
 }
@@ -487,7 +499,7 @@ fn a_device_that_does_not_reply_fails_the_first_check_and_the_suite_stops() {
 }
 
 /// Each fault, with the checks that it breaks.
-const FAULTS: [(Fault, Expected); 19] = [
+const FAULTS: [(Fault, Expected); 20] = [
     (
         Fault::OutputPath,
         &[("A Reply to Discovery repeats t", "failed", "output path 0")],
@@ -527,7 +539,10 @@ const FAULTS: [(Fault, Expected); 19] = [
     ),
     (
         Fault::TwoBlockReplies,
-        &[("A Profile Inquiry at the funct", "failed", "more than one")],
+        &[
+            ("A Profile Inquiry at the funct", "failed", "more than one"),
+            ("A Reply to Profile Inquiry lis", "failed", "listed twice"),
+        ],
     ),
     (
         Fault::NoChannels,
@@ -571,6 +586,14 @@ const FAULTS: [(Fault, Expected); 19] = [
         Fault::ReportsOnNextGroup,
         &[("Set Profile On and Off each ge", "failed", "no report")],
     ),
+    (
+        Fault::EnabledAlsoDisabled,
+        &[(
+            "A Reply to Profile Inquiry lis",
+            "failed",
+            "listed both enabled and disabled",
+        )],
+    ),
     (Fault::NotCi, &[]),
     (Fault::NoDetails, &[]),
     // Any NAK refuses an unoffered profile, but the other two must say
@@ -607,7 +630,7 @@ fn a_device_that_breaks_one_rule_fails_or_warns_on_that_rule_alone() {
 }
 
 #[test]
-fn a_device_without_profile_configuration_skips_its_four_checks() {
+fn a_device_without_profile_configuration_skips_its_five_checks() {
     let mut config = Config::new(identity());
     config.profiles = false;
     let mut rig = Rig::with(config, TestDevice::piano());
@@ -622,6 +645,7 @@ fn a_device_without_profile_configuration_skips_its_four_checks() {
         starts,
         [
             "A Profile Inquiry at the funct",
+            "A Reply to Profile Inquiry lis",
             "A Profile Details Inquiry for ",
             "Set Profile On for a profile t",
             "Set Profile On and Off each ge",

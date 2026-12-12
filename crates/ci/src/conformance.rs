@@ -12,8 +12,8 @@
 //! the same process, so that a device's author can test it without a MIDI
 //! port.
 //!
-//! Open: the suite has run only against this crate's responder, and not yet
-//! against another implementation of MIDI-CI.
+//! Open: the suite has run against this crate's responder and against JUCE
+//! 8.0.12's `juce_midi_ci` in the same process, but not yet over a MIDI port.
 
 use alloc::format;
 use alloc::string::String;
@@ -256,10 +256,11 @@ const NOBODY_S: ProfileId = ProfileId([0x7D, 0x00, 0x00, 0x7F, 0x7F]);
 ///    define, a reserved version, a malformed message, and a message for
 ///    another device.
 /// 3. Profile Configuration, when the device announces it: a Profile Inquiry
-///    at the function block, the number of channels of each profile at a
-///    channel, Set Profile On for a profile that no device offers, and each
-///    profile turned off and on again, or on and off. Afterwards the suite
-///    restores any profile that the device changed on its own.
+///    at the function block and the lists in its replies, the number of
+///    channels of each profile at a channel, Set Profile On for a profile that
+///    no device offers, and each profile turned off and on again, or on and
+///    off. Afterwards the suite restores any profile that the device changed
+///    on its own.
 /// 4. An Invalidate MUID for the device's MUID, and a Discovery after it.
 /// 5. Every message that the device sent, against [`Message::check_rules`].
 ///

@@ -8320,8 +8320,9 @@ the profile modules, Property Exchange's `pe` feature, and the parts of the
 responder, the initiator and the suite for Property Exchange and Process
 Inquiry, which the responder refuses with NAK 0x01 until then.
 
-Open: the conformance suite has run only against this crate's responder, and
-not yet against another implementation, such as JUCE's.
+Open: the conformance suite has run against this crate's responder and
+against JUCE 8.0.12's `juce_midi_ci` in the same process, but not yet over a
+MIDI port.
 
 Open: a device with several function blocks needs a responder for each,
 because MIDI-CI gives each its own MUID, and nothing joins them yet.

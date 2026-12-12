@@ -15,6 +15,10 @@ const INQUIRY: Rule = (
      then the function block's",
     "the common rules for profiles, section 2.4",
 );
+const LISTS: Rule = (
+    "A Reply to Profile Inquiry lists each profile once, as enabled or as disabled",
+    "MIDI-CI section 7.3",
+);
 const CHANNELS: Rule = (
     "A Profile Details Inquiry for the number of channels gets 4 bytes that agree with the \
      profile's state, or a NAK",
@@ -55,7 +59,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     pub(super) fn profiles(&mut self, announced: bool) {
         if !announced {
             let reason = "the device doesn't announce Profile Configuration";
-            for rule in [INQUIRY, CHANNELS, UNOFFERED, ON_AND_OFF] {
+            for rule in [INQUIRY, LISTS, CHANNELS, UNOFFERED, ON_AND_OFF] {
                 self.check(rule, Outcome::Skipped(reason.into()));
             }
             return;
@@ -74,10 +78,14 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     /// Sends a Profile Inquiry to the function block, and returns the
     /// profiles that the device's replies list, with the group and the
     /// address of each reply in order.
-    fn list(&mut self) -> (Vec<Listed>, Vec<(u8, Address)>) {
+    ///
+    /// A profile that a reply lists twice is kept once, as enabled if either
+    /// listing says so, and the last item says where the first one was.
+    fn list(&mut self) -> (Vec<Listed>, Vec<(u8, Address)>, Option<String>) {
         let replies = self.exchange(Address::FunctionBlock, self.them, Body::ProfileInquiry);
-        let mut listed = Vec::new();
+        let mut listed: Vec<Listed> = Vec::new();
         let mut order = Vec::new();
+        let mut twice = None;
         for message in self.to_me(&replies) {
             let Body::ProfileReply { enabled, disabled } = message.body else {
                 continue;
@@ -85,22 +93,38 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             order.push((message.group, message.address));
             let channels = u16::from(matches!(message.address, Address::Channel(_)));
             for (on, ids) in [(true, enabled), (false, disabled)] {
-                listed.extend(ids.iter().map(|profile| Listed {
-                    group: message.group,
-                    address: message.address,
-                    profile,
-                    on,
-                    channels,
-                }));
+                for profile in ids {
+                    let entry = Listed {
+                        group: message.group,
+                        address: message.address,
+                        profile,
+                        on,
+                        channels,
+                    };
+                    match listed
+                        .iter()
+                        .find(|was| was.same_place(&entry) && was.profile == profile)
+                    {
+                        Some(was) => {
+                            let lists = if was.on == on {
+                                "twice"
+                            } else {
+                                "both enabled and disabled"
+                            };
+                            twice.get_or_insert(format!("{} is listed {lists}", describe(&entry)));
+                        }
+                        None => listed.push(entry),
+                    }
+                }
             }
         }
-        (listed, order)
+        (listed, order, twice)
     }
 
     /// Sends a Profile Inquiry to the function block, checks the order of the
-    /// replies, and returns the profiles that they list.
+    /// replies and their lists, and returns the profiles that they list.
     fn profile_inquiry(&mut self) -> Vec<Listed> {
-        let (listed, order) = self.list();
+        let (listed, order, twice) = self.list();
         let rank = |address: &Address| match address {
             Address::Channel(_) => 0,
             Address::Group => 1,
@@ -128,6 +152,8 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             Some(_) => Outcome::Passed,
         };
         self.check(INQUIRY, outcome);
+        let outcome = twice.map_or(Outcome::Passed, Outcome::Failed);
+        self.check(LISTS, outcome);
         listed
     }
 
@@ -254,7 +280,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     /// Turns each profile that isn't as `listed` says back, and returns why
     /// one couldn't be.
     fn restore(&mut self, listed: &[Listed]) -> Option<String> {
-        let (now, _) = self.list();
+        let (now, _, _) = self.list();
         let mut stuck = None;
         for was in listed {
             let moved = now.iter().any(|is| is.same_place(was) && is.on != was.on);

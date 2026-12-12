@@ -2943,6 +2943,19 @@ After the fixes, 56 of 57 deliberately broken versions of the code fail a
 test. The 57th showed that the suite's filter of its own echo did nothing that
 its other filters didn't, so the filter is gone.
 
+The same day, the responder and the suite ran against JUCE 8.0.12's
+`juce_midi_ci`, through a console program around its `ci::Device` that passes
+SysEx on stdin and stdout. JUCE's device found the responder, read its
+profiles, turned them on and off, read their details and the product instance
+id, and heard a change that the device made itself, each as the responder's
+own tests expect. Hapto's initiator found JUCE's device, and the suite passed
+it on every check but one. Its Reply to Profile Inquiry lists each enabled
+profile in the disabled list too, because `ChannelProfileStates::getInactive`
+returns every supported profile, and JUCE's development branch still does. The
+suite had reported that as a wrong channel count, so it now checks the two
+lists against MIDI-CI section 7.3 and keeps a profile that a reply lists twice
+once, as enabled.
+
 ### D147. The profiles a plugin offers
 
 [The decision](decisions.md#d147-the-profiles-a-plugin-offers)
