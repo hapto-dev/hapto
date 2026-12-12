@@ -449,7 +449,8 @@ impl<P: Plugin> Hosted for Cabi<P> {
         Ok(Box::new(CabiAudio {
             side: self.host.audio_side(),
             midi_in: Vec::with_capacity(MAX_EVENTS),
-            midi_out: vec![HaptoPacket::NONE; MAX_EVENTS],
+            // The plugin's own MIDI and MIDI-CI's replies.
+            midi_out: vec![HaptoPacket::NONE; MAX_EVENTS + cabi::MIDI_CI_EVENTS as usize],
             out: Vec::with_capacity(MAX_EVENTS),
         }))
     }

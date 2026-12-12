@@ -14,6 +14,9 @@
 //! a wait-free ring that holds [`LOG_ROOM`] of them. When the ring is full,
 //! the audio thread counts the messages that it can't log, and the log says
 //! how many it missed.
+//!
+//! The MIDI-CI tab's SysEx goes the other way, through an [`Injection`] that
+//! each block reads first, at frame 0, ahead of the devices' MIDI.
 
 mod ring;
 #[cfg(test)]
@@ -25,9 +28,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
-use hapto_host::Event;
 use hapto_host::layout::Width;
 use hapto_host::standalone::StandaloneBlock;
+use hapto_host::{Event, MAX_EVENTS};
 use hapto_midi_devices::{Device, Direction, Instant, MidiApi};
 
 use super::hosted::Hosted;
@@ -39,6 +42,64 @@ use ring::{Entry, Ring};
 /// How many messages the ring holds between two of the main thread's reads.
 /// The rest are counted, not logged.
 const LOG_ROOM: usize = 4096;
+
+/// How many packets of the MIDI-CI tab's SysEx wait for a block, room for a
+/// message of 4,096 bytes and more.
+const INJECT_ROOM: usize = 1024;
+
+/// The SysEx that the MIDI-CI tab sends into the plugin's next block, and a
+/// count of the blocks played, which shows the tab when a block took its
+/// message and when the blocks after the plugin's tick have played.
+///
+/// The dev host keeps one for its run, so the stream that a reactivation
+/// starts reads what the last one left.
+#[derive(Clone, Debug)]
+pub(crate) struct Injection {
+    ring: Arc<Ring>,
+    blocks: Arc<AtomicU64>,
+}
+
+impl Injection {
+    /// Makes an empty one. Allocates.
+    fn new() -> Injection {
+        Injection {
+            ring: Arc::new(Ring::with_room(INJECT_ROOM)),
+            blocks: Arc::default(),
+        }
+    }
+
+    /// Queues `packets` at frame 0 of the plugin's next block, and returns
+    /// whether they fit. All of them go into one block, or none does.
+    ///
+    /// Thread: main.
+    pub(crate) fn send(&self, packets: &[[u32; 4]]) -> bool {
+        let entries: Vec<Entry> = packets
+            .iter()
+            .map(|&words| Entry {
+                at: 0,
+                frame: 0,
+                incoming: true,
+                words,
+            })
+            .collect();
+        self.ring.push_whole(&entries)
+    }
+
+    /// Returns whether packets wait for a block.
+    ///
+    /// Thread: main.
+    pub(crate) fn waiting(&self) -> bool {
+        self.ring.waiting() > 0
+    }
+
+    /// Returns how many blocks have played. A block counts once it has
+    /// logged what it sent.
+    ///
+    /// Thread: any.
+    pub(crate) fn blocks(&self) -> u64 {
+        self.blocks.load(Ordering::Acquire)
+    }
+}
 
 /// A MIDI message that went into the plugin or came out of it, as the
 /// Activity log shows it.
@@ -108,10 +169,15 @@ impl MidiLog {
     }
 }
 
-/// A format's render, with each MIDI message in and out logged.
+/// A format's render, with the MIDI-CI tab's SysEx put in first and each
+/// MIDI message in and out logged.
 struct Logged {
     inner: Box<dyn Render>,
     log: MidiLog,
+    injection: Injection,
+    /// The room for the tab's packets and the block's own, with room for both
+    /// from the start, so a block allocates nothing.
+    merged: Vec<Event>,
     rate: f64,
     /// When the next block starts.
     start: Instant,
@@ -123,7 +189,30 @@ impl Render for Logged {
     }
 
     fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
-        let (log, rate, start) = (&self.log, self.rate, self.start);
+        let Logged {
+            inner,
+            log,
+            injection,
+            merged,
+            rate,
+            start,
+        } = self;
+        let (rate, start) = (*rate, *start);
+        let block = if injection.ring.waiting() > 0 {
+            merged.clear();
+            while merged.len() < INJECT_ROOM {
+                let Some(entry) = injection.ring.pop() else {
+                    break;
+                };
+                merged.push(Event::new(0, entry.words));
+            }
+            let room = merged.capacity().saturating_sub(merged.len());
+            merged.extend(block.midi.iter().take(room).copied());
+            let frames = block.frames;
+            block.with_midi(frames, merged)
+        } else {
+            block
+        };
         let incoming = block.midi;
         let mut next = 0;
         let mut see_incoming_up_to = |frame: u32| {
@@ -132,7 +221,7 @@ impl Render for Logged {
                 next += 1;
             }
         };
-        self.inner.render(block, &mut |events| {
+        inner.render(block, &mut |events| {
             for event in events {
                 // What went in at or before this message's frame goes first,
                 // so the log keeps the block's order.
@@ -142,6 +231,8 @@ impl Render for Logged {
             sent(events);
         });
         see_incoming_up_to(u32::MAX);
+        // After the log, so a block that counts has logged what it sent.
+        injection.blocks.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -280,6 +371,7 @@ pub(crate) struct DevMidi {
     filters: Filters,
     picks: Picks,
     log: MidiLog,
+    injection: Injection,
     /// A moment on the MIDI devices' clock and the same moment on the
     /// system's, to turn the log's times into the system's.
     clocks: (Instant, std::time::Instant),
@@ -328,6 +420,7 @@ impl DevMidi {
             filters: Filters::default(),
             picks: Picks::default(),
             log: MidiLog::new(),
+            injection: Injection::new(),
             clocks: (Instant::now(), std::time::Instant::now()),
             said: Said::default(),
             shown: Vec::new(),
@@ -353,9 +446,17 @@ impl DevMidi {
         Ok(Box::new(Logged {
             inner,
             log: self.log.clone(),
+            injection: self.injection.clone(),
+            merged: Vec::with_capacity(INJECT_ROOM + MAX_EVENTS),
             rate,
             start: Instant::now(),
         }))
+    }
+
+    /// Returns where the MIDI-CI tab's SysEx waits for the plugin's next
+    /// block.
+    pub(crate) fn injection(&self) -> &Injection {
+        &self.injection
     }
 
     /// Returns `player` with the devices that the filters pass. They open

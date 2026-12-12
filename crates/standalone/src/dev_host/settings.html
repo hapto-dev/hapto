@@ -236,6 +236,8 @@
     border-radius: 10px; border: 1px dashed var(--edge); font-size: 12.5px;
   }
   .facts span:nth-child(odd) { color: var(--muted); }
+  .ci-log { height: auto; max-height: 260px; }
+  .ci-log td:last-child { white-space: normal; }
   .verdict {
     display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 36px 20px;
     border-radius: 10px; background: var(--panel); border: 1px solid var(--line); text-align: center;
@@ -389,15 +391,22 @@
 
     <section class="tab" id="tab-midici" aria-label="MIDI-CI" hidden>
       <div class="row">
-        <div class="group" style="align-items: center; gap: 8px"><h2>MIDI-CI</h2><span class="badge">planned</span></div>
-        <button type="button" class="action small" disabled>Run discovery</button>
+        <h2>MIDI-CI, as a device asks</h2>
+        <div class="group">
+          <button type="button" class="action small" id="ci-discover">Discover</button>
+          <button type="button" class="action small" id="ci-inquire">Profile Inquiry</button>
+          <button type="button" class="action small" id="ci-suite">Run conformance</button>
+        </div>
       </div>
-      <span style="color: var(--fg2)" id="ci-who"></span>
-      <div class="facts">
-        <span>Manufacturer ID</span><span class="mono">0x7D, for non-commercial use, until one is chosen</span>
-        <span>Profiles</span><span>None declared</span>
-        <span>Property exchange</span><span>None declared</span>
-      </div>
+      <div id="ci-why"></div>
+      <div class="facts" id="ci-facts"></div>
+      <h3>Profiles</h3>
+      <div id="ci-profiles"></div>
+      <div class="facts" id="ci-details" hidden></div>
+      <h3>Conformance</h3>
+      <div id="ci-results"></div>
+      <h3>Messages</h3>
+      <div class="log ci-log"><table><tbody id="ci-log"></tbody></table></div>
     </section>
   </main>
 </div>
@@ -436,7 +445,7 @@
   };
   const TABS = [
     ["audio", "Audio"], ["midi", "MIDI"], ["params", "Parameters"], ["activity", "Activity"],
-    ["state", "State"], ["faults", "Faults"], ["midici", "MIDI-CI", true],
+    ["state", "State"], ["faults", "Faults"], ["midici", "MIDI-CI"],
   ];
   // The formats a host meets, in order; the dev host runs those it lists.
   const FORMATS = [
@@ -501,9 +510,7 @@
     buildMidi(state.plugin);
     buildParams(state.params);
     log.build();
-    $("ci-who").textContent = state.format === "vst3"
-      ? "In VST3 a host speaks MIDI-CI for the plugin, from what the plugin declares; the dev host does not yet."
-      : "In the C interface no host speaks for the plugin: hapto-ci answers for it, with UMP in and out.";
+    buildCi();
     $("params-help").textContent = state.format === "vst3"
       ? "A move here reaches the processor with the next block, as a host's own control does."
       : "A move here lands at once, as the JUCE adapter's set does.";
@@ -923,6 +930,143 @@
     },
   };
 
+  // The MIDI-CI tab, drawn again only when Rust sends it, which it does
+  // when it changed.
+  let ci = null;
+
+  function buildCi() {
+    $("ci-discover").addEventListener("click", () => post({ kind: "ci", do: "discover" }));
+    $("ci-inquire").addEventListener("click", () => post({ kind: "ci", do: "inquire" }));
+    $("ci-suite").addEventListener("click", () => post({ kind: "ci", do: "suite" }));
+  }
+
+  function showCi(next) {
+    if (next === null || next === undefined) {
+      if (ci !== null) ciButtons();
+      return;
+    }
+    ci = next;
+    const why = $("ci-why");
+    if (ci.why !== null) {
+      why.className = "callout plain";
+      why.replaceChildren(ci.why);
+    } else {
+      why.className = "help";
+      why.replaceChildren(
+        "Through the C interface the plugin replies to MIDI-CI itself. The tab sends each message "
+        + "into the plugin's next block, as a device's would arrive. A device's MIDI-CI reaches the "
+        + "plugin too, and its replies go to every MIDI output that is switched on, until the app "
+        + "pairs each input with its output.");
+    }
+    const facts = [];
+    const identity = (id) => `manufacturer ${id.manufacturer}, family ${id.family}, model ${id.model}, `
+      + `revision ${id.revision}`;
+    facts.push("Identity", ci.identity ? identity(ci.identity) : "none named");
+    if (ci.found) {
+      facts.push("Found", `MUID ${ci.found.muid}: ${identity(ci.found.identity)}`);
+      facts.push("Largest SysEx", plural(ci.found.maxSysex, "byte", "bytes"));
+      facts.push("Profiles", ci.found.profiles ? "announced" : "not announced");
+    } else if (ci.why === null) {
+      facts.push("Found", "nothing yet. Press Discover.");
+    }
+    $("ci-facts").replaceChildren(...facts.map((text, index) =>
+      make("span", { class: index % 2 ? "mono" : "", text })));
+    showCiProfiles();
+    showCiDetails();
+    showCiResults();
+    showCiLog();
+    ciButtons();
+  }
+
+  // Each button works only while the tab can talk to the plugin, it has
+  // nothing under way, and blocks play.
+  function ciButtons() {
+    const idle = ci.why === null && !ci.busy && ci.suite === null && state.audio.processing;
+    $("ci-discover").disabled = !idle;
+    $("ci-inquire").disabled = !idle || ci.found === null;
+    $("ci-suite").disabled = !idle;
+    for (const button of document.querySelectorAll("#ci-profiles button")) button.disabled = !idle;
+  }
+
+  function showCiProfiles() {
+    const box = $("ci-profiles");
+    if (ci.profiles.length === 0) {
+      box.className = "empty";
+      box.replaceChildren(ci.found ? "The plugin lists no profiles." : "Discover the plugin to list its profiles.");
+      return;
+    }
+    box.className = "params";
+    const head = make("tr", {}, ["Where", "Profile", "State", "Channels", ""].map((text) =>
+      make("th", { scope: "col", text })));
+    const rows = ci.profiles.map((row) => {
+      const at = { group: row.group, address: row.address, profile: row.id };
+      const turn = make("button", {
+        type: "button", class: "action small", text: row.on ? "Turn off" : "Turn on",
+        onclick: () => post({ kind: "ci", do: "profile", ...at, on: !row.on }),
+      });
+      const details = make("button", {
+        type: "button", class: "action small", text: "Details",
+        title: "Profile Details Inquiry, target 00: the channels in use and the most",
+        onclick: () => post({ kind: "ci", do: "details", ...at, target: 0 }),
+      });
+      return make("tr", {}, [
+        make("td", { text: row.where }),
+        make("td", { class: "mono", text: row.profile }),
+        make("td", { text: row.on ? "on" : "off" }),
+        make("td", { class: "mono", text: row.channels === null ? "—" : String(row.channels) }),
+        make("td", {}, [make("div", { class: "group" }, [turn, details])]),
+      ]);
+    });
+    box.replaceChildren(make("table", {}, [make("thead", {}, [head]), make("tbody", {}, rows)]));
+  }
+
+  function showCiDetails() {
+    const box = $("ci-details");
+    box.hidden = ci.details === null;
+    if (ci.details === null) return;
+    const d = ci.details;
+    box.replaceChildren(...[
+      "Details", `${d.profile} at ${d.where}, target ${d.target}`,
+      "Bytes", d.bytes || "none", "Read", d.text,
+    ].map((text, index) => make("span", { class: index % 2 ? "mono" : "", text })));
+  }
+
+  function showCiResults() {
+    const box = $("ci-results");
+    if (ci.suite !== null) {
+      box.className = "callout plain";
+      box.replaceChildren(`Running: ${plural(ci.suite, "exchange", "exchanges")} so far.`);
+      return;
+    }
+    if (ci.results === null) {
+      box.className = "empty";
+      box.replaceChildren("Run conformance checks the plugin's MIDI-CI against the rules that hapto-ci knows, "
+        + "and puts its profiles back as it found them.");
+      return;
+    }
+    box.className = "params";
+    const rows = ci.results.checks.map((check) => make("tr", {}, [
+      make("td", { text: check.outcome }),
+      make("td", { text: check.rule }),
+      make("td", { class: "mono", text: check.source }),
+      make("td", { text: check.reason ?? "" }),
+    ]));
+    const head = make("tr", {}, ["Outcome", "Rule", "Source", "Why"].map((text) =>
+      make("th", { scope: "col", text })));
+    box.replaceChildren(make("table", {}, [make("thead", {}, [head]), make("tbody", {}, rows)]));
+  }
+
+  function showCiLog() {
+    $("ci-log").replaceChildren(...ci.log.map((line) => {
+      const [look, arrow] = line.sent === null ? ["host", "·"] : line.sent ? ["out", "→"] : ["in", "←"];
+      return make("tr", {}, [
+        make("td", { class: "right index", text: String(line.number), style: "width: 5ch" }),
+        make("td", { class: look, text: arrow, style: "width: 2ch" }),
+        make("td", { class: look, text: line.text, title: line.text }),
+      ]);
+    }));
+  }
+
   window.update = (next) => {
     const first = state === null;
     state = next;
@@ -932,6 +1076,7 @@
     showMidi(state.midi);
     showParams();
     showState();
+    showCi(state.midiCi);
     log.take(state.activity);
   };
   post({ kind: "ready" });

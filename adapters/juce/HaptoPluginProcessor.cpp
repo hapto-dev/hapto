@@ -25,10 +25,13 @@ constexpr std::size_t eventHeader = sizeof (juce::int32) + sizeof (juce::uint16)
 // which addEvent still takes, would break the walk.
 constexpr std::size_t midiRoom = 4 * static_cast<std::size_t> (HAPTO_MAX_EVENTS);
 constexpr std::size_t sysexRoom = 65535 - eventHeader;
+// The room for the plugin's MIDI out, and for MIDI-CI's replies, which the
+// plugin writes as Audio Units.
+constexpr std::size_t midiOutRoom = midiRoom + static_cast<std::size_t> (HAPTO_MIDI_CI_EVENTS);
 // The most bytes one block's MIDI out takes in a MidiBuffer: each packet a
 // message of its own, at most six bytes and a SysEx's F0 and F7, and one
 // SysEx the block ends that began in an earlier block.
-constexpr std::size_t midiOutBytes = midiRoom * (eventHeader + 8) + eventHeader + sysexRoom;
+constexpr std::size_t midiOutBytes = midiOutRoom * (eventHeader + 8) + eventHeader + sysexRoom;
 
 // How many bytes a MIDI 1.0 message of `status` takes, as the Rust side's
 // Bytes::length_of says: 0 for a SysEx's, an undefined one and a data byte.
@@ -299,7 +302,7 @@ void PluginProcessor::prepareToPlay (double sampleRate, int maximumExpectedSampl
     bypassDelay_.clear();
     bypassPosition_ = 0;
     midiIn_.assign (midiRoom, HaptoPacket {});
-    midiOut_.assign (midiRoom, HaptoPacket {});
+    midiOut_.assign (midiOutRoom, HaptoPacket {});
     ranked_.assign (midiRoom, Ranked {});
     sysexOut_.clear();
     sysexOut_.reserve (sysexRoom);

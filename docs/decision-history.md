@@ -3042,6 +3042,28 @@ plugin may turn on. One owner chose that, and the other has not confirmed it.
 The settings window's MIDI-CI tab, marked planned since 2026-11-18, becomes
 the initiator.
 
+Built for the C interface on 2026-12-12. One owner chose these, all as
+recommended, and the other has not confirmed them:
+
+- The tab talks to the plugin that the dev host plays, through a queue into
+  its blocks, in place of a second instance that the tab would drive itself
+  and that would not share the plugin's state.
+- The conformance suite runs against that plugin from a thread of its own,
+  in place of a fresh instance that it could drive at once.
+- In VST3 the tab shows what it can't do yet, and playing the DAW and the
+  switch wait for the plugin's declarations through VST3's interfaces.
+- A device's replies go to every output that is switched on until the app
+  pairs each input with its output, so an outside initiator on one loopback
+  port works now.
+
+Building it found that the dev host's C interface gave the plugin's MIDI out
+the room of `HAPTO_MAX_EVENTS` alone, so the replies took the plugin's own
+room. It now gives `HAPTO_MIDI_CI_EVENTS` more, a constant that the C header
+gains, and so does the JUCE adapter. An exchange first ended after a fixed
+wait, but its message stayed queued and reached the plugin later, so a second
+Discovery found the plugin twice and read it as a collision. An exchange now
+waits as long as blocks take.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

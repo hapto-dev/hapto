@@ -15,6 +15,10 @@ mod blocks;
 #[cfg(hapto_editor)]
 mod editor;
 mod midi_ci;
+
+// The C interface tells a caller how much room the replies take.
+#[cfg(feature = "cabi")]
+const _: () = assert!(crate::cabi::MIDI_CI_EVENTS as usize == midi_ci::ROOM);
 #[cfg(hapto_exporter)]
 pub(crate) mod module;
 mod process;

@@ -36,6 +36,22 @@ fn a_full_ring_refuses_an_entry_until_one_is_taken() {
 }
 
 #[test]
+fn a_whole_push_adds_every_entry_or_none() {
+    let ring = Ring::with_room(4);
+    assert!(ring.push(entry(0)));
+    assert!(
+        !ring.push_whole(&[entry(1), entry(2), entry(3), entry(4)]),
+        "4 don't fit in 3"
+    );
+    assert_eq!(ring.waiting(), 1, "none of them went in");
+    assert!(ring.push_whole(&[entry(1), entry(2), entry(3)]));
+    assert_eq!(ring.waiting(), 4);
+    let all: Vec<Entry> = std::iter::from_fn(|| ring.pop()).collect();
+    assert_eq!(all, [entry(0), entry(1), entry(2), entry(3)]);
+    assert_eq!(ring.waiting(), 0);
+}
+
+#[test]
 fn entries_pushed_on_one_thread_arrive_whole_and_in_order_on_another() {
     let ring = Ring::with_room(64);
     let count = 10_000;

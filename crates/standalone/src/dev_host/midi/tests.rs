@@ -1,12 +1,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use hapto_host::Event;
 use hapto_host::standalone::StandaloneBlock;
+use hapto_host::{Event, MAX_EVENTS};
 use hapto_midi_devices::{Device, Direction, Instant};
 use hapto_ump::{Midi1Message, Midi1Voice};
 
-use super::{DevMidi, DeviceShown, LOG_ROOM, Logged, MidiSettings, Picks, Seen};
+use super::{DevMidi, DeviceShown, INJECT_ROOM, LOG_ROOM, Logged, MidiSettings, Picks, Seen};
 use crate::block::Render;
 use crate::midi::Listed;
 use crate::routing::Filters;
@@ -148,6 +148,68 @@ impl Render for Echo {
     }
 }
 
+/// Returns an echo of each block's MIDI, logged in `midi`'s log.
+fn logged(midi: &DevMidi) -> Logged {
+    Logged {
+        inner: Box::new(Echo),
+        log: midi.log.clone(),
+        injection: midi.injection.clone(),
+        merged: Vec::with_capacity(INJECT_ROOM + MAX_EVENTS),
+        rate: 1000.0,
+        start: Instant::now(),
+    }
+}
+
+#[test]
+fn the_midi_ci_tab_s_packets_go_in_first_at_frame_0_and_each_block_counts() {
+    let mut midi = DevMidi::none();
+    let mut render = logged(&midi);
+    let tab = [[0x3016_7E7F, 0x0D70_0200, 0, 0], [0x3032_0102, 0, 0, 0]];
+    assert!(midi.injection().send(&tab));
+    assert!(midi.injection().waiting());
+    let mut outputs: [&mut [f32]; 0] = [];
+    let mut sent = Vec::new();
+    let packets = [note(10)];
+    render.render(
+        StandaloneBlock::new(&[], &mut outputs).with_midi(64, &packets),
+        &mut |events| sent.extend_from_slice(events),
+    );
+    assert!(!midi.injection().waiting(), "one block took them both");
+    assert_eq!(midi.injection().blocks(), 1);
+    // The echo sends one controller at the frame of each message.
+    let frames: Vec<u32> = sent.iter().map(|event| event.offset).collect();
+    assert_eq!(frames, [0, 0, 10]);
+    let (seen, _) = midi.tick(std::time::Instant::now(), 100);
+    let incoming: Vec<[u32; 4]> = seen
+        .iter()
+        .filter(|seen| seen.direction == Direction::Input)
+        .map(|seen| seen.words)
+        .collect();
+    assert_eq!(
+        incoming,
+        [tab[0], tab[1], packets[0].words],
+        "the tab's first"
+    );
+
+    // A block with nothing from the tab plays its own MIDI as it is.
+    sent.clear();
+    render.render(
+        StandaloneBlock::new(&[], &mut outputs).with_midi(64, &packets),
+        &mut |events| sent.extend_from_slice(events),
+    );
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].offset, 10);
+    assert_eq!(midi.injection().blocks(), 2);
+}
+
+#[test]
+fn a_message_too_long_for_the_tab_s_queue_goes_in_not_at_all() {
+    let midi = DevMidi::none();
+    let long = vec![[0x3020_0000, 0, 0, 0]; INJECT_ROOM + 1];
+    assert!(!midi.injection().send(&long));
+    assert!(!midi.injection().waiting());
+}
+
 fn note(frame: u32) -> Event {
     let message = Midi1Message::NoteOn {
         note: 60,
@@ -165,12 +227,7 @@ fn note(frame: u32) -> Event {
 fn each_message_in_and_out_reaches_the_log_in_frame_order_at_its_frame_s_time() {
     let mut midi = DevMidi::none();
     let (device, system) = midi.clocks;
-    let mut render = Logged {
-        inner: Box::new(Echo),
-        log: midi.log.clone(),
-        rate: 1000.0,
-        start: Instant::now(),
-    };
+    let mut render = logged(&midi);
     // The block starts a second after the clocks were read.
     render.starts_at(Instant::from_nanos(device.nanos() + 1_000_000_000));
     let mut outputs: [&mut [f32]; 0] = [];
