@@ -3,17 +3,41 @@
 use alloc::vec::Vec;
 
 use crate::muid::Renewal;
-use crate::{Address, Body, Categories, Discovery, Message, Muid, RuleError, WriteError};
+use crate::{Address, Body, Categories, ConfigError, Discovery, Message, Muid, WriteError};
 
-/// A device that replied to a Discovery.
+/// A device that replied to a Discovery, which [`Initiator::discovered`]
+/// lists.
 ///
 /// # Examples
 ///
-/// ```
-/// use hapto_ci::{Discovered, Discovery, Muid};
+/// An initiator sends a Discovery to a piano, and reads the function block
+/// that the piano replies for:
 ///
-/// let piano = Discovered { muid: Muid::from_random(2), group: 0, version: 0x02, device: Discovery::default(), function_block: Some(0) };
-/// assert_eq!(piano.function_block, Some(0));
+/// ```
+/// use hapto_ci::{Categories, Config, Device, Discovery, Identity, Initiator, Offer, ProfileChange, Responder};
+///
+/// struct Piano;
+///
+/// impl Device for Piano {
+///     fn offers(&self, _: &mut Vec<Offer>) {}
+///     fn set_profile(&mut self, _: &ProfileChange) {}
+/// }
+///
+/// let mut config = Config::new(Identity { model: 1, ..Identity::default() });
+/// config.function_block = Some(0);
+/// let mut piano = Responder::new(config, 0x5EED)?;
+/// let me = Discovery { identity: Identity::default(), categories: Categories::PROFILES, max_sysex: 4096, output_path: 0 };
+/// let mut initiator = Initiator::new(me, 0xDA3)?;
+///
+/// let mut sent = Vec::new();
+/// initiator.discovery(0, &mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())));
+/// let mut replies = Vec::new();
+/// piano.receive(0, &sent[0].1, &mut Piano, &mut |group, bytes: &[u8]| replies.push((group, bytes.to_vec())));
+/// initiator.receive(0, &replies[0].1, &mut |_, _: &[u8]| {});
+///
+/// let found = initiator.discovered()[0];
+/// assert_eq!((found.muid, found.function_block), (piano.muid(), Some(0)));
+/// # Ok::<(), hapto_ci::ConfigError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Discovered {
@@ -25,7 +49,7 @@ pub struct Discovered {
     pub version: u8,
     /// What it announced.
     pub device: Discovery,
-    /// The function block that it answers for, or `None` when it names none.
+    /// The function block that it replies for, or `None` when it names none.
     pub function_block: Option<u8>,
 }
 
@@ -34,26 +58,29 @@ pub struct Discovered {
 /// [`Initiator::receive`] keeps a list of the devices that replied, which
 /// [`Initiator::discovered`] returns. It takes a new MUID when an Invalidate
 /// MUID names its own, and forgets a device whose MUID one names. When two
-/// devices reply with the same MUID, it sends an Invalidate MUID for it, as
-/// MIDI-CI section 5.9.2 says, so that both take new ones.
+/// replies with one MUID come on one group after one Discovery, or announce
+/// two identities, it sends an Invalidate MUID for that MUID, as MIDI-CI
+/// section 5.9.2 says, so that both devices take new ones.
 ///
 /// # Examples
 ///
 /// ```
-/// use hapto_ci::{Address, Body, Categories, Discovery, Identity, Initiator, Message, ProfileId};
+/// use hapto_ci::{Address, Body, Categories, Discovery, Identity, Initiator, Message, Muid};
 ///
 /// let identity = Identity { manufacturer: [0x7D, 0, 0], family: 2, model: 1, revision: [0, 1, 0, 0] };
 /// let me = Discovery { identity, categories: Categories::PROFILES, max_sysex: 4096, output_path: 0 };
 /// let mut initiator = Initiator::new(me, 0x5EED)?;
 ///
 /// let mut sent = Vec::new();
-/// initiator.discovery(0, &mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())))?;
+/// initiator.discovery(0, &mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())));
 /// let discovery = Message::read(0, &sent[0].1)?;
 /// assert_eq!(discovery.source, initiator.muid());
 ///
-/// // Once a device has replied, ask it which profiles it plays on channel 1.
-/// let piano = hapto_ci::Muid::from_random(2);
-/// initiator.send(0, Address::Channel(0), piano, Body::ProfileInquiry, &mut |_, _: &[u8]| {})?;
+/// // A Profile Inquiry to a device that replied, for the profiles on
+/// // channel 1.
+/// let piano = Muid::from_random(2);
+/// initiator.send(0, Address::Channel(0), piano, Body::ProfileInquiry, &mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())))?;
+/// assert_eq!(Message::read(0, &sent[1].1)?.destination, piano);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -63,6 +90,9 @@ pub struct Initiator {
     device: Discovery,
     renewal: Renewal,
     discovered: Vec<Discovered>,
+    /// The MUID and group of each reply since the last Discovery on its
+    /// group.
+    round: Vec<(Muid, u8)>,
     bytes: Vec<u8>,
 }
 
@@ -75,24 +105,30 @@ impl Initiator {
     ///
     /// # Errors
     ///
-    /// [`RuleError::SysExSize`] if `device` announces a largest SysEx under
-    /// 128 bytes, or under 512 with the profile or Property Exchange
-    /// categories, which MIDI-CI asks of an initiator of either.
-    pub fn new(device: Discovery, random: u32) -> Result<Initiator, RuleError> {
-        let asks = Categories::PROFILES | Categories::PROPERTY_EXCHANGE;
-        let least = if device.categories.bits() & asks.bits() != 0 {
+    /// [`ConfigError::SysExSize`] if `device` announces a largest SysEx under
+    /// 128 bytes, under 512 with the Profile Configuration or Property
+    /// Exchange categories, which MIDI-CI asks of a device that supports
+    /// either, or wider than 28 bits. [`ConfigError::Identity`] if its
+    /// identity has a field wider than the wire carries.
+    pub fn new(device: Discovery, random: u32) -> Result<Initiator, ConfigError> {
+        let either = Categories::PROFILES | Categories::PROPERTY_EXCHANGE;
+        let least = if device.categories.bits() & either.bits() != 0 {
             512
         } else {
             128
         };
-        if device.max_sysex < least {
-            return Err(RuleError::SysExSize);
+        if device.max_sysex < least || device.max_sysex > 0x0FFF_FFFF {
+            return Err(ConfigError::SysExSize);
+        }
+        if !device.identity.fits() {
+            return Err(ConfigError::Identity);
         }
         Ok(Initiator {
             muid: Muid::from_random(random),
             device,
             renewal: Renewal::new(random),
             discovered: Vec::new(),
+            round: Vec::new(),
             bytes: Vec::new(),
         })
     }
@@ -114,24 +150,20 @@ impl Initiator {
     /// Sends a Discovery to every device on `group`, passing its bytes to
     /// `out` without the SysEx's `F0` and `F7`.
     ///
-    /// # Errors
-    ///
-    /// A [`WriteError`] if the identity that the initiator announces has a
-    /// field wider than the wire carries.
-    pub fn discovery(
-        &mut self,
-        group: u8,
-        out: &mut impl FnMut(u8, &[u8]),
-    ) -> Result<(), WriteError> {
+    /// MIDI-CI section 5.5.5 asks the caller to wait at least 3 seconds for
+    /// the replies.
+    pub fn discovery(&mut self, group: u8, out: &mut impl FnMut(u8, &[u8])) {
+        self.round.retain(|&(_, heard_on)| heard_on != group);
         let body = Body::Discovery(self.device);
-        self.send(group, Address::FunctionBlock, Muid::BROADCAST, body, out)
+        // `new` checked every field of the Discovery, so it can be written.
+        let _ = self.send(group, Address::FunctionBlock, Muid::BROADCAST, body, out);
     }
 
     /// Sends `body` to the device `to` at `address` on `group`, passing its
     /// bytes to `out` without the SysEx's `F0` and `F7`.
     ///
-    /// It doesn't check MIDI-CI's rules, so a test can send a message that
-    /// breaks one. [`Message::check_rules`] checks them first.
+    /// It doesn't check MIDI-CI's rules, so that a test can send a message
+    /// that breaks one. Call [`Message::check_rules`] first to check them.
     ///
     /// # Errors
     ///
@@ -158,7 +190,7 @@ impl Initiator {
     /// acts on an Invalidate MUID, which it returns whatever its source. A
     /// collision between two devices' MUIDs passes an Invalidate MUID to
     /// `out`. It ignores what the initiator itself sent, which a port that
-    /// echoes would bring back.
+    /// echoes brings back, and a message from the broadcast MUID.
     ///
     /// # Examples
     ///
@@ -185,6 +217,9 @@ impl Initiator {
         out: &mut impl FnMut(u8, &[u8]),
     ) -> Option<Message<'s>> {
         let message = Message::read(group, sysex).ok()?;
+        if message.source.is_broadcast() {
+            return None;
+        }
         if let Body::InvalidateMuid { target } = message.body {
             if target == self.muid {
                 self.renew();
@@ -215,34 +250,50 @@ impl Initiator {
     }
 
     /// Keeps a device that replied to a Discovery, or invalidates its MUID if
-    /// another device already replied with it.
+    /// another device replied with it.
     fn found(&mut self, found: Discovered, out: &mut impl FnMut(u8, &[u8])) {
-        let Some(known) = self
+        let heard = (found.muid, found.group);
+        let again = self.round.contains(&heard);
+        let known = self
             .discovered
             .iter_mut()
-            .find(|known| known.muid == found.muid)
-        else {
-            self.discovered.push(found);
-            return;
+            .find(|known| known.muid == found.muid);
+        let collides = match known {
+            // A second reply to one Discovery on one group comes from a second
+            // device, even one of the same model.
+            Some(_) if again => true,
+            Some(known) if known.device.identity == found.device.identity => {
+                *known = found;
+                false
+            }
+            Some(_) => true,
+            // The second device of a collision that this round already
+            // invalidated.
+            None if again => return,
+            None => {
+                self.discovered.push(found);
+                false
+            }
         };
-        if known.device.identity == found.device.identity {
-            *known = found;
-            return;
+        if !again {
+            self.round.push(heard);
         }
-        self.discovered.retain(|known| known.muid != found.muid);
-        let body = Body::InvalidateMuid { target: found.muid };
-        // The message is the initiator's own, so it can be written.
-        let _ = self.send(
-            found.group,
-            Address::FunctionBlock,
-            Muid::BROADCAST,
-            body,
-            out,
-        );
+        if collides {
+            self.discovered.retain(|known| known.muid != found.muid);
+            let body = Body::InvalidateMuid { target: found.muid };
+            // The message is the initiator's own, so it can be written.
+            let _ = self.send(
+                found.group,
+                Address::FunctionBlock,
+                Muid::BROADCAST,
+                body,
+                out,
+            );
+        }
     }
 
     /// Takes a new MUID, different from the old one and from every known
-    /// device's, and forgets the devices, which knew the old one.
+    /// device's, and forgets the devices, because they hold the old one.
     fn renew(&mut self) {
         let old = self.muid;
         let known = &self.discovered;
@@ -250,5 +301,6 @@ impl Initiator {
             .renewal
             .next(|muid| muid == old || known.iter().any(|device| device.muid == muid));
         self.discovered.clear();
+        self.round.clear();
     }
 }

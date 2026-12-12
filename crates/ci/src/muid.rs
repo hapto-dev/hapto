@@ -126,7 +126,8 @@ impl Renewal {
     /// Returns a generator seeded with `random`.
     pub(crate) const fn new(random: u32) -> Renewal {
         // Different bits give different seeds, so two devices don't share a
-        // sequence. xorshift32 never leaves 0, so that one seed moves.
+        // sequence. xorshift32 stays at 0 forever, so a seed of 0 is
+        // replaced.
         let seed = random.rotate_left(13) ^ 0x9E37_79B9;
         Renewal(if seed == 0 { 0x9E37_79B9 } else { seed })
     }

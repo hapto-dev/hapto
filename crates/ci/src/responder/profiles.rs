@@ -1,4 +1,4 @@
-//! The responder's answers to Profile Configuration, and the reports of what
+//! The responder's replies to Profile Configuration, and the reports of what
 //! changed.
 
 use core::mem;
@@ -6,9 +6,9 @@ use core::mem;
 use super::{Device, Offer, ProfileChange, Responder};
 use crate::{Address, Body, Message, Muid, ProfileId, ProfileIds, nak};
 
-/// A report that a responder sends to every device.
+/// What a report to every device says about a profile.
 #[derive(Clone, Copy)]
-enum Report {
+enum Notice {
     Enabled,
     Disabled,
     Added,
@@ -16,8 +16,8 @@ enum Report {
 }
 
 impl Responder {
-    /// Answers a Profile Inquiry. One at the function block gets a reply for
-    /// each channel and group that has offers, each on its own group, and
+    /// Replies to a Profile Inquiry. One at the function block gets a reply
+    /// for each channel and group that has offers, each on its own group, and
     /// then the function block's, which always goes out and ends the replies.
     pub(super) fn profile_inquiry<D: Device + ?Sized>(
         &mut self,
@@ -87,12 +87,15 @@ impl Responder {
         self.scratch.disabled = disabled;
     }
 
-    /// Answers Set Profile On or Off with the reports of what the device did.
+    /// Replies to Set Profile On or Off with the reports of what the device
+    /// did.
     ///
     /// Another profile that the change turned on or off is reported first,
     /// so a profile that another replaces is reported off before the new one
     /// is reported on. The requested profile is reported last, on or off as
-    /// the device left it, even if that didn't change.
+    /// the device left it, even if that didn't change. A function block's
+    /// profile is reported on the request's group, because MIDI-CI sends the
+    /// replies to a message at the function block on its group.
     pub(super) fn set_profile<D: Device + ?Sized>(
         &mut self,
         message: &Message<'_>,
@@ -115,22 +118,22 @@ impl Responder {
         });
         let before = self.reread(&*device);
         let after = mem::take(&mut self.offers);
-        self.report_changes(&before, &after, Some(&offer), self.inquired, out);
+        self.report_changes(&before, &after, Some(&offer), message.group, out);
         if let Some(now) = after.iter().find(|now| now.same_place(&offer)) {
-            let kind = if now.on {
-                Report::Enabled
+            let notice = if now.on {
+                Notice::Enabled
             } else {
-                Report::Disabled
+                Notice::Disabled
             };
-            self.report(now, kind, out);
+            self.report(now, notice, message.group, out);
         }
         self.offers = after;
         self.scratch.offers = before;
     }
 
-    /// Answers a Profile Details Inquiry. Target `0x00` gets the number of
+    /// Replies to a Profile Details Inquiry. Target `0x00` gets the number of
     /// channels in use and the most, as the common rules for profiles lay
-    /// them out, and the device answers the rest.
+    /// them out, and the device replies to the rest.
     pub(super) fn details<D: Device + ?Sized>(
         &mut self,
         message: &Message<'_>,
@@ -146,8 +149,19 @@ impl Responder {
         let mut data = mem::take(&mut self.scratch.data);
         data.clear();
         let found = if target == 0x00 {
-            let in_use = if offer.on { offer.channels } else { 0 };
-            for value in [in_use, offer.max_channels] {
+            // A group's profile plays on its 16 channels, and a function
+            // block's on every group's.
+            let most = match offer.address {
+                Address::Channel(_) => offer.max_channels,
+                Address::Group => 16,
+                Address::FunctionBlock => u16::from(self.config.groups).saturating_mul(16),
+            };
+            let in_use = match (offer.on, offer.address) {
+                (false, _) => 0,
+                (true, Address::Channel(_)) => offer.channels,
+                (true, _) => most,
+            };
+            for value in [in_use, most] {
                 data.extend([(value & 0x7F) as u8, (value >> 7 & 0x7F) as u8]);
             }
             true
@@ -203,26 +217,30 @@ impl Responder {
     }
 
     /// Reports each offer that changed from `before` to `after`, except the
-    /// one that a Set Profile On or Off named. Added and Removed Reports go
-    /// out only if `lists` is set.
+    /// one that a Set Profile On or Off named. A function block's offers are
+    /// reported on `block`.
+    ///
+    /// Profile Added and Removed Reports go out only after the responder has
+    /// replied to a Profile Inquiry, and Enabled and Disabled Reports always.
     pub(super) fn report_changes(
         &mut self,
         before: &[Offer],
         after: &[Offer],
         named: Option<&Offer>,
-        lists: bool,
+        block: u8,
         out: &mut impl FnMut(u8, &[u8]),
     ) {
+        let lists = self.inquired;
         let is_named = |offer: &Offer| named.is_some_and(|named| named.same_place(offer));
         for gone in before
             .iter()
             .filter(|was| !after.iter().any(|is| is.same_place(was)))
         {
             if gone.on {
-                self.report(gone, Report::Disabled, out);
+                self.report(gone, Notice::Disabled, block, out);
             }
             if lists {
-                self.report(gone, Report::Removed, out);
+                self.report(gone, Notice::Removed, block, out);
             }
         }
         // Off before on, so that a profile that another replaces is reported
@@ -231,12 +249,12 @@ impl Responder {
             for is in after.iter().filter(|is| is.on == turn_on && !is_named(is)) {
                 let was = before.iter().find(|was| was.same_place(is));
                 if was.is_some_and(|was| was.on != turn_on) {
-                    let kind = if turn_on {
-                        Report::Enabled
+                    let notice = if turn_on {
+                        Notice::Enabled
                     } else {
-                        Report::Disabled
+                        Notice::Disabled
                     };
-                    self.report(is, kind, out);
+                    self.report(is, notice, block, out);
                 }
             }
         }
@@ -245,29 +263,36 @@ impl Responder {
             .filter(|is| !before.iter().any(|was| was.same_place(is)))
         {
             if lists {
-                self.report(new, Report::Added, out);
+                self.report(new, Notice::Added, block, out);
             }
             if new.on && !is_named(new) {
-                self.report(new, Report::Enabled, out);
+                self.report(new, Notice::Enabled, block, out);
             }
         }
     }
 
-    /// Sends a report about `offer` to every device.
-    fn report(&mut self, offer: &Offer, kind: Report, out: &mut impl FnMut(u8, &[u8])) {
+    /// Sends a report about `offer` to every device, on `block` for a
+    /// function block's offer.
+    fn report(
+        &mut self,
+        offer: &Offer,
+        notice: Notice,
+        block: u8,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) {
         let profile = offer.profile;
         let channels = match offer.address {
             Address::Channel(_) => offer.channels,
             Address::Group | Address::FunctionBlock => 0,
         };
-        let body = match kind {
-            Report::Enabled => Body::ProfileEnabled { profile, channels },
-            Report::Disabled => Body::ProfileDisabled { profile, channels },
-            Report::Added => Body::ProfileAdded { profile },
-            Report::Removed => Body::ProfileRemoved { profile },
+        let body = match notice {
+            Notice::Enabled => Body::ProfileEnabled { profile, channels },
+            Notice::Disabled => Body::ProfileDisabled { profile, channels },
+            Notice::Added => Body::ProfileAdded { profile },
+            Notice::Removed => Body::ProfileRemoved { profile },
         };
         let group = if offer.address == Address::FunctionBlock {
-            self.config.first_group
+            block
         } else {
             offer.group
         };

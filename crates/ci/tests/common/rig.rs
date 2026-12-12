@@ -1,4 +1,4 @@
-//! A device whose behaviour each test sets, and a responder that answers for
+//! A device whose behaviour each test sets, and a responder that replies for
 //! it.
 
 use hapto_ci::{
@@ -19,7 +19,7 @@ pub(crate) fn data_reply(data: &[u8]) -> Vec<u8> {
     data.iter().rev().copied().collect()
 }
 
-/// A device whose offers and answers a test sets.
+/// A device whose offers and replies a test sets.
 #[derive(Debug, Default)]
 pub(crate) struct TestDevice {
     pub(crate) offers: Vec<Offer>,
@@ -30,7 +30,7 @@ pub(crate) struct TestDevice {
     pub(crate) exclusive: Vec<(ProfileId, ProfileId)>,
     /// What `details` returns for target 0x40.
     pub(crate) details: Option<Vec<u8>>,
-    /// Every change that the responder asked for.
+    /// Every change that the responder passed on.
     pub(crate) changes: Vec<ProfileChange>,
     /// Every Profile Specific Data that reached it, with its sender.
     pub(crate) data: Vec<(ProfileId, Vec<u8>, Muid)>,
@@ -57,7 +57,7 @@ impl TestDevice {
         }
     }
 
-    /// Returns whether the offer at the same place as `offer` is on.
+    /// Returns whether the device has `profile` on at `address`.
     pub(crate) fn is_on(&self, profile: ProfileId, address: Address) -> bool {
         self.offers
             .iter()
@@ -126,7 +126,7 @@ pub(crate) fn identity() -> Identity {
 }
 
 /// Returns what the initiator announces, with `max_sysex` and `output_path`.
-pub(crate) fn asking(max_sysex: u32, output_path: u8) -> Discovery {
+pub(crate) fn announced(max_sysex: u32, output_path: u8) -> Discovery {
     Discovery {
         identity: Identity {
             model: 2,
@@ -141,7 +141,7 @@ pub(crate) fn asking(max_sysex: u32, output_path: u8) -> Discovery {
 /// What a responder sent: each SysEx with its group.
 pub(crate) type Sent = Vec<(u8, Vec<u8>)>;
 
-/// A responder and the device that it answers for.
+/// A responder and the device that it replies for.
 #[derive(Debug)]
 pub(crate) struct Rig {
     pub(crate) responder: Responder,
@@ -200,21 +200,8 @@ impl Rig {
         sent
     }
 
-    /// Sends a Discovery from the initiator, which takes SysEx up to
-    /// `max_sysex` bytes.
-    pub(crate) fn discover(&mut self, max_sysex: u32) -> Sent {
-        let body = Body::Discovery(asking(max_sysex, 0));
-        self.send(Message::new(
-            0,
-            Address::FunctionBlock,
-            daw(),
-            Muid::BROADCAST,
-            body,
-        ))
-    }
-
     /// Returns a message from the initiator to the responder, on group 0.
-    pub(crate) fn ask<'b>(&self, address: Address, body: Body<'b>) -> Message<'b> {
+    pub(crate) fn to_responder<'b>(&self, address: Address, body: Body<'b>) -> Message<'b> {
         Message::new(0, address, daw(), self.responder.muid(), body)
     }
 }

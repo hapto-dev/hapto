@@ -5,7 +5,29 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{NOBODY_S, Outcome, Port, Suite, read};
-use crate::{Address, Body, ProfileId, nak};
+use crate::{Address, Body, ProfileId};
+
+/// A rule that the suite checks, and where the specifications state it.
+type Rule = (&'static str, &'static str);
+
+const INQUIRY: Rule = (
+    "A Profile Inquiry at the function block gets the channels' replies, then the groups', \
+     then the function block's",
+    "the common rules for profiles, section 2.4",
+);
+const CHANNELS: Rule = (
+    "A Profile Details Inquiry for the number of channels gets 4 bytes that agree with the \
+     profile's state, or a NAK",
+    "the common rules for profiles, sections 2.4 and 2.5.1",
+);
+const UNOFFERED: Rule = (
+    "Set Profile On for a profile that the device doesn't offer gets a NAK",
+    "the common rules for profiles, section 2.6",
+);
+const ON_AND_OFF: Rule = (
+    "Set Profile On and Off each get a Profile Enabled or Disabled Report",
+    "the common rules for profiles, sections 2.6 and 2.7",
+);
 
 /// A profile that a device listed in a Reply to Profile Inquiry.
 #[derive(Clone, Copy, Debug)]
@@ -14,6 +36,17 @@ struct Listed {
     address: Address,
     profile: ProfileId,
     on: bool,
+    /// The channels that it plays on at a channel, as a Profile Details
+    /// Inquiry read them, or 1 until one does.
+    channels: u16,
+}
+
+impl Listed {
+    /// Returns whether `other` is the same profile at the same place.
+    fn same_place(&self, other: &Listed) -> bool {
+        let group = self.address == Address::FunctionBlock || self.group == other.group;
+        group && self.address == other.address && self.profile.same_profile(other.profile)
+    }
 }
 
 impl<P: Port + ?Sized> Suite<'_, P> {
@@ -21,38 +54,53 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     /// for a device that doesn't announce it.
     pub(super) fn profiles(&mut self, announced: bool) {
         if !announced {
-            return self.skip_profiles();
+            let reason = "the device doesn't announce Profile Configuration";
+            for rule in [INQUIRY, CHANNELS, UNOFFERED, ON_AND_OFF] {
+                self.check(rule, Outcome::Skipped(reason.into()));
+            }
+            return;
         }
-        let listed = self.profile_inquiry();
-        self.channel_counts(&listed);
+        let mut listed = self.profile_inquiry();
+        self.channel_counts(&mut listed);
         self.unoffered_profile();
         self.on_and_off(&listed);
     }
 
+    /// Records the check of `rule`.
+    fn check(&mut self, rule: Rule, outcome: Outcome) {
+        self.record(rule.0, rule.1, outcome);
+    }
+
     /// Sends a Profile Inquiry to the function block, and returns the
-    /// profiles that the replies list.
-    fn profile_inquiry(&mut self) -> Vec<Listed> {
+    /// profiles that the device's replies list, with the group and the
+    /// address of each reply in order.
+    fn list(&mut self) -> (Vec<Listed>, Vec<(u8, Address)>) {
         let replies = self.exchange(Address::FunctionBlock, self.them, Body::ProfileInquiry);
-        let me = self.me;
         let mut listed = Vec::new();
         let mut order = Vec::new();
-        for message in replies.iter().filter_map(read) {
+        for message in self.to_me(&replies) {
             let Body::ProfileReply { enabled, disabled } = message.body else {
                 continue;
             };
-            if message.destination != me {
-                continue;
-            }
             order.push((message.group, message.address));
+            let channels = u16::from(matches!(message.address, Address::Channel(_)));
             for (on, ids) in [(true, enabled), (false, disabled)] {
                 listed.extend(ids.iter().map(|profile| Listed {
                     group: message.group,
                     address: message.address,
                     profile,
                     on,
+                    channels,
                 }));
             }
         }
+        (listed, order)
+    }
+
+    /// Sends a Profile Inquiry to the function block, checks the order of the
+    /// replies, and returns the profiles that they list.
+    fn profile_inquiry(&mut self) -> Vec<Listed> {
+        let (listed, order) = self.list();
         let rank = |address: &Address| match address {
             Address::Channel(_) => 0,
             Address::Group => 1,
@@ -79,65 +127,66 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             ),
             Some(_) => Outcome::Passed,
         };
-        self.record(
-            "A Profile Inquiry at the function block gets the channels' replies, then the \
-             groups', then the function block's",
-            "the common rules for profiles, section 2.4",
-            outcome,
-        );
+        self.check(INQUIRY, outcome);
         listed
     }
 
-    /// Asks for the number of channels of each profile at a channel.
-    fn channel_counts(&mut self, listed: &[Listed]) {
-        const RULE: &str = "A Profile Details Inquiry for the number of channels gets 4 \
-                            bytes that agree with the profile's state";
-        const SOURCE: &str = "the common rules for profiles, section 2.5.1";
+    /// Sends a Profile Details Inquiry for the number of channels of each
+    /// profile at a channel, and keeps the channels that an enabled one
+    /// plays on.
+    fn channel_counts(&mut self, listed: &mut [Listed]) {
+        if self.version() < 2 {
+            let reason = "the device sends MIDI-CI version 1, which has no Profile Details Inquiry";
+            return self.check(CHANNELS, Outcome::Skipped(reason.into()));
+        }
         let mut outcome = Outcome::Skipped("the device offers no profile at a channel".into());
         for profile in listed
-            .iter()
+            .iter_mut()
             .filter(|listed| matches!(listed.address, Address::Channel(_)))
         {
-            let found = self.channel_count(profile);
+            let (found, in_use) = self.channel_count(profile);
+            if profile.on && in_use > 0 {
+                profile.channels = in_use;
+            }
             match (&outcome, found) {
-                (Outcome::Failed(_), _) => {}
-                (Outcome::Warned(_), Outcome::Passed) => {}
+                (Outcome::Failed(_), _) | (Outcome::Warned(_), Outcome::Passed) => {}
                 (_, found) => outcome = found,
             }
         }
-        self.record(RULE, SOURCE, outcome);
+        self.check(CHANNELS, outcome);
     }
 
-    /// Asks for the number of channels of one profile.
-    fn channel_count(&mut self, listed: &Listed) -> Outcome {
+    /// Sends a Profile Details Inquiry for the number of channels of one
+    /// profile, and returns what the suite found and the channels in use.
+    fn channel_count(&mut self, listed: &Listed) -> (Outcome, u16) {
         let body = Body::DetailsInquiry {
             profile: listed.profile,
             target: 0,
         };
         let replies = self.exchange_at(listed.group, listed.address, body);
-        let me = self.me;
-        let answer = replies.iter().filter_map(read).find(|message| {
-            message.destination == me
-                && matches!(
-                    message.body,
-                    Body::DetailsReply { target: 0, .. } | Body::Nak(_)
-                )
+        let reply = self.to_me(&replies).find(|message| {
+            matches!(
+                message.body,
+                Body::DetailsReply { target: 0, .. } | Body::Nak(_)
+            )
         });
         let name = describe(listed);
-        let Some(answer) = answer else {
-            return Outcome::Warned(format!("{name}: neither a reply nor a NAK came back"));
-        };
-        let Body::DetailsReply { data, .. } = answer.body else {
-            return Outcome::Warned(format!(
-                "{name}: a NAK, though a profile of several channels must answer"
-            ));
+        let data = match reply.map(|reply| reply.body) {
+            None => {
+                let reason = format!("{name}: neither a reply nor a NAK came back");
+                return (Outcome::Warned(reason), 0);
+            }
+            Some(Body::DetailsReply { data, .. }) => data,
+            // A Profile Details Inquiry is optional, so a NAK is a reply.
+            Some(_) => return (Outcome::Passed, 0),
         };
         let [a, b, c, d] = data else {
-            return Outcome::Failed(format!("{name}: {} bytes instead of 4", data.len()));
+            let reason = format!("{name}: {} bytes instead of 4", data.len());
+            return (Outcome::Failed(reason), 0);
         };
         let in_use = u16::from(*a) | u16::from(*b) << 7;
         let most = u16::from(*c) | u16::from(*d) << 7;
-        if in_use > most {
+        let outcome = if in_use > most {
             Outcome::Failed(format!(
                 "{name}: {in_use} channels in use of at most {most}"
             ))
@@ -146,74 +195,98 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             Outcome::Failed(format!("{name}: {state} with {in_use} channels in use"))
         } else {
             Outcome::Passed
-        }
+        };
+        (outcome, in_use)
     }
 
-    /// Asks the device to turn on a profile that no device offers.
+    /// Sends Set Profile On for a profile that no device offers.
     fn unoffered_profile(&mut self) {
         let body = Body::SetProfileOn {
             profile: NOBODY_S,
             channels: 1,
         };
         let replies = self.exchange(Address::Channel(0), self.them, body);
+        let them = self.them;
         let enabled = replies.iter().filter_map(read).any(|message| {
-            matches!(message.body, Body::ProfileEnabled { profile, .. } if profile == NOBODY_S)
+            message.source == them
+                && matches!(message.body, Body::ProfileEnabled { profile, .. } if profile == NOBODY_S)
         });
         let outcome = if enabled {
             Outcome::Failed("the device reported the profile on".into())
         } else {
-            self.expect_nak(&replies, 0x22, nak::PROFILE_NOT_SUPPORTED, false)
+            self.expect_nak(&replies, 0x22, None, false)
         };
-        self.record(
-            "Set Profile On for a profile that the device doesn't offer gets NAK 0x04",
-            "the common rules for profiles, section 2.6",
-            outcome,
-        );
+        self.check(UNOFFERED, outcome);
     }
 
     /// Turns each listed profile off and on again, or on and off, and checks
-    /// that each request gets a report.
+    /// that each request gets a report. After each, it restores any profile
+    /// that the device changed on its own, such as one that the other
+    /// replaced.
     fn on_and_off(&mut self, listed: &[Listed]) {
-        let mut outcome = Outcome::Skipped("the device offers no profile".into());
+        if listed.is_empty() {
+            return self.check(
+                ON_AND_OFF,
+                Outcome::Skipped("the device offers no profile".into()),
+            );
+        }
+        let mut outcome = Outcome::Passed;
         for profile in listed {
-            let found = match self.turn(profile, !profile.on) {
+            let turned = match self.turn(profile, !profile.on) {
                 Ok(true) => self.turn(profile, profile.on).map(|_| ()),
                 // The device couldn't turn it, so it's still as it was.
                 Ok(false) => Ok(()),
                 Err(reason) => Err(reason),
             };
-            match found {
-                Err(reason) => {
-                    outcome = Outcome::Failed(reason);
-                    break;
-                }
-                Ok(()) => outcome = Outcome::Passed,
+            if let Err(reason) = turned {
+                outcome = Outcome::Failed(reason);
+                break;
+            }
+            if let Some(reason) = self.restore(listed)
+                && outcome == Outcome::Passed
+            {
+                outcome = Outcome::Warned(reason);
             }
         }
-        self.record(
-            "Set Profile On and Off each get a Profile Enabled or Disabled Report",
-            "the common rules for profiles, sections 2.6 and 2.7",
-            outcome,
-        );
+        self.check(ON_AND_OFF, outcome);
     }
 
-    /// Asks the device to turn a profile on or off, and returns whether its
-    /// report says that it did.
+    /// Turns each profile that isn't as `listed` says back, and returns why
+    /// one couldn't be.
+    fn restore(&mut self, listed: &[Listed]) -> Option<String> {
+        let (now, _) = self.list();
+        let mut stuck = None;
+        for was in listed {
+            let moved = now.iter().any(|is| is.same_place(was) && is.on != was.on);
+            if moved && self.turn(was, was.on) != Ok(true) {
+                let state = if was.on { "on" } else { "off" };
+                stuck.get_or_insert(format!("{}: not {state} again", describe(was)));
+            }
+        }
+        stuck
+    }
+
+    /// Sends Set Profile On or Off, and returns whether the device's report
+    /// says that it made the change.
     fn turn(&mut self, listed: &Listed, on: bool) -> Result<bool, String> {
-        let channels = match listed.address {
-            Address::Channel(_) => 1,
-            Address::Group | Address::FunctionBlock => 0,
-        };
         let profile = listed.profile;
-        let body = if on {
-            Body::SetProfileOn { profile, channels }
-        } else {
-            Body::SetProfileOff { profile }
+        let body = match (on, listed.address) {
+            (true, Address::Channel(_)) => Body::SetProfileOn {
+                profile,
+                channels: listed.channels.max(1),
+            },
+            (true, _) => Body::SetProfileOn {
+                profile,
+                channels: 0,
+            },
+            (false, _) => Body::SetProfileOff { profile },
         };
         let replies = self.exchange_at(listed.group, listed.address, body);
         let them = self.them;
         let report = replies.iter().filter_map(read).find_map(|message| {
-            let at = message.source == them && message.address == listed.address;
+            let place = message.address == listed.address
+                && (listed.address == Address::FunctionBlock || message.group == listed.group);
+            let at = message.source == them && place;
             match message.body {
                 Body::ProfileEnabled { profile: id, .. } if at && id.same_profile(profile) => {
                     Some(true)
@@ -229,25 +302,6 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         report
             .map(|now| now == on)
             .ok_or_else(|| format!("{name}: no report after Set Profile {verb}"))
-    }
-
-    /// Records each profile check as skipped, for a device that doesn't
-    /// announce Profile Configuration.
-    fn skip_profiles(&mut self) {
-        let reason = "the device doesn't announce Profile Configuration";
-        for (rule, source) in [
-            (
-                "A Profile Inquiry at the function block gets the channels' replies, then \
-                 the groups', then the function block's",
-                "the common rules for profiles, section 2.4",
-            ),
-            (
-                "Set Profile On and Off each get a Profile Enabled or Disabled Report",
-                "the common rules for profiles, sections 2.6 and 2.7",
-            ),
-        ] {
-            self.record(rule, source, Outcome::Skipped(reason.into()));
-        }
     }
 }
 

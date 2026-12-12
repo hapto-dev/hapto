@@ -26,8 +26,7 @@ pub struct Acknowledgement<'a> {
     /// The Sub-ID#2 of the message that it answers, such as `0x34` for a
     /// Property Exchange Get.
     pub original: u8,
-    /// The status code, from [`ack`](crate::ack) for an ACK and from
-    /// [`nak`](crate::nak) for a NAK.
+    /// The status code, from [`ack`] for an ACK and from [`nak`] for a NAK.
     pub status: u8,
     /// Data for the status, such as the time to wait in units of 100 ms.
     pub status_data: u8,

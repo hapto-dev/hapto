@@ -20,12 +20,12 @@
 //!
 //! A message keeps the version it came with, and its fields are that
 //! version's, as [`Body`] says. Reading is lenient, so that a responder can
-//! answer what it can, and [`Message::check_rules`] checks a message against
-//! the rules of MIDI-CI that its bytes don't enforce, such as which address
-//! each message allows. Reading borrows the SysEx's bytes and allocates
-//! nothing, and no input makes the crate panic. It builds
-//! without `std` and depends on nothing, so a device's firmware can use it as
-//! a plugin does.
+//! reply to what it can read, and [`Message::check_rules`] checks a message
+//! against the rules of MIDI-CI that its bytes don't enforce, such as which
+//! address each message allows. Reading borrows the SysEx's bytes and
+//! allocates nothing, and no input makes the crate panic. It builds without
+//! `std` and depends on nothing, so a device's firmware can use it as a plugin
+//! does.
 //!
 // The items that this paragraph links to exist only with the feature.
 #![cfg_attr(
@@ -33,18 +33,19 @@
     doc = "With the `alloc` feature, which is on by default, the crate also takes
 part in MIDI-CI:
 
-- [`Responder`] answers management and Profile Configuration for a
+- [`Responder`] replies to management and Profile Configuration for a
   [`Device`], which lists the profiles that it offers as [`Offer`]s.
 - [`Initiator`] finds devices with Discovery and sends them inquiries and
   requests.
-- [`conformance::run`] checks any MIDI-CI device against MIDI-CI's rules
-  through a [`conformance::Port`].
+- [`conformance::run`] checks a MIDI-CI device's management and Profile
+  Configuration against MIDI-CI's rules through a [`conformance::Port`].
 "
 )]
 //!
 //! # Examples
 //!
-//! An initiator broadcasts a Discovery, and a piano answers it:
+//! An initiator sends a Discovery to every device, and a piano replies to
+//! it:
 //!
 //! ```
 //! use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
@@ -53,21 +54,21 @@ part in MIDI-CI:
 //! let piano = Muid::from_random(0x5EED_0002);
 //! let research = |model| Identity { manufacturer: [0x7D, 0, 0], family: 1, model, revision: [0, 1, 0, 0] };
 //!
-//! let asked = Discovery { identity: research(1), categories: Categories::PROFILES, max_sysex: 8192, output_path: 0 };
-//! let discovery = Message::new(0, Address::FunctionBlock, daw, Muid::BROADCAST, Body::Discovery(asked));
+//! let announced = Discovery { identity: research(1), categories: Categories::PROFILES, max_sysex: 8192, output_path: 0 };
+//! let discovery = Message::new(0, Address::FunctionBlock, daw, Muid::BROADCAST, Body::Discovery(announced));
 //! let mut sent = Vec::new();
 //! discovery.write(&mut sent)?;
 //!
 //! // The piano reads it and replies to its sender.
 //! let heard = Message::read(0, &sent)?;
 //! let Body::Discovery(theirs) = heard.body else { return Err("not a Discovery".into()) };
-//! let answer = Discovery {
+//! let ours = Discovery {
 //!     identity: research(2),
 //!     categories: Categories::PROFILES | Categories::PROCESS_INQUIRY,
 //!     max_sysex: 8192,
 //!     output_path: theirs.output_path,
 //! };
-//! let reply = Message::new(0, Address::FunctionBlock, piano, heard.source, Body::DiscoveryReply { device: answer, function_block: None });
+//! let reply = Message::new(0, Address::FunctionBlock, piano, heard.source, Body::DiscoveryReply { device: ours, function_block: None });
 //! let mut back = Vec::new();
 //! reply.write(&mut back)?;
 //! assert_eq!(Message::read(0, &back)?.destination, daw);
@@ -126,5 +127,5 @@ pub use profile::{ProfileId, ProfileIds, ProfileIter};
 pub use property::{PropertyCapabilities, PropertyChunk};
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
-pub use responder::{Config, Device, Offer, ProfileChange, Responder};
+pub use responder::{Config, ConfigError, Device, Offer, ProfileChange, Responder};
 pub use rules::RuleError;

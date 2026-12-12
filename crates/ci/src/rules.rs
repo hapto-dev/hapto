@@ -97,11 +97,8 @@ impl Message<'_> {
     /// destination, and the values that MIDI-CI fixes for some fields.
     ///
     /// A message that [`Message::read`] returned can break them, because
-    /// reading is lenient, so that a responder can answer what it can.
-    ///
-    /// # Errors
-    ///
-    /// The first [`RuleError`] that the message breaks.
+    /// reading is lenient, so that a responder can reply to what it can
+    /// read.
     ///
     /// # Examples
     ///
@@ -115,6 +112,10 @@ impl Message<'_> {
     /// let old = hapto_ci::Message { version: 0x00, ..inquiry };
     /// assert_eq!(old.check_rules(), Err(RuleError::Version));
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// The first [`RuleError`] that the message breaks.
     pub fn check_rules(&self) -> Result<(), RuleError> {
         if self.version == 0 || self.version & RESERVED_VERSION_BITS != 0 {
             return Err(RuleError::Version);
@@ -176,6 +177,12 @@ fn address_allowed(body: &Body<'_>, address: Address) -> bool {
         Body::ReportInquiry { kinds, .. } => to_block || kinds.system == 0,
         _ => true,
     }
+}
+
+/// Returns whether MIDI-CI lets the message go to the broadcast MUID.
+#[cfg(feature = "alloc")]
+pub(crate) fn broadcast_allowed(body: &Body<'_>) -> bool {
+    !matches!(broadcast(body), Broadcast::Never)
 }
 
 /// Returns where the message's destination must be the broadcast MUID

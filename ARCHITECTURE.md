@@ -64,13 +64,13 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   and written back (`write.rs`), with the header's types beside them
   (`muid.rs`, `address.rs`). The rules of MIDI-CI that a message's bytes
   don't enforce, such as the address each message allows, are in `rules.rs`.
-  The responder answers for a `Device` (`responder.rs`, with the device's
+  The responder replies for a `Device` (`responder.rs`, with the device's
   types in `responder/device.rs` and Profile Configuration in
-  `responder/profiles.rs`), the initiator finds and asks devices
-  (`initiator.rs`), and the conformance suite checks a device through a `Port`
-  (`conformance.rs`, with its checks in `conformance/`), all behind the
-  `alloc` feature. It
-  builds without `std`, depends on nothing, and reads without allocating.
+  `responder/profiles.rs`), the initiator finds devices and sends them
+  messages (`initiator.rs`), and the conformance suite checks a device
+  through a `Port` (`conformance.rs`, with its checks in `conformance/`), all
+  behind the `alloc` feature. The crate builds without `std`, depends on
+  nothing, and reads without allocating.
 - `crates/midi`: MIDI in musicians' terms: the values a message carries,
   each its own type (`values.rs`), the messages (`message.rs`), the decoder
   that reads packets into them (`decoder.rs`), a block's MIDI in and out,
@@ -504,13 +504,12 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 ## Decided, not built
 
 - The JUCE adapter's own editor, which brings the page to AU hosts.
-- MIDI-CI: `hapto-ci` reads and writes the messages, and its responder,
-  initiator and conformance suite are built. The responder will answer in-band
-  wherever a host passes SysEx to the plugin, which is the standalone app, the
-  C interface, CLAP and Audio Units. A VST3 host speaks MIDI-CI for the
-  plugin, which states what it supports through VST3's interfaces. A plugin
-  offers its profiles through `Plugin::profiles` and names its own SysEx ID,
-  and the dev host tests it as an initiator.
+- MIDI-CI in the plugin: `hapto-ci`'s responder will reply in-band wherever a
+  host passes SysEx to the plugin, which is the standalone app, the C
+  interface, CLAP and Audio Units. A VST3 host speaks MIDI-CI for the plugin,
+  which states what it supports through VST3's interfaces. A plugin offers its
+  profiles through `Plugin::profiles` and names its own SysEx ID, and the dev
+  host tests it as an initiator.
 - Learn into a plain value: its target writes with `Origin::Learn` and opens
   no gesture, so a learned value is never an undo step and the target's
   `held` is `Value::gesture_open`. Hapto has no ready-made target for one.

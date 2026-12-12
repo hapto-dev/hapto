@@ -1,8 +1,9 @@
 //! What the tests share: two devices, a message of every kind, and a
-//! responder with a device to answer for.
+//! responder with a device to reply for.
 
 #![allow(dead_code, reason = "each test binary uses only some of it")]
 
+#[cfg(feature = "alloc")]
 pub(crate) mod rig;
 
 use hapto_ci::{

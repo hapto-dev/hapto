@@ -1,16 +1,28 @@
 //! Tests of the conformance suite:
-//! - The responder passes every check, and the suite leaves the device's
-//!   profiles as it found them.
-//! - A device that doesn't answer fails the first check, and the suite stops.
-//! - A device that breaks one rule fails or warns on the check for that rule
-//!   and passes the rest, for each rule that a port can break.
+//! - The responder passes every check, for a device whose profiles are fixed,
+//!   replace each other or play on several channels, and the suite leaves
+//!   each device's profiles as it found them.
+//! - The responder still passes on a port that echoes, on a port shared with
+//!   another device or with one that misbehaves, and with profiles on a group
+//!   other than the suite's.
+//! - A device that doesn't reply fails the first check, and the suite stops.
+//! - A device that breaks one rule fails or warns on the check for that rule,
+//!   for the reason that it broke it, and passes the rest.
+//! - A device that doesn't announce Profile Configuration skips its four
+//!   checks.
+
+#![cfg(feature = "alloc")]
 
 mod common;
 
-use common::rig::{Rig, TestDevice};
-use common::{PIANO_DETAILS, piano};
-use hapto_ci::conformance::{self, Loopback, Outcome, Port, Report};
-use hapto_ci::{Acknowledgement, Address, Body, Message};
+use common::rig::{Rig, TestDevice, identity};
+use common::{DEFAULT_CC, MPE, PIANO, PIANO_DETAILS, piano};
+use hapto_ci::conformance::{self, Loopback, Outcome, Port, Results};
+use hapto_ci::{
+    Acknowledgement, Address, Body, Categories, Config, Discovery, Identity, Message, Muid, Offer,
+    ProfileId, ProfileIds,
+};
+use hapto_ci::{ReadError, Responder};
 
 /// A rule that a [`Faulty`] port breaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,8 +33,8 @@ enum Fault {
     WrongGroup,
     /// It sends no NAK.
     NoNaks,
-    /// It answers a message for any MUID.
-    AnswersAnyone,
+    /// It replies to a message for any MUID.
+    RepliesToAnyone,
     /// It ignores an Invalidate MUID.
     KeepsMuid,
     /// It sends no Profile Enabled or Disabled Report.
@@ -31,13 +43,34 @@ enum Fault {
     BlockFirst,
     /// Its groups' Replies to Profile Inquiry come before its channels'.
     GroupsFirst,
+    /// Its function block sends two Replies to Profile Inquiry.
+    TwoBlockReplies,
     /// It says that no channel is in use, whether a profile is on or off.
     NoChannels,
     /// It sends an ACK for an Invalidate MUID.
     AcksInvalidate,
     /// It sends its reports to one device.
     ReportsToOne,
+    /// Its product instance id has a control character.
+    BadEndpoint,
+    /// It reports a profile that it doesn't offer on.
+    ReportsUnoffered,
+    /// It sends every message at MIDI-CI version 1.
+    Version1,
+    /// It also sends a SysEx that isn't MIDI-CI, an Identity Reply.
+    NotCi,
+    /// It sends its reports on the next group.
+    ReportsOnNextGroup,
+    /// It refuses a Profile Details Inquiry with a NAK, as a device that
+    /// doesn't support the optional message does.
+    NoDetails,
+    /// Every NAK that it sends has status 0x00.
+    BareNaks,
 }
+
+/// The profile that the suite's Set Profile On names, which no device
+/// offers.
+const NOBODY_S: ProfileId = ProfileId([0x7D, 0x00, 0x00, 0x7F, 0x7F]);
 
 /// A port to a responder that breaks one rule.
 struct Faulty {
@@ -45,14 +78,20 @@ struct Faulty {
     fault: Fault,
 }
 
+/// Returns the bytes of `message`, with its group.
+fn written(message: Message<'_>) -> (u8, Vec<u8>) {
+    let mut bytes = Vec::new();
+    message.write(&mut bytes).expect("a message");
+    (message.group, bytes)
+}
+
 impl Faulty {
-    /// Returns what the responder sends, broken as the fault says.
-    fn break_rule(&self, message: Message<'_>, bytes: Vec<u8>) -> Option<(u8, Vec<u8>)> {
-        let rewrite = |message: Message<'_>| {
-            let mut bytes = Vec::new();
-            message.write(&mut bytes).expect("a message");
-            Some((message.group, bytes))
-        };
+    /// Returns what the responder sent, broken as the fault says.
+    fn break_rule(&self, message: Message<'_>, bytes: Vec<u8>) -> Vec<(u8, Vec<u8>)> {
+        let is_report = matches!(
+            message.body,
+            Body::ProfileEnabled { .. } | Body::ProfileDisabled { .. }
+        );
         match (self.fault, message.body) {
             (
                 Fault::OutputPath,
@@ -62,47 +101,81 @@ impl Faulty {
                 },
             ) => {
                 device.output_path = 0;
-                rewrite(Message {
-                    body: Body::DiscoveryReply {
-                        device,
-                        function_block,
-                    },
-                    ..message
-                })
+                let body = Body::DiscoveryReply {
+                    device,
+                    function_block,
+                };
+                vec![written(Message { body, ..message })]
             }
-            (Fault::WrongGroup, Body::DiscoveryReply { .. }) => rewrite(Message {
+            (Fault::WrongGroup, Body::DiscoveryReply { .. }) => vec![written(Message {
                 group: message.group + 1,
                 ..message
-            }),
-            (Fault::NoNaks, Body::Nak(_))
-            | (Fault::NoReports, Body::ProfileEnabled { .. } | Body::ProfileDisabled { .. }) => {
-                None
-            }
+            })],
+            (Fault::NoNaks, Body::Nak(_)) => vec![],
+            (Fault::ReportsOnNextGroup, _) if is_report => vec![written(Message {
+                group: message.group + 1,
+                ..message
+            })],
+            (Fault::NoReports, _) if is_report => vec![],
+            (Fault::ReportsToOne, _) if is_report => vec![written(Message {
+                destination: piano(),
+                ..message
+            })],
             (
                 Fault::NoChannels,
                 Body::DetailsReply {
                     profile,
-                    target: 0,
+                    target,
                     data,
                 },
             ) => {
                 let none = [0, 0, data[2], data[3]];
-                rewrite(Message {
-                    body: Body::DetailsReply {
-                        profile,
-                        target: 0,
-                        data: &none,
-                    },
-                    ..message
-                })
+                let body = Body::DetailsReply {
+                    profile,
+                    target,
+                    data: &none,
+                };
+                vec![written(Message { body, ..message })]
             }
-            (Fault::ReportsToOne, Body::ProfileEnabled { .. } | Body::ProfileDisabled { .. }) => {
-                rewrite(Message {
-                    destination: piano(),
-                    ..message
-                })
+            (Fault::TwoBlockReplies, Body::ProfileReply { .. })
+                if message.address == Address::FunctionBlock =>
+            {
+                vec![(message.group, bytes.clone()), (message.group, bytes)]
             }
-            _ => Some((message.group, bytes)),
+            (Fault::BadEndpoint, Body::EndpointReply { status, .. }) => {
+                let body = Body::EndpointReply {
+                    status,
+                    data: b"AIMP\x1F",
+                };
+                vec![written(Message { body, ..message })]
+            }
+            (Fault::NoDetails, Body::DetailsReply { profile, .. }) => {
+                let refusal = Acknowledgement {
+                    original: 0x28,
+                    status: 0x01,
+                    details: profile.0,
+                    ..Acknowledgement::default()
+                };
+                vec![written(Message {
+                    body: Body::Nak(refusal),
+                    ..message
+                })]
+            }
+            (Fault::BareNaks, Body::Nak(refusal)) => {
+                let bare = Acknowledgement {
+                    status: 0x00,
+                    ..refusal
+                };
+                vec![written(Message {
+                    body: Body::Nak(bare),
+                    ..message
+                })]
+            }
+            (Fault::Version1, _) => vec![written(Message {
+                version: 0x01,
+                ..message
+            })],
+            _ => vec![(message.group, bytes)],
         }
     }
 }
@@ -111,27 +184,40 @@ impl Port for Faulty {
     fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
         let mut incoming = sysex.to_vec();
         if let Ok(message) = Message::read(group, sysex) {
+            let source = self.rig.responder.muid();
             match (self.fault, message.body) {
                 (Fault::KeepsMuid, Body::InvalidateMuid { .. }) => return,
                 (Fault::AcksInvalidate, Body::InvalidateMuid { .. }) => {
                     let ack = Message::new(
                         group,
                         Address::FunctionBlock,
-                        self.rig.responder.muid(),
+                        source,
                         message.source,
                         Body::Ack(Acknowledgement::default()),
                     );
-                    let mut bytes = Vec::new();
-                    ack.write(&mut bytes).expect("an ACK");
-                    replies.push((group, bytes));
+                    replies.push(written(ack));
                 }
-                (Fault::AnswersAnyone, _) if !message.destination.is_broadcast() => {
-                    incoming.clear();
-                    let mine = Message {
-                        destination: self.rig.responder.muid(),
+                (Fault::ReportsUnoffered, Body::SetProfileOn { profile, .. })
+                    if profile == NOBODY_S =>
+                {
+                    let report = Message::new(
+                        group,
+                        message.address,
+                        source,
+                        Muid::BROADCAST,
+                        Body::ProfileEnabled {
+                            profile,
+                            channels: 1,
+                        },
+                    );
+                    replies.push(written(report));
+                }
+                (Fault::RepliesToAnyone, _) if !message.destination.is_broadcast() => {
+                    incoming = written(Message {
+                        destination: source,
                         ..message
-                    };
-                    mine.write(&mut incoming).expect("a message");
+                    })
+                    .1;
                 }
                 _ => {}
             }
@@ -141,9 +227,7 @@ impl Port for Faulty {
         let mut broken: Vec<(u8, Vec<u8>)> = Vec::new();
         for (group, bytes) in sent {
             let message = Message::read(group, &bytes).expect("a message");
-            if let Some(kept) = self.break_rule(message, bytes.clone()) {
-                broken.push(kept);
-            }
+            broken.extend(self.break_rule(message, bytes.clone()));
         }
         // A reply moves to the front: the function block's, or each group's.
         let first = match self.fault {
@@ -158,7 +242,96 @@ impl Port for Faulty {
                 })
             });
         }
+        if self.fault == Fault::NotCi {
+            broken.push((
+                group,
+                vec![0x7E, 0x7F, 0x06, 0x02, 0x7D, 0, 0, 0, 0, 1, 0, 0, 0],
+            ));
+        }
         replies.extend(broken);
+    }
+}
+
+/// A port that echoes what it sends, ahead of the device's replies.
+struct Echoing<'a>(Loopback<'a, TestDevice>);
+
+impl Port for Echoing<'_> {
+    fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
+        replies.push((group, sysex.to_vec()));
+        self.0.exchange(group, sysex, replies);
+    }
+}
+
+/// A port shared by two devices, the first of which replies first.
+struct Shared(Rig, Rig);
+
+impl Port for Shared {
+    fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
+        for rig in [&mut self.0, &mut self.1] {
+            replies.extend(rig.send_bytes(group, sysex));
+            replies.extend(rig.tick());
+        }
+    }
+}
+
+/// The checks that a fault breaks: the start of each rule, its outcome, and
+/// part of its reason.
+type Expected = &'static [(&'static str, &'static str, &'static str)];
+
+/// A port shared with a device that misbehaves. On every exchange it sends the
+/// suite a function block's Reply to Profile Inquiry and a report to the suite
+/// alone, and from the second Discovery on it replies to each before the
+/// device does, with another identity.
+struct Noisy {
+    rig: Rig,
+    exchanges: usize,
+}
+
+/// The misbehaving device's MUID.
+const NEIGHBOUR: u32 = 0x0777_7777;
+
+impl Port for Noisy {
+    fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
+        let read = Message::read(group, sysex);
+        let suite = match read {
+            Ok(message) => message.source,
+            Err(ReadError::Version(header) | ReadError::Malformed(header)) => header.source,
+            Err(_) => Muid::BROADCAST,
+        };
+        let neighbour = Muid::new(NEIGHBOUR).expect("28 bits");
+        let discovery = read.is_ok_and(|message| matches!(message.body, Body::Discovery(_)));
+        if discovery && self.exchanges > 0 {
+            let device = Discovery {
+                identity: Identity {
+                    model: 9,
+                    ..identity()
+                },
+                categories: Categories::PROFILES,
+                max_sysex: 512,
+                output_path: 5,
+            };
+            let body = Body::DiscoveryReply {
+                device,
+                function_block: None,
+            };
+            let reply = Message::new(group, Address::FunctionBlock, neighbour, suite, body);
+            replies.push(written(reply));
+        }
+        replies.extend(self.rig.send_bytes(group, sysex));
+        replies.extend(self.rig.tick());
+        let empty = Body::ProfileReply {
+            enabled: ProfileIds::NONE,
+            disabled: ProfileIds::NONE,
+        };
+        let block = Message::new(group, Address::FunctionBlock, neighbour, suite, empty);
+        replies.push(written(block));
+        let to_one = Body::ProfileEnabled {
+            profile: PIANO,
+            channels: 1,
+        };
+        let report = Message::new(group, Address::Channel(0), neighbour, suite, to_one);
+        replies.push(written(report));
+        self.exchanges += 1;
     }
 }
 
@@ -171,169 +344,289 @@ fn piano_device() -> TestDevice {
     }
 }
 
-/// Returns the checks that didn't pass, as the start of their rule and their
-/// outcome without its reason.
-fn not_passed(report: &Report) -> Vec<(String, &'static str)> {
-    report
+/// Returns the checks that didn't pass, as the start of their rule, their
+/// outcome without its reason, and the reason.
+fn not_passed(results: &Results) -> Vec<(String, &'static str, String)> {
+    results
         .checks
         .iter()
         .filter_map(|check| {
-            let kind = match check.outcome {
+            let (kind, reason) = match &check.outcome {
                 Outcome::Passed => return None,
-                Outcome::Failed(_) => "failed",
-                Outcome::Warned(_) => "warned",
-                Outcome::Skipped(_) => "skipped",
+                Outcome::Failed(reason) => ("failed", reason),
+                Outcome::Warned(reason) => ("warned", reason),
+                Outcome::Skipped(reason) => ("skipped", reason),
             };
             let start: String = check.rule.chars().take(30).collect();
-            Some((start, kind))
+            Some((start, kind, reason.clone()))
         })
         .collect()
 }
 
-#[test]
-fn the_responder_passes_every_check_and_its_profiles_end_as_they_were() {
-    let mut device = piano_device();
+/// Runs the suite against `device` in the same process, and checks that it
+/// passes everything and leaves the device's profiles as they were.
+fn passes_and_restores(device: TestDevice) -> TestDevice {
+    let mut device = device;
     let before = device.offers.clone();
     let mut rig = Rig::new(TestDevice::default());
-    let report = conformance::run(
+    let results = conformance::run(
         &mut Loopback::new(&mut rig.responder, &mut device),
         0,
         0xC0FFEE,
     );
     assert!(
-        report
+        results
             .checks
             .iter()
             .all(|check| check.outcome == Outcome::Passed),
-        "{report}"
+        "{results}"
     );
-    assert_eq!(report.checks.len(), 14);
+    assert_eq!(results.checks.len(), 14);
     assert_eq!(device.offers, before);
-    // Each profile was turned off and on again, or on and off.
-    assert_eq!(device.changes.len(), 10);
-    let found = report.device.expect("a device");
-    assert_eq!(found.function_block, Some(0));
+    device
 }
 
 #[test]
-fn a_device_that_does_not_answer_fails_the_first_check_and_the_suite_stops() {
+fn the_responder_passes_every_check_and_its_profiles_end_as_they_were() {
+    let device = passes_and_restores(piano_device());
+    // Each profile was turned off and on again, or on and off.
+    assert_eq!(device.changes.len(), 10);
+}
+
+#[test]
+fn a_device_with_fixed_replacing_or_multichannel_profiles_ends_as_it_was() {
+    passes_and_restores(TestDevice {
+        fixed: true,
+        ..piano_device()
+    });
+    passes_and_restores(TestDevice {
+        exclusive: vec![(PIANO, DEFAULT_CC)],
+        ..piano_device()
+    });
+    let mut mpe = piano_device();
+    mpe.offers[2].on = true;
+    mpe.offers[2].channels = 8;
+    passes_and_restores(mpe);
+}
+
+#[test]
+fn the_responder_passes_on_a_port_that_echoes() {
+    let mut device = piano_device();
+    let mut rig = Rig::new(TestDevice::default());
+    let mut port = Echoing(Loopback::new(&mut rig.responder, &mut device));
+    let results = conformance::run(&mut port, 0, 0xC0FFEE);
+    assert!(not_passed(&results).is_empty(), "{results}");
+}
+
+#[test]
+fn the_responder_passes_on_a_port_shared_with_another_device() {
+    let mut other = Config::new(Identity {
+        model: 9,
+        ..identity()
+    });
+    other.function_block = Some(0);
+    // Its own random bits, so that the two devices take different MUIDs.
+    let second = Rig {
+        responder: Responder::new(other, 0xB0B).expect("a valid configuration"),
+        device: TestDevice::piano(),
+    };
+    let port = &mut Shared(Rig::new(piano_device()), second);
+    let results = conformance::run(port, 0, 0xC0FFEE);
+    assert!(not_passed(&results).is_empty(), "{results}");
+    assert_eq!(
+        results.device.map(|device| device.device.identity),
+        Some(identity())
+    );
+    // The other device was left alone.
+    assert!(port.1.device.changes.is_empty());
+}
+
+#[test]
+fn the_responder_passes_beside_a_device_that_misbehaves() {
+    let mut port = Noisy {
+        rig: Rig::new(piano_device()),
+        exchanges: 0,
+    };
+    let results = conformance::run(&mut port, 0, 0xC0FFEE);
+    assert!(not_passed(&results).is_empty(), "{results}");
+}
+
+#[test]
+fn the_responder_passes_with_profiles_on_another_group() {
+    let mut config = Config::new(identity());
+    config.function_block = Some(0);
+    config.groups = 2;
+    let device = TestDevice {
+        offers: vec![
+            Offer::channel(PIANO, 1, 0, true),
+            Offer::group(MPE, 1, false),
+        ],
+        ..TestDevice::default()
+    };
+    let mut rig = Rig::with(config, device);
+    let results = conformance::run(
+        &mut Loopback::new(&mut rig.responder, &mut rig.device),
+        0,
+        0xC0FFEE,
+    );
+    assert!(not_passed(&results).is_empty(), "{results}");
+    assert_eq!(rig.device.changes.len(), 4);
+}
+
+#[test]
+fn a_device_that_does_not_reply_fails_the_first_check_and_the_suite_stops() {
     struct Silent;
     impl Port for Silent {
         fn exchange(&mut self, _: u8, _: &[u8], _: &mut Vec<(u8, Vec<u8>)>) {}
     }
-    let report = conformance::run(&mut Silent, 0, 1);
-    assert_eq!(report.device, None);
-    assert_eq!(report.checks.len(), 1);
-    assert!(report.checks[0].outcome.is_failure());
-    assert!(!report.passed());
+    let results = conformance::run(&mut Silent, 0, 1);
+    assert_eq!(results.device, None);
+    assert_eq!(results.checks.len(), 1);
+    assert!(results.checks[0].outcome.is_failure());
+    assert!(!results.passed());
 }
+
+/// Each fault, with the checks that it breaks.
+const FAULTS: [(Fault, Expected); 19] = [
+    (
+        Fault::OutputPath,
+        &[("A Reply to Discovery repeats t", "failed", "output path 0")],
+    ),
+    (
+        Fault::WrongGroup,
+        &[("A device replies to a Discover", "failed", "on group 1")],
+    ),
+    (
+        Fault::NoNaks,
+        &[
+            ("A message that the device does", "warned", "no NAK"),
+            ("A message whose version sets a", "failed", "no NAK"),
+            ("A malformed message gets NAK 0", "warned", "no NAK"),
+            ("Set Profile On for a profile t", "warned", "no NAK"),
+        ],
+    ),
+    (
+        Fault::RepliesToAnyone,
+        &[("A device ignores a message for", "failed", "another MUID")],
+    ),
+    (
+        Fault::KeepsMuid,
+        &[("An Invalidate MUID for the dev", "failed", "kept its MUID")],
+    ),
+    (
+        Fault::NoReports,
+        &[("Set Profile On and Off each ge", "failed", "no report")],
+    ),
+    (
+        Fault::BlockFirst,
+        &[("A Profile Inquiry at the funct", "failed", "last reply")],
+    ),
+    (
+        Fault::GroupsFirst,
+        &[("A Profile Inquiry at the funct", "failed", "channels first")],
+    ),
+    (
+        Fault::TwoBlockReplies,
+        &[("A Profile Inquiry at the funct", "failed", "more than one")],
+    ),
+    (
+        Fault::NoChannels,
+        &[("A Profile Details Inquiry for ", "failed", "on with 0")],
+    ),
+    (
+        Fault::AcksInvalidate,
+        &[("An Invalidate MUID for the dev", "failed", "replied to the")],
+    ),
+    (
+        Fault::ReportsToOne,
+        &[("Every message that the device ", "failed", "destination")],
+    ),
+    (
+        Fault::BadEndpoint,
+        &[
+            ("An Inquiry: Endpoint Informati", "failed", "breaks a rule"),
+            (
+                "Every message that the device ",
+                "failed",
+                "product instance id",
+            ),
+        ],
+    ),
+    (
+        Fault::ReportsUnoffered,
+        &[(
+            "Set Profile On for a profile t",
+            "failed",
+            "reported the profile",
+        )],
+    ),
+    (
+        Fault::Version1,
+        &[
+            ("A Reply to Discovery repeats t", "skipped", "version 1"),
+            ("A Profile Details Inquiry for ", "skipped", "version 1"),
+        ],
+    ),
+    (
+        Fault::ReportsOnNextGroup,
+        &[("Set Profile On and Off each ge", "failed", "no report")],
+    ),
+    (Fault::NotCi, &[]),
+    (Fault::NoDetails, &[]),
+    // Any NAK refuses an unoffered profile, but the other two must say
+    // why.
+    (
+        Fault::BareNaks,
+        &[
+            ("A message that the device does", "warned", "status 0x00"),
+            ("A message whose version sets a", "failed", "status 0x00"),
+            ("A malformed message gets NAK 0", "warned", "status 0x00"),
+        ],
+    ),
+];
 
 #[test]
 fn a_device_that_breaks_one_rule_fails_or_warns_on_that_rule_alone() {
-    let cases: [(Fault, &[(&str, &str)]); 11] = [
-        (
-            Fault::OutputPath,
-            &[("A Reply to Discovery repeats t", "failed")],
-        ),
-        (
-            Fault::WrongGroup,
-            &[("A device replies to a Discover", "failed")],
-        ),
-        (
-            Fault::NoNaks,
-            &[
-                ("A message that the device does", "warned"),
-                ("A message whose version sets a", "failed"),
-                ("A malformed message gets NAK 0", "warned"),
-                ("Set Profile On for a profile t", "warned"),
-            ],
-        ),
-        (
-            Fault::AnswersAnyone,
-            &[("A device ignores a message for", "failed")],
-        ),
-        (
-            Fault::KeepsMuid,
-            &[("An Invalidate MUID for the dev", "failed")],
-        ),
-        (
-            Fault::NoReports,
-            &[("Set Profile On and Off each ge", "failed")],
-        ),
-        (
-            Fault::BlockFirst,
-            &[("A Profile Inquiry at the funct", "failed")],
-        ),
-        (
-            Fault::GroupsFirst,
-            &[("A Profile Inquiry at the funct", "failed")],
-        ),
-        (
-            Fault::NoChannels,
-            &[("A Profile Details Inquiry for ", "failed")],
-        ),
-        (
-            Fault::AcksInvalidate,
-            &[("An Invalidate MUID for the dev", "failed")],
-        ),
-        (
-            Fault::ReportsToOne,
-            &[("Every message that the device ", "failed")],
-        ),
-    ];
-    for (fault, expected) in cases {
+    for (fault, expected) in FAULTS {
         let mut port = Faulty {
             rig: Rig::new(piano_device()),
             fault,
         };
-        let report = conformance::run(&mut port, 0, 0xC0FFEE);
-        let found = not_passed(&report);
-        let expected: Vec<(String, &str)> = expected
-            .iter()
-            .map(|&(rule, kind)| (rule.to_string(), kind))
-            .collect();
-        assert_eq!(found, expected, "{fault:?}:\n{report}");
+        let results = conformance::run(&mut port, 0, 0xC0FFEE);
+        let found = not_passed(&results);
+        assert_eq!(found.len(), expected.len(), "{fault:?}:\n{results}");
+        for ((rule, kind, reason), (start, outcome, because)) in found.iter().zip(expected) {
+            assert_eq!(
+                (rule.as_str(), *kind),
+                (*start, *outcome),
+                "{fault:?}:\n{results}"
+            );
+            assert!(reason.contains(because), "{fault:?}: {reason}");
+        }
     }
 }
 
 #[test]
-fn a_device_without_profile_configuration_skips_its_checks() {
-    struct NoProfiles(Rig);
-    impl Port for NoProfiles {
-        fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
-            for (group, bytes) in self.0.send_bytes(group, sysex) {
-                let message = Message::read(group, &bytes).expect("a message");
-                let Body::DiscoveryReply {
-                    mut device,
-                    function_block,
-                } = message.body
-                else {
-                    replies.push((group, bytes));
-                    continue;
-                };
-                device.categories = hapto_ci::Categories::NONE;
-                let mut quiet = Vec::new();
-                Message {
-                    body: Body::DiscoveryReply {
-                        device,
-                        function_block,
-                    },
-                    ..message
-                }
-                .write(&mut quiet)
-                .expect("a reply");
-                replies.push((group, quiet));
-            }
-        }
-    }
-    let report = conformance::run(&mut NoProfiles(Rig::new(TestDevice::piano())), 0, 7);
-    let skipped = not_passed(&report);
+fn a_device_without_profile_configuration_skips_its_four_checks() {
+    let mut config = Config::new(identity());
+    config.profiles = false;
+    let mut rig = Rig::with(config, TestDevice::piano());
+    let results = conformance::run(
+        &mut Loopback::new(&mut rig.responder, &mut rig.device),
+        0,
+        7,
+    );
+    let skipped = not_passed(&results);
+    let starts: Vec<&str> = skipped.iter().map(|(start, _, _)| start.as_str()).collect();
     assert_eq!(
-        skipped,
+        starts,
         [
-            ("A Profile Inquiry at the funct".to_string(), "skipped"),
-            ("Set Profile On and Off each ge".to_string(), "skipped"),
+            "A Profile Inquiry at the funct",
+            "A Profile Details Inquiry for ",
+            "Set Profile On for a profile t",
+            "Set Profile On and Off each ge",
         ]
     );
-    assert!(report.passed());
+    assert!(skipped.iter().all(|(_, kind, _)| *kind == "skipped"));
+    assert!(results.passed());
 }

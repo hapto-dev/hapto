@@ -4,7 +4,7 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use super::{NOBODY_S, OUTPUT_PATH, Outcome, Port, Suite, UNDEFINED, read};
+use super::{NOBODY_S, OUTPUT_PATH, Outcome, Port, Suite, UNDEFINED, read, source_of};
 use crate::{Address, Body, Discovered, Message, Muid, ReadError, nak};
 
 impl<P: Port + ?Sized> Suite<'_, P> {
@@ -32,6 +32,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             return None;
         };
         self.them = reply.source;
+        self.theirs.push(reply.source);
         let outcome = if reply.group == self.group {
             Outcome::Passed
         } else {
@@ -76,12 +77,11 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             )
         };
         let replies = self.exchange_message(discovery);
-        let reply = self.reply(&replies, |body| matches!(body, Body::DiscoveryReply { .. }));
-        let outcome = match reply {
-            Some(source) if source == self.them => Outcome::Passed,
-            Some(source) => Outcome::Failed(format!(
+        let outcome = match self.rediscovered(&replies) {
+            Some(muid) if muid == self.them => Outcome::Passed,
+            Some(muid) => Outcome::Failed(format!(
                 "the reply came from MUID {:#09X}, not {:#09X}",
-                source.value(),
+                muid.value(),
                 self.them.value()
             )),
             None => Outcome::Failed("no Reply to Discovery came back".into()),
@@ -93,19 +93,17 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         );
     }
 
-    /// Asks for the product instance id.
+    /// Sends an Inquiry: Endpoint Information for the product instance id.
     pub(super) fn endpoint(&mut self) {
         let replies = self.exchange(
             Address::FunctionBlock,
             self.them,
             Body::EndpointInquiry { status: 0 },
         );
-        let me = self.me;
-        let answer = replies.iter().filter_map(read).find(|message| {
-            message.destination == me
-                && matches!(message.body, Body::EndpointReply { .. } | Body::Nak(_))
-        });
-        let outcome = match answer {
+        let reply = self
+            .to_me(&replies)
+            .find(|message| matches!(message.body, Body::EndpointReply { .. } | Body::Nak(_)));
+        let outcome = match reply {
             Some(reply) => match reply.check_rules() {
                 Ok(()) => Outcome::Passed,
                 Err(error) => Outcome::Failed(format!("the reply breaks a rule: {error}")),
@@ -126,7 +124,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             data: &[],
         };
         let replies = self.exchange(Address::FunctionBlock, self.them, body);
-        let outcome = self.expect_nak(&replies, UNDEFINED, nak::MESSAGE_NOT_SUPPORTED, false);
+        let outcome = self.expect_nak(&replies, UNDEFINED, Some(nak::MESSAGE_NOT_SUPPORTED), false);
         self.record(
             "A message that the device doesn't support gets NAK 0x01",
             "MIDI-CI section 5.11",
@@ -134,7 +132,8 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         );
     }
 
-    /// Sends a message whose version sets a reserved bit.
+    /// Sends a message whose version sets a reserved bit. MIDI-CI v1.2 added
+    /// the rule, so a device of version 1 only warns.
     pub(super) fn reserved_version(&mut self) {
         let inquiry = Message {
             version: 0x12,
@@ -147,7 +146,8 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             )
         };
         let replies = self.exchange_message(inquiry);
-        let outcome = self.expect_nak(&replies, 0x72, nak::VERSION_NOT_SUPPORTED, true);
+        let shall = self.version() >= 2;
+        let outcome = self.expect_nak(&replies, 0x72, Some(nak::VERSION_NOT_SUPPORTED), shall);
         self.record(
             "A message whose version sets a reserved bit gets NAK 0x02",
             "MIDI-CI section 5.3",
@@ -170,8 +170,8 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         let mut bytes = Vec::new();
         let _ = inquiry.write(&mut bytes);
         bytes.pop();
-        let replies = self.exchange_bytes(&bytes);
-        let outcome = self.expect_nak(&replies, 0x28, nak::MALFORMED, false);
+        let replies = self.exchange_bytes(self.group, &bytes);
+        let outcome = self.expect_nak(&replies, 0x28, Some(nak::MALFORMED), false);
         self.record(
             "A malformed message gets NAK 0x41",
             "MIDI-CI section 5.11",
@@ -183,18 +183,19 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     pub(super) fn another_device_s(&mut self) {
         let other = Muid::from_random(self.them.value() ^ 0x0555_5555);
         let replies = self.exchange(Address::FunctionBlock, other, Body::ProfileInquiry);
-        let answered = replies
+        let them = self.them;
+        let replied = replies
             .iter()
             .filter_map(read)
-            .any(|message| !message.destination.is_broadcast());
-        let outcome = if answered {
-            Outcome::Failed("the device answered a message for another MUID".into())
+            .any(|message| message.source == them && !message.destination.is_broadcast());
+        let outcome = if replied {
+            Outcome::Failed("the device replied to a message for another MUID".into())
         } else {
             Outcome::Passed
         };
         self.record(
             "A device ignores a message for another device's MUID",
-            "MIDI-CI section 3.3",
+            "MIDI-CI sections 3.3 and 4.2",
             outcome,
         );
     }
@@ -203,23 +204,19 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     pub(super) fn invalidate(&mut self) {
         let body = Body::InvalidateMuid { target: self.them };
         let replies = self.exchange(Address::FunctionBlock, Muid::BROADCAST, body);
-        let me = self.me;
-        let answered = replies
-            .iter()
-            .filter_map(read)
-            .any(|message| message.destination == me);
+        let replied = self.to_me(&replies).next().is_some();
         let rediscovered = self.exchange(
             Address::FunctionBlock,
             Muid::BROADCAST,
             Body::Discovery(self.discovery_body()),
         );
-        let reply = self.reply(&rediscovered, |body| {
-            matches!(body, Body::DiscoveryReply { .. })
-        });
-        let outcome = match reply {
-            _ if answered => Outcome::Failed("the device replied to the Invalidate MUID".into()),
+        let outcome = match self.rediscovered(&rediscovered) {
+            _ if replied => Outcome::Failed("the device replied to the Invalidate MUID".into()),
             Some(muid) if muid == self.them => Outcome::Failed("the device kept its MUID".into()),
-            Some(_) => Outcome::Passed,
+            Some(muid) => {
+                self.theirs.push(muid);
+                Outcome::Passed
+            }
             None => Outcome::Failed("no Reply to Discovery came back afterwards".into()),
         };
         self.record(
@@ -232,7 +229,12 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     /// Checks every message that the device sent against MIDI-CI's rules.
     pub(super) fn rules(&mut self) {
         let mut outcome = Outcome::Passed;
-        for received in &self.seen {
+        let theirs = &self.theirs;
+        let from_device = self
+            .seen
+            .iter()
+            .filter(|received| source_of(received).is_some_and(|muid| theirs.contains(&muid)));
+        for received in from_device {
             let broken = match Message::read(received.0, &received.1) {
                 Ok(message) => message
                     .check_rules()
@@ -251,5 +253,24 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             "MIDI-CI sections 3.3 and 5.4, and Appendix E",
             outcome,
         );
+    }
+
+    /// Returns the MUID of the device's Reply to Discovery among `replies`,
+    /// which is the reply to the suite that announces the device's identity.
+    /// A reply from another device on the port announces another.
+    fn rediscovered(&self, replies: &[super::Received]) -> Option<Muid> {
+        let me = self.me;
+        let identity = self.results.device.map(|device| device.device.identity);
+        replies
+            .iter()
+            .filter_map(read)
+            .find_map(|message| match message.body {
+                Body::DiscoveryReply { device, .. }
+                    if message.destination == me && Some(device.identity) == identity =>
+                {
+                    Some(message.source)
+                }
+                _ => None,
+            })
     }
 }

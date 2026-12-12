@@ -1,23 +1,28 @@
-//! What a responder answers for: the device, the profiles that it offers, and
-//! a change that an initiator asks for.
+//! The device that a responder replies for, the profiles that it offers, and
+//! a change that an initiator requests.
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
-use crate::{Address, Identity, Muid, ProfileId, RuleError};
+use crate::{Address, Identity, Muid, ProfileId};
 
-/// What a [`Responder`](crate::Responder) announces, and where it answers.
+/// What a [`Responder`](crate::Responder) announces, and the groups that it
+/// replies on.
 ///
 /// # Examples
 ///
 /// ```
-/// use hapto_ci::{Config, Identity};
+/// use hapto_ci::{Config, Identity, Responder};
 ///
 /// let identity = Identity { manufacturer: [0x7D, 0, 0], family: 1, model: 1, revision: [0, 1, 0, 0] };
 /// let mut config = Config::new(identity);
 /// config.max_sysex = 4096;
+/// config.function_block = Some(0);
 /// config.product_instance_id = Some("AIMP-0001".into());
-/// assert_eq!(config.groups, 1);
+/// let responder = Responder::new(config, 0x5EED)?;
+/// assert_eq!(responder.config().groups, 1);
+/// # Ok::<(), hapto_ci::ConfigError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -25,19 +30,27 @@ pub struct Config {
     /// Who the device is.
     pub identity: Identity,
     /// The largest SysEx that the device takes, in bytes with its `F0` and
-    /// `F7`, at least 128. 512 by default.
+    /// `F7`, up to 28 bits. MIDI-CI asks for at least 512 from a device that
+    /// announces Profile Configuration, and 128 from one that doesn't. 512 by
+    /// default.
     pub max_sysex: u32,
-    /// The function block that the responder answers for, 0 to 31, or `None`
+    /// Whether the Reply to Discovery announces Profile Configuration. A device
+    /// that never offers a profile clears it, as MIDI-CI section 7.13 asks.
+    /// Set by default.
+    pub profiles: bool,
+    /// The function block that the responder replies for, 0 to 31, or `None`
     /// when the device declares none, as over a MIDI 1.0 connection. `None`
     /// by default.
     pub function_block: Option<u8>,
-    /// The first UMP group that the responder answers on. 0 by default.
+    /// The first UMP group that the responder replies on. 0 by default.
     pub first_group: u8,
-    /// How many groups it answers on, from the first, at least 1. 1 by
-    /// default.
+    /// How many groups it replies on, from the first, at least 1. A device
+    /// that declares no function block has one group. 1 by default.
     pub groups: u8,
     /// The product instance id that an Inquiry: Endpoint Information gets, 1
-    /// to 42 printable ASCII characters. `None` by default, which gets a NAK.
+    /// to 42 printable ASCII characters, such as a serial number. `None` by
+    /// default, which gets a NAK. The responder also seeds the MUIDs that it
+    /// takes after its first with it, as MIDI-CI's Appendix A suggests.
     pub product_instance_id: Option<String>,
 }
 
@@ -48,6 +61,7 @@ impl Config {
         Config {
             identity,
             max_sysex: 512,
+            profiles: true,
             function_block: None,
             first_group: 0,
             groups: 1,
@@ -55,17 +69,23 @@ impl Config {
         }
     }
 
-    /// Checks the fields against MIDI-CI's rules, which [`Responder::new`]
-    /// needs.
-    pub(super) fn check(&self) -> Result<(), RuleError> {
-        if self.max_sysex < 128 {
-            return Err(RuleError::SysExSize);
+    /// Checks the fields against MIDI-CI's rules and the widths that the wire
+    /// carries.
+    pub(super) fn check(&self) -> Result<(), ConfigError> {
+        let least = if self.profiles { 512 } else { 128 };
+        if self.max_sysex < least || self.max_sysex > 0x0FFF_FFFF {
+            return Err(ConfigError::SysExSize);
+        }
+        if !self.identity.fits() {
+            return Err(ConfigError::Identity);
         }
         if self.function_block.is_some_and(|block| block > 0x1F) {
-            return Err(RuleError::FunctionBlock);
+            return Err(ConfigError::FunctionBlock);
         }
-        if self.groups == 0 || self.first_group.saturating_add(self.groups) > 16 {
-            return Err(RuleError::Address);
+        let past = self.first_group.saturating_add(self.groups) > 16;
+        let several = self.function_block.is_none() && self.groups > 1;
+        if self.groups == 0 || past || several {
+            return Err(ConfigError::Groups);
         }
         match &self.product_instance_id {
             Some(id)
@@ -73,44 +93,106 @@ impl Config {
                     || id.len() > 42
                     || !id.bytes().all(|byte| (0x20..=0x7E).contains(&byte)) =>
             {
-                Err(RuleError::ProductInstanceId)
+                Err(ConfigError::ProductInstanceId)
             }
             _ => Ok(()),
         }
     }
 }
 
+/// Why a [`Config`] can't make a [`Responder`](crate::Responder), or a
+/// [`Discovery`](crate::Discovery) an [`Initiator`](crate::Initiator).
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::{Config, ConfigError, Identity, Responder};
+///
+/// // A device that announces Profile Configuration takes at least 512 bytes.
+/// let mut config = Config::new(Identity::default());
+/// config.max_sysex = 256;
+/// assert_eq!(Responder::new(config.clone(), 1).err(), Some(ConfigError::SysExSize));
+/// config.profiles = false;
+/// assert!(Responder::new(config, 1).is_ok());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ConfigError {
+    /// The largest SysEx is under the least that MIDI-CI allows, or wider
+    /// than 28 bits.
+    SysExSize,
+    /// The identity has a family or a model wider than 14 bits, or a byte
+    /// with its top bit set, which the wire can't carry.
+    Identity,
+    /// The function block is past 31.
+    FunctionBlock,
+    /// There is no group, a group is past the sixteenth, or there are several
+    /// groups without a function block.
+    Groups,
+    /// The product instance id isn't 1 to 42 printable ASCII characters.
+    ProductInstanceId,
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ConfigError::SysExSize => "a largest SysEx that MIDI-CI doesn't allow",
+            ConfigError::Identity => "an identity wider than the wire carries",
+            ConfigError::FunctionBlock => "a function block past 31",
+            ConfigError::Groups => "groups that MIDI-CI doesn't allow",
+            ConfigError::ProductInstanceId => "a product instance id that isn't printable ASCII",
+        })
+    }
+}
+
+impl core::error::Error for ConfigError {}
+
 /// A profile that a device offers at one address, on or off.
 ///
 /// # Examples
 ///
-/// An MPE synth offers MPE on channel 1 as its manager channel, for up to 16
+/// An MPE synth offers MPE with its manager on channel 1, for up to 16
 /// channels, and has it on for 8:
 ///
 /// ```
-/// use hapto_ci::{Offer, ProfileId};
+/// use hapto_ci::{Device, Offer, ProfileChange, ProfileId};
 ///
-/// let mpe = ProfileId::standard(0x31, 0x00, 0x01, 0x01);
-/// let offer = Offer { channels: 8, max_channels: 16, ..Offer::channel(mpe, 0, 0, true) };
-/// assert_eq!(offer.channels, 8);
+/// struct Synth {
+///     voices: u16,
+/// }
+///
+/// impl Device for Synth {
+///     fn offers(&self, offers: &mut Vec<Offer>) {
+///         let mpe = ProfileId::standard(0x31, 0x00, 0x01, 0x01);
+///         offers.push(Offer { channels: self.voices, max_channels: 16, ..Offer::channel(mpe, 0, 0, self.voices > 0) });
+///     }
+///     fn set_profile(&mut self, change: &ProfileChange) {
+///         self.voices = if change.on { change.channels.clamp(2, 16) } else { 0 };
+///     }
+/// }
+///
+/// let mut offers = Vec::new();
+/// Synth { voices: 8 }.offers(&mut offers);
+/// assert_eq!((offers[0].on, offers[0].channels), (true, 8));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Offer {
     /// The profile, at the level that the device supports.
     pub profile: ProfileId,
     /// The UMP group of a channel's or a group's profile. A function block's
-    /// profile goes out on the responder's first group, so it ignores this.
+    /// profile ignores it.
     pub group: u8,
     /// Where the device offers it: a channel, which is the manager channel of
     /// a profile on several channels, a group, or the function block.
     pub address: Address,
     /// Whether it's on.
     pub on: bool,
-    /// How many channels it plays on at a channel, its manager included, and
-    /// 0 at a group or the function block.
+    /// How many channels it plays on at a channel, its manager included. The
+    /// reports of a profile at a group or the function block carry 0, so
+    /// this is ignored there.
     pub channels: u16,
-    /// The most channels that it can play on, which an initiator asks for
-    /// before it turns a profile of several channels on.
+    /// The most channels that it can play on at a channel, which an initiator
+    /// reads before it turns a profile of several channels on.
     pub max_channels: u16,
 }
 
@@ -165,23 +247,45 @@ impl Offer {
     }
 }
 
-/// A profile that an initiator asks a device to turn on or off.
+/// A profile that an initiator requests a device to turn on or off, which
+/// [`Device::set_profile`] takes.
 ///
 /// # Examples
 ///
-/// ```
-/// use hapto_ci::{Muid, Offer, ProfileChange, ProfileId};
+/// A piano turns its profile on at the level that it supports, whatever level
+/// the request names:
 ///
-/// let piano = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+/// ```
+/// use hapto_ci::{Device, Offer, ProfileChange, ProfileId};
+///
+/// const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+///
+/// struct Piano {
+///     on: bool,
+/// }
+///
+/// impl Device for Piano {
+///     fn offers(&self, offers: &mut Vec<Offer>) {
+///         offers.push(Offer::channel(PIANO, 0, 0, self.on));
+///     }
+///     fn set_profile(&mut self, change: &ProfileChange) {
+///         // `0x7F` requests the highest level, and the offer has it.
+///         if change.offer.profile.same_profile(change.requested) {
+///             self.on = change.on;
+///         }
+///     }
+/// }
+///
+/// let mut piano = Piano { on: false };
 /// let change = ProfileChange {
-///     offer: Offer::channel(piano, 0, 0, false),
-///     // The highest level that the device supports.
-///     requested: piano.with_level(0x7F),
+///     offer: Offer::channel(PIANO, 0, 0, false),
+///     requested: PIANO.with_level(0x7F),
 ///     on: true,
 ///     channels: 1,
-///     from: Muid::from_random(1),
+///     from: hapto_ci::Muid::from_random(1),
 /// };
-/// assert!(change.offer.profile.same_profile(change.requested));
+/// piano.set_profile(&change);
+/// assert!(piano.on);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ProfileChange {
@@ -192,14 +296,14 @@ pub struct ProfileChange {
     pub requested: ProfileId,
     /// Whether to turn it on.
     pub on: bool,
-    /// The channels asked for at a channel, the manager included, or 0 when
-    /// the request doesn't say, as from MIDI-CI version 1.
+    /// The channels requested at a channel, the manager included, or 0 when
+    /// the request names none, as one of MIDI-CI version 1 doesn't.
     pub channels: u16,
-    /// The initiator that asks.
+    /// The MUID of the initiator that sent the request.
     pub from: Muid,
 }
 
-/// The device that a [`Responder`](crate::Responder) answers for.
+/// The device that a [`Responder`](crate::Responder) replies for.
 ///
 /// # Examples
 ///
@@ -230,9 +334,12 @@ pub struct ProfileChange {
 /// ```
 pub trait Device {
     /// Adds every profile that the device offers, on or off, to `offers`.
+    ///
+    /// The responder ignores an offer on a group that it doesn't reply on,
+    /// and the second of two offers of one profile at one place.
     fn offers(&self, offers: &mut Vec<Offer>);
 
-    /// Turns a profile on or off, as an initiator asks.
+    /// Turns a profile on or off, as an initiator requests.
     ///
     /// The responder calls [`Device::offers`] afterwards and reports what it
     /// lists, so the change must show there when this returns. A device that
@@ -245,9 +352,9 @@ pub trait Device {
     /// whether it has them.
     ///
     /// The profile defines targets `0x40` to `0x7F`, such as the Piano
-    /// Profile's features at `0x40`. The responder answers target `0x00`, the
-    /// number of channels, from the offer itself. The default has no details,
-    /// which gets a NAK.
+    /// Profile's features at `0x40`. The responder replies to target `0x00`,
+    /// the number of channels, from the offer itself. The default has no
+    /// details, which gets a NAK.
     fn details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
         let _ = (offer, target, reply);
         false
@@ -256,7 +363,7 @@ pub trait Device {
     /// Takes Profile Specific Data for an offer from the initiator `from`, and
     /// writes any data to send back into `reply`.
     ///
-    /// The default ignores it.
+    /// The default ignores it and sends nothing back.
     fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
         let _ = (offer, data, from, reply);
     }

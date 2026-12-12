@@ -1,15 +1,19 @@
-//! A conformance suite, which checks a MIDI-CI device against MIDI-CI's rules
-//! from an initiator's side.
+//! A conformance suite, which checks a MIDI-CI device's management and Profile
+//! Configuration against MIDI-CI's rules, from an initiator's side.
 //!
 //! [`run`] sends a device the messages that MIDI-CI's rules cover through a
-//! [`Port`], and returns a [`Report`] with a [`Check`] for each rule. A rule
+//! [`Port`], and returns [`Results`] with a [`Check`] for each rule. A rule
 //! that MIDI-CI states with "shall" fails when the device breaks it, and one
 //! that it states with "should" warns. The suite turns each profile that the
-//! device offers off and on again, and leaves it as it was, then invalidates
-//! the device's MUID last.
+//! device offers off and on again, or on and off, so that it ends as it was,
+//! and invalidates the device's MUID last.
 //!
-//! [`Loopback`] runs it against a [`Responder`] and its [`Device`] in the same
-//! process, so that a device's author can test it without a MIDI port.
+//! [`Loopback`] runs the suite against a [`Responder`] and its [`Device`] in
+//! the same process, so that a device's author can test it without a MIDI
+//! port.
+//!
+//! Open: the suite has run only against this crate's responder, and not yet
+//! against another implementation of MIDI-CI.
 
 use alloc::format;
 use alloc::string::String;
@@ -18,7 +22,7 @@ use core::fmt;
 
 use crate::{
     Acknowledgement, Address, Body, Categories, Device, Discovered, Discovery, Identity, Message,
-    Muid, ProfileId, Responder,
+    Muid, ProfileId, ReadError, Responder,
 };
 
 mod management;
@@ -28,8 +32,7 @@ mod profiles;
 ///
 /// # Examples
 ///
-/// A port that records what the suite sends and gets no replies, as a device
-/// that is switched off would give:
+/// A port to a device that is switched off, which sends nothing back:
 ///
 /// ```
 /// use hapto_ci::conformance::{self, Port};
@@ -43,17 +46,20 @@ mod profiles;
 /// }
 ///
 /// let mut port = Silent(Vec::new());
-/// let report = conformance::run(&mut port, 0, 1);
-/// assert!(!report.passed());
+/// let results = conformance::run(&mut port, 0, 1);
+/// assert!(!results.passed());
 /// assert_eq!(port.0.len(), 1);
 /// ```
 pub trait Port {
-    /// Sends a SysEx on `group`, without its `F0` and `F7`, and adds each
-    /// SysEx that the device sends before it has had time to answer to
-    /// `replies`, with its group and without its `F0` and `F7`.
+    /// Sends a SysEx on `group`, without its `F0` and `F7`, and adds to
+    /// `replies` each SysEx that the device sends back within the time that
+    /// the port allows, with its group and without its `F0` and `F7`.
     ///
-    /// A port to a device across MIDI waits for a time of its choosing, such
-    /// as until nothing has arrived for 100 ms.
+    /// A port to a device across MIDI waits at least 3 seconds after a
+    /// Discovery, whose Sub-ID#2 is the SysEx's fourth byte, `0x70`, because
+    /// MIDI-CI section 5.5.5 asks an initiator to. After any other message it
+    /// waits for a time of its choosing, such as until nothing has arrived
+    /// for 100 ms.
     fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>);
 }
 
@@ -79,11 +85,11 @@ pub trait Port {
 /// }
 ///
 /// let mut responder = Responder::new(Config::new(Identity::default()), 1)?;
-/// let report = conformance::run(&mut Loopback::new(&mut responder, &mut Plain), 0, 2);
-/// assert!(report.passed(), "{report}");
-/// let skipped = report.checks.iter().filter(|check| matches!(check.outcome, Outcome::Skipped(_)));
+/// let results = conformance::run(&mut Loopback::new(&mut responder, &mut Plain), 0, 2);
+/// assert!(results.passed(), "{results}");
+/// let skipped = results.checks.iter().filter(|check| matches!(check.outcome, Outcome::Skipped(_)));
 /// assert_eq!(skipped.count(), 2);
-/// # Ok::<(), hapto_ci::RuleError>(())
+/// # Ok::<(), hapto_ci::ConfigError>(())
 /// ```
 #[derive(Debug)]
 pub struct Loopback<'a, D: ?Sized> {
@@ -92,7 +98,7 @@ pub struct Loopback<'a, D: ?Sized> {
 }
 
 impl<'a, D: Device + ?Sized> Loopback<'a, D> {
-    /// Returns a port to `responder`, which answers for `device`.
+    /// Returns a port to `responder`, which replies for `device`.
     pub const fn new(responder: &'a mut Responder, device: &'a mut D) -> Loopback<'a, D> {
         Loopback { responder, device }
     }
@@ -177,21 +183,29 @@ impl fmt::Display for Check {
     }
 }
 
-/// What the suite found about a device.
+/// What the suite found about a device, which [`run`] returns.
 ///
 /// # Examples
 ///
-/// ```
-/// use hapto_ci::conformance::{Check, Outcome, Report};
+/// A device that sends nothing back fails the first check, and the suite
+/// stops there:
 ///
-/// let report = Report {
-///     device: None,
-///     checks: vec![Check { rule: "A device replies to a Discovery", source: "MIDI-CI section 5.6", outcome: Outcome::Failed("no reply".into()) }],
-/// };
-/// assert!(!report.passed());
+/// ```
+/// use hapto_ci::conformance::{self, Port};
+///
+/// struct Silent;
+///
+/// impl Port for Silent {
+///     fn exchange(&mut self, _: u8, _: &[u8], _: &mut Vec<(u8, Vec<u8>)>) {}
+/// }
+///
+/// let results = conformance::run(&mut Silent, 0, 1);
+/// assert_eq!(results.device, None);
+/// assert_eq!(results.checks.len(), 1);
+/// assert!(!results.passed());
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct Report {
+pub struct Results {
     /// The device that replied to the suite's first Discovery, or `None` if
     /// none did.
     pub device: Option<Discovered>,
@@ -199,7 +213,7 @@ pub struct Report {
     pub checks: Vec<Check>,
 }
 
-impl Report {
+impl Results {
     /// Returns whether the device broke no rule that MIDI-CI states with
     /// "shall".
     #[must_use]
@@ -208,7 +222,7 @@ impl Report {
     }
 }
 
-impl fmt::Display for Report {
+impl fmt::Display for Results {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for check in &self.checks {
             writeln!(f, "{check}")?;
@@ -220,16 +234,16 @@ impl fmt::Display for Report {
 /// A SysEx that the device sent, with its group.
 type Received = (u8, Vec<u8>);
 
-/// The output path that the suite's Discovery names, which isn't 0 so that a
-/// reply that repeats it shows.
+/// The output path that the suite's Discovery names. It isn't 0, so a reply
+/// that repeats it differs from one that doesn't.
 const OUTPUT_PATH: u8 = 0x05;
 
 /// A Sub-ID#2 that MIDI-CI v1.2 doesn't define.
 const UNDEFINED: u8 = 0x50;
 
-/// A profile that no device offers: one of the research ID's, which no
-/// product may ship.
-const NOBODY_S: ProfileId = ProfileId([0x7D, 0x7F, 0x7F, 0x7F, 0x7F]);
+/// A profile that no device offers, under the research and development ID,
+/// which no product may ship.
+const NOBODY_S: ProfileId = ProfileId([0x7D, 0x00, 0x00, 0x7F, 0x7F]);
 
 /// Checks the device behind `port` against MIDI-CI's rules, on `group`, with
 /// a MUID made from `random`.
@@ -244,10 +258,13 @@ const NOBODY_S: ProfileId = ProfileId([0x7D, 0x7F, 0x7F, 0x7F, 0x7F]);
 /// 3. Profile Configuration, when the device announces it: a Profile Inquiry
 ///    at the function block, the number of channels of each profile at a
 ///    channel, Set Profile On for a profile that no device offers, and each
-///    profile turned off and on again, or on and off, so that it ends as it
-///    was.
+///    profile turned off and on again, or on and off. Afterwards the suite
+///    restores any profile that the device changed on its own.
 /// 4. An Invalidate MUID for the device's MUID, and a Discovery after it.
 /// 5. Every message that the device sent, against [`Message::check_rules`].
+///
+/// The suite ignores what it sent itself, which a port that echoes brings
+/// back, and what other devices on the port send.
 ///
 /// # Examples
 ///
@@ -273,24 +290,25 @@ const NOBODY_S: ProfileId = ProfileId([0x7D, 0x7F, 0x7F, 0x7F, 0x7F]);
 /// let identity = Identity { manufacturer: [0x7D, 0, 0], family: 1, model: 1, revision: [0, 1, 0, 0] };
 /// let mut responder = Responder::new(Config::new(identity), 0x5EED)?;
 /// let mut piano = Piano { on: true };
-/// let report = conformance::run(&mut Loopback::new(&mut responder, &mut piano), 0, 0xC0FFEE);
-/// assert!(report.passed(), "{report}");
+/// let results = conformance::run(&mut Loopback::new(&mut responder, &mut piano), 0, 0xC0FFEE);
+/// assert!(results.passed(), "{results}");
 /// assert!(piano.on);
-/// # Ok::<(), hapto_ci::RuleError>(())
+/// # Ok::<(), hapto_ci::ConfigError>(())
 /// ```
-pub fn run<P: Port + ?Sized>(port: &mut P, group: u8, random: u32) -> Report {
+pub fn run<P: Port + ?Sized>(port: &mut P, group: u8, random: u32) -> Results {
     let mut suite = Suite {
         port,
         group,
         me: Muid::from_random(random),
         them: Muid::BROADCAST,
+        theirs: Vec::new(),
         seen: Vec::new(),
-        report: Report::default(),
+        results: Results::default(),
     };
     let Some(found) = suite.discovery() else {
-        return suite.report;
+        return suite.results;
     };
-    suite.report.device = Some(found);
+    suite.results.device = Some(found);
     suite.discovery_of_version_1();
     suite.endpoint();
     suite.undefined_message();
@@ -300,7 +318,7 @@ pub fn run<P: Port + ?Sized>(port: &mut P, group: u8, random: u32) -> Report {
     suite.profiles(found.device.categories.contains(Categories::PROFILES));
     suite.invalidate();
     suite.rules();
-    suite.report
+    suite.results
 }
 
 /// The suite's state while it runs.
@@ -310,37 +328,61 @@ struct Suite<'p, P: ?Sized> {
     me: Muid,
     /// The device's MUID.
     them: Muid,
-    /// Every SysEx that the device sent, for the last check.
+    /// Every MUID that the device has had, which an Invalidate MUID adds to.
+    theirs: Vec<Muid>,
+    /// Every SysEx that came back, for the last check.
     seen: Vec<Received>,
-    report: Report,
+    results: Results,
 }
 
 impl<P: Port + ?Sized> Suite<'_, P> {
-    /// Sends a message from the suite to the device and returns what came
+    /// Sends a message from the suite on its group, and returns what came
     /// back.
     fn exchange(&mut self, address: Address, to: Muid, body: Body<'_>) -> Vec<Received> {
         self.exchange_message(Message::new(self.group, address, self.me, to, body))
     }
 
-    /// Sends `message` and returns what came back.
+    /// Sends a message to the device at `address` on `group`, and returns
+    /// what came back.
+    fn exchange_at(&mut self, group: u8, address: Address, body: Body<'_>) -> Vec<Received> {
+        self.exchange_message(Message::new(group, address, self.me, self.them, body))
+    }
+
+    /// Sends `message` on its group, and returns what came back.
     fn exchange_message(&mut self, message: Message<'_>) -> Vec<Received> {
         let mut bytes = Vec::new();
         // The suite's messages fit the wire, so this writes them all.
         let _ = message.write(&mut bytes);
-        self.exchange_bytes(&bytes)
+        self.exchange_bytes(message.group, &bytes)
     }
 
-    /// Sends `bytes` and returns what came back.
-    fn exchange_bytes(&mut self, bytes: &[u8]) -> Vec<Received> {
+    /// Sends `bytes` on `group`, and returns what came back. Each check reads
+    /// only the device's messages, so the suite's own echo and other devices'
+    /// messages change nothing.
+    fn exchange_bytes(&mut self, group: u8, bytes: &[u8]) -> Vec<Received> {
         let mut replies = Vec::new();
-        self.port.exchange(self.group, bytes, &mut replies);
+        self.port.exchange(group, bytes, &mut replies);
         self.seen.extend(replies.iter().cloned());
         replies
     }
 
+    /// Returns the messages in `replies` from the device to the suite.
+    fn to_me<'r>(&self, replies: &'r [Received]) -> impl Iterator<Item = Message<'r>> {
+        let (me, them) = (self.me, self.them);
+        replies
+            .iter()
+            .filter_map(read)
+            .filter(move |message| message.source == them && message.destination == me)
+    }
+
+    /// Returns the MIDI-CI version that the device sends.
+    fn version(&self) -> u8 {
+        self.results.device.map_or(0, |device| device.version)
+    }
+
     /// Records a check.
     fn record(&mut self, rule: &'static str, source: &'static str, outcome: Outcome) {
-        self.report.checks.push(Check {
+        self.results.checks.push(Check {
             rule,
             source,
             outcome,
@@ -362,43 +404,30 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         }
     }
 
-    /// Sends a message to the device at `address` on `group`.
-    fn exchange_at(&mut self, group: u8, address: Address, body: Body<'_>) -> Vec<Received> {
-        self.exchange_message(Message::new(group, address, self.me, self.them, body))
-    }
-
-    /// Returns the source of the first reply to the suite whose body `wanted`
-    /// accepts.
-    fn reply(&self, replies: &[Received], wanted: impl Fn(&Body<'_>) -> bool) -> Option<Muid> {
-        replies
-            .iter()
-            .filter_map(read)
-            .find(|message| message.destination == self.me && wanted(&message.body))
-            .map(|message| message.source)
-    }
-
-    /// Returns whether `replies` hold a NAK for `original` with `status`. A
-    /// NAK of MIDI-CI version 1 has no fields, so any NAK passes from a
-    /// device of that version. A missing NAK fails if `shall` is set and warns
+    /// Returns whether `replies` hold a NAK from the device for `original`
+    /// with `status`, as an outcome. A NAK of MIDI-CI version 1 has no fields,
+    /// so any NAK passes from a device of that version, and so does any NAK
+    /// if `status` is `None`. A missing NAK fails if `shall` is set and warns
     /// otherwise.
-    fn expect_nak(&self, replies: &[Received], original: u8, status: u8, shall: bool) -> Outcome {
-        let naks = replies
-            .iter()
-            .filter_map(read)
-            .filter_map(|message| match message.body {
-                Body::Nak(refusal) if message.destination == self.me => {
-                    Some((message.version, refusal))
-                }
-                _ => None,
-            });
+    fn expect_nak(
+        &self,
+        replies: &[Received],
+        original: u8,
+        status: Option<u8>,
+        shall: bool,
+    ) -> Outcome {
         let mut other = None;
-        for (version, refusal) in naks {
-            let Acknowledgement {
+        for message in self.to_me(replies) {
+            let Body::Nak(Acknowledgement {
                 original: theirs,
                 status: code,
                 ..
-            } = refusal;
-            if version < 2 || (theirs == original && code == status) {
+            }) = message.body
+            else {
+                continue;
+            };
+            let right = status.is_none_or(|status| theirs == original && code == status);
+            if message.version < 2 || right {
                 return Outcome::Passed;
             }
             other = Some(code);
@@ -415,8 +444,18 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     }
 }
 
-/// Reads a SysEx that the device sent, or returns `None` if it isn't a
-/// MIDI-CI message that can be read.
+/// Reads a SysEx that came back, or returns `None` if it isn't a MIDI-CI
+/// message that can be read.
 fn read(received: &Received) -> Option<Message<'_>> {
     Message::read(received.0, &received.1).ok()
+}
+
+/// Returns the source MUID of a SysEx that came back, if it has a MIDI-CI
+/// header.
+fn source_of(received: &Received) -> Option<Muid> {
+    match Message::read(received.0, &received.1) {
+        Ok(message) => Some(message.source),
+        Err(ReadError::Version(header) | ReadError::Malformed(header)) => Some(header.source),
+        Err(_) => None,
+    }
 }

@@ -1,7 +1,7 @@
 //! Tests of the rules of MIDI-CI that a message can break and still be
 //! written:
 //! - Every shared message, sent where MIDI-CI allows it, follows them.
-//! - Each rule that `check_rules` knows is reported for a message that breaks
+//! - Each rule that `check_rules` checks is reported for a message that breaks
 //!   it, and not for one that MIDI-CI allows.
 
 mod common;

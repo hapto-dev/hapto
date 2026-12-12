@@ -1,9 +1,9 @@
-//! A responder, which answers MIDI-CI for one device.
+//! A responder, which replies to MIDI-CI for one device.
 //!
-//! [`Responder::receive`] reads each SysEx that reaches the device and
-//! answers management and Profile Configuration. It refuses the rest with a
-//! NAK. The [`Device`] lists the profiles that it offers and turns them on and
-//! off, and the responder keeps the last list that it read, so that
+//! [`Responder::receive`] reads each SysEx that reaches the device, and
+//! replies to management and Profile Configuration. It refuses the rest with
+//! a NAK. The [`Device`] lists the profiles that it offers and turns them on
+//! and off, and the responder keeps the last list that it read, so that
 //! [`Responder::tick`] can report what changed since.
 
 use alloc::vec::Vec;
@@ -11,18 +11,25 @@ use core::mem;
 
 use crate::message::sub;
 use crate::muid::Renewal;
+use crate::rules::broadcast_allowed;
 use crate::{
     Acknowledgement, Address, Body, Categories, Discovery, Header, Message, Muid, ProfileId,
-    ReadError, RuleError, nak,
+    PropertyChunk, ReadError, nak,
 };
 
 mod device;
 mod profiles;
 
-pub use device::{Config, Device, Offer, ProfileChange};
+pub use device::{Config, ConfigError, Device, Offer, ProfileChange};
 
-/// The most initiators that a responder remembers the largest SysEx of.
+/// How many initiators' largest SysEx sizes a responder keeps.
 const PEERS: usize = 32;
+
+/// The largest SysEx that the responder assumes of an initiator that it has
+/// no Discovery from. MIDI-CI asks an initiator of Profile Configuration to
+/// take at least this, and the responder replies to nothing else that is as
+/// large.
+const UNKNOWN_PEER: usize = 512;
 
 /// An initiator that sent a Discovery, and the largest SysEx that it takes.
 #[derive(Clone, Copy, Debug)]
@@ -42,27 +49,39 @@ struct Scratch {
     disabled: Vec<ProfileId>,
 }
 
-/// Answers MIDI-CI for one device: management and Profile Configuration.
+/// Replies to MIDI-CI for one device: management and Profile Configuration.
 ///
-/// It answers Discovery with the device's [`Config`], and resolves a
-/// collision with an initiator's MUID as MIDI-CI section 5.9.1 says, by
-/// taking a new MUID before or after it has used the old one. It answers an
-/// Inquiry: Endpoint Information with the product instance id, and takes a
-/// new MUID when an Invalidate MUID names its own. It answers a Profile
-/// Inquiry at a channel, a group or the function block, in the order that
-/// the common rules for profiles give, then Set Profile On and Off with the
-/// reports that they ask for, a Profile Details Inquiry, and Profile Specific
-/// Data.
+/// It replies to:
+///
+/// - a Discovery, with the device's [`Config`], on the Discovery's group;
+/// - an Inquiry: Endpoint Information, with the product instance id;
+/// - a Profile Inquiry at a channel, a group or the function block, in the
+///   order that the common rules for profiles give;
+/// - Set Profile On and Off, with the reports of what the device did;
+/// - a Profile Details Inquiry, and Profile Specific Data that the device
+///   writes a reply to.
+///
+/// When a Discovery comes from its own MUID, it resolves the collision as
+/// MIDI-CI section 5.9.1 says. If it hasn't sent anything with its MUID yet,
+/// it takes a new one and replies with it. If it has, it takes a new one and
+/// sends an Invalidate MUID for the old one from the new one, without a
+/// reply, so that the initiator takes a new MUID too and sends another
+/// Discovery. An Invalidate MUID for its own MUID gives it a new one.
 ///
 /// It refuses what it doesn't support with a NAK, such as Property Exchange,
 /// a profile that the device doesn't offer at that address, a reserved
 /// version or a malformed message. It sends no NAK to a message for every
-/// device, because every device would send one. It ignores replies, reports
-/// and messages from its own MUID, which a port that echoes what it sends
-/// would bring back.
+/// device, because every device would send one, except to a Discovery that it
+/// can't read, which every device replies to anyway. It ignores a message for
+/// every device that MIDI-CI sends only to one, replies, reports, and
+/// messages from its own MUID, which a port that echoes what it sends brings
+/// back.
 ///
 /// A reply that is larger than the initiator's largest SysEx, or that holds
 /// what the device wrote but can't be written, goes out as a NAK instead.
+///
+/// Open: a device with several function blocks needs a responder for each,
+/// because MIDI-CI gives each its own MUID, and nothing joins them yet.
 ///
 /// # Examples
 ///
@@ -81,11 +100,12 @@ struct Scratch {
 /// let identity = Identity { manufacturer: [0x7D, 0, 0], family: 1, model: 1, revision: [0, 1, 0, 0] };
 /// let mut responder = Responder::new(Config::new(identity), 0x5EED)?;
 ///
-/// // An initiator broadcasts a Discovery, and the responder replies to it.
+/// // An initiator sends a Discovery to every device, and the responder
+/// // replies to it.
 /// let daw = Muid::from_random(0xDA3);
-/// let asks = Discovery { identity, categories: Categories::PROFILES, max_sysex: 4096, output_path: 0 };
+/// let theirs = Discovery { identity, categories: Categories::PROFILES, max_sysex: 4096, output_path: 0 };
 /// let mut sysex = Vec::new();
-/// Message::new(0, Address::FunctionBlock, daw, Muid::BROADCAST, Body::Discovery(asks)).write(&mut sysex)?;
+/// Message::new(0, Address::FunctionBlock, daw, Muid::BROADCAST, Body::Discovery(theirs)).write(&mut sysex)?;
 /// let mut sent = Vec::new();
 /// responder.receive(0, &sysex, &mut Piano, &mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())));
 ///
@@ -99,12 +119,13 @@ pub struct Responder {
     config: Config,
     muid: Muid,
     renewal: Renewal,
-    /// Whether the MUID has been sent in any message, which decides how a
-    /// collision is resolved.
+    /// Whether the MUID has been sent in a reply or a report, which decides
+    /// how a collision is resolved.
     used: bool,
-    /// Whether the responder has answered a Profile Inquiry since it took its
-    /// MUID. A report that no initiator asked for goes out only after one.
+    /// Whether the responder has replied to a Profile Inquiry since it took
+    /// its MUID. Profile Added and Removed Reports go out only after one.
     inquired: bool,
+    /// The initiators heard from, the one heard from longest ago first.
     peers: Vec<Peer>,
     /// The offers that the device listed when the responder last read them.
     offers: Vec<Offer>,
@@ -120,32 +141,29 @@ impl Responder {
     /// The caller takes `random` from a source of randomness, as
     /// [`Muid::from_random`] says. The MUIDs that the responder takes later,
     /// after a collision or an Invalidate MUID, come from a generator that it
-    /// seeds with the same bits.
-    ///
-    /// # Errors
-    ///
-    /// A [`RuleError`] for a field of `config` that MIDI-CI doesn't allow:
-    /// [`RuleError::SysExSize`] for a largest SysEx under 128 bytes,
-    /// [`RuleError::FunctionBlock`] for a function block past 31,
-    /// [`RuleError::Address`] for groups past the sixteenth or none, and
-    /// [`RuleError::ProductInstanceId`] for a product instance id that isn't 1
-    /// to 42 printable ASCII characters.
+    /// seeds with the same bits and the product instance id.
     ///
     /// # Examples
     ///
     /// ```
-    /// use hapto_ci::{Config, Identity, Responder, RuleError};
+    /// use hapto_ci::{Config, ConfigError, Identity, Responder};
     ///
     /// let mut config = Config::new(Identity::default());
     /// config.function_block = Some(32);
-    /// assert_eq!(Responder::new(config, 1).err(), Some(RuleError::FunctionBlock));
+    /// assert_eq!(Responder::new(config, 1).err(), Some(ConfigError::FunctionBlock));
     /// ```
-    pub fn new(config: Config, random: u32) -> Result<Responder, RuleError> {
+    ///
+    /// # Errors
+    ///
+    /// The [`ConfigError`] for the first field of `config` that MIDI-CI
+    /// doesn't allow or that the wire can't carry.
+    pub fn new(config: Config, random: u32) -> Result<Responder, ConfigError> {
         config.check()?;
+        let id = config.product_instance_id.as_deref().unwrap_or_default();
         Ok(Responder {
-            config,
             muid: Muid::from_random(random),
-            renewal: Renewal::new(random),
+            renewal: Renewal::new(random ^ hash(id.as_bytes())),
+            config,
             used: false,
             inquired: false,
             peers: Vec::new(),
@@ -155,8 +173,11 @@ impl Responder {
         })
     }
 
-    /// Returns the responder's MUID, which changes after a collision or an
-    /// Invalidate MUID.
+    /// Returns the responder's MUID.
+    ///
+    /// It changes after a collision or an Invalidate MUID. A host that sees
+    /// it change after [`Responder::receive`] sends a Function Block Info
+    /// Change Alert on the UMP endpoint, as MIDI-CI section 3.3.1 asks.
     #[must_use]
     pub const fn muid(&self) -> Muid {
         self.muid
@@ -169,8 +190,8 @@ impl Responder {
     }
 
     /// Reads a SysEx that reached the device on `group`, without its `F0` and
-    /// `F7`, and passes each reply to `out` with the group that it goes out
-    /// on, also without its `F0` and `F7`.
+    /// `F7`, and passes each message that it sends in reply to `out` with the
+    /// group that it goes out on, also without its `F0` and `F7`.
     ///
     /// A SysEx that isn't MIDI-CI, or that is for another device or another
     /// group, gets no reply.
@@ -181,7 +202,7 @@ impl Responder {
         device: &mut D,
         out: &mut impl FnMut(u8, &[u8]),
     ) {
-        if !self.answers_on(group) {
+        if !self.replies_on(group) {
             return;
         }
         let message = match Message::read(group, sysex) {
@@ -194,8 +215,12 @@ impl Responder {
             }
             Err(_) => return,
         };
-        let for_me = message.destination == self.muid || message.destination.is_broadcast();
-        if !for_me || message.source.is_broadcast() {
+        let to_all = message.destination.is_broadcast();
+        let for_me = message.destination == self.muid || to_all;
+        // A message for every device that MIDI-CI sends only to one, such as
+        // Set Profile On, would change every device on the port.
+        if !for_me || message.source.is_broadcast() || (to_all && !broadcast_allowed(&message.body))
+        {
             return;
         }
         if let Body::Discovery(theirs) = message.body {
@@ -204,34 +229,79 @@ impl Responder {
         if message.source == self.muid {
             return;
         }
-        self.answer(&message, device, out);
+        self.reply(&message, device, out);
     }
 
     /// Reads the device's offers, and reports what changed since the last
     /// read to every device.
     ///
-    /// The reports go out only after the responder has answered a Profile
-    /// Inquiry, because an initiator that hasn't asked has nothing to update.
-    /// A profile that was added gets a Profile Added Report, then a Profile
-    /// Enabled Report if it's on. One that was removed gets a Profile
-    /// Disabled Report if it was on, then a Profile Removed Report. The
-    /// first read only keeps the list.
+    /// A profile that the device turned on or off gets a Profile Enabled or
+    /// Disabled Report, as the common rules for profiles require. A profile
+    /// that it added gets a Profile Added Report, then an Enabled Report if
+    /// it's on, and one that it removed gets a Disabled Report if it was on,
+    /// then a Profile Removed Report. The Added and Removed Reports go out
+    /// only after the responder has replied to a Profile Inquiry, as those
+    /// rules ask. The first read only keeps the list.
     ///
-    /// A host calls it once per tick, and [`Responder::receive`] calls it
-    /// before it answers a message about profiles, so that the reports of a
-    /// change go out before the answer.
+    /// A host calls it once per tick. [`Responder::receive`] calls it before
+    /// it replies to a message about profiles, so that the reports of a
+    /// change go out before the reply.
+    ///
+    /// # Examples
+    ///
+    /// A piano turns its profile off itself, as a change of program might:
+    ///
+    /// ```
+    /// use hapto_ci::{Body, Config, Device, Identity, Message, Muid, Offer, ProfileChange, ProfileId, Responder};
+    ///
+    /// struct Piano {
+    ///     on: bool,
+    /// }
+    ///
+    /// impl Device for Piano {
+    ///     fn offers(&self, offers: &mut Vec<Offer>) {
+    ///         offers.push(Offer::channel(ProfileId::standard(0x20, 0x00, 0x01, 0x01), 0, 0, self.on));
+    ///     }
+    ///     fn set_profile(&mut self, change: &ProfileChange) {
+    ///         self.on = change.on;
+    ///     }
+    /// }
+    ///
+    /// let mut responder = Responder::new(Config::new(Identity::default()), 0x5EED)?;
+    /// let mut piano = Piano { on: true };
+    /// let mut sent = Vec::new();
+    /// responder.tick(&piano, &mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())));
+    /// assert!(sent.is_empty());
+    ///
+    /// piano.on = false;
+    /// responder.tick(&piano, &mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())));
+    /// let report = Message::read(sent[0].0, &sent[0].1)?;
+    /// assert_eq!(report.destination, Muid::BROADCAST);
+    /// assert!(matches!(report.body, Body::ProfileDisabled { channels: 1, .. }));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn tick<D: Device + ?Sized>(&mut self, device: &D, out: &mut impl FnMut(u8, &[u8])) {
         let before = self.reread(device);
-        if self.inquired {
-            let after = mem::take(&mut self.offers);
-            self.report_changes(&before, &after, None, true, out);
-            self.offers = after;
-        }
+        let after = mem::take(&mut self.offers);
+        let block = self.config.first_group;
+        self.report_changes(&before, &after, None, block, out);
+        self.offers = after;
         self.scratch.offers = before;
     }
 
-    /// Answers a message for this responder that isn't a Discovery.
-    fn answer<D: Device + ?Sized>(
+    /// Sends an Invalidate MUID for the responder's MUID to every device, and
+    /// takes a new MUID.
+    ///
+    /// A device does this when it shuts down, and when its function block
+    /// changes groups, as MIDI-CI section 3.3.2 asks. The message goes out on
+    /// the first group, from the new MUID, so that an initiator that has
+    /// taken the old one doesn't drop it as an echo of its own.
+    pub fn invalidate(&mut self, out: &mut impl FnMut(u8, &[u8])) {
+        self.retire(self.config.first_group, out);
+    }
+
+    /// Replies to a message for this responder that isn't a Discovery.
+    fn reply<D: Device + ?Sized>(
         &mut self,
         message: &Message<'_>,
         device: &mut D,
@@ -239,7 +309,7 @@ impl Responder {
     ) {
         match message.body {
             Body::EndpointInquiry { status } => self.endpoint(message, status, out),
-            Body::InvalidateMuid { target } => self.invalidate(target),
+            Body::InvalidateMuid { target } => self.invalidated(target),
             Body::ProfileInquiry => self.profile_inquiry(message, &*device, out),
             Body::SetProfileOn { profile, channels } => {
                 self.set_profile(message, profile, true, channels, device, out);
@@ -253,17 +323,18 @@ impl Responder {
             Body::ProfileData { profile, data } => {
                 self.profile_data(message, profile, data, device, out);
             }
+            Body::PropertyGet(chunk) | Body::PropertySet(chunk) | Body::Subscription(chunk) => {
+                let details = request_of(&chunk);
+                self.refuse(message, nak::MESSAGE_NOT_SUPPORTED, details, out);
+            }
             Body::PropertyCapabilities(_)
-            | Body::PropertyGet(_)
-            | Body::PropertySet(_)
-            | Body::Subscription(_)
             | Body::ProcessCapabilities
             | Body::ReportInquiry { .. }
             | Body::Unknown { .. } => {
                 self.refuse(message, nak::MESSAGE_NOT_SUPPORTED, [0; 5], out);
             }
             // A responder sends no inquiry, so a reply, a report, an ACK or a
-            // NAK needs nothing from it. Notify asks for nothing back.
+            // NAK needs nothing from it. Notify needs no reply.
             Body::Discovery(_)
             | Body::DiscoveryReply { .. }
             | Body::EndpointReply { .. }
@@ -286,8 +357,8 @@ impl Responder {
         }
     }
 
-    /// Answers a Discovery, after resolving a collision with the initiator's
-    /// MUID.
+    /// Replies to a Discovery, after resolving a collision with the
+    /// initiator's MUID.
     fn discovery(
         &mut self,
         message: &Message<'_>,
@@ -296,28 +367,23 @@ impl Responder {
     ) {
         if message.source == self.muid {
             if self.used {
-                // Option B: invalidate the MUID that both use and take
-                // another. The initiator takes another too, and discovers
-                // again.
-                let invalidate = Message::new(
-                    message.group,
-                    Address::FunctionBlock,
-                    self.muid,
-                    Muid::BROADCAST,
-                    Body::InvalidateMuid { target: self.muid },
-                );
-                self.emit(&invalidate, out);
-                self.renew();
-                return;
+                // Option B: no reply, so that the initiator, which takes a new
+                // MUID too, sends another Discovery.
+                return self.retire(message.group, out);
             }
             // Option A: nothing has used the MUID yet, so take another and
             // reply with it.
             self.renew();
         }
         self.remember(message.source, theirs.max_sysex);
+        let categories = if self.config.profiles {
+            Categories::PROFILES
+        } else {
+            Categories::NONE
+        };
         let ours = Discovery {
             identity: self.config.identity,
-            categories: Categories::PROFILES,
+            categories,
             max_sysex: self.config.max_sysex,
             output_path: theirs.output_path,
         };
@@ -334,7 +400,25 @@ impl Responder {
         self.emit(&reply, out);
     }
 
-    /// Answers an Inquiry: Endpoint Information.
+    /// Takes a new MUID, and sends an Invalidate MUID for the old one from it
+    /// on `group`.
+    fn retire(&mut self, group: u8, out: &mut impl FnMut(u8, &[u8])) {
+        let old = self.muid;
+        self.renew();
+        let invalidate = Message::new(
+            group,
+            Address::FunctionBlock,
+            self.muid,
+            Muid::BROADCAST,
+            Body::InvalidateMuid { target: old },
+        );
+        self.emit(&invalidate, out);
+        // An Invalidate MUID starts no transaction, so the new MUID is still
+        // unused.
+        self.used = false;
+    }
+
+    /// Replies to an Inquiry: Endpoint Information.
     fn endpoint(&mut self, message: &Message<'_>, status: u8, out: &mut impl FnMut(u8, &[u8])) {
         let id = self.config.product_instance_id.take();
         match (status, &id) {
@@ -356,7 +440,7 @@ impl Responder {
 
     /// Takes a new MUID if `target` is this responder's, and forgets an
     /// initiator's otherwise.
-    fn invalidate(&mut self, target: Muid) {
+    fn invalidated(&mut self, target: Muid) {
         if target == self.muid {
             self.renew();
         } else {
@@ -391,10 +475,10 @@ impl Responder {
         let for_me = header.destination == self.muid
             || (header.destination.is_broadcast() && header.sub_id == sub::DISCOVERY);
         let from_another = header.source != self.muid && !header.source.is_broadcast();
-        // A NAK for an ACK or a NAK could start two devices answering each
-        // other without end.
-        let answers = matches!(header.sub_id, sub::ACK | sub::NAK);
-        if !for_me || !from_another || answers {
+        // A NAK for an ACK or a NAK could start two devices sending NAKs to
+        // each other without end.
+        let acknowledges = matches!(header.sub_id, sub::ACK | sub::NAK);
+        if !for_me || !from_another || acknowledges {
             return;
         }
         let refusal = Acknowledgement {
@@ -417,23 +501,30 @@ impl Responder {
         Message::new(message.group, address, self.muid, message.source, body)
     }
 
-    /// Writes `message` and passes it to `out`. A message that holds what the
-    /// device wrote but can't be written, or that is larger than its
-    /// destination's largest SysEx, goes out as a NAK in its place.
+    /// Writes `message` and passes it to `out`.
+    ///
+    /// A message that holds what the device wrote but can't be written, or
+    /// that is larger than its destination's largest SysEx, goes out as a NAK
+    /// in its place. One for every device is dropped instead, because a NAK
+    /// goes to one device.
     fn emit(&mut self, message: &Message<'_>, out: &mut impl FnMut(u8, &[u8])) {
         let bytes = &mut self.scratch.bytes;
         bytes.clear();
+        // MIDI-CI lets no device take less than 128 bytes.
         let limit = self
             .peers
             .iter()
             .find(|peer| peer.muid == message.destination)
-            .map_or(usize::MAX, |peer| {
-                usize::try_from(peer.max_sysex).unwrap_or(usize::MAX)
+            .map_or(UNKNOWN_PEER, |peer| {
+                usize::try_from(peer.max_sysex.max(128)).unwrap_or(usize::MAX)
             });
         // MIDI-CI counts a message with its `F0` and `F7`.
         let fits = message.write(bytes).is_ok() && bytes.len().saturating_add(2) <= limit;
         if !fits {
             bytes.clear();
+            if message.destination.is_broadcast() {
+                return;
+            }
             let refusal = Acknowledgement {
                 original: inquiry_of(message.body.sub_id()),
                 status: nak::NAK,
@@ -463,11 +554,22 @@ impl Responder {
     }
 
     /// Reads the device's offers into `offers`, and returns the list that it
-    /// held before.
+    /// held before. It drops an offer on a group that the responder doesn't
+    /// reply on, and the second of two at one place.
     fn reread<D: Device + ?Sized>(&mut self, device: &D) -> Vec<Offer> {
         let mut now = mem::take(&mut self.scratch.offers);
         now.clear();
         device.offers(&mut now);
+        let mut kept = 0;
+        while let Some(offer) = now.get(kept).copied() {
+            let here = offer.address == Address::FunctionBlock || self.replies_on(offer.group);
+            let earlier = now.iter().take(kept).any(|was| was.same_place(&offer));
+            if here && !earlier {
+                kept = kept.saturating_add(1);
+            } else {
+                now.remove(kept);
+            }
+        }
         let before = mem::replace(&mut self.offers, now);
         if self.read {
             before
@@ -482,20 +584,17 @@ impl Responder {
         }
     }
 
-    /// Returns whether the responder answers on `group`.
-    fn answers_on(&self, group: u8) -> bool {
+    /// Returns whether the responder replies on `group`.
+    fn replies_on(&self, group: u8) -> bool {
         group
             .checked_sub(self.config.first_group)
             .is_some_and(|index| index < self.config.groups)
     }
 
-    /// Remembers an initiator's largest SysEx, forgetting the one heard from
-    /// longest ago when there are too many.
+    /// Keeps an initiator's largest SysEx, and forgets the initiator heard
+    /// from longest ago when there are too many.
     fn remember(&mut self, muid: Muid, max_sysex: u32) {
-        if let Some(peer) = self.peers.iter_mut().find(|peer| peer.muid == muid) {
-            peer.max_sysex = max_sysex;
-            return;
-        }
+        self.peers.retain(|peer| peer.muid != muid);
         if self.peers.len() >= PEERS {
             self.peers.remove(0);
         }
@@ -503,7 +602,8 @@ impl Responder {
     }
 
     /// Takes a new MUID, different from the old one and from every known
-    /// initiator's, and starts again as a device that nobody has asked.
+    /// initiator's, and starts again as a device that no initiator has sent
+    /// a message to.
     fn renew(&mut self) {
         let old = self.muid;
         let peers = &self.peers;
@@ -515,8 +615,8 @@ impl Responder {
     }
 }
 
-/// Returns the Sub-ID#2 of the inquiry that a reply answers, or the reply's
-/// own for a message that answers none.
+/// Returns the Sub-ID#2 of the inquiry that a reply is for, or the message's
+/// own for a message that isn't a reply.
 const fn inquiry_of(reply: u8) -> u8 {
     match reply {
         sub::DISCOVERY_REPLY => sub::DISCOVERY,
@@ -542,4 +642,28 @@ fn profile_of(body: &Body<'_>) -> [u8; 5] {
         | Body::ProfileData { profile, .. } => profile.0,
         _ => [0; 5],
     }
+}
+
+/// Returns a NAK's details for a Property Exchange request: its request id,
+/// then its chunk number in 14 bits, lowest first (MIDI-CI section 5.11.3).
+fn request_of(chunk: &PropertyChunk<'_>) -> [u8; 5] {
+    let number = chunk.chunk;
+    [
+        chunk.request,
+        (number & 0x7F) as u8,
+        (number >> 7 & 0x7F) as u8,
+        0,
+        0,
+    ]
+}
+
+/// Returns the FNV-1a hash of `bytes`, which mixes a product instance id
+/// into the seed of later MUIDs.
+fn hash(bytes: &[u8]) -> u32 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    bytes.iter().fold(0x811C_9DC5, |hash: u32, &byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
 }

@@ -2874,11 +2874,12 @@ plan had left open:
   M2-102 doesn't say.
 - A single-channel profile's reports carry a channel count of 1, which M2-102
   leaves open.
-- A report that no initiator asked for, such as one for a profile that the
-  device turned on itself, goes out only after the responder has answered a
+- A report that no initiator requested, such as one for a profile that the
+  device turned on itself, goes out only after the responder has replied to a
   Profile Inquiry. M2-102 asks that of the Added and Removed Reports, and
-  applying it to the Enabled and Disabled Reports too keeps a plugin that
-  nobody has asked from sending SysEx into a DAW's tracks.
+  applying it to the Enabled and Disabled Reports too kept a plugin that no
+  initiator had sent a message to from sending SysEx into a DAW's tracks. The
+  audit below reversed this for the Enabled and Disabled Reports.
 - The responder sends no NAK to a message for every device, because every
   device would send one.
 - A reply larger than the initiator's largest SysEx goes out as a NAK, where
@@ -2887,15 +2888,60 @@ plan had left open:
   product instance id. A responder sends no Discovery, so a Discovery from its
   own MUID is always a collision, and any other message from it is an echo.
 - Time comes in with Property Exchange, the first part of MIDI-CI with a
-  transaction to time out, so the responder takes no clock yet.
+  request that can time out, so the responder takes no clock yet.
 - The responder, the initiator and the suite need lists, so an `alloc`
   feature, on by default, gates them, and the message layer still builds
   without an allocator.
 
-Ten deliberately broken versions of the responder and thirteen of the
-initiator and the suite each failed a test. One that reported a profile turned
-on before another turned off had passed at first, and a test of a swap that
-the device makes itself now catches it.
+Ten deliberately broken versions of the responder, twelve of the initiator
+and the suite, and one of `ProfileId::same_profile` each failed a test. One
+that reported a profile turned on before another turned off had passed at
+first, and a test of a swap that the device makes itself now catches it.
+
+An audit by three reviewers on 2026-12-12, one against MIDI-CI's text, one
+for Rust correctness and one for docs, style and tests, found:
+
+- M2-102 section 2.6 says that a device "shall send" a Profile Enabled
+  Report when a local action enables a profile, and its Table 6 makes the
+  Enabled and Disabled Reports mandatory. They now always go out, and only
+  the Added and Removed Reports wait for a Profile Inquiry.
+- M2-101 section 5.2.1 sends the replies to a message at the function block
+  on that message's group, so a function block's report that replies to Set
+  Profile On or Off goes there, and only one that no request caused goes on
+  the first group.
+- M2-101's Appendix F asks for 512 bytes from a device that supports Profile
+  Configuration, where section 5.5.3 asks it only of an initiator. The
+  responder now requires 512 when it announces Profile Configuration, which
+  `Config::profiles` can turn off, as section 7.13 asks of a device without
+  profiles. A configuration that the wire can't carry, such as a family past
+  14 bits, made every Discovery get a NAK, and `ConfigError` now refuses it.
+- The conformance suite sent every message on its own group, so a profile on
+  another group never received its Set Profile On. It blamed its own echo and
+  other devices on the port on the device, and it left a profile that
+  another one replaced off, and a profile on several channels on one. It now
+  sends each message on its group, reads only the device's messages, and
+  restores what changed.
+- The initiator missed a collision between two units of one model, because
+  they share an identity. A second reply on one group to one Discovery is now
+  a collision too.
+- The responder acted on a Set Profile On for every device, sent a NAK for
+  every device when a report couldn't be written, kept the first initiator
+  rather than the latest when it forgot one, and trusted a largest SysEx
+  under 128. Option B's Invalidate MUID now goes out from the new MUID, so
+  that an initiator that drops its own echoes reads it. A host can send an
+  Invalidate MUID for the responder's own MUID when it shuts down, and the
+  generator of later MUIDs takes the product instance id as Appendix A
+  suggests.
+- A details inquiry for target `0x00` at a group or the function block
+  counted no channels even with the profile on. It now counts 16 for each
+  group, a choice that M2-102 leaves open, because it aims the target at
+  profiles on several channels.
+- Docs claimed more than the code did, such as a NAK to no message for every
+  device and a collision always found, and many personified the code.
+
+After the fixes, 56 of 57 deliberately broken versions of the code fail a
+test. The 57th showed that the suite's filter of its own echo did nothing that
+its other filters didn't, so the filter is gone.
 
 ### D147. The profiles a plugin offers
 

@@ -42,6 +42,21 @@ pub struct Identity {
     pub revision: [u8; 4],
 }
 
+#[cfg(feature = "alloc")]
+impl Identity {
+    /// Returns whether the wire can carry every field: a family and a model
+    /// of 14 bits, and bytes without their top bit.
+    pub(crate) fn fits(&self) -> bool {
+        self.family <= 0x3FFF
+            && self.model <= 0x3FFF
+            && self
+                .manufacturer
+                .iter()
+                .chain(&self.revision)
+                .all(|byte| *byte <= 0x7F)
+    }
+}
+
 /// The MIDI-CI categories that a device supports, as Discovery announces them
 /// (MIDI-CI section 5.5, Table 7).
 ///

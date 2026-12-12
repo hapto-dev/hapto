@@ -80,10 +80,6 @@ impl Message<'_> {
     /// are. What MIDI-CI allows beyond what fits the wire is
     /// [`Message::check_rules`]'s to check.
     ///
-    /// # Errors
-    ///
-    /// [`WriteError`] says which field can't be written.
-    ///
     /// # Examples
     ///
     /// ```
@@ -97,6 +93,10 @@ impl Message<'_> {
     /// assert_eq!(&bytes[13..], &piano.to_bytes());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError`] says which field can't be written.
     pub fn write(&self, out: &mut impl Extend<u8>) -> Result<(), WriteError> {
         self.wire_len()?;
         self.emit(&mut Out(out));
@@ -108,11 +108,6 @@ impl Message<'_> {
     ///
     /// It's [`Message::write`] for a buffer of fixed size, such as a device's
     /// own, and it writes nothing when the message doesn't fit.
-    ///
-    /// # Errors
-    ///
-    /// [`WriteError::NoRoom`] when `out` is shorter than the message, and the
-    /// other [`WriteError`]s as [`Message::write`] returns them.
     ///
     /// # Examples
     ///
@@ -126,6 +121,11 @@ impl Message<'_> {
     /// assert_eq!(inquiry.write_to(&mut [0; 8]), Err(WriteError::NoRoom));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::NoRoom`] when `out` is shorter than the message, and the
+    /// other [`WriteError`]s as [`Message::write`] returns them.
     pub fn write_to(&self, out: &mut [u8]) -> Result<usize, WriteError> {
         let len = self.wire_len()?;
         let out = out.get_mut(..len).ok_or(WriteError::NoRoom)?;

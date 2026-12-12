@@ -289,9 +289,9 @@ move its line here; when a decision gains code, add one.
 
 - `crates/ci/src/muid.rs`: `Muid`, `Muid::from_random`, `Muid::is_reserved`, `Renewal`
 - `crates/ci/src/read.rs`: module, `Message::read`
-- `crates/ci/src/responder.rs`: `Responder`, `Responder::receive`
+- `crates/ci/src/responder.rs`: `Responder`, `Responder::receive`, `Responder::invalidate`
 - test `crates/ci/tests/messages.rs`: `a_muid_keeps_its_edges`
-- test `crates/ci/tests/responder.rs`: `a_collision_before_the_muid_is_used_takes_a_new_one_and_replies_with_it`, `a_collision_after_the_muid_is_used_invalidates_it`, `an_echo_and_a_message_for_another_device_get_no_reply`, `an_invalidate_muid_for_the_responder_takes_a_new_one_without_a_reply`
+- test `crates/ci/tests/responder.rs`: `a_collision_before_the_muid_is_used_takes_a_new_one_and_replies_with_it`, `a_collision_after_the_muid_is_used_invalidates_it_from_the_new_one`, `an_echo_and_a_message_for_another_device_get_no_reply`, `an_invalidate_muid_for_the_responder_takes_a_new_one_without_a_reply`, `a_device_that_shuts_down_invalidates_its_muid`
 - test `crates/learn/tests/dispatch.rs`: `every_packet_reaches_the_processor_untouched_and_in_order`
 
 ### D25. The SysEx manufacturer ID
@@ -2147,7 +2147,9 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d146-the-midi-ci-crate)
 
 - `crates/ci/src/lib.rs`: module
-- `crates/ci/src/conformance.rs`: module, `run`, `Port`, `Loopback`, `Report`, `Check`, `Outcome`
+- `crates/ci/Cargo.toml`: `[features]`
+- `.github/workflows/ci.yml`: `core-alone:`
+- `crates/ci/src/conformance.rs`: module, `run`, `Port`, `Loopback`, `Results`, `Check`, `Outcome`
 - `crates/ci/src/conformance/management.rs`: module
 - `crates/ci/src/conformance/profiles.rs`: module
 - `crates/ci/src/initiator.rs`: module, `Initiator`, `Discovered`
@@ -2155,16 +2157,16 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/profile.rs`: `ProfileId`, `ProfileIds`, `ProfileId::same_profile`
 - `crates/ci/src/read.rs`: module, `Message::read`
 - `crates/ci/src/responder.rs`: module, `Responder`, `Responder::receive`, `Responder::tick`
-- `crates/ci/src/responder/device.rs`: module, `Device`, `Offer`, `ProfileChange`, `Config`
+- `crates/ci/src/responder/device.rs`: module, `Device`, `Offer`, `ProfileChange`, `Config`, `ConfigError`
 - `crates/ci/src/responder/profiles.rs`: module, `Responder::set_profile`, `Responder::report_changes`
 - `crates/ci/src/rules.rs`: module, `Message::check_rules`, `RuleError`
 - `crates/ci/src/write.rs`: module, `Message::write`, `Message::write_to`, `Message::wire_len`
 - test `crates/ci/tests/alloc_gate.rs`: `reading_and_writing_every_message_does_not_allocate`
-- test `crates/ci/tests/conformance.rs`: module, `the_responder_passes_every_check_and_its_profiles_end_as_they_were`, `a_device_that_breaks_one_rule_fails_or_warns_on_that_rule_alone`
+- test `crates/ci/tests/conformance.rs`: module, `the_responder_passes_every_check_and_its_profiles_end_as_they_were`, `the_responder_passes_on_a_port_that_echoes`, `the_responder_passes_on_a_port_shared_with_another_device`, `a_device_that_breaks_one_rule_fails_or_warns_on_that_rule_alone`
 - test `crates/ci/tests/initiator.rs`: module, `the_initiator_finds_a_responder_and_asks_it_about_profiles`, `two_devices_that_reply_with_one_muid_get_an_invalidate_muid`
 - test `crates/ci/tests/messages.rs`: module, `every_message_round_trips_at_version_2`, `every_message_round_trips_at_version_1_without_version_2_s_fields`, `a_later_minor_version_is_read_and_its_extra_bytes_are_ignored`, `a_sub_id_that_midi_ci_does_not_define_reads_as_unknown`, `a_reserved_version_bit_is_refused_with_the_header`, `every_message_cut_short_anywhere_is_malformed`, `a_message_that_cannot_be_written_is_refused_and_writes_nothing`
 - test `crates/ci/tests/properties.rs`: module, `a_message_read_from_any_bytes_writes_back_and_reads_the_same`, `a_message_of_any_fields_reads_back_as_its_version_carries_it`
-- test `crates/ci/tests/responder.rs`: module, `a_profile_inquiry_at_the_function_block_gets_channels_then_groups_then_the_block`, `set_profile_on_and_off_change_the_device_and_report_it_to_every_device`, `a_profile_that_replaces_another_is_reported_after_the_other_is_reported_off`, `a_change_is_reported_only_after_a_profile_inquiry`, `a_reply_larger_than_the_initiator_takes_becomes_a_nak_until_it_is_forgotten`
+- test `crates/ci/tests/responder.rs`: module, `a_profile_inquiry_at_the_function_block_gets_channels_then_groups_then_the_block`, `set_profile_on_and_off_change_the_device_and_report_it_to_every_device`, `a_profile_that_replaces_another_is_reported_after_the_other_is_reported_off`, `a_change_that_the_device_makes_is_reported_at_the_next_tick`, `an_added_or_removed_profile_is_reported_as_such_only_after_a_profile_inquiry`, `a_reply_larger_than_the_initiator_takes_becomes_a_nak_at_the_exact_size`, `a_configuration_that_midi_ci_does_not_allow_is_refused`
 - test `crates/ci/tests/rules.rs`: module, `every_shared_message_follows_the_rules`
 
 ### D147. The profiles a plugin offers
