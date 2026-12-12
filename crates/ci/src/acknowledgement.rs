@@ -31,8 +31,8 @@ pub struct Acknowledgement<'a> {
     pub status: u8,
     /// Data for the status, such as the time to wait in units of 100 ms.
     pub status_data: u8,
-    /// Five bytes that say which transaction it answers: a profile's ID, or
-    /// a Property Exchange request's id and chunk.
+    /// Five bytes that identify the transaction, such as a profile's ID, or
+    /// a Property Exchange request's id and chunk number.
     pub details: [u8; 5],
     /// A message for a person, in 7-bit ASCII.
     pub text: &'a [u8],
@@ -63,16 +63,18 @@ pub mod ack {
 
 /// The status codes of a NAK (MIDI-CI's Table 16).
 ///
-/// Codes `0x00` to `0x1F` say not to try again, `0x20` to `0x3F` that
-/// something else should be done, and `0x40` to `0x5F` that trying again may
-/// work.
+/// MIDI-CI groups the codes. `0x00` to `0x1F` are failures that sending the
+/// message again won't fix, `0x20` to `0x3F` ask for something else to be
+/// done, and `0x40` to `0x5F` are failures that sending it again may fix.
+/// [`RESEND_CHUNK`](crate::nak::RESEND_CHUNK) is in the first group, though
+/// it asks for a chunk again.
 pub mod nak {
     /// A refusal with no reason given.
     pub const NAK: u8 = 0x00;
     /// The receiver doesn't support this MIDI-CI message.
     pub const MESSAGE_NOT_SUPPORTED: u8 = 0x01;
-    /// The receiver doesn't support this MIDI-CI version, which a reserved
-    /// bit of the version byte asks for.
+    /// The receiver doesn't support the message's MIDI-CI version, because
+    /// its version byte sets a reserved bit.
     pub const VERSION_NOT_SUPPORTED: u8 = 0x02;
     /// The channel, group or function block isn't in use.
     pub const ADDRESS_NOT_IN_USE: u8 = 0x03;
@@ -80,8 +82,8 @@ pub mod nak {
     pub const PROFILE_NOT_SUPPORTED: u8 = 0x04;
     /// Send the last chunk again, in Property Exchange's flow control.
     pub const RESEND_CHUNK: u8 = 0x12;
-    /// The transaction ends: status data 0 when the responder ends it, and 1
-    /// when the initiator does.
+    /// The transaction ends. The status data is 0 when the responder ends
+    /// it, and 1 when the initiator does.
     pub const TERMINATE: u8 = 0x20;
     /// Property Exchange chunks came out of order, which the receiver can't
     /// recover from.

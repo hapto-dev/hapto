@@ -1,11 +1,14 @@
 //! Where a MIDI-CI message goes.
 
-/// Where a MIDI-CI message goes: the Device ID byte of its header (MIDI-CI
-/// section 3.2).
+/// Where a MIDI-CI message goes, which is the Device ID byte of its header
+/// (MIDI-CI section 3.2).
 ///
 /// An inquiry's address is where it's going, and a reply's is where it comes
-/// from. Management messages and Property Exchange always go to the function
-/// block, and a profile goes where it plays.
+/// from. Discovery, Property Exchange and most of MIDI-CI's other messages go
+/// to the function block. Profile Configuration's messages go to the channel,
+/// group or function block that the profile is on.
+/// [`Message::check_rules`](crate::Message::check_rules) checks the address
+/// that each message allows.
 ///
 /// # Examples
 ///
@@ -29,8 +32,8 @@ pub enum Address {
 }
 
 impl Address {
-    /// Returns the address that a Device ID byte names, or `None` for one
-    /// that MIDI-CI reserves, `0x10` to `0x7D`.
+    /// Returns the address that a Device ID byte names, or `None` for any
+    /// other byte, such as the `0x10` to `0x7D` that MIDI-CI reserves.
     #[must_use]
     pub const fn from_byte(byte: u8) -> Option<Address> {
         match byte {

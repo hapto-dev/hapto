@@ -2851,6 +2851,20 @@ specifications found errors in them. Among them, M2-125 gives three lengths
 for its details reply, and M2-117 declares `requireId`, which M2-103 doesn't
 define.
 
+The message layer was built the same day. An audit by three reviewers, the
+same day, found that the version byte's reserved bits are bits 6 to 4, because
+MIDI-CI numbers a byte's bits from 1, so a version of `0x12` had read as valid.
+It found that writing refused a reserved version, which a conformance test
+needs to send, while nothing checked the address and the destination that
+each message allows. Writing now refuses only what the wire can't carry, and
+`Message::check_rules` reports the rest. The audit also found that a reply
+naming function block `0x7F` read back as naming none, that a new message type
+could be written as a header alone without the compiler noticing, that
+`Extend<u8>` suits no buffer of fixed size, and that nine deliberately broken
+versions of the code still passed the tests. A function block of `0x7F` is now
+refused, the writer matches every message exhaustively, `write_to` writes into
+a slice, and tests pin each of the nine.
+
 ### D147. The profiles a plugin offers
 
 [The decision](decisions.md#d147-the-profiles-a-plugin-offers)

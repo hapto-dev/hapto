@@ -18,11 +18,12 @@
 //!   fields.
 //! - [`ReportKinds`], with the values in [`report`], Process Inquiry's.
 //!
-//! The crate follows MIDI-CI's rules for versions (section 5.3). A message
-//! keeps the version it came with, a field that version 2 added is read only
-//! from a message of version 2 or later, and bytes after the fields that the
-//! crate knows are ignored. Reading borrows the SysEx's bytes and allocates
-//! nothing, and nothing in the crate panics on what it reads. It builds
+//! A message keeps the version it came with, and its fields are that
+//! version's, as [`Body`] says. Reading is lenient, so that a responder can
+//! answer what it can, and [`Message::check_rules`] checks a message against
+//! the rules of MIDI-CI that its bytes don't enforce, such as which address
+//! each message allows. Reading borrows the SysEx's bytes and allocates
+//! nothing, and no input makes the crate panic. It builds
 //! without `std` and depends on nothing, so a device's firmware can use it as
 //! a plugin does.
 //!
@@ -33,8 +34,8 @@
 //! ```
 //! use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
 //!
-//! let daw = Muid::random(0x5EED_0001);
-//! let piano = Muid::random(0x5EED_0002);
+//! let daw = Muid::from_random(0x5EED_0001);
+//! let piano = Muid::from_random(0x5EED_0002);
 //! let research = |model| Identity { manufacturer: [0x7D, 0, 0], family: 1, model, revision: [0, 1, 0, 0] };
 //!
 //! let asked = Discovery { identity: research(1), categories: Categories::PROFILES, max_sysex: 8192, output_path: 0 };
@@ -81,6 +82,7 @@ mod process;
 mod profile;
 mod property;
 mod read;
+mod rules;
 mod write;
 
 pub use acknowledgement::{Acknowledgement, ack, nak};
@@ -91,3 +93,4 @@ pub use muid::Muid;
 pub use process::{ReportKinds, report};
 pub use profile::{ProfileId, ProfileIds, ProfileIter};
 pub use property::{PropertyCapabilities, PropertyChunk};
+pub use rules::RuleError;

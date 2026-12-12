@@ -18,11 +18,18 @@
 /// # Examples
 ///
 /// ```
-/// use hapto_ci::ReportKinds;
+/// use hapto_ci::{Address, Body, Message, Muid, ReportKinds, report};
 ///
-/// // A piano's report: its controllers and the keys held.
-/// let piano = ReportKinds { system: 0, channel: 0b0000_0110, note: 0b0000_1001 };
-/// assert_eq!(piano.note & 1, 1);
+/// // Ask a piano for its control changes, registered controllers, keys held
+/// // and their per-note controllers.
+/// let kinds = ReportKinds { system: 0, channel: 0b0000_0110, note: 0b0000_1001 };
+/// let ask = Body::ReportInquiry { control: report::CHANGED, kinds };
+/// let inquiry = Message::new(0, Address::Channel(0), Muid::from_random(1), Muid::from_random(2), ask);
+/// let mut bytes = Vec::new();
+/// inquiry.write(&mut bytes)?;
+/// // A reserved byte sits between the system and the channel bitmaps.
+/// assert_eq!(&bytes[13..], &[0x01, 0x00, 0x00, 0x06, 0x09]);
+/// # Ok::<(), hapto_ci::WriteError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct ReportKinds {
@@ -43,6 +50,7 @@ pub mod report {
     /// Only what differs from the defaults: controllers away from their
     /// defaults, the notes held, and per-note controllers away from theirs.
     pub const CHANGED: u8 = 0x01;
-    /// Everything that the kinds ask for.
+    /// Every kind of message that the inquiry's
+    /// [`ReportKinds`](crate::ReportKinds) names.
     pub const FULL: u8 = 0x7F;
 }

@@ -42,26 +42,27 @@ impl Muid {
         }
     }
 
-    /// Returns a MUID made from 32 random bits, which is never reserved or
-    /// the broadcast MUID.
+    /// Returns a MUID made from the low 28 bits of `bits`, moved out of the
+    /// reserved range and off the broadcast MUID.
     ///
-    /// The bits come from the device's own source of randomness, such as the
-    /// `getrandom` crate, so that two devices that start together take
-    /// different MUIDs.
+    /// The caller takes `bits` from a source of randomness, such as the
+    /// `getrandom` crate, because MIDI-CI asks each device for a random MUID,
+    /// so that two devices that start together take different ones.
     ///
     /// # Examples
     ///
     /// ```
     /// use hapto_ci::Muid;
     ///
-    /// let muid = Muid::random(0xFFFF_FFFF);
+    /// let muid = Muid::from_random(0xFFFF_FFFF);
     /// assert!(!muid.is_reserved() && !muid.is_broadcast());
     /// ```
     #[must_use]
-    pub const fn random(bits: u32) -> Muid {
+    pub const fn from_random(bits: u32) -> Muid {
         let value = bits & Self::MAX;
-        // The 256 values past the reserved floor fold down below it, which
-        // makes 256 MUIDs twice as likely and costs nothing that matters.
+        // The 256 values from the reserved floor up fold down below it, which
+        // makes those 256 MUIDs twice as likely. The bias is too small to
+        // change the chance of a collision.
         if value >= Self::RESERVED {
             Muid(value.wrapping_sub(0x100))
         } else {

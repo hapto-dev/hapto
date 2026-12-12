@@ -1,6 +1,8 @@
 //! The five bytes that name a profile, and lists of them.
 
 use core::fmt;
+use core::hash::{Hash, Hasher};
+use core::iter::FusedIterator;
 use core::slice::Iter;
 
 /// The five bytes that name a MIDI-CI profile (the profiles' common rules,
@@ -146,6 +148,17 @@ impl PartialEq for ProfileIds<'_> {
 
 impl Eq for ProfileIds<'_> {}
 
+// Hashes the IDs themselves, as equality compares them, so a list read from
+// the wire and one from a slice hash the same.
+impl Hash for ProfileIds<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.len().hash(state);
+        for id in self.iter() {
+            id.hash(state);
+        }
+    }
+}
+
 impl fmt::Debug for ProfileIds<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
@@ -200,4 +213,15 @@ impl Iterator for ProfileIter<'_> {
     }
 }
 
+impl DoubleEndedIterator for ProfileIter<'_> {
+    fn next_back(&mut self) -> Option<ProfileId> {
+        match &mut self.0 {
+            IterInner::Wire(chunks) => chunks.next_back().copied().map(ProfileId),
+            IterInner::Slice(ids) => ids.next_back().copied(),
+        }
+    }
+}
+
 impl ExactSizeIterator for ProfileIter<'_> {}
+
+impl FusedIterator for ProfileIter<'_> {}

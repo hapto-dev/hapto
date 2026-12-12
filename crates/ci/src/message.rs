@@ -8,8 +8,8 @@ use crate::{
     PropertyCapabilities, PropertyChunk, ReportKinds,
 };
 
-/// The MIDI-CI version that this crate writes in a message it makes, `0x02`
-/// for MIDI-CI v1.2.
+/// The MIDI-CI version that [`Message::new`] gives a message, `0x02` for
+/// MIDI-CI v1.2.
 pub const VERSION: u8 = 0x02;
 
 /// What a device announces in a Discovery and in the reply to one (MIDI-CI
@@ -20,27 +20,32 @@ pub const VERSION: u8 = 0x02;
 /// ```
 /// use hapto_ci::{Categories, Discovery, Identity};
 ///
+/// use hapto_ci::{Address, Body, Message, Muid};
+///
 /// let piano = Discovery {
 ///     identity: Identity { manufacturer: [0x7D, 0, 0], family: 1, model: 1, revision: [0, 1, 0, 0] },
 ///     categories: Categories::PROFILES,
 ///     max_sysex: 8192,
 ///     output_path: 0,
 /// };
-/// assert!(piano.max_sysex >= 512);
+/// let discovery = Message::new(0, Address::FunctionBlock, Muid::from_random(1), Muid::BROADCAST, Body::Discovery(piano));
+/// // 32 bytes with the F0 and the F7, as MIDI-CI counts a Discovery.
+/// assert_eq!(discovery.wire_len()? + 2, 32);
+/// # Ok::<(), hapto_ci::WriteError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Discovery {
     /// Who the device is.
     pub identity: Identity,
-    /// The categories it answers.
+    /// The categories that the device supports.
     pub categories: Categories,
     /// The largest SysEx that it takes, in bytes, up to 28 bits. MIDI-CI asks
-    /// for at least 128, and at least 512 from a device that answers profiles
-    /// or Property Exchange.
+    /// for at least 128, and at least 512 from a device that supports
+    /// profiles or Property Exchange. [`Message::wire_len`] says how a sender
+    /// compares a message with it.
     pub max_sysex: u32,
-    /// Which of the initiator's outputs the Discovery went out on, or 0 when
-    /// it has one, which the reply repeats. It came with MIDI-CI version 2, so
-    /// a version 1 message reads it as 0.
+    /// The initiator's output path, which the reply repeats. An initiator
+    /// with one output sends 0. Version 2 added it.
     pub output_path: u8,
 }
 
@@ -66,9 +71,10 @@ pub struct Discovery {
 /// assert_eq!(Message::read(0, &bytes)?, inquiry);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Message<'a> {
-    /// The UMP group, 0 to 15.
+    /// The UMP group, 0 to 15. The bytes don't carry it, so neither reading
+    /// nor writing checks it.
     pub group: u8,
     /// Where the message goes, or where a reply comes from.
     pub address: Address,
@@ -116,16 +122,26 @@ impl<'a> Message<'a> {
     }
 }
 
-/// A MIDI-CI message's header, which a responder answers a message with even
-/// when it can't read the rest.
+/// A MIDI-CI message's header, with the same fields as [`Message`].
+///
+/// [`ReadError::Version`] and [`ReadError::Malformed`] carry it, so that a
+/// responder can send a NAK to a message whose body it can't read.
 ///
 /// # Examples
 ///
 /// ```
-/// use hapto_ci::{Address, Body, Message, Muid};
+/// use hapto_ci::{Acknowledgement, Address, Body, Message, ReadError, nak};
 ///
-/// let inquiry = Message::new(0, Address::FunctionBlock, Muid::random(7), Muid::BROADCAST, Body::ProcessCapabilities);
-/// assert_eq!(inquiry.header().sub_id, 0x40);
+/// // A Profile Details Inquiry cut off before its target.
+/// let bytes = [0x7E, 0x00, 0x0D, 0x28, 0x02, 1, 2, 3, 4, 5, 6, 7, 8, 0x7E, 0x20, 0x00, 0x01, 0x01];
+/// let Err(ReadError::Malformed(header)) = Message::read(0, &bytes) else {
+///     return Err("not malformed".into());
+/// };
+/// // The NAK goes back to the sender, from the address the inquiry went to.
+/// let refusal = Acknowledgement { original: header.sub_id, status: nak::MALFORMED, ..Default::default() };
+/// let reply = Message::new(header.group, header.address, header.destination, header.source, Body::Nak(refusal));
+/// assert_eq!(reply.address, Address::Channel(0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Header {
@@ -146,8 +162,11 @@ pub struct Header {
 /// What a MIDI-CI message says, one variant for each Sub-ID#2 of MIDI-CI's
 /// Appendix E.
 ///
-/// A field that MIDI-CI version 2 added reads as 0 from a version 1 message,
-/// and is written only into a message of version 2 or later.
+/// A message's fields are those of its version. A field that MIDI-CI
+/// version 2 added reads as 0, or as `None` for a Reply to Discovery's
+/// function block, from a message of an earlier version, and a message of an
+/// earlier version is written without it, so its value isn't checked either.
+/// Bytes after the last field are ignored when a message is read.
 ///
 /// # Examples
 ///
@@ -158,7 +177,7 @@ pub struct Header {
 /// let on = Body::SetProfileOn { profile: piano, channels: 1 };
 /// assert_eq!(on.sub_id(), 0x22);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Body<'a> {
     /// Discovery (`0x70`), which an initiator broadcasts to find devices.
@@ -167,18 +186,19 @@ pub enum Body<'a> {
     DiscoveryReply {
         /// What the device announces.
         device: Discovery,
-        /// The function block that answers, or `None` when the device names
-        /// none. It came with version 2.
+        /// The function block that answers, 0 to 31, or `None` when the
+        /// device names none. Version 2 added it.
         function_block: Option<u8>,
     },
     /// Inquiry: Endpoint Information (`0x72`).
     EndpointInquiry {
-        /// What is asked for: `0x00` for the product instance id.
+        /// The information asked for, such as `0x00` for the product
+        /// instance id.
         status: u8,
     },
     /// Reply to Endpoint Information (`0x73`).
     EndpointReply {
-        /// What is answered, as the inquiry asked.
+        /// The inquiry's status, repeated.
         status: u8,
         /// The answer, such as the product instance id in ASCII.
         data: &'a [u8],
@@ -199,16 +219,17 @@ pub enum Body<'a> {
     ProfileReply {
         /// The profiles that are on at the address.
         enabled: ProfileIds<'a>,
-        /// The profiles that the device supports there but are off.
+        /// The profiles that the device supports at the address but that are
+        /// off.
         disabled: ProfileIds<'a>,
     },
     /// Set Profile On (`0x22`).
     SetProfileOn {
         /// The profile.
         profile: ProfileId,
-        /// How many channels a multi-channel profile asks for, its manager
-        /// channel included, or 0 at a group or a function block. It came
-        /// with version 2.
+        /// The number of channels to turn a multi-channel profile on for,
+        /// its manager channel included, or 0 at a group or a function block.
+        /// Version 2 added it.
         channels: u16,
     },
     /// Set Profile Off (`0x23`).
@@ -220,8 +241,8 @@ pub enum Body<'a> {
     ProfileEnabled {
         /// The profile.
         profile: ProfileId,
-        /// How many channels it's on, or 0 at a group or a function block. It
-        /// came with version 2.
+        /// How many channels it's on, or 0 at a group or a function block.
+        /// Version 2 added it.
         channels: u16,
     },
     /// Profile Disabled Report (`0x25`), sent to every device.
@@ -229,7 +250,7 @@ pub enum Body<'a> {
         /// The profile.
         profile: ProfileId,
         /// How many channels it was on, or 0 at a group or a function block.
-        /// It came with version 2.
+        /// Version 2 added it.
         channels: u16,
     },
     /// Profile Added Report (`0x26`), sent to every device.
@@ -246,15 +267,15 @@ pub enum Body<'a> {
     DetailsInquiry {
         /// The profile.
         profile: ProfileId,
-        /// What is asked: `0x00` to `0x3F` are MIDI-CI's own, and `0x40` to
-        /// `0x7F` the profile's.
+        /// The details asked for. MIDI-CI defines targets `0x00` to `0x3F`,
+        /// and the profile defines `0x40` to `0x7F`.
         target: u8,
     },
     /// Reply to Profile Details Inquiry (`0x29`).
     DetailsReply {
         /// The profile.
         profile: ProfileId,
-        /// What is answered, as the inquiry asked.
+        /// The inquiry's target, repeated.
         target: u8,
         /// The answer, as the target defines it.
         data: &'a [u8],
@@ -282,8 +303,8 @@ pub enum Body<'a> {
     Subscription(PropertyChunk<'a>),
     /// Reply to Subscription (`0x39`).
     SubscriptionReply(PropertyChunk<'a>),
-    /// Notify (`0x3F`), which MIDI-CI v1.2 keeps only to read from older
-    /// devices.
+    /// Notify (`0x3F`), which MIDI-CI v1.2 asks devices to act on but not to
+    /// send, because ACK and NAK replaced it.
     Notify(PropertyChunk<'a>),
     /// Inquiry: Process Inquiry Capabilities (`0x40`).
     ProcessCapabilities,
@@ -304,8 +325,14 @@ pub enum Body<'a> {
     ReportReply(ReportKinds),
     /// End of MIDI Message Report (`0x44`).
     ReportEnd,
-    /// A Sub-ID#2 that MIDI-CI v1.2 doesn't define, such as the deprecated
-    /// Protocol Negotiation's, which a responder answers with NAK `0x01`.
+    /// A Sub-ID#2 that MIDI-CI v1.2 doesn't define, such as one of the
+    /// deprecated Protocol Negotiation messages. A responder replies to it with
+    /// a [`nak::MESSAGE_NOT_SUPPORTED`](crate::nak::MESSAGE_NOT_SUPPORTED)
+    /// NAK.
+    ///
+    /// It writes its Sub-ID#2 and its bytes as they are. With a Sub-ID#2 that
+    /// MIDI-CI defines, its bytes read as that message, which a test can use
+    /// to send a malformed one, and which [`Message::check_rules`] reports.
     Unknown {
         /// Its Sub-ID#2.
         sub_id: u8,
@@ -394,9 +421,11 @@ impl Body<'_> {
 
 /// Why a SysEx isn't a MIDI-CI message that can be read.
 ///
-/// A responder answers [`ReadError::Version`] with NAK `0x02` and
-/// [`ReadError::Malformed`] with NAK `0x41`, from the header that each
-/// carries. It ignores the others, because it can't tell who sent them.
+/// A responder replies to [`ReadError::Version`] with a
+/// [`nak::VERSION_NOT_SUPPORTED`](crate::nak::VERSION_NOT_SUPPORTED) NAK and to
+/// [`ReadError::Malformed`] with a [`nak::MALFORMED`](crate::nak::MALFORMED)
+/// one, from the header that each carries. It ignores the other errors,
+/// because they come before the sender's MUID.
 ///
 /// # Examples
 ///
@@ -411,7 +440,8 @@ impl Body<'_> {
 pub enum ReadError {
     /// A byte has its top bit set, which no SysEx data byte may.
     NotSevenBit,
-    /// It isn't MIDI-CI: it doesn't start with `7E`, a Device ID and `0D`.
+    /// It isn't MIDI-CI, because it doesn't start with `7E`, a Device ID and
+    /// `0D`.
     NotCi,
     /// Its Device ID is one that MIDI-CI reserves, `0x10` to `0x7D`.
     Address(u8),
@@ -447,14 +477,18 @@ impl fmt::Display for ReadError {
 
 impl core::error::Error for ReadError {}
 
-/// Why a message can't be written.
+/// Why a message's bytes can't be written.
+///
+/// It covers only what the wire can't carry. The rules of MIDI-CI that a
+/// message can break and still be written are
+/// [`RuleError`](crate::RuleError)'s.
 ///
 /// # Examples
 ///
 /// ```
 /// use hapto_ci::{Address, Body, Message, Muid, WriteError};
 ///
-/// let me = Muid::random(1);
+/// let me = Muid::from_random(1);
 /// let past = Message::new(0, Address::Channel(16), me, Muid::BROADCAST, Body::ProfileInquiry);
 /// assert_eq!(past.write(&mut Vec::new()), Err(WriteError::Address));
 /// ```
@@ -468,8 +502,11 @@ pub enum WriteError {
     TooLong,
     /// A channel past 15.
     Address,
-    /// The version sets a bit that MIDI-CI reserves.
-    Version,
+    /// A Reply to Discovery that names function block `0x7F`, which the wire
+    /// reads as none.
+    FunctionBlock,
+    /// The buffer given to [`Message::write_to`] is shorter than the message.
+    NoRoom,
 }
 
 impl fmt::Display for WriteError {
@@ -478,7 +515,8 @@ impl fmt::Display for WriteError {
             WriteError::NotSevenBit => "a byte has its top bit set",
             WriteError::TooLong => "a value or a length is wider than its field",
             WriteError::Address => "a channel past 15",
-            WriteError::Version => "the version sets a reserved bit",
+            WriteError::FunctionBlock => "function block 0x7F, which reads as none",
+            WriteError::NoRoom => "the buffer is shorter than the message",
         })
     }
 }

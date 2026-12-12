@@ -242,9 +242,11 @@ target named `alloc_gate` (`tests/alloc_gate.rs`): `hapto-host`, `hapto-learn`,
 `hapto-standalone`, and the example EQ, gain and synth. `hapto-testkit` has one
 too, which checks the gate itself, and so does `hapto-bridge`, whose tick runs
 on every main-thread tick of an open editor and allocates nothing while nothing
-moved. `hapto-standalone`'s audio path is private to the crate, so its gate
-reaches it through `hapto_standalone::gate`, a hidden module open to the gate
-alone. On macOS, `hapto-host`'s gate also renders through the Audio Units
+moved. So does `hapto-ci`, whose reading allocates nothing, so that a device's
+firmware without an allocator can use it. `hapto-standalone`'s audio path is
+private to the crate, so its gate reaches it through `hapto_standalone::gate`,
+a hidden module open to the gate alone. On macOS, `hapto-host`'s gate also
+renders through the Audio Units
 exporter with `hapto_host::au::TestHost`, as AudioToolbox calls it, into an
 `Output` made before the gate, so the test host's render allocates nothing
 either. Each:

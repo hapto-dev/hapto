@@ -1,14 +1,20 @@
 //! Property tests of reading and writing:
-//! - Any bytes after a MIDI-CI header either read or are refused, and what
-//!   reads writes back and reads again as the same message.
-//! - A message built from any 7-bit fields writes and reads back unchanged.
-//! - A random MUID is never reserved or the broadcast MUID.
+//! - Any bytes after a MIDI-CI header are either read or refused, and a
+//!   message that is read writes bytes that read back as the same message.
+//! - A message of any kind, built from any fields that fit the wire, at any
+//!   address and to any destination, reads back as itself at version 2 or
+//!   later, and without version 2's fields at versions 0 and 1.
+//! - A MUID made from random bits is never reserved or the broadcast MUID.
 
 use hapto_ci::{
     Acknowledgement, Address, Body, Categories, Discovery, Identity, Message, Muid, ProfileId,
     ProfileIds, PropertyCapabilities, PropertyChunk, ReportKinds,
 };
 use proptest::prelude::*;
+
+mod common;
+
+use common::without_v2;
 
 /// A 7-bit byte.
 fn seven_bit() -> impl Strategy<Value = u8> {
@@ -88,7 +94,7 @@ fn body<'a>(fields: &'a Fields, ids: &'a [ProfileId]) -> Body<'a> {
             model: f.wide,
             revision: f.details[..4].try_into().unwrap(),
         },
-        categories: Categories::from_bits(f.a),
+        categories: Categories::from_bits(f.a).unwrap(),
         max_sysex: f.size,
         output_path: f.b,
     };
@@ -129,7 +135,7 @@ fn body<'a>(fields: &'a Fields, ids: &'a [ProfileId]) -> Body<'a> {
         },
         4 => Body::Ack(acknowledgement),
         5 => Body::InvalidateMuid {
-            target: Muid::random(f.size),
+            target: Muid::from_random(f.size),
         },
         6 => Body::Nak(acknowledgement),
         7 => Body::ProfileInquiry,
@@ -204,9 +210,9 @@ fn body<'a>(fields: &'a Fields, ids: &'a [ProfileId]) -> Body<'a> {
 
 proptest! {
     #[test]
-    fn whatever_reads_writes_back_and_reads_the_same(
+    fn a_message_read_from_any_bytes_writes_back_and_reads_the_same(
         sub_id in seven_bit(),
-        version in prop::sample::select(vec![0x00u8, 0x01, 0x02, 0x03, 0x1F]),
+        version in prop::sample::select(vec![0x00u8, 0x01, 0x02, 0x03, 0x0F]),
         device in prop::sample::select(vec![0x00u8, 0x0F, 0x7E, 0x7F]),
         body in data(64),
     ) {
@@ -221,30 +227,38 @@ proptest! {
     }
 
     #[test]
-    fn a_message_of_any_fields_round_trips(
+    fn a_message_of_any_fields_reads_back_as_its_version_carries_it(
         fields in fields(),
-        version in prop::sample::select(vec![0x02u8, 0x03, 0x1F]),
-        channel in 0u8..16,
+        version in prop::sample::select(vec![0x00u8, 0x01, 0x02, 0x03, 0x0F]),
+        address in prop::sample::select(vec![
+            Address::Channel(0),
+            Address::Channel(15),
+            Address::Group,
+            Address::FunctionBlock,
+        ]),
+        source in any::<u32>(),
+        destination in any::<u32>(),
     ) {
         let ids: Vec<ProfileId> = fields.ids.iter().copied().map(ProfileId).collect();
         let body = body(&fields, &ids);
         let sent = Message {
-            group: channel,
-            address: Address::Channel(channel),
+            group: 3,
+            address,
             version,
-            source: Muid::random(u32::from(fields.wide)),
-            destination: Muid::BROADCAST,
+            source: Muid::from_random(source),
+            destination: Muid::new(destination & 0x0FFF_FFFF).unwrap(),
             body,
         };
         let mut out = Vec::new();
         sent.write(&mut out).unwrap();
         prop_assert_eq!(out.len(), sent.wire_len().unwrap());
-        prop_assert_eq!(Message::read(channel, &out).unwrap(), sent);
+        let expected = if version >= 2 { body } else { without_v2(body) };
+        prop_assert_eq!(Message::read(3, &out).unwrap(), Message { body: expected, ..sent });
     }
 
     #[test]
-    fn a_random_muid_is_never_reserved_or_broadcast(bits in any::<u32>()) {
-        let muid = Muid::random(bits);
+    fn a_muid_from_random_bits_is_never_reserved_or_broadcast(bits in any::<u32>()) {
+        let muid = Muid::from_random(bits);
         prop_assert!(!muid.is_reserved() && !muid.is_broadcast());
         prop_assert_eq!(Muid::from_bytes(muid.to_bytes()), Some(muid));
     }

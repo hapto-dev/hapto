@@ -1,10 +1,13 @@
 //! Reading a message from a SysEx's bytes.
 //!
-//! Each field reads through a [`Reader`], which returns `None` once the bytes
+//! Each field is read through a [`Reader`], which returns `None` once the bytes
 //! run out, so a body that is shorter than its fields reads as malformed and
-//! nothing indexes past the end. A field that a later MIDI-CI version added is
-//! read only from a message of that version, and bytes after the last known
-//! field are ignored, as MIDI-CI's section 5.3 asks.
+//! nothing indexes past the end. Bytes after the last field that the crate
+//! knows are ignored. MIDI-CI's section 5.3 asks that of a message from a
+//! later version, and the crate allows it at every version, so that a
+//! responder can answer a device that pads its messages. A conformance check
+//! finds the padding by comparing a message's length with its
+//! [`wire_len`](Message::wire_len).
 
 use crate::message::sub;
 use crate::{
@@ -16,10 +19,11 @@ use crate::{
 pub(crate) const UNIVERSAL: u8 = 0x7E;
 /// The Sub-ID#1 of every MIDI-CI message.
 pub(crate) const MIDI_CI: u8 = 0x0D;
-/// The version bits that MIDI-CI reserves for later major versions. Bit 7 is
-/// the SysEx status bit, which no data byte sets, so bits 6 and 5 are what
-/// MIDI-CI's section 5.2.1 reserves.
-pub(crate) const RESERVED_VERSION_BITS: u8 = 0x60;
+/// The version bits that MIDI-CI reserves for later major versions. MIDI-CI
+/// numbers a byte's bits from 1, so the bits 7 to 5 that its section 5.2.1
+/// reserves are bits 6 to 4 here, and bits 3 to 0 hold the minor version.
+/// The top bit is the SysEx status bit, which no data byte sets.
+pub(crate) const RESERVED_VERSION_BITS: u8 = 0x70;
 
 /// A cursor over a message's bytes.
 struct Reader<'a> {
@@ -76,17 +80,24 @@ impl<'a> Reader<'a> {
 }
 
 impl<'a> Message<'a> {
-    /// Reads a MIDI-CI message from a SysEx's bytes, without its `F0` and
-    /// `F7`, which came on UMP group `group`.
+    /// Reads a MIDI-CI message that came on UMP group `group` from a SysEx's
+    /// bytes, given without the `F0` and the `F7`.
     ///
-    /// The message borrows `sysex`, and reading allocates nothing. A field
-    /// that MIDI-CI version 2 added is read only from a message of version 2
-    /// or later, and bytes after the fields that this crate knows are
-    /// ignored, so a message of a later minor version reads.
+    /// The message borrows `sysex`, and reading allocates nothing. It reads
+    /// the fields of the message's own version, as [`Body`] says, and ignores
+    /// bytes after them. Reading is lenient about what MIDI-CI allows, such as
+    /// a message's address, so that a responder can answer what it can, and
+    /// [`Message::check_rules`] checks those rules.
     ///
     /// # Errors
     ///
-    /// [`ReadError`] says why the bytes aren't a message that can be read.
+    /// - [`ReadError::NotSevenBit`] when a byte has its top bit set.
+    /// - [`ReadError::NotCi`] when the bytes don't start as a MIDI-CI message.
+    /// - [`ReadError::Address`] when the Device ID is a reserved one.
+    /// - [`ReadError::ShortHeader`] when the bytes end inside the header.
+    /// - [`ReadError::Version`] when the version sets a reserved bit.
+    /// - [`ReadError::Malformed`] when the bytes end before the body's last
+    ///   field.
     ///
     /// # Examples
     ///
@@ -206,7 +217,7 @@ fn discovery(v2: bool, reader: &mut Reader<'_>) -> Option<Discovery> {
     };
     Some(Discovery {
         identity,
-        categories: Categories::from_bits(reader.byte()?),
+        categories: Categories::from_bits(reader.byte()?)?,
         max_sysex: reader.bits28()?,
         output_path: if v2 { reader.byte()? } else { 0 },
     })

@@ -1,11 +1,12 @@
 //! Writing a message's bytes.
 //!
-//! A message is emitted twice through a [`Sink`]: first into a [`Check`],
-//! which counts its bytes and finds the first field that can't be written,
-//! then, if none, into the caller's buffer. So a message that can't be
-//! written leaves nothing half written.
+//! [`Message::write`] emits a message twice through a [`Sink`]. The first
+//! pass goes into a [`Check`], which counts the bytes and keeps the first
+//! field that can't be written. The second goes into the caller's buffer only
+//! if there is none, so a message that can't be written leaves the buffer as
+//! it was.
 
-use crate::read::{MIDI_CI, RESERVED_VERSION_BITS, UNIVERSAL};
+use crate::read::{MIDI_CI, UNIVERSAL};
 use crate::{
     Acknowledgement, Body, Discovery, Message, ProfileId, ProfileIds, PropertyCapabilities,
     PropertyChunk, ReportKinds, WriteError,
@@ -39,7 +40,7 @@ impl Sink for Check {
     }
 }
 
-/// The caller's buffer, which takes a message that [`Check`] passed.
+/// A collection that takes a message that [`Check`] passed.
 struct Out<'o, E>(&'o mut E);
 
 impl<E: Extend<u8>> Sink for Out<'_, E> {
@@ -50,19 +51,38 @@ impl<E: Extend<u8>> Sink for Out<'_, E> {
     fn fail(&mut self, _: WriteError) {}
 }
 
+/// A slice with room for a message that [`Check`] passed.
+struct Slice<'o> {
+    out: core::slice::IterMut<'o, u8>,
+}
+
+impl Sink for Slice<'_> {
+    fn put(&mut self, byte: u8) {
+        if let Some(slot) = self.out.next() {
+            *slot = byte;
+        }
+    }
+
+    fn fail(&mut self, _: WriteError) {}
+}
+
 impl Message<'_> {
     /// Writes the message's bytes into `out`, without the SysEx's `F0` and
     /// `F7`.
     ///
-    /// A field that MIDI-CI version 2 added is written only into a message of
-    /// version 2 or later. `out` is a `Vec<u8>` or any other collection of
-    /// bytes, and it gets nothing when the message can't be written.
+    /// `out` is a `Vec<u8>` or any other collection that grows, and it gets
+    /// nothing when the message can't be written. A collection of fixed size
+    /// that can't grow may panic when it's full, so write into one of those
+    /// with [`Message::write_to`].
+    ///
+    /// A message of version 2 or later that this writes reads back as itself,
+    /// except [`Body::Unknown`], whose bytes read as whatever message they
+    /// are. What MIDI-CI allows beyond what fits the wire is
+    /// [`Message::check_rules`]'s to check.
     ///
     /// # Errors
     ///
-    /// [`WriteError`] says which field can't be written: a byte with its top
-    /// bit set, a value or a length wider than its field, a channel past 15,
-    /// or a version that sets a reserved bit.
+    /// [`WriteError`] says which field can't be written.
     ///
     /// # Examples
     ///
@@ -83,9 +103,43 @@ impl Message<'_> {
         Ok(())
     }
 
+    /// Writes the message's bytes into the start of `out`, without the
+    /// SysEx's `F0` and `F7`, and returns how many it wrote.
+    ///
+    /// It's [`Message::write`] for a buffer of fixed size, such as a device's
+    /// own, and it writes nothing when the message doesn't fit.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::NoRoom`] when `out` is shorter than the message, and the
+    /// other [`WriteError`]s as [`Message::write`] returns them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_ci::{Address, Body, Message, Muid, WriteError};
+    ///
+    /// let inquiry = Message::new(0, Address::FunctionBlock, Muid::from_random(1), Muid::from_random(2), Body::ProcessCapabilities);
+    /// let mut buffer = [0; 64];
+    /// let len = inquiry.write_to(&mut buffer)?;
+    /// assert_eq!(Message::read(0, &buffer[..len])?, inquiry);
+    /// assert_eq!(inquiry.write_to(&mut [0; 8]), Err(WriteError::NoRoom));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn write_to(&self, out: &mut [u8]) -> Result<usize, WriteError> {
+        let len = self.wire_len()?;
+        let out = out.get_mut(..len).ok_or(WriteError::NoRoom)?;
+        self.emit(&mut Slice {
+            out: out.iter_mut(),
+        });
+        Ok(len)
+    }
+
     /// Returns how many bytes [`Message::write`] writes, without the SysEx's
-    /// `F0` and `F7`, which a sender compares with the receiver's largest
-    /// SysEx.
+    /// `F0` and `F7`.
+    ///
+    /// MIDI-CI counts a message's size with its `F0` and `F7`, so a sender
+    /// compares this length plus 2 with the receiver's largest SysEx.
     ///
     /// # Errors
     ///
@@ -111,51 +165,44 @@ impl Message<'_> {
         }
         sink.put(MIDI_CI);
         sink.put(self.body.sub_id());
-        if self.version & RESERVED_VERSION_BITS != 0 {
-            sink.fail(WriteError::Version);
-        }
         sink.put(self.version);
         bytes(sink, &self.source.to_bytes());
         bytes(sink, &self.destination.to_bytes());
-        let v2 = self.version >= 2;
-        match &self.body {
-            Body::Discovery(device) => discovery(sink, device, v2),
-            Body::DiscoveryReply {
-                device,
-                function_block,
-            } => {
-                discovery(sink, device, v2);
-                if v2 {
-                    sink.put(function_block.unwrap_or(0x7F));
-                }
-            }
-            Body::EndpointInquiry { status } => sink.put(*status),
-            Body::EndpointReply { status, data } => {
-                sink.put(*status);
-                slice14(sink, data);
-            }
-            Body::Ack(acknowledgement) => ack(sink, acknowledgement),
-            Body::InvalidateMuid { target } => bytes(sink, &target.to_bytes()),
-            // A version 1 NAK has no fields.
-            Body::Nak(acknowledgement) if v2 => ack(sink, acknowledgement),
-            Body::Nak(_) => {}
-            Body::Unknown { data, .. } => bytes(sink, data),
-            // Each part of MIDI-CI emits its own messages, and the three
-            // cover every other variant.
-            body => {
-                if !profile_body(sink, body, v2) && !property_body(sink, body, v2) {
-                    process_body(sink, body);
-                }
-            }
-        }
+        body(sink, &self.body, self.version >= 2);
     }
 }
 
-/// Emits the body of a Profile Configuration message, and returns `false`
-/// for another message.
-fn profile_body(sink: &mut impl Sink, body: &Body<'_>, v2: bool) -> bool {
+/// Emits a body, with version 2's fields when `v2` is set.
+fn body(sink: &mut impl Sink, body: &Body<'_>, v2: bool) {
     match body {
-        Body::ProfileInquiry => {}
+        Body::Discovery(device) => discovery(sink, device, v2),
+        Body::DiscoveryReply {
+            device,
+            function_block,
+        } => {
+            discovery(sink, device, v2);
+            if v2 {
+                match function_block {
+                    Some(0x7F) => sink.fail(WriteError::FunctionBlock),
+                    Some(block) => sink.put(*block),
+                    None => sink.put(0x7F),
+                }
+            }
+        }
+        Body::EndpointInquiry { status } => sink.put(*status),
+        Body::EndpointReply { status, data } => {
+            sink.put(*status);
+            slice14(sink, data);
+        }
+        Body::Ack(acknowledgement) => ack(sink, acknowledgement),
+        Body::InvalidateMuid { target } => bytes(sink, &target.to_bytes()),
+        // A version 1 NAK has no fields.
+        Body::Nak(acknowledgement) => {
+            if v2 {
+                ack(sink, acknowledgement);
+            }
+        }
+        Body::ProfileInquiry | Body::ProcessCapabilities | Body::ReportEnd => {}
         Body::ProfileReply { enabled, disabled } => {
             profile_ids(sink, enabled);
             profile_ids(sink, disabled);
@@ -196,14 +243,6 @@ fn profile_body(sink: &mut impl Sink, body: &Body<'_>, v2: bool) -> bool {
             len28(sink, data.len());
             bytes(sink, data);
         }
-        _ => return false,
-    }
-    true
-}
-
-/// Emits the body of a Property Exchange message, as [`profile_body`] does.
-fn property_body(sink: &mut impl Sink, body: &Body<'_>, v2: bool) -> bool {
-    match body {
         Body::PropertyCapabilities(capabilities)
         | Body::PropertyCapabilitiesReply(capabilities) => {
             property_capabilities(sink, capabilities, v2);
@@ -215,24 +254,14 @@ fn property_body(sink: &mut impl Sink, body: &Body<'_>, v2: bool) -> bool {
         | Body::Subscription(chunk)
         | Body::SubscriptionReply(chunk)
         | Body::Notify(chunk) => property_chunk(sink, chunk),
-        _ => return false,
-    }
-    true
-}
-
-/// Emits the body of a Process Inquiry message, as [`profile_body`] does.
-fn process_body(sink: &mut impl Sink, body: &Body<'_>) -> bool {
-    match body {
-        Body::ProcessCapabilities | Body::ReportEnd => {}
         Body::ProcessCapabilitiesReply { features } => sink.put(*features),
         Body::ReportInquiry { control, kinds } => {
             sink.put(*control);
             report_kinds(sink, kinds);
         }
         Body::ReportReply(kinds) => report_kinds(sink, kinds),
-        _ => return false,
+        Body::Unknown { data, .. } => bytes(sink, data),
     }
-    true
 }
 
 /// Emits what Discovery and its reply announce.

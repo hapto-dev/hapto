@@ -1,6 +1,6 @@
 [package]
 name = "hapto-ci"
-description = "MIDI-CI v1.2: every message read and written, without std or allocation"
+description = "MIDI-CI v1.2: every message read and written, without std, and read without allocation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,5 +1,7 @@
 //! What the tests share: two devices and a message of every kind.
 
+#![allow(dead_code, reason = "each test binary uses only some of it")]
+
 use hapto_ci::{
     Acknowledgement, Address, Body, Categories, Discovery, Identity, Message, Muid, ProfileId,
     ProfileIds, PropertyCapabilities, PropertyChunk, ReportKinds, ack, nak, report,
@@ -13,8 +15,9 @@ pub(crate) const DEFAULT_CC: ProfileId = ProfileId::standard(0x21, 0x00, 0x01, 0
 pub(crate) const MPE: ProfileId = ProfileId::standard(0x31, 0x00, 0x01, 0x01);
 
 /// The 31 bytes of a piano's reply to details target 0x40, as the Piano
-/// Profile's Table 23 lays them out. The piano is a tone generator that
-/// voices some of the receiver's features, plays A0 to C8 and renders at once.
+/// Profile's Table 23 lays them out. They say that the piano is a tone
+/// generator and no sender, which receiver features it supports, that it plays
+/// A0 to C8, and that it has no rendering delay.
 pub(crate) const PIANO_DETAILS: [u8; 31] = [
     0x02, // a tone generator
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // nothing as a sender
@@ -28,17 +31,17 @@ pub(crate) const PIANO_DETAILS: [u8; 31] = [
 static ENABLED: [ProfileId; 1] = [PIANO];
 static DISABLED: [ProfileId; 2] = [DEFAULT_CC, MPE];
 
-/// The initiator's MUID, 0x0A1B2C3.
+/// Returns the initiator's MUID, 0x0A1B2C3.
 pub(crate) fn daw() -> Muid {
-    Muid::random(0x0A1B2C3)
+    Muid::new(0x0A1B2C3).expect("28 bits")
 }
 
-/// The responder's MUID, 0x0654321.
+/// Returns the responder's MUID, 0x0654321.
 pub(crate) fn piano() -> Muid {
-    Muid::random(0x0654321)
+    Muid::new(0x0654321).expect("28 bits")
 }
 
-/// What a research device announces.
+/// Returns what a research device announces.
 pub(crate) fn device(output_path: u8) -> Discovery {
     Discovery {
         identity: Identity {
@@ -55,7 +58,7 @@ pub(crate) fn device(output_path: u8) -> Discovery {
     }
 }
 
-/// A Property Exchange chunk with this header and data.
+/// Returns a Property Exchange chunk with this header and data.
 pub(crate) fn chunk(header: &'static [u8], data: &'static [u8]) -> PropertyChunk<'static> {
     PropertyChunk {
         request: 3,
@@ -66,7 +69,8 @@ pub(crate) fn chunk(header: &'static [u8], data: &'static [u8]) -> PropertyChunk
     }
 }
 
-/// A body of every kind that MIDI-CI v1.2 defines, and one that it doesn't.
+/// Returns a body of every kind that MIDI-CI v1.2 defines, and one that it
+/// doesn't.
 pub(crate) fn bodies() -> Vec<Body<'static>> {
     let mut all = management();
     all.extend(profiles());
@@ -79,7 +83,7 @@ pub(crate) fn bodies() -> Vec<Body<'static>> {
     all
 }
 
-/// A body of each management message.
+/// Returns a body of each management message.
 fn management() -> Vec<Body<'static>> {
     vec![
         Body::Discovery(device(1)),
@@ -114,7 +118,7 @@ fn management() -> Vec<Body<'static>> {
     ]
 }
 
-/// A body of each Profile Configuration message.
+/// Returns a body of each Profile Configuration message.
 fn profiles() -> Vec<Body<'static>> {
     vec![
         Body::ProfileInquiry,
@@ -162,7 +166,7 @@ fn profiles() -> Vec<Body<'static>> {
     ]
 }
 
-/// A body of each Property Exchange message.
+/// Returns a body of each Property Exchange message.
 fn properties() -> Vec<Body<'static>> {
     vec![
         Body::PropertyCapabilities(PropertyCapabilities {
@@ -188,7 +192,7 @@ fn properties() -> Vec<Body<'static>> {
     ]
 }
 
-/// A body of each Process Inquiry message.
+/// Returns a body of each Process Inquiry message.
 fn processes() -> Vec<Body<'static>> {
     let kinds = ReportKinds {
         system: 0,
@@ -207,14 +211,69 @@ fn processes() -> Vec<Body<'static>> {
     ]
 }
 
-/// A message from the initiator to the responder, at its body's usual
-/// address.
+/// Returns a message from the initiator, at an address and to a destination
+/// that MIDI-CI allows for its body.
 pub(crate) fn message(body: Body<'static>) -> Message<'static> {
     let address = match body.sub_id() {
         0x20..=0x2F | 0x42..=0x44 => Address::Channel(0),
         _ => Address::FunctionBlock,
     };
-    Message::new(0, address, daw(), piano(), body)
+    let destination = match body {
+        Body::Discovery(_)
+        | Body::InvalidateMuid { .. }
+        | Body::ProfileEnabled { .. }
+        | Body::ProfileDisabled { .. }
+        | Body::ProfileAdded { .. }
+        | Body::ProfileRemoved { .. } => Muid::BROADCAST,
+        _ => piano(),
+    };
+    Message::new(0, address, daw(), destination, body)
+}
+
+/// Returns `body` as a version 1 message reads it, with the fields that
+/// version 2 added set to 0 or `None`.
+pub(crate) fn without_v2(body: Body<'_>) -> Body<'_> {
+    match body {
+        Body::Discovery(device) => Body::Discovery(Discovery {
+            output_path: 0,
+            ..device
+        }),
+        Body::DiscoveryReply { device, .. } => Body::DiscoveryReply {
+            device: Discovery {
+                output_path: 0,
+                ..device
+            },
+            function_block: None,
+        },
+        Body::Nak(_) => Body::Nak(Acknowledgement::default()),
+        Body::SetProfileOn { profile, .. } => Body::SetProfileOn {
+            profile,
+            channels: 0,
+        },
+        Body::ProfileEnabled { profile, .. } => Body::ProfileEnabled {
+            profile,
+            channels: 0,
+        },
+        Body::ProfileDisabled { profile, .. } => Body::ProfileDisabled {
+            profile,
+            channels: 0,
+        },
+        Body::PropertyCapabilities(capabilities) => {
+            Body::PropertyCapabilities(PropertyCapabilities {
+                major: 0,
+                minor: 0,
+                ..capabilities
+            })
+        }
+        Body::PropertyCapabilitiesReply(capabilities) => {
+            Body::PropertyCapabilitiesReply(PropertyCapabilities {
+                major: 0,
+                minor: 0,
+                ..capabilities
+            })
+        }
+        other => other,
+    }
 }
 
 /// Returns the message's bytes.

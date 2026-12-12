@@ -6,14 +6,14 @@ use core::ops::BitOr;
 ///
 /// A one-byte manufacturer ID goes on the wire as the ID and two zero bytes,
 /// so `0x7D`, which MIDI reserves for research and development, is
-/// `[0x7D, 0, 0]`. The family and the model are 14 bits each, and the software
-/// revision's four bytes are the device's own to define, but they change when
-/// its MIDI-CI changes.
+/// `[0x7D, 0, 0]`. The family and the model are 14 bits each. The device
+/// defines the four bytes of its software revision, and changes them when its
+/// MIDI-CI support changes.
 ///
 /// # Examples
 ///
 /// ```
-/// use hapto_ci::Identity;
+/// use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
 ///
 /// let piano = Identity {
 ///     manufacturer: [0x7D, 0, 0],
@@ -22,7 +22,13 @@ use core::ops::BitOr;
 ///     // Version 0.1.0.
 ///     revision: [0, 1, 0, 0],
 /// };
-/// assert_eq!(piano.manufacturer[0], 0x7D);
+/// let device = Discovery { identity: piano, categories: Categories::PROFILES, max_sysex: 512, output_path: 0 };
+/// let discovery = Message::new(0, Address::FunctionBlock, Muid::from_random(1), Muid::BROADCAST, Body::Discovery(device));
+/// let mut bytes = Vec::new();
+/// discovery.write(&mut bytes)?;
+/// // The manufacturer, family and model follow the header's 13 bytes.
+/// assert_eq!(&bytes[13..20], &[0x7D, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00]);
+/// # Ok::<(), hapto_ci::WriteError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Identity {
@@ -36,10 +42,10 @@ pub struct Identity {
     pub revision: [u8; 4],
 }
 
-/// The MIDI-CI categories that a device answers, as Discovery announces them
+/// The MIDI-CI categories that a device supports, as Discovery announces them
 /// (MIDI-CI section 5.5, Table 7).
 ///
-/// Every device answers MIDI-CI's management messages, which have no bit. A
+/// Every device supports MIDI-CI's management messages, which have no bit. A
 /// bit that MIDI-CI reserves is kept, so a message that carries one writes it
 /// back.
 ///
@@ -69,10 +75,15 @@ impl Categories {
     pub const PROCESS_INQUIRY: Categories = Categories(0x10);
 
     /// Returns the categories that a Discovery byte names, keeping its
-    /// reserved bits. The top bit, which no SysEx byte may set, is dropped.
+    /// reserved bits, or `None` if its top bit is set, which no SysEx data
+    /// byte may set.
     #[must_use]
-    pub const fn from_bits(bits: u8) -> Categories {
-        Categories(bits & 0x7F)
+    pub const fn from_bits(bits: u8) -> Option<Categories> {
+        if bits > 0x7F {
+            None
+        } else {
+            Some(Categories(bits))
+        }
     }
 
     /// Returns the categories as Discovery's byte.
