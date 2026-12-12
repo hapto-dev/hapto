@@ -1,0 +1,20 @@
+[package]
+name = "hapto-ci"
+description = "MIDI-CI v1.2: every message read and written, without std, and read without allocation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["midi", "midi2", "midi-ci", "audio", "plugin"]
+categories = ["multimedia::audio", "encoding", "no-std"]
+publish.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+hapto-testkit.workspace = true
+
+[lints]
+workspace = true

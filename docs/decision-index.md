@@ -287,13 +287,17 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d24-answering-midi-ci)
 
+- `crates/ci/src/muid.rs`: `Muid`, `Muid::from_random`, `Muid::is_reserved`
+- `crates/ci/src/read.rs`: module, `Message::read`
+- test `crates/ci/tests/messages.rs`: `a_muid_keeps_its_edges`
 - test `crates/learn/tests/dispatch.rs`: `every_packet_reaches_the_processor_untouched_and_in_order`
 
 ### D25. The SysEx manufacturer ID
 
 [Record section](decisions.md#d25-the-sysex-manufacturer-id)
 
-- no code site
+- `crates/ci/src/identity.rs`: `Identity`
+- test `crates/ci/tests/messages.rs`: `a_discovery_is_laid_out_as_midi_ci_s_table_6`
 
 ### D26. Loading the page from a dev server
 
@@ -2140,7 +2144,16 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d146-the-midi-ci-crate)
 
-- no code site
+- `crates/ci/src/lib.rs`: module
+- `crates/ci/src/message.rs`: `Message`, `Body`, `Header`, `Discovery`, `ReadError`, `WriteError`, `VERSION`
+- `crates/ci/src/profile.rs`: `ProfileId`, `ProfileIds`
+- `crates/ci/src/read.rs`: module, `Message::read`
+- `crates/ci/src/rules.rs`: module, `Message::check_rules`, `RuleError`
+- `crates/ci/src/write.rs`: module, `Message::write`, `Message::write_to`, `Message::wire_len`
+- test `crates/ci/tests/alloc_gate.rs`: `reading_and_writing_every_message_does_not_allocate`
+- test `crates/ci/tests/messages.rs`: module, `every_message_round_trips_at_version_2`, `every_message_round_trips_at_version_1_without_version_2_s_fields`, `a_later_minor_version_is_read_and_its_extra_bytes_are_ignored`, `a_sub_id_that_midi_ci_does_not_define_reads_as_unknown`, `a_reserved_version_bit_is_refused_with_the_header`, `every_message_cut_short_anywhere_is_malformed`, `a_message_that_cannot_be_written_is_refused_and_writes_nothing`
+- test `crates/ci/tests/properties.rs`: module, `a_message_read_from_any_bytes_writes_back_and_reads_the_same`, `a_message_of_any_fields_reads_back_as_its_version_carries_it`
+- test `crates/ci/tests/rules.rs`: module, `every_shared_message_follows_the_rules`
 
 ### D147. The profiles a plugin offers
 

@@ -1244,6 +1244,14 @@ name = "hapto-build"
 version = "0.1.0"
 
 [[package]]
+name = "hapto-ci"
+version = "0.1.0"
+dependencies = [
+ "hapto-testkit",
+ "proptest",
+]
+
+[[package]]
 name = "hapto-example-eq"
 version = "0.1.0"
 dependencies = [

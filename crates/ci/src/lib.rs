@@ -1,0 +1,96 @@
+//! MIDI's Capability Inquiry (MIDI-CI v1.2), with every message read and
+//! written.
+//!
+//! [`Message::read`] reads a MIDI-CI message from a SysEx's bytes, and
+//! [`Message::write`] writes one back. A [`Message`] carries the header's
+//! fields and a [`Body`], which has a variant for each message that MIDI-CI
+//! defines, from Discovery to Property Exchange and Process Inquiry.
+//!
+//! The types beside it carry what MIDI-CI addresses and announces:
+//!
+//! - [`Muid`], the id that names a device's MIDI-CI on a port.
+//! - [`Address`], the channel, group or function block that a message is for.
+//! - [`Identity`] and [`Categories`], what Discovery announces.
+//! - [`ProfileId`] and [`ProfileIds`], the five bytes that name a profile, and
+//!   a list of them.
+//! - [`Acknowledgement`], with the status codes in [`ack`] and [`nak`].
+//! - [`PropertyCapabilities`] and [`PropertyChunk`], Property Exchange's
+//!   fields.
+//! - [`ReportKinds`], with the values in [`report`], Process Inquiry's.
+//!
+//! A message keeps the version it came with, and its fields are that
+//! version's, as [`Body`] says. Reading is lenient, so that a responder can
+//! answer what it can, and [`Message::check_rules`] checks a message against
+//! the rules of MIDI-CI that its bytes don't enforce, such as which address
+//! each message allows. Reading borrows the SysEx's bytes and allocates
+//! nothing, and no input makes the crate panic. It builds
+//! without `std` and depends on nothing, so a device's firmware can use it as
+//! a plugin does.
+//!
+//! # Examples
+//!
+//! An initiator broadcasts a Discovery, and a piano answers it:
+//!
+//! ```
+//! use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
+//!
+//! let daw = Muid::from_random(0x5EED_0001);
+//! let piano = Muid::from_random(0x5EED_0002);
+//! let research = |model| Identity { manufacturer: [0x7D, 0, 0], family: 1, model, revision: [0, 1, 0, 0] };
+//!
+//! let asked = Discovery { identity: research(1), categories: Categories::PROFILES, max_sysex: 8192, output_path: 0 };
+//! let discovery = Message::new(0, Address::FunctionBlock, daw, Muid::BROADCAST, Body::Discovery(asked));
+//! let mut sent = Vec::new();
+//! discovery.write(&mut sent)?;
+//!
+//! // The piano reads it and replies to its sender.
+//! let heard = Message::read(0, &sent)?;
+//! let Body::Discovery(theirs) = heard.body else { return Err("not a Discovery".into()) };
+//! let answer = Discovery {
+//!     identity: research(2),
+//!     categories: Categories::PROFILES | Categories::PROCESS_INQUIRY,
+//!     max_sysex: 8192,
+//!     output_path: theirs.output_path,
+//! };
+//! let reply = Message::new(0, Address::FunctionBlock, piano, heard.source, Body::DiscoveryReply { device: answer, function_block: None });
+//! let mut back = Vec::new();
+//! reply.write(&mut back)?;
+//! assert_eq!(Message::read(0, &back)?.destination, daw);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+#![no_std]
+// Nothing in the crate may panic on what it reads, so it refuses indexing,
+// unwrap, expect, panic and unchecked arithmetic outside its unit tests.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::arithmetic_side_effects
+    )
+)]
+
+mod acknowledgement;
+mod address;
+mod identity;
+mod message;
+mod muid;
+mod process;
+mod profile;
+mod property;
+mod read;
+mod rules;
+mod write;
+
+pub use acknowledgement::{Acknowledgement, ack, nak};
+pub use address::Address;
+pub use identity::{Categories, Identity};
+pub use message::{Body, Discovery, Header, Message, ReadError, VERSION, WriteError};
+pub use muid::Muid;
+pub use process::{ReportKinds, report};
+pub use profile::{ProfileId, ProfileIds, ProfileIter};
+pub use property::{PropertyCapabilities, PropertyChunk};
+pub use rules::RuleError;
