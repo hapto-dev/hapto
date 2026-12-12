@@ -111,10 +111,11 @@ pub(super) struct Active<R> {
     /// The changes to the plugin's profiles that a block takes from their
     /// queue before it hands them to the processor, with room for all.
     ci_changes: Vec<Timed>,
-    /// Whether the plugin declares MIDI out. Without it the block's MIDI out
-    /// has room for the responder's replies alone, and what the processor
-    /// sends is dropped.
-    sends: bool,
+    /// The packets that the processor may send in a block, the room that its
+    /// plugin declares, 0 for a plugin that declares no MIDI out. The block's
+    /// MIDI out also has room for the responder's replies, and what the
+    /// processor sends past its own room is dropped and counted.
+    own_room: usize,
 }
 
 impl<R> Active<R> {
@@ -156,7 +157,7 @@ impl<R> Active<R> {
             audio.ci_changes = Vec::with_capacity(midi_ci::CHANGES);
         }
         audio.ci = ci;
-        audio.sends = P::INFO.midi_output;
+        audio.own_room = max_out_events;
         audio
     }
 
@@ -203,7 +204,7 @@ impl<R> Active<R> {
             ci: None,
             ci_taking: midi_ci::Taking::default(),
             ci_changes: Vec::new(),
-            sends: true,
+            own_room: max_out_events,
         }
     }
 }
@@ -931,7 +932,7 @@ unsafe fn pieces<R: Processor>(
         ci,
         ci_taking,
         ci_changes,
-        sends,
+        own_room,
         ..
     } = audio;
     let in_band = ci.as_deref().is_some_and(CiQueues::in_band);
@@ -1008,19 +1009,22 @@ unsafe fn pieces<R: Processor>(
         out_events.capacity() > 0 || out_events.dropped() == 0,
         "the processor sent MIDI with no room for it: set `midi_output` in its PluginInfo"
     );
-    // A plugin that declares no MIDI out has room for the replies alone, so
-    // what its processor sent after them is dropped, as it would be without
-    // the room.
-    if !*sends {
+    // The replies' room is theirs alone, so what the processor sent past its
+    // own room is dropped and counted, as it would be without the replies,
+    // and all of it for a plugin that declares no MIDI out.
+    let limit = replies.saturating_add(*own_room);
+    let over = out_events.as_slice().len().saturating_sub(limit);
+    if over > 0 {
         debug_assert!(
-            out_events.as_slice().len() == replies,
+            *own_room > 0,
             "the processor sent MIDI with no room for it: set `midi_output` in its PluginInfo"
         );
         let mut kept = 0_usize;
         out_events.retain(|_| {
             kept = kept.saturating_add(1);
-            kept <= replies
+            kept <= limit
         });
+        out_events.add_dropped(u32::try_from(over).unwrap_or(u32::MAX));
     }
     match ci.as_deref() {
         Some(ci) if in_band => ci.status(status),

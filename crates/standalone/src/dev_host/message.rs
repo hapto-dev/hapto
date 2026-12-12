@@ -4,11 +4,13 @@
 #[cfg(test)]
 mod tests;
 
+use hapto_host::ci::{Address, ProfileId};
 use hapto_midi_devices::Direction;
 use serde_json::{Value as Json, json};
 
 use super::activity::{Entry, KEPT, What};
 use super::audio::khz;
+use super::ci::CiRequest;
 use super::describe::describe;
 use super::format::Format;
 use super::hosted::Param;
@@ -58,6 +60,8 @@ pub(crate) enum Message {
     },
     /// Read the system's list of MIDI devices again.
     Rescan,
+    /// A request from the MIDI-CI tab.
+    Ci(CiRequest),
 }
 
 impl Message {
@@ -67,8 +71,13 @@ impl Message {
     /// `{"kind": "signal", "name": "sine"}`, `{"kind": "reactivate"}`,
     /// `{"kind": "processing", "on": false}`, `{"kind": "settings"}`,
     /// `{"kind": "ready"}`, `{"kind": "midiDevice", "direction":
-    /// "input", "name": "Keys", "on": true}` or `{"kind": "rescan"}`.
-    /// `None` for anything else.
+    /// "input", "name": "Keys", "on": true}`, `{"kind": "rescan"}`, or the
+    /// MIDI-CI tab's `{"kind": "ci", "do": "discover"}`, with `inquire` and
+    /// `suite` too, `{"kind": "ci", "do": "profile", "group": 0, "address":
+    /// 0, "profile": [126, 32, 0, 1, 1], "on": false}` or `{"kind": "ci",
+    /// "do": "details", ..., "target": 0}`, which carries the group, the
+    /// address and the profile as the `profile` request does. `None` for
+    /// anything else.
     pub(crate) fn read(text: &str) -> Option<Message> {
         let value: Json = serde_json::from_str(text).ok()?;
         match value["kind"].as_str()? {
@@ -93,9 +102,48 @@ impl Message {
                 on: value["on"].as_bool()?,
             }),
             "rescan" => Some(Message::Rescan),
+            "ci" => ci_request(&value).map(Message::Ci),
             _ => None,
         }
     }
+}
+
+/// Reads a request from the MIDI-CI tab, or returns `None` for a malformed
+/// one.
+fn ci_request(value: &Json) -> Option<CiRequest> {
+    let byte = |name: &str| u8::try_from(value[name].as_u64()?).ok();
+    let group = || byte("group").filter(|group| *group < 16);
+    let address = || Address::from_byte(byte("address")?);
+    let profile = || {
+        let bytes: Vec<u8> = value["profile"]
+            .as_array()?
+            .iter()
+            .map(|byte| {
+                u8::try_from(byte.as_u64()?)
+                    .ok()
+                    .filter(|byte| *byte < 0x80)
+            })
+            .collect::<Option<_>>()?;
+        Some(ProfileId(bytes.try_into().ok()?))
+    };
+    Some(match value["do"].as_str()? {
+        "discover" => CiRequest::Discover,
+        "inquire" => CiRequest::Inquire,
+        "suite" => CiRequest::Suite,
+        "profile" => CiRequest::Profile {
+            group: group()?,
+            address: address()?,
+            profile: profile()?,
+            on: value["on"].as_bool()?,
+        },
+        "details" => CiRequest::Details {
+            group: group()?,
+            address: address()?,
+            profile: profile()?,
+            target: byte("target").filter(|target| *target < 0x80)?,
+        },
+        _ => return None,
+    })
 }
 
 /// A change of the audio settings, as the page posts one: only what the
@@ -190,6 +238,8 @@ pub(crate) struct Shown<'a> {
     /// Each MIDI device that the plugin uses, inputs first, as the MIDI
     /// tab shows it.
     pub(crate) midi: &'a [DeviceShown],
+    /// The MIDI-CI tab, when it changed since the last update.
+    pub(crate) midi_ci: Option<Json>,
 }
 
 /// What the settings window shows of the audio.
@@ -247,6 +297,7 @@ impl Shown<'_> {
             "midi": {
                 "devices": self.midi.iter().map(device).collect::<Vec<_>>(),
             },
+            "midiCi": self.midi_ci,
         });
         format!("window.update({state})")
     }

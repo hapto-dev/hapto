@@ -1,0 +1,350 @@
+{
+  "about": "The MIDI-CI tab of the dev host's settings page: a state as the page's update takes it, the tab's state in VST3, and what each of the tab's buttons posts. crates/standalone/src/dev_host checks it against what Rust writes and reads, and page/test/devHostMidiCi.test.ts drives the page with it.",
+  "state": {
+    "activity": [],
+    "audio": {
+      "blocks": "device",
+      "channels": 2,
+      "device": "Speakers",
+      "deviceRate": 48000,
+      "max": 512,
+      "maxes": [
+        32,
+        64,
+        128,
+        256,
+        512,
+        1024,
+        2048,
+        4096
+      ],
+      "note": null,
+      "plans": [
+        {
+          "label": "As the device asks",
+          "name": "device",
+          "preview": [
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64
+          ],
+          "text": "Its buffers, cut at the block size."
+        },
+        {
+          "label": "Always the maximum",
+          "name": "fixed",
+          "preview": [
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64
+          ],
+          "text": "Every block the same length."
+        },
+        {
+          "label": "Random lengths",
+          "name": "random",
+          "preview": [
+            59,
+            44,
+            45,
+            39,
+            48,
+            36,
+            27,
+            50,
+            45,
+            18,
+            30,
+            50
+          ],
+          "text": "From 1 frame to the block size."
+        },
+        {
+          "label": "Awkward",
+          "name": "awkward",
+          "preview": [
+            1,
+            0,
+            64,
+            3,
+            65,
+            63,
+            17,
+            0,
+            33,
+            1,
+            0,
+            64
+          ],
+          "text": "1, 0, max, max + 1 and odd ones."
+        }
+      ],
+      "played": 0,
+      "previewMax": 64,
+      "processing": true,
+      "rate": 48000,
+      "rates": [
+        {
+          "label": "48 kHz",
+          "rate": 48000
+        }
+      ],
+      "recent": [],
+      "signal": "silence",
+      "signals": [
+        {
+          "label": "Silence",
+          "name": "silence"
+        },
+        {
+          "label": "Sine, 440 Hz",
+          "name": "sine"
+        },
+        {
+          "label": "Noise",
+          "name": "noise"
+        }
+      ]
+    },
+    "faults": 0,
+    "format": "cabi",
+    "formats": [
+      {
+        "label": "VST3",
+        "name": "vst3"
+      },
+      {
+        "label": "C interface",
+        "name": "cabi"
+      }
+    ],
+    "kept": 1000,
+    "latency": 0,
+    "learned": null,
+    "load": null,
+    "midi": {
+      "devices": []
+    },
+    "midiCi": {
+      "busy": false,
+      "details": {
+        "bytes": "01 00 01 00",
+        "profile": "7E 20 00 01 01",
+        "target": "00",
+        "text": "1 channel in use, of 1 channel at most",
+        "where": "channel 1 of group 1"
+      },
+      "found": {
+        "identity": {
+          "family": 3,
+          "manufacturer": "7D 00 00",
+          "model": 4,
+          "revision": "0.1.0.0"
+        },
+        "maxSysex": 4096,
+        "muid": "4BA1176",
+        "profiles": true
+      },
+      "identity": {
+        "family": 3,
+        "manufacturer": "7D 00 00",
+        "model": 4,
+        "revision": "0.1.0.0"
+      },
+      "log": [
+        {
+          "number": 1,
+          "sent": true,
+          "text": "Discovery, at the function block, to every device"
+        },
+        {
+          "number": 2,
+          "sent": false,
+          "text": "Reply to Discovery: manufacturer 7D 00 00, family 3, model 4, largest SysEx 4096 bytes, at the function block"
+        },
+        {
+          "number": 3,
+          "sent": true,
+          "text": "Profile Inquiry, at the function block"
+        },
+        {
+          "number": 4,
+          "sent": false,
+          "text": "Reply to Profile Inquiry: on 7E 20 00 01 01, off none, at channel 1 of group 1"
+        },
+        {
+          "number": 5,
+          "sent": false,
+          "text": "Reply to Profile Inquiry: on none, off 7E 31 00 01 01, at channel 2 of group 1"
+        },
+        {
+          "number": 6,
+          "sent": false,
+          "text": "Reply to Profile Inquiry: on none, off none, at the function block"
+        },
+        {
+          "number": 7,
+          "sent": true,
+          "text": "Profile Details Inquiry: 7E 20 00 01 01, target 00, at channel 1 of group 1"
+        },
+        {
+          "number": 8,
+          "sent": false,
+          "text": "Reply to Profile Details Inquiry: 7E 20 00 01 01, target 00, 01 00 01 00, at channel 1 of group 1"
+        }
+      ],
+      "profiles": [
+        {
+          "address": 0,
+          "channels": 1,
+          "group": 0,
+          "id": [
+            126,
+            32,
+            0,
+            1,
+            1
+          ],
+          "most": 1,
+          "on": true,
+          "profile": "7E 20 00 01 01",
+          "where": "channel 1 of group 1"
+        },
+        {
+          "address": 1,
+          "channels": 1,
+          "group": 0,
+          "id": [
+            126,
+            49,
+            0,
+            1,
+            1
+          ],
+          "most": 16,
+          "on": false,
+          "profile": "7E 31 00 01 01",
+          "where": "channel 2 of group 1"
+        }
+      ],
+      "results": {
+        "checks": [
+          {
+            "outcome": "passed",
+            "reason": null,
+            "rule": "A device replies to a Discovery on the group that it came on",
+            "source": "MIDI-CI sections 5.2 and 5.6"
+          },
+          {
+            "outcome": "passed",
+            "reason": null,
+            "rule": "A Reply to Discovery repeats the Discovery's output path",
+            "source": "MIDI-CI section 5.6.1"
+          },
+          {
+            "outcome": "passed",
+            "reason": null,
+            "rule": "A device replies to a Discovery of MIDI-CI version 1",
+            "source": "MIDI-CI section 5.4"
+          },
+          {
+            "outcome": "passed",
+            "reason": null,
+            "rule": "An Inquiry: Endpoint Information gets the product instance id or a NAK",
+            "source": "MIDI-CI section 5.8"
+          }
+        ],
+        "passed": true
+      },
+      "suite": null,
+      "why": null
+    },
+    "params": [],
+    "plugin": {
+      "id": "dev.test.keys",
+      "midiIn": true,
+      "midiOut": true,
+      "name": "Keys",
+      "version": "0.1.0"
+    },
+    "saved": null,
+    "started": 0,
+    "values": []
+  },
+  "vst3": {
+    "busy": false,
+    "details": null,
+    "found": null,
+    "identity": {
+      "family": 3,
+      "manufacturer": "7D 00 00",
+      "model": 4,
+      "revision": "0.1.0.0"
+    },
+    "log": [],
+    "profiles": [],
+    "results": null,
+    "suite": null,
+    "why": "In VST3 the host handles MIDI-CI for the plugin, from what the plugin states through VST3's interfaces, which the dev host doesn't read yet. In the C interface the plugin replies itself, and the tab sends it MIDI-CI."
+  },
+  "posts": {
+    "discover": {
+      "kind": "ci",
+      "do": "discover"
+    },
+    "inquire": {
+      "kind": "ci",
+      "do": "inquire"
+    },
+    "suite": {
+      "kind": "ci",
+      "do": "suite"
+    },
+    "turn": {
+      "kind": "ci",
+      "do": "profile",
+      "group": 0,
+      "address": 0,
+      "profile": [
+        126,
+        32,
+        0,
+        1,
+        1
+      ],
+      "on": false
+    },
+    "details": {
+      "kind": "ci",
+      "do": "details",
+      "group": 0,
+      "address": 1,
+      "profile": [
+        126,
+        49,
+        0,
+        1,
+        1
+      ],
+      "target": 0
+    }
+  }
+}

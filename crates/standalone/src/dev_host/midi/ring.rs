@@ -1,10 +1,11 @@
-//! A ring of the MIDI messages that the audio thread logs for the main
-//! thread, with one producer and one consumer.
+//! A ring of MIDI packets between the audio thread and the main thread,
+//! with one producer and one consumer.
 //!
 //! Its slots are atomics, so neither side waits, locks or allocates, and no
-//! `unsafe` is needed. The audio thread pushes and the main thread pops. Two
-//! audio threads never push at once, because the dev host drops a stream
-//! before it starts the next.
+//! `unsafe` is needed. The log's ring runs from the audio thread to the main
+//! thread, and the MIDI-CI tab's from the main thread to the audio thread.
+//! Two audio threads never use one ring at once, because the dev host drops a
+//! stream before it starts the next.
 
 #[cfg(test)]
 mod tests;
@@ -59,25 +60,47 @@ impl Ring {
     ///
     /// Thread: the producer's. Allocates nothing.
     pub(super) fn push(&self, entry: Entry) -> bool {
+        self.push_whole(&[entry])
+    }
+
+    /// Adds all of `entries`, or none and returns `false` if the ring lacks
+    /// room for them all. One store of the head adds them, so the consumer
+    /// never finds only part of them in the ring.
+    ///
+    /// Thread: the producer's. Allocates nothing.
+    pub(super) fn push_whole(&self, entries: &[Entry]) -> bool {
         let head = self.head.load(Ordering::Relaxed);
         // The consumer's store of `tail` follows its last read of a slot, so
         // a slot that it freed is never written while it is read.
         let tail = self.tail.load(Ordering::Acquire);
-        if head.wrapping_sub(tail) > self.mask {
+        let free = self.slots.len().saturating_sub(head.wrapping_sub(tail));
+        if entries.len() > free {
             return false;
         }
-        let Some(slot) = self.slots.get(head & self.mask) else {
-            return false;
-        };
-        slot.at.store(entry.at, Ordering::Relaxed);
-        slot.frame.store(entry.frame, Ordering::Relaxed);
-        slot.incoming.store(entry.incoming, Ordering::Relaxed);
-        for (word, value) in slot.words.iter().zip(entry.words) {
-            word.store(value, Ordering::Relaxed);
+        for (index, entry) in entries.iter().enumerate() {
+            let Some(slot) = self.slots.get(head.wrapping_add(index) & self.mask) else {
+                return false;
+            };
+            slot.at.store(entry.at, Ordering::Relaxed);
+            slot.frame.store(entry.frame, Ordering::Relaxed);
+            slot.incoming.store(entry.incoming, Ordering::Relaxed);
+            for (word, value) in slot.words.iter().zip(entry.words) {
+                word.store(value, Ordering::Relaxed);
+            }
         }
-        // The slot's writes happen before the consumer sees the new head.
-        self.head.store(head.wrapping_add(1), Ordering::Release);
+        // The slots' writes happen before the consumer sees the new head.
+        self.head
+            .store(head.wrapping_add(entries.len()), Ordering::Release);
         true
+    }
+
+    /// Returns how many entries wait for the consumer.
+    ///
+    /// Thread: any. Allocates nothing.
+    pub(super) fn waiting(&self) -> usize {
+        let tail = self.tail.load(Ordering::Acquire);
+        let head = self.head.load(Ordering::Acquire);
+        head.wrapping_sub(tail)
     }
 
     /// Takes the oldest entry, or returns `None` if the ring is empty.

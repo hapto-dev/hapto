@@ -408,6 +408,16 @@ Nothing is released yet. Not built: the CLAP exporter.
   `midi_ci!` writes the identity from the `midi-ci` key of
   `[package.metadata.hapto]`, and `hapto_host::ci` re-exports `hapto-ci`. The
   MIDI probe offers the Orchestral Articulation Profile.
+- The dev host's MIDI-CI tab, an initiator on `hapto-ci` that sends MIDI-CI
+  to the plugin that the dev host plays through the C interface. It discovers
+  the plugin, lists its profiles with buttons to turn each on and off and to
+  read its channels, runs the conformance suite from a thread of its own, and
+  logs its messages and the plugin's replies, decoded. None of the plugin's
+  MIDI-CI goes to the computer's devices until the app pairs each input with
+  its output. The C header gains `HAPTO_MIDI_CI_EVENTS`, the most packets
+  that MIDI-CI's replies take in `midi_out` beside `HAPTO_MAX_EVENTS`. The
+  dev host and the JUCE adapter now give `midi_out` room for both, and the
+  engine holds a processor to its own room beside the replies'.
 - `hapto-ci`'s responder reports a profile that stays on with another number
   of channels with a Profile Enabled Report, and `Config::max_reply` limits
   the size of a reply.

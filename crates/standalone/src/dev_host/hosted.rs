@@ -74,6 +74,9 @@ fn kind_text(bypass: bool, switch: bool, values: Option<u32>, units: &str) -> St
 pub(crate) trait Hosted {
     /// Returns its format.
     fn format(&self) -> Format;
+    /// Returns whether the plugin replies to MIDI-CI in-band, which it does
+    /// only through the C interface, with an identity and MIDI in.
+    fn replies_in_band(&self) -> bool;
     /// Returns its parameters, as the host lists them.
     fn params(&self) -> &[Param];
     /// Returns the parameter at `index` as 0 to 1, and its text.
@@ -182,6 +185,10 @@ impl<P: Plugin> Vst3<P> {
 impl<P: Plugin> Hosted for Vst3<P> {
     fn format(&self) -> Format {
         Format::Vst3
+    }
+
+    fn replies_in_band(&self) -> bool {
+        false
     }
 
     fn params(&self) -> &[Param] {
@@ -368,6 +375,10 @@ impl<P: Plugin> Hosted for Cabi<P> {
         Format::Cabi
     }
 
+    fn replies_in_band(&self) -> bool {
+        P::MIDI_CI.is_some() && P::INFO.midi_input
+    }
+
     fn params(&self) -> &[Param] {
         &self.params
     }
@@ -449,8 +460,9 @@ impl<P: Plugin> Hosted for Cabi<P> {
         Ok(Box::new(CabiAudio {
             side: self.host.audio_side(),
             midi_in: Vec::with_capacity(MAX_EVENTS),
-            midi_out: vec![HaptoPacket::NONE; MAX_EVENTS],
-            out: Vec::with_capacity(MAX_EVENTS),
+            // The plugin's own MIDI and MIDI-CI's replies.
+            midi_out: vec![HaptoPacket::NONE; MAX_EVENTS + cabi::MIDI_CI_EVENTS as usize],
+            out: Vec::with_capacity(MAX_EVENTS + cabi::MIDI_CI_EVENTS as usize),
         }))
     }
 }

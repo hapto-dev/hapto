@@ -15,6 +15,11 @@ mod blocks;
 #[cfg(hapto_editor)]
 mod editor;
 mod midi_ci;
+
+// The C header gives callers the replies' room as `HAPTO_MIDI_CI_EVENTS`, so
+// it must equal the engine's.
+#[cfg(feature = "cabi")]
+const _: () = assert!(crate::cabi::MIDI_CI_EVENTS as usize == midi_ci::ROOM);
 #[cfg(hapto_exporter)]
 pub(crate) mod module;
 mod process;
