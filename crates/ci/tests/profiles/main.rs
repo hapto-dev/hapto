@@ -8,6 +8,7 @@
 //!   reply, in each of the three lengths that its specification gives.
 //! - `mpe`: the MPE Profile's details reply, its channel response, and the
 //!   negotiation of channels in its Appendix A.
+//! - `drawbar_organ`: the Drawbar Organ Profile's levels and details reply.
 //!
 //! Each file reads its specification's own messages and tables, and writes
 //! them back to the same bytes. It also checks that the IDs are the
@@ -18,6 +19,7 @@
 mod common;
 
 mod channels;
+mod drawbar_organ;
 mod drum_map;
 mod mpe;
 mod orchestral;

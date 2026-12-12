@@ -31,6 +31,7 @@
 //! | [`orchestral`] | Note-On Orchestral Articulation | [`orchestral::Details`], [`orchestral::Custom`] | none |
 //! | [`drum_map`] | Default Drum Note Map | [`drum_map::Details`] | none |
 //! | [`mpe`] | MIDI Polyphonic Expression | [`Channels`], [`mpe::Details`] | [`mpe::Response`] |
+//! | [`drawbar_organ`] | Drawbar Organ | [`drawbar_organ::Details`] | none |
 //!
 //! # Examples
 //!
@@ -68,6 +69,7 @@ use crate::WriteError;
 use crate::read::Reader;
 use crate::write::{Check, Sink, Slice, bits14};
 
+pub mod drawbar_organ;
 pub mod drum_map;
 pub mod mpe;
 pub mod orchestral;

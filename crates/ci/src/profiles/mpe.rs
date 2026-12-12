@@ -9,7 +9,7 @@
 
 use core::ops::BitOr;
 
-use super::{DataError, Fields, fill};
+use super::{DataError, Fields};
 use crate::{ProfileId, level};
 
 /// The MPE Profile, at level 1.
@@ -185,13 +185,13 @@ impl Details {
 
     /// Returns the reply's bytes.
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; Details::LEN] {
-        fill(|sink| {
-            sink.put(self.features.0);
-            sink.put(self.pitch_bend.0);
-            sink.put(self.pressure.0);
-            sink.put(self.third_dimension.0);
-        })
+    pub const fn to_bytes(&self) -> [u8; Details::LEN] {
+        [
+            self.features.0,
+            self.pitch_bend.0,
+            self.pressure.0,
+            self.third_dimension.0,
+        ]
     }
 }
 
