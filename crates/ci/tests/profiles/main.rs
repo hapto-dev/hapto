@@ -3,6 +3,7 @@
 //! a file for each profile:
 //! - `channels`: the reply to details target 0x00, which every profile shares.
 //! - `piano`: the Piano Profile's details and velocity curves.
+//! - `orchestral`: the Orchestral Articulation Profile's two details replies.
 //!
 //! Each file reads its specification's own messages and tables, and writes
 //! them back to the same bytes. It also checks that the IDs are the
@@ -13,6 +14,7 @@
 mod common;
 
 mod channels;
+mod orchestral;
 mod piano;
 
 use hapto_ci::{Address, Body, Message};

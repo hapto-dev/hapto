@@ -28,6 +28,7 @@
 //! | Module | Profile | Details | Profile Specific Data |
 //! | --- | --- | --- | --- |
 //! | [`piano`] | Piano | [`piano::Details`] | [`piano::Curve`] |
+//! | [`orchestral`] | Note-On Orchestral Articulation | [`orchestral::Details`], [`orchestral::Custom`] | none |
 //!
 //! # Examples
 //!
@@ -65,6 +66,7 @@ use crate::WriteError;
 use crate::read::Reader;
 use crate::write::{Check, Sink, Slice, bits14};
 
+pub mod orchestral;
 pub mod piano;
 
 /// The details target that every profile shares, which counts the channels
