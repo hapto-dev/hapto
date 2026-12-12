@@ -1,6 +1,6 @@
-//! An instrument's voices. [`Poly`] gives each note a [`Voice`], computes
-//! what it plays at as an [`Expression`], and gives it its audio as a
-//! [`VoiceAudio`].
+//! An instrument's notes and voices. A [`NoteTracker`] follows the notes, and
+//! computes what each plays at as an [`Expression`]. [`Poly`] gives each note
+//! a [`Voice`], which renders it into a [`VoiceAudio`].
 
 mod audio;
 mod expression;
@@ -9,6 +9,7 @@ mod poly;
 mod state;
 #[cfg(test)]
 mod tests;
+mod tracker;
 mod tuning;
 
 use hapto_audio::layout::{Layout, StereoOut};
@@ -16,6 +17,7 @@ use hapto_audio::layout::{Layout, StereoOut};
 pub use audio::{VoiceAudio, VoiceFrame};
 pub use expression::Expression;
 pub use poly::Poly;
+pub use tracker::{NoteEvent, NoteTracker, TrackedId, TrackedNote};
 
 use crate::message::{NoteOff, NoteOn};
 

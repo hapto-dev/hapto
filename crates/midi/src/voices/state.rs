@@ -1,5 +1,6 @@
-//! The state that [`Poly`](super::Poly) keeps for each channel and key
-//! between messages, which a note's [`Expression`](super::Expression) reads.
+//! The state that a [`NoteTracker`](super::NoteTracker) keeps for each
+//! channel and key between messages, which a note's
+//! [`Expression`](super::Expression) reads.
 
 use crate::channels::slot;
 use crate::controller::{Address, Controller, ControllerValue, number};
@@ -175,6 +176,10 @@ impl Channels {
     )]
     pub(super) fn of_mut(&mut self, group: Group, channel: Channel) -> &mut ChannelState {
         &mut self.0[slot(group, channel)]
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &ChannelState> {
+        self.0.iter()
     }
 
     pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = &mut ChannelState> {

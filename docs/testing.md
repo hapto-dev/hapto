@@ -392,16 +392,17 @@ The parameter store's audio-side reads and writes (`crates/params/src/set.rs`,
 (`crates/learn/src/audio.rs`), the UMP
 crate's event list and readers (`crates/ump/src/lib.rs`, `packets.rs`,
 `voice.rs`), the MIDI crate's decoder and block lists
-(`crates/midi/src/decoder.rs`, `midi.rs`), its spans and voices
-(`spans.rs`, `voices/poly.rs`) and the devices crate's clock, rings,
-reader, writer and output signal (`crates/midi-devices/src/clock.rs`, `ring.rs`,
-`inputs.rs`, `outputs.rs`, `windows_backend/signal.rs`, `alsa/signal.rs`,
-`none.rs`) carry marks of their own. The lane runs every crate's allocation
-gate, so the gates of the parameters, learn, UMP, MIDI and devices crates check
-those marks under the sanitizer too, as well as through the exporters. The
-plugin's processor runs below the exporters' marks in the lane's tests. A
-processor's `process` is a trait method, so a plugin would mark its own impl,
-as the example EQ's block could.
+(`crates/midi/src/decoder.rs`, `midi.rs`), its spans, voices and note tracker
+(`spans.rs`, `voices/poly.rs`, `voices/tracker.rs`) and the devices crate's
+clock, rings, reader, writer and output signal
+(`crates/midi-devices/src/clock.rs`, `ring.rs`, `inputs.rs`, `outputs.rs`,
+`windows_backend/signal.rs`, `alsa/signal.rs`, `none.rs`) carry marks of their
+own. The lane runs every crate's allocation gate, so the gates of the
+parameters, learn, UMP, MIDI and devices crates check those marks under the
+sanitizer too, as well as through the exporters. The plugin's processor runs
+below the exporters' marks in the lane's tests. A processor's `process` is a
+trait method, so a plugin would mark its own impl, as the example EQ's block
+could.
 
 A panic on the audio path allocates its payload, and std's hook writes it to
 stderr, inside a marked call, so the sanitizer reports it. It happens only

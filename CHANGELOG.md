@@ -627,6 +627,17 @@ Nothing is released yet. Not built: the CLAP exporter.
   master's channel and by its own until its note-off or a zone change ends
   it, and held by its master's pedals, and a bend range sent on one member is
   set for its whole zone.
+- `hapto-midi`: `NoteTracker`, which follows notes by `Poly`'s rules for a
+  plugin that doesn't use its voices, such as a mono synth, an arpeggiator, an
+  engine with voices of its own or a piano. `handle` takes each message, and
+  reports a `NoteEvent` when a note starts, when its key comes up under a pedal
+  that holds it, when it is released, and when it is cut off. `held` lists the
+  notes held, oldest first, so a mono synth plays the newest or the lowest. A
+  `TrackedNote` gives its `Expression`, and a `TrackedId` names it as a host's
+  note id can't, because a host may use one again. A released note stays
+  tracked until `retain` drops it or a new note takes its place. `dampers`
+  returns the damper of every key, with a note or without, for strings that
+  ring in sympathy.
 - `hapto-host`: `play::Play`, under `test-host`, plays an instrument in a test
   with no host: MIDI 1.0's bytes through a host's upgrade, MIDI 2.0's
   messages and notes named as VST3 names them, at any block sizes, into a

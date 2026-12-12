@@ -246,6 +246,8 @@ Several senses:
   run time](#parameter-made-at-run-time) is held while a typed parameter for it
   lives, in the plugin or in its processor. Learn, undo and the save let it go
   once it is not, whatever else keeps its store alive.
+- **A held note**: one whose key is down, or that a pedal holds after its key
+  comes up ([`NoteTracker`](../crates/midi/src/voices/tracker.rs)).
 - **A load's held entries**: the values and mappings a load read for parameters
   made at run time, kept until the pass that applies the load has finished, for
   the parameters declared under their paths to be born holding

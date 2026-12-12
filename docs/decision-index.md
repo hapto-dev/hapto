@@ -1623,16 +1623,21 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d117-an-instruments-voices)
 
 - `crates/midi/src/voices/mod.rs`: module, `Voice`, `Voice::start`
-- `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`, `Hold`, `Sounding::rank`, `Sounding::takes`, `Poly::each_note`, `Poly::each_note_and_key`, `Poly::detach`, `Poly::reset_key`
+- `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`
+- `crates/midi/src/voices/tracker.rs`: `NoteTracker::start`, `NoteTracker::strike_again`, `NoteTracker::each_note`, `NoteTracker::each_note_and_key`, `NoteTracker::detach`, `NoteTracker::reset_key`
+- `crates/midi/src/voices/tracker/note.rs`: module, `Hold`, `Sounding::rank`, `Sounding::takes`
 - `crates/midi/src/voices/state.rs`: module, `ChannelState`, `NoteControls`, `Keys`, `NOTE_CONTROLS`
 - `crates/midi/src/voices/expression.rs`: module, `Expression`, `Expression::get`
 - `crates/midi/src/voices/audio.rs`: module, `VoiceAudio`, `VoiceFrame`
 - `crates/midi/src/voices/tuning.rs`: module, `Tuning`
 - `crates/midi/src/voices/mpe.rs`: module, `Zones`, `Zones::configure`, `Zones::members`, `Zones::changes`, `master_of`
-- `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`, `reaches`, `sustain`, `Sounding::key_up`
-- `crates/midi/src/voices/poly/channel.rs`: `Poly::bend_range`, `Poly::end_changed_zone`
+- `crates/midi/src/voices/poly.rs`: `Poly::with_mpe`
+- `crates/midi/src/voices/tracker.rs`: `NoteTracker::with_mpe`
+- `crates/midi/src/voices/tracker/note.rs`: `Shared::reaches`, `Shared::sustain`, `Sounding::key_up`
+- `crates/midi/src/voices/tracker/channel.rs`: module, `NoteTracker::bend_range`, `NoteTracker::end_changed_zone`
 - `crates/midi/src/voices/state.rs`: `Kept`
 - `crates/midi/src/voices/poly.rs`: `Poly::reset`
+- `crates/midi/src/voices/tracker.rs`: `NoteTracker::reset`
 - `crates/midi/src/voices/state.rs`: `ChannelState::rest`, `Keys::centre_bends`
 - `examples/synth/src/lib.rs`: `SynthProcessor`
 - `examples/midi-probe/src/lib.rs`: `Probe`
@@ -1641,7 +1646,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/cli/template/instrument/tests/plugin.rs.tmpl`: `a_note_let_go_while_bypassed_is_silent_once_the_bypass_ends`
 - test `crates/midi/src/voices/tests.rs`: `a_reset_ends_every_note_and_keeps_what_a_sender_sets_once`
 - test `crates/midi/src/voices/tests.rs`: `a_key_the_sostenuto_holds_rings_on_when_struck_again`
-- `crates/midi/src/voices/poly.rs`: `notes_for`
+- test `crates/midi/tests/tracker.rs`: `a_message_reaches_only_the_notes_of_its_own_group_and_channel`, `the_sostenuto_pedal_holds_only_the_keys_that_are_down_as_it_goes_down`, `a_key_struck_again_keeps_the_sostenuto_pedal_s_hold_from_any_of_its_notes`, `a_note_off_releases_both_of_a_key_s_notes_with_its_id`, `a_note_that_its_host_names_starts_from_none_of_its_key_s_controllers`, `a_master_s_pedals_and_all_notes_off_reach_its_members_notes`, `a_member_s_note_is_held_until_its_own_pedal_and_its_master_s_are_up`
+- `crates/midi/src/voices/tracker.rs`: `notes_for`
 - test `crates/midi/src/voices/tests.rs`: `a_host_s_id_used_again_names_its_newest_note`, `a_note_off_ends_the_note_its_id_names_on_its_key`
 - test `crates/midi/tests/alloc_gate.rs`: `playing_voices_does_not_allocate`
 - test `examples/synth/tests/host.rs`: module, `a_note_held_as_the_host_stops_is_silent_when_it_starts_again`, `a_pedal_down_as_the_host_stops_is_up_when_it_starts_again`
@@ -2116,6 +2122,19 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/cabi/test_host.rs`: `AudioSide::process_midi`
 - `crates/standalone/src/gate.rs`: `DevHost::start_with_midi`
 - test `crates/standalone/tests/alloc_gate.rs`: `the_dev_hosts_callback_with_midi_in_and_out_does_not_allocate`
+
+### D137. Notes tracked apart from voices
+
+[Record section](decisions.md#d137-notes-tracked-apart-from-voices)
+
+- `crates/midi/src/voices/tracker.rs`: module, `NoteTracker`, `NoteTracker::handle`, `NoteTracker::start`, `NoteTracker::end`, `NoteTracker::held`, `Held`, `NoteTracker::notes`, `NoteTracker::get`, `NoteTracker::retain`, `NoteTracker::dampers`, `NoteTracker::reset`
+- `crates/midi/src/voices/tracker/event.rs`: module, `NoteEvent`, `TrackedNote`, `TrackedNote::expression`, `TrackedId`, `TrackedId::index`
+- `crates/midi/src/voices/tracker/note.rs`: module, `Sounding::key_up`, `Sounding::release`, `Shared`
+- `crates/midi/src/voices/tracker/channel.rs`: `NoteTracker::all_sound_off`, `NoteTracker::all_notes_off`
+- `crates/midi/src/voices/poly.rs`: `Poly`, `Poly::handle`, `Poly::render`
+- test `crates/midi/src/voices/poly.rs`: `a_voice_that_rings_on_after_its_release_keeps_the_plugin_awake`
+- test `crates/midi/tests/tracker.rs`: module, `the_events_alone_tell_which_notes_are_held`, `a_key_comes_up_under_a_pedal_and_its_note_is_released_when_the_pedal_does`, `all_notes_off_brings_each_key_up_and_releases_the_notes_that_no_pedal_holds`, `a_full_tracker_cuts_a_released_note_then_a_pedal_held_one_then_the_oldest`, `a_key_struck_again_in_a_full_tracker_cuts_the_note_that_it_releases`, `a_mono_synth_goes_back_to_the_newest_note_held_or_to_the_lowest`, `the_notes_held_come_oldest_first_and_newest_first_from_the_back`, `notes_that_a_host_names_the_same_have_ids_of_their_own`, `an_id_never_finds_the_note_that_took_its_place`, `a_released_note_follows_its_controllers_until_the_plugin_drops_it`, `all_sound_off_cuts_the_channel_s_notes_held_and_released`, `a_reset_drops_every_note_and_keeps_what_a_sender_sets_once`, `the_sustain_pedal_furthest_down_on_any_channel_lifts_every_key_s_damper`, `a_key_s_damper_is_off_its_string_while_the_key_is_down`, `a_key_with_two_notes_keeps_its_damper_off_until_both_keys_come_up`, `the_sostenuto_pedal_keeps_off_the_dampers_of_the_keys_that_it_holds`, `a_zone_change_drops_the_dampers_that_a_master_s_sostenuto_pedal_held`
+- test `crates/midi/tests/alloc_gate.rs`: `tracking_notes_does_not_allocate`
 
 ## Parameters
 

@@ -24,12 +24,14 @@
 //! [`MidiOut`].
 //!
 //! A block's [`Spans`] are its audio cut at each message. An instrument
-//! plays each note on a [`Voice`], which [`Poly`] gives it.
+//! plays each note on a [`Voice`], which [`Poly`] gives it. A plugin that
+//! sounds its notes in another way, such as a mono synth, follows them with a
+//! [`NoteTracker`].
 //!
 //! The crate is in the core tier and depends only on `hapto-ump` and
-//! `hapto-audio`. Decoding, reading a block, cutting it into spans, sending
-//! and playing voices are safe on the audio thread, because they allocate
-//! nothing and never panic.
+//! `hapto-audio`. Decoding, reading a block, cutting it into spans, sending,
+//! tracking notes and playing voices are safe on the audio thread, because
+//! they allocate nothing and never panic.
 //!
 //! # Examples
 //!
@@ -95,4 +97,6 @@ pub use midi::{
 };
 pub use spans::{Span, Spans};
 pub use values::{Centred, Channel, Group, Key, NoteId, Pedal, Pitch, Program};
-pub use voices::{Expression, Poly, Voice, VoiceAudio, VoiceFrame};
+pub use voices::{
+    Expression, NoteEvent, NoteTracker, Poly, TrackedId, TrackedNote, Voice, VoiceAudio, VoiceFrame,
+};
