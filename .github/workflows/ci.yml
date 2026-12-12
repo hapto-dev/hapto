@@ -131,7 +131,8 @@ jobs:
       # which `-p hapto-host` would build again with other features.
       - name: The system's menu
         if: runner.os == 'Windows'
-        run: cargo test --workspace --all-features --lib --locked -- --ignored boundary::system_menu::
+        run: |
+          cargo test --workspace --all-features --lib --locked -- --ignored boundary::system_menu::
       # The page in WKWebView through the VST3 exporter, in windows that are
       # never shown, on the main thread. A macOS runner has a desktop
       # session, which AppKit needs. On Windows the page tests run by hand.
