@@ -492,10 +492,12 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 ## Decided, not built
 
 - The JUCE adapter's own editor, which brings the page to AU hosts.
-- MIDI-CI: a VST3 host speaks it for the plugin, which states what it supports
-  through VST3's interfaces. Everywhere else a core crate, `hapto-ci`, answers
-  with UMP in and out, SysEx7 included, through the C interface and CLAP. Open:
-  the SysEx manufacturer ID its identity needs.
+- MIDI-CI: `hapto-ci`, a core crate, answers in-band wherever a host passes
+  SysEx to the plugin, which is the standalone app, the C interface, CLAP and
+  Audio Units. A VST3 host speaks MIDI-CI for the plugin, which states what it
+  supports through VST3's interfaces. A plugin offers its profiles through
+  `Plugin::profiles` and names its own SysEx ID, and the dev host tests it as
+  an initiator.
 - Learn into a plain value: its target writes with `Origin::Learn` and opens
   no gesture, so a learned value is never an undo step and the target's
   `held` is `Value::gesture_open`. Hapto has no ready-made target for one.
