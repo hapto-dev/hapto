@@ -30,6 +30,10 @@ impl HostLink for Callbacks {
     const QUEUES: bool = false;
     /// The C interface has no call that reads them.
     const READS_ARTICULATIONS: bool = false;
+    /// The C interface's caller says with `HAPTO_MIDI_CI`, for each block,
+    /// whether it passes the plugin SysEx and sends on the SysEx that the
+    /// plugin sends back, without handling MIDI-CI for the plugin itself.
+    const ANSWERS_MIDI_CI: bool = true;
 
     fn tell(&self, _set: &ParamSet, event: HostEvent) {
         let host = self.0;

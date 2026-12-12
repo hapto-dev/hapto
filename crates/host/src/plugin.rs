@@ -3,12 +3,14 @@
 
 use std::error::Error;
 
+use hapto_ci::{Muid, Offer, ProfileChange};
 use hapto_learn::Remap;
 use hapto_midi::{Articulations, Channel, Group};
 use hapto_params::Params;
 use serde_json::{Map, Value as Json};
 
 use crate::audio::{Block, ProcessSetup, Status};
+use crate::ci;
 use crate::commands::Commands;
 use crate::editor::{Editor, EditorParts};
 use crate::info::PluginInfo;
@@ -379,6 +381,185 @@ pub trait Plugin: Sized + 'static {
     fn articulations(&self, group: Group, channel: Channel) -> Articulations {
         let _ = (group, channel);
         Articulations::NONE
+    }
+
+    /// The plugin's MIDI-CI identity, or `None`, the default, for a plugin
+    /// that takes no part in MIDI-CI.
+    ///
+    /// A plugin that names one and takes MIDI offers its
+    /// [`profiles`](Self::profiles). A plugin that takes no MIDI takes no
+    /// part in MIDI-CI, whatever it names.
+    ///
+    /// In a block whose host passes the plugin SysEx and sends on the SysEx
+    /// that the plugin sends back, which only the C interface's caller can
+    /// say, with `HAPTO_MIDI_CI`, the engine replies to MIDI-CI for the
+    /// plugin. It replies to Discovery, Profile Configuration and the other
+    /// messages that [`Responder`](crate::ci::Responder) replies to. It
+    /// takes every MIDI-CI message on the plugin's first group out of the
+    /// block, so the processor never reads one, and it makes room for the
+    /// replies even in a plugin that sends no MIDI of its own. So the plugin
+    /// can't act as a MIDI-CI initiator itself. The Reply to Discovery
+    /// always announces Profile Configuration, because a plugin may list
+    /// profiles later, and the announcement can't change while the plugin
+    /// runs.
+    ///
+    /// For a plugin without an identity, the engine replies to no MIDI-CI,
+    /// and the processor receives MIDI-CI as any other SysEx.
+    ///
+    /// [`midi_ci!`](crate::midi_ci) reads it from the `midi-ci` key of the
+    /// manifest's `[package.metadata.hapto]`, with the software revision from
+    /// the crate's version. An identity written by hand that the wire can't
+    /// carry, such as a family past 14 bits, panics when the C interface
+    /// creates the plugin.
+    const MIDI_CI: Option<ci::Identity> = None;
+
+    /// Adds every MIDI-CI profile that the plugin offers now, on or off, to
+    /// `offers`.
+    ///
+    /// The engine reads them at creation and after each
+    /// [`idle`](Self::idle), for a plugin with a
+    /// [`MIDI_CI`](Self::MIDI_CI) identity that takes MIDI. Where the engine
+    /// replies to MIDI-CI, it reports what changed to every MIDI-CI peer,
+    /// with a profile that stays on with another number of channels
+    /// reported on again. In every format, it passes each profile that
+    /// turned on or off, changed its channels while on, or left the list, to
+    /// [`Processor::profile`] at the start of the next block. So an
+    /// instrument whose patches change its profiles lists what the patch
+    /// that it loaded plays, and reports nothing itself. The list keeps its
+    /// room from tick to tick, so a list that doesn't grow allocates nothing.
+    ///
+    /// The engine keeps the first offer at each place and drops the rest,
+    /// and it drops an offer on a channel past 16. MIDI-CI's peers read the
+    /// offers on the plugin's first group and its function block's, because
+    /// the plugin declares no function block of its own. The processor is
+    /// passed the offers on its other groups too.
+    ///
+    /// Thread: main.
+    ///
+    /// # Examples
+    ///
+    /// A piano that offers the Piano Profile on channel 1, which an
+    /// initiator can turn off and on:
+    ///
+    /// ```
+    /// use hapto_host::ci::{Identity, Offer, ProfileChange, ProfileId};
+    /// use hapto_host::{Parts, Plugin, ProcessSetup};
+    /// # use hapto_host::layout::StereoOut;
+    /// # use hapto_host::{AuCodes, Block, Category, PluginInfo, Processor, Status};
+    /// #
+    /// # struct Voices;
+    /// #
+    /// # impl Processor for Voices {
+    /// #     type Layout = StereoOut;
+    /// #
+    /// #     fn process(&mut self, _block: Block<'_, StereoOut>) -> Status {
+    /// #         Status::Sleep
+    /// #     }
+    /// # }
+    ///
+    /// const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+    ///
+    /// struct Piano {
+    ///     profile_on: bool,
+    /// }
+    ///
+    /// impl Plugin for Piano {
+    /// #   const INFO: PluginInfo = PluginInfo {
+    /// #       name: "Piano",
+    /// #       vendor: "Example",
+    /// #       url: "",
+    /// #       email: "",
+    /// #       description: "",
+    /// #       version: "0.1.0",
+    /// #       id: "dev.example.piano",
+    /// #       vst3_class_id: [0; 16],
+    /// #       au_codes: AuCodes { subtype: *b"pian", manufacturer: *b"Exmp" },
+    /// #       category: Category::Instrument,
+    /// #       features: &[],
+    /// #       layouts: &[],
+    /// #       midi_input: true,
+    /// #       midi_output: false,
+    /// #       midi_groups: 1,
+    /// #       note_controllers: &[],
+    /// #   };
+    /// #   type Params = ();
+    /// #   type Processor = Voices;
+    /// #
+    ///     const MIDI_CI: Option<Identity> = Some(Identity {
+    ///         manufacturer: [0x7D, 0, 0],
+    ///         family: 1,
+    ///         model: 1,
+    ///         revision: [0, 1, 0, 0],
+    ///     });
+    ///
+    ///     fn new(_: (), _parts: Parts) -> Self {
+    ///         Piano { profile_on: true }
+    ///     }
+    ///
+    ///     fn profiles(&self, offers: &mut Vec<Offer>) {
+    ///         offers.push(Offer::channel(PIANO, 0, 0, self.profile_on));
+    ///     }
+    ///
+    ///     fn set_profile(&mut self, change: &ProfileChange) {
+    ///         self.profile_on = change.on;
+    ///     }
+    /// #
+    /// #   fn activate(&mut self, _: &ProcessSetup) -> Voices {
+    /// #       Voices
+    /// #   }
+    /// }
+    ///
+    /// let piano = Piano { profile_on: true };
+    /// let mut offers = Vec::new();
+    /// piano.profiles(&mut offers);
+    /// assert!(offers[0].on);
+    /// ```
+    fn profiles(&self, offers: &mut Vec<Offer>) {
+        let _ = offers;
+    }
+
+    /// Turns a profile on or off, as a MIDI-CI initiator requests.
+    ///
+    /// The engine reads [`profiles`](Self::profiles) afterwards and reports
+    /// what it lists, so the change shows there when this returns. A plugin
+    /// that refuses it leaves the offer as it was, and a plugin that grants
+    /// fewer channels than `change.channels` lists the number that it
+    /// grants. A plugin that turns another profile off to turn this one on,
+    /// because the two can't play together, lists both as they are.
+    ///
+    /// Thread: main.
+    fn set_profile(&mut self, change: &ProfileChange) {
+        let _ = change;
+    }
+
+    /// Writes an offered profile's details for `target` into `reply`, and
+    /// returns whether it has them.
+    ///
+    /// The common rules for profiles define the targets `0x00` to `0x3F`
+    /// alike for every profile, and a profile defines `0x40` to `0x7F`
+    /// itself. The engine replies to target `0x00`, the number of channels,
+    /// from the offer, and the plugin writes each other target that it has,
+    /// in the format that those rules or its profile give. The default returns
+    /// `false`, so the inquiry gets a NAK. A reply of more than 4,096 bytes
+    /// with its `F0` and `F7` goes out as a NAK too.
+    ///
+    /// Thread: main.
+    fn profile_details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
+        let _ = (offer, target, reply);
+        false
+    }
+
+    /// Takes Profile Specific Data for an offered profile from the initiator
+    /// `from`, and writes any data to send back into `reply`.
+    ///
+    /// The engine has checked that the plugin offers the profile at the
+    /// address that the data came on. The default ignores it. Data to send
+    /// back of more than 4,096 bytes with its `F0` and `F7` goes out as a
+    /// NAK.
+    ///
+    /// Thread: main.
+    fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
+        let _ = (offer, data, from, reply);
     }
 
     /// Handles the main-thread tick, about 60 times a second from creation to
@@ -895,4 +1076,27 @@ pub trait Processor: Send + 'static {
     ///
     /// Thread: audio.
     fn reset(&mut self) {}
+
+    /// Receives a change to one of the plugin's MIDI-CI profiles, with
+    /// `offer` as it now stands. The profile turned on or off, changed its
+    /// channels while on, or left the plugin's list, which arrives as off.
+    ///
+    /// The engine calls it before [`process`](Self::process), in the first
+    /// block after the tick that read the change, whether an initiator asked
+    /// for the change or the plugin made it, for a plugin with a
+    /// [`MIDI_CI`](Plugin::MIDI_CI) identity that takes MIDI. It isn't
+    /// called for the state that a new processor starts with, which the
+    /// processor reads from the plugin in `activate`.
+    ///
+    /// The processor applies the profile's own rules for a change. The
+    /// common rules for profiles reset the controllers that a profile
+    /// assigns when it turns on, and MPE stops every note and resets its
+    /// channels when it turns on or off. The offer carries only the new
+    /// state, so a processor that resets the channels that a profile left
+    /// keeps what it needs of the old one.
+    ///
+    /// Thread: audio. Never allocates, locks or makes a system call.
+    fn profile(&mut self, offer: &Offer) {
+        let _ = offer;
+    }
 }

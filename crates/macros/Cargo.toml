@@ -16,8 +16,8 @@ publish.workspace = true
 proc-macro = true
 
 [features]
-# `manifest_info!`, behind hapto-host's `manifest` feature, so the derives
-# alone build no TOML parser.
+# `manifest_info!` and `midi_ci!`, behind hapto-host's `manifest` feature,
+# so the derives alone build no TOML parser.
 manifest = ["dep:toml"]
 
 [dependencies]

@@ -219,6 +219,9 @@ pub use values::{ValueFields, Values};
 // Inlined: a block's audio is `hapto_audio`'s, shown here as this crate's.
 #[doc(inline)]
 pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
+/// MIDI's Capability Inquiry: the identity, the profiles and the messages
+/// that a plugin's [`Plugin::MIDI_CI`] and its profile methods use.
+pub use hapto_ci as ci;
 /// Makes a struct of a plugin's [`Value`](hapto_params::Value)s and
 /// [`LiveValue`](hapto_params::LiveValue)s the values of its page, each keyed
 /// by its field's name, by writing the trait [`ValueFields`] for it.
@@ -515,6 +518,45 @@ pub use hapto_macros::commands;
 #[cfg(feature = "manifest")]
 #[cfg_attr(docsrs, doc(cfg(feature = "manifest")))]
 pub use hapto_macros::manifest_info;
+/// Writes a plugin's [`MIDI_CI`](Plugin::MIDI_CI) identity from the
+/// `midi-ci` key of its manifest's `[package.metadata.hapto]`, or `None`
+/// when the manifest has no such key.
+///
+/// The key names the SysEx manufacturer ID, one byte from `0x01` to `0x7D`
+/// or three that start with `0x00`, and the family and the model, each a
+/// number of 14 bits. The software revision comes from the package's
+/// version: major, minor and patch, and then the number at the end of a
+/// pre-release, such as 3 for `1.0.0-beta.3`, or 0. The macro refuses a key
+/// or a value that MIDI-CI can't carry while compiling, with its line in the
+/// manifest, as [`manifest_info!`] does. A change to the manifest builds the
+/// crate again.
+///
+/// `0x7D` is for non-commercial use, such as research, and MIDI-CI forbids
+/// it on any product released to the public. `0x7C` may go on a released
+/// product that earns nothing, directly or indirectly, and that uses only
+/// what MIDI-CI standardizes. Any other released plugin needs its maker's
+/// own ID.
+///
+/// # Examples
+///
+/// This crate's own manifest holds the key that the example reads:
+///
+/// ```toml
+/// [package.metadata.hapto]
+/// midi-ci = { manufacturer = [0x7D], family = 1, model = 2 }
+/// ```
+///
+/// ```
+/// use hapto_host::ci::Identity;
+///
+/// const MIDI_CI: Option<Identity> = hapto_host::midi_ci!();
+/// let identity = MIDI_CI.ok_or("the manifest names an identity")?;
+/// assert_eq!((identity.manufacturer, identity.family, identity.model), ([0x7D, 0, 0], 1, 2));
+/// # Ok::<(), &str>(())
+/// ```
+#[cfg(feature = "manifest")]
+#[cfg_attr(docsrs, doc(cfg(feature = "manifest")))]
+pub use hapto_macros::midi_ci;
 /// MIDI in musicians' terms: the messages that a block's [`Midi`] holds, and
 /// their values.
 pub use hapto_midi as midi;

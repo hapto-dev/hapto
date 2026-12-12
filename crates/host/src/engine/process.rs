@@ -18,6 +18,7 @@
 use loom::sync::atomic::AtomicBool;
 use std::num::NonZeroUsize;
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
 #[cfg(not(loom))]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -28,7 +29,9 @@ use hapto_midi::{Decoder, MidiList, MidiOut};
 use hapto_params::audio_thread;
 use hapto_ump::{ChannelMessage, Midi1Message, SysEx7, Upgrade};
 
+use super::midi_ci::{self, CiQueues};
 use super::{Engine, HostLink, Points, Setup};
+use crate::boundary::queue::Timed;
 use crate::boundary::{AudioSlot, Channels, FlushDenormals};
 use crate::faults::Fault;
 use crate::layout::Width;
@@ -101,20 +104,38 @@ pub(super) struct Active<R> {
     /// silence. The flag lives with the processor, so the one an activation
     /// builds starts clean.
     faulted: bool,
+    /// The queues of MIDI-CI, for a plugin with an identity that takes MIDI.
+    ci: Option<Arc<CiQueues>>,
+    /// What the take of MIDI-CI keeps from one block to the next.
+    ci_taking: midi_ci::Taking,
+    /// The changes to the plugin's profiles that a block takes from their
+    /// queue before it hands them to the processor, with room for all.
+    ci_changes: Vec<Timed>,
+    /// Whether the plugin declares MIDI out. Without it the block's MIDI out
+    /// has room for the responder's replies alone, and what the processor
+    /// sends is dropped.
+    sends: bool,
 }
 
 impl<R> Active<R> {
     /// Asks `plugin` for a processor for `setup` and `layout`, and allocates
     /// everything a block will touch. `events` gives the capacity of each
     /// direction's MIDI list from whether the plugin declares MIDI there.
+    ///
+    /// `ci` holds the plugin's MIDI-CI queues. When its shell may reply
+    /// in-band, the block's MIDI out has room of its own for the replies,
+    /// beside the room that the processor is told of, even in a plugin that
+    /// declares no MIDI out.
     pub(super) fn new<P: Plugin<Processor = R>>(
         plugin: &mut P,
         setup: Setup,
         layout: Width,
         events: impl Fn(bool) -> usize,
+        ci: Option<Arc<CiQueues>>,
     ) -> Self {
         let max_events = events(P::INFO.midi_input);
         let max_out_events = events(P::INFO.midi_output);
+        let replies = ci.as_deref().is_some_and(CiQueues::answers);
         let processor = plugin.activate(&ProcessSetup {
             sample_rate: setup.sample_rate,
             max_frames: setup.max_frames.get(),
@@ -122,14 +143,21 @@ impl<R> Active<R> {
             max_events,
             max_out_events,
         });
-        Active::around(
+        let reply_room = if replies { midi_ci::ROOM } else { 0 };
+        let mut audio = Active::around(
             processor,
             layout,
             setup.max_frames,
             max_events,
-            max_out_events,
+            max_out_events.saturating_add(reply_room),
             P::INFO.midi_groups,
-        )
+        );
+        if ci.is_some() {
+            audio.ci_changes = Vec::with_capacity(midi_ci::CHANGES);
+        }
+        audio.ci = ci;
+        audio.sends = P::INFO.midi_output;
+        audio
     }
 
     /// The last block's MIDI, decoded.
@@ -172,6 +200,10 @@ impl<R> Active<R> {
             groups,
             learn: None,
             faulted: false,
+            ci: None,
+            ci_taking: midi_ci::Taking::default(),
+            ci_changes: Vec::new(),
+            sends: true,
         }
     }
 }
@@ -692,6 +724,11 @@ pub(super) fn install<R>(
     let mut held = slot.hold();
     reset.0.store(false, Ordering::Release);
     inbox.clear();
+    // The new processor reads its profiles from the plugin, so the changes
+    // that waited for the old one are dropped.
+    if let Some(ci) = &audio.ci {
+        ci.clear_changes();
+    }
     if let Some(previous) = held.as_mut() {
         std::mem::swap(&mut audio.upgrade, &mut previous.upgrade);
     }
@@ -891,8 +928,20 @@ unsafe fn pieces<R: Processor>(
         out_events,
         groups,
         learn,
+        ci,
+        ci_taking,
+        ci_changes,
+        sends,
         ..
     } = audio;
+    let in_band = ci.as_deref().is_some_and(CiQueues::in_band);
+    // Before learn and the processor, so that neither reads a MIDI-CI
+    // message that the responder replies to.
+    if let Some(ci) = ci.as_deref()
+        && in_band
+    {
+        ci.take(events, ci_taking);
+    }
     if let Some(learn) = learn {
         learn.process(events);
     }
@@ -900,6 +949,20 @@ unsafe fn pieces<R: Processor>(
     midi.read(events, frames);
     midi.add_sysex_dropped(sysex_dropped.saturating_add(sysex_lost));
     out_events.clear();
+    let mut replies = 0;
+    if let Some(ci) = ci.as_deref() {
+        // The replies go out at frame 0, ahead of the processor's own MIDI.
+        if in_band {
+            replies = ci.send_replies(out_events);
+        }
+        // Drained in full before the first call to `Processor::profile`, so
+        // a panic in the processor still leaves the queue empty.
+        ci_changes.clear();
+        ci.changes.drain(|packet| ci_changes.push(packet));
+        for offer in ci_changes.iter().filter_map(midi_ci::decode) {
+            processor.profile(&offer);
+        }
+    }
     let mut status = Status::Continue;
     let mut offset = 0;
     while offset < frames {
@@ -945,7 +1008,24 @@ unsafe fn pieces<R: Processor>(
         out_events.capacity() > 0 || out_events.dropped() == 0,
         "the processor sent MIDI with no room for it: set `midi_output` in its PluginInfo"
     );
-    status
+    // A plugin that declares no MIDI out has room for the replies alone, so
+    // what its processor sent after them is dropped, as it would be without
+    // the room.
+    if !*sends {
+        debug_assert!(
+            out_events.as_slice().len() == replies,
+            "the processor sent MIDI with no room for it: set `midi_output` in its PluginInfo"
+        );
+        let mut kept = 0_usize;
+        out_events.retain(|_| {
+            kept = kept.saturating_add(1);
+            kept <= replies
+        });
+    }
+    match ci.as_deref() {
+        Some(ci) if in_band => ci.status(status),
+        _ => status,
+    }
 }
 
 #[cfg(test)]

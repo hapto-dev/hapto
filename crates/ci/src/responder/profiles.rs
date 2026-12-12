@@ -236,6 +236,8 @@ impl Responder {
     ///
     /// Profile Added and Removed Reports go out only after the responder has
     /// replied to a Profile Inquiry, and Enabled and Disabled Reports always.
+    /// An offer that stays on with another channel count gets an Enabled
+    /// Report with the new count, because no other message carries it.
     pub(super) fn report_changes(
         &mut self,
         before: &[Offer],
@@ -264,7 +266,8 @@ impl Responder {
                 let Some(was) = before.iter().find(|was| was.same_place(is)) else {
                     continue;
                 };
-                if was.on == turn_on {
+                let recounted = turn_on && was.on && was.channels != is.channels;
+                if was.on == turn_on && !recounted {
                     continue;
                 }
                 if turn_on {

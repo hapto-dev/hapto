@@ -21,6 +21,8 @@ use toml::de::{DeString, DeTable, DeValue};
 
 use crate::combine;
 
+pub(crate) mod midi_ci;
+
 /// The keys of `[package.metadata.hapto]`, each a `PluginInfo` field in kebab
 /// case.
 const KEYS: &[&str] = &[
@@ -258,7 +260,9 @@ fn identity(manifest: &str, version: &str) -> Result<Identity, Vec<Mistake>> {
     let Some(hapto) = reader.hapto(document.get_ref()) else {
         return Err(reader.mistakes);
     };
-    reader.unknown(hapto, KEYS, "a key of [package.metadata.hapto]");
+    // `midi_ci!` reads its own key.
+    let keys: Vec<&str> = KEYS.iter().copied().chain([midi_ci::KEY]).collect();
+    reader.unknown(hapto, &keys, "a key of [package.metadata.hapto]");
     let (subtype, manufacturer) = reader.au_codes(hapto);
     let identity = Identity {
         name: reader.required(hapto, "name", "the name hosts list").1,
@@ -683,7 +687,7 @@ category = "efect"
 features = ["equaliser", "delay", "delay"]
 "#;
         let expected = [
-            "6: `vendr` is not a key of [package.metadata.hapto]: they are name, vendor, url, email, id, vst3-class-id, au-codes, category and features",
+            "6: `vendr` is not a key of [package.metadata.hapto]: they are name, vendor, url, email, id, vst3-class-id, au-codes, category, features and midi-ci",
             "7: `version` is the package's own: set it in [package]",
             "10: `type` is not an AU code: they are subtype and manufacturer",
             "10: `subtype` is four printable ASCII characters: \"SmG\" is not",

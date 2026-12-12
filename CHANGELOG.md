@@ -396,7 +396,21 @@ Nothing is released yet. Not built: the CLAP exporter.
   a `Device`, an `Initiator` finds devices and sends them inquiries and
   requests, and `conformance::run` checks a device's management and Profile
   Configuration against MIDI-CI's rules, all behind an `alloc` feature that
-  is on by default. Nothing in Hapto replies to MIDI-CI with it yet.
+  is on by default.
+- MIDI-CI in the C interface. A plugin that names an identity through
+  `Plugin::MIDI_CI` and takes MIDI offers its profiles through
+  `Plugin::profiles`, `set_profile`, `profile_details` and `profile_data`,
+  and its processor receives each change through `Processor::profile` at the
+  start of the next block. In a block whose caller sets the new
+  `HAPTO_MIDI_CI` flag, the engine replies to MIDI-CI for the plugin, takes
+  MIDI-CI out of the block, and makes room for the replies in a plugin that
+  sends no MIDI of its own. The JUCE adapter sets the flag as Audio Units.
+  `midi_ci!` writes the identity from the `midi-ci` key of
+  `[package.metadata.hapto]`, and `hapto_host::ci` re-exports `hapto-ci`. The
+  MIDI probe offers the Orchestral Articulation Profile.
+- `hapto-ci`'s responder reports a profile that stays on with another number
+  of channels with a Profile Enabled Report, and `Config::max_reply` limits
+  the size of a reply.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
   as a host does, with notes as events, controllers, channel pressure and the

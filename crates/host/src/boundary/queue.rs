@@ -1,10 +1,12 @@
-//! The [`Queue`] of MIDI packets that wait for the audio thread.
+//! The [`Queue`] of MIDI packets that wait for another thread.
 //!
 //! What a plugin's [`MidiSender`](crate::MidiSender) sends waits in one for
 //! the next block, and what an Audio Units host hands over between renders
-//! waits in one for the next render.
+//! waits in one for the next render. For a plugin with a MIDI-CI identity,
+//! the MIDI-CI that a block takes out waits in one for the next tick, and the
+//! replies and the profiles' changes wait in others for the next block.
 //!
-//! Either may come on any thread, so the queue takes packets from any number
+//! Each may come on any thread, so the queue takes packets from any number
 //! of threads, and one thread at a time takes them all out. Neither side
 //! waits, locks or allocates, because each slot is claimed and published with
 //! atomics, in the bounded queue that Dmitry Vyukov describes.
@@ -46,9 +48,10 @@ struct Slot {
 
 /// The MIDI that waits, `ROOM` packets at most.
 ///
-/// The Audio Units exporter uses the default room, and a plugin's
-/// [`MidiSender`](crate::MidiSender) as much as a block takes. A loom model
-/// uses a small one so that it can fill the queue in a few steps.
+/// The Audio Units exporter uses the default room, a plugin's
+/// [`MidiSender`](crate::MidiSender) as much as a block takes, and MIDI-CI's
+/// queues the room that `engine/midi_ci.rs` sets. A loom model uses a small
+/// one so that it can fill the queue in a few steps.
 pub(crate) struct Queue<const ROOM: usize = 4096> {
     slots: Box<[Slot]>,
     /// The next position a producer claims.
@@ -169,8 +172,9 @@ impl<const ROOM: usize> Queue<ROOM> {
     /// Takes the packets that wait, in the order they came, and returns how
     /// many [`push`](Self::push) dropped since the last call.
     ///
-    /// One thread at a time calls it, the one that holds the render's buffers
-    /// or the processor.
+    /// One thread at a time calls it. That is the thread that holds the
+    /// render's buffers or the processor, or the main thread for the MIDI-CI
+    /// that a block took out.
     pub(crate) fn drain(&self, mut each: impl FnMut(Timed)) -> u32 {
         let mut position = self.head.load(Ordering::Relaxed);
         // Read once, so a producer that keeps pushing can't keep the drain

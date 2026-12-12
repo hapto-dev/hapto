@@ -2976,6 +2976,62 @@ depends on the instrument that a plugin has loaded, and that the drum map's
 (M2-125) changes with a program, so the engine reads details at each tick, as
 it reads the offer.
 
+Built for the C interface on 2026-12-12. One owner chose these, all as
+recommended, and the other has not confirmed them:
+
+- A plugin without the `midi-ci` key takes no part in MIDI-CI, which answers
+  D25's open question.
+- The engine takes the MIDI-CI that it replies to out of the block (D24), so
+  a processor that sends back what it hears sends no initiator's message
+  back out.
+- `set_profile` returns nothing, and the profiles that the plugin lists next
+  show what it did, as `hapto_ci::Device` does. D147 had it refuse a change
+  and return the channels granted, which could disagree with the list.
+- The standalone app's pairing of each input with its output became a change
+  of its own, because it needs the MIDI device layer to name each packet's
+  input.
+
+Building it found that a new field of `PluginInfo` would break every plugin
+and test that writes the struct out in full, so the identity became
+`Plugin::MIDI_CI`, which `midi_ci!` writes from the same table as
+`manifest_info!`. The threads share three of the engine's lock-free `Queue`s,
+a type that loom already models, one for MIDI-CI's packets in, one for the
+replies and one for the profiles' changes. The responder replies on one group
+with no function block, because a plugin is no UMP endpoint. The MIDI probe
+offers the Orchestral Articulation Profile, and passes every check of the
+conformance suite through the C interface.
+
+An audit of the change on 2026-12-12, by three reviewers for MIDI-CI's text,
+Rust correctness, and docs and tests, found that the JUCE adapter, which
+builds VST3 and a standalone app from the C interface too, replied in-band
+in every format. One owner chose, all as recommended, and the other has not
+confirmed:
+
+- The C interface's caller allows in-band replies for each block with a new
+  `HAPTO_MIDI_CI` flag, and the JUCE adapter sets it as Audio Units alone
+  (D24).
+- `hapto-ci`'s responder reports a profile that stays on with another number
+  of channels with a Profile Enabled Report, because no other message tells
+  a peer the number (D146).
+- A pre-release's number goes in the revision's fourth byte (D25).
+- The Reply to Discovery always announces Profile Configuration, because a
+  plugin may list profiles later.
+
+The audit also fixed a MIDI-CI message whose first packet holds fewer than
+three bytes, which the processor had received, the reports that an
+activation dropped, a block that returned `Status::Sleep` before its replies
+went out, changes lost to a full queue, two offers at one place, a reply past
+the queue's room, and a panic in a profile method that skipped the rest of
+the tick.
+
+A review on 2026-12-12 changed no code. It narrowed D24 to hosts that also
+send the replies to the port that asked, and recorded there that no Audio
+Units host has been checked to do so. It listed among D147's choices to
+confirm that the processor is passed a profile's new state alone. It
+corrected the targets of a details inquiry in the docs: the common rules for
+profiles define `0x00` to `0x3F` alike for every profile, and a profile
+defines `0x40` to `0x7F`.
+
 ### D148. The dev host as a MIDI-CI initiator
 
 [The decision](decisions.md#d148-the-dev-host-as-a-midi-ci-initiator)

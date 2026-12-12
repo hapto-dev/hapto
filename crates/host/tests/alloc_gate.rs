@@ -14,6 +14,9 @@
 //! - A plugin's idle tick when nothing changed, which every instance runs
 //!   about 60 times a second, and the quiet ticks of a burst that the host
 //!   hears.
+//! - MIDI-CI through the C interface: the block that carries an initiator's
+//!   message, the tick that replies to it, and the block that sends the
+//!   reply.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -263,6 +266,157 @@ impl Plugin for UndoAndLearn {
     fn activate(&mut self, _: &ProcessSetup) -> Silent {
         Silent
     }
+}
+
+/// A plugin that offers the Piano Profile under a MIDI-CI identity, so the
+/// engine replies to MIDI-CI for it through the C interface.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct Profiled {
+    on: bool,
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+const PIANO: hapto_ci::ProfileId = hapto_ci::ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Plugin for Profiled {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.profiled",
+        ..Listening::INFO
+    };
+    const MIDI_CI: Option<hapto_ci::Identity> = Some(hapto_ci::Identity {
+        manufacturer: [0x7D, 0, 0],
+        family: 1,
+        model: 1,
+        revision: [0, 1, 0, 0],
+    });
+    type Params = Gain;
+    type Processor = Silent;
+
+    fn new(_: Gain, _: Parts) -> Self {
+        Profiled { on: true }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+
+    fn profiles(&self, offers: &mut Vec<hapto_ci::Offer>) {
+        offers.push(hapto_ci::Offer::channel(PIANO, 0, 0, self.on));
+    }
+
+    fn set_profile(&mut self, change: &hapto_ci::ProfileChange) {
+        self.on = change.on;
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate() {
+    use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+    use hapto_ump::{Event, SysEx7, SysExJoin};
+
+    let host = TestHost::<Profiled>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let daw = Muid::new(0x0A1B2C3).expect("28 bits");
+    let packets = |message: Message<'_>| {
+        let mut bytes = Vec::new();
+        message.write(&mut bytes).expect("a message");
+        let mut packets = Vec::new();
+        SysEx7::packets(0, &bytes, |words| {
+            packets.push(HaptoPacket { frame: 0, words })
+        });
+        packets
+    };
+    let discovery = packets(Message::new(
+        0,
+        Address::FunctionBlock,
+        daw,
+        Muid::BROADCAST,
+        Body::Discovery(Discovery {
+            identity: Identity::default(),
+            categories: Categories::PROFILES,
+            max_sysex: 4096,
+            output_path: 0,
+        }),
+    ));
+    let mut out = [HaptoPacket::NONE; 256];
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    // A block with `midi_in`, the tick, and the block after it, which
+    // returns how many packets it sent.
+    let mut exchange = |midi_in: &[HaptoPacket], out: &mut [HaptoPacket]| {
+        let midi = MidiBlock {
+            midi_in,
+            midi_out: out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi);
+        host.idle();
+        let midi = MidiBlock {
+            midi_in: &[],
+            midi_out: out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi)
+            .1
+    };
+    // The reply names the responder's MUID, which the other messages go to.
+    let sent = exchange(&discovery, &mut out);
+    let mut join = SysExJoin::with_room(4096);
+    let reply = out[..sent]
+        .iter()
+        .find_map(|packet| {
+            let whole = join.push(&Event::new(0, packet.words)).whole;
+            whole.map(|message| message.data().to_vec())
+        })
+        .expect("a Reply to Discovery");
+    let piano = Message::read(0, &reply).expect("a reply").source;
+    let to_piano = |address, body| packets(Message::new(0, address, daw, piano, body));
+    let round = [
+        discovery,
+        to_piano(Address::FunctionBlock, Body::ProfileInquiry),
+        to_piano(
+            Address::Channel(0),
+            Body::DetailsInquiry {
+                profile: PIANO,
+                target: 0,
+            },
+        ),
+        to_piano(Address::Channel(0), Body::SetProfileOff { profile: PIANO }),
+        to_piano(
+            Address::Channel(0),
+            Body::SetProfileOn {
+                profile: PIANO,
+                channels: 1,
+            },
+        ),
+    ];
+    // Once, so the responder's lists reach the room they keep.
+    let mut warm = 0;
+    for message in &round {
+        warm += exchange(message, &mut out);
+    }
+    assert!(warm > 0, "the responder replied");
+    // A new processor, whose blocks find room for the changes already
+    // there, from its first block on.
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let rounds = assert_no_allocations(
+        "MIDI-CI in the first blocks after an activation, the tick that replies, and the block          that sends the reply",
+        || {
+            let mut rounds = [0; 3];
+            for sent in &mut rounds {
+                for message in &round {
+                    *sent += exchange(message, &mut out);
+                }
+            }
+            rounds
+        },
+    );
+    assert_eq!(rounds, [warm; 3], "each round sends what the first did");
+    assert_eq!(host.faults(), 0);
 }
 
 #[cfg(all(feature = "cabi", feature = "test-host"))]

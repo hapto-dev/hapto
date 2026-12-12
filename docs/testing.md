@@ -306,7 +306,8 @@ the VST3 exporter's MIDI in and out, its note expressions, its pool and a
 note's attributes, the Audio Units exporter's render
 (`crates/host/src/au/render.rs`), a plugin's MIDI to its own processor
 (`crates/host/src/midi_sender.rs`), the queue of MIDI from other threads
-(`crates/host/src/boundary/queue.rs`), a plugin's handoffs
+(`crates/host/src/boundary/queue.rs`), the take of MIDI-CI from a block and
+its queues (`crates/host/src/engine/midi_ci.rs`), a plugin's handoffs
 (`crates/host/src/handoff.rs`), the MIDI crate's decoder, block lists and
 encoder, the devices crate's rings, reader and writer, and the example EQ's
 filters and block. A site that cannot fail says why in an `#[expect(..., reason
@@ -391,7 +392,10 @@ audio thread's entry points. These carry it, in `hapto-host`:
 - the Audio Units exporter's `render` (`crates/host/src/au/render.rs`), which
   builds on macOS alone, so its mark is never run under the sanitizer;
 - a handoff's receiver (`crates/host/src/handoff.rs`), which a plugin's
-  processor calls.
+  processor calls;
+- the take of MIDI-CI from a block, `take_ci`
+  (`crates/host/src/engine/midi_ci.rs`), which the engine calls before learn
+  reads the block.
 
 The parameter store's audio-side reads and writes (`crates/params/src/set.rs`,
 `host_events.rs`), a live value's writes (`live.rs`), learn's audio side
@@ -572,10 +576,11 @@ Two tools cover what real threads cannot make happen on demand:
     first entry pushed after what found no room, or once the ring is empty if
     nothing came after, and a device's close after every packet it pushed
     (`crates/midi-devices/src/ring.rs`);
-  - the queue that an Audio Units host's MIDI and a plugin's own wait in,
-    which two producers fill while the audio thread drains it. Each packet that
-    fits comes out once and whole, a producer's packets stay in order, and what
-    found no room is counted (`crates/host/src/boundary/queue.rs`,
+  - the queue that an Audio Units host's MIDI and a plugin's own wait in, and
+    MIDI-CI's packets, replies and profile changes between the audio and main
+    threads, which two producers fill while one thread drains it. Each packet
+    that fits comes out once and whole, a producer's packets stay in order, and
+    what found no room is counted (`crates/host/src/boundary/queue.rs`,
     `crates/host/src/boundary/loom_models.rs`);
   - the same queue given the packets of one message: they come out of one drain
     side by side, with another producer pushing meanwhile. Into a full queue

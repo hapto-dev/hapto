@@ -514,7 +514,8 @@ frees the [handoffs](#handoff)' replaced values, through
 [`Driver::tick`](../crates/host/src/parts.rs), then runs the calls of the
 plugin's [commands](#command) that wait and the closures that its
 [handles](#plugin-handle) sent, and then calls
-[`Plugin::idle`](../crates/host/src/plugin.rs).
+[`Plugin::idle`](../crates/host/src/plugin.rs) and, for a plugin with a MIDI-CI
+identity, replies to MIDI-CI and reads the plugin's profiles.
 
 ### Tier
 

@@ -20,6 +20,15 @@
 //! - Its one parameter picks which of two sets of orchestral articulations
 //!   it offers on every channel, so a check by hand can watch a host read
 //!   them again when they change.
+//! - It offers MIDI-CI's Orchestral Articulation Profile on channel 1, on
+//!   until an initiator turns it off, under the identity that its manifest's
+//!   `midi-ci` key names. Through the C interface, with a caller that sets
+//!   `HAPTO_MIDI_CI`, the engine replies to MIDI-CI for it, so a MIDI-CI
+//!   initiator can discover it and turn the profile off and on. The probe
+//!   offers the profile to exercise MIDI-CI and plays none of it, so it
+//!   writes no details beyond the engine's reply to target `0x00`, and
+//!   offers no Default Control Change Mapping Profile, which the profile asks
+//!   a device to support beside it.
 //! - The sustain pedal holds released notes, and all notes off and all sound
 //!   off end the channel's notes.
 //!
@@ -45,6 +54,7 @@ hapto_host::export_cabi!(MidiProbe);
 
 use std::f32::consts::TAU;
 
+use hapto_host::ci::{Identity, Offer, ProfileChange, ProfileId};
 use hapto_host::layout::StereoOut;
 use hapto_host::midi::controller::{MOD_WHEEL, VOLUME, number};
 use hapto_host::midi::{
@@ -85,6 +95,10 @@ const BRASS: Articulations = Articulations::NONE
     .with(Classification::GESTURES, 0x4, 2)
     .with(Classification::custom(1), 0x0, 1);
 
+/// MIDI-CI's Orchestral Articulation Profile, at its lowest level, which is
+/// the level that the probe supports.
+const ORCHESTRAL: ProfileId = ProfileId::standard(0x21, 0x01, 0x01, 0x01);
+
 /// Which set of articulations the probe offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 enum Set {
@@ -101,10 +115,12 @@ pub struct ProbeParams {
     articulations: Choice<Set>,
 }
 
-/// The main-thread half of the plugin, which holds its parameter.
+/// The main-thread half of the plugin, which holds its parameter and whether
+/// its profile is on.
 #[derive(Debug)]
 pub struct MidiProbe {
     params: ProbeParams,
+    orchestral: bool,
 }
 
 impl Plugin for MidiProbe {
@@ -114,12 +130,17 @@ impl Plugin for MidiProbe {
         note_controllers: &[NoteController::registered(number::MOD_WHEEL)],
     };
 
+    const MIDI_CI: Option<Identity> = hapto_host::midi_ci!();
+
     type Params = ProbeParams;
 
     type Processor = Probe;
 
     fn new(params: ProbeParams, _parts: Parts) -> Self {
-        MidiProbe { params }
+        MidiProbe {
+            params,
+            orchestral: true,
+        }
     }
 
     fn activate(&mut self, setup: &ProcessSetup) -> Probe {
@@ -134,6 +155,14 @@ impl Plugin for MidiProbe {
             Set::Strings => STRINGS,
             Set::Brass => BRASS,
         }
+    }
+
+    fn profiles(&self, offers: &mut Vec<Offer>) {
+        offers.push(Offer::channel(ORCHESTRAL, 0, 0, self.orchestral));
+    }
+
+    fn set_profile(&mut self, change: &ProfileChange) {
+        self.orchestral = change.on;
     }
 }
 

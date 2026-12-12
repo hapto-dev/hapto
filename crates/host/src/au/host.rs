@@ -132,6 +132,8 @@ impl HostLink for Host {
     const QUEUES: bool = false;
     /// Audio Units has no property that carries them.
     const READS_ARTICULATIONS: bool = false;
+    /// The Audio Units exporter sends no MIDI out yet.
+    const ANSWERS_MIDI_CI: bool = false;
 
     /// Sends the host's listeners one edit, as a gesture's begin, a value
     /// or its end. The event carries no value, because a listener

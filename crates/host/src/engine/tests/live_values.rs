@@ -211,6 +211,7 @@ impl HostLink for Deaf {
     const ACTIVATION_TELLS_LATENCY: bool = true;
     const QUEUES: bool = false;
     const READS_ARTICULATIONS: bool = false;
+    const ANSWERS_MIDI_CI: bool = false;
 
     fn tell(&self, _: &ParamSet, _: HostEvent) {}
     fn restart(&self, _: Restart) {}

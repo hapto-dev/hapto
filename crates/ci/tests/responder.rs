@@ -8,9 +8,10 @@
 //!   their reports, and details and Profile Specific Data reach the device.
 //! - Each NAK code that the responder sends, and no NAK to a message for
 //!   every device but an unreadable Discovery, nor to an ACK or a NAK.
-//! - A reply larger than the initiator takes becomes a NAK, at the exact
-//!   size.
-//! - A change that the device makes is reported at the next tick, and an
+//! - A reply larger than the initiator takes, or than the device can send,
+//!   becomes a NAK, at the exact size.
+//! - A change that the device makes is reported at the next tick, a profile
+//!   that stays on with another channel count with the new count, and an
 //!   added or removed profile only after a Profile Inquiry.
 //! - A configuration that MIDI-CI doesn't allow is refused.
 
@@ -335,6 +336,18 @@ fn a_reply_larger_than_the_initiator_takes_becomes_a_nak_at_the_exact_size() {
     let mut unknown = Rig::new(details(490));
     let sent = unknown.send(inquiry(&unknown));
     assert_eq!(the_nak(&sent).1.original, 0x28);
+
+    // The device's own limit applies too, whatever the initiator takes.
+    let mut config = Config::new(identity());
+    config.max_reply = Some(128);
+    let mut capped = Rig::with(config.clone(), details(105));
+    capped.send(discovery(4096));
+    let sent = capped.send(inquiry(&capped));
+    assert!(matches!(read(&sent)[0].body, Body::DetailsReply { .. }));
+    let mut capped = Rig::with(config, details(106));
+    capped.send(discovery(4096));
+    let sent = capped.send(inquiry(&capped));
+    assert_eq!(the_nak(&sent).1.original, 0x28);
 }
 
 #[test]
@@ -577,6 +590,35 @@ fn a_disabled_report_counts_the_channels_that_were_turned_off() {
     }
     let sent = rig.tick();
     assert_eq!(read(&sent)[0].body, off);
+}
+
+#[test]
+fn a_profile_that_stays_on_with_another_channel_count_is_reported_with_the_new_count() {
+    let mut rig = Rig::new(TestDevice::piano());
+    let on = Body::SetProfileOn {
+        profile: MPE,
+        channels: 4,
+    };
+    rig.send(rig.to_responder(Address::Channel(1), on));
+    for channels in [8, 2] {
+        for offer in rig
+            .device
+            .offers
+            .iter_mut()
+            .filter(|offer| offer.profile == MPE)
+        {
+            offer.channels = channels;
+        }
+        let sent = rig.tick();
+        assert_eq!(
+            read(&sent)[0].body,
+            Body::ProfileEnabled {
+                profile: MPE,
+                channels,
+            }
+        );
+        assert!(rig.tick().is_empty(), "reported once");
+    }
 }
 
 #[test]
