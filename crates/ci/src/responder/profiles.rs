@@ -15,9 +15,9 @@ enum Notice {
     Removed,
 }
 
-/// Returns `now`, an offer that is off, with the channels that it played on
-/// as `was`. A Profile Disabled Report counts the channels that were turned
-/// off, and a device may list an offer that is off with none.
+/// Returns `now`, which is off, with `was`'s channel count when `was` was on.
+/// A Profile Disabled Report counts the channels that were turned off, and a
+/// device may list an offer that is off with none.
 fn turned_off(was: &Offer, now: &Offer) -> Offer {
     Offer {
         channels: if was.on { was.channels } else { now.channels },

@@ -8333,6 +8333,8 @@ of Hapto's own once a second plugin needs it.
 To confirm:
 
 - the responder, the initiator and the conformance suite in the one core crate
+- one responder for each function block, behind a `Device` trait whose offers
+  it reads again after each change and at each tick
 - each published profile's wire formats as types in the crate, with the
   receiver's logic left in the plugin
 - `serde_json` and `miniz_oxide` behind a `pe` feature
@@ -8341,14 +8343,19 @@ To confirm:
   again, and a single-channel profile's reports with a count of 1
 - the Enabled and Disabled Reports always sent, and the Added and Removed
   Reports only after a Profile Inquiry
-- no NAK to a message for every device, and a NAK in place of a reply larger
-  than the initiator's largest SysEx
+- no NAK to a message for every device but a Discovery that can't be read,
+  and a NAK in place of a reply larger than the initiator's largest SysEx
+- a peer that sent no Discovery taken to read 512 bytes, and any peer 128 at
+  least
+- no clock in the responder until Property Exchange needs one
 - a Discovery from the responder's own MUID always read as a collision, and
   the Invalidate MUID that resolves one sent from the new MUID
 - 512 bytes asked of a responder that announces Profile Configuration
 - details target `0x00` counting 16 channels for each group
 - the initiator reading a second reply on one group to one Discovery as a
   collision
+- the suite failing on a rule stated with "shall" and warning on one stated
+  with "should", and putting each profile back as it found it
 - the suite failing a reply that lists a profile both enabled and disabled
 
 **Alternatives.** `midi2`'s `ci` module holds a Discovery query only (D24), and

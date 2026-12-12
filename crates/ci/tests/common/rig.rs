@@ -26,8 +26,8 @@ pub(crate) struct TestDevice {
     /// Whether it refuses every change, as a device whose profiles are fixed
     /// does.
     pub(crate) fixed: bool,
-    /// Whether a profile that turns off lists no channels, as a synth does
-    /// that counts its voices.
+    /// Whether a profile that turns off lists no channels, as a synth that
+    /// counts its voices does.
     pub(crate) no_channels_when_off: bool,
     /// Pairs of profiles that can't be on together at one place.
     pub(crate) exclusive: Vec<(ProfileId, ProfileId)>,
