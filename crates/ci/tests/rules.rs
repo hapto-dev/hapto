@@ -203,7 +203,7 @@ fn a_value_that_midi_ci_fixes_breaks_the_rules_when_it_differs() {
         (
             message(Body::EndpointReply {
                 status: 0,
-                data: b"AIMP\x1F",
+                data: b"UNIT\x1F",
             }),
             RuleError::ProductInstanceId,
         ),

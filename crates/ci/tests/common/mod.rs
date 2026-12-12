@@ -98,7 +98,7 @@ fn management() -> Vec<Body<'static>> {
         Body::EndpointInquiry { status: 0 },
         Body::EndpointReply {
             status: 0,
-            data: b"AIMP-0001",
+            data: b"UNIT-0001",
         },
         Body::Ack(Acknowledgement {
             original: 0x34,
@@ -180,7 +180,7 @@ fn properties() -> Vec<Body<'static>> {
             minor: 2,
         }),
         Body::PropertyGet(chunk(br#"{"resource":"DeviceInfo"}"#, b"")),
-        Body::PropertyGetReply(chunk(br#"{"status":200}"#, br#"{"model":"AIMP Piano"}"#)),
+        Body::PropertyGetReply(chunk(br#"{"status":200}"#, br#"{"model":"Test Piano"}"#)),
         Body::PropertySet(chunk(br#"{"resource":"X-Lid"}"#, b"3")),
         Body::PropertySetReply(chunk(br#"{"status":200}"#, b"")),
         Body::Subscription(chunk(
