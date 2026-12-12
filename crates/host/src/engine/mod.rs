@@ -193,10 +193,12 @@ pub(crate) trait HostLink: Clone + 'static {
     /// VST3 has a call for it.
     const READS_ARTICULATIONS: bool;
 
-    /// Whether the engine replies to MIDI-CI for the plugin in-band: the
-    /// host passes the plugin SysEx and sends the SysEx that it sends back.
-    /// A host that speaks MIDI-CI for its plugins, as a VST3 host does,
-    /// would meet a second responder with a MUID of its own on its port.
+    /// Whether the engine may reply to MIDI-CI for the plugin in-band, in a
+    /// block whose host passes the plugin SysEx and sends on the SysEx that
+    /// the plugin sends back. Only the C interface's caller can say that,
+    /// for each block. It is false for a host that handles MIDI-CI for its
+    /// plugins, as a VST3 host does, because the host would then find a
+    /// second responder, with a MUID of its own, on its port.
     const ANSWERS_MIDI_CI: bool;
 
     /// Tells the host of one edit.
@@ -348,8 +350,8 @@ pub(crate) struct Main<P: Plugin, H> {
     /// them, so a tick allocates nothing, and a panic partway through a
     /// read leaves the kept ones whole.
     fresh: RefCell<Played>,
-    /// The responder and the profiles that the processor last heard of, for
-    /// a plugin with a MIDI-CI identity that takes MIDI.
+    /// The responder and the profiles as they were last sent to the
+    /// processor, for a plugin with a MIDI-CI identity that takes MIDI.
     ci: RefCell<Option<CiMain>>,
     /// Inside a tick: a release from one of the host's callbacks then
     /// leaks the engine, since the tick is still using it.
@@ -574,7 +576,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             // which are not. So are the event drain, the upgrade kept between
             // activations, the articulations last told, the room that a tick
             // reads them into, the MIDI-CI responder and the profiles last
-            // told, and the `Cell`s and `RefCell`s around them.
+            // sent to the processor, and the `Cell`s and `RefCell`s around
+            // them.
             // Everything that is not, the parts'
             // driver, the editor's parts, the timer slot and the editors, is
             // in `on_thread`, which is `None` here and stays so:
@@ -977,8 +980,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         });
     }
 
-    /// The plugin's parts' tick, its editors' calls of its commands and then
-    /// its idle call, and then what they did, told to the host.
+    /// The plugin's parts' tick, its editors' calls of its commands, its
+    /// idle call, and MIDI-CI's replies and profile changes, and then what
+    /// they did, told to the host.
     ///
     /// Hapto's tick runs first, so the commands and the plugin's idle see a
     /// session the host's load restored applied and a learned mapping
@@ -1036,15 +1040,29 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.tick_editors(main);
     }
 
-    /// Replies to the MIDI-CI that came since the last tick and hands what
+    /// Replies to the MIDI-CI that came since the last tick and passes what
     /// changed in the plugin's profiles to the processor's queue, for a
     /// plugin with a MIDI-CI identity. Inside the plugin's borrow.
+    ///
+    /// A panic in one of the plugin's profile methods, which an initiator
+    /// can call from outside, is a fault that ends MIDI-CI's part of the
+    /// tick, and the host is still told what the rest of the tick did.
     fn tick_ci(&self, main: &Main<P, H>, plugin: &mut P) {
         let (Some(queues), Ok(mut ci)) = (self.ci.as_deref(), main.ci.try_borrow_mut()) else {
             return;
         };
         if let Some(ci) = ci.as_mut() {
-            ci.tick(plugin, queues);
+            let _panicked = self.faults.caught(|| ci.tick(plugin, queues));
+        }
+    }
+
+    /// Sets whether this block's host passes the plugin MIDI-CI's SysEx and
+    /// sends what the plugin writes on to the port that the MIDI came from,
+    /// as the C interface's caller says with each block. Thread: audio.
+    #[cfg(feature = "cabi")]
+    pub(crate) fn set_midi_ci(&self, on: bool) {
+        if let Some(ci) = self.ci.as_deref() {
+            ci.set_in_band(on);
         }
     }
 

@@ -4,7 +4,7 @@
 //! - An initiator finds it under its manifest's identity, lists its profile
 //!   and turns it off and on.
 //! - The MIDI-CI that the engine replies to never reaches the probe's
-//!   processor, which sends everything else back out.
+//!   processor, which sends the rest of its MIDI back out.
 
 use hapto_example_midi_probe::MidiProbe;
 use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
@@ -53,8 +53,8 @@ impl Probe {
 }
 
 impl Port for Probe {
-    /// Sends the SysEx in one block, ticks, and returns what the next block
-    /// sends back.
+    /// Sends the SysEx in one block, ticks, and adds what the next block
+    /// sends back to `replies`.
     fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
         let mut packets = Vec::new();
         SysEx7::packets(group, sysex, |words| {
@@ -180,4 +180,26 @@ fn an_initiator_finds_the_probe_and_turns_its_profile_off_and_on() {
         Body::ProfileInquiry,
     );
     assert_eq!(listed(&inquiry), (vec![], vec![ORCHESTRAL]));
+
+    let on = Body::SetProfileOn {
+        profile: ORCHESTRAL,
+        channels: 1,
+    };
+    let report = send(&mut probe, &mut initiator, Address::Channel(0), on);
+    let report = Message::read(report[0].0, &report[0].1).expect("a report");
+    assert_eq!(
+        report.body,
+        Body::ProfileEnabled {
+            profile: ORCHESTRAL,
+            channels: 1,
+        }
+    );
+    let inquiry = send(
+        &mut probe,
+        &mut initiator,
+        Address::Channel(0),
+        Body::ProfileInquiry,
+    );
+    assert_eq!(listed(&inquiry), (vec![ORCHESTRAL], vec![]));
+    assert_eq!(probe.host.faults(), 0);
 }

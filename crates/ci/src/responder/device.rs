@@ -52,6 +52,10 @@ pub struct Config {
     /// default, which gets a NAK. The responder also seeds the MUIDs that it
     /// takes after its first with it, as MIDI-CI's Appendix A suggests.
     pub product_instance_id: Option<String>,
+    /// The largest message that the device can send, in bytes with its `F0`
+    /// and `F7`, or `None` when only each destination's largest SysEx limits
+    /// it. A longer reply goes out as a NAK. `None` by default.
+    pub max_reply: Option<u32>,
 }
 
 impl Config {
@@ -66,6 +70,7 @@ impl Config {
             first_group: 0,
             groups: 1,
             product_instance_id: None,
+            max_reply: None,
         }
     }
 
@@ -351,10 +356,11 @@ pub trait Device {
     /// Writes the details of an offer for `target` into `reply`, and returns
     /// whether it has them.
     ///
-    /// The profile defines targets `0x40` to `0x7F`, such as the Piano
+    /// The profile defines every target but `0x00`, such as the Orchestral
+    /// Articulation Profile's optional features at `0x01` and the Piano
     /// Profile's features at `0x40`. The responder replies to target `0x00`,
-    /// the number of channels, from the offer itself. The default has no
-    /// details, which gets a NAK.
+    /// the number of channels, from the offer itself. The default returns
+    /// `false`, so the inquiry gets a NAK.
     fn details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
         let _ = (offer, target, reply);
         false

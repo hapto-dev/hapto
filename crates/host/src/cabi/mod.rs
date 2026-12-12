@@ -42,7 +42,7 @@ use hapto_params::{Kind, ParamDecl, ParamId, audio_thread};
 pub use abi::{
     ABI_VERSION, CChar, HaptoHost, HaptoInstance, HaptoLayout, HaptoPacket, HaptoParamInfo,
     HaptoPlugin, HaptoProcess, HaptoStr, KIND_BOOL, KIND_CHOICE, KIND_CONTINUOUS, MAX_EVENTS,
-    MAX_FRAMES, MIDI_OUT_1, PARAM_BYPASS, RESTART_LATENCY, RESTART_STATE, RESTART_VALUES,
+    MAX_FRAMES, MIDI_CI, MIDI_OUT_1, PARAM_BYPASS, RESTART_LATENCY, RESTART_STATE, RESTART_VALUES,
     STATUS_CONTINUE, STATUS_CONTINUE_IF_NOT_QUIET, STATUS_SLEEP, STATUS_TAIL, TAIL_INFINITE,
     TAIL_NONE, WriteFn,
 };
@@ -639,6 +639,7 @@ unsafe extern "C" fn process<P: Plugin>(
     };
     // Every block writes its count, so a block that plays nothing writes 0.
     let mut written = 0;
+    instance.set_midi_ci(block.flags & MIDI_CI != 0);
     // SAFETY: the header's contract for `HaptoProcess`: each channel is null
     // or valid for `frames` floats (the outputs for writing too) until this
     // call returns. The host touches none of them meanwhile, and any two are

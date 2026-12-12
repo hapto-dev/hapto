@@ -61,7 +61,7 @@ comments never cite an id: they state the reason in words, and
 | D22 | [How do controllers reach learn in VST3, which delivers them only as parameter changes? (L2, L3)](#d22-controllers-reaching-learn-in-vst3) | The VST3 exporter owns hidden proxy parameters in a reserved id range: a 16 × 130 grid listed through both `IMidiMapping` and `IMidiMapping2`, and a fixed pool for MIDI 2.0 assignable controllers. The route was checked in Cubase with MIDI 1.0 controllers, and all of it is built. The pool holds 128 proxies, bound for learn's mappings and for what `IMidiLearn2` reports while learn is armed, and brought in line with learn at each tick, so the saved state gains nothing. Open: the pool hasn't been checked with a MIDI 2.0 source. | decided |
 | D23 | [How does the processor send MIDI?](#d23-how-the-processor-sends-midi) | `Processor::process` takes one `Block`: its audio in place, `midi`, the block's MIDI decoded once into messages with the packets they came in, and `midi_out`, which sends messages or packets into a list whose capacity `ProcessSetup::max_out_events` fixes at activation. | decided |
 | D24 | [Who answers MIDI-CI when a plugin must answer for itself?](#d24-answering-midi-ci) | `hapto-ci` answers in-band wherever a host passes SysEx to the plugin, which is the standalone app, the C interface, CLAP and Audio Units. A VST3 host speaks MIDI-CI for the plugin, so the VST3 exporter projects the plugin's declarations onto VST3's interfaces and answers nothing in-band. | to confirm |
-| D25 | [Who owns the SysEx manufacturer ID that a MIDI-CI identity needs? (D24)](#d25-the-sysex-manufacturer-id) | Each plugin, in its `[package.metadata.hapto]` table, beside its family and model, which `midi_ci!` writes into `Plugin::MIDI_CI`. Hapto takes none, and a plugin without one takes no part in MIDI-CI. MIDI-CI keeps `0x7D` off any released product, and allows `0x7C` in a released product that earns nothing, directly or indirectly, and uses only what MIDI-CI standardizes, so any other plugin that answers MIDI-CI itself needs its maker's own ID. | to confirm |
+| D25 | [Who owns the SysEx manufacturer ID that a MIDI-CI identity needs? (D24)](#d25-the-sysex-manufacturer-id) | Each plugin, in its `[package.metadata.hapto]` table, beside its family and model, and `midi_ci!` writes all three into `Plugin::MIDI_CI`. Hapto takes none, and a plugin without one takes no part in MIDI-CI. MIDI-CI keeps `0x7D` off any released product, and allows `0x7C` in a released product that earns nothing, directly or indirectly, and uses only what MIDI-CI standardizes, so any other plugin that answers MIDI-CI itself needs its maker's own ID. | to confirm |
 | D26 | [How does a debug build load the page from a dev server? (B5)](#d26-loading-the-page-from-a-dev-server) | `HAPTO_PAGE_DEV_URL`, read in debug builds only: set, `hapto-webview` loads that URL, so Vite's hot reload works; unset, it serves the bundled page. | decided |
 | D27 | [What runs the generator? (B3)](#d27-what-runs-the-generator) | An xtask: `cargo xtask gen` writes the files that the repository generates from its own code. `cargo hapto` has a plugin's standalone app write the plugin's page map (D109). | decided |
 | D28 | [Which threads may make a program write? (P6, P11)](#d28-threads-that-may-make-a-program-write) | An edit through `UiParams` runs on the UI thread only and joins the parameter's gesture count. The processor's own `AudioParams::edit` and `sync` run on the audio thread and join no count (D144). A sync through `ProgramParams` runs on any thread but audio. | decided |
@@ -183,7 +183,7 @@ comments never cite an id: they state the reason in words, and
 | D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. | to confirm |
 | D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the responder, the initiator and the conformance suite are built for management and Profile Configuration, and the profile modules, Property Exchange and Process Inquiry are not. | to confirm |
-| D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor hears a change through `Processor::profile`, before `process` in the block after the change was decided, and writes a MIDI Message Report through `Processor::report`. Built for the C interface, apart from the report. | to confirm |
+| D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives a change through `Processor::profile`, before `process` in the block after the tick that read the change, and writes a MIDI Message Report through `Processor::report`. Built through the C interface, apart from the report, the details that a profile sends as notifications and a format's own signal to its host. | to confirm |
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
@@ -659,9 +659,14 @@ exporter projects the plugin's declarations (D147) onto VST3's interfaces.
   UMP, and sends the replies to the output that pairs with the input that
   asked. It opens that output even when the app's filters open none for the
   plugin's own MIDI.
-- **The C interface, CLAP and Audio Units.** The plugin answers with UMP in
-  and out through `Block`, SysEx7 included. The engine makes room for the
-  replies in a plugin that sends no MIDI of its own. A CLAP host that offers an
+- **The C interface, CLAP and Audio Units.** The engine replies for the
+  plugin with UMP in and out, SysEx7 included, beside the block's own MIDI,
+  and makes room for the replies even in a plugin that sends no MIDI of its
+  own. The C interface's caller says for each block, with `HAPTO_MIDI_CI`,
+  whether its host passes the plugin SysEx and sends the replies to the port
+  that the MIDI came from. The JUCE adapter sets it as Audio Units alone,
+  because it also builds VST3, whose host handles MIDI-CI, and a standalone
+  app that pairs no output with its input. A CLAP host that offers an
   extension for MIDI-CI profiles, such as MultitrackStudio's preview, reads the
   declarations through it too, and so does an AUv3 host through
   `AUAudioUnit`'s profile methods.
@@ -677,29 +682,49 @@ exporter projects the plugin's declarations (D147) onto VST3's interfaces.
   loopback port echoes back, except a Discovery. A responder sends no
   Discovery, so one from its own MUID is a collision with an initiator, which
   it resolves as MIDI-CI's section 5.9.1 says.
-- **The block.** The engine takes each MIDI-CI message that it replies to
-  out of the block, before learn and the processor read it. So a processor
-  that sends back what it hears, as the MIDI probe does, sends no
-  initiator's message back out, and nothing replies twice.
+- **The block.** The engine takes every MIDI-CI message on the plugin's
+  first group out of the block, before learn and the processor read it,
+  including one whose first packet holds fewer than three bytes. So a
+  processor that sends on the MIDI that it receives, as the MIDI probe's
+  does, sends no initiator's message back out, and the plugin can't act as
+  an initiator itself.
 - **Threads.** The audio thread copies MIDI-CI's SysEx7 to the main thread
-  over a fixed ring, and reads no more of a message than the three bytes that
-  mark it as MIDI-CI. The replies leave over the next blocks, at frame 0,
-  ahead of the plugin's own MIDI.
+  over a fixed queue, and reads no more of a message than the three bytes
+  that mark it as MIDI-CI. A message that loses a packet to a full queue is
+  dropped whole. The replies leave in the next block, at frame 0, ahead of
+  the plugin's own MIDI, in room of their own, and a block returns
+  `Status::Continue` until they have, so a host that stops a plugin that
+  sleeps still sends them. An activation keeps the replies and drops the
+  changes that waited for the old processor.
+- **Configuration.** The responder replies on the plugin's first group and
+  declares no function block, because a plugin is no UMP endpoint. It takes
+  SysEx of up to 4,096 bytes and sends no reply larger, so a reply fits its
+  queue.
 - **The parser.** It's Hapto's own, because `midi2` 0.11's `ci` module is
   marked work in progress and holds a Discovery query only.
 
-Built so far: in-band replies through the C interface. Not built yet: the
-standalone app, which first pairs each input with its output, and Audio Units
-and CLAP, whose exporters send no MIDI out yet.
+Built so far: in-band replies through the C interface, in a block whose
+caller sets `HAPTO_MIDI_CI`, which the JUCE adapter does as Audio Units. Not
+built yet:
+
+- the standalone app, which first pairs each input with its output
+- Hapto's Audio Units exporter, which sends no MIDI out yet
+- CLAP, which has no exporter yet
+- the projection onto VST3's interfaces
 
 To confirm:
 
 - the standalone app answering each device, and opening the paired output
   that its filters would leave closed
 - Audio Units answering in-band, as the C interface and CLAP do
-- the replies at frame 0, ahead of the plugin's own MIDI
-- the MIDI-CI that the engine replies to taken out of the block, before learn
-  and the processor read it
+- the replies at frame 0, ahead of the plugin's own MIDI, in room of their
+  own
+- every MIDI-CI message on the first group taken out of the block, before
+  learn and the processor read it
+- the C interface replying in-band only in a block whose caller sets
+  `HAPTO_MIDI_CI`, and the JUCE adapter setting it as Audio Units alone
+- the responder on one group with no function block
+- the replies kept and the changes dropped at an activation
 
 **Alternatives.** Projection alone would leave the standalone app, the C
 interface and CLAP without MIDI-CI, because no host answers for the plugin
@@ -713,15 +738,18 @@ plugin, which no host says.
 identity needs? (D24) Not applicable.
 
 **Rust.** Each plugin owns its own. A plugin names its manufacturer ID, family
-and model under the `midi-ci` key of its `[package.metadata.hapto]` table,
-which `midi_ci!` writes into the plugin's `Plugin::MIDI_CI`, and its software
-revision comes from the crate's version. A plugin without the key takes no
-part in MIDI-CI, so a Hapto plugin sends no MIDI-CI unless its author named
-an identity. The identity is a constant of its own, not a field of the
-`PluginInfo` that `manifest_info!` writes, because every plugin and test
-writes that struct in full, and a new field would break each. Hapto takes no
-identity, because a MIDI-CI peer reads the identity as the product's. A
-one-byte ID goes on the wire as the ID and two zero bytes.
+and model under the `midi-ci` key of its `[package.metadata.hapto]` table, and
+`midi_ci!` writes them into the plugin's `Plugin::MIDI_CI`, with the software
+revision from the crate's version. A pre-release puts the number at its end,
+such as 3 for `1.0.0-beta.3`, in the revision's fourth byte, so each numbered
+pre-release reports a revision of its own. A plugin without the key takes no
+part in MIDI-CI, so the engine replies to MIDI-CI only for a plugin whose
+author named an identity. The identity is a constant of its own, not a field
+of the `PluginInfo` that `manifest_info!` writes, because a new field would
+break every plugin and test that writes that struct out in full. Hapto takes
+no identity, because a MIDI-CI peer reads the identity as the product's. A
+one-byte ID is `0x01` to `0x7D` and goes on the wire as the ID and two zero
+bytes, and a three-byte ID starts with `0x00`.
 
 MIDI-CI's Appendix D gives a maker without an ID two special ones. `0x7D` is
 for non-commercial use, such as research, and must not be on a product
@@ -743,6 +771,7 @@ To confirm:
   from the crate's version
 - a plugin without the key taking no part in MIDI-CI
 - the identity as `Plugin::MIDI_CI`, a constant apart from `PluginInfo`
+- a pre-release's number in the revision's fourth byte
 
 **Alternatives.** Hapto could report one identity for every plugin, but a peer
 would then take every Hapto plugin for the same product. A plugin behind a
@@ -8358,6 +8387,10 @@ To confirm:
 - the `alloc` feature, on by default
 - a Set Profile On for a profile that is already on answered with its report
   again, and a single-channel profile's reports with a count of 1
+- a profile that stays on with another number of channels reported with a
+  Profile Enabled Report that carries the new number
+- `Config::max_reply`, a limit of the device's own on a reply, past which the
+  reply goes out as a NAK
 - the Enabled and Disabled Reports always sent, and the Added and Removed
   Reports only after a Profile Inquiry
 - no NAK to a message for every device but a Discovery that can't be read,
@@ -8400,12 +8433,16 @@ reports a change itself.
   main thread and returns nothing. The engine reads the plugin's profiles
   afterwards and reports what they list, so a plugin refuses a change by
   leaving its offer as it was, and grants fewer channels than a multi-channel
-  profile such as MPE asks for by listing those.
-- **The processor.** `Processor::profile` hears each change on the audio
-  thread, as the offer now stands, before `process`, in the block after the
-  main thread saw it, whether an initiator asked for it or the plugin made
-  it. It allocates nothing, and a processor that reads raw packets can't miss
-  it.
+  profile such as MPE asks for by listing the channels that it grants. A
+  profile that the plugin keeps on with another number of channels is
+  reported on again, with the new number.
+- **The processor.** The engine calls `Processor::profile` on the audio
+  thread for each change, with the offer as it now stands, before `process`
+  in the first block after the tick that read the change, whether an
+  initiator asked for it or the plugin made it. A change of channels while on
+  and a profile that leaves the list, as off, are changes too. The call
+  allocates nothing, and a processor that reads raw packets can't miss it. A
+  change that doesn't fit its queue is sent again at the next tick.
 - **Details.** The engine answers target 0x00 from the offer, and
   `Plugin::profile_details` answers the targets that a profile defines. For a
   profile whose reply may also be a notification, such as the drum map's
@@ -8418,10 +8455,13 @@ reports a change itself.
   engine sends the report's beginning and end around them.
 
 Built so far: the offer, on and off, the details of target 0x00 and those
-that `Plugin::profile_details` writes, profile data and `Processor::profile`.
-Not built yet: `Processor::report`, which comes with Process Inquiry, the
-details that a profile sends as notifications, which come with the profile
-modules, and a format's own signal to its host.
+that `Plugin::profile_details` writes, profile data, all through the C
+interface, and `Processor::profile` in every format. Not built yet:
+
+- `Processor::report`, which comes with Process Inquiry
+- the details that a profile sends as notifications, which come with the
+  profile modules
+- a format's own signal to its host
 
 Open: whether the engine watches General MIDI's System On and Off for a plugin
 that offers the General MIDI 2 function block profile, which M2-118 asks to
@@ -8432,7 +8472,10 @@ To confirm:
 - the offer read at each tick, as the articulations are
 - `set_profile` on the main thread, returning nothing, with the profiles that
   the plugin lists next showing what it did
-- `Processor::profile` before `process`, in the block after the change
+- `Processor::profile` before `process`, in the block after the change,
+  passed a change of channels while on and a removed profile as off
+- the Reply to Discovery always announcing Profile Configuration, because a
+  plugin may list profiles later
 - the details of a profile whose reply is also a notification read again at
   each tick
 - `Processor::report` for a MIDI Message Report

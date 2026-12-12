@@ -522,21 +522,24 @@ pub use hapto_macros::manifest_info;
 /// `midi-ci` key of its manifest's `[package.metadata.hapto]`, or `None`
 /// when the manifest has no such key.
 ///
-/// The key names the SysEx manufacturer ID, one byte or three, and the
-/// family and the model, each a number of 14 bits. The software revision
-/// comes from the package's version, major, minor and patch and a zero. The
-/// macro refuses a key or a value that MIDI-CI can't carry while compiling,
-/// with its line in the manifest, as [`manifest_info!`] does. A change to
-/// the manifest builds the crate again.
+/// The key names the SysEx manufacturer ID, one byte from `0x01` to `0x7D`
+/// or three that start with `0x00`, and the family and the model, each a
+/// number of 14 bits. The software revision comes from the package's
+/// version: major, minor and patch, and then the number at the end of a
+/// pre-release, such as 3 for `1.0.0-beta.3`, or 0. The macro refuses a key
+/// or a value that MIDI-CI can't carry while compiling, with its line in the
+/// manifest, as [`manifest_info!`] does. A change to the manifest builds the
+/// crate again.
 ///
-/// `0x7D` is for non-commercial use, such as development, and MIDI-CI keeps
-/// it off any product released to the public. A released plugin needs its
-/// maker's own ID, apart from the narrow use of `0x7C` that MIDI-CI's
-/// Appendix D allows.
+/// `0x7D` is for non-commercial use, such as research, and MIDI-CI forbids
+/// it on any product released to the public. `0x7C` may go on a released
+/// product that earns nothing, directly or indirectly, and that uses only
+/// what MIDI-CI standardizes. Any other released plugin needs its maker's
+/// own ID.
 ///
 /// # Examples
 ///
-/// This crate's own manifest holds the key the example reads:
+/// This crate's own manifest holds the key that the example reads:
 ///
 /// ```toml
 /// [package.metadata.hapto]

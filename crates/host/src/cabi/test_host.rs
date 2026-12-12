@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use super::abi::{
     HaptoHost, HaptoInstance, HaptoLayout, HaptoPacket, HaptoParamInfo, HaptoPlugin, HaptoProcess,
-    MIDI_OUT_1,
+    MIDI_CI, MIDI_OUT_1,
 };
 use super::{CChar, HaptoStr, Table, plugin, plugin_moving};
 use crate::Plugin;
@@ -217,6 +217,8 @@ pub struct TestHost<P: Plugin> {
     /// invalidate the instance's pointer to it, as moving a `Box` would.
     calls: Rc<RefCell<Vec<HostCall>>>,
     provoked: Cell<u64>,
+    /// Whether each block sets `HAPTO_MIDI_CI`.
+    midi_ci: Cell<bool>,
     plugin: PhantomData<fn() -> P>,
 }
 
@@ -287,6 +289,7 @@ impl<P: Plugin> TestHost<P> {
             instance,
             calls,
             provoked: Cell::new(0),
+            midi_ci: Cell::new(true),
             plugin: PhantomData,
         }
     }
@@ -588,8 +591,19 @@ impl<P: Plugin> TestHost<P> {
         AudioSide {
             table: self.table,
             instance: self.instance,
+            midi_ci: self.midi_ci.get(),
             host: PhantomData,
         }
+    }
+
+    /// Sets whether each block says, with `HAPTO_MIDI_CI`, that the host
+    /// passes the plugin MIDI-CI's SysEx and sends its MIDI out on to the
+    /// port that the MIDI came from, so that a plugin with a MIDI-CI
+    /// identity replies to MIDI-CI. On by default. A side that
+    /// [`audio_side`](Self::audio_side) returned keeps the setting that it
+    /// was made with.
+    pub fn set_midi_ci(&self, on: bool) {
+        self.midi_ci.set(on);
     }
 
     /// Returns what the plugin told the host since the last call, oldest first.
@@ -673,6 +687,8 @@ impl<P: Plugin> std::fmt::Debug for TestHost<P> {
 pub struct AudioSide<'a> {
     table: &'static HaptoPlugin,
     instance: *mut HaptoInstance,
+    /// Whether each block sets `HAPTO_MIDI_CI`.
+    midi_ci: bool,
     host: PhantomData<&'a ()>,
 }
 
@@ -799,7 +815,8 @@ impl AudioSide<'_> {
             midi_out: midi.midi_out.as_mut_ptr(),
             midi_out_count: &raw mut sent,
             midi_out_capacity: u32::try_from(midi.midi_out.len()).expect("room fits"),
-            flags: if midi.midi_1_out { MIDI_OUT_1 } else { 0 },
+            flags: if midi.midi_1_out { MIDI_OUT_1 } else { 0 }
+                | if self.midi_ci { MIDI_CI } else { 0 },
             midi_in_dropped: midi.midi_in_dropped,
         };
         // SAFETY: `self.instance` is the host's live instance (see `Send`

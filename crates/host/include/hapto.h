@@ -64,6 +64,20 @@ extern "C" {
 // those that MIDI 1.0 has no bytes for, such as utility and flex data.
 #define HAPTO_MIDI_OUT_1 1u
 
+// A `HaptoProcess` flag for a caller that passes the plugin MIDI-CI's
+// SysEx and sends what the plugin writes to `midi_out` on to the port
+// that `midi_in` came from, as MIDI-CI pairs each input with an output.
+//
+// A plugin that names a MIDI-CI identity and takes MIDI then replies to
+// MIDI-CI itself. It takes each MIDI-CI SysEx on its first group out of
+// the block, so its processor never reads one, and writes the replies
+// to `midi_out` at frame 0 of a later block, ahead of its own MIDI, in
+// up to 1,024 packets beside `HAPTO_MAX_EVENTS`. A caller that handles
+// MIDI-CI for its plugins, as a VST3 host does, or that sends the
+// plugin's MIDI elsewhere, leaves it clear, and the processor then
+// receives MIDI-CI as any other SysEx.
+#define HAPTO_MIDI_CI 2u
+
 // A parameter whose value is a number in a range, continuous or
 // stepped; a stepped range stays continuous to the host.
 #define HAPTO_KIND_CONTINUOUS 0u
@@ -230,9 +244,10 @@ typedef struct HaptoProcess {
     // null for none.
     //
     // The plugin writes them in the order that it sent them, each at a
-    // frame of the block. A plugin that names a MIDI-CI identity writes
-    // MIDI-CI's replies here too, at frame 0, though it declares no MIDI
-    // output of its own. Under `HAPTO_MIDI_OUT_1` a message may become
+    // frame of the block. Under `HAPTO_MIDI_CI`, a plugin that names a
+    // MIDI-CI identity and takes MIDI also writes MIDI-CI's replies
+    // here, at frame 0, even when it declares no MIDI output of its own.
+    // Under `HAPTO_MIDI_OUT_1` a message may become
     // as many as four packets, so a block may write up to four times
     // `HAPTO_MAX_EVENTS`. What is whole, and what gives way:
     //
@@ -260,8 +275,9 @@ typedef struct HaptoProcess {
     // SysEx that does not fit as `midi_out` says is dropped, uncounted,
     // and a later, shorter one may still be written.
     uint32_t midi_out_capacity;
-    // `HAPTO_MIDI_OUT_1` for a caller that takes only MIDI 1.0 out, else
-    // 0.
+    // `HAPTO_MIDI_OUT_1` for a caller that takes only MIDI 1.0 out, and
+    // `HAPTO_MIDI_CI` for one that lets the plugin reply to MIDI-CI,
+    // both, or 0.
     uint32_t flags;
     // How many messages, of any kind, the caller's side lost before
     // `midi_in`, such as those past its own room.

@@ -21,7 +21,8 @@ id = "dev.hapto.midi-probe"
 vst3-class-id = "b8d2180f-d1b4-41e3-95fa-ff761806c582"
 au-codes = { subtype = "SmPr", manufacturer = "Hapt" }
 category = "instrument"
-# The research and development ID, which no product ships with.
+# `0x7D`, the ID for non-commercial use, which MIDI-CI forbids on a product
+# released to the public.
 midi-ci = { manufacturer = [0x7D], family = 0x48, model = 1 }
 
 [lib]

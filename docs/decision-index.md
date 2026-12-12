@@ -290,11 +290,17 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/muid.rs`: `Muid`, `Muid::from_random`, `Muid::is_reserved`, `Renewal`
 - `crates/ci/src/read.rs`: module, `Message::read`
 - `crates/ci/src/responder.rs`: `Responder`, `Responder::receive`, `Responder::invalidate`
+- `crates/host/src/engine/midi_ci.rs`: module, `CiQueues`, `CiQueues::status`, `CiQueues::clear_changes`, `Taking`, `take_ci`, `short_starts`
+- `crates/host/src/engine/mod.rs`: `HostLink::ANSWERS_MIDI_CI`, `Engine::set_midi_ci`
+- `crates/host/src/engine/process.rs`: `pieces`, `install`
+- `crates/host/src/cabi/abi.rs`: `MIDI_CI`
+- `crates/host/src/cabi/juce.rs`: `juce_settings`
+- `crates/host/src/cabi/test_host.rs`: `TestHost::set_midi_ci`
+- `adapters/juce/HaptoPluginProcessor.cpp`: `processBlock`
 - test `crates/ci/tests/messages.rs`: `a_muid_keeps_its_edges`
-- `crates/host/src/engine/midi_ci.rs`: module, `CiQueues`, `take_ci`
-- `crates/host/src/engine/mod.rs`: `HostLink::ANSWERS_MIDI_CI`
 - test `crates/ci/tests/responder.rs`: `a_collision_before_the_muid_is_used_takes_a_new_one_and_replies_with_it`, `a_collision_after_the_muid_is_used_invalidates_it_from_the_new_one`, `an_echo_and_a_message_for_another_device_get_no_reply`, `an_invalidate_muid_for_the_responder_takes_a_new_one_without_a_reply`, `a_device_that_shuts_down_invalidates_its_muid`
-- test `crates/host/tests/midi_ci.rs`: `a_plugin_without_an_identity_hears_midi_ci_as_any_sysex`
+- test `crates/host/src/engine/midi_ci/tests.rs`: module, `a_midi_ci_message_split_across_two_blocks_is_taken_whole`, `a_real_time_message_inside_midi_ci_stays_in_the_block_and_doesn_t_end_it`, `another_message_on_the_group_ends_midi_ci_and_the_rest_of_it_is_dropped`, `other_sysex_and_midi_ci_on_another_group_stay_in_the_block`, `a_first_packet_of_fewer_than_three_bytes_is_read_on_through_the_next`, `a_packet_that_doesn_t_fit_the_inbox_drops_the_rest_of_its_message`, `a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_block`
+- test `crates/host/tests/midi_ci.rs`: `a_plugin_with_an_identity_receives_every_sysex_but_midi_ci`, `a_new_processor_receives_none_of_the_old_one_s_changes_and_the_report_still_goes_out`, `midi_ci_past_the_inbox_s_room_is_dropped_and_the_next_message_is_read`, `a_block_continues_until_the_replies_to_its_midi_ci_go_out`, `a_host_that_doesn_t_set_the_flag_gets_no_replies_and_its_processor_receives_midi_ci`, `the_juce_settings_declare_midi_out_for_a_plugin_with_an_identity_that_takes_midi`, `a_midi_ci_message_split_across_two_blocks_is_read`, `a_reply_past_4096_bytes_goes_out_as_a_nak`
 - test `crates/learn/tests/dispatch.rs`: `every_packet_reaches_the_processor_untouched_and_in_order`
 - test `examples/midi-probe/tests/midi_ci.rs`: module, `the_probe_passes_every_check_of_the_conformance_suite`
 
@@ -303,7 +309,13 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d25-the-sysex-manufacturer-id)
 
 - `crates/ci/src/identity.rs`: `Identity`
+- `crates/macros/src/manifest/midi_ci.rs`: module, `KEY`, `expand`, `read`, `manufacturer`, `revision`
+- `crates/macros/src/lib.rs`: `midi_ci`
+- `crates/host/src/plugin.rs`: `Plugin::MIDI_CI`
+- `examples/midi-probe/Cargo.toml`: `midi-ci`
 - test `crates/ci/tests/messages.rs`: `a_discovery_is_laid_out_as_midi_ci_s_table_6`
+- test `crates/macros/src/manifest/midi_ci.rs`: `the_key_reads_as_the_identity_with_the_version_as_its_revision`, `a_pre_release_reports_its_number_in_the_fourth_byte`, `a_manifest_without_the_key_or_the_table_names_no_identity`, `every_mistake_is_refused_on_its_line`
+- test `crates/host/tests/midi_ci.rs`: `a_plugin_without_an_identity_receives_midi_ci_as_any_sysex`, `a_plugin_with_an_identity_that_takes_no_midi_takes_no_part_in_midi_ci`
 
 ### D26. Loading the page from a dev server
 
@@ -2170,7 +2182,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/ci/tests/initiator.rs`: module, `the_initiator_finds_a_responder_and_asks_it_about_profiles`, `two_devices_that_reply_with_one_muid_get_an_invalidate_muid`
 - test `crates/ci/tests/messages.rs`: module, `every_message_round_trips_at_version_2`, `every_message_round_trips_at_version_1_without_version_2_s_fields`, `a_later_minor_version_is_read_and_its_extra_bytes_are_ignored`, `a_sub_id_that_midi_ci_does_not_define_reads_as_unknown`, `a_reserved_version_bit_is_refused_with_the_header`, `every_message_cut_short_anywhere_is_malformed`, `a_message_that_cannot_be_written_is_refused_and_writes_nothing`
 - test `crates/ci/tests/properties.rs`: module, `a_message_read_from_any_bytes_writes_back_and_reads_the_same`, `a_message_of_any_fields_reads_back_as_its_version_carries_it`
-- test `crates/ci/tests/responder.rs`: module, `a_profile_inquiry_at_the_function_block_gets_channels_then_groups_then_the_block`, `set_profile_on_and_off_change_the_device_and_report_it_to_every_device`, `a_disabled_report_counts_the_channels_that_were_turned_off`, `a_profile_that_replaces_another_is_reported_after_the_other_is_reported_off`, `a_change_that_the_device_makes_is_reported_at_the_next_tick`, `an_added_or_removed_profile_is_reported_as_such_only_after_a_profile_inquiry`, `a_reply_larger_than_the_initiator_takes_becomes_a_nak_at_the_exact_size`, `a_configuration_that_midi_ci_does_not_allow_is_refused`
+- test `crates/ci/tests/responder.rs`: module, `a_profile_inquiry_at_the_function_block_gets_channels_then_groups_then_the_block`, `set_profile_on_and_off_change_the_device_and_report_it_to_every_device`, `a_disabled_report_counts_the_channels_that_were_turned_off`, `a_profile_that_replaces_another_is_reported_after_the_other_is_reported_off`, `a_profile_that_stays_on_with_another_channel_count_is_reported_with_the_new_count`, `a_change_that_the_device_makes_is_reported_at_the_next_tick`, `an_added_or_removed_profile_is_reported_as_such_only_after_a_profile_inquiry`, `a_reply_larger_than_the_initiator_takes_becomes_a_nak_at_the_exact_size`, `a_configuration_that_midi_ci_does_not_allow_is_refused`
 - test `crates/ci/tests/rules.rs`: module, `every_shared_message_follows_the_rules`
 
 ### D147. The profiles a plugin offers
@@ -2178,10 +2190,11 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d147-the-profiles-a-plugin-offers)
 
 - `crates/host/src/plugin.rs`: `Plugin::profiles`, `Plugin::set_profile`, `Plugin::profile_details`, `Plugin::profile_data`, `Processor::profile`
-- `crates/host/src/engine/midi_ci.rs`: `CiMain`, `CiMain::tick`
-- `crates/host/src/cabi/juce.rs`: `juce_settings`
+- `crates/host/src/engine/midi_ci.rs`: `CiMain`, `CiMain::new`, `CiMain::tick`, `keep_first`, `pass_changes`
+- `crates/host/src/engine/mod.rs`: `Engine::tick_ci`
 - `examples/midi-probe/src/lib.rs`: `MidiProbe`
-- test `crates/host/tests/midi_ci.rs`: module, `the_processor_hears_each_change_and_the_replies_leave_a_plugin_that_sends_no_midi`, `the_juce_adapter_says_that_a_plugin_with_an_identity_sends_midi`
+- test `crates/host/src/engine/midi_ci/tests.rs`: `the_first_offer_at_each_place_is_kept_and_one_off_the_wire_is_removed`, `a_profile_turned_on_or_off_recounted_while_on_or_removed_while_on_is_passed`, `a_profile_that_stays_off_is_not_passed`, `a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick`
+- test `crates/host/tests/midi_ci.rs`: module, `the_processor_receives_each_change_before_process_and_the_replies_leave_a_plugin_that_sends_no_midi`, `a_change_of_channels_and_a_removed_profile_reach_the_processor`, `details_and_profile_specific_data_reach_the_plugin`, `a_panic_in_a_profile_method_is_a_fault_and_the_host_is_still_told_what_the_tick_did`, `two_offers_at_one_place_reach_the_processor_as_the_first`
 - test `crates/host/tests/alloc_gate.rs`: `midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate`
 - test `examples/midi-probe/tests/midi_ci.rs`: `an_initiator_finds_the_probe_and_turns_its_profile_off_and_on`
 

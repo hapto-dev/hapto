@@ -390,8 +390,13 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     block.midi_out = midiOut_.data();
     block.midi_out_count = &sent;
     block.midi_out_capacity = static_cast<std::uint32_t> (midiOut_.size());
-    // A MidiBuffer holds MIDI 1.0 alone.
+    // A MidiBuffer holds MIDI 1.0 alone. As Audio Units, the plugin replies
+    // to MIDI-CI itself. A VST3 host handles MIDI-CI for its plugins, and
+    // JUCE's standalone app sends the plugin's MIDI to an output that no
+    // input pairs with, so neither sets the flag.
     block.flags = HAPTO_MIDI_OUT_1;
+    if (wrapperType == wrapperType_AudioUnit || wrapperType == wrapperType_AudioUnitv3)
+        block.flags |= HAPTO_MIDI_CI;
     block.midi_in_dropped = lost;
     plugin_.process (instance_, &block);
     for (std::uint32_t index = 0; index < sent && index < midiOut_.size(); ++index)

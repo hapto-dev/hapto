@@ -1,6 +1,7 @@
 //! `midi_ci!`, which reads a plugin's MIDI-CI identity from the `midi-ci` key
 //! of `[package.metadata.hapto]`, with its software revision from the
-//! package's version, as `manifest_info!` reads the rest of who it is.
+//! package's version, as `manifest_info!` reads the rest of the plugin's
+//! identity.
 //!
 //! A manifest without the key names no identity, so the plugin takes no part
 //! in MIDI-CI. A key that is there is checked as `manifest_info!` checks its
@@ -137,10 +138,12 @@ fn read(manifest: &str, version: &str) -> Result<Option<Identity>, Vec<Mistake>>
     }
 }
 
-/// Reads `manufacturer`: one SysEx ID byte, which goes on the wire with two
-/// zeros after it, or three.
+/// Reads `manufacturer`, a SysEx manufacturer ID of one byte or three. A
+/// one-byte ID is 0x01 to 0x7D, because 0x00 starts a three-byte ID and 0x7E
+/// and 0x7F are universal SysEx, and goes on the wire with two zero bytes
+/// after it. A three-byte ID is 0x00 and two bytes that aren't both 0x00.
 fn manufacturer(reader: &mut Reader<'_>, fields: Table<'_, '_>) -> [u8; 3] {
-    let what = "the SysEx manufacturer ID, one byte or three, such as [0x7D]";
+    let what = "the SysEx manufacturer ID, one byte or three, such as [0x7D] or [0x00, 0x21, 0x09]";
     let Some((name, value)) = entry(fields.table, "manufacturer") else {
         let message = format!("`midi-ci` has no `manufacturer`: {what}");
         reader.refuse(fields.line, message);
@@ -157,12 +160,21 @@ fn manufacturer(reader: &mut Reader<'_>, fields: Table<'_, '_>) -> [u8; 3] {
     };
     let bytes: Vec<Option<u64>> = bytes.iter().map(integer).collect();
     match bytes.as_slice() {
-        [Some(id @ 0..=0x7F)] => [*id as u8, 0, 0],
-        [Some(a @ 0..=0x7F), Some(b @ 0..=0x7F), Some(c @ 0..=0x7F)] => {
-            [*a as u8, *b as u8, *c as u8]
+        [Some(id @ 0x01..=0x7D)] => [*id as u8, 0, 0],
+        [Some(0), Some(b @ 0..=0x7F), Some(c @ 0..=0x7F)] if (*b, *c) != (0, 0) => {
+            [0, *b as u8, *c as u8]
         }
-        [_] | [_, _, _] => {
-            let message = "`manufacturer`'s bytes are each a number from 0 to 0x7F".to_owned();
+        [_] => {
+            let message = "`manufacturer`'s one byte is a number from 0x01 to 0x7D, because 0x00 \
+                           starts a three-byte ID and 0x7E and 0x7F are universal SysEx"
+                .to_owned();
+            reader.refuse(line, message);
+            [0; 3]
+        }
+        [_, _, _] => {
+            let message = "`manufacturer`'s three bytes are 0x00 and two numbers from 0 to 0x7F \
+                           that aren't both 0"
+                .to_owned();
             reader.refuse(line, message);
             [0; 3]
         }
@@ -196,19 +208,30 @@ fn field14(reader: &mut Reader<'_>, fields: Table<'_, '_>, key: &str) -> u16 {
     }
 }
 
-/// Returns the software revision for `version`, major, minor and patch and
-/// a zero, each part a byte of 7 bits.
+/// Returns the software revision for `version`, each part a byte of 7
+/// bits: major, minor and patch, and then the number at the end of a
+/// pre-release, such as 3 for `1.0.0-beta.3` and 1 for `1.0.0-rc1`, or 0.
+///
+/// So each pre-release with a number reports a revision of its own. A
+/// release and a pre-release without a number, such as `1.0.0-alpha`, both
+/// report 0 there. Build metadata after a `+` changes nothing.
 fn revision(reader: &mut Reader<'_>, version: &str, line: Option<usize>) -> [u8; 4] {
-    let parts: Vec<Option<u8>> = version
-        .split('.')
-        .map(|part| part.parse::<u8>().ok().filter(|part| *part <= 0x7F))
-        .collect();
-    match parts.as_slice() {
-        [Some(major), Some(minor), Some(patch)] => [*major, *minor, *patch, 0],
+    let byte = |part: &str| part.parse::<u8>().ok().filter(|part| *part <= 0x7F);
+    let release = version.split('+').next().unwrap_or_default();
+    let (numbers, pre) = release.split_once('-').unwrap_or((release, ""));
+    let digits = pre.len() - pre.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let pre = match &pre[pre.len() - digits..] {
+        "" => Some(0),
+        number => byte(number),
+    };
+    let parts: Vec<Option<u8>> = numbers.split('.').map(byte).collect();
+    match (parts.as_slice(), pre) {
+        ([Some(major), Some(minor), Some(patch)], Some(pre)) => [*major, *minor, *patch, pre],
         _ => {
             let message = format!(
-                "the package's version `{version}` is the MIDI-CI revision, so each of its three \
-                 parts is 0 to 127"
+                "the package's version `{version}` becomes MIDI-CI's software revision, so its \
+                 major, minor and patch are each 0 to 127, and so is a number at the end of a \
+                 pre-release"
             );
             reader.refuse(line, message);
             [0; 4]
@@ -237,7 +260,8 @@ mod tests {
         )
     }
 
-    /// The messages of the mistakes in `manifest`, each after its line.
+    /// The messages of the mistakes in `manifest`, each after its line
+    /// number and a colon.
     fn mistakes(manifest: &str, version: &str) -> Vec<String> {
         read(manifest, version)
             .expect_err("the manifest is refused")
@@ -275,6 +299,29 @@ mod tests {
     }
 
     #[test]
+    fn a_pre_release_reports_its_number_in_the_fourth_byte() {
+        let key = with("{ manufacturer = [0x7D], family = 1, model = 1 }");
+        let revision = |version| read(&key, version).map(|found| found.map(|id| id.revision));
+        for (version, expected) in [
+            ("1.0.0-beta.3", [1, 0, 0, 3]),
+            ("0.2.0-rc12", [0, 2, 0, 12]),
+            ("1.0.0-alpha", [1, 0, 0, 0]),
+            ("1.2.3+build.5", [1, 2, 3, 0]),
+            ("1.2.3-beta.4+build.5", [1, 2, 3, 4]),
+        ] {
+            assert_eq!(revision(version), Ok(Some(expected)), "{version}");
+        }
+        assert_eq!(
+            mistakes(&key, "1.0.0-beta.200"),
+            [
+                "7: the package's version `1.0.0-beta.200` becomes MIDI-CI's software revision, so \
+                 its major, minor and patch are each 0 to 127, and so is a number at the end of a \
+                 pre-release"
+            ]
+        );
+    }
+
+    #[test]
     fn a_manifest_without_the_key_or_the_table_names_no_identity() {
         let without = "[package]\nname = \"gain\"\nversion = \"0.1.0\"\n\n[package.metadata.hapto]\nname = \"Gain\"\n";
         assert_eq!(read(without, "0.1.0"), Ok(None));
@@ -303,9 +350,33 @@ mod tests {
         assert_eq!(
             mistakes(&with("{ manufacturer = [0x80], model = 1 }"), "0.1.0"),
             [
-                "7: `manufacturer`'s bytes are each a number from 0 to 0x7F",
+                "7: `manufacturer`'s one byte is a number from 0x01 to 0x7D, because 0x00 starts a \
+                 three-byte ID and 0x7E and 0x7F are universal SysEx",
                 "7: `midi-ci` has no `family`: a number from 0 to 0x3FFF",
             ]
+        );
+        for one in ["[0]", "[0x7E]", "[0x7F]"] {
+            let key = format!("{{ manufacturer = {one}, family = 1, model = 1 }}");
+            assert_eq!(mistakes(&with(&key), "0.1.0").len(), 1, "{one}");
+        }
+        for three in ["[0x41, 0x10, 0x42]", "[0, 0, 0]", "[0, 0x80, 1]"] {
+            let key = format!("{{ manufacturer = {three}, family = 1, model = 1 }}");
+            assert_eq!(
+                mistakes(&with(&key), "0.1.0"),
+                [
+                    "7: `manufacturer`'s three bytes are 0x00 and two numbers from 0 to 0x7F that \
+                     aren't both 0"
+                ],
+                "{three}"
+            );
+        }
+        // A table of its own reports each field on its own line.
+        let table = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n\n\
+                     [package.metadata.hapto.midi-ci]\nmanufacturer = [0x7D]\nmodel = 1\n\
+                     family = 0x4000\n";
+        assert_eq!(
+            mistakes(table, "0.1.0"),
+            ["8: `family` is a number from 0 to 0x3FFF, which MIDI-CI sends in 14 bits"]
         );
         assert_eq!(
             mistakes(
@@ -313,7 +384,9 @@ mod tests {
                 "1.200.0"
             ),
             [
-                "7: the package's version `1.200.0` is the MIDI-CI revision, so each of its three parts is 0 to 127"
+                "7: the package's version `1.200.0` becomes MIDI-CI's software revision, so its \
+                 major, minor and patch are each 0 to 127, and so is a number at the end of a \
+                 pre-release"
             ]
         );
     }

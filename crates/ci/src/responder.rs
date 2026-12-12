@@ -508,20 +508,23 @@ impl Responder {
     /// Writes `message` and passes it to `out`.
     ///
     /// A message that holds what the device wrote but can't be written, or
-    /// that is larger than its destination's largest SysEx, goes out as a NAK
-    /// in its place. One for every device is dropped instead, because a NAK
-    /// goes to one device.
+    /// that is larger than its destination's largest SysEx or the device's
+    /// [`Config::max_reply`], goes out as a NAK in its place. One for every
+    /// device is dropped instead, because a NAK goes to one device.
     fn emit(&mut self, message: &Message<'_>, out: &mut impl FnMut(u8, &[u8])) {
         let bytes = &mut self.scratch.bytes;
         bytes.clear();
         // MIDI-CI lets no device take less than 128 bytes.
-        let limit = self
+        let theirs = self
             .peers
             .iter()
             .find(|peer| peer.muid == message.destination)
             .map_or(UNKNOWN_PEER, |peer| {
                 usize::try_from(peer.max_sysex.max(128)).unwrap_or(usize::MAX)
             });
+        let limit = self.config.max_reply.map_or(theirs, |ours| {
+            theirs.min(usize::try_from(ours).unwrap_or(usize::MAX))
+        });
         // MIDI-CI counts a message with its `F0` and `F7`.
         let fits = message.write(bytes).is_ok() && bytes.len().saturating_add(2) <= limit;
         if !fits {

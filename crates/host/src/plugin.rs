@@ -387,30 +387,52 @@ pub trait Plugin: Sized + 'static {
     /// that takes no part in MIDI-CI.
     ///
     /// A plugin that names one and takes MIDI offers its
-    /// [`profiles`](Self::profiles). In a format whose host passes it SysEx
-    /// and sends what it sends back, which is the C interface, the engine
-    /// then replies to MIDI-CI for it: Discovery, Profile Configuration and
-    /// the rest that `hapto_ci::Responder` replies to. It takes each MIDI-CI
-    /// message that it replies to out of the block, so the processor never
-    /// reads it, and it makes room for the replies in a plugin that sends no
-    /// MIDI of its own. A plugin without an identity sends no MIDI-CI at all.
+    /// [`profiles`](Self::profiles). A plugin that takes no MIDI takes no
+    /// part in MIDI-CI, whatever it names.
+    ///
+    /// In a block whose host passes the plugin SysEx and sends on the SysEx
+    /// that the plugin sends back, which only the C interface's caller can
+    /// say, with `HAPTO_MIDI_CI`, the engine replies to MIDI-CI for the
+    /// plugin. It replies to Discovery, Profile Configuration and the other
+    /// messages that [`Responder`](crate::ci::Responder) replies to. It
+    /// takes every MIDI-CI message on the plugin's first group out of the
+    /// block, so the processor never reads one, and it makes room for the
+    /// replies even in a plugin that sends no MIDI of its own. So the plugin
+    /// can't act as a MIDI-CI initiator itself. The Reply to Discovery
+    /// always announces Profile Configuration, because a plugin may list
+    /// profiles later, and the announcement can't change while the plugin
+    /// runs.
+    ///
+    /// For a plugin without an identity, the engine replies to no MIDI-CI,
+    /// and the processor receives MIDI-CI as any other SysEx.
     ///
     /// [`midi_ci!`](crate::midi_ci) reads it from the `midi-ci` key of the
     /// manifest's `[package.metadata.hapto]`, with the software revision from
-    /// the crate's version.
+    /// the crate's version. An identity written by hand that the wire can't
+    /// carry, such as a family past 14 bits, panics when the C interface
+    /// creates the plugin.
     const MIDI_CI: Option<ci::Identity> = None;
 
     /// Adds every MIDI-CI profile that the plugin offers now, on or off, to
     /// `offers`.
     ///
-    /// The engine reads them at creation and at each [`idle`](Self::idle)
-    /// tick, for a plugin with a [`MIDI_CI`](Self::MIDI_CI) identity. It
-    /// reports what changed to every MIDI-CI peer, and hands each profile
-    /// that turned on or off to [`Processor::profile`] before the next block.
-    /// So a sampler whose patches change its profiles lists what the patch
-    /// that it loaded plays, and reports nothing itself. The list keeps its
-    /// room from tick to tick, so a list that doesn't grow allocates
-    /// nothing.
+    /// The engine reads them at creation and after each
+    /// [`idle`](Self::idle), for a plugin with a
+    /// [`MIDI_CI`](Self::MIDI_CI) identity that takes MIDI. Where the engine
+    /// replies to MIDI-CI, it reports what changed to every MIDI-CI peer,
+    /// with a profile that stays on with another number of channels
+    /// reported on again. In every format, it passes each profile that
+    /// turned on or off, changed its channels while on, or left the list, to
+    /// [`Processor::profile`] at the start of the next block. So a sampler
+    /// whose patches change its profiles lists what the patch that it loaded
+    /// plays, and reports nothing itself. The list keeps its room from tick
+    /// to tick, so a list that doesn't grow allocates nothing.
+    ///
+    /// The engine keeps the first offer at each place and drops the rest,
+    /// and it drops an offer on a channel past 16. MIDI-CI's peers read the
+    /// offers on the plugin's first group and its function block's, because
+    /// the plugin declares no function block of its own. The processor is
+    /// passed the offers on its other groups too.
     ///
     /// Thread: main.
     ///
@@ -487,7 +509,7 @@ pub trait Plugin: Sized + 'static {
     /// #   }
     /// }
     ///
-    /// let mut piano = Piano { profile_on: true };
+    /// let piano = Piano { profile_on: true };
     /// let mut offers = Vec::new();
     /// piano.profiles(&mut offers);
     /// assert!(offers[0].on);
@@ -500,10 +522,10 @@ pub trait Plugin: Sized + 'static {
     ///
     /// The engine reads [`profiles`](Self::profiles) afterwards and reports
     /// what it lists, so the change shows there when this returns. A plugin
-    /// that refuses it leaves the offer as it was, and one that grants fewer
-    /// channels than `change.channels` lists those. A plugin that turns
-    /// another profile off to turn this one on, because the two can't play
-    /// together, lists both as they are.
+    /// that refuses it leaves the offer as it was, and a plugin that grants
+    /// fewer channels than `change.channels` lists the number that it
+    /// grants. A plugin that turns another profile off to turn this one on,
+    /// because the two can't play together, lists both as they are.
     ///
     /// Thread: main.
     fn set_profile(&mut self, change: &ProfileChange) {
@@ -513,10 +535,12 @@ pub trait Plugin: Sized + 'static {
     /// Writes an offered profile's details for `target` into `reply`, and
     /// returns whether it has them.
     ///
-    /// The profile defines the targets from `0x40`, such as the Piano
+    /// The profile defines every target but `0x00`, such as the Orchestral
+    /// Articulation Profile's optional features at `0x01` and the Piano
     /// Profile's features at `0x40`. The engine replies to target `0x00`,
-    /// the number of channels, from the offer itself. The default has no
-    /// details, which gets a NAK.
+    /// the number of channels, from the offer itself. The default returns
+    /// `false`, so the inquiry gets a NAK. A reply of more than 4,096 bytes
+    /// with its `F0` and `F7` goes out as a NAK too.
     ///
     /// Thread: main.
     fn profile_details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
@@ -528,7 +552,9 @@ pub trait Plugin: Sized + 'static {
     /// `from`, and writes any data to send back into `reply`.
     ///
     /// The engine has checked that the plugin offers the profile at the
-    /// address that the data came on. The default ignores it.
+    /// address that the data came on. The default ignores it. Data to send
+    /// back of more than 4,096 bytes with its `F0` and `F7` goes out as a
+    /// NAK.
     ///
     /// Thread: main.
     fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
@@ -1050,15 +1076,23 @@ pub trait Processor: Send + 'static {
     /// Thread: audio.
     fn reset(&mut self) {}
 
-    /// Hears that one of the plugin's MIDI-CI profiles turned on or off, or
-    /// changed its channels, as `offer` now stands.
+    /// Receives a change to one of the plugin's MIDI-CI profiles, with
+    /// `offer` as it now stands. The profile turned on or off, changed its
+    /// channels while on, or left the plugin's list, which arrives as off.
     ///
-    /// The engine calls it before [`process`](Self::process) in the block
-    /// after the main thread saw the change, whether an initiator asked for
-    /// it or the plugin made it, for a plugin with a
-    /// [`MIDI_CI`](Plugin::MIDI_CI) identity. A processor that the plugin
-    /// builds while a profile is on reads that from the plugin, so it isn't
-    /// told.
+    /// The engine calls it before [`process`](Self::process), in the first
+    /// block after the tick that read the change, whether an initiator asked
+    /// for the change or the plugin made it, for a plugin with a
+    /// [`MIDI_CI`](Plugin::MIDI_CI) identity that takes MIDI. It isn't
+    /// called for the state that a new processor starts with, which the
+    /// processor reads from the plugin in `activate`.
+    ///
+    /// The processor applies the profile's own rules for a change. The
+    /// common rules for profiles reset the controllers that a profile
+    /// assigns when it turns on, and MPE stops every note and resets its
+    /// channels when it turns on or off. The offer carries only the new
+    /// state, so a processor that resets the channels that a profile left
+    /// keeps what it needs of the old one.
     ///
     /// Thread: audio. Never allocates, locks or makes a system call.
     fn profile(&mut self, offer: &Offer) {

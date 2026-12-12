@@ -22,9 +22,13 @@
 //!   them again when they change.
 //! - It offers MIDI-CI's Orchestral Articulation Profile on channel 1, on
 //!   until an initiator turns it off, under the identity that its manifest's
-//!   `midi-ci` key names. Through the C interface the engine replies to
-//!   MIDI-CI for it, so an initiator such as the dev host can discover it and
-//!   turn the profile off and on.
+//!   `midi-ci` key names. Through the C interface, with a caller that sets
+//!   `HAPTO_MIDI_CI`, the engine replies to MIDI-CI for it, so a MIDI-CI
+//!   initiator can discover it and turn the profile off and on. The probe
+//!   offers the profile to exercise MIDI-CI and plays none of it, so it
+//!   writes no details beyond the engine's reply to target `0x00`, and
+//!   offers no Default Control Change Mapping Profile, which the profile asks
+//!   a device to support beside it.
 //! - The sustain pedal holds released notes, and all notes off and all sound
 //!   off end the channel's notes.
 //!
@@ -91,8 +95,8 @@ const BRASS: Articulations = Articulations::NONE
     .with(Classification::GESTURES, 0x4, 2)
     .with(Classification::custom(1), 0x0, 1);
 
-/// MIDI-CI's Orchestral Articulation Profile, at the level that the probe
-/// supports, the minimum.
+/// MIDI-CI's Orchestral Articulation Profile, at its lowest level, which is
+/// the level that the probe supports.
 const ORCHESTRAL: ProfileId = ProfileId::standard(0x21, 0x01, 0x01, 0x01);
 
 /// Which set of articulations the probe offers.

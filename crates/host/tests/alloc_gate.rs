@@ -395,22 +395,27 @@ fn midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate() {
         ),
     ];
     // Once, so the responder's lists reach the room they keep.
+    let mut warm = 0;
     for message in &round {
-        exchange(message, &mut out);
+        warm += exchange(message, &mut out);
     }
-    let replies = assert_no_allocations(
-        "MIDI-CI in a block, the tick that replies, and the block that sends the reply",
+    assert!(warm > 0, "the responder replied");
+    // A new processor, whose blocks find room for the changes already
+    // there, from its first block on.
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let rounds = assert_no_allocations(
+        "MIDI-CI in the first blocks after an activation, the tick that replies, and the block          that sends the reply",
         || {
-            let mut replies = 0;
-            for _ in 0..3 {
+            let mut rounds = [0; 3];
+            for sent in &mut rounds {
                 for message in &round {
-                    replies += exchange(message, &mut out);
+                    *sent += exchange(message, &mut out);
                 }
             }
-            replies
+            rounds
         },
     );
-    assert!(replies > 0, "the responder replied");
+    assert_eq!(rounds, [warm; 3], "each round sends what the first did");
     assert_eq!(host.faults(), 0);
 }
 
