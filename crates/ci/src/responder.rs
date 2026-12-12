@@ -80,6 +80,10 @@ struct Scratch {
 /// A reply that is larger than the initiator's largest SysEx, or that holds
 /// what the device wrote but can't be written, goes out as a NAK instead.
 ///
+/// Call it from one thread that may allocate, which in a plugin is the main
+/// thread: its lists grow as they need to, and each tick asks the device for
+/// its offers.
+///
 /// Open: a device with several function blocks needs a responder for each,
 /// because MIDI-CI gives each its own MUID, and nothing joins them yet.
 ///

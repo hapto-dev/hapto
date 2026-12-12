@@ -2956,6 +2956,13 @@ suite had reported that as a wrong channel count, so it now checks the two
 lists against MIDI-CI section 7.3 and keeps a profile that a reply lists twice
 once, as enabled.
 
+A review the same day found that a Profile Disabled Report carried the
+offer's channel count from after the change, so a device that lists no
+channels for a profile that is off reported 0 channels turned off. The report
+now carries the count from before the change, as MIDI-CI section 7.11 asks.
+The choices that building the responder settled are listed under D146's To
+confirm.
+
 ### D147. The profiles a plugin offers
 
 [The decision](decisions.md#d147-the-profiles-a-plugin-offers)
