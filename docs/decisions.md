@@ -60,7 +60,7 @@ comments never cite an id: they state the reason in words, and
 | D21 | [What does a learn binding record of where its MIDI came from? (L2, L9)](#d21-what-a-learn-binding-records-of-its-midi-source) | The UMP group and the channel, each with −1 meaning any, in the source and in every saved `midiLearn` entry from schema 1. | decided |
 | D22 | [How do controllers reach learn in VST3, which delivers them only as parameter changes? (L2, L3)](#d22-controllers-reaching-learn-in-vst3) | The VST3 exporter owns hidden proxy parameters in a reserved id range: a 16 × 130 grid listed through both `IMidiMapping` and `IMidiMapping2`, and a fixed pool for MIDI 2.0 assignable controllers. The route was checked in Cubase with MIDI 1.0 controllers, and all of it is built. The pool holds 128 proxies, bound for learn's mappings and for what `IMidiLearn2` reports while learn is armed, and brought in line with learn at each tick, so the saved state gains nothing. Open: the pool hasn't been checked with a MIDI 2.0 source. | decided |
 | D23 | [How does the processor send MIDI?](#d23-how-the-processor-sends-midi) | `Processor::process` takes one `Block`: its audio in place, `midi`, the block's MIDI decoded once into messages with the packets they came in, and `midi_out`, which sends messages or packets into a list whose capacity `ProcessSetup::max_out_events` fixes at activation. | decided |
-| D24 | [Who answers MIDI-CI when a plugin must answer for itself?](#d24-answering-midi-ci) | `hapto-ci` answers in-band wherever a host passes SysEx to the plugin, which is the standalone app, the C interface, CLAP and Audio Units. A VST3 host speaks MIDI-CI for the plugin, so the VST3 exporter projects the plugin's declarations onto VST3's interfaces and answers nothing in-band. | to confirm |
+| D24 | [Who answers MIDI-CI when a plugin must answer for itself?](#d24-answering-midi-ci) | `hapto-ci` answers in-band wherever a host passes SysEx to the plugin and sends the replies to the port that the SysEx came from, which is the standalone app and, where the host does both, the C interface, CLAP and Audio Units. A VST3 host speaks MIDI-CI for the plugin, so the VST3 exporter projects the plugin's declarations onto VST3's interfaces and answers nothing in-band. | to confirm |
 | D25 | [Who owns the SysEx manufacturer ID that a MIDI-CI identity needs? (D24)](#d25-the-sysex-manufacturer-id) | Each plugin, in its `[package.metadata.hapto]` table, beside its family and model, and `midi_ci!` writes all three into `Plugin::MIDI_CI`. Hapto takes none, and a plugin without one takes no part in MIDI-CI. MIDI-CI keeps `0x7D` off any released product, and allows `0x7C` in a released product that earns nothing, directly or indirectly, and uses only what MIDI-CI standardizes, so any other plugin that answers MIDI-CI itself needs its maker's own ID. | to confirm |
 | D26 | [How does a debug build load the page from a dev server? (B5)](#d26-loading-the-page-from-a-dev-server) | `HAPTO_PAGE_DEV_URL`, read in debug builds only: set, `hapto-webview` loads that URL, so Vite's hot reload works; unset, it serves the bundled page. | decided |
 | D27 | [What runs the generator? (B3)](#d27-what-runs-the-generator) | An xtask: `cargo xtask gen` writes the files that the repository generates from its own code. `cargo hapto` has a plugin's standalone app write the plugin's page map (D109). | decided |
@@ -652,8 +652,9 @@ D115).
 itself? Not applicable.
 
 **Rust.** `hapto-ci` (D146) answers in-band in every format whose host passes
-SysEx to the plugin. A VST3 host speaks MIDI-CI for the plugin, so the VST3
-exporter projects the plugin's declarations (D147) onto VST3's interfaces.
+SysEx to the plugin and sends the replies to the port that the SysEx came
+from. A VST3 host speaks MIDI-CI for the plugin, so the VST3 exporter projects
+the plugin's declarations (D147) onto VST3's interfaces.
 
 - **The standalone app.** It answers each device's MIDI-CI, over MIDI 1.0 or
   UMP, and sends the replies to the output that pairs with the input that
@@ -711,6 +712,11 @@ built yet:
 - Hapto's Audio Units exporter, which sends no MIDI out yet
 - CLAP, which has no exporter yet
 - the projection onto VST3's interfaces
+
+Open: no Audio Units host has been checked to send a plugin's MIDI to the port
+that its MIDI came from. Until one is, the JUCE adapter sets the flag on a
+promise that it can't see kept, and a reply may reach the track's MIDI output
+or nothing at all.
 
 To confirm:
 
@@ -8444,10 +8450,10 @@ reports a change itself.
   allocates nothing, and a processor that reads raw packets can't miss it. A
   change that doesn't fit its queue is sent again at the next tick.
 - **Details.** The engine answers target 0x00 from the offer, and
-  `Plugin::profile_details` answers the targets that a profile defines. For a
-  profile whose reply may also be a notification, such as the drum map's
-  (M2-125), the engine reads the details again at each tick and sends the
-  reply when its bytes change.
+  `Plugin::profile_details` answers every other target. For a profile whose
+  reply may also be a notification, such as the drum map's (M2-125), the
+  engine reads the details again at each tick and sends the reply when its
+  bytes change.
 - **Profile data.** `Plugin::profile_data` takes Profile Specific Data, with
   its profile and address checked, and may answer it.
 - **The report.** `Processor::report` writes the messages that would set
@@ -8474,6 +8480,8 @@ To confirm:
   the plugin lists next showing what it did
 - `Processor::profile` before `process`, in the block after the change,
   passed a change of channels while on and a removed profile as off
+- `Processor::profile` passed the new state alone, so a processor that resets
+  the channels a profile left keeps the old state itself
 - the Reply to Discovery always announcing Profile Configuration, because a
   plugin may list profiles later
 - the details of a profile whose reply is also a notification read again at

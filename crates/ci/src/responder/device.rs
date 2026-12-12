@@ -356,11 +356,12 @@ pub trait Device {
     /// Writes the details of an offer for `target` into `reply`, and returns
     /// whether it has them.
     ///
-    /// The profile defines every target but `0x00`, such as the Orchestral
-    /// Articulation Profile's optional features at `0x01` and the Piano
-    /// Profile's features at `0x40`. The responder replies to target `0x00`,
-    /// the number of channels, from the offer itself. The default returns
-    /// `false`, so the inquiry gets a NAK.
+    /// The common rules for profiles define the targets `0x00` to `0x3F`
+    /// alike for every profile, and a profile defines `0x40` to `0x7F`
+    /// itself. The responder replies to target `0x00`, the number of
+    /// channels, from the offer, and the device writes each other target
+    /// that it has, in the format that those rules or its profile give. The
+    /// default returns `false`, so the inquiry gets a NAK.
     fn details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
         let _ = (offer, target, reply);
         false

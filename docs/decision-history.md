@@ -3024,6 +3024,14 @@ went out, changes lost to a full queue, two offers at one place, a reply past
 the queue's room, and a panic in a profile method that skipped the rest of
 the tick.
 
+A review on 2026-12-12 changed no code. It narrowed D24 to hosts that also
+send the replies to the port that asked, and recorded there that no Audio
+Units host has been checked to do so. It listed among D147's choices to
+confirm that the processor is passed a profile's new state alone. It
+corrected the targets of a details inquiry in the docs: the common rules for
+profiles define `0x00` to `0x3F` alike for every profile, and a profile
+defines `0x40` to `0x7F`.
+
 ### D148. The dev host as a MIDI-CI initiator
 
 [The decision](decisions.md#d148-the-dev-host-as-a-midi-ci-initiator)

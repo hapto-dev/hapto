@@ -423,10 +423,10 @@ pub trait Plugin: Sized + 'static {
     /// with a profile that stays on with another number of channels
     /// reported on again. In every format, it passes each profile that
     /// turned on or off, changed its channels while on, or left the list, to
-    /// [`Processor::profile`] at the start of the next block. So a sampler
-    /// whose patches change its profiles lists what the patch that it loaded
-    /// plays, and reports nothing itself. The list keeps its room from tick
-    /// to tick, so a list that doesn't grow allocates nothing.
+    /// [`Processor::profile`] at the start of the next block. So an
+    /// instrument whose patches change its profiles lists what the patch
+    /// that it loaded plays, and reports nothing itself. The list keeps its
+    /// room from tick to tick, so a list that doesn't grow allocates nothing.
     ///
     /// The engine keeps the first offer at each place and drops the rest,
     /// and it drops an offer on a channel past 16. MIDI-CI's peers read the
@@ -535,10 +535,11 @@ pub trait Plugin: Sized + 'static {
     /// Writes an offered profile's details for `target` into `reply`, and
     /// returns whether it has them.
     ///
-    /// The profile defines every target but `0x00`, such as the Orchestral
-    /// Articulation Profile's optional features at `0x01` and the Piano
-    /// Profile's features at `0x40`. The engine replies to target `0x00`,
-    /// the number of channels, from the offer itself. The default returns
+    /// The common rules for profiles define the targets `0x00` to `0x3F`
+    /// alike for every profile, and a profile defines `0x40` to `0x7F`
+    /// itself. The engine replies to target `0x00`, the number of channels,
+    /// from the offer, and the plugin writes each other target that it has,
+    /// in the format that those rules or its profile give. The default returns
     /// `false`, so the inquiry gets a NAK. A reply of more than 4,096 bytes
     /// with its `F0` and `F7` goes out as a NAK too.
     ///
