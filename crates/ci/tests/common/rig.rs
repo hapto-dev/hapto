@@ -26,6 +26,9 @@ pub(crate) struct TestDevice {
     /// Whether it refuses every change, as a device whose profiles are fixed
     /// does.
     pub(crate) fixed: bool,
+    /// Whether a profile that turns off lists no channels, as a synth does
+    /// that counts its voices.
+    pub(crate) no_channels_when_off: bool,
     /// Pairs of profiles that can't be on together at one place.
     pub(crate) exclusive: Vec<(ProfileId, ProfileId)>,
     /// What `details` returns for target 0x40.
@@ -89,6 +92,9 @@ impl Device for TestDevice {
             let here = offer.group == named.group && offer.address == named.address;
             if here && offer.profile == named.profile {
                 offer.on = change.on;
+                if !change.on && self.no_channels_when_off {
+                    offer.channels = 0;
+                }
                 if change.on && change.channels > 0 && matches!(offer.address, Address::Channel(_))
                 {
                     offer.channels = change.channels.min(offer.max_channels);
@@ -154,7 +160,7 @@ impl Rig {
     pub(crate) fn new(device: TestDevice) -> Rig {
         let mut config = Config::new(identity());
         config.function_block = Some(0);
-        config.product_instance_id = Some("AIMP-0001".into());
+        config.product_instance_id = Some("UNIT-0001".into());
         Rig::with(config, device)
     }
 

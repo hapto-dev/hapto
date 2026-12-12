@@ -412,7 +412,7 @@ fn an_endpoint_inquiry_gets_the_product_instance_id_or_a_nak() {
         read(&sent)[0].body,
         Body::EndpointReply {
             status: 0,
-            data: b"AIMP-0001",
+            data: b"UNIT-0001",
         }
     );
     let sent =
@@ -543,6 +543,40 @@ fn set_profile_on_and_off_change_the_device_and_report_it_to_every_device() {
         [(DISABLED, DEFAULT_CC, Address::Channel(0))]
     );
     assert!(!rig.device.is_on(DEFAULT_CC, Address::Channel(0)));
+}
+
+#[test]
+fn a_disabled_report_counts_the_channels_that_were_turned_off() {
+    // An MPE synth that lists no channels once MPE is off.
+    let mut rig = Rig::new(TestDevice {
+        no_channels_when_off: true,
+        ..TestDevice::piano()
+    });
+    let on = Body::SetProfileOn {
+        profile: MPE,
+        channels: 8,
+    };
+    let off = Body::ProfileDisabled {
+        profile: MPE,
+        channels: 8,
+    };
+    rig.send(rig.to_responder(Address::Channel(1), on));
+    let sent =
+        rig.send(rig.to_responder(Address::Channel(1), Body::SetProfileOff { profile: MPE }));
+    assert_eq!(read(&sent)[0].body, off);
+
+    // The same when the synth turns MPE off itself.
+    rig.send(rig.to_responder(Address::Channel(1), on));
+    for offer in rig
+        .device
+        .offers
+        .iter_mut()
+        .filter(|offer| offer.profile == MPE)
+    {
+        (offer.on, offer.channels) = (false, 0);
+    }
+    let sent = rig.tick();
+    assert_eq!(read(&sent)[0].body, off);
 }
 
 #[test]
@@ -1155,7 +1189,7 @@ fn a_configuration_that_midi_ci_does_not_allow_is_refused() {
             ConfigError::ProductInstanceId,
         ),
         (
-            with(&|c| c.product_instance_id = Some("AIMP\u{1F}".into())),
+            with(&|c| c.product_instance_id = Some("UNIT\u{1F}".into())),
             ConfigError::ProductInstanceId,
         ),
         (

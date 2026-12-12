@@ -157,7 +157,7 @@ impl Faulty {
             (Fault::BadEndpoint, Body::EndpointReply { status, .. }) => {
                 let body = Body::EndpointReply {
                     status,
-                    data: b"AIMP\x1F",
+                    data: b"UNIT\x1F",
                 };
                 vec![written(Message { body, ..message })]
             }

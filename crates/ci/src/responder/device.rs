@@ -19,7 +19,7 @@ use crate::{Address, Identity, Muid, ProfileId};
 /// let mut config = Config::new(identity);
 /// config.max_sysex = 4096;
 /// config.function_block = Some(0);
-/// config.product_instance_id = Some("AIMP-0001".into());
+/// config.product_instance_id = Some("UNIT-0001".into());
 /// let responder = Responder::new(config, 0x5EED)?;
 /// assert_eq!(responder.config().groups, 1);
 /// # Ok::<(), hapto_ci::ConfigError>(())

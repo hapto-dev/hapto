@@ -15,6 +15,16 @@ enum Notice {
     Removed,
 }
 
+/// Returns `now`, an offer that is off, with the channels that it played on
+/// as `was`. A Profile Disabled Report counts the channels that were turned
+/// off, and a device may list an offer that is off with none.
+fn turned_off(was: &Offer, now: &Offer) -> Offer {
+    Offer {
+        channels: if was.on { was.channels } else { now.channels },
+        ..*now
+    }
+}
+
 impl Responder {
     /// Replies to a Profile Inquiry. One at the function block gets a reply
     /// for each channel and group that has offers, each on its own group, and
@@ -120,12 +130,16 @@ impl Responder {
         let after = mem::take(&mut self.offers);
         self.report_changes(&before, &after, Some(&offer), message.group, out);
         if let Some(now) = after.iter().find(|now| now.same_place(&offer)) {
-            let notice = if now.on {
-                Notice::Enabled
+            if now.on {
+                self.report(now, Notice::Enabled, message.group, out);
             } else {
-                Notice::Disabled
-            };
-            self.report(now, notice, message.group, out);
+                self.report(
+                    &turned_off(&offer, now),
+                    Notice::Disabled,
+                    message.group,
+                    out,
+                );
+            }
         }
         self.offers = after;
         self.scratch.offers = before;
@@ -247,14 +261,16 @@ impl Responder {
         // off first.
         for turn_on in [false, true] {
             for is in after.iter().filter(|is| is.on == turn_on && !is_named(is)) {
-                let was = before.iter().find(|was| was.same_place(is));
-                if was.is_some_and(|was| was.on != turn_on) {
-                    let notice = if turn_on {
-                        Notice::Enabled
-                    } else {
-                        Notice::Disabled
-                    };
-                    self.report(is, notice, block, out);
+                let Some(was) = before.iter().find(|was| was.same_place(is)) else {
+                    continue;
+                };
+                if was.on == turn_on {
+                    continue;
+                }
+                if turn_on {
+                    self.report(is, Notice::Enabled, block, out);
+                } else {
+                    self.report(&turned_off(was, is), Notice::Disabled, block, out);
                 }
             }
         }
