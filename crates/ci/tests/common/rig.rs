@@ -1,0 +1,232 @@
+//! A device whose behaviour each test sets, and a responder that answers for
+//! it.
+
+use hapto_ci::{
+    Address, Body, Categories, Config, Device, Discovery, Identity, Message, Muid, Offer,
+    ProfileChange, ProfileId, Responder,
+};
+
+use super::{DEFAULT_CC, MPE, PIANO, daw};
+
+/// A profile of a whole group, with the research ID, which no product ships.
+pub(crate) const RESEARCH_GROUP: ProfileId = ProfileId([0x7D, 0x00, 0x00, 0x01, 0x00]);
+/// The General MIDI 2 Function Block Profile.
+pub(crate) const GM2: ProfileId = ProfileId::standard(0x00, 0x00, 0x01, 0x01);
+
+/// What a [`TestDevice`] sends back for Profile Specific Data: the data, in
+/// reverse.
+pub(crate) fn data_reply(data: &[u8]) -> Vec<u8> {
+    data.iter().rev().copied().collect()
+}
+
+/// A device whose offers and answers a test sets.
+#[derive(Debug, Default)]
+pub(crate) struct TestDevice {
+    pub(crate) offers: Vec<Offer>,
+    /// Whether it refuses every change, as a device whose profiles are fixed
+    /// does.
+    pub(crate) fixed: bool,
+    /// Pairs of profiles that can't be on together at one place.
+    pub(crate) exclusive: Vec<(ProfileId, ProfileId)>,
+    /// What `details` returns for target 0x40.
+    pub(crate) details: Option<Vec<u8>>,
+    /// Every change that the responder asked for.
+    pub(crate) changes: Vec<ProfileChange>,
+    /// Every Profile Specific Data that reached it, with its sender.
+    pub(crate) data: Vec<(ProfileId, Vec<u8>, Muid)>,
+}
+
+impl TestDevice {
+    /// Returns a piano with the Piano Profile on at channel 1, the Default
+    /// Control Change Mapping Profile off there, MPE off at channel 2 for up
+    /// to 16 channels, a group profile off and General MIDI 2 off at the
+    /// function block.
+    pub(crate) fn piano() -> TestDevice {
+        TestDevice {
+            offers: vec![
+                Offer::channel(PIANO, 0, 0, true),
+                Offer::channel(DEFAULT_CC, 0, 0, false),
+                Offer {
+                    max_channels: 16,
+                    ..Offer::channel(MPE, 0, 1, false)
+                },
+                Offer::group(RESEARCH_GROUP, 0, false),
+                Offer::function_block(GM2, false),
+            ],
+            ..TestDevice::default()
+        }
+    }
+
+    /// Returns whether the offer at the same place as `offer` is on.
+    pub(crate) fn is_on(&self, profile: ProfileId, address: Address) -> bool {
+        self.offers
+            .iter()
+            .any(|offer| offer.profile == profile && offer.address == address && offer.on)
+    }
+}
+
+impl Device for TestDevice {
+    fn offers(&self, offers: &mut Vec<Offer>) {
+        offers.extend_from_slice(&self.offers);
+    }
+
+    fn set_profile(&mut self, change: &ProfileChange) {
+        self.changes.push(*change);
+        if self.fixed {
+            return;
+        }
+        let named = change.offer;
+        let rival = self.exclusive.iter().find_map(|&(a, b)| {
+            if a == named.profile {
+                Some(b)
+            } else if b == named.profile {
+                Some(a)
+            } else {
+                None
+            }
+        });
+        for offer in &mut self.offers {
+            let here = offer.group == named.group && offer.address == named.address;
+            if here && offer.profile == named.profile {
+                offer.on = change.on;
+                if change.on && change.channels > 0 && matches!(offer.address, Address::Channel(_))
+                {
+                    offer.channels = change.channels.min(offer.max_channels);
+                }
+            } else if here && change.on && Some(offer.profile) == rival {
+                offer.on = false;
+            }
+        }
+    }
+
+    fn details(&self, _: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
+        match (&self.details, target) {
+            (Some(details), 0x40) => {
+                reply.extend_from_slice(details);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
+        self.data.push((offer.profile, data.to_vec(), from));
+        reply.extend(data_reply(data));
+    }
+}
+
+/// Returns who the rig's responder says it is.
+pub(crate) fn identity() -> Identity {
+    Identity {
+        manufacturer: [0x7D, 0, 0],
+        family: 1,
+        model: 1,
+        revision: [0, 1, 0, 0],
+    }
+}
+
+/// Returns what the initiator announces, with `max_sysex` and `output_path`.
+pub(crate) fn asking(max_sysex: u32, output_path: u8) -> Discovery {
+    Discovery {
+        identity: Identity {
+            model: 2,
+            ..identity()
+        },
+        categories: Categories::PROFILES,
+        max_sysex,
+        output_path,
+    }
+}
+
+/// What a responder sent: each SysEx with its group.
+pub(crate) type Sent = Vec<(u8, Vec<u8>)>;
+
+/// A responder and the device that it answers for.
+#[derive(Debug)]
+pub(crate) struct Rig {
+    pub(crate) responder: Responder,
+    pub(crate) device: TestDevice,
+}
+
+impl Rig {
+    /// Returns a rig for function block 0 on group 0, with a product instance
+    /// id.
+    pub(crate) fn new(device: TestDevice) -> Rig {
+        let mut config = Config::new(identity());
+        config.function_block = Some(0);
+        config.product_instance_id = Some("AIMP-0001".into());
+        Rig::with(config, device)
+    }
+
+    /// Returns a rig with `config`.
+    pub(crate) fn with(config: Config, device: TestDevice) -> Rig {
+        Rig {
+            responder: Responder::new(config, 0x5EED_0001).expect("a valid configuration"),
+            device,
+        }
+    }
+
+    /// Passes the bytes of `message` to the responder, and returns what it
+    /// sent.
+    pub(crate) fn send(&mut self, message: Message<'_>) -> Sent {
+        let mut bytes = Vec::new();
+        message
+            .write(&mut bytes)
+            .expect("a message that can be written");
+        self.send_bytes(message.group, &bytes)
+    }
+
+    /// Passes `sysex` to the responder on `group`, and returns what it sent.
+    pub(crate) fn send_bytes(&mut self, group: u8, sysex: &[u8]) -> Sent {
+        let mut sent = Vec::new();
+        self.responder.receive(
+            group,
+            sysex,
+            &mut self.device,
+            &mut |group, bytes: &[u8]| {
+                sent.push((group, bytes.to_vec()));
+            },
+        );
+        sent
+    }
+
+    /// Calls the responder's tick, and returns what it sent.
+    pub(crate) fn tick(&mut self) -> Sent {
+        let mut sent = Vec::new();
+        self.responder
+            .tick(&self.device, &mut |group, bytes: &[u8]| {
+                sent.push((group, bytes.to_vec()));
+            });
+        sent
+    }
+
+    /// Sends a Discovery from the initiator, which takes SysEx up to
+    /// `max_sysex` bytes.
+    pub(crate) fn discover(&mut self, max_sysex: u32) -> Sent {
+        let body = Body::Discovery(asking(max_sysex, 0));
+        self.send(Message::new(
+            0,
+            Address::FunctionBlock,
+            daw(),
+            Muid::BROADCAST,
+            body,
+        ))
+    }
+
+    /// Returns a message from the initiator to the responder, on group 0.
+    pub(crate) fn ask<'b>(&self, address: Address, body: Body<'b>) -> Message<'b> {
+        Message::new(0, address, daw(), self.responder.muid(), body)
+    }
+}
+
+/// Reads each SysEx that a responder sent, which must be MIDI-CI that follows
+/// the rules.
+pub(crate) fn read(sent: &Sent) -> Vec<Message<'_>> {
+    sent.iter()
+        .map(|(group, bytes)| {
+            let message = Message::read(*group, bytes).expect("a message that can be read");
+            assert_eq!(message.check_rules(), Ok(()), "{message:?}");
+            message
+        })
+        .collect()
+}

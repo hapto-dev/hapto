@@ -1,6 +1,6 @@
 [package]
 name = "hapto-ci"
-description = "MIDI-CI v1.2: every message read and written, without std, and read without allocation"
+description = "MIDI-CI v1.2: every message read and written without std, and a responder, an initiator and a conformance suite"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,17 @@ readme.workspace = true
 keywords = ["midi", "midi2", "midi-ci", "audio", "plugin"]
 categories = ["multimedia::audio", "encoding", "no-std"]
 publish.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["alloc"]
+# The responder, the initiator and the conformance suite, which keep lists and
+# buffers. Without it the crate reads and writes messages with no allocator,
+# for a device's firmware.
+alloc = []
 
 [dev-dependencies]
 proptest.workspace = true

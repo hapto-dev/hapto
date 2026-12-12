@@ -392,7 +392,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   `Message` holds the header's fields and a `Body` with a variant for each
   message, and `Message::check_rules` reports the rules of MIDI-CI that a
   message breaks. Reading allocates nothing, and the crate builds without
-  `std`. Nothing in Hapto answers MIDI-CI with it yet.
+  `std`. A `Responder` answers Discovery and Profile Configuration for a
+  `Device`, an `Initiator` finds devices and asks them, and
+  `conformance::run` checks any MIDI-CI device against MIDI-CI's rules, all
+  behind an `alloc` feature that is on by default. Nothing in Hapto answers
+  MIDI-CI with it yet.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
   as a host does, with notes as events, controllers, channel pressure and the

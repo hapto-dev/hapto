@@ -27,6 +27,21 @@
 //! without `std` and depends on nothing, so a device's firmware can use it as
 //! a plugin does.
 //!
+// The items that this paragraph links to exist only with the feature.
+#![cfg_attr(
+    feature = "alloc",
+    doc = "With the `alloc` feature, which is on by default, the crate also takes
+part in MIDI-CI:
+
+- [`Responder`] answers management and Profile Configuration for a
+  [`Device`], which lists the profiles that it offers as [`Offer`]s.
+- [`Initiator`] finds devices with Discovery and sends them inquiries and
+  requests.
+- [`conformance::run`] checks any MIDI-CI device against MIDI-CI's rules
+  through a [`conformance::Port`].
+"
+)]
+//!
 //! # Examples
 //!
 //! An initiator broadcasts a Discovery, and a piano answers it:
@@ -72,25 +87,44 @@
         clippy::arithmetic_side_effects
     )
 )]
+// Shows the feature a gated item needs on docs.rs, which builds with all of
+// them and `--cfg docsrs` (`[package.metadata.docs.rs]`).
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+#[cfg(feature = "alloc")]
+extern crate alloc;
 
 mod acknowledgement;
 mod address;
+#[cfg(feature = "alloc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+pub mod conformance;
 mod identity;
+#[cfg(feature = "alloc")]
+mod initiator;
 mod message;
 mod muid;
 mod process;
 mod profile;
 mod property;
 mod read;
+#[cfg(feature = "alloc")]
+mod responder;
 mod rules;
 mod write;
 
 pub use acknowledgement::{Acknowledgement, ack, nak};
 pub use address::Address;
 pub use identity::{Categories, Identity};
+#[cfg(feature = "alloc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+pub use initiator::{Discovered, Initiator};
 pub use message::{Body, Discovery, Header, Message, ReadError, VERSION, WriteError};
 pub use muid::Muid;
 pub use process::{ReportKinds, report};
 pub use profile::{ProfileId, ProfileIds, ProfileIter};
 pub use property::{PropertyCapabilities, PropertyChunk};
+#[cfg(feature = "alloc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+pub use responder::{Config, Device, Offer, ProfileChange, Responder};
 pub use rules::RuleError;

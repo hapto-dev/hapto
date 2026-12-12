@@ -2865,6 +2865,38 @@ versions of the code still passed the tests. A function block of `0x7F` is now
 refused, the writer matches every message exhaustively, `write_to` writes into
 a slice, and tests pin each of the nine.
 
+The responder, the initiator and the conformance suite were built the same
+day, for management and Profile Configuration. Building them settled what the
+plan had left open:
+
+- A Set Profile On for a profile that is already on gets its Profile Enabled
+  Report again, because the report is the reply that the initiator waits for.
+  M2-102 doesn't say.
+- A single-channel profile's reports carry a channel count of 1, which M2-102
+  leaves open.
+- A report that no initiator asked for, such as one for a profile that the
+  device turned on itself, goes out only after the responder has answered a
+  Profile Inquiry. M2-102 asks that of the Added and Removed Reports, and
+  applying it to the Enabled and Disabled Reports too keeps a plugin that
+  nobody has asked from sending SysEx into a DAW's tracks.
+- The responder sends no NAK to a message for every device, because every
+  device would send one.
+- A reply larger than the initiator's largest SysEx goes out as a NAK, where
+  the plan had cut it, because only Property Exchange can split a reply.
+- D24 had an instance tell an echo of its own messages from a collision by its
+  product instance id. A responder sends no Discovery, so a Discovery from its
+  own MUID is always a collision, and any other message from it is an echo.
+- Time comes in with Property Exchange, the first part of MIDI-CI with a
+  transaction to time out, so the responder takes no clock yet.
+- The responder, the initiator and the suite need lists, so an `alloc`
+  feature, on by default, gates them, and the message layer still builds
+  without an allocator.
+
+Ten deliberately broken versions of the responder and thirteen of the
+initiator and the suite each failed a test. One that reported a profile turned
+on before another turned off had passed at first, and a test of a swap that
+the device makes itself now catches it.
+
 ### D147. The profiles a plugin offers
 
 [The decision](decisions.md#d147-the-profiles-a-plugin-offers)
