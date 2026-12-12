@@ -3,8 +3,8 @@
 Declare a plugin parameter once, in Rust, and it is automation-correct,
 undo-clean and persisted. VST3 and Audio Units see it natively, and AUv3, AAX
 and hosting through a generic JUCE adapter driven by a generated C header. MIDI
-learn and a typed React page are built on the same declaration, though neither
-reaches a plugin in a host yet ([Status](#status)).
+learn and a typed React page are built on the same declaration, and both reach
+a plugin in a host ([Status](#status)).
 
 ## Purpose
 

@@ -385,10 +385,11 @@ audio thread's entry points. These carry it, in `hapto-host`:
 - the C interface's `process`, `get`, `set` and `reset`
   (`crates/host/src/cabi/mod.rs`) and the VST3 exporter's `process` and
   `setProcessing` (`crates/host/src/vst3/component.rs`): the calls that carry
-  the audio-thread mark. The VST3 exporter does not build for Linux, so its
-  marks are compiled on Windows and macOS and never run under the sanitizer;
+  the audio-thread mark. The lane's allocation gates play the example EQ and
+  gain through the VST3 exporter's test host, so the exporter's marks run
+  under the sanitizer too;
 - the Audio Units exporter's `render` (`crates/host/src/au/render.rs`), which
-  builds on macOS alone, so its mark is never run under the sanitizer either;
+  builds on macOS alone, so its mark is never run under the sanitizer;
 - a handoff's receiver (`crates/host/src/handoff.rs`), which a plugin's
   processor calls.
 

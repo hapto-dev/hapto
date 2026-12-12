@@ -66,7 +66,7 @@
 //! helper process, one for each plugin in each host process, so the host's
 //! process loads no GTK. This crate builds the helper, `hapto-webview-helper`,
 //! with its `helper` feature, and the editor runs it from the folder that holds
-//! the plugin's module. Open: the plugin's bundle doesn't install it there yet.
+//! the plugin's module, where `cargo hapto build` and `cargo hapto dev` put it.
 //! Elsewhere [`Page::into_editor`] gives `None`, and the host shows its own
 //! controls. This crate is a shell: `hapto-bridge` and the core crates have no
 //! window or WebView dependency.
