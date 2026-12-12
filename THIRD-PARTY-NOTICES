@@ -366,7 +366,7 @@ The gtk-rs bindings (the gtk-rs project), gtk 0.18.2
 -------------------------------------------------------------------------------
 
 On Linux, a plugin whose editor is a page shows the page from a helper program,
-`hapto-webview-helper`, which is to ship in the plugin's bundle. The helper
+`hapto-webview-helper`, which ships in the plugin's bundle. The helper
 carries the gtk-rs project's bindings to GTK 3 and the libraries
 below it, through wry: `atk`, `cairo-rs`, `gdk`, `gdk-pixbuf`, `gio`, `glib`,
 `gtk`, `javascriptcore-rs`, `pango` and `soup3`, and the `-sys` crate of each.

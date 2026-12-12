@@ -17,8 +17,8 @@ fi
 
 TOLERANCE="${TOLERANCE:-2%}"
 # Every workspace crate with a bench target named iai runs it. The example EQ
-# is built without its VST3 module, which does not build on Linux. Its package
-# name is read from the checkout, since the base may name it differently.
+# is built without its VST3 module. Its package name is read from the
+# checkout, since the base may name it differently.
 bench() {
     local eq
     eq="$(sed -n 's/^name = "\(.*\)"$/\1/p' examples/eq/Cargo.toml | head -n 1)"
