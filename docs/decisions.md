@@ -518,8 +518,10 @@ thread, from that proxy's next change.
 
 The exporter turns each proxy change into a UMP at its offset, so learn has one
 input path, and a proxy is never a target, so a learned write never reaches the
-host as an edit. A product's own controller block (a fixed NRPN range, say) is
-pre-mapped by that plugin, not built into Hapto.
+host as an edit of a proxy. It reaches the host as an edit of its target only
+through the relay, while learn's `Config::tell_host` is on (D144). A product's
+own controller block (a fixed NRPN range, say) is pre-mapped by that plugin, not
+built into Hapto.
 
 The grid is built. For a plugin that takes MIDI, the exporter lists 2080 hidden
 proxies per group (D133), not automatable, after the plugin's own, and names
@@ -8231,7 +8233,7 @@ it.
 | Gesture | never | yes, counted (P11) | an edit joins the count (D28); a sync never |
 | Undo | never | one step per gesture | never for a parameter |
 | Surfaces see it | on their next poll, held back while a gesture is open (P12) | at once | an edit at once; a sync on the next poll, held back while a gesture is open (P12, D34) |
-| Must never | block, allocate, make a system call, echo to the host, open a gesture | run on the audio thread, open a gesture for a click that changes nothing (P5, D32) | record a parameter step |
+| Must never | block, allocate, make a system call, echo to the host but for a learned write through the relay (D144), open a gesture | run on the audio thread, open a gesture for a click that changes nothing (P5, D32) | record a parameter step |
 
 An undo or redo replay is a user edit to the host (one complete gesture) and is
 never recorded (U9). A restore and a learned write use the real-units write
@@ -9646,8 +9648,8 @@ before any session participant".
 **Invariant.** Telling the host about learned writes is off by default. When on,
 it brackets each burst as one host gesture (begin, the latest value per tick,
 end on idle), skips a burst that starts while the user holds a gesture, stands
-down when a drag has begun mid-burst (on the next tick that carries a value, or
-at the idle close), and always sends begin before end.
+down at the tick when a drag has begun mid-burst, and always sends begin before
+end.
 
 **Why.** Most hosts do their own MIDI mapping and do not want a competing edit
 stream. C++ checked for a drag only on a tick that carried a value

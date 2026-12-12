@@ -13,8 +13,7 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 - `hapto_params::HostEventDrain` has `tick`, which an exporter calls once per
   main-thread tick, after `drain`, to end the relay's bursts, and `end_bursts`,
-  which ends them at once. `drain` may run more often, as on CLAP's audio
-  thread.
+  which ends them at once. `drain` may run more often.
 - The VST3 test host holds as many events in a block as the engine takes, and
   4,096 points across its queues, without allocating.
 - The engine keeps a plugin's parts for the instance's life, so learn, undo

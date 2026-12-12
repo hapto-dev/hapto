@@ -1074,6 +1074,9 @@ impl AudioParams {
     /// [`edit`](Self::edit). A relayed value of the parameter that waits for
     /// the tick then goes untold, because the store no longer holds it.
     ///
+    /// The re-read covers every parameter, so a sync suits a setting that
+    /// changes now and then, not a value that moves in every block.
+    ///
     /// Thread: any, the audio thread included.
     ///
     /// # Examples
