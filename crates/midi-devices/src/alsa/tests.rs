@@ -3,13 +3,15 @@
 //! synth's are.
 //!
 //! They need the sequencer, `/dev/snd/seq`, but no hardware. The USB card
-//! test reads a sysfs tree that it writes itself.
+//! test reads a sysfs tree that it writes itself. Besides what each device
+//! plays and takes, they check that each packet names the slot of its
+//! input, and that a send to one slot reaches that port alone.
 
 use hapto_testkit::sync::wait_until;
 use hapto_ump::Event;
 
 use super::seq::{Caps, Client, Incoming, Parser, Streams, Version};
-use crate::backend_tests::{joined, listed, packets, read_until, sysex};
+use crate::backend_tests::{joined, listed, packets, read_slots_until, read_until, sysex};
 use crate::{Devices, Direction, Instant, inputs, outputs};
 
 /// A test's own device, a client with one port that any app may subscribe
@@ -318,4 +320,56 @@ fn a_usb_card_is_keyed_by_its_serial_only_where_it_has_one() {
         Some("usb:258f:0b01:109330573537:1.0")
     );
     let _ = std::fs::remove_dir_all(&usb);
+}
+
+#[test]
+fn each_packet_names_the_slot_of_the_device_it_came_from() {
+    let mut first = Fake::keys("first slot keys");
+    let mut second = Fake::keys("second slot keys");
+    let devices = [
+        listed("first slot keys", Direction::Input),
+        listed("second slot keys", Direction::Input),
+    ];
+    let (mut inputs, mut reader) = inputs(1024);
+    for device in &devices {
+        inputs.open(device).expect("the test's keys open");
+    }
+    // Key 60 from the first device and key 62 from the second.
+    first.play(&[0x90, 0x3C, 100]);
+    second.play(&[0x90, 0x3E, 100]);
+    let read = read_slots_until(&mut reader, |read| read.len() >= 2);
+    for (device, key) in devices.iter().zip([0x3C, 0x3E]) {
+        let slot = inputs.slot(device.id()).expect("open");
+        assert_eq!(inputs.device(slot), Some(device));
+        let notes: Vec<u32> = read
+            .iter()
+            .filter(|(from, _)| *from == slot)
+            .map(|(_, event)| event.words[0] >> 8 & 0x7F)
+            .collect();
+        assert_eq!(notes, [key], "{}", device.name());
+    }
+}
+
+#[test]
+fn a_send_to_one_slot_reaches_that_port_alone() {
+    let mut first = Fake::synth("first slot synth");
+    let mut second = Fake::synth("second slot synth");
+    let devices = [
+        listed("first slot synth", Direction::Output),
+        listed("second slot synth", Direction::Output),
+    ];
+    let (mut outputs, mut writer) = outputs(1024);
+    for device in &devices {
+        outputs.open(device).expect("the test's synth opens");
+    }
+    let slot = outputs.slot(devices[1].id()).expect("open");
+    assert_eq!(outputs.device(slot), Some(&devices[1]));
+    let note = |key: u32| Event::new(0, [0x2090_0064 | key << 8, 0, 0, 0]);
+    writer.write_to(slot, Instant::now(), 48_000.0, &[note(0x3C)]);
+    assert_eq!(second.heard(|heard| heard.len() >= 3), [0x90, 0x3C, 0x64]);
+    // Then a note to every port. An output sends in order, so the first
+    // port would hear key 60 before key 62 had it been sent.
+    writer.write(Instant::now(), 48_000.0, &[note(0x3E)]);
+    assert_eq!(first.heard(|heard| heard.len() >= 3), [0x90, 0x3E, 0x64]);
+    assert_eq!(second.heard(|heard| heard.len() >= 3), [0x90, 0x3E, 0x64]);
 }

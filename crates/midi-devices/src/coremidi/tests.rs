@@ -1,6 +1,8 @@
 //! Tests the backend against CoreMIDI itself, with virtual sources and
 //! destinations that the tests make. The list shows them as it shows a
-//! keyboard or a synth.
+//! keyboard or a synth. Besides what each device plays and takes, they
+//! check that each packet names the slot of its input, and that a send to
+//! one slot reaches that destination alone.
 //!
 //! They need CoreMIDI's server, which every Mac runs, but no hardware.
 
@@ -21,7 +23,7 @@ use objc2_core_midi::{
 use super::endpoint::Protocol;
 use super::events::{self, Outgoing};
 use super::{client, time};
-use crate::backend_tests::{frame, joined, listed, packets, read_until, sysex};
+use crate::backend_tests::{frame, joined, listed, packets, read_slots_until, read_until, sysex};
 use crate::{Devices, Direction, Instant, inputs, outputs};
 
 /// A virtual source of the tests' own, which sends what a test plays, and
@@ -354,4 +356,56 @@ fn a_message_on_a_sysexs_group_drops_the_sysex_as_on_windows() {
     assert_eq!(writer.dropped(), 1, "the SysEx, dropped and counted");
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(synth.taken(), [], "none of it went out");
+}
+
+#[test]
+fn each_packet_names_the_slot_of_the_source_it_came_from() {
+    let first = Keys::new("first slot keys", Protocol::Midi1);
+    let second = Keys::new("second slot keys", Protocol::Midi1);
+    let devices = [
+        listed("first slot keys", Direction::Input),
+        listed("second slot keys", Direction::Input),
+    ];
+    let (mut inputs, mut reader) = inputs(1024);
+    for device in &devices {
+        inputs.open(device).expect("the test's keys open");
+    }
+    // Key 60 from the first source and key 62 from the second.
+    first.play(&[0x2090_3C64]);
+    second.play(&[0x2090_3E64]);
+    let read = read_slots_until(&mut reader, |read| read.len() >= 2);
+    for (device, key) in devices.iter().zip([0x3C, 0x3E]) {
+        let slot = inputs.slot(device.id()).expect("open");
+        assert_eq!(inputs.device(slot), Some(device));
+        let notes: Vec<u32> = read
+            .iter()
+            .filter(|(from, _)| *from == slot)
+            .map(|(_, event)| event.words[0] >> 8 & 0x7F)
+            .collect();
+        assert_eq!(notes, [key], "{}", device.name());
+    }
+}
+
+#[test]
+fn a_send_to_one_slot_reaches_that_destination_alone() {
+    let first = Synth::new("first slot synth");
+    let second = Synth::new("second slot synth");
+    let (mut outputs, mut writer) = outputs(1024);
+    let devices = [
+        listed("first slot synth", Direction::Output),
+        listed("second slot synth", Direction::Output),
+    ];
+    for device in &devices {
+        outputs.open(device).expect("the test's synth opens");
+    }
+    let slot = outputs.slot(devices[1].id()).expect("open");
+    assert_eq!(outputs.device(slot), Some(&devices[1]));
+    let note = |key: u32| Event::new(0, [0x2090_0064 | key << 8, 0, 0, 0]);
+    writer.write_to(slot, Instant::now(), 48_000.0, &[note(0x3C)]);
+    assert_eq!(second.heard(|heard| !heard.is_empty()), [0x2090_3C64]);
+    // Then a note to every destination. An output sends in order, so the
+    // first destination would hear key 60 before key 62 had it been sent.
+    writer.write(Instant::now(), 48_000.0, &[note(0x3E)]);
+    assert_eq!(first.heard(|heard| !heard.is_empty()), [0x2090_3E64]);
+    assert_eq!(second.heard(|heard| !heard.is_empty()), [0x2090_3E64]);
 }

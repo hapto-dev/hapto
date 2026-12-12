@@ -3,6 +3,114 @@
 
 use crate::error::OpenError;
 use crate::id::{Device, DeviceId};
+use crate::{MAX_INPUTS, MAX_OUTPUTS};
+
+/// One of the [`MAX_INPUTS`] slots of the app's MIDI in, which an open
+/// device holds.
+///
+/// [`InputsReader::read_from`](crate::InputsReader::read_from) names the slot
+/// that each packet came from, and [`Inputs::device`](crate::Inputs::device)
+/// names the device open there. A device keeps its slot while it is open, and
+/// the next device to open may take the slot once it closes.
+///
+/// # Examples
+///
+/// ```no_run
+/// use hapto_midi_devices::{Devices, InputSlot, inputs};
+///
+/// let (mut inputs, _reader) = inputs(1024);
+/// for device in Devices::new().inputs() {
+///     let _ = inputs.open(device);
+/// }
+/// // The slot of each open device, and the device in each slot.
+/// for device in inputs.devices() {
+///     let slot: InputSlot = inputs.slot(device.id()).expect("it is open");
+///     assert_eq!(inputs.device(slot), Some(device));
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InputSlot(u8);
+
+impl InputSlot {
+    /// Returns the slot at `index`, from 0, or `None` from [`MAX_INPUTS`]
+    /// on.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_midi_devices::{InputSlot, MAX_INPUTS};
+    ///
+    /// assert_eq!(InputSlot::new(3).map(InputSlot::index), Some(3));
+    /// assert_eq!(InputSlot::new(MAX_INPUTS), None);
+    /// ```
+    #[must_use]
+    pub fn new(index: usize) -> Option<InputSlot> {
+        u8::try_from(index)
+            .ok()
+            .filter(|_| index < MAX_INPUTS)
+            .map(InputSlot)
+    }
+
+    /// Returns the slot's index, from 0.
+    #[must_use]
+    pub fn index(self) -> usize {
+        usize::from(self.0)
+    }
+}
+
+/// One of the [`MAX_OUTPUTS`] slots of the app's MIDI out, which an open
+/// device holds.
+///
+/// [`OutputsWriter::write_to`](crate::OutputsWriter::write_to) sends to the
+/// device in one slot, and [`Outputs::slot`](crate::Outputs::slot) finds the
+/// slot of an open device. A device keeps its slot while it is open.
+///
+/// # Examples
+///
+/// ```no_run
+/// use hapto_midi_devices::{Devices, Event, Instant, outputs};
+///
+/// let (mut outputs, mut writer) = outputs(2 * 2048);
+/// let devices = Devices::new();
+/// let Some(synth) = devices.outputs().next() else {
+///     return Ok(());
+/// };
+/// outputs.open(synth)?;
+/// // A note-on for that device alone, whatever else is open.
+/// let slot = outputs.slot(synth.id()).expect("it is open");
+/// let note = [Event::new(0, [0x4090_3C00, 0xFFFF_0000, 0, 0])];
+/// writer.write_to(slot, Instant::now(), 48_000.0, &note);
+/// # Ok::<(), hapto_midi_devices::OpenError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OutputSlot(u8);
+
+impl OutputSlot {
+    /// Returns the slot at `index`, from 0, or `None` from [`MAX_OUTPUTS`]
+    /// on.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_midi_devices::{MAX_OUTPUTS, OutputSlot};
+    ///
+    /// assert_eq!(OutputSlot::new(0).map(OutputSlot::index), Some(0));
+    /// assert_eq!(OutputSlot::new(MAX_OUTPUTS), None);
+    /// ```
+    #[must_use]
+    pub fn new(index: usize) -> Option<OutputSlot> {
+        u8::try_from(index)
+            .ok()
+            .filter(|_| index < MAX_OUTPUTS)
+            .map(OutputSlot)
+    }
+
+    /// Returns the slot's index, from 0.
+    #[must_use]
+    pub fn index(self) -> usize {
+        usize::from(self.0)
+    }
+}
 
 /// A backend's open input or output, with the room it reads into or sends
 /// from.
@@ -125,6 +233,18 @@ impl<P: Port> Ports<P> {
     /// Returns whether the device that `id` names is open.
     pub(crate) fn is_open(&self, id: &DeviceId) -> bool {
         self.devices().any(|device| device.id() == id)
+    }
+
+    /// Returns the place of the room that the device `id` names is open in.
+    pub(crate) fn place(&self, id: &DeviceId) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|slot| slot.device().is_some_and(|device| device.id() == id))
+    }
+
+    /// Returns the device open in the room at `place`.
+    pub(crate) fn device_at(&self, place: usize) -> Option<&Device> {
+        self.slots.get(place).and_then(Slot::device)
     }
 
     /// Closes and returns the devices that left while open.

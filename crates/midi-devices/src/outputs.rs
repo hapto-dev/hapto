@@ -28,7 +28,7 @@ use crate::Instant;
 use crate::backend;
 use crate::error::OpenError;
 use crate::id::{Device, DeviceId, Direction};
-use crate::ports::{OpenDevices, Port, Ports};
+use crate::ports::{OpenDevices, OutputSlot, Port, Ports};
 use crate::ring::{Consumer, Producer, ring};
 
 // What a backend's output thread does with its ring, which only a backend
@@ -99,9 +99,11 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 
 /// The main thread's side of the app's MIDI out, with the open devices.
 ///
-/// Each device gets every message the plugin sends, whatever its group. A
-/// MIDI 1.0 device has no groups, and a MIDI 2.0 device through Windows MIDI
-/// Services takes each message on its own group.
+/// [`OutputsWriter::write`] hands every device what the plugin sends, and
+/// [`OutputsWriter::write_to`] the device in one [`OutputSlot`]. A device
+/// takes every message that it is handed, whatever its group. A MIDI 1.0
+/// device has no groups, and a MIDI 2.0 device through Windows MIDI Services
+/// takes each message on its own group.
 ///
 /// - A device found gone when the output sends to it closes at the next
 ///   [`tick`](Self::tick).
@@ -208,6 +210,17 @@ impl Outputs {
     /// Returns the open devices.
     pub fn devices(&self) -> impl Iterator<Item = &Device> {
         self.ports.devices()
+    }
+
+    /// Returns the slot that the device `id` names is open in, or `None` if
+    /// it isn't open.
+    pub fn slot(&self, id: &DeviceId) -> Option<OutputSlot> {
+        self.ports.place(id).and_then(OutputSlot::new)
+    }
+
+    /// Returns the device open in `slot`, if any.
+    pub fn device(&self, slot: OutputSlot) -> Option<&Device> {
+        self.ports.device_at(slot.index())
     }
 
     /// Closes and returns the devices that left while open.
@@ -332,6 +345,47 @@ impl OutputsWriter {
         for (read, (ring, _)) in read.iter_mut().zip(self.rings.iter()) {
             *read = ring.is_read();
         }
+        self.hand(read, start, rate, sent);
+    }
+
+    /// Hands `sent` to the output in `slot` alone, as [`write`](Self::write)
+    /// hands it to every open output.
+    ///
+    /// An app calls it once for each output that a block's MIDI goes to, such
+    /// as the output that pairs with the input that a message came from. Each
+    /// call is a block of its own to the output, so one that its device starts
+    /// to read between two calls takes the second.
+    ///
+    /// Thread: audio. Allocates nothing, and wakes the output if it handed it
+    /// MIDI.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_midi_devices::{Event, Instant, OutputSlot, outputs};
+    ///
+    /// let (_outputs, mut writer) = outputs(2 * 2048);
+    /// // The first packet of a MIDI-CI message, for the device in the third
+    /// // slot and no other.
+    /// let start = [Event::new(0, [0x3016_7E7F, 0x0D70_0000, 0, 0])];
+    /// let slot = OutputSlot::new(2).expect("a slot");
+    /// writer.write_to(slot, Instant::now(), 48_000.0, &start);
+    /// ```
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn write_to(&mut self, slot: OutputSlot, start: Instant, rate: f64, sent: &[Event]) {
+        let mut read = [false; MAX_OUTPUTS];
+        if let (Some(read), Some((ring, _))) =
+            (read.get_mut(slot.index()), self.rings.get(slot.index()))
+        {
+            *read = ring.is_read();
+        }
+        self.hand(read, start, rate, sent);
+    }
+
+    /// Hands `sent` to each output that `read` marks, as
+    /// [`write`](Self::write) says, and wakes each one.
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    fn hand(&mut self, read: [bool; MAX_OUTPUTS], start: Instant, rate: f64, sent: &[Event]) {
         if sent.is_empty() || !read.contains(&true) {
             return;
         }

@@ -1,3 +1,8 @@
+//! Tests the reader with rings that the tests push to as devices would: the
+//! timing of each block, the order across inputs, the slot that each run of
+//! packets names, the upgrade, SysEx held until whole, and the notes that a
+//! close or a loss ends.
+
 use hapto_ump::{ChannelMessage, Origin, SysExForm, SysExJoin, scale};
 
 use super::*;
@@ -550,4 +555,68 @@ fn a_device_not_in_the_list_is_gone_and_leaves_its_input_free() {
     );
     let free = (0..MAX_INPUTS).all(|input| inputs.push(input, at(0), [0x10F8_0000, 0, 0, 0]));
     assert!(free, "every input free");
+}
+
+/// Reads a block as [`read`] does, and returns the slot and length of each
+/// run that it passed on, with the events.
+fn read_runs(
+    reader: &mut InputsReader,
+    now: Instant,
+    frames: usize,
+) -> (Vec<Event>, Vec<(usize, usize)>) {
+    let mut out = EventList::with_capacity(32);
+    let mut runs = Vec::new();
+    reader.read_from(now, frames, &mut out, |slot, count| {
+        runs.push((slot.index(), count));
+    });
+    (out.as_slice().to_vec(), runs)
+}
+
+#[test]
+fn each_run_of_packets_names_the_slot_of_the_input_it_came_from() {
+    let (mut producers, mut reader) = rig(16);
+    read(&mut reader, at(0), 10);
+    producers[3].push(at(2), tagged(30));
+    producers[1].push(at(4), tagged(10));
+    // A SysEx in three packets, which comes whole as one run.
+    producers[5].push(at(5), sysex(SysExForm::Start, 6, 1));
+    producers[5].push(at(5), sysex(SysExForm::Continue, 6, 2));
+    producers[5].push(at(6), sysex(SysExForm::End, 2, 3));
+    producers[3].push(at(7), tagged(31));
+    let (events, runs) = read_runs(&mut reader, at(10), 10);
+    assert_eq!(runs, [(3, 1), (1, 1), (5, 3), (3, 1)]);
+    assert_eq!(events.len(), 6, "every packet in a run");
+}
+
+#[test]
+fn the_notes_that_a_close_ends_belong_to_the_closed_devices_slot() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    producers[2].push(at(1), on(60));
+    producers[2].push(at(2), cc(64, 127));
+    producers[2].close(at(6));
+    producers[0].push(at(8), tagged(1));
+    let (events, runs) = read_runs(&mut reader, at(10), 10);
+    // The note, the pedal, then the close's note-off and the pedal's lift
+    // as one run, then the other input's message.
+    assert_eq!(runs, [(2, 1), (2, 1), (2, 2), (0, 1)]);
+    assert_eq!(
+        voices(&events),
+        [
+            (1, "on", 60),
+            (2, "down", 64),
+            (6, "off", 60),
+            (6, "up", 64)
+        ]
+    );
+}
+
+#[test]
+fn a_device_that_isn_t_open_has_no_slot_and_an_empty_slot_has_no_device() {
+    let (inputs, _reader) = inputs(8);
+    let keys = DeviceId::new(Direction::Input, "Keys", 0);
+    assert_eq!(inputs.slot(&keys), None);
+    let first = InputSlot::new(0).expect("a slot");
+    assert_eq!(inputs.device(first), None);
+    assert_eq!(InputSlot::new(MAX_INPUTS), None, "past the last slot");
 }

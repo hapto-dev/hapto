@@ -62,6 +62,18 @@ fn every_device_the_system_lists_shows_its_name_and_direction() {
 }
 
 #[test]
+#[ignore = "by hand: lists each input with the output that pairs with it"]
+fn every_input_shows_the_output_that_pairs_with_it() {
+    let devices = Devices::new();
+    for input in devices.inputs() {
+        match input.pair_in(devices.all()) {
+            Some(output) => println!("{} pairs with {}", input.id(), output.id()),
+            None => println!("{} pairs with no output", input.id()),
+        }
+    }
+}
+
+#[test]
 #[ignore = "by hand: plays a chord on the system's synth, through the speakers"]
 fn a_chord_and_a_sysex_go_out_each_at_its_time() {
     let devices = Devices::new();
@@ -475,6 +487,56 @@ fn an_inputs_close_ends_the_notes_that_its_device_held() {
         .collect();
     assert_eq!(notes, [(true, 62), (false, 62)], "the close ended the note");
     assert!(outputs.close(out.id()));
+}
+
+#[test]
+#[ignore = "by hand: needs a loopback port, which brings what is sent to it back in, and another output"]
+fn a_packet_names_its_input_and_a_send_to_one_slot_reaches_that_output_alone() {
+    let devices = Devices::new();
+    let Some((out, back)) = loopback(&devices) else {
+        println!("no loopback port here: add one, or name Windows MIDI Services' pair");
+        return;
+    };
+    let (mut inputs, mut reader) = inputs(1024);
+    let (mut outputs, mut writer) = outputs(2 * 2048);
+    inputs.open(back).expect("the loopback's input opens");
+    outputs.open(out).expect("the loopback's output opens");
+    // Another output, which the loopback doesn't bring back.
+    let other = devices
+        .outputs()
+        .filter(|device| device.id() != out.id())
+        .find(|device| outputs.open(device).is_ok());
+    // A song select, which no synth plays, for each output, the other's
+    // first.
+    let song = |number: u32| [Event::new(0, [0x10F3_0000 | number << 8, 0, 0, 0])];
+    if let Some(other) = other {
+        let slot = outputs.slot(other.id()).expect("open");
+        writer.write_to(slot, Instant::now(), 48_000.0, &song(1));
+    }
+    let slot = outputs.slot(out.id()).expect("open");
+    writer.write_to(slot, Instant::now(), 48_000.0, &song(2));
+    let mut came = Vec::new();
+    let mut block = EventList::with_capacity(8192);
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(10));
+        block.clear();
+        let mut runs = Vec::new();
+        reader.read_from(Instant::now(), 480, &mut block, |slot, count| {
+            runs.push((slot, count));
+        });
+        let mut events = block.as_slice().iter();
+        for (slot, count) in runs {
+            came.extend(
+                events
+                    .by_ref()
+                    .take(count)
+                    .map(|event| (slot, event.words[0])),
+            );
+        }
+    }
+    let input = inputs.slot(back.id()).expect("open");
+    println!("other output: {:?}", other.map(Device::name));
+    assert_eq!(came, [(input, 0x10F3_0200)], "the loopback's song alone");
 }
 
 /// Returns a note-on and a note-off for each of the eight keys from middle C

@@ -27,7 +27,7 @@ use crate::backend;
 use crate::error::OpenError;
 use crate::held::Held;
 use crate::id::{Device, DeviceId, Direction};
-use crate::ports::{OpenDevices, Port, Ports};
+use crate::ports::{InputSlot, OpenDevices, Port, Ports};
 use crate::ring::{Consumer, Producer, ring};
 
 /// How many inputs may be open at once.
@@ -86,13 +86,17 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 /// when this drops. Whether a device leaves or is closed, the reader ends the
 /// notes and pedals it holds down, as [`InputsReader`] says.
 ///
+/// Each open device holds one of the [`MAX_INPUTS`] slots until it closes.
+/// [`InputsReader::read_from`] names the slot of each packet that it reads,
+/// and [`device`](Self::device) names the device in a slot.
+///
 /// A device that the system won't close leaves its buffers to the driver for
 /// good, 16 KB on WinMM, which was seen to refuse the close of a USB keyboard
 /// unplugged while open. Its notes still end, and its input takes the next
 /// device.
 ///
-/// Open: how learn tells devices apart, because a packet doesn't name its
-/// device.
+/// Open: how learn tells devices apart. The reader can name each packet's
+/// slot, but learn reads the packets alone.
 ///
 /// Thread: main.
 ///
@@ -176,6 +180,17 @@ impl Inputs {
     /// Returns the open devices.
     pub fn devices(&self) -> impl Iterator<Item = &Device> {
         self.ports.devices()
+    }
+
+    /// Returns the slot that the device `id` names is open in, or `None` if
+    /// it isn't open.
+    pub fn slot(&self, id: &DeviceId) -> Option<InputSlot> {
+        self.ports.place(id).and_then(InputSlot::new)
+    }
+
+    /// Returns the device open in `slot`, if any.
+    pub fn device(&self, slot: InputSlot) -> Option<&Device> {
+        self.ports.device_at(slot.index())
     }
 
     /// Pushes a packet into input `input`'s ring as a device would, if no
@@ -436,35 +451,80 @@ impl InputsReader {
     /// Thread: audio. Allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn read(&mut self, now: Instant, frames: usize, out: &mut EventList) {
+        self.read_from(now, frames, out, |_, _| {});
+    }
+
+    /// Does what [`read`](Self::read) does, and passes `from` each run of
+    /// packets that one input appended to `out`, as the input's slot and the
+    /// run's length, in the order of `out`.
+    ///
+    /// The runs cover every packet appended, so a caller can keep the slot of
+    /// each packet beside `out`, and [`Inputs::device`] names the device in
+    /// the slot. The note-offs that end what a device held belong to its
+    /// slot too.
+    ///
+    /// Thread: audio. Allocates nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_midi_devices::{EventList, InputSlot, Instant, inputs};
+    ///
+    /// let (_inputs, mut reader) = inputs(1024);
+    /// let mut midi = EventList::with_capacity(2048);
+    /// // The slot of each packet, with room for as many as `midi` holds.
+    /// let mut slots: Vec<InputSlot> = Vec::with_capacity(2048);
+    /// midi.clear();
+    /// slots.clear();
+    /// reader.read_from(Instant::now(), 512, &mut midi, |slot, count| {
+    ///     slots.extend(std::iter::repeat_n(slot, count));
+    /// });
+    /// assert_eq!(slots.len(), midi.as_slice().len());
+    /// ```
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn read_from(
+        &mut self,
+        now: Instant,
+        frames: usize,
+        out: &mut EventList,
+        mut from: impl FnMut(InputSlot, usize),
+    ) {
         if frames == 0 {
             return;
         }
         let last = self.last.replace(now).unwrap_or(now).min(now);
-        for lane in &mut self.lanes {
+        for (index, lane) in self.lanes.iter_mut().enumerate() {
             // What the last block had no room to end goes first, before any
             // other message of its input.
             if lane.owed {
+                let before = out.as_slice().len();
                 lane.release(0, out);
+                ran(index, before, out, &mut from);
             }
             lane.head = ready(&lane.ring, now);
         }
         // The earliest message across the inputs, or on a tie, the first
         // input's.
-        while let Some((at, count, lane)) = self
+        while let Some((at, count, index, lane)) = self
             .lanes
             .iter_mut()
-            .filter_map(|lane| lane.head.map(|(at, count)| (at, count, lane)))
-            .min_by_key(|(at, _, _)| *at)
+            .enumerate()
+            .filter_map(|(index, lane)| lane.head.map(|(at, count)| (at, count, index, lane)))
+            .min_by_key(|(at, ..)| *at)
         {
+            let before = out.as_slice().len();
             lane.take(count, frame(at, last, now, frames), out);
+            ran(index, before, out, &mut from);
             lane.head = ready(&lane.ring, now);
         }
         // A loss that no packet came after ends what its input held, as the
         // block's last message.
         let end = Event::last_offset(frames);
-        for lane in &mut self.lanes {
+        for (index, lane) in self.lanes.iter_mut().enumerate() {
             if lane.ring.take_loss_at_end() {
+                let before = out.as_slice().len();
                 lane.lose(end, out);
+                ran(index, before, out, &mut from);
             }
         }
     }
@@ -476,6 +536,17 @@ impl InputsReader {
     /// messages came.
     pub fn dropped(&self) -> u64 {
         self.lanes.iter().map(|lane| lane.ring.dropped()).sum()
+    }
+}
+
+/// Passes `from` the run of packets that the input at `index` appended to
+/// `out` since it held `before`, if it appended any.
+fn ran(index: usize, before: usize, out: &EventList, from: &mut impl FnMut(InputSlot, usize)) {
+    let count = out.as_slice().len().saturating_sub(before);
+    if count > 0
+        && let Some(slot) = InputSlot::new(index)
+    {
+        from(slot, count);
     }
 }
 
