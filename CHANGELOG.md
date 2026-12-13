@@ -15,6 +15,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   the C interface, with `hapto_host::cabi_test_host!`. A `Send` plugin that
   the C interface would refuse then fails its own tests from the start, where
   it had no such test until `cargo hapto juce` wrote one.
+- A crate that `cargo hapto init` writes opens its docs with its package's
+  `description`, in place of a second copy of that line in `src/lib.rs`.
 - In the standalone app, the processor of a plugin that names a MIDI-CI
   identity and takes MIDI no longer receives MIDI-CI from the app's devices,
   because the engine replies to it for the plugin. For such a plugin the app

@@ -445,6 +445,24 @@ fn every_kind_placeholder_is_one_a_shared_file_names() {
     }
 }
 
+/// A crate's docs read what its plugin is from its manifest, so the two
+/// cannot differ.
+#[test]
+fn a_crate_s_docs_open_with_its_manifest_s_description() {
+    for &kind in Kind::value_variants() {
+        let files = Template { kind, page: true }.files();
+        let text = |path: &str| {
+            let file = files.iter().find(|(written, _)| *written == path);
+            file.unwrap_or_else(|| panic!("{kind:?} writes {path}")).1
+        };
+        let described = "description = \"{{name}}: {{kind.description}}\"";
+        assert!(text("Cargo.toml").contains(described), "{kind:?}");
+        let lib = text("src/lib.rs");
+        assert!(lib.contains("env!(\"CARGO_PKG_DESCRIPTION\")"), "{kind:?}");
+        assert!(!lib.contains(kind.template().description), "{kind:?}");
+    }
+}
+
 /// The page's knob turns the parameter that the kind names, and its switch
 /// the bypass, so the kind's code declares both, by the key and the name that
 /// the page's map lists them under.

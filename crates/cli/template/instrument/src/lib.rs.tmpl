@@ -1,9 +1,8 @@
-//! {{name}}: an instrument, a sine for each note a MIDI keyboard plays, at
-//! a level in dB, and a bypass.
+#![doc = env!("CARGO_PKG_DESCRIPTION")]
+//!
 {{#page}}
 //! Its page shows in the host's window.
 {{/page}}
-//!
 //! `cargo hapto dev` runs it as an app of its own, which every MIDI input the
 //! computer has plays, while you edit it, and `cargo hapto build` lays out its
 //! VST3 bundle, and on macOS its Audio Unit.
