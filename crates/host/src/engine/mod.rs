@@ -686,6 +686,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         #[cfg(hapto_editor)]
         let editor_parts = EditorParts::of(&parts);
         let plugin = P::new(params, parts);
+        // Before the first activation, so its first block shares them.
+        driver.read_shared_controllers(&plugin);
         let layout = const { first_width::<P>() };
         let answers = Answers::new(layout, &plugin);
         let mut played = played_room::<P, H>();
@@ -1132,6 +1134,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 // After the plugin's idle, so the profiles that idle changed
                 // are reported in this tick.
                 self.tick_ci(main, &mut *plugin);
+                // After MIDI-CI's part, so what learn shares follows a profile
+                // that an initiator turned on or off in this tick.
+                self.read_shared(main, &*plugin);
             }
             // A host's callback into the plugin from inside one of its own:
             // the next tick runs instead.
@@ -1155,6 +1160,19 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         };
         if let Some(ci) = ci.as_mut() {
             let _panicked = self.faults.caught(|| ci.tick(plugin, queues));
+        }
+    }
+
+    /// Hands learn the controllers that the plugin shares with it, while its
+    /// parts have learn on. Inside the plugin's borrow.
+    ///
+    /// A panic in the plugin's method is a fault, and learn keeps what it
+    /// shared before.
+    fn read_shared(&self, main: &Main<P, H>, plugin: &P) {
+        if let Some(on_thread) = &main.on_thread {
+            let _panicked = self
+                .faults
+                .caught(|| on_thread.driver.read_shared_controllers(plugin));
         }
     }
 

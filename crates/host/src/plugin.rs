@@ -4,7 +4,7 @@
 use std::error::Error;
 
 use hapto_ci::{Muid, Offer, ProfileChange};
-use hapto_learn::Remap;
+use hapto_learn::{Remap, SharedControllers};
 use hapto_midi::{Articulations, Channel, Group};
 use hapto_params::Params;
 use serde_json::{Map, Value as Json};
@@ -607,6 +607,115 @@ pub trait Plugin: Sized + 'static {
     /// Thread: main.
     fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
         let _ = (offer, data, from, reply);
+    }
+
+    /// Adds to `shared` the controllers that MIDI learn shares with the
+    /// processor now, so that they reach it whatever the user has learned, as
+    /// [`SharedControllers`] says. By default none.
+    ///
+    /// A profile may require a plugin to respond to some controllers on its
+    /// channels, as the Piano Profile does to the sustain pedal (64), so a
+    /// plugin names those while the profile is on. It needs no
+    /// [`MIDI_CI`](Self::MIDI_CI) identity to share them.
+    ///
+    /// The engine reads them at creation and after each [`idle`](Self::idle),
+    /// once MIDI-CI's profile changes have been made, for a plugin whose
+    /// parts have learn on ([`Parts::midi_learn`]). A Set Profile On or Off
+    /// therefore changes the list in its own tick, and the next block shares
+    /// what the tick read. The list keeps its room from tick to tick, so a list
+    /// that doesn't grow allocates nothing. A panic here at a tick is a fault,
+    /// and learn keeps what it shared before. A test with no host reads them
+    /// with the [`Driver`](crate::Driver)'s `read_shared_controllers`, as the
+    /// example does.
+    ///
+    /// Thread: main.
+    ///
+    /// # Examples
+    ///
+    /// A piano that keeps the Piano Profile's controllers on channel 1 while
+    /// the profile is on, read as a test with no host reads them:
+    ///
+    /// ```
+    /// use hapto_host::midi::{Channel, Group};
+    /// use hapto_host::{Driver, Parts, Plugin};
+    /// use hapto_learn::{Config, SharedControllers};
+    /// # use hapto_host::layout::StereoOut;
+    /// # use hapto_host::{AuCodes, Block, Category, PluginInfo, ProcessSetup, Processor, Status};
+    /// #
+    /// # struct Voices;
+    /// #
+    /// # impl Processor for Voices {
+    /// #     type Layout = StereoOut;
+    /// #
+    /// #     fn process(&mut self, _block: Block<'_, StereoOut>) -> Status {
+    /// #         Status::Sleep
+    /// #     }
+    /// # }
+    ///
+    /// struct Piano {
+    ///     profile_on: bool,
+    /// }
+    ///
+    /// impl Plugin for Piano {
+    /// #   const INFO: PluginInfo = PluginInfo {
+    /// #       name: "Piano",
+    /// #       vendor: "Example",
+    /// #       url: "",
+    /// #       email: "",
+    /// #       description: "",
+    /// #       version: "0.1.0",
+    /// #       id: "dev.example.piano",
+    /// #       vst3_class_id: [0; 16],
+    /// #       au_codes: AuCodes { subtype: *b"pian", manufacturer: *b"Exmp" },
+    /// #       category: Category::Instrument,
+    /// #       features: &[],
+    /// #       layouts: &[],
+    /// #       midi_input: true,
+    /// #       midi_output: false,
+    /// #       midi_groups: 1,
+    /// #       note_controllers: &[],
+    /// #   };
+    /// #   type Params = ();
+    /// #   type Processor = Voices;
+    /// #
+    ///     fn new(_: (), mut parts: Parts) -> Self {
+    ///         let mut learn = Config::default();
+    ///         learn.exclusive = true;
+    ///         parts.midi_learn(learn);
+    ///         Piano { profile_on: true }
+    ///     }
+    ///
+    ///     fn shared_controllers(&self, shared: &mut SharedControllers) {
+    ///         if self.profile_on {
+    ///             // Volume, expression, the three pedals, the release time
+    ///             // and the brightness.
+    ///             let profile = [7, 11, 64, 66, 67, 72, 74];
+    ///             shared.share(Group::FIRST, Channel::FIRST, profile);
+    ///         }
+    ///     }
+    /// #
+    /// #   fn activate(&mut self, _: &ProcessSetup) -> Voices {
+    /// #       Voices
+    /// #   }
+    /// }
+    ///
+    /// let (params, parts) = Parts::for_plugin::<Piano>()?;
+    /// let driver = Driver::of(&parts);
+    /// let mut piano = Piano::new(params, parts);
+    /// let sustain = |driver: &Driver| {
+    ///     driver.with_learn(|learn| learn.shared().contains(Group::FIRST, Channel::FIRST, 64))
+    /// };
+    /// driver.read_shared_controllers(&piano);
+    /// assert_eq!(sustain(&driver), Some(true));
+    ///
+    /// // An initiator turns the profile off, and the next read shares nothing.
+    /// piano.profile_on = false;
+    /// driver.read_shared_controllers(&piano);
+    /// assert_eq!(sustain(&driver), Some(false));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    fn shared_controllers(&self, shared: &mut SharedControllers) {
+        let _ = shared;
     }
 
     /// Handles the main-thread tick, about 60 times a second from creation to
