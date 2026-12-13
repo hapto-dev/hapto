@@ -26,6 +26,7 @@ def load(name: str):
 tags = load("check-comment-tags")
 index = load("check-decision-index")
 deps = load("check-core-deps")
+notices = load("check-notices")
 coverage = load("check-example-coverage")
 loom = load("run-loom")
 shape = load("check-shape-append-only")
@@ -270,6 +271,98 @@ class CoreDeps(unittest.TestCase):
                      "wayland-client"]:
             self.assertTrue(deps.forbidden(name), name)
         self.assertFalse(deps.forbidden("serde"))
+
+
+class Notices(unittest.TestCase):
+    ENTRY_RULE = "-" * 79
+    PART_RULE = "=" * 79
+    MIT = "MIT"
+    CHOICE = "MIT OR Apache-2.0"
+    TOKIO = "tokio (Tokio Contributors), version 1.54.1"
+
+    def entry(self, title: str) -> str:
+        return f"{self.ENTRY_RULE}\n{title}\n{self.ENTRY_RULE}\n\nText.\n\n"
+
+    def text(self, plugin: str = "", app_macos: str = "") -> str:
+        """A file with every part, the plugin's and the macOS app's as given."""
+        bodies = {notices.APP: "", notices.APP_LINUX: "", notices.APP_PIPEWIRE: "", notices.APP_MACOS: app_macos}
+        out = "Third-party notices\n\n" + plugin
+        for title, body in bodies.items():
+            out += f"{self.PART_RULE}\n{title}\n{self.PART_RULE}\n\n{body}"
+        return out
+
+    def trees(self, plugin=(), app_macos=()):
+        """Every build carries `plugin`, and the macOS app `app_macos` too."""
+        trees = {}
+        for label, covering, _, _ in notices.BUILDS:
+            trees[label] = {("libc", "0.2.191", self.CHOICE), *plugin}
+            if notices.APP_MACOS in covering:
+                trees[label] |= set(app_macos)
+        return trees
+
+    def test_a_crate_with_one_licence_that_no_part_names_fails(self):
+        found = notices.problems(
+            self.text(plugin=self.entry(self.TOKIO)),
+            self.trees(plugin=[("tokio", "1.54.1", self.MIT), ("ts-rs", "12.0.1", self.MIT)]),
+        )
+        self.assertEqual(len(found), 1)
+        self.assertIn("ts-rs 12.0.1", found[0])
+
+    def test_a_crate_offered_under_a_choice_needs_no_entry(self):
+        found = notices.problems(
+            self.text(plugin=self.entry(self.TOKIO)),
+            self.trees(plugin=[("tokio", "1.54.1", self.MIT), ("serde", "1.0.230", self.CHOICE)]),
+        )
+        self.assertEqual(found, [])
+
+    def test_a_crate_named_in_backticks_is_named(self):
+        text = self.text(plugin=self.entry(self.TOKIO) + "The helper carries `slab` too.\n\n")
+        found = notices.problems(
+            text, self.trees(plugin=[("tokio", "1.54.1", self.MIT), ("slab", "0.4.12", self.MIT)]),
+        )
+        self.assertEqual(found, [])
+
+    def test_a_crate_that_the_app_s_part_names_must_be_named_for_a_plugin_that_carries_it(self):
+        foundation = ("objc2-core-foundation", "0.3.2", "Zlib OR Apache-2.0 OR MIT")
+        text = self.text(
+            plugin=self.entry(self.TOKIO),
+            app_macos=self.entry("objc2-core-foundation (Mads Marquart), version 0.3.2"),
+        )
+        tokio = ("tokio", "1.54.1", self.MIT)
+        self.assertEqual(notices.problems(text, self.trees(plugin=[tokio], app_macos=[foundation])), [])
+        found = notices.problems(text, self.trees(plugin=[tokio, foundation]))
+        self.assertEqual(len(found), 1)
+        self.assertIn("objc2-core-foundation 0.3.2", found[0])
+
+    def test_a_title_at_a_version_that_no_build_carries_fails(self):
+        found = notices.problems(
+            self.text(plugin=self.entry(self.TOKIO)), self.trees(plugin=[("tokio", "1.55.0", self.MIT)]),
+        )
+        self.assertEqual(found, ["the part 'for a plugin' names tokio 1.54.1, which no build carries"])
+
+    def test_a_title_pairs_its_crates_with_their_versions(self):
+        title = "objc2, objc-sys and block2 (Steven Sheldon, Mads Marquart), versions 0.5.3, 0.3.5 and 0.5.1"
+        self.assertEqual(notices.title_crates(title), [("objc2", "0.5.3"), ("objc-sys", "0.3.5"), ("block2", "0.5.1")])
+        title = "pipewire and libspa (the pipewire-rs project), version 0.10.1"
+        self.assertEqual(notices.title_crates(title), [("pipewire", "0.10.1"), ("libspa", "0.10.1")])
+        self.assertEqual(notices.title_crates("VST 3 SDK (Steinberg Media Technologies GmbH), version 3.8.1"), [])
+        with self.assertRaises(notices.CheckError):
+            notices.title_crates("tokio and slab (Tokio Contributors), versions 1.54.1, 0.4.12 and 1.0.0")
+
+    def test_a_file_with_no_title_that_names_a_crate_fails(self):
+        with self.assertRaises(notices.CheckError):
+            notices.problems(self.text(), self.trees())
+
+    def test_a_missing_part_fails(self):
+        text = self.text(plugin=self.entry(self.TOKIO)).replace(notices.APP_MACOS, "Another title")
+        with self.assertRaises(notices.CheckError):
+            notices.problems(text, self.trees(plugin=[("tokio", "1.54.1", self.MIT)]))
+
+    def test_a_build_that_cargo_lists_nothing_for_fails(self):
+        trees = self.trees(plugin=[("tokio", "1.54.1", self.MIT)])
+        trees[notices.BUILDS[0][0]] = set()
+        with self.assertRaises(notices.CheckError):
+            notices.problems(self.text(plugin=self.entry(self.TOKIO)), trees)
 
 
 class ExampleCoverage(unittest.TestCase):

@@ -221,6 +221,11 @@ jobs:
       # toolkit or plugin-format crate on any platform, with any features.
       - name: No window, WebView or host dependency
         run: python3 scripts/check-core-deps.py
+      # THIRD-PARTY-NOTICES names each crate that a plugin, the page's helper
+      # or the app carries on any system under a licence that offers no
+      # choice, in the part for that build, at the lockfile's version.
+      - name: The notices name what each build carries
+        run: python3 scripts/check-notices.py
       # The two checks below read Rust through `cargo xtask scan` and `defs`
       # (proc-macro2 and syn). Built without the generators, so the lane needs
       # no crate of the workspace. The reader's own tests run first.

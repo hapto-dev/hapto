@@ -81,6 +81,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo xtask wrap --max 80
 python3 scripts/check-core-deps.py
+python3 scripts/check-notices.py
 python3 scripts/check-comment-tags.py
 python3 scripts/check-decision-index.py
 cd page && npm ci && npm run typecheck && npm test
@@ -100,3 +101,5 @@ SDK, `triple_buffer`, `tokio` and the objc2 crates on macOS; with a page, wry's
 WebView2 bindings, Microsoft's WebView2 loader and the GTK bindings of the
 page's helper on Linux; and the app's `cpal`, `winit` and the Windows MIDI
 Services bindings generated from Microsoft's metadata.
+`scripts/check-notices.py` checks that it names each crate that a build carries
+under a licence that offers no choice.
