@@ -2,10 +2,10 @@
 //! its details declare them.
 //!
 //! The profile is on one channel. A device offers it at [`level::MINIMUM`]
-//! when it meets the profile's minimum requirements, at [`EXTENDED`] when it
-//! also has some of the optional features, or at [`level::PARTIAL`], and level
-//! [`level::HIGHEST`] is the same as [`EXTENDED`]. The profile defines no
-//! Profile Specific Data.
+//! when it meets the profile's minimum requirements, at [`LEVEL_EXTENDED`]
+//! when it also has some of the optional features, or at [`level::PARTIAL`],
+//! and level [`level::HIGHEST`] is the same as [`LEVEL_EXTENDED`]. The profile
+//! defines no Profile Specific Data.
 
 use core::ops::BitOr;
 
@@ -18,19 +18,16 @@ pub const ID: ProfileId = ProfileId::standard(0x20, 0x01, 0x01, level::MINIMUM);
 
 /// The level of an organ that also has some of the profile's optional
 /// features.
-pub const EXTENDED: u8 = 0x02;
+pub const LEVEL_EXTENDED: u8 = 0x02;
 
 /// The details target whose reply is [`Details`].
 ///
-/// The profiles' common rules keep targets 0x00 to 0x3F for the targets that
-/// they define, and this profile uses 0x01 for its own.
+/// The profile puts its details at target 0x01, which MIDI-CI keeps for
+/// registered data, as [`profiles`](super) explains.
 pub const DETAILS: u8 = 0x01;
 
 /// The optional features of the profile that an organ supports (the
 /// profile's Table 5).
-///
-/// A bit that the profile reserves is kept, so a reply that carries one writes
-/// it back.
 ///
 /// # Examples
 ///
@@ -47,18 +44,18 @@ pub struct Features(u8);
 impl Features {
     /// No optional feature.
     pub const NONE: Features = Features(0);
-    /// The soft pedal (CC 67), as the volume's normal and soft tab (bit 0).
+    /// Bit 0, the soft pedal (CC 67), as the volume's normal and soft tab.
     pub const SOFT_PEDAL: Features = Features(0x01);
-    /// Both of the vibrato and chorus controllers (registered controllers 0x40
-    /// 0x39 and 0x40 0x3A) (bit 1).
+    /// Bit 1, both of the vibrato and chorus controllers, registered
+    /// controllers 0x40 0x39 and 0x40 0x3A.
     pub const VIBRATO_CHORUS: Features = Features(0x02);
-    /// All four of the percussion controllers (registered controllers 0x40
-    /// 0x3B to 0x40 0x3E) (bit 2).
+    /// Bit 2, all four of the percussion controllers, registered controllers
+    /// 0x40 0x3B to 0x40 0x3E.
     pub const PERCUSSION: Features = Features(0x04);
-    /// The key click's amount (registered controller 0x40 0x40) (bit 3).
+    /// Bit 3, the key click's amount, registered controller 0x40 0x40.
     pub const KEY_CLICK: Features = Features(0x08);
-    /// The amount of crosstalk, or leakage (registered controller 0x40 0x41)
-    /// (bit 4).
+    /// Bit 4, the amount of crosstalk, or leakage, registered controller 0x40
+    /// 0x41.
     pub const CROSSTALK: Features = Features(0x10);
 
     /// Returns the features that a byte names, keeping its reserved bits, or
@@ -98,15 +95,19 @@ impl BitOr for Features {
 ///
 /// # Examples
 ///
+/// An organ writes that it takes the soft pedal and the percussion, and a
+/// controller reads the reply to show its percussion tabs:
+///
 /// ```
-/// use hapto_ci::profiles::drawbar_organ::{self, Details, Features};
-/// use hapto_ci::Body;
+/// use hapto_ci::profiles::drawbar_organ::{Details, Features};
 ///
 /// let details = Details { features: Features::SOFT_PEDAL | Features::PERCUSSION };
 /// let data = details.to_bytes();
 /// assert_eq!(data, [0x05]);
-/// let reply = Body::DetailsReply { profile: drawbar_organ::ID, target: drawbar_organ::DETAILS, data: &data };
-/// assert_eq!(Details::read(&data)?, details);
+///
+/// let read = Details::read(&data)?;
+/// let show_percussion = read.features.contains(Features::PERCUSSION);
+/// assert!(show_percussion);
 /// # Ok::<(), hapto_ci::profiles::DataError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -119,8 +120,10 @@ impl Details {
     /// The length of the reply.
     pub const LEN: usize = 1;
 
-    /// Reads the reply from a details reply's data, and ignores any bytes
-    /// after the first, which a later revision of the profile may add.
+    /// Reads the reply from the first byte of a details reply's data.
+    ///
+    /// A later revision of the profile may add bytes to the bitmap, so a
+    /// longer reply is valid.
     ///
     /// # Errors
     ///

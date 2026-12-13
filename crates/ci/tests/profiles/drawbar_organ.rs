@@ -1,7 +1,7 @@
 //! The Drawbar Organ Profile: its ID, its levels and its details reply.
 
 use hapto_ci::profiles::DataError;
-use hapto_ci::profiles::drawbar_organ::{self, DETAILS, Details, EXTENDED, Features};
+use hapto_ci::profiles::drawbar_organ::{self, DETAILS, Details, Features, LEVEL_EXTENDED};
 use hapto_ci::{Body, level};
 
 use crate::{read, sysex, written};
@@ -9,7 +9,7 @@ use crate::{read, sysex, written};
 #[test]
 fn the_id_levels_and_target_are_the_profile_s_table_4_and_section_4_2() {
     assert_eq!(drawbar_organ::ID.0, [0x7E, 0x20, 0x01, 0x01, 0x01]);
-    assert_eq!(drawbar_organ::ID.with_level(EXTENDED).level(), 0x02);
+    assert_eq!(drawbar_organ::ID.with_level(LEVEL_EXTENDED).level(), 0x02);
     assert_eq!(level::HIGHEST, 0x7F);
     assert_eq!(DETAILS, 0x01);
 }

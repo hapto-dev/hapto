@@ -36,6 +36,9 @@ fn reading_and_writing_each_profile_s_data_does_not_allocate() {
     let mut curve = vec![0x02, 0x03, 0x00, 0x00, 0x7F];
     curve.extend((0..1025).flat_map(|_| [0x00, 0x00, 0x02]));
     let mut buffer = [0; 5 + 1025 * 3];
+    // The same curve from a slice, 0x8000 being the wire's 0x00 0x00 0x02.
+    let values = [0x8000_u16; 1025];
+    let mut from_slice = [0; 5 + 1025 * 3];
     let written = assert_no_allocations("each profile's data read and written back", || {
         let channels = Channels::read(&[0x08, 0x00, 0x10, 0x00]).unwrap();
         let piano = piano::Details::read(&PIANO_DETAILS).unwrap();
@@ -49,6 +52,12 @@ fn reading_and_writing_each_profile_s_data_does_not_allocate() {
         let mut written = channels.to_bytes().unwrap().len();
         written += piano.to_bytes().unwrap().len();
         written += read.write_to(&mut buffer).unwrap();
+        let points = piano::Points::new(&values).unwrap();
+        let declared = piano::Curve {
+            command: piano::Command::Declare(points),
+            ..read
+        };
+        written += declared.write_to(&mut from_slice).unwrap();
         written += orchestral.to_bytes().unwrap().len();
         written += custom.to_bytes().unwrap().len();
         written += drums.to_bytes().len();
@@ -56,6 +65,10 @@ fn reading_and_writing_each_profile_s_data_does_not_allocate() {
         written += response.to_bytes().len();
         written + organ.to_bytes().len()
     });
-    assert_eq!(written, 4 + 31 + curve.len() + 130 + 96 + 10 + 4 + 1 + 1);
+    assert_eq!(
+        written,
+        4 + 31 + 2 * curve.len() + 130 + 96 + 10 + 4 + 1 + 1
+    );
     assert_eq!(&buffer[..], curve.as_slice());
+    assert_eq!(&from_slice[..], curve.as_slice());
 }

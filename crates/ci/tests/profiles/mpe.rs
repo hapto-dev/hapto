@@ -53,9 +53,9 @@ fn the_features_reply_reads_as_tables_7_and_8_and_writes_back() {
         details,
         Details {
             features: Features::RESPONSE_NOTIFICATION,
-            pitch_bend: Support::DEFAULT,
+            pitch_bend: Support::DEFAULT_MESSAGE,
             pressure: Support::BIPOLAR,
-            third_dimension: Support::DEFAULT,
+            third_dimension: Support::DEFAULT_MESSAGE,
         }
     );
     let bytes = details.to_bytes();
@@ -140,12 +140,18 @@ fn appendix_a_negotiates_the_channels_with_target_0x00() {
 
 #[test]
 fn reserved_values_are_kept_and_a_short_reply_does_not_read() {
-    // Pitch bend's 0x02, and a response of 0x05, which the profile reserves.
+    // Bits 0 and 6 of the features, bit 6 being reserved, pitch bend's 0x02,
+    // pressure's 0x03 and a response of 0x05, all but bit 0 values that the
+    // profile reserves.
     let data = [0x41, 0x02, 0x03, 0x00];
     let details = Details::read(&data).unwrap();
     assert_eq!(details.features.bits(), 0x41);
     assert_eq!(details.to_bytes(), data);
     assert_eq!(Response::read(&[0x05]).unwrap().to_bytes(), [0x05]);
+    assert_eq!(Support::from_byte(0x03).unwrap().to_byte(), 0x03);
+    assert_eq!(Response::from_byte(0x05).unwrap().to_byte(), 0x05);
+    assert_eq!(Response::from_byte(0x01), Some(Response::MONOPHONIC));
+    assert_eq!(Response::from_byte(0x80), None);
     assert_eq!(Details::read(&data[..3]), Err(DataError::Short));
     assert_eq!(Response::read(&[]), Err(DataError::Short));
     assert_eq!(Response::read(&[0x81]), Err(DataError::NotSevenBit));

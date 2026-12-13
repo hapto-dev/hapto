@@ -17,23 +17,23 @@ pub const ID: ProfileId = ProfileId::standard(0x31, 0x00, 0x01, level::MINIMUM);
 
 /// The details target whose reply is [`Details`].
 ///
-/// The profiles' common rules keep targets 0x00 to 0x3F for the targets that
-/// they define, and this profile uses 0x01 for its own.
+/// The profile puts its details at target 0x01, which MIDI-CI keeps for
+/// registered data, as [`profiles`](super) explains.
 pub const DETAILS: u8 = 0x01;
 
 /// The optional features of the profile that a receiver supports, the first
 /// byte of [`Details`] (the profile's Table 8).
-///
-/// A bit that the profile reserves is kept, so a reply that carries one writes
-/// it back.
 ///
 /// # Examples
 ///
 /// ```
 /// use hapto_ci::profiles::mpe::Features;
 ///
-/// assert!(Features::RESPONSE_NOTIFICATION.contains(Features::RESPONSE_NOTIFICATION));
-/// assert_eq!(Features::from_bits(0x01), Some(Features::RESPONSE_NOTIFICATION));
+/// // A sender reads a receiver's first byte, and sends the channel response
+/// // notification only if the receiver takes it.
+/// let read = Features::from_bits(0x01).ok_or("top bit set")?;
+/// assert!(read.contains(Features::RESPONSE_NOTIFICATION));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Features(u8);
@@ -79,9 +79,6 @@ impl BitOr for Features {
 /// How a receiver supports one of MPE's expressions, a byte of [`Details`]
 /// (the profile's Table 8).
 ///
-/// A value that the profile reserves is kept, so a reply that carries one
-/// writes it back.
-///
 /// # Examples
 ///
 /// ```
@@ -99,10 +96,12 @@ impl Support {
     pub const NONE: Support = Support(0x00);
     /// The expression's default message, pitch bend, channel pressure or CC
     /// 74 (`0x01`).
-    pub const DEFAULT: Support = Support(0x01);
-    /// The bipolar registered controller too, 0x20 0x20 for pressure and 0x20
-    /// 0x21 for the third dimension, which a sender may send in place of the
-    /// default message (`0x02`). Pitch bend has none.
+    pub const DEFAULT_MESSAGE: Support = Support(0x01);
+    /// The bipolar registered controller too, which a sender may send in
+    /// place of the default message (`0x02`).
+    ///
+    /// It's 0x20 0x20 for pressure and 0x20 0x21 for the third dimension,
+    /// and pitch bend has none.
     pub const BIPOLAR: Support = Support(0x02);
 
     /// Returns the support that a byte names, keeping a value that the profile
@@ -130,29 +129,31 @@ impl Support {
 /// # Examples
 ///
 /// A synth that responds to every expression, and to the bipolar pressure
-/// controller, replies to an inquiry for its details:
+/// controller, writes its reply, and a controller reads it to choose how to
+/// send pressure:
 ///
 /// ```
-/// use hapto_ci::profiles::mpe::{self, Details, Features, Support};
-/// use hapto_ci::Body;
+/// use hapto_ci::profiles::mpe::{Details, Features, Support};
 ///
 /// let details = Details {
 ///     features: Features::RESPONSE_NOTIFICATION,
-///     pitch_bend: Support::DEFAULT,
+///     pitch_bend: Support::DEFAULT_MESSAGE,
 ///     pressure: Support::BIPOLAR,
-///     third_dimension: Support::DEFAULT,
+///     third_dimension: Support::DEFAULT_MESSAGE,
 /// };
 /// let data = details.to_bytes();
 /// assert_eq!(data, [0x01, 0x01, 0x02, 0x01]);
-/// let reply = Body::DetailsReply { profile: mpe::ID, target: mpe::DETAILS, data: &data };
-/// assert_eq!(Details::read(&data)?, details);
+///
+/// let read = Details::read(&data)?;
+/// let bipolar_pressure = read.pressure == Support::BIPOLAR;
+/// assert!(bipolar_pressure);
 /// # Ok::<(), hapto_ci::profiles::DataError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Details {
     /// The optional features that it supports.
     pub features: Features,
-    /// Pitch bend, [`Support::NONE`] or [`Support::DEFAULT`].
+    /// Pitch bend, [`Support::NONE`] or [`Support::DEFAULT_MESSAGE`].
     pub pitch_bend: Support,
     /// Pressure.
     pub pressure: Support,
@@ -197,9 +198,6 @@ impl Details {
 /// The MPE Profile's Profile Specific Data, which a receiver sends when its
 /// channels' response changes (the profile's Table 5).
 ///
-/// A value that the profile reserves is kept, so data that carries one writes
-/// it back.
-///
 /// # Examples
 ///
 /// A synth that loads a sound with one string a channel notifies the sender
@@ -207,12 +205,21 @@ impl Details {
 ///
 /// ```
 /// use hapto_ci::profiles::mpe::{self, Response};
-/// use hapto_ci::Body;
+/// use hapto_ci::{Address, Body, Message, Muid};
 ///
 /// let data = Response::MONOPHONIC.to_bytes();
-/// let notification = Body::ProfileData { profile: mpe::ID, data: &data };
-/// assert_eq!(Response::read(&data)?, Response::MONOPHONIC);
-/// # Ok::<(), hapto_ci::profiles::DataError>(())
+/// let body = Body::ProfileData { profile: mpe::ID, data: &data };
+/// let notification = Message::new(0, Address::Channel(0), Muid::from_random(2), Muid::from_random(1), body);
+/// let mut sysex = Vec::new();
+/// notification.write(&mut sysex)?;
+///
+/// // The sender reads the notification, and gives each note a channel of
+/// // its own.
+/// let Body::ProfileData { data, .. } = Message::read(0, &sysex)?.body else {
+///     return Err("not Profile Specific Data".into());
+/// };
+/// assert_eq!(Response::read(data)?, Response::MONOPHONIC);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Response(u8);
@@ -227,6 +234,23 @@ impl Response {
     /// The length of the data.
     pub const LEN: usize = 1;
 
+    /// Returns the response that a byte names, keeping a value that the
+    /// profile reserves, or `None` if its top bit is set.
+    #[must_use]
+    pub const fn from_byte(byte: u8) -> Option<Response> {
+        if byte > 0x7F {
+            None
+        } else {
+            Some(Response(byte))
+        }
+    }
+
+    /// Returns the response as the data's byte.
+    #[must_use]
+    pub const fn to_byte(self) -> u8 {
+        self.0
+    }
+
     /// Reads the response from Profile Specific Data.
     ///
     /// # Errors
@@ -239,7 +263,7 @@ impl Response {
 
     /// Returns the data's bytes.
     #[must_use]
-    pub const fn to_bytes(self) -> [u8; Response::LEN] {
+    pub const fn to_bytes(&self) -> [u8; Response::LEN] {
         [self.0]
     }
 }
