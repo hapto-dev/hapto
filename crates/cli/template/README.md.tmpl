@@ -25,7 +25,8 @@ Its page, a Vite and React app in `page/`, shows in the host's window.
 - `cargo hapto juce` writes `hapto-juce.cmake`, its settings for Hapto's JUCE
   adapter, through a test that it adds the first time, and prints the CMake that
   builds it through JUCE: as AUv3 or AAX, or as a JUCE VST3 or AU.
-- `cargo test` drives it through the VST3 exporter, as a host does.
+- `cargo test` drives it through the VST3 exporter, as a host does, and makes
+  an instance of it through the C interface, as the JUCE adapter does.
 
 Its identity is in `Cargo.toml`, under `[package.metadata.hapto]`: a host
 knows the plugin by its ids for good, so they never change once it ships.

@@ -291,10 +291,12 @@ parameters and drops its parts, so it stays `Send`.
 The C interface, which the JUCE adapter drives, binds a `Send` plugin to no
 thread, so nothing there ticks parts that the plugin dropped. It refuses one
 whose dropped parts hold learn, undo, a saved value or a parameter made at run
-time, and the line it writes says to keep the `Parts` in a field.
-`hapto_host::cabi_test_host!` makes a plugin's instance as the adapter does,
-and the `juce_settings` test that `cargo hapto juce` writes makes one, so a
-refused plugin fails that test.
+time, and the line it writes says to keep the `Parts` in a field. The
+compiler makes a plugin `Send` when everything that it keeps is, and no build
+prints which it is, so a test makes the instance.
+`hapto_host::cabi_test_host!` makes it as the adapter does, and the plugin
+test that `cargo hapto init` writes calls it, so a refused plugin fails that
+test.
 
 `INFO` is what a host reads before it creates an instance: the name it lists,
 the ids it knows the plugin by, the category its browser files it under. Who
@@ -1080,11 +1082,11 @@ or unusable. On Linux it names the packages on Debian and Ubuntu, and gives the
 
 `init` writes a smaller plugin than the gain, in a folder of its own: a gain
 in dB and a bypass, its page with a knob and a switch, the standalone binary of
-section 11, which writes the page's bindings, and a test through the VST3
-exporter (section 8). `--kind instrument` writes an instrument instead, a sine
-at a level in dB for each note that a MIDI keyboard plays, and `--no-page`
-leaves out the page of either kind, so a host shows its own controls. The
-crate is a
+section 11, which writes the page's bindings, and tests through the VST3
+exporter (section 8) and the C interface. `--kind instrument` writes an
+instrument instead, a sine at a level in dB for each note that a MIDI keyboard
+plays, and `--no-page` leaves out the page of either kind, so a host shows its
+own controls. The crate is a
 workspace of its own; delete its `[workspace]` table to make it a member of
 another. Its identity comes from the folder's name and the flags: the
 package, the type (`MyPlugin`), the name hosts show (`--name`, `My Plugin`

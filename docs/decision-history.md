@@ -975,6 +975,11 @@ JUCE adapter then got no instance and showed a plugin with no parameters that
 played silence. `cabi_test_host!` and the instance that the `juce_settings`
 test makes were added for it.
 
+On 2026-12-13 `cargo hapto init` began to write the same instance into a new
+crate's plugin test. A synth that turned learn on had no `juce_settings` test
+yet, so no test of its own could say whether dropping its parts would be
+refused.
+
 ### D92. When a saved plain value is captured
 
 [The decision](decisions.md#d92-when-a-saved-plain-value-is-captured)

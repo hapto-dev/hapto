@@ -1,8 +1,8 @@
 //! `cargo hapto init`: a new plugin crate, from the template in `template/`.
 //! The plugin is of one kind, an effect or an instrument (`--kind`), with its
-//! page in the host's window unless `--no-page`, a standalone binary, and a
-//! test through the VST3 exporter. `cargo hapto dev` runs the binary, which
-//! also writes the page's bindings.
+//! page in the host's window unless `--no-page`, a standalone binary, and
+//! tests through the VST3 exporter and the C interface. `cargo hapto dev`
+//! runs the binary, which also writes the page's bindings.
 //!
 //! The crate gets the files that every plugin gets (`template/`), but the
 //! page's (`build.rs` and `page/`) only with its page, and its kind's own,

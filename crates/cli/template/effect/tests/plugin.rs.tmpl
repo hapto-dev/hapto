@@ -1,5 +1,6 @@
 //! {{name}} through the VST3 exporter, as a host drives it: the parameters
-//! it lists, a block at a gain the host sets, and its saved block.
+//! it lists, a block at a gain the host sets, and its saved block. The C
+//! interface also makes an instance of it, as the JUCE adapter does.
 
 use hapto_host::vst3::{Refused, TestHost};
 
@@ -43,4 +44,11 @@ fn the_saved_block_brings_the_gain_back() -> Result<(), Refused> {
     second.load(&saved)?;
     assert_eq!(second.normalized(gain), first.normalized(gain));
     Ok(())
+}
+
+#[test]
+fn the_c_interface_makes_an_instance() {
+    // It makes the instance as the JUCE adapter does. The docs of
+    // `cabi_test_host!` say which plugins the C interface refuses.
+    let _host = hapto_host::cabi_test_host!({{type}});
 }
