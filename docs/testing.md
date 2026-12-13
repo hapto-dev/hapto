@@ -982,7 +982,9 @@ exporter's save and load.
   save the same bytes;
 - `cabi_state`: the same through the C interface's state calls;
 - `ci_messages`: a MIDI-CI message read from arbitrary bytes, written back and
-  read again as the same message.
+  read again as the same message, and the data of a details reply or of
+  Profile Specific Data read as each profile's format and written back to the
+  same bytes.
 
 The seeds in `fuzz/corpus/` are real messages, saved blocks and hostile
 variants. The nightly lane starts from them plus the corpus earlier runs grew.

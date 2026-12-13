@@ -106,7 +106,6 @@ impl BitOr for Features {
 /// let data = details.to_bytes();
 /// assert_eq!(data, [0x05]);
 /// let reply = Body::DetailsReply { profile: drawbar_organ::ID, target: drawbar_organ::DETAILS, data: &data };
-/// # let _ = reply;
 /// assert_eq!(Details::read(&data)?, details);
 /// # Ok::<(), hapto_ci::profiles::DataError>(())
 /// ```

@@ -123,7 +123,6 @@ impl BitOr for Features {
 /// assert_eq!(&data[..3], &[0x08, 0x00, 2]);
 /// assert_eq!(data[2 + 16 + 0x5], 1);
 /// let reply = Body::DetailsReply { profile: orchestral::ID, target: orchestral::DETAILS, data: &data };
-/// # let _ = reply;
 /// assert_eq!(Details::read(&data)?, details);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

@@ -61,7 +61,7 @@ fn each_feature_is_its_bit_of_table_5() {
 
 #[test]
 fn reserved_bits_and_a_later_revision_s_bytes_are_kept_or_ignored() {
-    // D5 and D6 are reserved for later features, and so is any later byte.
+    // Bits 5 and 6 are reserved for later features, and so is any later byte.
     let details = Details::read(&[0x60, 0x7F]).unwrap();
     assert_eq!(details.features.bits(), 0x60);
     assert_eq!(details.to_bytes(), [0x60]);

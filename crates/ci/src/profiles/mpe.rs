@@ -145,7 +145,6 @@ impl Support {
 /// let data = details.to_bytes();
 /// assert_eq!(data, [0x01, 0x01, 0x02, 0x01]);
 /// let reply = Body::DetailsReply { profile: mpe::ID, target: mpe::DETAILS, data: &data };
-/// # let _ = reply;
 /// assert_eq!(Details::read(&data)?, details);
 /// # Ok::<(), hapto_ci::profiles::DataError>(())
 /// ```
@@ -212,7 +211,6 @@ impl Details {
 ///
 /// let data = Response::MONOPHONIC.to_bytes();
 /// let notification = Body::ProfileData { profile: mpe::ID, data: &data };
-/// # let _ = notification;
 /// assert_eq!(Response::read(&data)?, Response::MONOPHONIC);
 /// # Ok::<(), hapto_ci::profiles::DataError>(())
 /// ```

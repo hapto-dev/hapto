@@ -3235,6 +3235,37 @@ now carries the count from before the change, as MIDI-CI section 7.11 asks.
 The choices that building the responder settled are listed under D146's To
 confirm.
 
+The profile modules were built on 2026-12-12, one for each of the nine
+published profiles, from the specifications' own tables. Reading them again
+found:
+
+- The Default Drum Note Map's details reply has three lengths: 20 in its
+  length field, 11 in the row below it, and 10 in the table of its bytes. A
+  reply is written with the 10 bytes that the table defines, and read from 10
+  bytes or more.
+- The Orchestral Articulation, Default Drum Note Map, MPE and Drawbar Organ
+  profiles put their details at target 0x01, in the range 0x00 to 0x3F that
+  the common rules keep for targets of their own. The modules follow the
+  profiles.
+- The Piano Profile's Figure 12 labels the first byte of a velocity curve's
+  point with bits 7 to 0 and the second with bits 13 to 8, but draws seven
+  bits in each, as MIDI-CI lays out its other values. The module reads and
+  writes seven, seven and two bits, lowest first. The same profile's Table 20
+  refers the reader to Table 17 for itself.
+
+The queue's sketch of the API had the right IDs and the right sets of drum
+sounds that mute each other, but it named a `Level` type and a
+`ProfileId::from_bytes` that the crate doesn't have. The levels are `u8`
+constants in `level`, as `ProfileId::standard` takes them. The orchestral
+details hold each classification's row of variations as the wire has it,
+which `hapto_midi::Articulations::subclasses` already returns. `hapto-ci` is a
+layer below `hapto-midi`, so it can't use `Articulations`, and moving the type
+into `hapto-ci` would make `hapto-midi` depend on `hapto-ci` for one type. The
+responder and the conformance suite now write and read details target 0x00
+through `Channels`, and the responder answers a count past 14 bits, which it
+had written wrapped, with a NAK. The choices that building the modules made
+were chosen in the implementation and are listed under D146's To confirm.
+
 ### D147. The profiles a plugin offers
 
 [The decision](decisions.md#d147-the-profiles-a-plugin-offers)

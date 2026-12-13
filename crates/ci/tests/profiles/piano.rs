@@ -191,8 +191,9 @@ fn each_feature_is_the_bit_of_table_23_for_a_sender_and_a_receiver() {
         expected[byte + 11] = 1 << bit;
         assert_eq!(details.to_bytes().unwrap(), expected, "{feature:?}");
     }
-    // The rest of the 63 bits are the ones that Table 23 reserves: byte 3's
-    // D6, byte 5's D4 to D6, byte 8's D3 to D6 and byte 9's D1 to D6.
+    // The rest of the 63 bits are the ones that Table 23 reserves: bit 6 of
+    // byte 3, bits 4 to 6 of byte 5, bits 3 to 6 of byte 8 and bits 1 to 6 of
+    // byte 9.
     let reserved = !seen.bits() & ((1 << 63) - 1);
     assert_eq!(reserved.count_ones(), 1 + 3 + 4 + 6);
 }
@@ -230,7 +231,7 @@ fn the_parts_sizes_notes_and_delays_are_where_table_23_puts_them() {
 #[test]
 fn reserved_bits_are_kept_and_bytes_after_the_reply_are_ignored() {
     let mut bytes = PIANO_DETAILS.to_vec();
-    // Byte 1's D3, and byte 15's D6, which Table 23 reserves.
+    // Bit 3 of byte 1 and bit 6 of byte 15, which Table 23 reserves.
     bytes[0] |= 0x08;
     bytes[14] |= 0x40;
     let details = Details::read(&bytes).unwrap();

@@ -107,7 +107,7 @@ fn each_note_is_the_bit_that_table_5_gives_it() {
 
 #[test]
 fn the_reserved_bits_are_kept_and_notes_outside_the_map_have_no_sound() {
-    // Byte 1's D6 and byte 10's D6, which Table 11 reserves.
+    // Bit 6 of byte 1 and of byte 10, which Table 11 reserves.
     let data = [0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0x40];
     let details = Details::read(&data).unwrap();
     assert_eq!(details.sounds.notes().count(), 0);

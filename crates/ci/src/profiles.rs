@@ -229,8 +229,8 @@ impl<'a> Fields<'a> {
     }
 }
 
-/// Emits a bitmap of `bytes` bytes, as [`Fields::bitmap`] reads it, and fails if
-/// a bit is set past them.
+/// Emits a bitmap of `bytes` bytes, as [`Fields::bitmap`] reads it, and fails
+/// if a bit is set past them.
 fn emit_bitmap(sink: &mut dyn Sink, bits: u64, bytes: u32) {
     if bits.checked_shr(bytes.saturating_mul(7)).unwrap_or(0) != 0 {
         sink.fail(WriteError::TooLong);

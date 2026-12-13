@@ -67,7 +67,7 @@ fn a_reply_to_target_0x01_reads_as_tables_21_to_23_and_writes_back() {
 }
 
 #[test]
-fn each_feature_is_its_bit_of_table_21_and_the_second_byte_holds_d7_to_d13() {
+fn each_feature_is_its_bit_of_table_21_and_the_second_byte_holds_bits_7_to_13() {
     for (feature, bit) in [
         (Features::MUTE_TYPE, 0),
         (Features::MUTE_AMOUNT, 1),
@@ -81,7 +81,7 @@ fn each_feature_is_its_bit_of_table_21_and_the_second_byte_holds_d7_to_d13() {
         };
         assert_eq!(&details.to_bytes().unwrap()[..2], &[1 << bit, 0x00]);
     }
-    // D13, which Figure 7 puts in the second byte's bit 6, is reserved and
+    // Bit 13, which Figure 7 puts in the second byte's bit 6, is reserved and
     // kept.
     let mut data = [0; Details::LEN];
     data[1] = 0x40;

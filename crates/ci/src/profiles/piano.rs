@@ -334,7 +334,6 @@ pub struct Receiver {
 /// let data = details.to_bytes()?;
 /// assert_eq!(data.len(), Details::LEN);
 /// let reply = Body::DetailsReply { profile: piano::ID, target: piano::DETAILS, data: &data };
-/// # let _ = reply;
 /// assert_eq!(Details::read(&data)?, details);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -667,7 +666,6 @@ pub enum Command<'a> {
 /// assert_eq!(&data[..5], &[0x00, 0x01, 0x00, 48, 72]);
 /// assert_eq!(data.len(), 5 + 9 * 3);
 /// let message = Body::ProfileData { profile: piano::ID, data: &data };
-/// # let _ = message;
 /// assert_eq!(Curve::read(&data)?, set);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

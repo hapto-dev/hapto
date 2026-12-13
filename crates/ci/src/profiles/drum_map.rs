@@ -302,7 +302,6 @@ impl Sounds {
 /// let data = details.to_bytes();
 /// assert_eq!(data.len(), Details::LEN);
 /// let reply = Body::DetailsReply { profile: drum_map::ID, target: drum_map::DETAILS, data: &data };
-/// # let _ = reply;
 /// assert_eq!(Details::read(&data)?, details);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

@@ -539,6 +539,18 @@ Nothing is released yet. Not built: the CLAP exporter.
   `device`. `Device::pair_among` finds the other direction of a device's port:
   the same port in the system's list, then a device of the same name, then
   WinMM's numbered `MIDIIN2` and `MIDIOUT2` names.
+- `hapto_ci::profiles`, a module for each published MIDI-CI profile with its
+  ID, its details replies and its Profile Specific Data as types that read and
+  write: the Piano Profile's details and velocity curve, the Orchestral
+  Articulation Profile's two details replies, the Default Drum Note Map's
+  details and its tables of names, pans and sounds that mute each other, MPE's
+  details and channel response, the Drawbar Organ's details, and the IDs of
+  the Default Control Change Mapping, Rotary Speaker and both General MIDI 2
+  profiles. `profiles::Channels` is the reply to details target 0x00, and
+  `hapto_ci::level` names the levels of the common rules. The types read
+  without allocating and need no `alloc` feature. The responder answers a
+  target 0x00 inquiry whose count is past 14 bits with a NAK, where it wrote
+  the count wrapped.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
   as a host does, with notes as events, controllers, channel pressure and the
