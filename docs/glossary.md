@@ -461,6 +461,15 @@ its key ([`Section`](../crates/session/src/lib.rs)). A section no participant
 claims is kept and saved back, and applied to the next participant that
 registers its key.
 
+### Shared controller
+
+A control change on a channel of a group that learn shares with the plugin
+instead of taking it, so that it reaches the processor whatever the user has
+learned, as a profile may require. A mapping on it still moves, and a
+[remap](#remap) whose own controller it is still plays
+([`SharedControllers`](../crates/learn/src/shared.rs)). A plugin names them in
+`Plugin::shared_controllers`.
+
 ### Slot (MIDI device)
 
 One of the 16 places that an open MIDI device holds among the app's inputs or

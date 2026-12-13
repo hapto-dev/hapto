@@ -3627,6 +3627,21 @@ Later on 2026-12-12 one owner confirmed each choice on the To confirm list that
 it hadn't chosen, those chosen in the implementation and in the audit included,
 and the other has not confirmed them.
 
+### D155. Controllers that learn shares
+
+[The decision](decisions.md#d155-controllers-that-learn-shares)
+
+One owner chose on 2026-12-13 that while the Piano Profile is on, a piano's
+mappings share the profile's controllers on channel 1 instead of taking them,
+so a remapped pedal plays from both controllers, and a learned slider moves
+while the message still reaches the profile. They chose that a plugin names the
+controllers, that the list is empty by default, and that a plugin that names
+none writes and pays nothing for it. The other owner has not confirmed it.
+
+Built on 2026-12-13. The shape of the API, the copy of a shared controller that
+plays a remap, and the rest of the decision's "To confirm" list were chosen in
+the implementation, and are to confirm.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

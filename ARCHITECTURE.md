@@ -307,7 +307,9 @@ Read these in order to change what happens to a block.
    a parameter made at run time goes through the store learn's table holds
    for it. Learn also removes the messages that it used, if the plugin turned
    on its `Config::exclusive`, and rewrites those of a controller that the
-   user taught to one of the plugin's [remaps](docs/glossary.md#remap). What
+   user taught to one of the plugin's [remaps](docs/glossary.md#remap). It
+   keeps the plugin's [shared controllers](docs/glossary.md#shared-controller)
+   in the block whatever it does with them. What
    the plugin sent through its `MidiSender`s then goes ahead of the block's
    MIDI, so learn never reads it. The block's MIDI is then decoded once into
    the activation's `MidiList` (`crates/midi`), and `pieces` calls
@@ -489,8 +491,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   closures that the plugin's handles
   sent, then calls `Plugin::idle`, then, for a plugin that names a MIDI-CI
   identity, replies to MIDI-CI where the block's host allows it and queues
-  the profiles' changes for the processor, then tells the host of the
-  plugin's
+  the profiles' changes for the processor, then, while learn is on, hands
+  learn the controllers that `Plugin::shared_controllers` names, then tells
+  the host of the plugin's
   [edits](docs/glossary.md#edit) and of state it does not list that changed,
   then ticks each open editor ([a plugin's editor][editor]); no editor runs a
   timer of its own. A page's messages arrive on this thread too, from its
