@@ -402,9 +402,10 @@ pub trait Plugin: Sized + 'static {
     /// part in MIDI-CI, whatever it names.
     ///
     /// In a block whose host passes the plugin SysEx and sends on the SysEx
-    /// that the plugin sends back, which only the C interface's caller can
-    /// say, with `HAPTO_MIDI_CI`, the engine replies to MIDI-CI for the
-    /// plugin. It replies to Discovery, Profile Configuration and the other
+    /// that the plugin sends back, the engine replies to MIDI-CI for the
+    /// plugin. The C interface's caller says so for each block with
+    /// `HAPTO_MIDI_CI`, and the Audio Units exporter while its host has set a
+    /// MIDI output callback. It replies to Discovery, Profile Configuration and the other
     /// messages that [`Responder`](crate::ci::Responder) replies to. It
     /// takes every MIDI-CI message on the plugin's first group out of the
     /// block, so the processor never reads one, and it makes room for the
@@ -420,8 +421,8 @@ pub trait Plugin: Sized + 'static {
     /// [`midi_ci!`](crate::midi_ci) reads it from the `midi-ci` key of the
     /// manifest's `[package.metadata.hapto]`, with the software revision from
     /// the crate's version. An identity written by hand that the wire can't
-    /// carry, such as a family past 14 bits, panics when the C interface
-    /// creates the plugin.
+    /// carry, such as a family past 14 bits, panics when the C interface or
+    /// the Audio Units exporter creates the plugin.
     const MIDI_CI: Option<ci::Identity> = None;
 
     /// Adds every MIDI-CI profile that the plugin offers now, on or off, to

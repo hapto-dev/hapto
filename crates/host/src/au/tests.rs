@@ -6,6 +6,7 @@
 //! and the test plugins keep what they see in a thread-local.
 
 mod listeners;
+mod midi;
 mod params;
 mod properties;
 mod record;
@@ -390,8 +391,6 @@ fn filled(channels: usize, frames: usize, sample: f32) -> Vec<Vec<f32>> {
     vec![vec![sample; frames]; channels]
 }
 
-// SAFETY: a number has no invalid bit pattern.
-unsafe impl AnyBitPattern for i32 {}
 // SAFETY: numbers, raw pointers, and newtypes of numbers.
 unsafe impl AnyBitPattern for AudioUnitParameterInfo {}
 

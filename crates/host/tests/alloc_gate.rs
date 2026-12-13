@@ -13,7 +13,8 @@
 //! - A block with the MIDI that a plugin sends to its own processor.
 //! - The standalone exporter's audio side around the engine.
 //! - A render through the Audio Units exporter, as AudioToolbox calls it,
-//!   with the host's MIDI and parameter writes between renders.
+//!   with the host's MIDI and parameter writes between renders, and one that
+//!   sends the plugin's MIDI out through each of the host's output callbacks.
 //! - A processor's take of a value that the plugin handed it.
 //! - A plugin's idle tick when nothing changed, which every instance runs
 //!   about 60 times a second, and the quiet ticks of a burst that the host
@@ -1361,7 +1362,7 @@ mod audio_units {
     use std::ffi::c_void;
     use std::ptr::NonNull;
 
-    use hapto_host::au::{Output, TestHost};
+    use hapto_host::au::{MidiOut, MidiOutCallback, MidiProtocol, Output, TestHost};
     use hapto_host::layout::AnyLayout;
     use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
     use hapto_params::host_id;
@@ -1405,6 +1406,98 @@ mod audio_units {
 
         fn activate(&mut self, _: &ProcessSetup) -> Reader {
             Reader
+        }
+    }
+
+    /// Sends each block's MIDI back out as it came.
+    struct Relay;
+
+    impl Processor for Relay {
+        type Layout = AnyLayout;
+
+        fn process(&mut self, block: Block<'_, AnyLayout>) -> Status {
+            let mut midi_out = block.midi_out;
+            midi_out.thru(block.midi);
+            Status::Continue
+        }
+    }
+
+    /// An effect that takes MIDI and sends it back out, an `aumf`.
+    struct Relaying;
+
+    impl Plugin for Relaying {
+        const INFO: PluginInfo = PluginInfo {
+            id: "dev.hapto.au-relaying",
+            midi_output: true,
+            ..Listening::INFO
+        };
+        type Params = Gain;
+        type Processor = Relay;
+
+        fn new(_: Gain, _: Parts) -> Self {
+            Relaying
+        }
+
+        fn activate(&mut self, _: &ProcessSetup) -> Relay {
+            Relay
+        }
+    }
+
+    #[test]
+    fn a_render_that_sends_midi_out_through_the_audio_units_exporter_does_not_allocate() {
+        // Through AudioToolbox, which sets both of the component's callbacks
+        // to its own, and then through each callback set in the component
+        // itself, which the packet list's alone reaches.
+        let cases = [
+            (Some(MidiProtocol::Midi2), MidiOutCallback::EventList, false),
+            (Some(MidiProtocol::Midi1), MidiOutCallback::EventList, false),
+            (None, MidiOutCallback::PacketList, false),
+            (Some(MidiProtocol::Midi1), MidiOutCallback::EventList, true),
+            (None, MidiOutCallback::PacketList, true),
+        ];
+        for (protocol, callback, in_component) in cases {
+            let host = TestHost::<Relaying>::new();
+            if let Some(protocol) = protocol {
+                assert_eq!(host.set_host_protocol(protocol), Ok(()));
+            }
+            if in_component {
+                assert_eq!(host.set_midi_out_in_component(callback, true), Ok(()));
+            } else {
+                assert_eq!(host.catch_midi_out(callback), Ok(()));
+            }
+            assert_eq!(host.feed(), Ok(()));
+            let mut output = Output::new(2, 512);
+            let render = |output: &mut Output, frames| {
+                assert_eq!(host.midi([0x90, 60, 100], 0), Ok(()), "a note");
+                assert_eq!(host.sysex(&[0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]), Ok(()));
+                assert_eq!(host.render_into(output, frames), Ok(()));
+            };
+            // AudioToolbox sets up what it needs at the first calls, so the
+            // instance renders once and is then initialized again.
+            assert_eq!(host.initialize(), Ok(()));
+            render(&mut output, 512);
+            assert!(!host.midi_out().is_empty(), "the first render's MIDI out");
+            assert_eq!(host.uninitialize(), Ok(()));
+            assert_eq!(host.initialize(), Ok(()));
+
+            assert_no_allocations(
+                "renders that send MIDI out through the Audio Units exporter",
+                || {
+                    for frames in [512, 1, 256] {
+                        render(&mut output, frames);
+                    }
+                },
+            );
+            let lists = host.midi_out();
+            let packets: usize = lists
+                .iter()
+                .map(|list| match list {
+                    MidiOut::EventList { events, .. } => events.len(),
+                    MidiOut::PacketList { packets, .. } => packets.len(),
+                })
+                .sum();
+            assert!(packets >= 3 * 2, "{protocol:?} {callback:?}: {lists:?}");
+            assert_eq!(host.faults(), 0);
         }
     }
 

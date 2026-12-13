@@ -139,11 +139,11 @@ pub(super) fn tag(ports: &mut Vec<u8>, port: u8, count: usize) {
 /// The queues between the threads, which the engine keeps for a plugin that
 /// names a MIDI-CI identity and takes MIDI.
 pub(crate) struct CiQueues {
-    /// Whether the plugin's shell may reply in-band, which only the C
-    /// interface's does.
+    /// Whether the plugin's shell may reply in-band, which the C interface's
+    /// and the Audio Units exporter's do.
     answers: bool,
     /// Whether the last block's host passed MIDI-CI's SysEx and sent the
-    /// replies on, which the C interface's caller says for each block.
+    /// replies on, which the shell says for each block.
     in_band: AtomicBool,
     pub(super) inbox: Queue<ROOM>,
     pub(super) replies: Queue<ROOM>,
@@ -161,11 +161,17 @@ pub(crate) struct CiQueues {
     sent: AtomicU32,
 }
 
+/// Returns whether plugin `P` takes part in MIDI-CI, which it does when it
+/// names an identity and takes MIDI.
+pub(crate) const fn takes_part_in_midi_ci<P: Plugin>() -> bool {
+    P::MIDI_CI.is_some() && P::INFO.midi_input
+}
+
 impl CiQueues {
-    /// Returns the queues of plugin `P`, or `None` when it names no identity
-    /// or takes no MIDI. `answers` is whether its shell may reply in-band.
+    /// Returns the queues of plugin `P`, or `None` when it takes no part in
+    /// MIDI-CI. `answers` is whether its shell may reply in-band.
     pub(super) fn of<P: Plugin>(answers: bool) -> Option<CiQueues> {
-        (P::MIDI_CI.is_some() && P::INFO.midi_input).then(|| CiQueues {
+        takes_part_in_midi_ci::<P>().then(|| CiQueues {
             answers,
             in_band: AtomicBool::new(false),
             inbox: Queue::new(),
@@ -187,10 +193,10 @@ impl CiQueues {
     /// Sets whether this block's host passes MIDI-CI's SysEx and sends the
     /// replies on. Thread: audio.
     #[cfg_attr(
-        not(any(feature = "cabi", feature = "standalone")),
+        not(any(feature = "cabi", feature = "standalone", hapto_au)),
         expect(
             dead_code,
-            reason = "only the C interface's caller and the standalone app say it"
+            reason = "only the C interface, the standalone app and Audio Units set it"
         )
     )]
     pub(super) fn set_in_band(&self, on: bool) {

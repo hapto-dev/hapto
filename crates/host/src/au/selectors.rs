@@ -36,6 +36,7 @@ use super::host::Host;
 use super::instance::{Instance, OK, PARAM_ERROR};
 use super::listeners::ListenerProc;
 use super::midi::{midi_event, midi_event_list, sysex};
+use super::midi_out::{Lists, sends_midi};
 use super::params;
 use super::render::{self, Buffers, Notify};
 use super::takes_midi;
@@ -214,10 +215,17 @@ extern "C-unwind" fn initialize<P: Plugin>(instance: &Instance<P>) -> i32 {
         if !engine.activate(&main, setup, layout) {
             return Err(kAudioUnitErr_FailedInitialization);
         }
+        // Made whether or not the host has set a MIDI output callback yet, so
+        // one that it sets later finds room.
+        let midi_out = sends_midi::<P>().then(|| Lists::new(engine.midi_out_room()));
         // A render refuses a block until the instance is initialized, so it
         // holds no buffers now and this doesn't wait.
-        *instance.shared.buffers.hold() =
-            Some(Buffers::new(layout.inputs, layout.outputs, max_frames));
+        *instance.shared.buffers.hold() = Some(Buffers::new(
+            layout.inputs,
+            layout.outputs,
+            max_frames,
+            midi_out,
+        ));
         instance.shared.initialized.store(true, Ordering::Release);
         Ok(())
     })

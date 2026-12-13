@@ -17,7 +17,9 @@ use objc2_audio_toolbox::{
     kAudioUnitErr_PropertyNotWritable, kAudioUnitProperty_AudioUnitMIDIProtocol,
     kAudioUnitProperty_BypassEffect, kAudioUnitProperty_ClassInfo, kAudioUnitProperty_CocoaUI,
     kAudioUnitProperty_ElementCount, kAudioUnitProperty_HostCallbacks,
-    kAudioUnitProperty_LastRenderError, kAudioUnitProperty_Latency,
+    kAudioUnitProperty_HostMIDIProtocol, kAudioUnitProperty_LastRenderError,
+    kAudioUnitProperty_Latency, kAudioUnitProperty_MIDIOutputCallback,
+    kAudioUnitProperty_MIDIOutputCallbackInfo, kAudioUnitProperty_MIDIOutputEventListCallback,
     kAudioUnitProperty_MakeConnection, kAudioUnitProperty_MaximumFramesPerSlice,
     kAudioUnitProperty_OfflineRender, kAudioUnitProperty_ParameterInfo,
     kAudioUnitProperty_ParameterList, kAudioUnitProperty_ParameterStringFromValue,
@@ -36,15 +38,12 @@ use super::buses::{Format, RenderCallback, channel_infos, has_input, set_format}
 use super::data::{AnyBitPattern, InData, OutData, handed, text_of};
 use super::host::Host;
 use super::instance::{Bus, Instance, OK, State, UNTITLED};
+use super::midi_out::{self, PacketCallback, sends_midi};
 use super::params::{self, StringFromValue, ValueFromString};
 use super::view::{self, OWNER, Owner};
 use super::{is_instrument, state, takes_midi};
 use crate::Plugin;
 use crate::engine::{Engine, TAIL_INFINITE};
-
-/// `kMIDIProtocol_1_0`, from CoreMIDI: the component takes MIDI 1.0, which
-/// Hapto upgrades.
-const MIDI_1_0: i32 = 1;
 
 /// The bytes of a stream format that Apple's base classes read, because some
 /// hosts pass no more.
@@ -105,6 +104,10 @@ properties! {
     ParameterValueFromString = kAudioUnitProperty_ParameterValueFromString,
     ShouldAllocateBuffer = kAudioUnitProperty_ShouldAllocateBuffer,
     MidiProtocol = kAudioUnitProperty_AudioUnitMIDIProtocol,
+    HostMidiProtocol = kAudioUnitProperty_HostMIDIProtocol,
+    MidiOutputs = kAudioUnitProperty_MIDIOutputCallbackInfo,
+    MidiOutputCallback = kAudioUnitProperty_MIDIOutputCallback,
+    MidiOutputEventListCallback = kAudioUnitProperty_MIDIOutputEventListCallback,
     InstrumentCount = kMusicDeviceProperty_InstrumentCount,
     /// The private property that names the instance, for the view factory.
     Owner = OWNER,
@@ -338,6 +341,16 @@ impl<P: Plugin> Instance<P> {
             Property::MidiProtocol if takes_midi::<P>() => {
                 shape(Place::Global, size_of::<i32>(), Never)
             }
+            Property::HostMidiProtocol if takes_midi::<P>() || sends_midi::<P>() => {
+                shape(Place::Global, size_of::<i32>(), Uninitialized)
+            }
+            Property::MidiOutputs if sends_midi::<P>() => shape(Place::Global, pointer, Never),
+            Property::MidiOutputCallback if sends_midi::<P>() => {
+                shape(Place::Global, size_of::<PacketCallback>(), Always)
+            }
+            Property::MidiOutputEventListCallback if sends_midi::<P>() => {
+                shape(Place::Global, pointer, Always)
+            }
             Property::InstrumentCount if is_instrument::<P>() => {
                 shape(Place::Global, size_of::<u32>(), Never)
             }
@@ -347,6 +360,10 @@ impl<P: Plugin> Instance<P> {
             Property::Owner => shape(Place::Global, size_of::<Owner>(), Never),
             Property::BypassEffect
             | Property::MidiProtocol
+            | Property::HostMidiProtocol
+            | Property::MidiOutputs
+            | Property::MidiOutputCallback
+            | Property::MidiOutputEventListCallback
             | Property::InstrumentCount
             | Property::CocoaUi => return None,
         })
@@ -455,14 +472,19 @@ impl<P: Plugin> Instance<P> {
                 });
             }
             Property::OfflineRender => out.write(u32::from(self.state().offline)),
-            Property::MidiProtocol => out.write(MIDI_1_0),
+            Property::MidiProtocol => out.write(self.midi_protocol().id()),
+            Property::MidiOutputs => midi_out::write_outputs(out),
             Property::InstrumentCount => out.write(0_u32),
             Property::CocoaUi => {
                 out.write(view::cocoa_view_info::<P>().ok_or(kAudioUnitErr_InvalidPropertyValue)?);
             }
             Property::Owner => out.write(self.owner()),
             // Properties that a host only sets.
-            Property::MakeConnection | Property::SetRenderCallback => {
+            Property::MakeConnection
+            | Property::SetRenderCallback
+            | Property::HostMidiProtocol
+            | Property::MidiOutputCallback
+            | Property::MidiOutputEventListCallback => {
                 return Err(kAudioUnitErr_InvalidProperty);
             }
         }
@@ -546,6 +568,22 @@ impl<P: Plugin> Instance<P> {
             Property::OfflineRender => {
                 let offline = data.read::<u32>()? != 0;
                 changed(std::mem::replace(&mut self.state().offline, offline) != offline)
+            }
+            Property::HostMidiProtocol => {
+                let changed = self.set_host_protocol(data)?;
+                if changed {
+                    // The component's own protocol follows the host's.
+                    self.notify(Property::MidiProtocol, kAudioUnitScope_Global, 0);
+                }
+                changed.then_some(property)
+            }
+            Property::MidiOutputCallback => {
+                self.set_packet_callback(data)?;
+                Some(property)
+            }
+            Property::MidiOutputEventListCallback => {
+                self.set_event_list_callback(data)?;
+                Some(property)
             }
             // `shape` calls the rest never writable, which the check above
             // refused.

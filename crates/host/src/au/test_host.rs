@@ -7,6 +7,8 @@
 //! instance's plugin, its processor and its editor run on the thread that
 //! opened it, unless a test renders on another thread through a [`Handle`].
 
+mod midi;
+
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CString, c_void};
@@ -62,6 +64,8 @@ use super::{code, params, type_code};
 use crate::Plugin;
 use crate::engine::Engine;
 use crate::engine::timer::pump;
+use midi::Recorder;
+pub use midi::{MidiOut, MidiOutCallback};
 
 /// The global scope.
 pub(in crate::au) const GLOBAL: u32 = kAudioUnitScope_Global;
@@ -331,6 +335,9 @@ pub struct TestHost<P: Plugin> {
     /// The faults that the test provoked, which the instance must have
     /// counted when it closes.
     provoked: Cell<u64>,
+    /// What the host's MIDI output callbacks received, in a box whose
+    /// address they hold.
+    recorder: Box<Recorder>,
     plugin: PhantomData<fn() -> P>,
 }
 
@@ -373,6 +380,7 @@ impl<P: Plugin> TestHost<P> {
             listener: std::ptr::null_mut(),
             input: Box::new(AtomicU32::new(0.25_f32.to_bits())),
             provoked: Cell::new(0),
+            recorder: Box::new(Recorder::new()),
             plugin: PhantomData,
         };
         host.listen();
@@ -1156,11 +1164,27 @@ impl Handle<'_> {
         frames: u32,
         list: NonNull<AudioBufferList>,
     ) -> Result<(), Refused> {
-        let time = time_stamp();
+        // SAFETY: the caller's.
+        unsafe { self.render_list_at(&time_stamp(), flags, frames, list) }
+    }
+
+    /// Renders as [`render_list`](Self::render_list) does, at the time stamp
+    /// `time`.
+    ///
+    /// # Safety
+    ///
+    /// As [`render_list`](Self::render_list)'s.
+    pub(in crate::au) unsafe fn render_list_at(
+        self,
+        time: &AudioTimeStamp,
+        flags: &mut u32,
+        frames: u32,
+        list: NonNull<AudioBufferList>,
+    ) -> Result<(), Refused> {
         let flags = std::ptr::from_mut(flags).cast::<AudioUnitRenderActionFlags>();
         // SAFETY: an open instance, and the caller's list.
         let status =
-            unsafe { AudioUnitRender(self.unit, flags, NonNull::from(&time), 0, frames, list) };
+            unsafe { AudioUnitRender(self.unit, flags, NonNull::from(time), 0, frames, list) };
         Refused::check(status)
     }
 

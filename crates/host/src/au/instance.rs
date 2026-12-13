@@ -26,6 +26,7 @@ use super::buses::{Format, Source, default_width};
 use super::host::{Host, Unit, parameter_changed};
 use super::listeners::Listeners;
 use super::main_thread;
+use super::midi_out::Callbacks;
 use super::properties::Property;
 use super::render::{Buffers, Notify};
 use super::selectors;
@@ -133,6 +134,11 @@ pub(super) struct Shared {
     pub(super) notifies: Swap<Vec<Notify>>,
     /// The MIDI that waits for the next render.
     pub(super) midi: Queue,
+    /// The protocol that the host set for its own MIDI, as CoreMIDI numbers
+    /// it, or 0 before it sets one.
+    pub(super) host_protocol: AtomicI32,
+    /// The host's MIDI output callbacks.
+    pub(super) midi_callbacks: Swap<Callbacks>,
     /// Each SysEx that the SysEx selector dropped because it was too long,
     /// counted until the next render tells the engine.
     pub(super) dropped_sysex: AtomicU32,
@@ -204,6 +210,8 @@ impl<P: Plugin> Instance<P> {
                 source: Swap::new(Source::None),
                 notifies: Swap::new(Vec::new()),
                 midi: Queue::new(),
+                host_protocol: AtomicI32::new(0),
+                midi_callbacks: Swap::new(Callbacks::default()),
                 dropped_sysex: AtomicU32::new(0),
                 buffers: AudioSlot::new(None),
                 render_thread: AtomicUsize::new(0),
