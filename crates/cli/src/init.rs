@@ -149,7 +149,7 @@ const INSTRUMENT: KindTemplate = KindTemplate {
         "Voice",
         "VoiceAudio",
     ],
-    description: "a sine for each note a MIDI keyboard plays",
+    description: "a sine for each note a MIDI keyboard plays, at a level in dB, and a bypass",
     category: "instrument",
     app: "Every MIDI input that the computer has plays it, to the audio output.",
     about: include_str!("../template/instrument/about.md"),
