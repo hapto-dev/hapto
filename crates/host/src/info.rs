@@ -294,12 +294,13 @@ pub struct PluginInfo {
     /// [`NoteController`] constructor refuses a mistake of its own.
     pub note_controllers: &'static [NoteController],
     /// The MIDI 2.0 registered controllers that it reads through its
-    /// parameters, each tied to one parameter by its key; empty for none.
-    /// `manifest_info!` leaves it empty unless it is given.
+    /// parameters, each tied to one parameter by its key, which
+    /// [`manifest_info!`](crate::manifest_info) leaves empty unless it is
+    /// given.
     ///
     /// The VST3 exporter lists each one through `IMidiMapping2`, so a host
-    /// sends it to its parameter at full resolution, as
-    /// [`RegisteredController`] says.
+    /// that reads the list can send it to its parameter at full resolution,
+    /// as [`RegisteredController`] says.
     ///
     /// A plugin fails to build if it declares one but doesn't take MIDI
     /// input, declares the same controller twice, or ties two controllers to
@@ -307,7 +308,7 @@ pub struct PluginInfo {
     /// own. Parameters are declared as an instance is built, so only then can
     /// a key be checked. No instance is built, in any format, when a key
     /// names no parameter that the plugin declares, and Hapto writes a line
-    /// that names the controller and the key.
+    /// that names each such controller and its key.
     pub registered_controllers: &'static [RegisteredController],
 }
 

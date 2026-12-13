@@ -161,8 +161,9 @@ impl<P: Plugin> IMidiLearn2Trait for Component<P> {
 
 impl<P: Plugin> Component<P> {
     /// Returns the list of MIDI 2.0 controllers in `direction`, on the input
-    /// of a plugin that takes MIDI. The plugin's registered controllers come
-    /// first, which never change, and then each proxy that the pool binds.
+    /// of a plugin that takes MIDI. The plugin's registered controllers,
+    /// which never change, come first, and then each proxy that the pool
+    /// binds.
     fn midi2_list(&self, direction: BusDirections) -> Vec<Midi2ControllerParamIDAssignment> {
         if !maps_input::<P>(direction) {
             return Vec::new();

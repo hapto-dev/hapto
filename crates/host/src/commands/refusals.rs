@@ -3,10 +3,11 @@
 //! messages in `hapto-macros`.
 //!
 //! Each `compile_fail` example sits beside a twin that has the mistake fixed
-//! and compiles. A `compile_fail` example passes on any error at all, so the
-//! twin and the error code show that the error is the one meant. Each twin
-//! is a plugin, as a marked block's type must be, with the rest of its
-//! `impl Plugin` hidden.
+//! and compiles. A `compile_fail` example passes on any error at all, and a
+//! stable compiler doesn't check the error code that it names, so the twin,
+//! which differs only in the mistake, shows that the mistake causes the
+//! error. Each twin is a plugin, as a marked block's type must be, with the
+//! rest of its `impl Plugin` hidden.
 
 #![allow(dead_code, reason = "items that exist only to carry doc tests")]
 
