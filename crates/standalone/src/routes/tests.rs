@@ -1,36 +1,62 @@
-//! Tests the app's routing with two inputs and two outputs, through the
-//! MIDI devices' test hooks, which stand in for devices:
+//! Tests the app's routing with three inputs and three outputs, through the
+//! MIDI devices' test hooks, which stand in for devices, and the main
+//! thread's work that sets the routes:
 //! - The plugin's own MIDI goes to the outputs that the routes name for it,
 //!   and every output gets all of it without routes.
 //! - A MIDI-CI reply goes to the output that pairs with the input that the
-//!   inquiry came on, and to no other.
-//! - A report for every device goes once to each output that pairs with an
-//!   input.
+//!   inquiry came on, and to no other, behind other inputs' MIDI too.
+//! - A message to the broadcast MUID goes once to each output that pairs
+//!   with an input: a report of the plugin's own change, and the report of
+//!   one of two initiators' Set Profile On.
 //! - A reply to an input that pairs with no output goes nowhere.
+//! - An output that pairs with an open input opens whatever the outputs'
+//!   filter says, and gets none of the plugin's own MIDI unless the filter
+//!   passes it.
+//! - Each input pairs with the open output of its port, and a line says
+//!   where its replies go once for each change.
+//! - A plugin with a MIDI-CI identity that takes MIDI gets the app's MIDI
+//!   for MIDI-CI, and no other plugin does.
 
+use std::cell::Cell;
 use std::sync::Arc;
+use std::time::Instant as SystemInstant;
 
-use hapto_host::ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
+use hapto_host::ci::{
+    Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileChange, ProfileId,
+};
 use hapto_host::layout::{StereoOut, Width};
 use hapto_host::standalone::{Standalone, StandaloneAudio};
 use hapto_host::{
     AuCodes, Block, Category, Event, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
-use hapto_midi_devices::{InputSlot, Inputs, Instant, OutputSlot, Outputs, inputs, outputs};
+use hapto_midi_devices::{
+    Device, Direction, InputSlot, Inputs, Instant, OutputSlot, Outputs, inputs, outputs,
+};
 use hapto_ump::{SysEx7, SysExJoin};
 
-use super::Routes;
+use super::{RepliesSaid, Routes, opens, own, pairs, replies_line};
 use crate::block::{Plan, Player};
 use crate::settings::Blocks;
 use crate::signal::Signal;
+
+const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
 
 /// The note that a [`Piano`]'s processor sends at the first frame of each
 /// block.
 const NOTE: [u32; 4] = [0x4090_3C00, 0xFFFF_0000, 0, 0];
 
-/// An instrument with a MIDI-CI identity, whose processor sends [`NOTE`]
-/// in each block.
-struct Piano;
+thread_local! {
+    /// Set to have a [`Piano`] turn its profile on in its next idle, on the
+    /// test's own thread, which ticks the plugin.
+    static TURN_ON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// An instrument with a MIDI-CI identity that offers the Piano Profile, off
+/// until it turns it on itself or an initiator does, and whose processor
+/// sends [`NOTE`] in each block.
+struct Piano {
+    on: bool,
+}
 
 impl Plugin for Piano {
     const INFO: PluginInfo = PluginInfo {
@@ -64,11 +90,25 @@ impl Plugin for Piano {
     type Processor = Notes;
 
     fn new(_: (), _: Parts) -> Self {
-        Piano
+        Piano { on: false }
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Notes {
         Notes
+    }
+
+    fn idle(&mut self) {
+        if TURN_ON.replace(false) {
+            self.on = true;
+        }
+    }
+
+    fn profiles(&self, offers: &mut Vec<Offer>) {
+        offers.push(Offer::channel(PIANO, 0, 0, self.on));
+    }
+
+    fn set_profile(&mut self, change: &ProfileChange) {
+        self.on = change.on;
     }
 }
 
@@ -104,20 +144,23 @@ struct Rig {
     inputs: Inputs,
     outputs: Outputs,
     routes: Arc<Routes>,
+    /// The second that the next block plays at.
+    second: u64,
 }
 
 impl Rig {
-    /// Returns the rig, with every output read as an open device reads it,
+    /// Returns the rig, with outputs 0 to 3 read as open devices read them,
     /// the plugin's own MIDI to output 0, input 0 paired with output 0 and
-    /// input 1 with output 1, and input 2 with none.
+    /// input 1 with output 2, and input 2 with none. Nothing routes to
+    /// output 1.
     fn new() -> Rig {
         let app = Standalone::<Piano>::new();
         assert_eq!(app.activate(48_000.0, 64, Width::STEREO_OUT), Ok(()));
         let routes = Arc::new(Routes::new(true));
-        routes.set([output(0)], [(input(0), output(0)), (input(1), output(1))]);
+        routes.set([output(0)], [(input(0), output(0)), (input(1), output(2))]);
         let (inputs, reader) = inputs(1024);
         let (mut outputs, writer) = outputs(4096);
-        for index in 0..3 {
+        for index in 0..4 {
             outputs.take(index);
         }
         let plan = Plan::new(Blocks::Fixed, Signal::Silence);
@@ -131,14 +174,27 @@ impl Rig {
             inputs,
             outputs,
             routes,
+            second: 1,
         }
     }
 
     /// Plays one block, a second after the last.
-    fn play(&mut self, second: u64) {
+    fn play(&mut self) {
         let mut buffer = vec![0.0_f32; 64 * 2];
-        let at = Instant::from_nanos(second * 1_000_000_000);
+        let at = Instant::from_nanos(self.second * 1_000_000_000);
+        self.second += 1;
         self.player.play_at(&mut buffer, at);
+    }
+
+    /// Plays `packets` in from input `index`, then the tick that replies to
+    /// them, then the block that sends the replies.
+    fn exchange(&mut self, index: usize, packets: &[[u32; 4]]) {
+        for &words in packets {
+            assert!(self.inputs.push(index, Instant::from_nanos(0), words));
+        }
+        self.play();
+        self.app.tick();
+        self.play();
     }
 
     /// Returns the packets that wait in output `index`'s room.
@@ -148,11 +204,12 @@ impl Rig {
     }
 }
 
-/// Returns the MIDI-CI messages that `packets` join into.
+/// Returns the MIDI-CI messages that the SysEx in `packets` joins into.
 fn messages(packets: &[[u32; 4]]) -> Vec<Message<'static>> {
     let mut join = SysExJoin::with_room(4096);
     packets
         .iter()
+        .filter(|words| words[0] >> 28 == 0x3)
         .filter_map(|&words| {
             let whole = join.push(&Event::new(0, words)).whole?;
             let bytes: &'static [u8] = whole.data().to_vec().leak();
@@ -161,86 +218,153 @@ fn messages(packets: &[[u32; 4]]) -> Vec<Message<'static>> {
         .collect()
 }
 
-/// Returns the packets of a Discovery from `from`.
-fn discovery(from: Muid) -> Vec<[u32; 4]> {
-    let asking = Discovery {
-        identity: Identity::default(),
-        categories: Categories::PROFILES,
-        max_sysex: 4096,
-        output_path: 0,
-    };
-    let message = Message::new(
-        0,
-        Address::FunctionBlock,
-        from,
-        Muid::BROADCAST,
-        Body::Discovery(asking),
-    );
+/// Returns the packets of a message with `body` from `from` to `to`, at
+/// `address`.
+fn packets(address: Address, from: Muid, to: Muid, body: Body<'_>) -> Vec<[u32; 4]> {
     let mut bytes = Vec::new();
-    message.write(&mut bytes).expect("a message");
+    Message::new(0, address, from, to, body)
+        .write(&mut bytes)
+        .expect("a message");
     let mut packets = Vec::new();
     SysEx7::packets(0, &bytes, |words| packets.push(words));
     packets
 }
 
+/// Returns the packets of a Discovery from `from`.
+fn discovery(from: Muid) -> Vec<[u32; 4]> {
+    let initiator = Discovery {
+        identity: Identity::default(),
+        categories: Categories::PROFILES,
+        max_sysex: 4096,
+        output_path: 0,
+    };
+    packets(
+        Address::FunctionBlock,
+        from,
+        Muid::BROADCAST,
+        Body::Discovery(initiator),
+    )
+}
+
+/// Returns the initiator's MUID from 28 bits.
+fn muid(bits: u32) -> Muid {
+    Muid::new(bits).expect("28 bits")
+}
+
+/// Returns the Profile Enabled Reports among `messages`.
+fn enabled(messages: &[Message<'static>]) -> usize {
+    messages
+        .iter()
+        .filter(|message| matches!(message.body, Body::ProfileEnabled { profile: PIANO, .. }))
+        .count()
+}
+
 #[test]
-fn a_reply_goes_to_the_output_paired_with_the_input_that_asked_and_no_other() {
+fn a_reply_goes_to_the_output_paired_with_its_inquirys_input_and_no_other() {
     let mut rig = Rig::new();
-    let daw = Muid::new(0x00B0_C0DE).expect("28 bits");
-    // The Discovery comes in on input 1, and a keyboard plays on input 0.
-    for words in discovery(daw) {
-        assert!(rig.inputs.push(1, Instant::from_nanos(0), words));
-    }
+    let daw = muid(0x00B0_C0DE);
+    // A keyboard plays on input 0 while the Discovery comes in on input 1.
     assert!(
         rig.inputs
             .push(0, Instant::from_nanos(0), [0x2090_3E7F, 0, 0, 0])
     );
-    rig.play(1);
-    rig.app.tick();
-    rig.play(2);
-    let replies = messages(&rig.taken(1));
+    rig.exchange(1, &discovery(daw));
+    let replies = messages(&rig.taken(2));
     let [reply] = replies.as_slice() else {
-        panic!("one reply on output 1: {replies:?}");
+        panic!("one reply on output 2: {replies:?}");
     };
     assert_eq!(reply.destination, daw);
     assert!(
         matches!(reply.body, Body::DiscoveryReply { .. }),
         "{reply:?}"
     );
-    // Output 0 gets the plugin's notes alone, one a block, and output 2,
+    // Output 0 gets the plugin's notes alone, one a block, and output 1,
     // which nothing routes to, gets nothing.
     assert_eq!(rig.taken(0), [NOTE, NOTE]);
-    assert_eq!(rig.taken(2), Vec::<[u32; 4]>::new());
+    assert_eq!(rig.taken(1), Vec::<[u32; 4]>::new());
     assert_eq!(rig.app.faults(), 0);
+}
+
+#[test]
+fn a_reply_keeps_its_inputs_port_behind_many_messages_from_another_input() {
+    let mut rig = Rig::new();
+    let daw = muid(0x00B0_C0DF);
+    for key in 0..12_u32 {
+        let note = [0x2090_307F | key << 8, 0, 0, 0];
+        assert!(rig.inputs.push(0, Instant::from_nanos(0), note));
+    }
+    rig.exchange(1, &discovery(daw));
+    let replies = messages(&rig.taken(2));
+    assert_eq!(replies.len(), 1, "one reply on output 2: {replies:?}");
+    assert_eq!(messages(&rig.taken(0)), [], "none on input 0's output");
+    assert_eq!(rig.taken(1), Vec::<[u32; 4]>::new());
 }
 
 #[test]
 fn a_reply_to_an_input_that_pairs_with_no_output_goes_nowhere() {
     let mut rig = Rig::new();
-    for words in discovery(Muid::new(0x00FA_CADE).expect("28 bits")) {
-        assert!(rig.inputs.push(2, Instant::from_nanos(0), words));
-    }
-    rig.play(1);
-    rig.app.tick();
-    rig.play(2);
+    rig.exchange(2, &discovery(muid(0x00FA_CADE)));
     assert_eq!(rig.taken(0), [NOTE, NOTE], "the notes alone");
-    for index in [1, 2] {
+    for index in [1, 2, 3] {
         assert_eq!(rig.taken(index), Vec::<[u32; 4]>::new(), "output {index}");
     }
 }
 
 #[test]
+fn a_report_of_the_plugins_own_change_reaches_each_paired_output_once() {
+    let mut rig = Rig::new();
+    // A block marked for MIDI-CI, then a tick that reads the offers once.
+    rig.play();
+    rig.app.tick();
+    TURN_ON.set(true);
+    rig.app.tick();
+    rig.play();
+    for index in [0, 2] {
+        let reports = enabled(&messages(&rig.taken(index)));
+        assert_eq!(reports, 1, "output {index}");
+    }
+    assert_eq!(rig.taken(1), Vec::<[u32; 4]>::new());
+    assert_eq!(rig.taken(3), Vec::<[u32; 4]>::new());
+}
+
+#[test]
+fn the_report_of_one_initiators_set_profile_on_reaches_both_initiators_outputs() {
+    let mut rig = Rig::new();
+    let (first, second) = (muid(0x0044_5566), muid(0x0044_7788));
+    rig.exchange(0, &discovery(first));
+    rig.exchange(1, &discovery(second));
+    let replies = messages(&rig.taken(2));
+    let plugin = replies.first().expect("the second's reply").source;
+    rig.taken(0);
+    let set = packets(
+        Address::Channel(0),
+        second,
+        plugin,
+        Body::SetProfileOn {
+            profile: PIANO,
+            channels: 1,
+        },
+    );
+    rig.exchange(1, &set);
+    for index in [0, 2] {
+        let reports = enabled(&messages(&rig.taken(index)));
+        assert_eq!(reports, 1, "output {index}");
+    }
+    assert_eq!(rig.taken(1), Vec::<[u32; 4]>::new());
+}
+
+#[test]
 fn a_change_of_routes_takes_the_next_block() {
     let mut rig = Rig::new();
-    rig.play(1);
-    // The plugin's own MIDI moves to output 2, and no input pairs any more.
-    rig.routes.set([output(2)], []);
-    rig.play(2);
+    rig.play();
+    // The plugin's own MIDI moves to output 1, and no input pairs any more.
+    rig.routes.set([output(1)], []);
+    rig.play();
     rig.routes.clear();
-    rig.play(3);
+    rig.play();
     assert_eq!(rig.taken(0), [NOTE]);
-    assert_eq!(rig.taken(2), [NOTE]);
-    assert_eq!(rig.taken(1), Vec::<[u32; 4]>::new());
+    assert_eq!(rig.taken(1), [NOTE]);
+    assert_eq!(rig.taken(2), Vec::<[u32; 4]>::new());
 }
 
 #[test]
@@ -275,7 +399,160 @@ fn every_paired_output_is_named_once() {
     );
     let paired: Vec<usize> = routes.every_paired().map(OutputSlot::index).collect();
     assert_eq!(paired, [1, 3]);
-    let ports = [0, 5, 9, 2].map(|index| super::port(input(index)));
+}
+
+#[test]
+fn each_inputs_port_finds_the_output_that_it_pairs_with() {
+    let routes = Routes::new(true);
+    routes.set([], [(input(0), output(3)), (input(9), output(1))]);
+    let ports = [0, 9, 2].map(|index| super::port(input(index)));
     let pairs = ports.map(|port| routes.paired(port).map(OutputSlot::index));
-    assert_eq!(pairs, [Some(3), Some(3), Some(1), None]);
+    assert_eq!(pairs, [Some(3), Some(1), None]);
+}
+
+#[test]
+fn an_output_that_pairs_with_an_open_input_opens_whatever_the_filter_says() {
+    let keys = Device::for_tests("Keys", Direction::Output);
+    let refuses = |_: &Device| false;
+    let passes = |_: &Device| true;
+    let paired = [keys.id().clone()];
+    assert!(opens(&keys, false, &refuses, &paired), "for the replies");
+    assert!(!opens(&keys, true, &refuses, &[]), "not paired, not passed");
+    assert!(opens(&keys, true, &passes, &[]), "for the plugin's MIDI");
+    assert!(
+        !opens(&keys, false, &passes, &[]),
+        "a plugin that sends none"
+    );
+}
+
+#[test]
+fn an_output_open_for_the_replies_alone_gets_none_of_the_plugins_own_midi() {
+    let keys = Device::for_tests("Keys", Direction::Output);
+    let synth = Device::for_tests("Synth", Direction::Output);
+    let open = [(output(0), &keys), (output(1), &synth)];
+    let synth_only = |device: &Device| device.name() == "Synth";
+    assert_eq!(own(&open, true, &synth_only), [output(1)]);
+    assert_eq!(
+        own(&open, false, &synth_only),
+        [],
+        "a plugin that sends none"
+    );
+}
+
+#[test]
+fn each_open_input_pairs_with_the_open_output_of_its_port() {
+    let keys_in = Device::for_tests("Keys", Direction::Input);
+    let keys_out = Device::for_tests("Keys", Direction::Output);
+    let pads = Device::for_tests("Pads", Direction::Input);
+    let synth = Device::for_tests("Synth", Direction::Output);
+    let devices = [
+        keys_in.clone(),
+        pads.clone(),
+        keys_out.clone(),
+        synth.clone(),
+    ];
+    let inputs = [(input(0), &keys_in), (input(1), &pads)];
+    let outputs = [(output(0), &synth), (output(2), &keys_out)];
+    let paired = pairs(&inputs, &outputs, &devices, &[]);
+    assert_eq!(
+        paired,
+        [
+            (input(0), &keys_in, Some((output(2), &keys_out))),
+            (input(1), &pads, None),
+        ],
+        "the keyboard's output, and none for the pads"
+    );
+    // An output that isn't open, or that left, pairs with nothing.
+    let closed = pairs(&inputs, &outputs[..1], &devices, &[]);
+    assert_eq!(closed[0].2, None);
+    let departed = [(keys_out.id().clone(), SystemInstant::now())];
+    let left = pairs(&inputs, &outputs, &devices, &departed);
+    assert_eq!(left[0].2, None);
+}
+
+#[test]
+fn a_line_says_where_an_inputs_replies_go_or_that_they_go_nowhere() {
+    let keys = Device::for_tests("Keys", Direction::Input);
+    assert_eq!(
+        replies_line("Piano", &keys, Some("Keys")),
+        "Piano: MIDI-CI's replies to Keys go out to Keys"
+    );
+    assert_eq!(
+        replies_line("Piano", &keys, None),
+        "Piano: MIDI-CI's replies to Keys go nowhere, because no open output pairs with it"
+    );
+}
+
+#[test]
+fn the_line_about_an_inputs_replies_comes_once_for_each_change() {
+    let keys_in = Device::for_tests("Keys", Direction::Input);
+    let keys_out = Device::for_tests("Keys", Direction::Output);
+    let mut said = RepliesSaid::default();
+    let to_keys = [(input(0), &keys_in, Some((output(1), &keys_out)))];
+    let nowhere = [(input(0), &keys_in, None)];
+    assert_eq!(said.lines("Piano", &to_keys).len(), 1, "the first");
+    assert!(said.lines("Piano", &to_keys).is_empty(), "no change");
+    assert_eq!(said.lines("Piano", &nowhere).len(), 1, "the output left");
+    assert!(said.lines("Piano", &nowhere).is_empty(), "no change");
+    // The input closes, and opens again later with its output.
+    assert!(said.lines("Piano", &[]).is_empty());
+    assert_eq!(said.lines("Piano", &to_keys).len(), 1, "open again");
+}
+
+/// Defines a plugin like [`Piano`], with `$info` and `$identity`.
+macro_rules! plugin {
+    ($name:ident, $info:expr, $identity:expr) => {
+        struct $name;
+
+        impl Plugin for $name {
+            const INFO: PluginInfo = $info;
+            const MIDI_CI: Option<Identity> = $identity;
+            type Params = ();
+            type Processor = Notes;
+
+            fn new(_: (), _: Parts) -> Self {
+                $name
+            }
+
+            fn activate(&mut self, _: &ProcessSetup) -> Notes {
+                Notes
+            }
+        }
+    };
+}
+
+plugin!(Plain, Piano::INFO, None);
+plugin!(
+    Deaf,
+    PluginInfo {
+        midi_input: false,
+        ..Piano::INFO
+    },
+    Piano::MIDI_CI
+);
+plugin!(
+    Mute,
+    PluginInfo {
+        midi_input: false,
+        midi_output: false,
+        ..Piano::INFO
+    },
+    None
+);
+
+#[cfg(hapto_app)]
+#[test]
+fn a_plugin_with_an_identity_that_takes_midi_gets_the_apps_midi_for_midi_ci() {
+    use crate::midi::Midi;
+    use crate::routing::Filters;
+
+    let replies = |midi: Option<Midi>| midi.map(|midi| midi.routes().replies());
+    let piano = Midi::for_plugin::<Piano>(Filters::default(), None).expect("the list reads");
+    assert_eq!(replies(piano), Some(true));
+    let plain = Midi::for_plugin::<Plain>(Filters::default(), None).expect("the list reads");
+    assert_eq!(replies(plain), Some(false), "no identity");
+    let deaf = Midi::for_plugin::<Deaf>(Filters::default(), None).expect("the list reads");
+    assert_eq!(replies(deaf), Some(false), "no MIDI in");
+    let mute = Midi::for_plugin::<Mute>(Filters::default(), None).expect("the list reads");
+    assert!(mute.is_none(), "no MIDI at all");
 }

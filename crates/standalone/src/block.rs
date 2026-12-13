@@ -44,8 +44,8 @@ pub(crate) trait Render: Send + 'static {
     /// Plays `block` as [`render`](Self::render) does, and passes `sent` what
     /// the plugin sent with MIDI-CI's replies apart, each with where it goes.
     ///
-    /// The default passes all of it as the plugin's own, for a format that
-    /// hands the app no replies apart, as the dev host's formats don't.
+    /// The default passes everything that the plugin sent as its own MIDI,
+    /// with no replies apart. The dev host's formats use it.
     fn render_routed(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(Sent<'_>)) {
         self.render(block, &mut |events| sent(Sent::from(events)));
     }

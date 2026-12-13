@@ -1,21 +1,28 @@
 //! Where the player sends what the plugin sent: the outputs that the
 //! plugin's own MIDI goes to, and the output that pairs with each input, for
-//! MIDI-CI's replies.
+//! MIDI-CI's replies. The main thread works out the routes from the open
+//! devices ([`opens`], [`pairs`], [`own`]) and stores them, and the audio
+//! thread reads them each block.
 //!
-//! The main thread sets the routes as devices open and close, and the audio
-//! thread reads them each block. The routes are atomics that the main thread
-//! stores one by one, so a block that reads them meanwhile may follow some
-//! old routes and some new ones. The writer sends only to an output that a
-//! device reads, so the block's MIDI never reaches a closed device. It may
-//! reach a device that opened in a closed one's slot during that block.
+//! The routes are atomics that the main thread stores one by one, so a block
+//! that reads them meanwhile may follow some old routes and some new ones.
+//! Before the main thread closes an output, it stores routes that leave the
+//! output's slot out, and only then may another device open in that slot.
+//! So the plugin's MIDI reaches a device that opened in a closed one's slot
+//! only from a block that read the routes before they left the slot out and
+//! still writes after the new device opened, across the whole close and
+//! open.
 
 #[cfg(test)]
 mod tests;
 
 use std::sync::atomic::{AtomicU8, AtomicU16, Ordering};
+use std::time::Instant as SystemInstant;
 
 use hapto_host::standalone::{Port, ReplyTo, Sent};
-use hapto_midi_devices::{InputSlot, Instant, MAX_INPUTS, MAX_OUTPUTS, OutputSlot, OutputsWriter};
+use hapto_midi_devices::{
+    Device, DeviceId, InputSlot, Instant, MAX_INPUTS, MAX_OUTPUTS, OutputSlot, OutputsWriter,
+};
 
 // Each output slot is a bit of an `AtomicU16`.
 const _: () = assert!(MAX_OUTPUTS <= 16);
@@ -50,9 +57,10 @@ impl Routes {
         self.replies
     }
 
-    /// Sends the plugin's own MIDI to the outputs in `own`, and the replies
-    /// to each input's port to the output that `pairs` pairs it with, and to
-    /// none for an input that it leaves out. Thread: main.
+    /// Stores routes that send the plugin's own MIDI to the outputs in `own`,
+    /// and the replies to each input's port to the output that `pairs` pairs
+    /// it with, or to none for an input that `pairs` leaves out. Thread:
+    /// main.
     pub(crate) fn set(
         &self,
         own: impl IntoIterator<Item = OutputSlot>,
@@ -72,9 +80,16 @@ impl Routes {
         }
     }
 
-    /// Sends nothing, as when the devices close. Thread: main.
+    /// Stores routes that send nothing anywhere, for when the devices close.
+    /// Thread: main.
     pub(crate) fn clear(&self) {
         self.set([], []);
+    }
+
+    /// Returns whether the routes send nothing anywhere.
+    #[cfg(test)]
+    pub(crate) fn is_clear(&self) -> bool {
+        self.own().next().is_none() && self.every_paired().next().is_none()
     }
 
     /// Returns the output that pairs with the input on `port`, if one does.
@@ -100,7 +115,7 @@ impl Routes {
 
     /// Hands what a block sent to `writer`, each event due at `start` plus
     /// its frame at `rate`: each of MIDI-CI's replies to the output that
-    /// pairs with the input that its inquiry came on, a report for every
+    /// pairs with the input that its inquiry came on, a message for every
     /// device to every output that pairs with an input, and the plugin's own
     /// MIDI to its outputs. Thread: audio. Allocates nothing.
     pub(crate) fn send(
@@ -117,11 +132,15 @@ impl Routes {
                         writer.write_to(slot, start, rate, packets);
                     }
                 }
-                _ => {
+                ReplyTo::Every => {
                     for slot in self.every_paired() {
                         writer.write_to(slot, start, rate, packets);
                     }
                 }
+                // A destination that this app doesn't know goes nowhere,
+                // because any output could be a device that the message
+                // isn't meant for.
+                _ => {}
             }
         }
         for slot in self.own() {
@@ -142,4 +161,110 @@ fn slots(bits: u16) -> impl Iterator<Item = OutputSlot> {
 pub(crate) fn port(slot: InputSlot) -> Port {
     // A slot's index is below 16.
     Port(slot.index() as u8)
+}
+
+/// Returns whether the app opens `output`: for the plugin's own MIDI when the
+/// plugin `sends` MIDI and `filter` passes the output, and for MIDI-CI's
+/// replies when `paired`, the outputs that pair with the open inputs, holds
+/// it, whatever the filter says.
+pub(crate) fn opens(
+    output: &Device,
+    sends: bool,
+    filter: &dyn Fn(&Device) -> bool,
+    paired: &[DeviceId],
+) -> bool {
+    (sends && filter(output)) || paired.contains(output.id())
+}
+
+/// Returns the slots of the open `outputs` that the plugin's own MIDI goes
+/// to: those that `filter` passes, when the plugin `sends` MIDI. An output
+/// that the app opened for MIDI-CI's replies alone isn't among them.
+pub(crate) fn own(
+    outputs: &[(OutputSlot, &Device)],
+    sends: bool,
+    filter: &dyn Fn(&Device) -> bool,
+) -> Vec<OutputSlot> {
+    outputs
+        .iter()
+        .filter(|(_, device)| sends && filter(device))
+        .map(|&(slot, _)| slot)
+        .collect()
+}
+
+/// An open input, and the open output that pairs with it, if one does.
+pub(crate) type Pair<'a> = (InputSlot, &'a Device, Option<(OutputSlot, &'a Device)>);
+
+/// Returns each of the open `inputs` with the open output among `outputs`
+/// that pairs with it in `devices`, if one does.
+pub(crate) fn pairs<'a>(
+    inputs: &[(InputSlot, &'a Device)],
+    outputs: &[(OutputSlot, &'a Device)],
+    devices: &[Device],
+    departed: &[(DeviceId, SystemInstant)],
+) -> Vec<Pair<'a>> {
+    inputs
+        .iter()
+        .map(|&(slot, input)| {
+            let output = pair_of(input, devices, departed).and_then(|output| {
+                outputs
+                    .iter()
+                    .find(|(_, open)| open.id() == output.id())
+                    .copied()
+            });
+            (slot, input, output)
+        })
+        .collect()
+}
+
+/// Returns the output that `input` pairs with in `devices`, unless it is one
+/// that left and is kept out.
+pub(crate) fn pair_of<'a>(
+    input: &Device,
+    devices: &'a [Device],
+    departed: &[(DeviceId, SystemInstant)],
+) -> Option<&'a Device> {
+    input
+        .pair_among(devices)
+        .filter(|output| !departed.iter().any(|(id, _)| id == output.id()))
+}
+
+/// The output that the last line said each open input's MIDI-CI replies go
+/// to, so a line says each change once.
+#[derive(Debug, Default)]
+pub(crate) struct RepliesSaid(Vec<(DeviceId, Option<String>)>);
+
+impl RepliesSaid {
+    /// Returns a line for each input in `pairs` whose replies go to another
+    /// output than the last line said, or to one where none was said, and
+    /// keeps what it said for the inputs in `pairs` alone. `name` is the
+    /// plugin's.
+    pub(crate) fn lines(&mut self, name: &str, pairs: &[Pair<'_>]) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut said = Vec::new();
+        for &(_, input, output) in pairs {
+            let goes_to = output.map(|(_, output)| output.name().to_owned());
+            let before = self.0.iter().find(|(id, _)| id == input.id());
+            if before.is_none_or(|(_, said)| *said != goes_to) {
+                lines.push(replies_line(name, input, goes_to.as_deref()));
+            }
+            said.push((input.id().clone(), goes_to));
+        }
+        self.0 = said;
+        lines
+    }
+}
+
+/// Returns the line that says where MIDI-CI's replies to `input` go, to the
+/// output named `output`, or nowhere.
+pub(crate) fn replies_line(name: &str, input: &Device, output: Option<&str>) -> String {
+    match output {
+        Some(output) => format!(
+            "{name}: MIDI-CI's replies to {} go out to {output}",
+            input.name()
+        ),
+        None => format!(
+            "{name}: MIDI-CI's replies to {} go nowhere, because no open output pairs with it",
+            input.name()
+        ),
+    }
 }

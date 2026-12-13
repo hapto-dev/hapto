@@ -92,12 +92,7 @@ pub(crate) fn run<P: Plugin>(
     // that sends MIDI or replies to MIDI-CI its outputs, because WinMM, where
     // Windows MIDI Services doesn't share the devices, lets one app at a time
     // hold a device.
-    let (takes, sends) = (P::INFO.midi_input, P::INFO.midi_output);
-    let replies = takes && P::MIDI_CI.is_some();
-    let mut midi = (takes || sends)
-        .then(|| Midi::new(P::INFO.name, takes, sends, filters, api))
-        .transpose()?
-        .map(|midi| if replies { midi.with_midi_ci() } else { midi });
+    let mut midi = Midi::for_plugin::<P>(filters, api)?;
     if let Some(midi) = &mut midi {
         print_lines(midi);
     }

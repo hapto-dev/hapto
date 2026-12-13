@@ -157,6 +157,14 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// filter passes, none by default. The app asks a filter of each device that
 /// the system lists, now and later, and the devices that pass open as they
 /// come and close as they go, each with a line.
+///
+/// A plugin that names a MIDI-CI identity and takes MIDI replies to MIDI-CI.
+/// For it, the app also opens the output that pairs with each open input,
+/// whatever the outputs' filter says, and sends each reply to the output
+/// that pairs with the input that its inquiry came on. The plugin's own MIDI
+/// still goes only to the outputs that the filter passes. On WinMM, which
+/// lets one app at a time open a device, the app then holds each such output
+/// from other apps, such as a DAW.
 /// [`with_midi_api`](Self::with_midi_api) sets the API that the app reaches
 /// MIDI devices through, and [`with_midi_name`](Self::with_midi_name) the
 /// name that the system's MIDI tools show for the app.
@@ -247,9 +255,10 @@ impl<P: Plugin> Default for App<P> {
 }
 
 impl<P: Plugin> App<P> {
-    /// Returns `P` as an app that opens every MIDI input and no output, for
-    /// a plugin that takes or sends MIDI, and that plays through the default
-    /// audio system.
+    /// Returns `P` as an app that opens every MIDI input, for a plugin that
+    /// takes MIDI, and plays through the default audio system. It opens no
+    /// output for the plugin's own MIDI, and for a plugin that replies to
+    /// MIDI-CI the output that pairs with each open input, as [`App`] says.
     pub fn new() -> Self {
         App {
             filters: Filters::default(),
@@ -292,12 +301,15 @@ impl<P: Plugin> App<P> {
     }
 
     /// Opens the MIDI outputs that `filter` passes, for a plugin that sends
-    /// MIDI.
+    /// MIDI, and sends the plugin's own MIDI to them.
     ///
-    /// Without a filter the app opens no output, because opening every one
-    /// would loop the plugin's MIDI back to it through a virtual port that is
-    /// both an input and an output, drive gear no one asked it to, and hold
-    /// every port from other apps.
+    /// Without a filter the app sends the plugin's own MIDI to no output,
+    /// because sending it to every one would loop it back to the plugin
+    /// through a virtual port that is both an input and an output, and drive
+    /// gear that nobody chose to drive. Opening every output would also hold
+    /// every port from other apps. A plugin that replies to MIDI-CI gets the
+    /// output that pairs with each open input as well, whatever this filter
+    /// says, for the replies alone, as [`App`] says.
     ///
     /// In the dev host, the MIDI tab's switch for an output overrides this
     /// filter, and the session keeps the switch.
