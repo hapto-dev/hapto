@@ -955,9 +955,13 @@ fn model(
         || taken && (plays.is_some() || armed.is_some_and(|target| target < REMAPS.len()));
     let reads = (!hidden || is_up(&plugin_reads)).then_some(plugin_reads);
     // A shared controller reaches the plugin as itself, and then as the remap
-    // that it plays, unless that remap is its own.
+    // that it plays. A remap's own reaches it once, as the remap plays it, even
+    // while learn takes it.
     let own = plays.is_some_and(|taught| control == Control::Cc(REMAPS[taught.0].controller()));
-    if !is_shared || own {
+    if is_shared && own {
+        return vec![plugin_reads];
+    }
+    if !is_shared {
         return reads.into_iter().collect();
     }
     let copy = reads.filter(|_| plays.is_some());

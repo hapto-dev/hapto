@@ -9499,7 +9499,9 @@ that learn shares with the processor instead of taking them.
   another controller reaches the plugin as itself, followed at the same frame
   by a copy as the remap's own controller. While learn captures it, the copy is
   left out, unless it's a footswitch's release (D142). A remap on its own
-  controller, such as a pedal reversed on it, plays as before, with no copy.
+  controller, such as a pedal reversed on it, plays as before, with no copy,
+  and it plays while learn captures the controller too, where D143 would remove
+  it.
   The block's room is fixed, so when it's short, the earliest copies are
   dropped and counted, as any event that finds no room is. So a remap that gets
   a copy ends the block at its latest value, and a block with no room left
@@ -9528,7 +9530,10 @@ To confirm, the choices made beyond the owners':
   place of a rewrite that takes the controller from the plugin
 - no copy for a remap on its own controller
 - a shared message that learn captures stays in the block, and its copy is
-  left out
+  left out. A remap's own shared controller stays as the remap plays it, so a
+  reversed pedal stays reversed. The alternatives were keeping it as it came,
+  which flips a reversed pedal while a slider learns, and removing it, which
+  takes it from the profile
 - the earliest copies dropped when the block is short, so a remap that gets a
   copy ends the block at its latest value. The alternatives were dropping the
   last copies, which can leave a pedal down when its release's copy is

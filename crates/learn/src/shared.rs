@@ -35,14 +35,16 @@ use crate::parse::Message;
 ///   other.
 /// - A [`Remap`](crate::Remap)'s own controller still plays the remap after
 ///   the user teaches it another, so both controllers play it.
-/// - A message that plays a remap reaches the plugin as itself, and then as
-///   the remap's own controller, at the same frame. A remap on its own
-///   controller, such as a pedal reversed on it, plays as before. While a
-///   target is armed, a message that learn captures plays no remap unless it's
-///   a footswitch's release, as before. The block's room is fixed, so when
-///   it's short, the earliest copies are dropped and counted, as any message
-///   that finds no room is. So a remap that gets a copy ends the block at its
-///   latest value, and a block with no room left drops every copy.
+/// - A message that plays a remap on another controller reaches the plugin as
+///   itself, and then as the remap's own controller, at the same frame. While
+///   a target is armed, a message that learn captures gets no copy, unless the
+///   copy is a footswitch's release, as before. The block's room is fixed, so
+///   when it's short, the earliest copies are dropped and counted, as any
+///   message that finds no room is. So a remap that gets a copy ends the block
+///   at its latest value, and a block with no room left drops every copy.
+/// - A message of a remap on its own controller, such as a pedal reversed on
+///   it, plays the remap as before, with no copy. It plays the remap while
+///   learn captures it too.
 ///
 /// Only the channels named here change. Learn treats a shared controller on
 /// any other channel as it treats any controller.

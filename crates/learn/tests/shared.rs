@@ -193,6 +193,44 @@ fn a_pedal_reversed_on_its_own_shared_controller_is_read_once_reversed() {
 }
 
 #[test]
+fn a_pedal_reversed_on_its_own_shared_controller_stays_reversed_while_learn_captures_it() {
+    for exclusive in [false, true] {
+        let mut rig = Rig::new(1, 0.5, piano(exclusive));
+        rig.learn.set_reversed(SOFT, true).expect("a remap");
+        rig.learn.set_shared(&profile());
+        rig.learn.arm(rig.ids[0], Takes::CONTROLLER).expect("known");
+        // The pedal goes down, which the plugin reads reversed, as before
+        // the slider was armed, and which the slider learns.
+        assert_eq!(read(&mut rig, &[cc(0, 67, 0)]), [(0, 0, 67, 127)]);
+        let learned = rig.learn.poll();
+        assert!(
+            matches!(learned, Some(Learned::Mapped { .. })),
+            "exclusive: {exclusive}"
+        );
+    }
+}
+
+#[test]
+fn a_pedal_taught_its_own_shared_controller_stays_while_a_slider_learns() {
+    let mut rig = Rig::new(1, 0.5, piano(false));
+    rig.learn.set_shared(&profile());
+    // The user teaches the sustain pedal the keyboard's own pedal, which
+    // sends 64 on channel 1, so 64 plays it on channel 1 alone.
+    rig.learn.arm(SUSTAIN, Takes::CONTROLLER).expect("a remap");
+    assert_eq!(read(&mut rig, &[cc(0, 64, 127)]), [(0, 0, 64, 127)]);
+    assert!(matches!(rig.learn.poll(), Some(Learned::Mapped { .. })));
+    let own = Source {
+        control: Control::Cc(64),
+        group: Some(0),
+        channel: Some(0),
+    };
+    assert_eq!(rig.learn.mapping(SUSTAIN), Some(&Mapping::new(own)));
+    // While a slider learns, the pedal still reaches the plugin.
+    rig.learn.arm(rig.ids[0], Takes::CONTROLLER).expect("known");
+    assert_eq!(read(&mut rig, &[cc(0, 64, 127)]), [(0, 0, 64, 127)]);
+}
+
+#[test]
 fn a_shared_controller_that_plays_a_remap_plays_no_remap_while_learn_captures_it() {
     let mut rig = Rig::new(1, 0.5, piano(false));
     rig.learn.map(SUSTAIN, any_cc(11)).expect("legal");

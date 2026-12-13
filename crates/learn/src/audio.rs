@@ -259,6 +259,9 @@ impl Rules<'_, '_> {
                     (true, true) => Verdict::Copy(played),
                     (true, false) => Verdict::Keep,
                     (false, true) => Verdict::Rewrite(played),
+                    // A shared message stays while learn captures it, as its
+                    // own remap plays it, so a reversed pedal stays reversed.
+                    (false, false) if shared => Verdict::Rewrite(played),
                     (false, false) => Verdict::Remove,
                 }
             }
