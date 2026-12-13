@@ -499,7 +499,9 @@ fn the_line_about_an_inputs_replies_comes_once_for_each_change() {
     assert_eq!(said.lines("Piano", &to_keys).len(), 1, "open again");
 }
 
-/// Defines a plugin like [`Piano`], with `$info` and `$identity`.
+/// Defines a plugin like [`Piano`], with `$info` and `$identity`, for the
+/// test of the app's MIDI, which builds only where the app runs.
+#[cfg(hapto_app)]
 macro_rules! plugin {
     ($name:ident, $info:expr, $identity:expr) => {
         struct $name;
@@ -521,7 +523,9 @@ macro_rules! plugin {
     };
 }
 
+#[cfg(hapto_app)]
 plugin!(Plain, Piano::INFO, None);
+#[cfg(hapto_app)]
 plugin!(
     Deaf,
     PluginInfo {
@@ -530,6 +534,7 @@ plugin!(
     },
     Piano::MIDI_CI
 );
+#[cfg(hapto_app)]
 plugin!(
     Mute,
     PluginInfo {

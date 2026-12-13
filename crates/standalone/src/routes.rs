@@ -87,7 +87,7 @@ impl Routes {
     }
 
     /// Returns whether the routes send nothing anywhere.
-    #[cfg(test)]
+    #[cfg(all(test, hapto_app))]
     pub(crate) fn is_clear(&self) -> bool {
         self.own().next().is_none() && self.every_paired().next().is_none()
     }
