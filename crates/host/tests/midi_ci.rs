@@ -22,6 +22,8 @@
 //!   reach the processor as the first, and a reply past 4,096 bytes goes out
 //!   as a NAK.
 //! - A plugin with an identity that takes no MIDI takes no part in MIDI-CI.
+//! - A SysEx that passes the processor's own room, beside the replies' room,
+//!   goes out whole or not at all.
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
@@ -906,4 +908,67 @@ fn a_processor_sends_no_more_than_its_own_room_beside_the_replies() {
     let out = play(&host, &[]);
     assert_eq!(joined(&out).len(), 1, "the reply goes out");
     assert_eq!(notes(&out), hapto_host::MAX_EVENTS, "beside its own room");
+}
+
+/// A plugin with an identity whose processor sends two notes fewer than its
+/// own room in every block, and then a SysEx of five packets.
+struct Dump;
+
+impl Plugin for Dump {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.dump",
+        midi_output: true,
+        ..INFO
+    };
+    const MIDI_CI: Option<Identity> = IDENTITY;
+    type Params = ();
+    type Processor = Dumps;
+
+    fn new(_: (), _: Parts) -> Self {
+        Dump
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Dumps {
+        Dumps
+    }
+}
+
+struct Dumps;
+
+impl Processor for Dumps {
+    type Layout = hapto_host::layout::StereoOut;
+
+    fn process(&mut self, block: Block<'_, Self::Layout>) -> Status {
+        let mut out = block.midi_out;
+        for _ in 0..hapto_host::MAX_EVENTS - 2 {
+            out.send_packet(Event::new(0, [0x2090_3C7F, 0, 0, 0]));
+        }
+        // It fits the list, whose room holds the replies' too, and not the
+        // processor's own room.
+        let group = hapto_host::midi::Group::FIRST;
+        let data = &[0x7D; 30];
+        out.send(0, hapto_host::midi::Message::SysEx { group, data });
+        Status::Continue
+    }
+}
+
+#[test]
+fn a_sysex_that_passes_the_processor_s_own_room_goes_out_whole_or_not_at_all() {
+    let host = TestHost::<Dump>::new();
+    assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    let sysex = |out: &[HaptoPacket]| {
+        out.iter()
+            .filter(|packet| packet.words[0] >> 28 == 0x3)
+            .count()
+    };
+    let out = play(&host, &[]);
+    assert_eq!(out.len(), hapto_host::MAX_EVENTS - 2, "the notes alone");
+    assert_eq!(sysex(&out), 0, "none of the SysEx, as its end has no room");
+    play(&host, &packets(&discovery()));
+    host.idle();
+    let out = play(&host, &[]);
+    let whole = joined(&out);
+    assert_eq!(whole.len(), 1, "the reply goes out");
+    let reply = SysEx7::count(whole.first().map_or(0, Vec::len));
+    assert_eq!(sysex(&out), reply, "and no part of the processor's SysEx");
 }
