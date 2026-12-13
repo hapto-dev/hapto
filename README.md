@@ -81,7 +81,6 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo xtask wrap --max 80
 python3 scripts/check-core-deps.py
-python3 scripts/check-notices.py
 python3 scripts/check-comment-tags.py
 python3 scripts/check-decision-index.py
 cd page && npm ci && npm run typecheck && npm test
@@ -96,10 +95,5 @@ runs, and [CONTRIBUTING.md](CONTRIBUTING.md) says how a change reaches `main`.
 ## Licence
 
 MIT ([LICENSE](LICENSE)). [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES) holds the
-notices of what else a build carries, by system. Among them are a plugin's VST3
-SDK, `triple_buffer`, `tokio` and the objc2 crates on macOS; with a page, wry's
-WebView2 bindings, Microsoft's WebView2 loader and the GTK bindings of the
-page's helper on Linux; and the app's `cpal`, `winit` and the Windows MIDI
-Services bindings generated from Microsoft's metadata.
-`scripts/check-notices.py` checks that it names each crate that a build carries
-under a licence that offers no choice.
+notices of what else a build carries, by system, and `scripts/check-notices.py`
+compares the file with the crates of each build.

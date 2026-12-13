@@ -4205,10 +4205,10 @@ tracing, under MIT. On Windows and Linux it also carries audio_thread_priority,
 under MPL-2.0. On Linux it carries the bindings through which it reaches X11,
 ALSA and, with the `pipewire` feature, PipeWire, and on macOS the objc2 crates
 and `dispatch`, under MIT, which winit and cpal use to call AppKit and
-CoreAudio. A plugin's module links none of these, but for the objc2 crates that
-its exporters use on macOS too. THIRD-PARTY-NOTICES holds the others' notices
-apart from a plugin's, and nothing ships that file with an app or
-a bundle yet. Open: on Windows cpal's output stream reports none of the three
+CoreAudio. A plugin's module links none of these except the objc2 crates that
+its exporters and its page also use on macOS. THIRD-PARTY-NOTICES holds the
+others' notices apart from a plugin's, and nothing ships that file with an app
+or a bundle yet. Open: on Windows cpal's output stream reports none of the three
 kinds the app plays on after: a glitch only on an input, no change of route, and
 a refused priority as a backend error, which stops the audio until the next
 look. Open: the app can go back to cpal's own default device once a cpal release
