@@ -595,12 +595,13 @@ objc2, objc2-encode, objc2-foundation and block2 (Mads Marquart), versions
 0.6.5, 4.1.0, 0.3.2 and 0.6.2
 -------------------------------------------------------------------------------
 
-On macOS every plugin carries `objc2`, `objc2-encode` and `objc2-foundation`,
-through which the VST3 and Audio Units exporters call Objective-C and use
-Foundation's types. A plugin whose editor is a page carries them through wry
-too, and `block2` besides, for its blocks. At these versions the crates'
-`LICENSE.md` names the MIT licence without a copyright line, so the notice
-below is the one in the repository's later `LICENSE-MIT.txt`:
+On macOS a plugin that builds the VST3 or the Audio Units exporter carries
+`objc2`, `objc2-encode` and `objc2-foundation`, through which the exporters
+call Objective-C and use Foundation's types. A plugin whose editor is a page
+carries them through wry too, and `block2` besides, for its blocks. At these
+versions the crates' `LICENSE.md` names the MIT licence without a copyright
+line, so the notice below is the one in the repository's later
+`LICENSE-MIT.txt`:
 
 Copyright 2026 Mads Marquart
 
@@ -636,8 +637,8 @@ Marquart), versions 0.3.2, 0.3.2, 0.3.2, 0.3.2, 0.3.2 and 0.1.1
 
 On macOS the VST3 and Audio Units exporters call AppKit through
 `objc2-app-kit`, and `objc2-foundation` brings `objc2-core-foundation` with it,
-so every plugin carries those two. The Audio Units exporter also calls
-CoreFoundation, AudioToolbox and CoreAudio's types through
+so a plugin that builds either exporter carries those two. The Audio Units
+exporter also calls CoreFoundation, AudioToolbox and CoreAudio's types through
 `objc2-core-foundation`, `objc2-audio-toolbox` and `objc2-core-audio-types`, so
 a plugin that builds it carries the last two too. A plugin whose editor is a
 page carries `objc2-web-kit` and `objc2-exception-helper` besides, through wry.
@@ -1092,9 +1093,8 @@ objc2, objc2-encode, objc2-foundation and block2 (Mads Marquart), versions
 0.6.5, 4.1.0, 0.3.2 and 0.6.2
 -------------------------------------------------------------------------------
 
-`cpal` calls CoreAudio through these crates, so an app on macOS carries
-`block2` whether or not its plugin has a page, and the other three as every
-plugin does. Their notice is the one quoted for a plugin, above.
+`cpal` calls CoreAudio through these crates, so an app on macOS carries them
+whatever its plugin builds. Their notice is the one quoted for a plugin, above.
 
 -------------------------------------------------------------------------------
 objc2-core-midi, objc2-core-foundation, objc2-core-audio,
