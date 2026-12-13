@@ -11,13 +11,20 @@
 //! - A reply to an input that pairs with no output goes nowhere.
 //! - An output that pairs with an open input opens whatever the outputs'
 //!   filter says, and gets none of the plugin's own MIDI unless the filter
-//!   passes it.
+//!   passes it. By default every such output opens.
+//! - An output that the filter of MIDI-CI's outputs refuses doesn't open as
+//!   a pair. Its input's MIDI-CI still stays out of the processor's blocks,
+//!   and its replies, and the reports meant for every paired output, go
+//!   nowhere, even while the outputs' filter opens it for the plugin's own
+//!   MIDI.
+//! - The filter of MIDI-CI's outputs is called with a pair that appears
+//!   later.
 //! - Each input pairs with the open output of its port, and a line says
-//!   where its replies go once for each change.
+//!   where its replies go, or why they go nowhere, once for each change.
 //! - A plugin with a MIDI-CI identity that takes MIDI gets the app's MIDI
 //!   for MIDI-CI, and no other plugin does.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::time::Instant as SystemInstant;
 
@@ -34,7 +41,7 @@ use hapto_midi_devices::{
 };
 use hapto_ump::{SysEx7, SysExJoin};
 
-use super::{RepliesSaid, Routes, opens, own, pairs, replies_line};
+use super::{Paired, RepliesSaid, Routes, opens, own, pairs, pairs_to_open, replies_line};
 use crate::block::{Plan, Player};
 use crate::settings::Blocks;
 use crate::signal::Signal;
@@ -52,8 +59,8 @@ thread_local! {
 }
 
 /// An instrument with a MIDI-CI identity that offers the Piano Profile, off
-/// until it turns it on itself or an initiator does, and whose processor
-/// sends [`NOTE`] in each block.
+/// until it turns it on itself or an initiator does, whose processor is
+/// [`Notes`].
 struct Piano {
     on: bool,
 }
@@ -112,7 +119,9 @@ impl Plugin for Piano {
     }
 }
 
-/// Sends [`NOTE`] at the first frame of each block.
+/// Sends [`NOTE`] at the first frame of each block, then each SysEx7
+/// packet that it receives, so MIDI-CI that reached the processor would show
+/// among the plugin's own MIDI.
 struct Notes;
 
 impl Processor for Notes {
@@ -121,6 +130,11 @@ impl Processor for Notes {
     fn process(&mut self, block: Block<'_, StereoOut>) -> Status {
         let mut out = block.midi_out;
         out.send_packet(Event::new(0, NOTE));
+        for packet in block.midi.packets() {
+            if packet.sysex7().is_some() {
+                out.send_packet(packet);
+            }
+        }
         Status::Continue
     }
 }
@@ -453,33 +467,39 @@ fn each_open_input_pairs_with_the_open_output_of_its_port() {
     ];
     let inputs = [(input(0), &keys_in), (input(1), &pads)];
     let outputs = [(output(0), &synth), (output(2), &keys_out)];
-    let paired = pairs(&inputs, &outputs, &devices, &[]);
+    let every = |_: &Device| true;
+    let paired = pairs(&inputs, &outputs, &devices, &[], &every);
     assert_eq!(
         paired,
         [
-            (input(0), &keys_in, Some((output(2), &keys_out))),
-            (input(1), &pads, None),
+            (input(0), &keys_in, Paired::Open(output(2), &keys_out)),
+            (input(1), &pads, Paired::NoOpenOutput),
         ],
         "the keyboard's output, and none for the pads"
     );
     // An output that isn't open, or that left, pairs with nothing.
-    let closed = pairs(&inputs, &outputs[..1], &devices, &[]);
-    assert_eq!(closed[0].2, None);
+    let closed = pairs(&inputs, &outputs[..1], &devices, &[], &every);
+    assert_eq!(closed[0].2, Paired::NoOpenOutput);
     let departed = [(keys_out.id().clone(), SystemInstant::now())];
-    let left = pairs(&inputs, &outputs, &devices, &departed);
-    assert_eq!(left[0].2, None);
+    let left = pairs(&inputs, &outputs, &devices, &departed, &every);
+    assert_eq!(left[0].2, Paired::NoOpenOutput);
 }
 
 #[test]
-fn a_line_says_where_an_inputs_replies_go_or_that_they_go_nowhere() {
-    let keys = Device::for_tests("Keys", Direction::Input);
+fn a_line_says_where_an_inputs_replies_go_or_why_they_go_nowhere() {
+    let keys_in = Device::for_tests("Keys", Direction::Input);
+    let keys_out = Device::for_tests("Keys", Direction::Output);
     assert_eq!(
-        replies_line("Piano", &keys, Some("Keys")),
+        replies_line("Piano", &keys_in, Paired::Open(output(1), &keys_out)),
         "Piano: MIDI-CI's replies to Keys go out to Keys"
     );
     assert_eq!(
-        replies_line("Piano", &keys, None),
+        replies_line("Piano", &keys_in, Paired::NoOpenOutput),
         "Piano: MIDI-CI's replies to Keys go nowhere, because no open output pairs with it"
+    );
+    assert_eq!(
+        replies_line("Piano", &keys_in, Paired::Refused(&keys_out)),
+        REFUSED_LINE
     );
 }
 
@@ -488,15 +508,195 @@ fn the_line_about_an_inputs_replies_comes_once_for_each_change() {
     let keys_in = Device::for_tests("Keys", Direction::Input);
     let keys_out = Device::for_tests("Keys", Direction::Output);
     let mut said = RepliesSaid::default();
-    let to_keys = [(input(0), &keys_in, Some((output(1), &keys_out)))];
-    let nowhere = [(input(0), &keys_in, None)];
+    let to_keys = [(input(0), &keys_in, Paired::Open(output(1), &keys_out))];
+    let nowhere = [(input(0), &keys_in, Paired::NoOpenOutput)];
+    let refused = [(input(0), &keys_in, Paired::Refused(&keys_out))];
     assert_eq!(said.lines("Piano", &to_keys).len(), 1, "the first");
     assert!(said.lines("Piano", &to_keys).is_empty(), "no change");
     assert_eq!(said.lines("Piano", &nowhere).len(), 1, "the output left");
     assert!(said.lines("Piano", &nowhere).is_empty(), "no change");
+    assert_eq!(said.lines("Piano", &refused).len(), 1, "now refused");
+    assert!(said.lines("Piano", &refused).is_empty(), "no change");
     // The input closes, and opens again later with its output.
     assert!(said.lines("Piano", &[]).is_empty());
     assert_eq!(said.lines("Piano", &to_keys).len(), 1, "open again");
+}
+
+/// The line that says that MIDI-CI's replies to the keyboard go nowhere,
+/// because the filter of MIDI-CI's outputs refuses the keyboard's output.
+const REFUSED_LINE: &str = "Piano: MIDI-CI's replies to Keys go nowhere, because the filter of \
+                            MIDI-CI's outputs doesn't pass Keys, the output that pairs with it";
+
+/// A keyboard and pads, each with an input and an output of one name, and
+/// a synth with an output alone.
+struct Gear {
+    keys_in: Device,
+    keys_out: Device,
+    pads_in: Device,
+    pads_out: Device,
+    synth: Device,
+}
+
+impl Gear {
+    fn new() -> Gear {
+        Gear {
+            keys_in: Device::for_tests("Keys", Direction::Input),
+            keys_out: Device::for_tests("Keys", Direction::Output),
+            pads_in: Device::for_tests("Pads", Direction::Input),
+            pads_out: Device::for_tests("Pads", Direction::Output),
+            synth: Device::for_tests("Synth", Direction::Output),
+        }
+    }
+
+    /// Returns every device, as the system lists them.
+    fn listed(&self) -> Vec<Device> {
+        [
+            &self.keys_in,
+            &self.pads_in,
+            &self.keys_out,
+            &self.pads_out,
+            &self.synth,
+        ]
+        .map(Device::clone)
+        .to_vec()
+    }
+}
+
+/// Passes every output but the keyboard's.
+fn not_keys(device: &Device) -> bool {
+    device.name() != "Keys"
+}
+
+#[test]
+fn by_default_every_pair_opens_though_the_outputs_filter_passes_none() {
+    let gear = Gear::new();
+    let listed = gear.listed();
+    let app = crate::App::<Piano>::new();
+    let (sends_to, ci_outputs) = (&*app.filters.outputs, &*app.midi_ci_outputs.0);
+    let inputs = [&gear.keys_in, &gear.pads_in];
+    let paired = pairs_to_open(inputs, &listed, &[], ci_outputs);
+    assert_eq!(
+        paired,
+        [gear.keys_out.id().clone(), gear.pads_out.id().clone()]
+    );
+    for output in [&gear.keys_out, &gear.pads_out] {
+        assert!(opens(output, true, sends_to, &paired), "{}", output.name());
+    }
+    assert!(
+        !opens(&gear.synth, true, sends_to, &paired),
+        "no input pairs with the synth"
+    );
+    // Both pairs get MIDI-CI's replies and none of the plugin's own MIDI.
+    let open_inputs = [(input(0), &gear.keys_in), (input(1), &gear.pads_in)];
+    let open_outputs = [(output(0), &gear.keys_out), (output(1), &gear.pads_out)];
+    let pairs = pairs(&open_inputs, &open_outputs, &listed, &[], ci_outputs);
+    assert_eq!(pairs[0].2, Paired::Open(output(0), &gear.keys_out));
+    assert_eq!(pairs[1].2, Paired::Open(output(1), &gear.pads_out));
+    assert_eq!(own(&open_outputs, true, sends_to), []);
+}
+
+#[test]
+fn a_refused_pair_stays_closed_and_its_midi_ci_gets_no_reply_and_no_processor() {
+    let gear = Gear::new();
+    let listed = gear.listed();
+    // The outputs' filter passes the synth alone.
+    let synth_only = |device: &Device| device.name() == "Synth";
+    let inputs = [&gear.pads_in, &gear.keys_in];
+    let paired = pairs_to_open(inputs, &listed, &[], &not_keys);
+    assert_eq!(paired, [gear.pads_out.id().clone()]);
+    assert!(!opens(&gear.keys_out, true, &synth_only, &paired));
+    // The synth opens in slot 0 and the pads' output in slot 2.
+    let open_inputs = [(input(0), &gear.pads_in), (input(1), &gear.keys_in)];
+    let open_outputs = [(output(0), &gear.synth), (output(2), &gear.pads_out)];
+    let pairs = pairs(&open_inputs, &open_outputs, &listed, &[], &not_keys);
+    assert_eq!(pairs[1].2, Paired::Refused(&gear.keys_out));
+    let lines = RepliesSaid::default().lines("Piano", &pairs);
+    assert_eq!(
+        lines,
+        [
+            "Piano: MIDI-CI's replies to Pads go out to Pads",
+            REFUSED_LINE
+        ]
+    );
+    let mut rig = Rig::new();
+    rig.routes
+        .store(own(&open_outputs, true, &synth_only), &pairs);
+    rig.exchange(1, &discovery(muid(0x0012_3456)));
+    // The synth gets the notes alone, so the processor received none of the
+    // Discovery, and no output gets a reply.
+    assert_eq!(rig.taken(0), [NOTE, NOTE]);
+    for index in [1, 2, 3] {
+        assert_eq!(rig.taken(index), Vec::<[u32; 4]>::new(), "output {index}");
+    }
+    assert_eq!(rig.app.faults(), 0);
+}
+
+#[test]
+fn a_refused_pair_that_the_outputs_filter_opens_gets_the_plugins_midi_and_no_reply() {
+    let gear = Gear::new();
+    let listed = gear.listed();
+    // The outputs' filter passes the keyboard's output alone, and the
+    // filter of MIDI-CI's outputs every output but that one.
+    let keys_only = |device: &Device| device.name() == "Keys";
+    let inputs = [&gear.pads_in, &gear.keys_in];
+    let paired = pairs_to_open(inputs, &listed, &[], &not_keys);
+    assert!(opens(&gear.keys_out, true, &keys_only, &paired));
+    // The pads' output opens in slot 0 and the keyboard's in slot 2.
+    let open_inputs = [(input(0), &gear.pads_in), (input(1), &gear.keys_in)];
+    let open_outputs = [(output(0), &gear.pads_out), (output(2), &gear.keys_out)];
+    let pairs = pairs(&open_inputs, &open_outputs, &listed, &[], &not_keys);
+    assert_eq!(
+        pairs,
+        [
+            (
+                input(0),
+                &gear.pads_in,
+                Paired::Open(output(0), &gear.pads_out)
+            ),
+            (input(1), &gear.keys_in, Paired::Refused(&gear.keys_out)),
+        ]
+    );
+    let own = own(&open_outputs, true, &keys_only);
+    assert_eq!(own, [output(2)]);
+    let mut rig = Rig::new();
+    rig.routes.store(own, &pairs);
+    // A Discovery from the keyboard gets no reply, and the keyboard's output
+    // gets the notes alone.
+    rig.exchange(1, &discovery(muid(0x0065_4321)));
+    assert_eq!(rig.taken(2), [NOTE, NOTE]);
+    assert_eq!(rig.taken(0), Vec::<[u32; 4]>::new());
+    // A report of the plugin's own change reaches the pads' output alone.
+    TURN_ON.set(true);
+    rig.app.tick();
+    rig.play();
+    assert_eq!(enabled(&messages(&rig.taken(0))), 1);
+    assert_eq!(rig.taken(2), [NOTE], "the note alone");
+}
+
+#[test]
+fn the_filter_of_midi_ci_outputs_is_called_with_a_pair_that_appears_later() {
+    let gear = Gear::new();
+    let called = RefCell::new(Vec::new());
+    let filter = |device: &Device| {
+        called.borrow_mut().push(device.name().to_owned());
+        not_keys(device)
+    };
+    // At first the system lists the pads alone.
+    let pads = [gear.pads_in.clone(), gear.pads_out.clone()];
+    let paired = pairs_to_open([&gear.pads_in], &pads, &[], &filter);
+    assert_eq!(paired, [gear.pads_out.id().clone()]);
+    assert_eq!(*called.borrow(), ["Pads"]);
+    // The keyboard is plugged in, and its input opens.
+    let listed = gear.listed();
+    let inputs = [&gear.pads_in, &gear.keys_in];
+    called.borrow_mut().clear();
+    let paired = pairs_to_open(inputs, &listed, &[], &filter);
+    assert_eq!(paired, [gear.pads_out.id().clone()], "not the keyboard's");
+    assert_eq!(*called.borrow(), ["Pads", "Keys"], "the outputs alone");
+    let open_inputs = [(input(0), &gear.pads_in), (input(1), &gear.keys_in)];
+    let open_outputs = [(output(0), &gear.pads_out)];
+    let pairs = pairs(&open_inputs, &open_outputs, &listed, &[], &filter);
+    assert_eq!(pairs[1].2, Paired::Refused(&gear.keys_out));
 }
 
 /// Defines a plugin like [`Piano`], with `$info` and `$identity`, for the
@@ -549,15 +749,24 @@ plugin!(
 #[test]
 fn a_plugin_with_an_identity_that_takes_midi_gets_the_apps_midi_for_midi_ci() {
     use crate::midi::Midi;
-    use crate::routing::Filters;
+    use crate::routing::{Filters, MidiCiOutputs};
 
     let replies = |midi: Option<Midi>| midi.map(|midi| midi.routes().replies());
-    let piano = Midi::for_plugin::<Piano>(Filters::default(), None).expect("the list reads");
-    assert_eq!(replies(piano), Some(true));
-    let plain = Midi::for_plugin::<Plain>(Filters::default(), None).expect("the list reads");
-    assert_eq!(replies(plain), Some(false), "no identity");
-    let deaf = Midi::for_plugin::<Deaf>(Filters::default(), None).expect("the list reads");
-    assert_eq!(replies(deaf), Some(false), "no MIDI in");
-    let mute = Midi::for_plugin::<Mute>(Filters::default(), None).expect("the list reads");
-    assert!(mute.is_none(), "no MIDI at all");
+    let every = MidiCiOutputs::default;
+    let piano = Midi::for_plugin::<Piano>(Filters::default(), every(), None);
+    assert_eq!(replies(piano.expect("the list reads")), Some(true));
+    let plain = Midi::for_plugin::<Plain>(Filters::default(), every(), None);
+    assert_eq!(
+        replies(plain.expect("the list reads")),
+        Some(false),
+        "no identity"
+    );
+    let deaf = Midi::for_plugin::<Deaf>(Filters::default(), every(), None);
+    assert_eq!(
+        replies(deaf.expect("the list reads")),
+        Some(false),
+        "no MIDI in"
+    );
+    let mute = Midi::for_plugin::<Mute>(Filters::default(), every(), None);
+    assert!(mute.expect("the list reads").is_none(), "no MIDI at all");
 }

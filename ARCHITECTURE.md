@@ -191,9 +191,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   app opens the computer's MIDI inputs and outputs for a plugin that takes or
   sends MIDI (`midi.rs`), as its author's code picks them (`routing.rs`). For
   a plugin that replies to MIDI-CI, it also opens the output that pairs with
-  each open input. The main thread works out where the plugin's MIDI and each
-  MIDI-CI reply go and stores it, and the player sends them there
-  (`routes.rs`). The app keeps its saved block between runs (`session.rs`). With
+  each open input, unless the author's filter of MIDI-CI's outputs refuses
+  it. The main thread works out where the plugin's MIDI and each MIDI-CI
+  reply go and stores it, and the player sends them there (`routes.rs`).
+  The app keeps its saved block between runs (`session.rs`). With
   `--page-bindings <folder>` it writes the page's bindings, `hapto.ts`, into
   the folder and exits, for `cargo hapto` (`page_bindings.rs`). A plugin
   crate's binary

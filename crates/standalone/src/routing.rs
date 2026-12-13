@@ -40,6 +40,27 @@ impl fmt::Debug for Filters {
     }
 }
 
+/// The filter of MIDI-CI's outputs, which returns whether the app opens an
+/// output that pairs with an open input and sends MIDI-CI's replies to it,
+/// for a plugin that replies to MIDI-CI.
+///
+/// The app calls it with the output that pairs with each open input, now or
+/// later.
+pub(crate) struct MidiCiOutputs(pub(crate) Filter);
+
+impl Default for MidiCiOutputs {
+    /// Every output.
+    fn default() -> MidiCiOutputs {
+        MidiCiOutputs(Arc::new(|_| true))
+    }
+}
+
+impl fmt::Debug for MidiCiOutputs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("MidiCiOutputs").finish_non_exhaustive()
+    }
+}
+
 /// Returns the devices to open and close in one direction after the list
 /// changes.
 ///

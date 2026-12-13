@@ -80,7 +80,7 @@ use std::process::ExitCode;
 use hapto_host::Plugin;
 pub use hapto_midi_devices::{Device, DeviceId, Direction, MidiApi};
 
-use crate::routing::Filters;
+use crate::routing::{Filters, MidiCiOutputs};
 
 /// Runs `P` standalone, as a binary's `main`, reading the command line, until
 /// its window closes. Returns the exit code: failure, with the reason
@@ -154,17 +154,20 @@ pub fn main<P: Plugin>() -> ExitCode {
 ///
 /// A plugin that takes MIDI reads the inputs that a filter passes, every
 /// one by default, and a plugin that sends MIDI sends to the outputs that a
-/// filter passes, none by default. The app asks a filter of each device that
-/// the system lists, now and later, and the devices that pass open as they
-/// come and close as they go, each with a line.
+/// filter passes, none by default. The app calls each filter with each
+/// device that the system lists, now and later, and the devices that pass
+/// open as they come and close as they go, each with a line.
 ///
 /// A plugin that names a MIDI-CI identity and takes MIDI replies to MIDI-CI.
 /// For it, the app also opens the output that pairs with each open input,
 /// whatever the outputs' filter says, and sends each reply to the output
-/// that pairs with the input that its inquiry came on. The plugin's own MIDI
-/// still goes only to the outputs that the filter passes. On WinMM, which
-/// lets one app at a time open a device, the app then holds each such output
-/// from other apps, such as a DAW.
+/// that pairs with the input that its inquiry came on. On WinMM, which lets
+/// one app at a time open a device, the app then holds each such output from
+/// other apps, such as a DAW. A third filter,
+/// [`with_midi_ci_outputs`](Self::with_midi_ci_outputs), can refuse such an
+/// output, and passes every one by default. The plugin's own MIDI goes only
+/// to the outputs that the outputs' filter passes.
+///
 /// [`with_midi_api`](Self::with_midi_api) sets the API that the app reaches
 /// MIDI devices through, and [`with_midi_name`](Self::with_midi_name) the
 /// name that the system's MIDI tools show for the app.
@@ -231,6 +234,7 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// ```
 pub struct App<P: Plugin> {
     filters: Filters,
+    midi_ci_outputs: MidiCiOutputs,
     audio: Option<String>,
     midi_api: Option<MidiApi>,
     midi_name: Option<String>,
@@ -262,6 +266,7 @@ impl<P: Plugin> App<P> {
     pub fn new() -> Self {
         App {
             filters: Filters::default(),
+            midi_ci_outputs: MidiCiOutputs::default(),
             audio: None,
             midi_api: None,
             midi_name: None,
@@ -307,9 +312,13 @@ impl<P: Plugin> App<P> {
     /// because sending it to every one would loop it back to the plugin
     /// through a virtual port that is both an input and an output, and drive
     /// gear that nobody chose to drive. Opening every output would also hold
-    /// every port from other apps. A plugin that replies to MIDI-CI gets the
-    /// output that pairs with each open input as well, whatever this filter
-    /// says, for the replies alone, as [`App`] says.
+    /// every port from other apps.
+    ///
+    /// This filter decides only where the plugin's own MIDI goes. For a
+    /// plugin that replies to MIDI-CI, the app also opens the output that
+    /// pairs with each open input, whatever this filter says, and
+    /// [`with_midi_ci_outputs`](Self::with_midi_ci_outputs) decides which of
+    /// those outputs open and get MIDI-CI's replies.
     ///
     /// In the dev host, the MIDI tab's switch for an output overrides this
     /// filter, and the session keeps the switch.
@@ -319,6 +328,91 @@ impl<P: Plugin> App<P> {
         filter: impl Fn(&Device) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.filters.outputs = std::sync::Arc::new(filter);
+        self
+    }
+
+    /// Opens the output that pairs with an open input, and sends MIDI-CI's
+    /// replies to it, only if `filter` passes the output, for a plugin that
+    /// replies to MIDI-CI.
+    ///
+    /// Without this filter the app opens every such output, so MIDI-CI works
+    /// with every device that has an input and an output. The app calls the
+    /// filter with the output that pairs with each open input, as it calls
+    /// the other filters, now and for each device that appears later.
+    ///
+    /// Refuse an output that should stay free for other apps, such as a
+    /// DAW's port on WinMM, which lets one app at a time open a device. An
+    /// input whose paired output the filter refuses is treated as one with no
+    /// open paired output. Its MIDI-CI still doesn't reach the plugin's
+    /// processor, its replies go nowhere, and a line on the terminal says
+    /// why. An output that [`with_midi_outputs`](Self::with_midi_outputs)
+    /// passes still opens and gets the plugin's own MIDI, but none of
+    /// MIDI-CI's replies.
+    ///
+    /// The dev host opens no output for MIDI-CI's replies, so it doesn't
+    /// call this filter.
+    ///
+    /// # Examples
+    ///
+    /// A plugin crate's `src/bin/standalone.rs`, which reads every input and
+    /// replies to MIDI-CI on one keyboard's output alone, so the app holds no
+    /// other output from other apps:
+    ///
+    /// ```no_run
+    /// # use hapto_host::ci::Identity;
+    /// # use hapto_host::layout::StereoOut;
+    /// # use hapto_host::{
+    /// #     AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    /// # };
+    /// # use hapto_params::{Declarer, Params};
+    /// # #[derive(Clone)]
+    /// # struct NoParams;
+    /// # impl Params for NoParams {
+    /// #     fn declare(_: &mut Declarer) -> Self {
+    /// #         NoParams
+    /// #     }
+    /// # }
+    /// # struct Silent;
+    /// # impl Processor for Silent {
+    /// #     type Layout = StereoOut;
+    /// #     fn process(&mut self, _: Block<'_, StereoOut>) -> Status {
+    /// #         Status::Continue
+    /// #     }
+    /// # }
+    /// # struct MyPlugin;
+    /// # impl Plugin for MyPlugin {
+    /// #     const INFO: PluginInfo = PluginInfo {
+    /// #         name: "My Plugin", vendor: "Me", url: "", email: "", description: "",
+    /// #         version: "0.1.0", id: "com.example.my-plugin", vst3_class_id: [0; 16],
+    /// #         au_codes: AuCodes { subtype: *b"mypl", manufacturer: *b"Exmp" },
+    /// #         category: Category::Instrument, features: &[], layouts: &[],
+    /// #         midi_input: true, midi_output: false, midi_groups: 1,
+    /// #         note_controllers: &[],
+    /// #     };
+    /// #     const MIDI_CI: Option<Identity> = Some(Identity {
+    /// #         manufacturer: [0x7D, 0, 0], family: 1, model: 1, revision: [0, 1, 0, 0],
+    /// #     });
+    /// #     type Params = NoParams;
+    /// #     type Processor = Silent;
+    /// #     fn new(_: NoParams, _: Parts) -> Self {
+    /// #         MyPlugin
+    /// #     }
+    /// #     fn activate(&mut self, _: &ProcessSetup) -> Silent {
+    /// #         Silent
+    /// #     }
+    /// # }
+    /// fn main() -> std::process::ExitCode {
+    ///     hapto_standalone::App::<MyPlugin>::new()
+    ///         .with_midi_ci_outputs(|device| device.name().contains("Xkey"))
+    ///         .run()
+    /// }
+    /// ```
+    #[must_use]
+    pub fn with_midi_ci_outputs(
+        mut self,
+        filter: impl Fn(&Device) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.midi_ci_outputs.0 = std::sync::Arc::new(filter);
         self
     }
 
@@ -381,7 +475,7 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
         #[cfg(not(hapto_dev_host))]
         anyhow::bail!("--host needs hapto-standalone's dev-host feature");
     }
-    app::run::<P>(&options, app.filters, app.midi_api)
+    app::run::<P>(&options, app.filters, app.midi_ci_outputs, app.midi_api)
 }
 
 #[cfg(not(hapto_app))]

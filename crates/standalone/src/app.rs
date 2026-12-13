@@ -25,7 +25,7 @@ use crate::block::{Plan, Player};
 use crate::device::{self, Answer, AudioSystem, LOOK, Look, Output, Playing, answer, say_once};
 use crate::midi::Midi;
 use crate::options::Options;
-use crate::routing::Filters;
+use crate::routing::{Filters, MidiCiOutputs};
 use crate::session::Session;
 use crate::settings::Blocks;
 use crate::signal::Signal;
@@ -60,7 +60,8 @@ pub(crate) enum Wake {
 }
 
 /// Runs `P` standalone until its window closes, opening the MIDI devices
-/// that `filters` pass, through `api` where it names one.
+/// that `filters` pass, and for MIDI-CI's replies the paired outputs that
+/// `ci_outputs` passes, through `api` where it names one.
 ///
 /// # Errors
 ///
@@ -69,6 +70,7 @@ pub(crate) enum Wake {
 pub(crate) fn run<P: Plugin>(
     options: &Options,
     filters: Filters,
+    ci_outputs: MidiCiOutputs,
     api: Option<MidiApi>,
 ) -> Result<ExitCode> {
     #[cfg(target_os = "linux")]
@@ -92,7 +94,7 @@ pub(crate) fn run<P: Plugin>(
     // that sends MIDI or replies to MIDI-CI its outputs, because WinMM, where
     // Windows MIDI Services doesn't share the devices, lets one app at a time
     // hold a device.
-    let mut midi = Midi::for_plugin::<P>(filters, api)?;
+    let mut midi = Midi::for_plugin::<P>(filters, ci_outputs, api)?;
     if let Some(midi) = &mut midi {
         print_lines(midi);
     }

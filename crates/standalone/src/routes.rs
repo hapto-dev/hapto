@@ -1,8 +1,13 @@
 //! Where the player sends what the plugin sent: the outputs that the
 //! plugin's own MIDI goes to, and the output that pairs with each input, for
 //! MIDI-CI's replies. The main thread works out the routes from the open
-//! devices ([`opens`], [`pairs`], [`own`]) and stores them, and the audio
-//! thread reads them each block.
+//! devices ([`pairs_to_open`], [`opens`], [`pairs`], [`own`]) and stores them
+//! ([`Routes::store`]), and the audio thread reads them each block.
+//!
+//! Two of the author's filters decide them. The outputs' filter decides
+//! which outputs get the plugin's own MIDI, and the filter of MIDI-CI's
+//! outputs decides which outputs that pair with open inputs get MIDI-CI's
+//! replies. The app opens each output that either filter passes.
 //!
 //! The routes are atomics that the main thread stores one by one, so a block
 //! that reads them meanwhile may follow some old routes and some new ones.
@@ -78,6 +83,17 @@ impl Routes {
         for (pair, slot) in self.pairs.iter().zip(paired) {
             pair.store(slot, Ordering::Relaxed);
         }
+    }
+
+    /// Stores routes that send the plugin's own MIDI to the outputs in `own`,
+    /// and the replies to each input in `pairs` to its open output, or to
+    /// none for an input whose replies go nowhere. Thread: main.
+    pub(crate) fn store(&self, own: Vec<OutputSlot>, pairs: &[Pair<'_>]) {
+        let pairs = pairs.iter().filter_map(|&(input, _, paired)| match paired {
+            Paired::Open(output, _) => Some((input, output)),
+            Paired::Refused(_) | Paired::NoOpenOutput => None,
+        });
+        self.set(own, pairs);
     }
 
     /// Stores routes that send nothing anywhere, for when the devices close.
@@ -163,10 +179,32 @@ pub(crate) fn port(slot: InputSlot) -> Port {
     Port(slot.index() as u8)
 }
 
+/// Returns the outputs that the app opens as pairs of the open `inputs`,
+/// for MIDI-CI's replies: the output that pairs with each in `devices`,
+/// unless it left and is kept out, or `ci_outputs`, the author's filter of
+/// MIDI-CI's outputs, doesn't pass it.
+///
+/// The filter is called only for an output that pairs with an open input,
+/// each time the main thread follows the devices, so it is called for a
+/// device that appears later too.
+pub(crate) fn pairs_to_open<'a>(
+    inputs: impl IntoIterator<Item = &'a Device>,
+    devices: &[Device],
+    departed: &[(DeviceId, SystemInstant)],
+    ci_outputs: &dyn Fn(&Device) -> bool,
+) -> Vec<DeviceId> {
+    inputs
+        .into_iter()
+        .filter_map(|input| pair_of(input, devices, departed))
+        .filter(|output| ci_outputs(output))
+        .map(|output| output.id().clone())
+        .collect()
+}
+
 /// Returns whether the app opens `output`: for the plugin's own MIDI when the
-/// plugin `sends` MIDI and `filter` passes the output, and for MIDI-CI's
-/// replies when `paired`, the outputs that pair with the open inputs, holds
-/// it, whatever the filter says.
+/// plugin `sends` MIDI and `filter`, the outputs' filter, passes the output,
+/// and for MIDI-CI's replies when `paired`, which [`pairs_to_open`] returns,
+/// holds it, whatever the outputs' filter says.
 pub(crate) fn opens(
     output: &Device,
     sends: bool,
@@ -191,27 +229,50 @@ pub(crate) fn own(
         .collect()
 }
 
-/// An open input, and the open output that pairs with it, if one does.
-pub(crate) type Pair<'a> = (InputSlot, &'a Device, Option<(OutputSlot, &'a Device)>);
+/// Where MIDI-CI's replies to an open input go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Paired<'a> {
+    /// To the open output that pairs with the input.
+    Open(OutputSlot, &'a Device),
+    /// Nowhere, because the filter of MIDI-CI's outputs doesn't pass the
+    /// output that pairs with the input, whether or not that output is open.
+    Refused(&'a Device),
+    /// Nowhere, because no open output pairs with the input.
+    NoOpenOutput,
+}
 
-/// Returns each of the open `inputs` with the open output among `outputs`
-/// that pairs with it in `devices`, if one does.
+/// An open input, and where its MIDI-CI replies go.
+pub(crate) type Pair<'a> = (InputSlot, &'a Device, Paired<'a>);
+
+/// Returns each of the open `inputs` with where its MIDI-CI replies go: to
+/// the open output among `outputs` that pairs with it in `devices`, unless
+/// `ci_outputs`, the author's filter of MIDI-CI's outputs, doesn't pass that
+/// output.
+///
+/// An output that the filter refuses gets no replies even while it is open
+/// for the plugin's own MIDI, because the outputs' filter decides only where
+/// that MIDI goes.
 pub(crate) fn pairs<'a>(
     inputs: &[(InputSlot, &'a Device)],
     outputs: &[(OutputSlot, &'a Device)],
-    devices: &[Device],
+    devices: &'a [Device],
     departed: &[(DeviceId, SystemInstant)],
+    ci_outputs: &dyn Fn(&Device) -> bool,
 ) -> Vec<Pair<'a>> {
     inputs
         .iter()
         .map(|&(slot, input)| {
-            let output = pair_of(input, devices, departed).and_then(|output| {
-                outputs
+            let paired = match pair_of(input, devices, departed) {
+                None => Paired::NoOpenOutput,
+                Some(output) if !ci_outputs(output) => Paired::Refused(output),
+                Some(output) => outputs
                     .iter()
                     .find(|(_, open)| open.id() == output.id())
-                    .copied()
-            });
-            (slot, input, output)
+                    .map_or(Paired::NoOpenOutput, |&(slot, open)| {
+                        Paired::Open(slot, open)
+                    }),
+            };
+            (slot, input, paired)
         })
         .collect()
 }
@@ -228,43 +289,48 @@ pub(crate) fn pair_of<'a>(
         .filter(|output| !departed.iter().any(|(id, _)| id == output.id()))
 }
 
-/// The output that the last line said each open input's MIDI-CI replies go
-/// to, so a line says each change once.
+/// The line that last said where each open input's MIDI-CI replies go, so a
+/// line says each change once.
 #[derive(Debug, Default)]
-pub(crate) struct RepliesSaid(Vec<(DeviceId, Option<String>)>);
+pub(crate) struct RepliesSaid(Vec<(DeviceId, String)>);
 
 impl RepliesSaid {
-    /// Returns a line for each input in `pairs` whose replies go to another
-    /// output than the last line said, or to one where none was said, and
-    /// keeps what it said for the inputs in `pairs` alone. `name` is the
-    /// plugin's.
+    /// Returns a line for each input in `pairs` whose line differs from the
+    /// last one said for it, or that has none yet, so each change of where
+    /// its replies go, or of why they go nowhere, is said once. It keeps the
+    /// lines of the inputs in `pairs` alone. `name` is the plugin's.
     pub(crate) fn lines(&mut self, name: &str, pairs: &[Pair<'_>]) -> Vec<String> {
         let mut lines = Vec::new();
         let mut said = Vec::new();
-        for &(_, input, output) in pairs {
-            let goes_to = output.map(|(_, output)| output.name().to_owned());
+        for &(_, input, paired) in pairs {
+            let line = replies_line(name, input, paired);
             let before = self.0.iter().find(|(id, _)| id == input.id());
-            if before.is_none_or(|(_, said)| *said != goes_to) {
-                lines.push(replies_line(name, input, goes_to.as_deref()));
+            if before.is_none_or(|(_, said)| *said != line) {
+                lines.push(line.clone());
             }
-            said.push((input.id().clone(), goes_to));
+            said.push((input.id().clone(), line));
         }
         self.0 = said;
         lines
     }
 }
 
-/// Returns the line that says where MIDI-CI's replies to `input` go, to the
-/// output named `output`, or nowhere.
-pub(crate) fn replies_line(name: &str, input: &Device, output: Option<&str>) -> String {
-    match output {
-        Some(output) => format!(
-            "{name}: MIDI-CI's replies to {} go out to {output}",
-            input.name()
+/// Returns the line that says where MIDI-CI's replies to `input` go, as
+/// `paired` says: to its open output, or nowhere, and why.
+pub(crate) fn replies_line(name: &str, input: &Device, paired: Paired<'_>) -> String {
+    let input = input.name();
+    match paired {
+        Paired::Open(_, output) => format!(
+            "{name}: MIDI-CI's replies to {input} go out to {}",
+            output.name()
         ),
-        None => format!(
-            "{name}: MIDI-CI's replies to {} go nowhere, because no open output pairs with it",
-            input.name()
+        Paired::Refused(output) => format!(
+            "{name}: MIDI-CI's replies to {input} go nowhere, because the filter of MIDI-CI's \
+             outputs doesn't pass {}, the output that pairs with it",
+            output.name()
+        ),
+        Paired::NoOpenOutput => format!(
+            "{name}: MIDI-CI's replies to {input} go nowhere, because no open output pairs with it"
         ),
     }
 }

@@ -437,6 +437,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   output that pairs with the input that the inquiry came on, and each message
   to the broadcast MUID, such as a report that a profile turned on, to every
   paired output. A line says where each input's replies go.
+- `hapto_standalone::App::with_midi_ci_outputs` takes a filter of the
+  outputs that pair with open inputs, which passes every one by default. The
+  app doesn't open an output that the filter refuses as a pair, and sends it
+  none of MIDI-CI's replies, even when the outputs' filter opens it for the
+  plugin's own MIDI. The input's MIDI-CI still doesn't reach the processor,
+  and the line says why its replies go nowhere.
 - The standalone exporter can reply to MIDI-CI for an app with several MIDI
   ports. `StandaloneBlock::with_midi_ci` names the port of each packet and
   turns the engine's replies on, and `StandaloneAudio::process_routed` passes
