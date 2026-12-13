@@ -1078,6 +1078,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/faults.rs`: module, `report_refused_declarations`, `report_unticked_parts`
 - `crates/host/src/cabi/test_host.rs`: `cabi_test_host`, `BoundTestHost`, `Table::test_host`
 - test `crates/cli/template/tests/juce_settings.rs.tmpl`: `the_c_interface_makes_an_instance`
+- test `crates/cli/template/effect/tests/plugin.rs.tmpl`: `the_c_interface_makes_an_instance`
+- test `crates/cli/template/instrument/tests/plugin.rs.tmpl`: `the_c_interface_makes_an_instance`
 - `crates/host/src/parts.rs`: module, `Parts`, `Parts::for_plugin`, `Parts::undo`, `Parts::midi_learn`, `Parts::learn`, `Ticked`, `Ticked::tick`, `Driver`, `Driver::of`, `Driver::tick`, `Driver::learn_audio`, `Driver::has_work`
 - `crates/host/src/state/run_time.rs`: `RunTimeSaved::is_empty`
 - `crates/host/src/plugin.rs`: `Plugin`, `Plugin::Params`, `Plugin::new`, `Plugin::activate`, `Plugin::idle`, `Processor::process`
