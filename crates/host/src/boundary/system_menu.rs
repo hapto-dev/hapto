@@ -509,13 +509,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "pops up a real menu, which takes the focus from the app in front, so it runs only with --ignored"]
+    #[ignore = "pops up a real menu, which takes the focus from the app in front"]
     fn the_system_menu_returns_the_id_of_the_item_chosen_in_a_submenu() {
         assert_eq!(press_in_menu(&[DOWN, DOWN, RIGHT, DOWN, RETURN]), ["c"]);
     }
 
     #[test]
-    #[ignore = "pops up a real menu, which takes the focus from the app in front, so it runs only with --ignored"]
+    #[ignore = "pops up a real menu, which takes the focus from the app in front"]
     fn an_item_after_a_submenu_is_numbered_past_the_submenu_s_items() {
         assert_eq!(press_in_menu(&[DOWN, DOWN, DOWN, RETURN]), ["d"]);
     }
@@ -528,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "pops up a real menu, which takes the focus from the app in front, so it runs only with --ignored"]
+    #[ignore = "pops up a real menu, which takes the focus from the app in front"]
     fn a_system_menu_closed_without_a_choice_chooses_nothing() {
         assert_eq!(press_in_menu(&[ESCAPE]), Vec::<String>::new());
     }

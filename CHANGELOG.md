@@ -23,9 +23,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   also opens outputs that the outputs' filter leaves closed, which the entry
   on MIDI-CI in the standalone app describes under Added.
 - A default `cargo test` on Windows no longer pops up the system's menu, which
-  took the focus from the app in front. `hapto-host`'s tests of the menu are
-  ignored, and CI's full run runs them on Windows. Run them by hand with
-  `cargo test -p hapto-host --all-features --lib system_menu -- --ignored`.
+  took the focus from the app in front. The three `hapto-host` tests that pop
+  it up are ignored, and CI's full run runs them on Windows. Run them by hand
+  with `cargo test -p hapto-host --all-features --lib system_menu -- --ignored`.
 - `hapto_params::HostEventDrain` has `tick`, which an exporter calls once per
   main-thread tick, after `drain`, to end the relay's bursts, and `end_bursts`,
   which ends them at once. `drain` may run more often.
