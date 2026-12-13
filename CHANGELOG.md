@@ -650,14 +650,14 @@ Nothing is released yet. Not built: the CLAP exporter.
   mappings, as a profile such as the Piano Profile requires. It names them, by
   group and channel, in `Plugin::shared_controllers`, which adds them to a
   `hapto_learn::SharedControllers` and names none by default. The engine reads
-  it at creation and at each tick, so the list can follow a profile as it
+  the list at creation and at each tick, so it can follow a profile as it
   turns on and off. A shared controller stays in the block while it moves a
-  mapping, even an exclusive one, and while learn captures it. A remap's own
-  shared controller still plays the remap beside the one that the user taught
-  it, and a shared controller that plays a remap is followed by a copy as the
-  remap's own controller. `Learn::set_shared` sets the list without the
-  engine, and `Driver::read_shared_controllers` reads a plugin's in a test with
-  no host.
+  mapping, even while learn is exclusive, and while learn captures it. A
+  remap's own shared controller still plays the remap beside the one that the
+  user taught it, and a shared controller that plays a remap on another
+  controller is followed by a copy as the remap's own controller, so it plays
+  both. `Learn::set_shared` sets the list without the engine, and
+  `Driver::read_shared_controllers` reads a plugin's in a test with no host.
 - `useParam` and `useRemap` have `cancelLearning`, which stops learn waiting for
   a controller and keeps the present one. Choosing Learn in a parameter's menu
   while it's checked does the same.

@@ -52,7 +52,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
 - `crates/learn`: MIDI learn and the audio thread's dispatch table. Its
   capture and dispatch words are packed by `field.rs`, the controllers a plugin
   reserves are in `reservation.rs`, those that the user may replace with others
-  are in `remap.rs`, and the section it saves is `mappings/session.rs`.
+  are in `remap.rs`, those that it shares with the plugin are in `shared.rs`,
+  and the section it saves is `mappings/session.rs`.
 - `crates/ump`: Universal MIDI Packets, the event list MIDI travels in, and
   MIDI 2.0's channel voice messages, which everything above the exporters
   reads (`voice.rs`). An exporter translates MIDI 1.0's (`midi1.rs`) up on the
@@ -309,8 +310,10 @@ Read these in order to change what happens to a block.
    on its `Config::exclusive`, and rewrites those of a controller that the
    user taught to one of the plugin's [remaps](docs/glossary.md#remap). It
    keeps the plugin's [shared controllers](docs/glossary.md#shared-controller)
-   in the block whatever it does with them. What
-   the plugin sent through its `MidiSender`s then goes ahead of the block's
+   in the block whatever it does with them, and after a shared one that plays
+   a remap on another controller, it adds a copy as the remap's own
+   controller, so learn can add events to the block as well as remove them.
+   What the plugin sent through its `MidiSender`s then goes ahead of the block's
    MIDI, so learn never reads it. The block's MIDI is then decoded once into
    the activation's `MidiList` (`crates/midi`), and `pieces` calls
    `Processor::process` with a `Block` (`crates/host/src/audio.rs`) in

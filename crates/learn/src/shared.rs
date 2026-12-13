@@ -19,29 +19,35 @@ use hapto_midi::{Channel, Group};
 use crate::Control;
 use crate::parse::Message;
 
-/// The control changes that learn shares with the plugin on a channel of a
-/// group, so that they reach the plugin whatever the user has learned.
+/// The control changes that learn shares with the plugin on the channels of
+/// the groups that it names, so that they reach the plugin whatever the user
+/// has learned.
 ///
 /// A MIDI-CI profile can require a plugin to respond to some controllers,
 /// such as the Piano Profile's sustain pedal (64), while the user's mappings
-/// use them too. Learn normally takes a controller that it uses out of the
-/// block. A shared controller stays in the block, and learn still does what
-/// it does with it:
+/// use them too. Learn takes a controller that it uses out of the block in
+/// some cases, such as a mapped one while
+/// [`Config::exclusive`](crate::Config::exclusive) is on, one that it captures
+/// while a remap is armed, and a remap's own controller once the user has
+/// taught the remap another. A shared controller stays in the block, and learn
+/// still does what it does with it:
 ///
 /// - A message that drives a target moves the target, and the plugin reads it
-///   too, even while [`Config::exclusive`](crate::Config::exclusive) is on.
+///   too, even while learn is exclusive.
 /// - A message that learn captures while a target is armed stays too. Learn
 ///   still captures it, so the user can learn a shared controller as any
 ///   other.
 /// - A [`Remap`](crate::Remap)'s own controller still plays the remap after
 ///   the user teaches it another, so both controllers play it.
 /// - A message that plays a remap on another controller reaches the plugin as
-///   itself, and then as the remap's own controller, at the same frame. While
-///   a target is armed, a message that learn captures gets no copy, unless the
-///   copy is a footswitch's release, as before. The block's room is fixed, so
-///   when it's short, the earliest copies are dropped and counted, as any
-///   message that finds no room is. So a remap that gets a copy ends the block
-///   at its latest value, and a block with no room left drops every copy.
+///   itself, and then as the remap's own controller, at the same frame. So an
+///   expression pedal (11) that the user teaches to the sustain pedal still
+///   moves the expression too. While a target is armed, a message that learn
+///   captures gets no copy, unless the copy is a footswitch's release, as
+///   before. The block's room is fixed, so when it's short, the earliest
+///   copies are dropped and counted, as any message that finds no room is. So
+///   a remap that gets a copy ends the block at its latest value, and a block
+///   with no room left drops every copy.
 /// - A message of a remap on its own controller, such as a pedal reversed on
 ///   it, plays the remap as before, with no copy. It plays the remap while
 ///   learn captures it too.
@@ -51,9 +57,12 @@ use crate::parse::Message;
 ///
 /// A plugin on `hapto-host` names them in `Plugin::shared_controllers`, which
 /// the engine reads at each tick, so the list can follow a profile as it turns
-/// on and off. Elsewhere [`Learn::set_shared`](crate::Learn::set_shared) sets
-/// it. Nothing is shared by default, and a list that shares nothing costs the
-/// audio thread nothing.
+/// on and off. There the engine's read at the next tick replaces a list that
+/// the plugin sets itself. Elsewhere
+/// [`Learn::set_shared`](crate::Learn::set_shared) sets it. Nothing is shared
+/// by default. With an empty list, learn's audio side takes the same early
+/// return as before, and where it goes on to remove or rewrite messages, each
+/// message gets one more check, which finds the list empty.
 ///
 /// # Examples
 ///
@@ -90,8 +99,9 @@ pub struct SharedControllers {
 }
 
 impl SharedControllers {
-    /// Creates a list that shares nothing. The [`SharedControllers`] example
-    /// fills one.
+    /// Creates a list that shares nothing.
+    ///
+    /// The [`SharedControllers`] example fills one.
     pub const fn new() -> Self {
         SharedControllers {
             channels: Vec::new(),

@@ -465,8 +465,8 @@ registers its key.
 
 A control change on a channel of a group that learn shares with the plugin
 instead of taking it, so that it reaches the processor whatever the user has
-learned, as a profile may require. A mapping on it still moves, and a
-[remap](#remap) whose own controller it is still plays
+learned, as a profile may require. The target that it's mapped to still
+moves, and a [remap](#remap) whose own controller it is still plays
 ([`SharedControllers`](../crates/learn/src/shared.rs)). A plugin names them in
 `Plugin::shared_controllers`.
 

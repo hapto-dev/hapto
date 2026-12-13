@@ -14,8 +14,8 @@
 //!   The plugin reads every packet too, unless [`Config::exclusive`] is on,
 //!   which removes those that learn used. It reads a controller that the user
 //!   taught to a [`Remap`], such as its sustain pedal, as the pedal's own.
-//!   [`SharedControllers`] name controllers that stay in the block whatever
-//!   learn does with them, such as those that a profile requires.
+//!   [`SharedControllers`] names the controllers that stay in the block
+//!   whatever learn does with them, such as those that a profile requires.
 //! - [`Learn::poll`], once per UI [tick][glossary-tick], commits a captured
 //!   controller and writes every other [`Target`] the plugin registers, one
 //!   gesture per [burst][glossary-burst].

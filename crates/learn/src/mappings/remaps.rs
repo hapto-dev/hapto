@@ -147,10 +147,10 @@ impl Learn {
 
     /// The other targets that can't have their controller while `target` has
     /// `source`, because one message could reach both, and one of the two is a
-    /// remap. A remap shares its own controller with any target that isn't a
+    /// remap. A remap's own controller may also drive any target that isn't a
     /// remap, unless learn is exclusive.
     pub(super) fn clashing(&self, target: TargetId, source: Source) -> Vec<TargetId> {
-        let shares = |remap: Remap, source: Source| {
+        let doubles = |remap: Remap, source: Source| {
             let own = Control::Cc(remap.controller());
             source.control == own && !self.config.exclusive
         };
@@ -164,7 +164,7 @@ impl Learn {
             return remaps
                 .filter(|(remap, _, mapping)| {
                     mapping.is_some_and(|mapping| {
-                        !shares(*remap, mapping.source) && mapping.source.overlaps(&source)
+                        !doubles(*remap, mapping.source) && mapping.source.overlaps(&source)
                     })
                 })
                 .map(|(_, target, _)| target)
@@ -173,8 +173,8 @@ impl Learn {
         let mappings = self.mappings.iter();
         mappings
             .filter(|&(&other, mapping)| {
-                let shared = shares(remap, source) && !matches!(other, TargetId::Remap(_));
-                other != target && !shared && mapping.source.overlaps(&source)
+                let doubled = doubles(remap, source) && !matches!(other, TargetId::Remap(_));
+                other != target && !doubled && mapping.source.overlaps(&source)
             })
             .map(|(&other, _)| other)
             .collect()

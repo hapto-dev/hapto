@@ -100,7 +100,8 @@ impl LearnAudio {
     ///   leaves every other message unchanged.
     /// - Keeps the controllers that the plugin shares
     ///   ([`SharedControllers`](crate::SharedControllers)), and adds the
-    ///   remap's own controller after a shared one that plays a remap.
+    ///   remap's own controller after a shared one that plays a remap on
+    ///   another controller.
     ///
     /// Learn reads only MIDI 2.0, so MIDI 1.0 must go through
     /// [`Upgrade`](hapto_ump::Upgrade) first, as the exporters' engine does.

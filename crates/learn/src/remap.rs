@@ -50,7 +50,9 @@ use crate::{Control, Curve, Mapping, Source, TargetId};
 ///
 /// A controller that the plugin shares
 /// ([`SharedControllers`](crate::SharedControllers)) stays in the block on
-/// its channels, whichever remap it plays or is the own controller of.
+/// its channels, whichever remap it plays or is the own controller of. So
+/// there a controller that the user taught to a remap also reaches the plugin
+/// as itself, and two swapped pedals each play both remaps.
 ///
 /// A pedal that's down while its controller changes stays down in the plugin
 /// until the new controller moves.

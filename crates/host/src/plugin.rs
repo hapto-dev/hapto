@@ -610,10 +610,10 @@ pub trait Plugin: Sized + 'static {
     }
 
     /// Adds to `shared` the controllers that MIDI learn shares with the
-    /// processor now, so that they reach it whatever the user has learned, as
-    /// [`SharedControllers`] says. By default none.
+    /// processor now, so that they reach it whatever the user has learned.
     ///
-    /// A profile may require a plugin to respond to some controllers on its
+    /// By default none. [`SharedControllers`] says what sharing does. A
+    /// profile may require a plugin to respond to some controllers on its
     /// channels, as the Piano Profile does to the sustain pedal (64), so a
     /// plugin names those while the profile is on. It needs no
     /// [`MIDI_CI`](Self::MIDI_CI) identity to share them.
@@ -623,10 +623,13 @@ pub trait Plugin: Sized + 'static {
     /// parts have learn on ([`Parts::midi_learn`]). A Set Profile On or Off
     /// therefore changes the list in its own tick, and the next block shares
     /// what the tick read. `shared` keeps its room from tick to tick, so a
-    /// tick that finds the list unchanged allocates nothing. A panic here at a
-    /// tick is a fault, and learn keeps what it shared before. A test with no
+    /// tick that finds the list unchanged allocates nothing. A test with no
     /// host reads them with the [`Driver`](crate::Driver)'s
-    /// `read_shared_controllers`, as the example does.
+    /// `read_shared_controllers`, as the first example does.
+    ///
+    /// A panic here at creation fails the instance's creation, as a panic in
+    /// [`new`](Self::new) does. A panic at a tick is a fault, and learn keeps
+    /// what it shared before.
     ///
     /// Thread: main.
     ///
@@ -713,6 +716,52 @@ pub trait Plugin: Sized + 'static {
     /// driver.read_shared_controllers(&piano);
     /// assert_eq!(sustain(&driver), Some(false));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// A plugin whose profile can play on several channels, or on a whole
+    /// group, shares the profile's controllers on each channel of each offer
+    /// that is on, which it keeps for [`profiles`](Self::profiles):
+    ///
+    /// ```
+    /// use hapto_host::ci::{Address, Offer, ProfileId};
+    /// use hapto_host::midi::{Channel, Group};
+    /// use hapto_learn::SharedControllers;
+    ///
+    /// /// Shares `controllers` on each channel of each offer that is on.
+    /// fn share_where_on(offers: &[Offer], controllers: &[u8], shared: &mut SharedControllers) {
+    ///     for offer in offers.iter().filter(|offer| offer.on) {
+    ///         let channels = match offer.address {
+    ///             // The manager channel and the channels after it.
+    ///             Address::Channel(first) => {
+    ///                 let count = u8::try_from(offer.channels).unwrap_or(16);
+    ///                 first..first.saturating_add(count).min(16)
+    ///             }
+    ///             Address::Group => 0..16,
+    ///             // This plugin offers no profile on its function block.
+    ///             Address::FunctionBlock => continue,
+    ///         };
+    ///         let group = Group::from_wire(offer.group);
+    ///         for channel in channels.map(Channel::from_wire) {
+    ///             shared.share(group, channel, controllers.iter().copied());
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let piano = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+    /// let offers = [
+    ///     Offer { channels: 2, max_channels: 16, ..Offer::channel(piano, 0, 3, true) },
+    ///     Offer::group(piano, 1, true),
+    ///     Offer::channel(piano, 0, 9, false),
+    /// ];
+    /// let mut shared = SharedControllers::new();
+    /// share_where_on(&offers, &[64, 66, 67], &mut shared);
+    ///
+    /// // Channels 4 and 5 of group 1, every channel of group 2, and not
+    /// // channel 10 of group 1, whose profile is off.
+    /// assert!(shared.contains(Group::FIRST, Channel::number(5), 64));
+    /// assert!(!shared.contains(Group::FIRST, Channel::number(6), 64));
+    /// assert!(shared.contains(Group::number(2), Channel::number(16), 66));
+    /// assert!(!shared.contains(Group::FIRST, Channel::number(10), 67));
     /// ```
     fn shared_controllers(&self, shared: &mut SharedControllers) {
         let _ = shared;

@@ -545,13 +545,16 @@ impl Learn {
     }
 
     /// Shares `shared` with the plugin from the next block on, in place of
-    /// what was shared before, as [`SharedControllers`] says. Nothing is
-    /// shared until it's called.
+    /// what was shared before.
     ///
-    /// A list equal to the one held changes nothing, so a caller may set it
-    /// at each tick. Under `hapto-host`'s exporters, the engine sets it at
-    /// creation and at each tick from `Plugin::shared_controllers`, so a
-    /// plugin there names the controllers in that method.
+    /// [`SharedControllers`] says what sharing does, and nothing is shared
+    /// until this is called. A list that differs from the one held is
+    /// published at once with a new table, and an equal one changes nothing,
+    /// so a caller may set it at each tick. Under `hapto-host`'s exporters,
+    /// the engine sets it at creation and at each tick from
+    /// `Plugin::shared_controllers`, so a plugin there names the controllers
+    /// in that method, and a list that it sets here lasts until the next
+    /// tick.
     ///
     /// Thread: any but audio.
     ///

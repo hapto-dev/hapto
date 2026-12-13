@@ -179,7 +179,7 @@ comments never cite an id: they state the reason in words, and
 | D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
 | D141 | [How does a plugin give its processor something large that a worker thread loaded, such as a sample, while the processor plays? (D9, D127)](#d141-values-that-the-plugin-hands-its-processor) | Through a `Handoff<T>`, which `Parts::handoff` returns. Its `send` hands over a value from any thread but audio, and each activation's processor takes the newest from a `HandoffReceiver<T>` of its own, which it plays through `&mut T`. The audio thread never drops a value, and Hapto frees one that was replaced at the next tick. A value outlives the activation, unless the plugin clears it. | to confirm |
 | D142 | [Can a plugin keep a learned controller out of the MIDI that it reads? (L5)](#d142-a-learned-controller-and-the-plugins-midi) | Yes, with `Config::exclusive`, which is off by default. Before the processor reads a block, learn then removes each message that a mapping matches, and each that it captures while a target is armed. A note-off still reaches the processor, and so do a footswitch that comes up to 0, a channel mode message and a controller that the plugin shares (D155). | to confirm |
-| D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, and the newer mapping wins. The plugin's shared controllers stay in the block (D155). | to confirm |
+| D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, unless the plugin shares it, and the newer mapping wins. The plugin's shared controllers stay in the block (D155). | to confirm |
 | D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. | to confirm |
 | D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the profile modules, and the responder, the initiator and the conformance suite for management and Profile Configuration are built, and Property Exchange and Process Inquiry are not. | to confirm |
@@ -187,7 +187,7 @@ comments never cite an id: they state the reason in words, and
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
 | D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses unless a profile that the plugin offers claims it (D154), before the pool's proxies, so a host that reads the list can send it to the parameter at full resolution. An RPN through the grid still reaches the plugin's MIDI at 14 bits and leaves the parameter. A bank or an index past 127, the null function, MPE's bipolar pressure and third dimension, an empty key, a plugin without MIDI input, a controller declared twice and two controllers on one parameter fail the build, and a key that names no parameter builds no instance. Open: no host has been checked to send a registered controller to a listed parameter. | to confirm |
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
-| D155 | [Which controllers can a plugin keep working beside the user's learned mappings, as a profile requires? (D142, D143, D147)](#d155-controllers-that-learn-shares) | Those that `Plugin::shared_controllers` names, by group and channel, which the engine reads at creation and at each tick, so the list follows a profile as it turns on and off. A shared message moves its mapping and stays in the block, a remap whose own controller is shared plays from both controllers, and a shared message that plays a remap on another controller is followed by a copy as that remap. Capture and mapping are as before, and the list is empty by default. | to confirm |
+| D155 | [Which controllers can a plugin keep working beside the user's learned mappings, as a profile requires? (D142, D143, D147)](#d155-controllers-that-learn-shares) | Those that `Plugin::shared_controllers` names, by group and channel, which the engine reads at creation and at each tick, so the list follows a profile as it turns on and off. A shared message moves its target and stays in the block, a remap whose own controller is shared plays from both controllers, and a shared message that plays a remap on another controller is followed by a copy as that remap, so a shared controller taught to a pedal plays both. Learn captures and maps a shared message as it does any other, and the list is empty by default. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
@@ -8372,18 +8372,21 @@ reads 64 whichever controller the pedal sends.
 - **The taught controller.** Learn rewrites each of its messages into the
   remap's own controller, at the same frame, on the same group and channel. With
   no curve, the 32 bits of the value stay as they are. A fine NRPN waits for its
-  low byte, as it does for a parameter. A controller that the plugin shares
-  stays as itself, and the rewrite follows it as a copy (D155).
+  low byte, as it does for a parameter. Where the plugin shares a controller
+  that plays a remap on another controller, the controller stays as itself,
+  and the rewrite follows it as a copy (D155).
 - **The remap's own controller.** Learn removes it on the groups and channels
   that the mapping listens to, and leaves it alone on the others and where the
   plugin shares it (D155). If the user taught it to another remap, it plays
-  that one, so two pedals can swap.
+  that one, so two pedals can swap. Where the plugin shares both controllers,
+  each also reaches the plugin as itself, so each pedal plays both remaps.
 - **One thing at a time.** A controller that the user taught to a remap does
-  nothing else, and the newer mapping wins. Mapping a remap unmaps every other
-  target that one of its messages could reach, and mapping any other target
-  unmaps a remap in the same way. Until the user teaches the remap another
-  controller, its own one may drive other targets too, unless learn is exclusive
-  (D142).
+  nothing else, except where the plugin shares it, where it also reaches the
+  plugin as itself (D155). The newer mapping wins. Mapping a remap unmaps
+  every other target that one of its messages could reach, and mapping any
+  other target unmaps a remap in the same way. Until the user teaches the remap
+  another controller, its own one may drive other targets too, unless learn is
+  exclusive (D142).
 - **A loaded project.** The remaps' entries land after the other entries, in the
   order of their keys, so a clash ends the same way whatever the order in the
   file. A parameter made at run time is mapped after them. An entry that learn
@@ -8393,7 +8396,8 @@ reads 64 whichever controller the pedal sends.
   captures, because the plugin would otherwise play it as what it was before.
   While anything is armed, it also removes each captured message that plays a
   remap. The armed target may take that controller, and the plugin would then
-  never read the release.
+  never read the release. A controller that the plugin shares stays in both
+  cases (D155).
 - **A pedal's release.** D142's rule holds for what the plugin would read, so a
   remap on a footswitch's controller, 64 to 69, comes up in the plugin as its
   pedal teaches, whichever controller plays it and whichever way round. The own
@@ -9468,44 +9472,57 @@ Open:
 **Question and C++ Seam.** Which controllers can a plugin keep working beside
 the user's learned mappings, as a profile requires? (D142, D143, D147) A MIDI-CI
 profile can require a receiver to respond to some controllers whatever the user
-has learned. The Piano Profile requires the sustain pedal (64), and the common
-rules for profiles reset controllers 7, 11, 64, 66, 67, 72 and 74 to their
-usual destinations when a profile turns on. An exclusive learn removed a mapped
-controller (D142), and a remap removed its own controller where its mapping
-listens (D143), so the user's mappings took these controllers from the profile.
-Not applicable to the C++ Seam.
+has learned. The Piano Profile requires the sustain pedal (64), and it names
+six more controllers: the volume (7), the expression (11), the sostenuto and
+soft pedals (66 and 67), the release time (72) and the brightness (74). The
+common rules for profiles reset the destinations of the controllers that a
+profile uses when it turns on. An exclusive learn removed a mapped controller
+(D142), and a remap removed its own controller where its mapping listens
+(D143), so the user's mappings took these controllers from the profile. Not
+applicable to the C++ Seam.
 
 **Rust.** Through `Plugin::shared_controllers`, which adds to a
 `hapto_learn::SharedControllers` the control changes, by group and channel,
-that learn shares with the processor instead of taking them.
+that learn shares with the processor instead of taking them. The shared
+controllers always reach the processor on their channels, and a user's mapping
+adds a second way in.
 
 - **The list.** The engine reads it at creation and at each tick, after the
   plugin's idle and MIDI-CI's part of the tick, for a plugin whose parts have
-  learn on. `Learn::set_shared` publishes it with the next table when it
-  changed, so it crosses to the audio thread in learn's triple buffer, as the
+  learn on. When it changed, `Learn::set_shared` publishes a new table with it
+  at once, so it crosses to the audio thread in learn's triple buffer, as the
   mappings do, and the first block after the tick shares what the tick read.
-  It's empty by default, a plugin without learn is never asked for it, and an
-  empty list costs the audio thread nothing. A project doesn't save it,
-  because it follows the plugin's state.
+  It's empty by default, and the engine never calls `shared_controllers` on a
+  plugin without learn. With an empty list, learn's audio side takes the same
+  early return as before, and where it goes on to remove or rewrite messages,
+  each message gets one more check, which finds the list empty. A project
+  doesn't save the list, because it follows the plugin's state.
 - **A mapping.** A shared message moves its target and stays in the block,
   even while learn is exclusive.
-- **Capture.** Learn captures a shared message as any other, so learning one is
-  never refused, and the message stays in the block while learn captures it.
+- **Capture.** Learn captures a shared message as any other, so sharing a
+  controller never stops the user from learning it, and the message stays in
+  the block while learn captures it.
 - **A remap's own controller.** A remap whose own controller is shared keeps it
   on the shared channels, so its own controller and the one that the user
   taught both play it, and the last one to move wins. D143's rule that the own
-  controller is removed even at 0 doesn't hold there.
-- **A controller that plays a remap.** A shared message that plays a remap on
-  another controller reaches the plugin as itself, followed at the same frame
-  by a copy as the remap's own controller. While learn captures it, the copy is
-  left out, unless it's a footswitch's release (D142). A remap on its own
+  controller is removed even at 0 doesn't hold there. A remap on its own
   controller, such as a pedal reversed on it, plays as before, with no copy,
   and it plays while learn captures the controller too, where D143 would remove
   it.
-  The block's room is fixed, so when it's short, the earliest copies are
-  dropped and counted, as any event that finds no room is. So a remap that gets
-  a copy ends the block at its latest value, and a block with no room left
-  drops every copy.
+- **A controller that plays a remap.** A shared message that plays a remap on
+  another controller reaches the plugin as itself, followed at the same frame
+  by a copy as the remap's own controller. While learn captures it, the copy is
+  left out, unless it's a footswitch's release (D142). The block's room is
+  fixed, so when it's short, the earliest copies are dropped and counted, as
+  any event that finds no room is. So a remap that gets a copy ends the block
+  at its latest value, and a block with no room left drops every copy.
+- **A shared controller taught to a remap.** It does both, as itself and as the
+  remap:
+  - The expression pedal (11) taught to the sustain pedal also moves the
+    expression, so a piano is silent while that pedal is up.
+  - A pedal that sends 64 reversed, taught to the soft pedal reversed, lifts
+    the dampers while it's up, because the profile reads 64 as it comes.
+  - Two pedals swapped on shared controllers each play both remaps.
 - **Everything else.** Only the named channels change. Notes, NRPNs and the
   controllers of other channels are as before.
 - **A test with no host.** `Driver::read_shared_controllers` reads a plugin's
@@ -9513,21 +9530,36 @@ that learn shares with the processor instead of taking them.
 
 Open:
 
-- Whether a parameter's learn menu, and a remap's state on the page, say that
-  a shared controller also reaches the plugin. `Learn::played_by` returns no
-  controller for a remap whose own controller another target took, though that
-  controller still plays the remap on the shared channels.
-- A copy can take the room that the MIDI that the plugin sends to its own
-  processor (D136) would use later in the block.
+- How a parameter's learn menu, and a remap's state on the page, warn the user.
+  A plugin should warn when the user teaches one of its shared controllers,
+  because the controller still reaches the processor as itself, as the cases
+  above show. `Learn::played_by` returns no controller for a remap whose own
+  controller another target took, though that controller still plays the remap
+  on the shared channels.
+- In an exclusive learn, a slider that the user teaches a reversed pedal's own
+  shared controller takes the controller from the remap, which is then no
+  longer reversed (D143). The profile then reads the pedal unreversed, so a
+  sustain pedal reversed on 64 lifts the dampers while it's up.
+- The engine adds the MIDI that the plugin sends to its own processor (D136) to
+  the block's list after learn runs. So a copy can take the room that one of
+  those messages needed, and that message is then dropped.
 
-To confirm, the choices made beyond the owners':
+To confirm, each chosen by one owner:
+
+- that a piano's mappings share the profile's controllers instead of taking
+  them, that a plugin names the controllers, that the list is empty by
+  default, and that a plugin that names none writes and pays nothing for it
+- the copy of a shared controller that plays a remap on another controller, in
+  place of a rewrite that takes the controller from the plugin, so that a
+  shared controller taught to a remap does both, as the cases above show. One
+  owner chose it on 2026-12-13 with those cases in view
+
+To confirm, the choices made beyond the owner's:
 
 - `Plugin::shared_controllers`, read at each tick as the profiles are, in place
   of a field of the offer or a handle that the plugin writes to
 - control changes alone, each on one group and channel, with no "any" group or
   channel
-- the copy of a shared controller that plays a remap on another controller, in
-  place of a rewrite that takes the controller from the plugin
 - no copy for a remap on its own controller
 - a shared message that learn captures stays in the block, and its copy is
   left out. A remap's own shared controller stays as the remap plays it, so a
@@ -9541,7 +9573,8 @@ To confirm, the choices made beyond the owners':
   host's MIDI
 - `Driver::read_shared_controllers` for a test with no host
 - a panic in `shared_controllers` at a tick, a fault that leaves the list as it
-  was
+  was, and at creation, one that fails the instance's creation, as a panic in
+  `new` does
 
 **Alternatives.** A field of `Offer` would tie the list to MIDI-CI, which a
 plugin without an identity has no part in. A handle that the plugin writes to

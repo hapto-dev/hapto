@@ -696,9 +696,12 @@ impl Parts {
 /// [`call`](Self::call), reads what their channels sent with
 /// [`messages`](Self::messages), runs what the plugin's handles sent with
 /// [`run_posted`](Self::run_posted), and takes what its MIDI senders sent with
-/// [`sent_midi`](Self::sent_midi). It keeps what the parts' tick needs for as
-/// long as it lives, as the engine's driver does for the instance's life, so
-/// the parts are ticked after the plugin drops them. Clones share that state.
+/// [`sent_midi`](Self::sent_midi). A test of a plugin that shares
+/// controllers with learn reads them after each idle with
+/// [`read_shared_controllers`](Self::read_shared_controllers), as the engine
+/// does. The driver keeps what the parts' tick needs for as long as it lives,
+/// as the engine's driver does for the instance's life, so the parts are
+/// ticked after the plugin drops them. Clones share that state.
 ///
 /// # Examples
 ///
@@ -1143,10 +1146,11 @@ impl Driver {
     }
 
     /// Reads the controllers that `plugin` shares with learn
-    /// ([`Plugin::shared_controllers`]) and hands them to learn, as the
-    /// engine does at creation and after each of the plugin's idles. It does
-    /// nothing while learn is off, and hands learn nothing while the plugin
-    /// holds the guard that [`Parts::learn`] returns.
+    /// ([`Plugin::shared_controllers`]) and hands them to learn.
+    ///
+    /// The engine does so at creation and after each of the plugin's idles.
+    /// It does nothing while learn is off, and hands learn nothing while the
+    /// plugin holds the guard that [`Parts::learn`] returns.
     ///
     /// It is for a test with no host, which calls it after the plugin's
     /// [`idle`](Plugin::idle), as the engine does. The next block that the

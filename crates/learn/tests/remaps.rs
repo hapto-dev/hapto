@@ -873,11 +873,13 @@ type Taught = (usize, Source, bool);
 
 /// The mappings after `taught` is mapped to what `mappings` hold: the target's
 /// own goes, and so does each that could hear one of its messages, where the
-/// two are remaps, or where one is a remap that won't share the controller.
+/// two are remaps, or where one is a remap whose own controller can't drive
+/// another target too.
 fn teach(mappings: &mut Vec<Taught>, taught: Taught, exclusive: bool) {
     let (target, source, _) = taught;
-    // Whether a target shares `source`'s controller with one of another kind.
-    let shares = |target: usize| match REMAPS.get(target) {
+    // Whether `source`'s controller may drive the target and one of another
+    // kind too.
+    let doubles = |target: usize| match REMAPS.get(target) {
         Some(remap) => !exclusive && source.control == Control::Cc(remap.controller()),
         None => true,
     };
@@ -888,8 +890,8 @@ fn teach(mappings: &mut Vec<Taught>, taught: Taught, exclusive: bool) {
             && could_meet(source.group, theirs.group)
             && could_meet(source.channel, theirs.channel);
         let both = is_remap(target) && is_remap(*other);
-        let share = !both && shares(target) && shares(*other);
-        *other != target && (!meet || share)
+        let doubled = !both && doubles(target) && doubles(*other);
+        *other != target && (!meet || doubled)
     });
     mappings.push(taught);
 }
