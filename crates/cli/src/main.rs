@@ -45,9 +45,13 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+/// The command's version, which `build.rs` writes: the crate's, and in a
+/// Hapto checkout the commit that the command was built from.
+const VERSION: &str = env!("HAPTO_CLI_VERSION");
+
 /// The plugin author's command for a Hapto plugin crate, from any workspace.
 #[derive(Debug, Parser)]
-#[command(name = "cargo hapto", bin_name = "cargo hapto", version)]
+#[command(name = "cargo hapto", bin_name = "cargo hapto", version = VERSION)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

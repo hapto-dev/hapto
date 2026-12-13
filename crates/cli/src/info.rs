@@ -80,10 +80,7 @@ const XKBCOMMON_X11: &str = "libxkbcommon-x11.so.0";
 pub(crate) fn run() -> Result<()> {
     let system = System::of(OS);
     let lines = check(system, &ThisMachine);
-    println!(
-        "cargo-hapto {} on {OS} ({ARCH})\n",
-        env!("CARGO_PKG_VERSION")
-    );
+    println!("cargo-hapto {} on {OS} ({ARCH})\n", crate::VERSION);
     println!("{}", report(&lines, system));
     println!("{}", outcome(&lines)?);
     Ok(())
