@@ -13,7 +13,9 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 - In the standalone app, the processor of a plugin that names a MIDI-CI
   identity and takes MIDI no longer receives MIDI-CI from the app's devices,
-  because the engine replies to it for the plugin.
+  because the engine replies to it for the plugin. For such a plugin the app
+  also opens outputs that the outputs' filter leaves closed, which the entry
+  on MIDI-CI in the standalone app describes under Added.
 - `hapto_params::HostEventDrain` has `tick`, which an exporter calls once per
   main-thread tick, after `drain`, to end the relay's bursts, and `end_bursts`,
   which ends them at once. `drain` may run more often.
@@ -416,9 +418,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   the plugin, lists its profiles with buttons to turn each on and off and to
   read its channels, runs the conformance suite from a thread of its own, and
   logs its messages and the plugin's replies, decoded. None of the plugin's
-  MIDI-CI goes to the computer's devices until the app pairs each input with
-  its output. The C header gains `HAPTO_MIDI_CI_EVENTS`, the most packets
-  that MIDI-CI's replies take in `midi_out` beside `HAPTO_MAX_EVENTS`. The
+  MIDI-CI goes to the computer's devices until the dev host sends each reply
+  to the output paired with its input, as the app does. The C header gains
+  `HAPTO_MIDI_CI_EVENTS`, the most packets that MIDI-CI's replies take in
+  `midi_out` beside `HAPTO_MAX_EVENTS`. The
   dev host and the JUCE adapter now give `midi_out` room for both. A caller
   of the C interface that sets `HAPTO_MIDI_CI` gives `midi_out` room for
   `HAPTO_MIDI_CI_EVENTS` packets beside the room for the plugin's own MIDI.

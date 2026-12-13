@@ -158,7 +158,9 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// device that the system lists, now and later, and the devices that pass
 /// open as they come and close as they go, each with a line.
 ///
-/// A plugin that names a MIDI-CI identity and takes MIDI replies to MIDI-CI.
+/// A plugin that names a MIDI-CI identity and takes MIDI replies to MIDI-CI,
+/// and its processor reads none of the MIDI-CI that the devices send on
+/// the first group.
 /// For it, the app also opens the output that pairs with each open input,
 /// whatever the outputs' filter says, and sends each reply to the output
 /// that pairs with the input that its inquiry came on. On WinMM, which lets

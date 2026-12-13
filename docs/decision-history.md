@@ -154,22 +154,21 @@ docs, tests and style, found:
 - The responder still acts on a message from an input with no paired output,
   such as a Set Profile On, though its reply goes nowhere. MIDI-CI requires
   each such input to be paired. Recorded with that choice, to confirm.
-- A processor can send past the room that its activation gave it, beside the
-  replies' room. The change under review that holds a processor to its own
-  room covers it once merged, and an Open records it until then.
+- A processor could send past the room that its activation gave it, beside
+  the replies' room. The engine holds a processor to its own room in every
+  host (D148), which covers the app too.
 - A reply can end a SysEx of the plugin's own that spans two blocks, and an
   Invalidate MUID renews the plugin's MUID without telling other ports. Both
   are recorded as Open.
 - The pairing rules' gaps on CoreMIDI, for a loopback bus and for WinMM's
   port order are recorded as Open, and pairing by CoreMIDI's entity is on the
   list to confirm.
-- Eighteen of 54 deliberately broken versions of the code passed every test.
-  New tests catch most of them: the runs of note-offs that a full block owed
-  or a loss ended, the slot that a device opens in, a port whose two
-  directions have different names, messages in a block of no frames, an
-  unmarked block after one with replies, a report that reaches each paired
-  output, a reply behind another input's notes, a plugin that replies and
-  sends no MIDI, and which plugins get the app's MIDI for MIDI-CI.
+- The tests left gaps, which new tests close: the runs of note-offs that a
+  full block owed or a loss ended, the slot that a device opens in, a port
+  whose two directions have different names, messages in a block of no
+  frames, an unmarked block after one with replies, a report that reaches
+  each paired output, a reply behind another input's notes, a plugin that
+  replies and sends no MIDI, and which plugins get the app's MIDI for MIDI-CI.
 - The names `pair_in` and `read_from` became `pair_among` and
   `read_with_slots`, and the docs lost claims that the code didn't keep and
   sentences that personified it.
@@ -185,14 +184,12 @@ output.
 Two choices about that filter were made in the implementation, and are to
 confirm. Its name is `App::with_midi_ci_outputs`, and it takes the output
 alone. An output that it refuses gets no replies even while the outputs'
-filter opens it for the plugin's own MIDI. The owner's request said that such
-an output would still get replies, and asked the implementation to check that
-in the code and to choose. A filter that only kept refused pairs closed
-would have sent them replies, because the routes sent replies to any open
-paired output. The implementation chose to have the filter decide where the
-replies go, as the outputs' filter decides where the plugin's own MIDI goes,
-so that an author can keep MIDI-CI off an output that gets the plugin's notes,
-and a refused pair is treated the same whether or not its output is open.
+filter opens it for the plugin's own MIDI. A filter that only kept refused
+pairs closed would have sent them replies, because the routes sent replies to
+any open paired output. So the filter decides where the replies go, as the
+outputs' filter decides where the plugin's own MIDI goes. An author can then
+keep MIDI-CI off an output that gets the plugin's notes, and a refused pair
+is treated the same whether or not its output is open.
 
 ### D30. An NRPN data entry with only its high byte
 

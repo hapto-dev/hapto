@@ -64,7 +64,8 @@ impl InputSlot {
 ///
 /// [`OutputsWriter::write_to`](crate::OutputsWriter::write_to) sends to the
 /// device in one slot, and [`Outputs::slot`](crate::Outputs::slot) finds the
-/// slot of an open device. A device keeps its slot while it is open.
+/// slot of an open device. A device keeps its slot while it is open, and the
+/// next device to open may take the slot once it closes.
 ///
 /// # Examples
 ///

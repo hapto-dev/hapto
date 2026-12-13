@@ -211,8 +211,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   plugin's SysEx out, and runs `hapto-ci`'s conformance suite from a thread
   of its own. It works for a plugin hosted through the C interface, and for
   one hosted as VST3 it says why it sends nothing. None of the plugin's
-  MIDI-CI goes to the computer's devices until the app pairs each input with
-  its output.
+  MIDI-CI goes to the computer's devices until the dev host sends each reply
+  to the output paired with its input, as the app does.
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved

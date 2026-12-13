@@ -357,6 +357,9 @@ impl OutputsWriter {
     /// device starts to read between two calls gets the second call's MIDI
     /// and not the first's.
     ///
+    /// A slot with no open device takes nothing, and nothing is counted as
+    /// dropped.
+    ///
     /// Thread: audio. Allocates nothing, and wakes the output if it handed it
     /// MIDI.
     ///

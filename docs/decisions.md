@@ -739,12 +739,9 @@ plugin's MIDI-CI to the computer's devices. So the tab reads every reply,
 and a device that asks the plugin gets none, though the plugin acts on what
 the device sent. Not built yet:
 
-- the dev host's routing of the replies. Its C interface's test host sets
-  `HAPTO_MIDI_CI`, so the engine replies in-band, and the dev host sends the
-  replies to every open output. It opens no paired output, so it doesn't call
-  the filter of MIDI-CI's outputs. Its MIDI-CI tab (D148), which isn't merged
-  yet, will keep them off the devices until the dev host routes them as the
-  app does
+- the dev host's replies to a device, which wait until the dev host routes
+  them as the app does. It opens no paired output, so it doesn't call the
+  filter of MIDI-CI's outputs
 - Hapto's Audio Units exporter, which sends no MIDI out yet
 - CLAP, which has no exporter yet
 - the projection onto VST3's interfaces
@@ -762,13 +759,6 @@ Open: a reply goes to the output that pairs with its inquiry's input when the
 reply goes out, a tick later. If that input's device closes meanwhile and
 another device opens in its slot, the reply goes to the new device's pair,
 whose initiator drops it, because it names another MUID.
-
-Open: in the app, every block of a plugin that replies to MIDI-CI has room
-for 1,024 packets of replies beside its own MIDI, and the processor's
-`MidiOut` is limited only by the list's whole room. So a processor can send
-past the room that its activation gave it. The change that holds a processor
-to its own room beside the replies, in every host, is waiting to be merged,
-and covers this once it is.
 
 Open: a reply at frame 0 can end a SysEx of the plugin's own that spans two
 blocks, on an output that gets both. The output's feed then drops the
@@ -4751,8 +4741,9 @@ of three rules that finds a device decides:
   the same cable's group. On CoreMIDI it is only a virtual endpoint of the
   same name, because each of a device's endpoints is keyed by an id of its
   own;
-- a device of the other direction with the same name, the first for the first
-  device of that name and so on, which pairs a CoreMIDI device's source and
+- a device of the other direction with the same name, among the devices that
+  the first rule leaves without a pair, the first for the first device of
+  that name and so on, which pairs a CoreMIDI device's source and
   destination, a loopMIDI port and an IAC bus;
 - WinMM's numbered names, `MIDIOUT2 (Keys)` for `MIDIIN2 (Keys)` and back.
 
@@ -4762,7 +4753,9 @@ path, so the first rule pairs them.
 Open: the rules don't read CoreMIDI's entities, which say which source and
 destination belong together. So two CoreMIDI devices of one name may pair the
 wrong way round, and a device whose source and destination have names of
-their own, such as "Keys Out" and "Keys In", pairs with nothing.
+their own, such as "Keys Out" and "Keys In", pairs with nothing. On every
+system, a device whose two directions share neither a port nor a name pairs
+with nothing, apart from WinMM's numbered names.
 
 Open: a loopback bus, such as a loopMIDI port, an IAC bus or ALSA's Midi
 Through, pairs with itself. With one bus each way between a DAW and the app,
@@ -4840,10 +4833,10 @@ To confirm, each chosen by one owner:
 - a reply-only output, which the outputs' filter doesn't pass and the filter
   of MIDI-CI's outputs does, and which gets MIDI-CI's replies and none of the
   plugin's own MIDI (D24)
-- the names `Device::pair_among` and `InputsReader::read_with_slots`, which
-  the audit chose over `pair_in`, which reads as the pair's input, and
-  `read_from`, and `read_with_slots` passing a callback each run of packets
-  from one input rather than filling a list of slots
+- the names `Device::pair_among` and `InputsReader::read_with_slots`, over
+  `pair_in`, which reads as the pair's input, and `read_from`, and
+  `read_with_slots` passing a callback each run of packets from one input
+  rather than filling a list of slots
 
 **Alternatives.** The alternatives were midir or RtMidi, whose MIDI 1.0 byte
 callbacks fight both this design and D114, and RtMidi's places in the list; a
@@ -8740,9 +8733,9 @@ the host handles MIDI-CI. Not built yet:
   for the plugin's declarations through VST3's interfaces
 - each details reply decoded by `hapto-ci`'s profile types, which come with
   the profile modules, and Property Exchange's resources
-- a reply to a device on its paired output. Until the app pairs each input
-  with its output, the dev host sends none of the plugin's MIDI-CI to the
-  devices, so D24's condition holds, and an outside initiator gets no reply.
+- a reply to a device on its paired output, as the app sends one. Until
+  then the dev host sends none of the plugin's MIDI-CI to the devices, so
+  D24's condition holds, and an outside initiator gets no reply.
 
 To confirm, each chosen by one owner:
 
@@ -8753,8 +8746,8 @@ To confirm, each chosen by one owner:
   a queue into its blocks, not to a second instance
 - the suite run against that plugin from a thread of its own
 - the VST3 tab showing what it can't do yet, until the declarations are read
-- none of the plugin's MIDI-CI going to the devices until the app pairs each
-  input with its output
+- none of the plugin's MIDI-CI going to the devices until the dev host sends
+  each reply to the output paired with its input, as the app does
 
 **Alternatives.** An author could test with an outside initiator alone, such
 as JUCE's CapabilityInquiryDemo, which needs a loopback port and shows nothing

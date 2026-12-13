@@ -462,7 +462,9 @@ impl InputsReader {
     /// The runs cover every packet appended, so a caller can keep the slot of
     /// each packet beside `out`, and [`Inputs::device`] names the device in
     /// the slot. The note-offs that end what a device held belong to its
-    /// slot too.
+    /// slot too. Packets that a closed device left carry its slot, so once
+    /// another device opens in that slot, [`Inputs::device`] names the new
+    /// device for them.
     ///
     /// Thread: audio. Allocates nothing.
     ///
