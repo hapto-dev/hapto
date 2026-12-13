@@ -13,10 +13,10 @@
 //!   filter says, and gets none of the plugin's own MIDI unless the filter
 //!   passes it. By default every such output opens.
 //! - An output that the filter of MIDI-CI's outputs refuses doesn't open as
-//!   a pair. Its input's MIDI-CI still stays out of the processor's blocks,
-//!   and its replies, and the reports meant for every paired output, go
-//!   nowhere, even while the outputs' filter opens it for the plugin's own
-//!   MIDI.
+//!   a pair. Its input's MIDI-CI still doesn't reach the processor, and the
+//!   replies to that input go nowhere. Even while the outputs' filter opens
+//!   the output for the plugin's own MIDI, it gets no reply and none of the
+//!   reports sent to every paired output.
 //! - The filter of MIDI-CI's outputs is called with a pair that appears
 //!   later.
 //! - Each input pairs with the open output of its port, and a line says
