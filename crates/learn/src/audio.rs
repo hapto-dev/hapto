@@ -220,7 +220,7 @@ enum Verdict {
 }
 
 /// What learn's verdict on each of a block's events depends on, all fixed for
-/// the block, so a second pass reaches the verdicts of the first.
+/// the block, so a second pass reaches the same verdicts as the first.
 struct Rules<'a, 'b> {
     table: &'a Table,
     offers: &'a Offers<'b>,
@@ -274,8 +274,8 @@ impl Rules<'_, '_> {
 /// dropped and counted, from the last, as the list drops any event that finds
 /// none.
 ///
-/// It walks from the end, so each event moves to its place before a copy in
-/// front of it needs that place.
+/// It walks from the end, where the list grew, so it never writes over an
+/// event that it hasn't read.
 fn rewrite(events: &mut EventList, copies: usize, verdict: impl Fn(&Event) -> Verdict) {
     let kept = events.as_slice().len();
     for _ in 0..copies {

@@ -622,11 +622,11 @@ pub trait Plugin: Sized + 'static {
     /// once MIDI-CI's profile changes have been made, for a plugin whose
     /// parts have learn on ([`Parts::midi_learn`]). A Set Profile On or Off
     /// therefore changes the list in its own tick, and the next block shares
-    /// what the tick read. The list keeps its room from tick to tick, so a list
-    /// that doesn't grow allocates nothing. A panic here at a tick is a fault,
-    /// and learn keeps what it shared before. A test with no host reads them
-    /// with the [`Driver`](crate::Driver)'s `read_shared_controllers`, as the
-    /// example does.
+    /// what the tick read. `shared` keeps its room from tick to tick, so a
+    /// tick that finds the list unchanged allocates nothing. A panic here at a
+    /// tick is a fault, and learn keeps what it shared before. A test with no
+    /// host reads them with the [`Driver`](crate::Driver)'s
+    /// `read_shared_controllers`, as the example does.
     ///
     /// Thread: main.
     ///
