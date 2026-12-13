@@ -8557,7 +8557,7 @@ the host handles MIDI-CI. Not built yet:
   with its output, the dev host sends none of the plugin's MIDI-CI to the
   devices, so D24's condition holds, and an outside initiator gets no reply.
 
-To confirm:
+To confirm, each chosen by one owner:
 
 - the dev host's tab as the initiator, with the conformance suite run from it
 - the dev host playing the DAW in VST3, from the plugin's declarations

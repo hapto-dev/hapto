@@ -3086,6 +3086,10 @@ packets could land inside a device's SysEx; the C interface's list of packets
 out could grow on the audio thread; and a processor could send past its own
 room beside the replies' room.
 
+Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
+those that one owner chose for the tab included, and the other has not confirmed
+them.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
