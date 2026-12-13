@@ -32,8 +32,8 @@ mod timer_slot;
 mod tests;
 
 use std::cell::{Cell, RefCell};
-#[cfg(hapto_editor)]
 use std::error::Error;
+#[cfg(hapto_editor)]
 use std::fmt::Display;
 use std::num::NonZeroUsize;
 #[cfg(hapto_editor)]
