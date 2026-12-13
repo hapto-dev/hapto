@@ -1134,3 +1134,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   exporters' boundary modules, the core crates build with no window, WebView or
   plugin-format dependency, and fuzz targets cover the UMP reader, the page
   messages, the saved block and the C interface's state.
+
+### Fixed
+
+- On Linux, the page's helper no longer makes a lock file in another
+  helper's temporary data folder as it checks whether that folder was left
+  behind. A helper that was removing its own folder at the same moment could
+  fail with "Directory not empty", as one of the helper's tests did in CI.

@@ -3499,6 +3499,25 @@ of them exits. A helper that can't lock it keeps its pages' data in a
 temporary folder of its own, below `$XDG_RUNTIME_DIR`, or below the temporary
 folder when that is unset, and those pages' storage lasts until they close.
 
+A helper removes its temporary folder as it exits, but WebKitGTK's network
+process may still write to the folder then, and a helper that is killed
+leaves its folder behind. So each helper that makes a temporary folder first
+removes those that no running helper uses, and ignores errors. It removes a
+folder whose lock no process holds, and a folder without a lock file. A helper
+makes its folder's lock file and locks it before the folder gets its name, and
+deletes the file only as it removes the folder. So no running helper's folder
+lacks the file, and a folder without one is a folder that its owner is
+removing, or one whose removal stopped partway. The check opens a folder's
+lock file without making it, because a file made in a folder that its owner is
+removing would make that removal fail. Two removals of one folder can run at
+once, because std's `remove_dir_all` skips an entry that the other removal
+deleted first.
+
+To confirm, the choices made beyond the owner's: a temporary folder without
+a lock file removed, rather than skipped. A skipped folder whose removal
+stopped partway would stay until the system clears the folder that holds it,
+as at logout or a restart.
+
 **Alternatives.** The alternatives were a folder per instance, which starts a
 browser per instance, and one folder for every Hapto plugin, which ties their
 browser options together.

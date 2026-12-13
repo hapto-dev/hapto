@@ -237,7 +237,9 @@ impl Drop for DataFolder {
 /// Locks `folder` for this process and the processes that it starts. The
 /// lock goes when the last of them exits, however it exits, because each
 /// holds the returned file open. WebKitGTK's network process exits only
-/// after the helper, and writes to the folder as it does.
+/// after the helper, and writes to the folder as it does. The lock's file is
+/// made when the folder has none, so this is for a folder that the helper
+/// uses itself, and [`left_behind`] checks another helper's.
 ///
 /// # Errors
 ///
@@ -304,9 +306,8 @@ fn temporary_folder() -> Result<(PathBuf, File), String> {
     Ok((folder, made?))
 }
 
-/// Removes each temporary folder in `base` whose lock no process holds, as
-/// a helper that was killed leaves its folder. A folder of another user's
-/// stays, because this user can't open its lock.
+/// Removes each temporary folder in `base` that no running helper uses
+/// ([`left_behind`]), such as the folder of a helper that was killed.
 fn remove_left_behind(base: &Path) {
     let Ok(entries) = std::fs::read_dir(base) else {
         return;
@@ -316,9 +317,43 @@ fn remove_left_behind(base: &Path) {
             .file_name()
             .to_str()
             .is_some_and(|name| name.starts_with(TEMPORARY));
-        if ours && let Ok(_held) = lock(&entry.path()) {
+        // The owner of a folder without a lock file may be removing it at the
+        // same time. Both removals can run at once, because std's
+        // `remove_dir_all` skips an entry that the other removal deleted
+        // first.
+        if ours && let Some(_left) = left_behind(&entry.path()) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
+    }
+}
+
+/// How a temporary folder that no running helper uses was left behind.
+enum LeftBehind {
+    /// No process held the folder's lock, as when its helper was killed.
+    Unlocked {
+        /// The folder's lock, which this process now holds.
+        _lock: File,
+    },
+    /// The folder has no lock file. A helper makes the file before its folder
+    /// gets its name, and deletes it only as it removes the folder. So the
+    /// folder's owner is removing it, or an earlier removal stopped partway,
+    /// as when WebKitGTK's network process wrote to the folder during it.
+    NoLockFile,
+}
+
+/// Returns how the temporary folder `folder` was left behind, or `None` when
+/// a process holds its lock or its lock's file can't be opened or locked, as
+/// in a folder of another user's. The lock's file is opened without being
+/// made, because a file made in a folder that its owner is removing would
+/// make that removal fail.
+fn left_behind(folder: &Path) -> Option<LeftBehind> {
+    match File::open(folder.join(LOCK)) {
+        Ok(file) => match file.try_lock() {
+            Ok(()) => Some(LeftBehind::Unlocked { _lock: file }),
+            Err(_) => None,
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Some(LeftBehind::NoLockFile),
+        Err(_) => None,
     }
 }
 
@@ -940,11 +975,55 @@ mod tests {
         for folder in [&left, &held] {
             std::fs::create_dir_all(folder.join("storage")).expect("a folder");
         }
+        // A helper that was killed leaves its lock's file, which no process
+        // holds.
+        File::create(left.join(LOCK)).expect("a lock's file");
         let _held = lock(&held).expect("a helper that still runs");
         remove_left_behind(&base);
         assert!(!left.exists(), "a folder that no helper holds goes");
         assert!(held.exists(), "a running helper's folder stays");
         drop(_held);
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn a_temporary_folder_without_a_lock_file_is_removed() {
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        // A removal that stopped partway leaves a folder without its lock's
+        // file.
+        let partway = base.join(format!("{TEMPORARY}1-1"));
+        std::fs::create_dir_all(partway.join("storage")).expect("a folder");
+        remove_left_behind(&base);
+        assert!(!partway.exists(), "a folder without a lock file goes");
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn checking_a_folder_without_a_lock_file_makes_none() {
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        let partway = base.join(format!("{TEMPORARY}1-1"));
+        std::fs::create_dir_all(partway.join("storage")).expect("a folder");
+        assert!(matches!(
+            left_behind(&partway),
+            Some(LeftBehind::NoLockFile)
+        ));
+        assert!(!partway.join(LOCK).exists(), "the check made no lock file");
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn a_helper_removes_its_folder_while_another_checks_it() {
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        let owned = base.join(format!("{TEMPORARY}1-1"));
+        std::fs::create_dir(&owned).expect("a folder");
+        let owner = lock(&owned).expect("the owner's lock");
+        // The owner's `remove_dir_all` has deleted the folder's files, the
+        // lock's among them, and is about to remove the folder, when another
+        // helper checks the folder before removing it.
+        std::fs::remove_file(owned.join(LOCK)).expect("the lock's file goes");
+        let left = left_behind(&owned);
+        std::fs::remove_dir(&owned).expect("the owner's removal finishes");
+        drop((left, owner));
         std::fs::remove_dir_all(base).expect("the test's folder goes");
     }
 }

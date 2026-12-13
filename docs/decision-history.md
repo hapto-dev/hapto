@@ -1197,6 +1197,17 @@ every build warns.
 Built on 2026-11-13. Sixteen editors of one plugin were opened in one process
 that day, in windows never shown. To confirm.
 
+Changed on 2026-12-13, after a helper test failed in CI's Linux job with
+"Directory not empty". A helper checked another helper's temporary folder
+with the call that locks its own folder, which makes the lock file when it is
+missing. A check made while the folder's owner was removing it, after the
+owner had deleted the folder's files, made a new lock file there, so the
+owner's removal of the folder failed. The checking helper then removed the
+folder itself. The check now opens the lock file without making it. A folder
+without a lock file is still removed, as it was when the check locked the file
+that it made. The implementer chose that over skipping such a folder, and it
+is to confirm.
+
 ### D104. The WebView's messages and what it takes
 
 [The decision](decisions.md#d104-the-webviews-messages-and-what-it-takes)
