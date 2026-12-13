@@ -27,8 +27,8 @@ pub const ID: ProfileId = ProfileId::standard(0x21, 0x01, 0x01, level::MINIMUM);
 /// they define, and this profile uses 0x01 for its own.
 pub const DETAILS: u8 = 0x01;
 
-/// The details target whose reply is [`Custom`], which a receiver answers when
-/// its [`Details`] have [`Features::CUSTOM_SOUNDS`].
+/// The details target whose reply is [`Custom`], which a receiver replies to
+/// when its [`Details`] have [`Features::CUSTOM_SOUNDS`].
 pub const CUSTOM: u8 = 0x40;
 
 /// The optional features of the profile that a receiver supports, the first

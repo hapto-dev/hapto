@@ -2,10 +2,10 @@
 //! receiver supports, and its channel response as Profile Specific Data.
 //!
 //! The profile is on several channels, a manager channel and the member
-//! channels above it, at level 1. An initiator asks how many channels a
-//! receiver has with details target [`CHANNELS`](super::CHANNELS), which
-//! [`Channels`](super::Channels) reads, and names the channels that it wants
-//! in Set Profile On.
+//! channels above it, at level 1. An initiator reads how many channels a
+//! receiver has from details target [`CHANNELS`](super::CHANNELS), as
+//! [`Channels`](super::Channels), and requests a number of them in Set Profile
+//! On.
 
 use core::ops::BitOr;
 
@@ -194,16 +194,16 @@ impl Details {
     }
 }
 
-/// The MPE Profile's Profile Specific Data, which a receiver sends to tell a
-/// sender that its channels' response changed (the profile's Table 5).
+/// The MPE Profile's Profile Specific Data, which a receiver sends when its
+/// channels' response changes (the profile's Table 5).
 ///
 /// A value that the profile reserves is kept, so data that carries one writes
 /// it back.
 ///
 /// # Examples
 ///
-/// A synth that loads a sound for one string a channel tells the sender that
-/// each channel now plays one note at a time:
+/// A synth that loads a sound with one string a channel notifies the sender
+/// that each channel now plays one note at a time:
 ///
 /// ```
 /// use hapto_ci::profiles::mpe::{self, Response};

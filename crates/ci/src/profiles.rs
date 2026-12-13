@@ -89,7 +89,7 @@ pub mod rotary_speaker;
 /// that a profile plays on (the profiles' common rules, section 2.5.1).
 ///
 /// A profile on several channels, such as MPE, is the one that needs it, so
-/// that an initiator asks for no more channels than the device has.
+/// that an initiator requests no more channels than the device has.
 pub const CHANNELS: u8 = 0x00;
 
 /// The reply to details target [`CHANNELS`]: how many channels a profile

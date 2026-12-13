@@ -548,8 +548,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   the Default Control Change Mapping, Rotary Speaker and both General MIDI 2
   profiles. `profiles::Channels` is the reply to details target 0x00, and
   `hapto_ci::level` names the levels of the common rules. The types read
-  without allocating and need no `alloc` feature. The responder answers a
-  target 0x00 inquiry whose count is past 14 bits with a NAK, where it wrote
+  without allocating and need no `alloc` feature. The responder sends a NAK in
+  reply to a target 0x00 inquiry whose count is past 14 bits, where it wrote
   the count wrapped.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI

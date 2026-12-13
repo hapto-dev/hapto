@@ -3262,8 +3262,8 @@ which `hapto_midi::Articulations::subclasses` already returns. `hapto-ci` is a
 layer below `hapto-midi`, so it can't use `Articulations`, and moving the type
 into `hapto-ci` would make `hapto-midi` depend on `hapto-ci` for one type. The
 responder and the conformance suite now write and read details target 0x00
-through `Channels`, and the responder answers a count past 14 bits, which it
-had written wrapped, with a NAK. The choices that building the modules made
+through `Channels`, and the responder sends a NAK for a count past 14 bits,
+which it had written wrapped. The choices that building the modules made
 were chosen in the implementation and are listed under D146's To confirm.
 
 ### D147. The profiles a plugin offers

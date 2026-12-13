@@ -616,8 +616,8 @@ impl fmt::Debug for Points<'_> {
     }
 }
 
-/// What a velocity curve's Profile Specific Data asks or says, the first byte
-/// of [`Curve`].
+/// The command of a velocity curve's Profile Specific Data, the first byte of
+/// [`Curve`].
 ///
 /// # Examples
 ///
@@ -678,7 +678,7 @@ pub struct Curve<'a> {
     pub lowest: u8,
     /// The highest note that the curve applies to.
     pub highest: u8,
-    /// What the data asks or says, with the points of a set or a declaration.
+    /// The command, with the points of a set or a declaration.
     pub command: Command<'a>,
 }
 

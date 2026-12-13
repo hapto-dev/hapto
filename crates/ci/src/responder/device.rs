@@ -356,12 +356,14 @@ pub trait Device {
     /// Writes the details of an offer for `target` into `reply`, and returns
     /// whether it has them.
     ///
-    /// The common rules for profiles define the targets `0x00` to `0x3F`
-    /// alike for every profile, and a profile defines `0x40` to `0x7F`
-    /// itself. The responder replies to target `0x00`, the number of
-    /// channels, from the offer, and the device writes each other target
-    /// that it has, in the format that those rules or its profile give. The
-    /// default returns `false`, so the inquiry gets a NAK.
+    /// The common rules for profiles keep the targets `0x00` to `0x3F` for
+    /// targets that every profile shares, and a profile defines `0x40` to
+    /// `0x7F` itself, though some profiles put their own details at `0x01`.
+    /// The responder replies to target `0x00`, the number of channels, from
+    /// the offer, and the device writes each other target that it has, in the
+    /// format that its profile gives, which the profile's module in
+    /// [`profiles`](crate::profiles) writes. The default returns `false`, so
+    /// the inquiry gets a NAK.
     fn details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
         let _ = (offer, target, reply);
         false

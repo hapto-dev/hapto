@@ -8882,8 +8882,8 @@ To confirm:
 - the drum map's names and recommended pans as tables in its module, and no
   table yet of the Default Control Change Mapping's controllers and reset
   values
-- a details reply to target 0x00 whose count is past 14 bits answered with a
-  NAK
+- a NAK in place of a details reply to target 0x00 whose count is past 14
+  bits
 
 **Alternatives.** `midi2`'s `ci` module holds a Discovery query only (D24), and
 a C++ library would bring a C++ build into every plugin. A JSON parser and
