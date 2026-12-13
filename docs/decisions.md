@@ -8232,8 +8232,10 @@ rather than a piano's keys.
   plugin reads them for each span, as it reads an expression.
 - **The reset.** `reset` drops every note with no event, and clears and keeps
   what `Poly::reset` does.
-- **`Poly`.** Its API and its behaviour are as they were, and it plays its
-  voices from the tracker's events as a plugin would.
+- **`Poly`.** Its behaviour is as it was, and it plays its voices from the
+  tracker's events as a plugin would. `Poly::tracker` lends the tracker to
+  read, so a plugin on `Poly` tells a note that is held from one that sounds
+  on through its release, which `Poly::notes` lists alike.
 
 Open: a note released because its key was struck again keeps the sostenuto
 pedal's mark, which an MPE zone change doesn't clear. Its `Expression::damper`
@@ -8258,6 +8260,8 @@ To confirm, the choices made beyond the owner's:
 - `dampers` for every key and channel at once with no event, in place of a
   query for one key or an event when dampers move, and on
   `Expression::damper`'s scale, where 0 is off the string
+- `Poly::tracker`, which lends the whole tracker to read, in place of a
+  `Poly::held` that forwards one of its lists
 
 **Alternatives.** Each event could have given the newest note still held, as
 the first form did. But that serves only last-note priority, and it needs

@@ -363,6 +363,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_midi::Poly::tracker` lends the `NoteTracker` that follows the voices'
+  notes, to read. `Poly::notes` lists a note through its release, so a page's
+  keyboard lit from it kept a key lit after it came up. A plugin now reads
+  `is_key_down` or `is_held` on the tracker's notes.
 - `hapto_params::AudioParams::edit` writes one of the processor's own parameters
   from the audio thread, as JUCE's `setValueNotifyingHost` does from
   `processBlock`, and the host hears it at the next tick as one gesture for each
