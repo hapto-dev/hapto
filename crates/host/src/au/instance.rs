@@ -9,7 +9,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::ThreadId;
 
@@ -134,11 +134,25 @@ pub(super) struct Shared {
     pub(super) notifies: Swap<Vec<Notify>>,
     /// The MIDI that waits for the next render.
     pub(super) midi: Queue,
-    /// The protocol that the host set for its own MIDI, as CoreMIDI numbers
-    /// it, or 0 before it sets one.
+    /// The protocol that the host set last for its own MIDI, as CoreMIDI
+    /// numbers it, or 0 before it sets one.
     pub(super) host_protocol: AtomicI32,
+    /// The host's protocol as `Initialize` latched it.
+    pub(super) latched_protocol: AtomicI32,
     /// The host's MIDI output callbacks.
     pub(super) midi_callbacks: Swap<Callbacks>,
+    /// The messages of the plugin's MIDI out that were lost: those that a
+    /// list can't carry, a SysEx that a join dropped, and those of a list
+    /// whose callback returned an error.
+    pub(super) midi_out_lost: AtomicU64,
+    /// Set by a reset, so the next render forgets what the MIDI out keeps
+    /// from block to block.
+    pub(super) reset_midi_out: AtomicBool,
+    /// The renders that have held the buffers, and those of them that have
+    /// finished, so a set of a MIDI output callback can wait for one that
+    /// is under way.
+    pub(super) renders_started: AtomicU64,
+    pub(super) renders_finished: AtomicU64,
     /// Each SysEx that the SysEx selector dropped because it was too long,
     /// counted until the next render tells the engine.
     pub(super) dropped_sysex: AtomicU32,
@@ -211,7 +225,12 @@ impl<P: Plugin> Instance<P> {
                 notifies: Swap::new(Vec::new()),
                 midi: Queue::new(),
                 host_protocol: AtomicI32::new(0),
+                latched_protocol: AtomicI32::new(0),
                 midi_callbacks: Swap::new(Callbacks::default()),
+                midi_out_lost: AtomicU64::new(0),
+                reset_midi_out: AtomicBool::new(false),
+                renders_started: AtomicU64::new(0),
+                renders_finished: AtomicU64::new(0),
                 dropped_sysex: AtomicU32::new(0),
                 buffers: AudioSlot::new(None),
                 render_thread: AtomicUsize::new(0),

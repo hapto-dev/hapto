@@ -13,8 +13,10 @@
 //! - A block with the MIDI that a plugin sends to its own processor.
 //! - The standalone exporter's audio side around the engine.
 //! - A render through the Audio Units exporter, as AudioToolbox calls it,
-//!   with the host's MIDI and parameter writes between renders, and one that
-//!   sends the plugin's MIDI out through each of the host's output callbacks.
+//!   with the host's MIDI and parameter writes between renders, and renders
+//!   that send the plugin's MIDI out through each of the host's output
+//!   callbacks: a few messages, lists that fill, the longest SysEx, and
+//!   MIDI-CI's replies.
 //! - A processor's take of a value that the plugin handed it.
 //! - A plugin's idle tick when nothing changed, which every instance runs
 //!   about 60 times a second, and the quiet ticks of a burst that the host
@@ -1361,12 +1363,14 @@ fn midi_ci_through_the_standalone_exporter_with_ports_does_not_allocate() {
 mod audio_units {
     use std::ffi::c_void;
     use std::ptr::NonNull;
+    use std::sync::atomic::{AtomicU8, Ordering};
 
     use hapto_host::au::{MidiOut, MidiOutCallback, MidiProtocol, Output, TestHost};
     use hapto_host::layout::AnyLayout;
-    use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+    use hapto_host::{Block, Event, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
     use hapto_params::host_id;
     use hapto_testkit::alloc::assert_no_allocations;
+    use hapto_ump::SysEx7;
     use objc2_audio_toolbox::{AudioUnitAddRenderNotify, AudioUnitRenderActionFlags};
     use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp};
 
@@ -1409,6 +1413,17 @@ mod audio_units {
         }
     }
 
+    /// What a [`Flood`] sends: nothing, 2,048 registered controllers, or a
+    /// SysEx of 8,192 bytes. Only one test sets it, and only a [`Flood`]
+    /// reads it, so the tests that run beside it never see it.
+    static EXTRA: AtomicU8 = AtomicU8::new(NOTHING);
+    const NOTHING: u8 = 0;
+    const CONTROLLERS: u8 = 1;
+    const LONGEST_SYSEX: u8 = 2;
+
+    /// The longest SysEx that the engine takes whole.
+    static LONGEST: [u8; 8192] = [0x11; 8192];
+
     /// Sends each block's MIDI back out as it came.
     struct Relay;
 
@@ -1418,6 +1433,32 @@ mod audio_units {
         fn process(&mut self, block: Block<'_, AnyLayout>) -> Status {
             let mut midi_out = block.midi_out;
             midi_out.thru(block.midi);
+            Status::Continue
+        }
+    }
+
+    /// Sends what [`EXTRA`] names.
+    struct Flood;
+
+    impl Processor for Flood {
+        type Layout = AnyLayout;
+
+        fn process(&mut self, block: Block<'_, AnyLayout>) -> Status {
+            let mut midi_out = block.midi_out;
+            match EXTRA.load(Ordering::Relaxed) {
+                CONTROLLERS => {
+                    for index in 0..2048_u32 {
+                        let words = [0x4020_0000 | (index & 0x7F), index, 0, 0];
+                        midi_out.send_packet(Event::new(index / 64, words));
+                    }
+                }
+                LONGEST_SYSEX => {
+                    SysEx7::packets(0, &LONGEST, |words| {
+                        midi_out.send_packet(Event::new(0, words));
+                    });
+                }
+                _ => {}
+            }
             Status::Continue
         }
     }
@@ -1443,29 +1484,87 @@ mod audio_units {
         }
     }
 
+    /// An effect that sends what [`EXTRA`] names, an `aumf`.
+    struct Flooding;
+
+    impl Plugin for Flooding {
+        const INFO: PluginInfo = PluginInfo {
+            id: "dev.hapto.au-flooding",
+            midi_output: true,
+            ..Listening::INFO
+        };
+        type Params = Gain;
+        type Processor = Flood;
+
+        fn new(_: Gain, _: Parts) -> Self {
+            Flooding
+        }
+
+        fn activate(&mut self, _: &ProcessSetup) -> Flood {
+            Flood
+        }
+    }
+
+    /// The hosts that the gates run: each protocol and callback through
+    /// AudioToolbox, then each callback set in the component itself, which
+    /// the packet list's alone reaches, because on macOS 26.3 AudioToolbox
+    /// sets both of the component's callbacks.
+    const HOSTS: [(Option<MidiProtocol>, MidiOutCallback, bool); 6] = [
+        (Some(MidiProtocol::Midi2), MidiOutCallback::EventList, false),
+        (Some(MidiProtocol::Midi1), MidiOutCallback::EventList, false),
+        (None, MidiOutCallback::PacketList, false),
+        (Some(MidiProtocol::Midi2), MidiOutCallback::EventList, true),
+        (Some(MidiProtocol::Midi1), MidiOutCallback::EventList, true),
+        (None, MidiOutCallback::PacketList, true),
+    ];
+
+    /// Opens an instance of `P` for a host that sets `protocol` and
+    /// `callback`, through AudioToolbox or `in_component`, and feeds it.
+    fn host<P: Plugin>(
+        (protocol, callback, in_component): (Option<MidiProtocol>, MidiOutCallback, bool),
+    ) -> TestHost<P> {
+        let host = TestHost::<P>::new();
+        if let Some(protocol) = protocol {
+            assert_eq!(host.set_host_protocol(protocol), Ok(()));
+        }
+        if in_component {
+            assert_eq!(host.set_midi_out_in_component(callback, true), Ok(()));
+        } else {
+            assert_eq!(host.record_midi_out(callback), Ok(()));
+        }
+        assert_eq!(host.feed(), Ok(()));
+        host
+    }
+
+    /// Returns how many note-ons and how many SysEx messages `lists` hold,
+    /// read from each message's status, whatever packets carry them.
+    fn notes_and_sysex(lists: &[MidiOut]) -> (usize, usize) {
+        let (mut notes, mut sysex) = (0, 0);
+        for list in lists {
+            match list {
+                MidiOut::EventList { events, .. } => {
+                    for event in events {
+                        let [kind, status] = [event.words[0] >> 28, event.words[0] >> 20 & 0xF];
+                        notes += usize::from(matches!(kind, 2 | 4) && status == 0x9);
+                        // A SysEx's whole or starting packet.
+                        sysex += usize::from(kind == 3 && status <= 1);
+                    }
+                }
+                MidiOut::PacketList { packets, .. } => {
+                    for (_, bytes) in packets {
+                        notes += bytes.iter().filter(|&&byte| byte & 0xF0 == 0x90).count();
+                        sysex += bytes.iter().filter(|&&byte| byte == 0xF0).count();
+                    }
+                }
+            }
+        }
+        (notes, sysex)
+    }
+
     #[test]
     fn a_render_that_sends_midi_out_through_the_audio_units_exporter_does_not_allocate() {
-        // Through AudioToolbox, which sets both of the component's callbacks
-        // to its own, and then through each callback set in the component
-        // itself, which the packet list's alone reaches.
-        let cases = [
-            (Some(MidiProtocol::Midi2), MidiOutCallback::EventList, false),
-            (Some(MidiProtocol::Midi1), MidiOutCallback::EventList, false),
-            (None, MidiOutCallback::PacketList, false),
-            (Some(MidiProtocol::Midi1), MidiOutCallback::EventList, true),
-            (None, MidiOutCallback::PacketList, true),
-        ];
-        for (protocol, callback, in_component) in cases {
-            let host = TestHost::<Relaying>::new();
-            if let Some(protocol) = protocol {
-                assert_eq!(host.set_host_protocol(protocol), Ok(()));
-            }
-            if in_component {
-                assert_eq!(host.set_midi_out_in_component(callback, true), Ok(()));
-            } else {
-                assert_eq!(host.catch_midi_out(callback), Ok(()));
-            }
-            assert_eq!(host.feed(), Ok(()));
+        for case in HOSTS {
+            let host = host::<Relaying>(case);
             let mut output = Output::new(2, 512);
             let render = |output: &mut Output, frames| {
                 assert_eq!(host.midi([0x90, 60, 100], 0), Ok(()), "a note");
@@ -1476,7 +1575,7 @@ mod audio_units {
             // instance renders once and is then initialized again.
             assert_eq!(host.initialize(), Ok(()));
             render(&mut output, 512);
-            assert!(!host.midi_out().is_empty(), "the first render's MIDI out");
+            assert_eq!(notes_and_sysex(&host.midi_out()), (1, 1), "{case:?}");
             assert_eq!(host.uninitialize(), Ok(()));
             assert_eq!(host.initialize(), Ok(()));
 
@@ -1488,15 +1587,113 @@ mod audio_units {
                     }
                 },
             );
-            let lists = host.midi_out();
-            let packets: usize = lists
-                .iter()
-                .map(|list| match list {
-                    MidiOut::EventList { events, .. } => events.len(),
-                    MidiOut::PacketList { packets, .. } => packets.len(),
-                })
-                .sum();
-            assert!(packets >= 3 * 2, "{protocol:?} {callback:?}: {lists:?}");
+            assert_eq!(notes_and_sysex(&host.midi_out()), (3, 3), "{case:?}");
+            assert_eq!(host.faults(), 0);
+        }
+    }
+
+    #[test]
+    fn renders_that_fill_a_list_or_send_the_longest_sysex_do_not_allocate() {
+        for case in HOSTS.into_iter().filter(|&(.., in_component)| in_component) {
+            for extra in [CONTROLLERS, LONGEST_SYSEX] {
+                let host = host::<Flooding>(case);
+                let mut output = Output::new(2, 512);
+                EXTRA.store(extra, Ordering::Relaxed);
+                assert_eq!(host.initialize(), Ok(()));
+                assert_eq!(host.render_into(&mut output, 512), Ok(()));
+                let first = host.midi_out();
+                assert_eq!(host.uninitialize(), Ok(()));
+                assert_eq!(host.initialize(), Ok(()));
+                assert_no_allocations("renders that fill a list or send a long SysEx", || {
+                    for frames in [512, 64] {
+                        assert_eq!(host.render_into(&mut output, frames), Ok(()));
+                    }
+                });
+                EXTRA.store(NOTHING, Ordering::Relaxed);
+                let lists = host.midi_out();
+                assert_eq!(lists.len(), 2 * first.len(), "{case:?} {extra}");
+                if extra == LONGEST_SYSEX {
+                    assert_eq!(notes_and_sysex(&lists), (0, 2), "{case:?}");
+                }
+                assert_eq!(host.faults(), 0);
+            }
+        }
+    }
+
+    /// An effect that names a MIDI-CI identity and sends no MIDI of its own.
+    struct Identified;
+
+    impl Plugin for Identified {
+        const INFO: PluginInfo = PluginInfo {
+            id: "dev.hapto.au-identified",
+            ..Listening::INFO
+        };
+        const MIDI_CI: Option<hapto_ci::Identity> = Some(hapto_ci::Identity {
+            manufacturer: [0x7D, 0, 0],
+            family: 1,
+            model: 1,
+            revision: [0, 1, 0, 0],
+        });
+        type Params = Gain;
+        type Processor = super::Silent;
+
+        fn new(_: Gain, _: Parts) -> Self {
+            Identified
+        }
+
+        fn activate(&mut self, _: &ProcessSetup) -> super::Silent {
+            super::Silent
+        }
+    }
+
+    /// Returns a Discovery, as packets of the first group at frame 0.
+    fn discovery() -> Vec<Event> {
+        use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
+        let message = Message::new(
+            0,
+            Address::FunctionBlock,
+            Muid::new(0x0A1B2C3).expect("28 bits"),
+            Muid::BROADCAST,
+            Body::Discovery(Discovery {
+                identity: Identity::default(),
+                categories: Categories::PROFILES,
+                max_sysex: 4096,
+                output_path: 0,
+            }),
+        );
+        let mut bytes = Vec::new();
+        message.write(&mut bytes).expect("a message");
+        let mut packets = Vec::new();
+        SysEx7::packets(0, &bytes, |words| packets.push(Event::new(0, words)));
+        packets
+    }
+
+    #[test]
+    fn the_renders_that_take_a_discovery_and_send_the_reply_do_not_allocate() {
+        for case in [HOSTS[0], HOSTS[4], HOSTS[5]] {
+            let host = host::<Identified>(case);
+            let mut output = Output::new(2, 512);
+            let protocol = case.0.unwrap_or(MidiProtocol::Midi1);
+            let discovery = discovery();
+            // A first round outside the gate, so that AudioToolbox and the
+            // responder set up what they need.
+            assert_eq!(host.initialize(), Ok(()));
+            assert_eq!(host.midi_list(protocol, &discovery), Ok(()));
+            assert_eq!(host.render_into(&mut output, 512), Ok(()));
+            host.tick();
+            assert_eq!(host.render_into(&mut output, 512), Ok(()));
+            assert_eq!(notes_and_sysex(&host.midi_out()), (0, 1), "{case:?}");
+            assert_eq!(host.uninitialize(), Ok(()));
+            assert_eq!(host.initialize(), Ok(()));
+            assert_eq!(host.midi_list(protocol, &discovery), Ok(()));
+            assert_no_allocations("the render that takes a Discovery", || {
+                assert_eq!(host.render_into(&mut output, 512), Ok(()));
+            });
+            host.tick();
+            assert_no_allocations("the render that sends the reply", || {
+                assert_eq!(host.render_into(&mut output, 512), Ok(()));
+            });
+            assert_eq!(notes_and_sysex(&host.midi_out()), (0, 1), "{case:?}");
             assert_eq!(host.faults(), 0);
         }
     }

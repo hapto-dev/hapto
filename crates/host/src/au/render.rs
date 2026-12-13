@@ -23,7 +23,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{Ordering, fence};
 
 use hapto_params::audio_thread;
 use objc2_audio_toolbox::{
@@ -303,18 +303,25 @@ pub(super) fn this_thread() -> usize {
 
 /// Marks the instance's buffers as held by this thread's render until it
 /// drops, so a call that the render's callbacks make can tell.
-struct Rendering<'a>(&'a AtomicUsize);
+///
+/// It also counts the render as started, then as finished when it drops, for
+/// a set of a MIDI output callback that waits for a render under way. The
+/// fence orders the count before the render reads the callbacks.
+struct Rendering<'a>(&'a Shared);
 
 impl<'a> Rendering<'a> {
     fn mark(shared: &'a Shared) -> Rendering<'a> {
         shared.render_thread.store(this_thread(), Ordering::Release);
-        Rendering(&shared.render_thread)
+        shared.renders_started.fetch_add(1, Ordering::Relaxed);
+        fence(Ordering::SeqCst);
+        Rendering(shared)
     }
 }
 
 impl Drop for Rendering<'_> {
     fn drop(&mut self) {
-        self.0.store(0, Ordering::Release);
+        self.0.renders_finished.fetch_add(1, Ordering::Release);
+        self.0.render_thread.store(0, Ordering::Release);
     }
 }
 
@@ -532,11 +539,17 @@ unsafe fn play<P: Plugin>(
     // The engine replies to MIDI-CI in-band only while its replies have a
     // callback to go to.
     engine.set_midi_ci(callbacks.is_set());
-    let protocol = instance.out_protocol();
+    let protocol = instance.midi_protocol();
     let midi_out = &mut buffers.midi_out;
+    if shared.reset_midi_out.swap(false, Ordering::AcqRel)
+        && let Some(lists) = midi_out.as_mut()
+    {
+        lists.reset();
+    }
     let sent = |sent: &[Event]| {
         if let Some(lists) = midi_out {
-            lists.send(sent, callbacks, protocol, time);
+            let lost = lists.send(sent, callbacks, protocol, time);
+            shared.midi_out_lost.fetch_add(lost, Ordering::Relaxed);
         }
     };
     // SAFETY: the caller's contract, passed on.

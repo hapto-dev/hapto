@@ -1,32 +1,33 @@
-//! MIDI 2.0 from the host and MIDI out to it:
+//! MIDI 2.0 from the host, and MIDI-CI:
 //!
-//! - The protocol that the component reports for each protocol that a host
-//!   sets, and the host's event lists in each protocol on their way to the
-//!   processor.
-//! - The plugin's MIDI out as a host receives it through AudioToolbox, which
-//!   sets both of the component's callbacks to its own and passes on what the
-//!   component sends in the form that the host's callback takes.
-//! - The component's own lists, through callbacks set in the component past
-//!   AudioToolbox: in time order, a SysEx whole in a packet list, and a block
-//!   that fills a list.
+//! - The protocol that the component reports for each value that a host sets,
+//!   latched at `Initialize`, the notifications of its changes, and the
+//!   component's own handling of the host's protocol, past AudioToolbox.
+//! - The host's event lists in each protocol on their way to the processor,
+//!   and on macOS 26.3 AudioToolbox's conversion of a MIDI 2.0 host's MIDI 1.0
+//!   and its refusals of the output callbacks.
 //! - MIDI-CI's replies through a callback, and MIDI-CI in the block without
 //!   one.
+//!
+//! The plugins, the hosts and the helpers here serve the MIDI out's tests in
+//! `midi/out.rs` too.
+
+mod out;
 
 use std::cell::RefCell;
 
 use hapto_ump::{Event, EventList, SysEx7, SysExJoin, Upgrade};
 use objc2_audio_toolbox::{
-    kAudioUnitErr_Initialized, kAudioUnitErr_InvalidProperty, kAudioUnitErr_InvalidPropertyValue,
-    kAudioUnitErr_InvalidScope, kAudioUnitProperty_AudioUnitMIDIProtocol,
-    kAudioUnitProperty_HostMIDIProtocol, kAudioUnitProperty_MIDIOutputCallback,
-    kAudioUnitProperty_MIDIOutputCallbackInfo, kAudioUnitProperty_MIDIOutputEventListCallback,
+    kAudioUnitErr_InvalidProperty, kAudioUnitErr_InvalidScope,
+    kAudioUnitProperty_AudioUnitMIDIProtocol, kAudioUnitProperty_HostMIDIProtocol,
+    kAudioUnitProperty_MIDIOutputCallbackInfo,
 };
-use objc2_core_foundation::{CFArray, CFRetained, CFString};
+use objc2_core_audio_types::kAudio_UnimplementedError;
 
-use super::{Effect, GLOBAL, INPUT, Output, Player, Refused, Synth, Table, TestHost, listen, seen};
-use crate::au::data::InData;
-use crate::au::midi_out::{MidiProtocol, PacketCallback};
-use crate::au::test_host::{MidiOut, MidiOutCallback, time_stamp};
+use super::{Effect, GLOBAL, INPUT, Player, Refused, Synth, Table, TestHost, listen, seen};
+use crate::au::data::{InData, OutData};
+use crate::au::protocol::MidiProtocol;
+use crate::au::test_host::{MidiOut, MidiOutCallback};
 use crate::ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
 use crate::layout::{AnyLayout, Width};
 use crate::{AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
@@ -66,7 +67,7 @@ impl Processor for Relay {
     }
 }
 
-/// An effect that takes MIDI and sends it back out.
+/// An effect that takes MIDI on two groups and sends it back out.
 struct Relaying;
 
 impl Plugin for Relaying {
@@ -80,6 +81,7 @@ impl Plugin for Relaying {
         layouts: &[Width::STEREO],
         midi_input: true,
         midi_output: true,
+        midi_groups: 2,
         ..Effect::INFO
     };
     type Params = Table;
@@ -159,12 +161,24 @@ fn packets(events: &[Event]) -> Packets {
         .collect()
 }
 
-/// Returns the component's own answer to `GetPropertyInfo` for `id` in
+/// Returns the component's own result of `GetPropertyInfo` for `id` in
 /// `scope`, which AudioToolbox may give in its place: the property's size,
 /// and whether a host may set it.
 fn own_info<P: Plugin>(unit: &TestHost<P>, id: u32, scope: u32) -> Result<(u32, bool), i32> {
     let info = unit.instance().property_info(unit.engine(), id, scope, 0)?;
     Ok((info.size, info.writable))
+}
+
+/// Returns the component's own result of `GetProperty` for the global
+/// `i32` property `id`, which AudioToolbox may give in its place.
+fn own_get<P: Plugin>(unit: &TestHost<P>, id: u32) -> Result<i32, i32> {
+    let mut value = 0_i32;
+    let data = std::ptr::NonNull::from(&mut value).cast();
+    // SAFETY: the value lives through the call, and holds four bytes.
+    let mut out = unsafe { OutData::new(data, 4) };
+    unit.instance()
+        .get_property(unit.engine(), id, GLOBAL, 0, &mut out)?;
+    Ok(value)
 }
 
 /// Sets property `id` to `value` in the component itself, past AudioToolbox,
@@ -178,52 +192,71 @@ fn own_set<P: Plugin, T>(unit: &TestHost<P>, id: u32, scope: u32, value: &T) -> 
         .map(drop)
 }
 
+/// Returns the protocol that `unit`'s component reports, past AudioToolbox
+/// and through it, which must agree.
+fn reported<P: Plugin>(unit: &TestHost<P>) -> MidiProtocol {
+    let own = own_get(unit, kAudioUnitProperty_AudioUnitMIDIProtocol).expect("the protocol");
+    let own = MidiProtocol::of(own).expect("a protocol");
+    assert_eq!(unit.midi_protocol(), Ok(own), "through AudioToolbox");
+    own
+}
+
+/// Sets the host's protocol to `id`, which may be any value, through
+/// AudioToolbox.
+fn set_host_id<P: Plugin>(unit: &TestHost<P>, id: i32) {
+    let set = unit
+        .handle()
+        .set(kAudioUnitProperty_HostMIDIProtocol, GLOBAL, 0, &id);
+    assert_eq!(set, Ok(()), "{id}");
+}
+
 #[test]
-fn the_component_reports_midi_2_only_to_a_host_that_sets_midi_2_and_only_while_uninitialized() {
+fn the_component_reports_the_protocol_that_the_host_set_last_and_latches_it_at_initialize() {
     let synth = TestHost::<Synth>::new();
-    assert_eq!(
-        synth.midi_protocol(),
-        Ok(MidiProtocol::Midi1),
-        "no host protocol"
-    );
-    for protocol in [
-        MidiProtocol::Midi1,
-        MidiProtocol::Midi2,
-        MidiProtocol::Midi1,
+    assert_eq!(reported(&synth), MidiProtocol::Midi1, "no host protocol");
+    // A value other than MIDI 1.0 or MIDI 2.0 counts as no protocol.
+    for (id, protocol) in [
+        (1, MidiProtocol::Midi1),
+        (2, MidiProtocol::Midi2),
+        (3, MidiProtocol::Midi1),
+        (2, MidiProtocol::Midi2),
+        (0, MidiProtocol::Midi1),
+        (-1, MidiProtocol::Midi1),
     ] {
-        assert_eq!(synth.set_host_protocol(protocol), Ok(()));
-        assert_eq!(synth.midi_protocol(), Ok(protocol));
+        set_host_id(&synth, id);
+        assert_eq!(reported(&synth), protocol, "{id}");
     }
-    // AudioToolbox answers a host's reads of the host's protocol itself, so
-    // these are the component's own answers.
+
+    set_host_id(&synth, 2);
+    assert_eq!(synth.initialize(), Ok(()));
+    set_host_id(&synth, 1);
+    assert_eq!(
+        reported(&synth),
+        MidiProtocol::Midi2,
+        "latched at Initialize"
+    );
+    assert_eq!(synth.uninitialize(), Ok(()));
+    assert_eq!(reported(&synth), MidiProtocol::Midi1, "the value set last");
+    assert_eq!(synth.initialize(), Ok(()));
+    assert_eq!(reported(&synth), MidiProtocol::Midi1, "latched again");
+
+    // The component's own handling, which AudioToolbox hides from a host:
+    // it takes every value, while initialized too, and refuses a read.
     let host_protocol = kAudioUnitProperty_HostMIDIProtocol;
     assert_eq!(own_info(&synth, host_protocol, GLOBAL), Ok((4, true)));
+    assert_eq!(own_set(&synth, host_protocol, GLOBAL, &3_i32), Ok(()));
+    assert_eq!(own_set(&synth, host_protocol, GLOBAL, &2_i32), Ok(()));
+    assert_eq!(
+        own_get(&synth, host_protocol),
+        Err(kAudioUnitErr_InvalidProperty),
+        "a host only sets it"
+    );
     assert_eq!(
         own_info(&synth, host_protocol, INPUT),
         Err(kAudioUnitErr_InvalidScope)
     );
-    assert_eq!(
-        own_set(&synth, host_protocol, GLOBAL, &3_i32),
-        Err(kAudioUnitErr_InvalidPropertyValue),
-        "a protocol that CoreMIDI doesn't have"
-    );
-
-    assert_eq!(synth.set_host_protocol(MidiProtocol::Midi2), Ok(()));
-    assert_eq!(synth.initialize(), Ok(()));
-    assert_eq!(own_info(&synth, host_protocol, GLOBAL), Ok((4, false)));
-    assert_eq!(
-        own_set(&synth, host_protocol, GLOBAL, &MidiProtocol::Midi1.id()),
-        Err(kAudioUnitErr_Initialized)
-    );
-    assert_eq!(
-        synth.set_host_protocol(MidiProtocol::Midi2),
-        Ok(()),
-        "the same"
-    );
-    assert_eq!(synth.midi_protocol(), Ok(MidiProtocol::Midi2));
     assert_eq!(synth.uninitialize(), Ok(()));
-    assert_eq!(synth.set_host_protocol(MidiProtocol::Midi1), Ok(()));
-    assert_eq!(synth.midi_protocol(), Ok(MidiProtocol::Midi1));
+    assert_eq!(reported(&synth), MidiProtocol::Midi2);
 
     // An effect that neither takes nor sends MIDI has neither property.
     let effect = TestHost::<Effect>::new();
@@ -237,7 +270,7 @@ fn the_component_reports_midi_2_only_to_a_host_that_sets_midi_2_and_only_while_u
 }
 
 #[test]
-fn a_change_of_the_host_s_protocol_notifies_the_listeners_of_both_protocols() {
+fn a_change_of_the_reported_protocol_notifies_its_listeners() {
     let changes = RefCell::new(Vec::new());
     let synth = TestHost::<Synth>::new();
     let (host, own) = (
@@ -246,13 +279,24 @@ fn a_change_of_the_host_s_protocol_notifies_the_listeners_of_both_protocols() {
     );
     listen(&synth, host, &changes);
     listen(&synth, own, &changes);
-    assert_eq!(synth.set_host_protocol(MidiProtocol::Midi2), Ok(()));
-    assert_eq!(synth.set_host_protocol(MidiProtocol::Midi2), Ok(()));
-    assert_eq!(
-        changes.take(),
-        [(own, GLOBAL, 0), (host, GLOBAL, 0)],
-        "once, for the change"
-    );
+    let heard = || -> Vec<u32> { changes.take().into_iter().map(|(id, ..)| id).collect() };
+    set_host_id(&synth, 2);
+    assert_eq!(heard(), [own, host], "both change");
+    set_host_id(&synth, 2);
+    assert_eq!(heard(), Vec::<u32>::new(), "neither changes");
+    set_host_id(&synth, 3);
+    assert_eq!(heard(), [own, host], "3 counts as no protocol");
+    set_host_id(&synth, 0);
+    assert_eq!(heard(), [host], "the reported protocol stays MIDI 1.0");
+
+    assert_eq!(synth.initialize(), Ok(()));
+    set_host_id(&synth, 2);
+    assert_eq!(heard(), [host], "latched at Initialize");
+    assert_eq!(synth.uninitialize(), Ok(()));
+    assert_eq!(heard(), [own], "the value set while initialized");
+    assert_eq!(synth.initialize(), Ok(()));
+    assert_eq!(synth.uninitialize(), Ok(()));
+    assert_eq!(heard(), Vec::<u32>::new(), "no change");
 }
 
 /// Opens an instance of [`Relaying`] for a host of `protocol` that sets
@@ -263,7 +307,7 @@ fn relaying(protocol: Option<MidiProtocol>, callbacks: &[MidiOutCallback]) -> Te
         assert_eq!(unit.set_host_protocol(protocol), Ok(()));
     }
     for &callback in callbacks {
-        assert_eq!(unit.catch_midi_out(callback), Ok(()), "{callback:?}");
+        assert_eq!(unit.record_midi_out(callback), Ok(()), "{callback:?}");
     }
     assert_eq!(unit.feed(), Ok(()));
     assert_eq!(unit.initialize(), Ok(()));
@@ -279,51 +323,87 @@ fn a_midi_2_event_list_from_a_midi_2_host_reaches_the_processor_as_it_came() {
     assert_eq!(packets(&read()), packets(&sent));
 }
 
+/// A MIDI 1.0 parameter number's address and both of its data entry bytes,
+/// at frame 5, which the engine's upgrade joins into one registered
+/// controller.
+const PARAMETER_1: [[u32; 4]; 4] = [
+    [0x20B0_6500, 0, 0, 0],
+    [0x20B0_6402, 0, 0, 0],
+    [0x20B0_0640, 0, 0, 0],
+    [0x20B0_2603, 0, 0, 0],
+];
+
 #[test]
 fn a_midi_1_event_list_from_a_midi_1_host_reaches_the_processor_upgraded_as_before() {
     for protocol in [None, Some(MidiProtocol::Midi1)] {
         let unit = relaying(protocol, &[]);
-        // A parameter number's address and both data entry bytes, which the
-        // upgrade joins into one registered controller.
-        let sent = [
-            Event::new(3, NOTE_ON_1),
-            Event::new(5, [0x20B0_6500, 0, 0, 0]),
-            Event::new(5, [0x20B0_6402, 0, 0, 0]),
-            Event::new(5, [0x20B0_0640, 0, 0, 0]),
-            Event::new(5, [0x20B0_2603, 0, 0, 0]),
-        ];
+        let mut sent = vec![Event::new(3, NOTE_ON_1)];
+        sent.extend(PARAMETER_1.map(|words| Event::new(5, words)));
         assert_eq!(unit.midi_list(MidiProtocol::Midi1, &sent), Ok(()));
         assert!(unit.render(64, 2).is_ok());
         assert_eq!(packets(&read()), packets(&upgraded(&sent)), "{protocol:?}");
     }
 }
 
-/// Returns every UMP message of the event lists in `out`, at its frame, and
-/// checks that each list is in `protocol`.
-fn ump_out(out: &[MidiOut], protocol: MidiProtocol) -> Packets {
-    out.iter()
-        .flat_map(|out| match out {
-            MidiOut::EventList {
-                protocol: sent,
-                events,
-                ..
-            } => {
-                assert_eq!(*sent, protocol, "{out:?}");
-                packets(events)
-            }
-            MidiOut::PacketList { .. } => panic!("an event list: {out:?}"),
-        })
-        .collect()
+#[test]
+fn on_macos_26_3_a_midi_2_host_s_midi_1_reaches_the_processor_by_coremidi_s_rules() {
+    let unit = relaying(Some(MidiProtocol::Midi2), &[]);
+    // The parameter number's bytes, then a bank select and a program change.
+    for message in [
+        [0xB0, 101, 0],
+        [0xB0, 100, 2],
+        [0xB0, 6, 64],
+        [0xB0, 38, 3],
+        [0xB0, 0, 5],
+        [0xC0, 7, 0],
+    ] {
+        assert_eq!(unit.midi(message, 4), Ok(()));
+    }
+    assert!(unit.render(64, 2).is_ok());
+    // CoreMIDI sends a registered controller for each data entry byte, and
+    // carries the bank in the program change alone, where the engine's
+    // upgrade would send one controller and pass bank select on too.
+    assert_eq!(
+        packets(&read()),
+        [
+            (4, [0x4020_0002, 0x8000_0000, 0, 0]),
+            (4, [0x4020_0002, 0x800C_0060, 0, 0]),
+            (4, [0x40C0_0001, 0x0700_0500, 0, 0]),
+        ]
+    );
 }
 
-/// Returns every packet of the packet lists in `out`, at its frame.
-fn bytes_out(out: &[MidiOut]) -> Vec<(u64, Vec<u8>)> {
-    out.iter()
-        .flat_map(|out| match out {
-            MidiOut::PacketList { packets, .. } => packets.clone(),
-            MidiOut::EventList { .. } => panic!("a packet list: {out:?}"),
-        })
-        .collect()
+#[test]
+fn on_macos_26_3_audiotoolbox_refuses_each_callback_from_a_host_of_the_other_kind() {
+    let unimplemented = Err(Refused(kAudio_UnimplementedError));
+    let unit = TestHost::<Relaying>::new();
+    assert_eq!(
+        unit.record_midi_out(MidiOutCallback::EventList),
+        unimplemented,
+        "the event list's from a host that set no protocol"
+    );
+    for protocol in [MidiProtocol::Midi1, MidiProtocol::Midi2] {
+        let unit = TestHost::<Relaying>::new();
+        assert_eq!(unit.set_host_protocol(protocol), Ok(()));
+        assert_eq!(
+            unit.record_midi_out(MidiOutCallback::PacketList),
+            unimplemented,
+            "the packet list's from a host that set {protocol:?}"
+        );
+        let unit = TestHost::<Relaying>::new();
+        assert_eq!(unit.set_host_protocol(protocol), Ok(()));
+        assert_eq!(unit.record_midi_out(MidiOutCallback::EventList), Ok(()));
+        assert_eq!(
+            unit.record_midi_out(MidiOutCallback::PacketList),
+            Ok(()),
+            "the packet list's after the event list's, {protocol:?}"
+        );
+    }
+}
+
+/// The MUID of the initiator in the MIDI-CI tests.
+fn daw() -> Muid {
+    Muid::new(0x0A1B2C3).expect("28 bits")
 }
 
 /// Returns the packets of a SysEx of `data` at `frame`.
@@ -331,238 +411,6 @@ fn sysex(frame: u32, data: &[u8]) -> Vec<Event> {
     let mut packets = Vec::new();
     SysEx7::packets(0, data, |words| packets.push(Event::new(frame, words)));
     packets
-}
-
-/// Returns `data` framed by 0xF0 and 0xF7, as MIDI 1.0's bytes carry it.
-fn framed(data: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![0xF0];
-    bytes.extend(data);
-    bytes.push(0xF7);
-    bytes
-}
-
-#[test]
-fn a_midi_2_host_s_event_list_callback_gets_the_plugin_s_midi_2_as_it_was_sent() {
-    let unit = relaying(Some(MidiProtocol::Midi2), &[MidiOutCallback::EventList]);
-    let mut sent = vec![Event::new(3, NOTE_ON_2), Event::new(9, PER_NOTE)];
-    sent.extend(sysex(9, &[1; 20]));
-    assert_eq!(unit.midi_list(MidiProtocol::Midi2, &sent), Ok(()));
-    assert!(unit.render(64, 2).is_ok());
-    assert_eq!(
-        ump_out(&unit.midi_out(), MidiProtocol::Midi2),
-        packets(&sent)
-    );
-}
-
-#[test]
-fn a_midi_1_host_s_event_list_callback_gets_the_plugin_s_midi_downgraded() {
-    let unit = relaying(Some(MidiProtocol::Midi1), &[MidiOutCallback::EventList]);
-    send([Event::new(3, NOTE_ON_2), Event::new(9, PER_NOTE)]);
-    assert!(unit.render(64, 2).is_ok());
-    // The note-on's velocity loses its low bits, and the per-note
-    // controller has no MIDI 1.0 message.
-    assert_eq!(
-        ump_out(&unit.midi_out(), MidiProtocol::Midi1),
-        [(3, [0x2090_3C40, 0, 0, 0])]
-    );
-}
-
-#[test]
-fn a_host_that_sets_no_protocol_gets_midi_1_bytes_through_the_packet_list_callback() {
-    let unit = relaying(None, &[MidiOutCallback::PacketList]);
-    let data: Vec<u8> = (0..20).collect();
-    send([Event::new(3, NOTE_ON_2), Event::new(5, PER_NOTE)]);
-    send(sysex(7, &data));
-    assert!(unit.render(64, 2).is_ok());
-    assert_eq!(
-        bytes_out(&unit.midi_out()),
-        [(3, vec![0x90, 60, 0x40]), (7, framed(&data))]
-    );
-}
-
-#[test]
-fn a_callback_that_a_host_sets_after_initialize_gets_the_next_render_s_midi_out() {
-    let unit = relaying(Some(MidiProtocol::Midi2), &[]);
-    send([Event::new(0, NOTE_ON_2)]);
-    assert!(unit.render(64, 2).is_ok());
-    assert_eq!(unit.catch_midi_out(MidiOutCallback::EventList), Ok(()));
-    assert_eq!(unit.midi_out(), [], "the render before");
-    send([Event::new(4, NOTE_ON_2)]);
-    assert!(unit.render(64, 2).is_ok());
-    assert_eq!(
-        ump_out(&unit.midi_out(), MidiProtocol::Midi2),
-        [(4, NOTE_ON_2)]
-    );
-}
-
-#[test]
-fn the_component_s_own_event_list_callback_goes_first_and_its_packet_list_callback_goes_alone() {
-    let unit = relaying(Some(MidiProtocol::Midi2), &[]);
-    assert_eq!(
-        unit.set_midi_out_in_component(MidiOutCallback::PacketList, true),
-        Ok(())
-    );
-    assert_eq!(
-        unit.set_midi_out_in_component(MidiOutCallback::EventList, true),
-        Ok(())
-    );
-    let data: Vec<u8> = (0..20).collect();
-    let mut sent = vec![Event::new(3, NOTE_ON_2), Event::new(5, PER_NOTE)];
-    sent.extend(sysex(7, &data));
-    send(sent.clone());
-    assert!(unit.render(64, 2).is_ok());
-    // One list, which the event list's block alone receives.
-    let out = unit.midi_out();
-    assert_eq!(out.len(), 1, "{out:?}");
-    assert_eq!(ump_out(&out, MidiProtocol::Midi2), packets(&sent));
-
-    // A packet list holds MIDI 1.0 bytes, a packet for each message, and
-    // each SysEx whole in a packet of its own.
-    assert_eq!(
-        unit.set_midi_out_in_component(MidiOutCallback::EventList, false),
-        Ok(())
-    );
-    send(sent);
-    assert!(unit.render(64, 2).is_ok());
-    let out = unit.midi_out();
-    assert_eq!(out.len(), 1, "{out:?}");
-    assert_eq!(
-        bytes_out(&out),
-        [(3, vec![0x90, 60, 0x40]), (7, framed(&data))]
-    );
-
-    assert_eq!(
-        unit.set_midi_out_in_component(MidiOutCallback::PacketList, false),
-        Ok(())
-    );
-    send([Event::new(0, NOTE_ON_2)]);
-    assert!(unit.render(64, 2).is_ok());
-    assert_eq!(unit.midi_out(), [], "no callback");
-}
-
-#[test]
-fn each_of_the_component_s_callbacks_gets_the_render_s_time_stamp_and_the_midi_out_in_time_order() {
-    for callback in [MidiOutCallback::EventList, MidiOutCallback::PacketList] {
-        let unit = relaying(Some(MidiProtocol::Midi2), &[]);
-        assert_eq!(unit.set_midi_out_in_component(callback, true), Ok(()));
-        // The processor sends frame 9 before frame 2, and two at frame 5.
-        let off = |key: u32, frame| Event::new(frame, [0x4080_0000 | key << 8, 0, 0, 0]);
-        send([off(1, 9), off(2, 2), off(3, 5), off(4, 5)]);
-        let mut time = time_stamp();
-        time.mSampleTime = 4096.0;
-        let mut output = Output::new(2, 64);
-        let mut flags = 0;
-        let list = output.list(64);
-        // SAFETY: the output's own list, with room for 64 frames.
-        let rendered = unsafe { unit.handle().render_list_at(&time, &mut flags, 64, list) };
-        assert_eq!(rendered, Ok(()));
-        let sent: Vec<(u64, u32)> = match unit.midi_out().as_slice() {
-            [
-                MidiOut::EventList {
-                    sample_time,
-                    events,
-                    ..
-                },
-            ] => {
-                assert_eq!(*sample_time, 4096);
-                let key = |event: &Event| event.words[0] >> 8 & 0x7F;
-                events
-                    .iter()
-                    .map(|event| (u64::from(event.offset), key(event)))
-                    .collect()
-            }
-            [
-                MidiOut::PacketList {
-                    sample_time,
-                    packets,
-                },
-            ] => {
-                assert_eq!(*sample_time, 4096.0);
-                let key = |bytes: &[u8]| u32::from(bytes[1]);
-                packets
-                    .iter()
-                    .map(|(frame, bytes)| (*frame, key(bytes)))
-                    .collect()
-            }
-            out => panic!("one call: {out:?}"),
-        };
-        // Those at one frame stay in the order that they were sent.
-        assert_eq!(sent, [(2, 2), (5, 3), (5, 4), (9, 1)], "{callback:?}");
-    }
-}
-
-#[test]
-fn a_block_that_fills_a_list_goes_out_in_several_calls_and_loses_nothing() {
-    let unit = relaying(None, &[]);
-    assert_eq!(
-        unit.set_midi_out_in_component(MidiOutCallback::EventList, true),
-        Ok(())
-    );
-    // Each registered controller downgrades to four MIDI 1.0 controllers, 16
-    // bytes of a list each, so 2,048 take more than two lists of 64 KiB.
-    let controller = |index: u32| Event::new(index / 64, [0x4020_0000 | (index & 0x7F), 0, 0, 0]);
-    send((0..2048).map(controller));
-    assert!(unit.render(64, 2).is_ok());
-    let out = unit.midi_out();
-    assert_eq!(out.len(), 3, "three calls");
-    let sent = ump_out(&out, MidiProtocol::Midi1);
-    assert_eq!(sent.len(), 4 * 2048);
-    assert!(
-        sent.windows(2).all(|pair| pair[0].0 <= pair[1].0),
-        "in time order across the calls"
-    );
-}
-
-#[test]
-fn a_plugin_that_sends_midi_names_one_output_and_one_that_sends_none_offers_no_callbacks() {
-    let unit = TestHost::<Relaying>::new();
-    let info = kAudioUnitProperty_MIDIOutputCallbackInfo;
-    assert_eq!(unit.info(info, GLOBAL, 0), Ok((8, false)));
-    let names: *const CFArray<CFString> = unit.get(info, GLOBAL, 0).expect("the outputs");
-    let names = std::ptr::NonNull::new(names.cast_mut()).expect("a list");
-    // SAFETY: the component handed the list to the host, which releases it.
-    let names = unsafe { CFRetained::from_raw(names) };
-    let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
-    assert_eq!(names, ["MIDI Out"]);
-    let callback = u32::try_from(size_of::<PacketCallback>()).expect("small");
-    assert_eq!(
-        own_info(&unit, kAudioUnitProperty_MIDIOutputCallback, GLOBAL),
-        Ok((callback, true))
-    );
-    assert_eq!(
-        own_info(
-            &unit,
-            kAudioUnitProperty_MIDIOutputEventListCallback,
-            GLOBAL
-        ),
-        Ok((8, true))
-    );
-    assert_eq!(
-        own_info(&unit, info, INPUT),
-        Err(kAudioUnitErr_InvalidScope)
-    );
-
-    let synth = TestHost::<Synth>::new();
-    for property in [
-        info,
-        kAudioUnitProperty_MIDIOutputCallback,
-        kAudioUnitProperty_MIDIOutputEventListCallback,
-    ] {
-        assert_eq!(
-            own_info(&synth, property, GLOBAL),
-            Err(kAudioUnitErr_InvalidProperty),
-            "{property}"
-        );
-    }
-    assert_eq!(
-        synth.info(info, GLOBAL, 0),
-        Err(Refused(kAudioUnitErr_InvalidProperty))
-    );
-}
-
-/// The MUID of the initiator in the MIDI-CI tests.
-fn daw() -> Muid {
-    Muid::new(0x0A1B2C3).expect("28 bits")
 }
 
 /// Returns a Discovery from [`daw`], as packets of the first group at frame
@@ -597,6 +445,65 @@ fn joined(packets: &Packets) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// Returns every UMP message of the event lists in `out`, at its frame, and
+/// checks that each list is in `protocol`.
+fn ump_out(out: &[MidiOut], protocol: MidiProtocol) -> Packets {
+    out.iter()
+        .flat_map(|out| match out {
+            MidiOut::EventList {
+                protocol: sent,
+                events,
+                ..
+            } => {
+                assert_eq!(*sent, protocol, "{out:?}");
+                packets(events)
+            }
+            MidiOut::PacketList { .. } => panic!("an event list: {out:?}"),
+        })
+        .collect()
+}
+
+/// Returns every packet of the packet lists in `out`, at its frame.
+fn bytes_out(out: &[MidiOut]) -> Vec<(u64, Vec<u8>)> {
+    out.iter()
+        .flat_map(|out| match out {
+            MidiOut::PacketList { packets, .. } => packets.clone(),
+            MidiOut::EventList { .. } => panic!("a packet list: {out:?}"),
+        })
+        .collect()
+}
+
+/// Returns the MIDI-CI replies that `out` carries, each checked to go out at
+/// frame 0.
+fn replies(out: &[MidiOut]) -> Vec<Vec<u8>> {
+    match out.first() {
+        Some(MidiOut::EventList { protocol, .. }) => {
+            let sent = ump_out(out, *protocol);
+            assert!(sent.iter().all(|&(frame, _)| frame == 0), "at frame 0");
+            joined(&sent)
+        }
+        Some(MidiOut::PacketList { .. }) => bytes_out(out)
+            .into_iter()
+            .map(|(frame, bytes)| {
+                assert_eq!(frame, 0, "at frame 0");
+                bytes[1..bytes.len() - 1].to_vec()
+            })
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Checks that `replies` is one Reply to Discovery to [`daw`].
+fn assert_one_discovery_reply(replies: &[Vec<u8>]) {
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    let reply = Message::read(0, &replies[0]).expect("a reply");
+    assert_eq!(reply.destination, daw());
+    assert!(
+        matches!(reply.body, Body::DiscoveryReply { .. }),
+        "{reply:?}"
+    );
+}
+
 #[test]
 fn midi_ci_s_replies_go_out_through_a_callback_from_a_plugin_that_sends_no_midi_of_its_own() {
     for (protocol, callback) in [
@@ -609,10 +516,10 @@ fn midi_ci_s_replies_go_out_through_a_callback_from_a_plugin_that_sends_no_midi_
         if let Some(protocol) = protocol {
             assert_eq!(unit.set_host_protocol(protocol), Ok(()));
         }
-        assert_eq!(unit.catch_midi_out(callback), Ok(()));
+        assert_eq!(unit.record_midi_out(callback), Ok(()));
         assert_eq!(unit.initialize(), Ok(()));
-        let asked = protocol.unwrap_or(MidiProtocol::Midi1);
-        assert_eq!(unit.midi_list(asked, &discovery()), Ok(()));
+        let protocol_sent = protocol.unwrap_or(MidiProtocol::Midi1);
+        assert_eq!(unit.midi_list(protocol_sent, &discovery()), Ok(()));
         assert!(unit.render(64, 2).is_ok());
         assert_eq!(
             seen(|seen| seen.heard.clone()),
@@ -621,29 +528,15 @@ fn midi_ci_s_replies_go_out_through_a_callback_from_a_plugin_that_sends_no_midi_
         );
         unit.tick();
         assert!(unit.render(64, 2).is_ok());
-        let out = unit.midi_out();
-        let replies = match callback {
-            MidiOutCallback::EventList => {
-                let sent = ump_out(&out, MidiProtocol::Midi2);
-                assert!(sent.iter().all(|&(frame, _)| frame == 0), "at frame 0");
-                joined(&sent)
-            }
-            MidiOutCallback::PacketList => bytes_out(&out)
-                .into_iter()
-                .map(|(frame, bytes)| {
-                    assert_eq!(frame, 0, "at frame 0");
-                    bytes[1..bytes.len() - 1].to_vec()
-                })
-                .collect(),
-        };
-        assert_eq!(replies.len(), 1, "{callback:?}: {out:?}");
-        let reply = Message::read(0, &replies[0]).expect("a reply");
-        assert_eq!(reply.destination, daw(), "{callback:?}");
-        assert!(
-            matches!(reply.body, Body::DiscoveryReply { .. }),
-            "{reply:?}"
-        );
+        assert_one_discovery_reply(&replies(&unit.midi_out()));
     }
+}
+
+/// Returns whether the processor of an [`Identified`] heard one SysEx since
+/// the last call, and forgets what it heard.
+fn heard_one_sysex() -> bool {
+    let heard = seen(|seen| std::mem::take(&mut seen.heard));
+    heard.len() == 1 && heard[0].1.starts_with("SysEx of")
 }
 
 #[test]
@@ -653,12 +546,44 @@ fn without_a_callback_midi_ci_reaches_the_processor_and_no_reply_goes_out() {
     assert_eq!(unit.initialize(), Ok(()));
     assert_eq!(unit.midi_list(MidiProtocol::Midi2, &discovery()), Ok(()));
     assert!(unit.render(64, 2).is_ok());
-    let heard = seen(|seen| seen.heard.clone());
-    assert!(
-        heard.len() == 1 && heard[0].1.starts_with("SysEx of"),
-        "the Discovery, as any SysEx: {heard:?}"
+    assert!(heard_one_sysex(), "the Discovery, as any SysEx");
+    unit.tick();
+    // A callback set now gets no reply to the Discovery that the processor
+    // received, and one to the next.
+    assert_eq!(
+        unit.set_midi_out_in_component(MidiOutCallback::EventList, true),
+        Ok(())
     );
+    assert!(unit.render(64, 2).is_ok());
+    assert_eq!(unit.midi_out(), [], "no reply to the first Discovery");
+    assert_eq!(unit.midi_list(MidiProtocol::Midi2, &discovery()), Ok(()));
+    assert!(unit.render(64, 2).is_ok());
     unit.tick();
     assert!(unit.render(64, 2).is_ok());
-    assert_eq!(unit.midi_out(), []);
+    assert_one_discovery_reply(&replies(&unit.midi_out()));
+}
+
+#[test]
+fn once_its_callbacks_are_cleared_in_the_component_midi_ci_reaches_the_processor_again() {
+    let unit = TestHost::<Identified>::new();
+    assert_eq!(unit.set_host_protocol(MidiProtocol::Midi2), Ok(()));
+    assert_eq!(
+        unit.set_midi_out_in_component(MidiOutCallback::EventList, true),
+        Ok(())
+    );
+    assert_eq!(unit.initialize(), Ok(()));
+    assert_eq!(unit.midi_list(MidiProtocol::Midi2, &discovery()), Ok(()));
+    assert!(unit.render(64, 2).is_ok());
+    assert_eq!(
+        seen(|seen| seen.heard.clone()),
+        [],
+        "taken out of the block"
+    );
+    assert_eq!(
+        unit.set_midi_out_in_component(MidiOutCallback::EventList, false),
+        Ok(())
+    );
+    assert_eq!(unit.midi_list(MidiProtocol::Midi2, &discovery()), Ok(()));
+    assert!(unit.render(64, 2).is_ok());
+    assert!(heard_one_sysex(), "the second Discovery, as any SysEx");
 }

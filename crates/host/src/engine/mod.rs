@@ -243,12 +243,12 @@ pub(crate) trait HostLink: Clone + 'static {
 
     /// Whether the engine may reply to MIDI-CI for the plugin in-band, in a
     /// block whose host passes the plugin SysEx and sends on the SysEx that
-    /// the plugin sends back. The shell says that for each block: the C
-    /// interface as its caller says, and the Audio Units exporter while its
-    /// host has set a MIDI output callback. It is false for a host that
-    /// handles MIDI-CI for its plugins, as a VST3 host does, because the host
-    /// would then find a second responder, with a MUID of its own, on its
-    /// port.
+    /// the plugin sends back. The shell sets that for each block. The C
+    /// interface sets it as its caller says, the standalone exporter as the
+    /// app says, and the Audio Units exporter while its host has set a MIDI
+    /// output callback. It is false for a host that handles MIDI-CI for its
+    /// plugins, as a VST3 host does, because the host would then find a
+    /// second responder, with a MUID of its own, on its port.
     const ANSWERS_MIDI_CI: bool;
 
     /// Tells the host of one edit.
@@ -1181,9 +1181,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     }
 
     /// Sets whether this block's host passes the plugin MIDI-CI's SysEx and
-    /// sends what the plugin writes on to the port that the MIDI came from,
-    /// as the C interface's caller and the standalone app say with each
-    /// block. Thread: audio.
+    /// sends what the plugin writes on to the port that the MIDI came from.
+    /// The C interface sets it as its caller says with each block, the
+    /// standalone exporter as the app says with each block, and the Audio
+    /// Units exporter while its host has set a MIDI output callback.
+    /// Thread: audio.
     #[cfg(any(feature = "cabi", feature = "standalone", hapto_au))]
     pub(crate) fn set_midi_ci(&self, on: bool) {
         if let Some(ci) = self.ci.as_deref() {
@@ -1191,9 +1193,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// Returns how many packets a block's MIDI out holds at most: the room
-    /// that the processor is told of, and the room for MIDI-CI's replies
-    /// where the shell may reply in-band.
+    /// Returns how many packets a block's MIDI out holds at most: the
+    /// processor's room, which `ProcessSetup::max_out_events` gives it, and
+    /// the room for MIDI-CI's replies where the shell may reply in-band.
     #[cfg(hapto_au)]
     pub(crate) fn midi_out_room(&self) -> usize {
         process::out_room(events_room(P::INFO.midi_output), self.ci.as_deref())

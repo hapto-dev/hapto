@@ -1,10 +1,10 @@
 //! The test host's MIDI 2.0 and MIDI out: the protocol that it sets for its
 //! own MIDI, the event lists that it sends, and the output callbacks that
-//! record what the component sends.
+//! record the lists that they receive.
 //!
-//! A callback copies each list that it receives into memory that the host
-//! made beforehand and reads the copy only once the render has returned, so a
-//! render with MIDI out allocates nothing in the host either.
+//! A callback copies each list into memory that the host made beforehand,
+//! and [`TestHost::midi_out`] reads the copies once the render has returned,
+//! so a render with MIDI out allocates nothing in the host either.
 
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
@@ -21,7 +21,8 @@ use objc2_core_audio_types::AudioTimeStamp;
 use super::{GLOBAL, Refused, TestHost};
 use crate::Plugin;
 use crate::au::data::InData;
-use crate::au::midi_out::{EventListFn, MidiProtocol, PacketCallback};
+use crate::au::midi_out::{EventListFn, PacketCallback};
+use crate::au::protocol::MidiProtocol;
 
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C-unwind" {
@@ -49,8 +50,9 @@ const CALLBACK_BYTES: u32 = size_of::<PacketCallback>() as u32;
 /// use hapto_host::au::{MidiOut, MidiOutCallback, TestHost};
 ///
 /// let host = TestHost::<Echo>::new();
-/// // A host that knows only MIDI 1.0 bytes sets the older callback.
-/// host.catch_midi_out(MidiOutCallback::PacketList)?;
+/// // A host that sets no protocol takes MIDI 1.0 bytes through the older
+/// // callback.
+/// host.record_midi_out(MidiOutCallback::PacketList)?;
 /// host.feed()?;
 /// host.initialize()?;
 /// host.midi([0x90, 60, 100], 8)?;
@@ -71,7 +73,7 @@ pub enum MidiOutCallback {
     PacketList,
 }
 
-/// One list that the component passed to a host's MIDI output callback.
+/// One list that a host's MIDI output callback received.
 ///
 /// # Examples
 ///
@@ -82,7 +84,7 @@ pub enum MidiOutCallback {
 ///
 /// let host = TestHost::<Echo>::new();
 /// host.set_host_protocol(MidiProtocol::Midi2)?;
-/// host.catch_midi_out(MidiOutCallback::EventList)?;
+/// host.record_midi_out(MidiOutCallback::EventList)?;
 /// host.feed()?;
 /// host.initialize()?;
 /// // A MIDI 2.0 note-on at frame 8 comes back as it was sent.
@@ -313,7 +315,7 @@ fn packet_list(sample_time: f64, list: &[u8]) -> MidiOut {
 
 /// The host's packet list callback, which records each list in the
 /// [`Recorder`] at `data`.
-unsafe extern "C-unwind" fn heard_packets(
+unsafe extern "C-unwind" fn record_packets(
     data: *mut c_void,
     time: *const AudioTimeStamp,
     _output: u32,
@@ -393,21 +395,22 @@ impl<P: Plugin> TestHost<P> {
         Refused::check(unsafe { MusicDeviceMIDIEventList(self.unit, 0, list.as_ptr().cast()) })
     }
 
-    /// Sets `callback` to one of the host's own, which records each list that
-    /// it receives for [`midi_out`](Self::midi_out).
+    /// Sets `callback`, through AudioToolbox, to one of the host's own, which
+    /// records each list that it receives for [`midi_out`](Self::midi_out).
     ///
-    /// On macOS 26.3, AudioToolbox stands between the host and the component.
-    /// It sets both of the component's callbacks to its own, whichever one a
-    /// host sets, and passes on what the component sends in the form that the
-    /// host's callback takes. It refuses the event list's callback from a host
-    /// that set no protocol for its MIDI, and the packet list's from one that
-    /// did, with `kAudio_UnimplementedError`.
+    /// On macOS 26.3, AudioToolbox sets both of the component's callbacks to
+    /// its own and passes on what the component sends, so the host's callback
+    /// receives AudioToolbox's lists rather than the component's.
+    /// [`set_midi_out_in_component`](Self::set_midi_out_in_component) sets one
+    /// in the component itself.
     ///
     /// # Errors
     ///
     /// What the component or AudioToolbox refused it with, such as
-    /// `kAudioUnitErr_InvalidProperty` for a plugin that sends no MIDI.
-    pub fn catch_midi_out(&self, callback: MidiOutCallback) -> Result<(), Refused> {
+    /// `kAudioUnitErr_InvalidProperty` for a plugin that sends no MIDI, or
+    /// `kAudio_UnimplementedError` on macOS 26.3 for the event list's callback
+    /// from a host that set no protocol of its own.
+    pub fn record_midi_out(&self, callback: MidiOutCallback) -> Result<(), Refused> {
         match callback {
             MidiOutCallback::EventList => {
                 let block = self.recording_block();
@@ -432,11 +435,11 @@ impl<P: Plugin> TestHost<P> {
     /// Sets `callback` in the component itself, past AudioToolbox, to one of
     /// the host's own, or clears it when `on` is false.
     ///
-    /// AudioToolbox refuses a host's clearing of either callback on macOS
-    /// 26.3, and the component's next call of the callback that AudioToolbox
-    /// set then fails inside AudioToolbox. So the component's own handling of
-    /// a cleared callback, and of the packet list's callback alone, which
-    /// AudioToolbox no longer sets alone, is tested this way.
+    /// On macOS 26.3, AudioToolbox refuses a host's clearing of either
+    /// callback, and the component's next MIDI out then crashes in
+    /// AudioToolbox's code, and AudioToolbox never sets the packet list's
+    /// callback alone. So the component's handling of a cleared callback and
+    /// of the packet list's alone is tested this way.
     ///
     /// # Errors
     ///
@@ -498,7 +501,7 @@ impl<P: Plugin> TestHost<P> {
     /// Returns a callback that records each packet list that it receives.
     fn recording_callback(&self) -> PacketCallback {
         PacketCallback {
-            proc_: Some(heard_packets),
+            proc_: Some(record_packets),
             data: std::ptr::from_ref::<Recorder>(&self.recorder)
                 .cast_mut()
                 .cast(),
@@ -506,7 +509,7 @@ impl<P: Plugin> TestHost<P> {
     }
 
     /// Returns each list that the host's callbacks received since the last
-    /// call, in the order that the component passed them.
+    /// call, in the order that they received them.
     ///
     /// # Panics
     ///
@@ -514,5 +517,15 @@ impl<P: Plugin> TestHost<P> {
     /// host keeps for them.
     pub fn midi_out(&self) -> Vec<MidiOut> {
         self.recorder.take()
+    }
+
+    /// Returns how many messages of the plugin's MIDI out the component has
+    /// counted as lost since the instance opened.
+    #[cfg(test)]
+    pub(in crate::au) fn midi_out_lost(&self) -> u64 {
+        self.instance()
+            .shared
+            .midi_out_lost
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 }

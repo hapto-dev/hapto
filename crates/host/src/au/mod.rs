@@ -15,8 +15,9 @@
 //!   supported.
 //! - The host's MIDI arrives as MIDI 2.0 from a host that sets MIDI 2.0 as its
 //!   own protocol, and as MIDI 1.0, which Hapto upgrades as in every other
-//!   format, from any other host. The plugin's MIDI out goes to the host's
-//!   output callbacks, and MIDI-CI's replies with it (`midi_out.rs`).
+//!   format, from any other host (`protocol.rs`). The plugin's MIDI out goes
+//!   to the host's output callbacks, and so do MIDI-CI's replies
+//!   (`midi_out.rs`).
 //! - Parameters are in their own units, such as dB or Hz, as Apple's Audio
 //!   Units publish theirs. The saved state goes in the class info, beside the
 //!   keys that every component's state has.
@@ -48,6 +49,7 @@ mod midi;
 mod midi_out;
 mod params;
 mod properties;
+mod protocol;
 mod record;
 mod render;
 mod selectors;
@@ -65,7 +67,7 @@ use crate::{Category, Plugin};
 pub use instance::factory;
 #[cfg(any(test, feature = "test-host"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "test-host")))]
-pub use midi_out::MidiProtocol;
+pub use protocol::MidiProtocol;
 #[doc(hidden)]
 pub use record::{record, record_len};
 #[cfg(any(test, feature = "test-host"))]
