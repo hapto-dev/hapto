@@ -165,8 +165,8 @@ pub(crate) struct CiQueues {
     /// Whether the last block's host passed MIDI-CI's SysEx and sent the
     /// replies on, which the shell says for each block.
     in_band: AtomicBool,
-    /// The most packets of replies that one block sends, from the shell's
-    /// [`HostLink::MIDI_CI_REPLY_BUDGET`](super::HostLink::MIDI_CI_REPLY_BUDGET).
+    /// The most packets of replies that one block sends, which the shell's
+    /// `HostLink::MIDI_CI_REPLY_BUDGET` sets.
     budget: Option<NonZeroUsize>,
     pub(super) inbox: Queue<ROOM>,
     /// The packets of the replies, each reply's pushed whole. They go out at

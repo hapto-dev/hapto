@@ -478,9 +478,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   `kAudioUnitProperty_MIDIOutputCallback`, as MIDI 1.0 bytes. For a plugin that
   names a MIDI-CI identity and takes MIDI, the engine replies to MIDI-CI
   through them while the host has set one, from a plugin that sends no MIDI of
-  its own too. `hapto_host::au::TestHost` has `set_host_protocol`,
-  `midi_protocol`, `midi_list`, `record_midi_out` and `midi_out`, with
-  `MidiProtocol`, `MidiOutCallback` and `MidiOut`.
+  its own too, with at most 96 packets of replies in a render. On macOS 26.3,
+  AudioToolbox passes at most about 128 messages of a render from a component
+  that it loads out of process and drops the rest, so a plugin that sends more
+  in one render loses them there. `hapto_host::au::TestHost` has
+  `set_host_protocol`, `midi_protocol`, `midi_list`, `record_midi_out` and
+  `midi_out`, with `MidiProtocol`, `MidiOutCallback` and `MidiOut`.
 - `hapto_params::AudioParams::edit` writes one of the processor's own parameters
   from the audio thread, as JUCE's `setValueNotifyingHost` does from
   `processBlock`, and the host hears it at the next tick as one gesture for each

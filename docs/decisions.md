@@ -734,6 +734,18 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
   `Status::Continue` until they have, so a host that stops a plugin that
   sleeps still sends them. An activation keeps the replies and drops the
   changes that waited for the old processor.
+- **The budget.** A shell may limit the packets of replies that one block
+  sends, and the Audio Units exporter sends at most 96 (D122). The C
+  interface and the standalone app set no limit.
+  - A reply that doesn't fit what is left of a block's budget waits whole
+    for the next block. So no reply that fits the budget spans blocks, and
+    the plugin's own MIDI on the first group never lands inside one, which
+    would end it at a receiver.
+  - A reply longer than the budget starts a block and goes out over several,
+    as a SysEx7 message may.
+  - The block's MIDI out keeps room for the budget alone.
+  - A reply that doesn't fit behind the replies that wait in their queue is
+    lost, and the initiator can send its message again.
 - **Configuration.** The responder replies on the plugin's first group and
   declares no function block, because a plugin is no UMP endpoint. It takes
   SysEx of up to 4,096 bytes and sends no reply larger, so a reply fits its
@@ -825,6 +837,11 @@ To confirm, each chosen by one owner:
   `HAPTO_MIDI_CI`, and the JUCE adapter setting it as Audio Units alone
 - the responder on one group with no function block
 - the replies kept and the changes dropped at an activation
+- a shell's budget of reply packets for each block, under which a reply that
+  doesn't fit what is left waits whole for the next block and one longer than
+  the budget goes out over several, chosen in the implementation
+- a block's MIDI out keeping room for its budget of replies alone, chosen in
+  the implementation
 
 To confirm, the choices made beyond the owner's:
 
@@ -848,13 +865,15 @@ would leave each plugin's author to guess whether a host handles MIDI-CI for the
 plugin, which no host says. A switch for the Audio Units exporter's in-band
 replies, off by default, would leave each author to guess whether an Audio Units
 host sends the replies to the port that their MIDI came from, which no host has
-been checked to do. The app could route each reply by its destination MUID,
-which it would read from each inquiry's source, with no change to the engine.
-That sends a reply to the wrong port when one initiator sends inquiries on two
-ports, as a test tool that sends to several outputs does, so the engine carries
-each message's port instead, as CLAP's several note ports will need too. A port
-in `hapto_ump::Origin` would have taken the place of the MIDI 1.0 or 2.0 origin
-that a reader needs.
+been checked to do. A budget that cuts the replies wherever it falls would be
+simpler, but a reply that it cuts spans blocks, so the plugin's own MIDI on the
+first group could land inside it. The app could route each reply by its
+destination MUID, which it would read from each inquiry's source, with no change
+to the engine. That sends a reply to the wrong port when one initiator sends
+inquiries on two ports, as a test tool that sends to several outputs does, so
+the engine carries each message's port instead, as CLAP's several note ports
+will need too. A port in `hapto_ump::Origin` would have taken the place of the
+MIDI 1.0 or 2.0 origin that a reader needs.
 
 [History](decision-history.md#d24-answering-midi-ci)
 
@@ -6025,7 +6044,10 @@ For `kAudioUnitProperty_MIDIOutputBufferSizeHint`, the component returns four
 messages for each packet of a block's MIDI out, the most that a packet
 downgrades to, because `AUComponent.h` documents
 `kAudioUnitErr_MIDIOutputBufferFull` for a component that sends more than the
-framework's default buffer holds. A host's set of the hint changes nothing.
+framework's default buffer holds. A host's set of the hint changes nothing. On
+macOS 26.3, a host reads the hint as the component returns it, in process and
+out of process, but the hint doesn't raise AudioToolbox's limit out of
+process, which follows.
 
 The class info holds the keys that every component's state has, with the
 parameters in the base classes' layout under `data`, and Hapto's saved block
@@ -6102,8 +6124,26 @@ as follows. Apple's headers document the conversions.
   exporter's tests clear callbacks, and set the packet list's callback alone,
   in the component itself, past AudioToolbox.
 - AudioToolbox passes a host's reads of the buffer size hint to the
-  component, and took a render of 2,048 messages through each callback with no
-  error, whether the component returned a hint or not.
+  component. In process, it took a render of 2,048 messages through each
+  callback with no error, whether the component returned a hint or not.
+- Out of process, AudioToolbox passes at most a fixed amount of MIDI in a
+  render back to the host and drops the rest, with a render status of 0. A
+  host's event list block received at most 128 messages of a MIDI 2.0 event
+  list of two-word messages, and 146 one-word messages of a MIDI 1.0 list,
+  which both fit a buffer of 4 KiB of event packets, an inference from the
+  counts. A host's packet list function received about 2 KB, such
+  as 131 calls of 12 bytes or 56 Replies to Discovery of 33 bytes. The limit
+  stayed the same with blocks of 256, 1,024 and 2,048 frames, with a buffer
+  size hint of 64 and of 1,000,000, and with output lists of 1 KiB, which the
+  component passed in several calls for each render. In process, every
+  message arrived.
+
+A component can't tell whether AudioToolbox loads it out of process, so the
+exporter sends at most 96 packets of MIDI-CI's replies in a render (D24),
+which leaves room for 32 of the plugin's own messages in a MIDI 2.0 event
+list. A plugin that sends more MIDI than the rest of that room in one render
+loses what passes the limit whenever AudioToolbox loads it out of process,
+which the component can't prevent.
 
 Open: clap-wrapper's source says that Logic may call `Initialize` on a worker
 thread while the editor runs. When Logic opened the instance on its main thread,
@@ -6122,9 +6162,6 @@ callback alone, which AudioToolbox on macOS 26.3 never sets alone. On macOS
 26.3, a host that clears a MIDI output callback crashes in AudioToolbox's code
 at the component's next MIDI out, as it did with Hapto's component, and whether
 a host clears one is unchecked.
-
-Open: whether the framework reads the buffer size hint when it loads the
-component out of process is unchecked, because `auval -oop` sends no MIDI out.
 
 To confirm, each chosen by one owner:
 
@@ -6159,6 +6196,9 @@ To confirm, each chosen by one owner:
 - what the MIDI out loses counted, for the exporter's tests alone
 - the buffer size hint at four messages for each packet of a block's MIDI out,
   with a host's set of it changing nothing
+- a budget of 96 packets of MIDI-CI's replies in each render, which leaves 32
+  of the 128 messages that AudioToolbox passes out of process for the
+  plugin's own MIDI, chosen in the implementation
 
 **Alternatives.** The alternatives were:
 
@@ -6204,6 +6244,11 @@ To confirm, each chosen by one owner:
 - No buffer size hint, which AudioToolbox on macOS 26.3 doesn't
   need, but which `AUComponent.h` documents for a component that sends more
   than the framework's default buffer holds.
+- A budget for the replies of all 128 messages, which leaves the plugin's own
+  MIDI no room in a render that sends a burst of replies, or a smaller one,
+  which leaves it more room but sends a burst over more renders. A budget
+  that follows the buffer size hint doesn't help, because AudioToolbox doesn't
+  size its limit by the hint.
 
 [History](decision-history.md#d122-the-audio-units-exporter)
 

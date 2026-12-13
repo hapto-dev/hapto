@@ -295,7 +295,7 @@ exporter with `hapto_host::au::TestHost`, as AudioToolbox calls it, into an
 either. It renders with MIDI out too, through each of the host's output
 callbacks, which copy what they receive into room that the test host made
 beforehand: a few messages, lists that fill, the longest SysEx and MIDI-CI's
-replies. Each:
+replies, a burst of which goes out over two renders. Each:
 
 1. installs the counting allocator once: `hapto_testkit::install_alloc_gate!();`
 2. builds and activates what it tests outside the gate, where allocating is

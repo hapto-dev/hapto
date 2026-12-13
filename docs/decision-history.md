@@ -212,6 +212,18 @@ owner has not confirmed it.
 Later on 2026-12-12 one owner confirmed each choice that this change added to
 the To confirm list, and the other has not confirmed them.
 
+A host check on the Mac, later the same day, found that AudioToolbox drops a
+component's MIDI past a fixed amount in each render when it loads the
+component out of process (D122). That cut a burst of replies, and any reply
+longer than about 128 packets. So a shell may now set a budget of reply
+packets for each block, and the Audio Units exporter sets 96. A reply that
+doesn't fit what is left of a block's budget waits whole for the next block,
+and one longer than the budget goes out over several. The block's MIDI out
+keeps room for the budget alone. These were chosen in the implementation and
+are to confirm. A budget that cuts the replies wherever it falls was the
+simpler way, but the plugin's own MIDI on the first group could then land
+inside a reply that it cut, which would end the reply at a receiver.
+
 ### D30. An NRPN data entry with only its high byte
 
 [The decision](decisions.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
@@ -2101,6 +2113,24 @@ ideas.
 Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
 those chosen in the implementation and in the audit included, and the other has
 not confirmed them.
+
+A host check on an M4 Mac with macOS 26.3, later on 2026-12-12, loaded the MIDI
+probe through `AUAudioUnit` from a host program in Swift, in process and out of
+process. Everything matched this record except one limit of AudioToolbox out of
+process, which the record now states. It also answered the Open about the
+buffer size hint. A host reads the hint out of process too, but a hint of 64
+or of 1,000,000 doesn't change the limit. Out of process, 30 Discoveries in one
+block got 128 SysEx7 packets in the next render, which held 21 whole Replies
+to Discovery and one cut short, and 8 replies were lost. Through the packet
+list's function, 56 of 100 replies arrived.
+
+The exporter now sends at most 96 packets of MIDI-CI's replies in a render
+(D24), a number chosen in the implementation and to confirm. With it, the same
+check got all 30 replies out of process, 16 whole in one render and 14 in the
+next, and all 100 through the packet list's function. A probe built for the
+check with a Profile Details reply of 1,021 bytes got it whole over two
+renders out of process, where before the change AudioToolbox cut it at 128
+packets. `auval -strict` passed the probe in and out of process.
 
 ### D123. The Audio Units bundle
 
