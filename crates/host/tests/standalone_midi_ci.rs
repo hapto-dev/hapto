@@ -1,19 +1,25 @@
 //! MIDI-CI through the standalone exporter, for an app with several MIDI
 //! ports:
-//! - Each reply goes to the port that its inquiry came on, two initiators on
-//!   two ports each get their own, and so does one initiator that asks on two
-//!   ports.
-//! - A message keeps the port of its first packet.
-//! - A report of a change that the plugin made itself goes to every port.
+//! - Each reply goes to the port that its inquiry came on. Two initiators on
+//!   two ports each get their own, and so does one initiator that sends an
+//!   inquiry on each of two ports.
+//! - A message keeps the port of its first packet, in a block with frames
+//!   and in one of no frames.
+//! - A message to the broadcast MUID goes to every port: a report of a
+//!   change that the plugin made itself, at the tick or ahead of a reply to
+//!   one port, and the report that follows one initiator's Set Profile On.
 //! - The plugin's own MIDI comes after the replies, apart from them.
-//! - A block that the app doesn't mark for MIDI-CI gets no reply, and its
-//!   processor receives MIDI-CI as any SysEx.
+//! - A block that the app doesn't mark for MIDI-CI gets no reply, even after
+//!   a block that sent replies, and its processor receives MIDI-CI as any
+//!   SysEx.
 
 #![cfg(feature = "standalone")]
 
 use std::cell::Cell;
 
-use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileId};
+use hapto_ci::{
+    Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileChange, ProfileId,
+};
 use hapto_host::layout::{StereoOut, Width};
 use hapto_host::standalone::{Port, ReplyTo, Sent, Standalone, StandaloneAudio, StandaloneBlock};
 use hapto_host::{
@@ -84,6 +90,10 @@ impl Plugin for Piano {
 
     fn profiles(&self, offers: &mut Vec<Offer>) {
         offers.push(Offer::channel(PIANO, 0, 0, self.on));
+    }
+
+    fn set_profile(&mut self, change: &ProfileChange) {
+        self.on = change.on;
     }
 }
 
@@ -158,24 +168,51 @@ fn muid(bits: u32) -> Muid {
 
 /// Returns the packets of a Discovery from `from`, each at frame 0.
 fn discovery(from: Muid) -> Vec<Event> {
-    let asking = Discovery {
+    let initiator = Discovery {
         identity: Identity::default(),
         categories: Categories::PROFILES,
         max_sysex: 4096,
         output_path: 0,
     };
-    let message = Message::new(
-        0,
+    packets(
         Address::FunctionBlock,
         from,
         Muid::BROADCAST,
-        Body::Discovery(asking),
-    );
+        Body::Discovery(initiator),
+    )
+}
+
+/// Returns the packets of a message with `body` from `from` to `to`, at
+/// `address`, each at frame 0.
+fn packets(address: Address, from: Muid, to: Muid, body: Body<'_>) -> Vec<Event> {
     let mut bytes = Vec::new();
-    message.write(&mut bytes).expect("a message");
+    Message::new(0, address, from, to, body)
+        .write(&mut bytes)
+        .expect("a message");
     let mut packets = Vec::new();
     SysEx7::packets(0, &bytes, |words| packets.push(Event::new(0, words)));
     packets
+}
+
+/// Plays a block of `midi`, every packet from `port`, marked for MIDI-CI.
+fn play_from(audio: &mut StandaloneAudio<Piano>, midi: &[Event], port: Port) -> Out {
+    let ports = vec![port; midi.len()];
+    play(audio, midi, &ports, true)
+}
+
+/// Discovers the plugin from `initiator` on `port`, and returns the
+/// plugin's MUID.
+fn discover(
+    app: &Standalone<Piano>,
+    audio: &mut StandaloneAudio<Piano>,
+    initiator: Muid,
+    port: Port,
+) -> Muid {
+    play_from(audio, &discovery(initiator), port);
+    app.tick();
+    let replied = play(audio, &[], &[], true);
+    assert_eq!(destinations(&replied), [(initiator, ReplyTo::Port(port))]);
+    replied.replies[0].1.source
 }
 
 /// Returns the app, activated, and its audio side.
@@ -186,7 +223,8 @@ fn app() -> (Standalone<Piano>, StandaloneAudio<Piano>) {
     (app, audio)
 }
 
-/// Returns whom each reply answers and where it goes, in order.
+/// Returns the destination MUID of each Reply to Discovery and where it
+/// goes, in order.
 fn destinations(out: &Out) -> Vec<(Muid, ReplyTo)> {
     out.replies
         .iter()
@@ -204,7 +242,8 @@ fn destinations(out: &Out) -> Vec<(Muid, ReplyTo)> {
 fn each_reply_goes_to_the_port_that_its_inquiry_came_on() {
     let (app, mut audio) = app();
     // Two initiators, the first on port 3 and the second on port 1, then the
-    // first again on port 0, as one initiator that asks on two ports.
+    // first again on port 0, as one initiator that sends an inquiry on each
+    // of two ports.
     let (first, second) = (muid(0x00A1_B2C3), muid(0x00D4_E5F6));
     let mut midi = discovery(first);
     let mut ports = vec![Port(3); midi.len()];
@@ -285,4 +324,98 @@ fn a_block_not_marked_for_midi_ci_gets_no_reply_and_its_processor_receives_midi_
     let after = play(&mut audio, &[], &[], false);
     assert!(after.replies.is_empty(), "no reply");
     assert_eq!(after.own, [NOTE]);
+}
+
+#[test]
+fn a_message_in_a_block_of_no_frames_keeps_its_port() {
+    let (app, mut audio) = app();
+    for (bits, port) in [(0x0012_0001, Port(3)), (0x0012_0002, Port(5))] {
+        let initiator = muid(bits);
+        let midi = discovery(initiator);
+        let ports = vec![port; midi.len()];
+        let (mut left, mut right) = ([0.0_f32; FRAMES], [0.0_f32; FRAMES]);
+        let outputs = &mut [&mut left[..], &mut right[..]];
+        let block = StandaloneBlock::new(&[], outputs)
+            .with_midi(0, &midi)
+            .with_midi_ci(&ports);
+        audio.process_routed(block, |_| {});
+        // The next block with frames takes what the block of no frames kept.
+        play(&mut audio, &[], &[], true);
+        app.tick();
+        let replied = play(&mut audio, &[], &[], true);
+        assert_eq!(destinations(&replied), [(initiator, ReplyTo::Port(port))]);
+    }
+}
+
+#[test]
+fn a_block_not_marked_after_one_that_sent_replies_sends_only_the_plugins_own() {
+    let (app, mut audio) = app();
+    play_from(&mut audio, &discovery(muid(0x0013_0001)), Port(2));
+    app.tick();
+    let replied = play(&mut audio, &[], &[], true);
+    assert_eq!(replied.replies.len(), 1);
+    let after = play(&mut audio, &[], &[], false);
+    assert!(after.replies.is_empty(), "{:?}", after.replies);
+    assert_eq!(after.own, [NOTE]);
+}
+
+#[test]
+fn a_report_of_the_plugins_own_change_ahead_of_a_reply_goes_to_every_port() {
+    let (app, mut audio) = app();
+    let initiator = muid(0x0011_2233);
+    let plugin = discover(&app, &mut audio, initiator, Port(1));
+    // The plugin turns its profile on in the tick that replies to a Profile
+    // Inquiry, and the responder reports the change before it replies.
+    TURN_ON.set(true);
+    let inquiry = packets(
+        Address::FunctionBlock,
+        initiator,
+        plugin,
+        Body::ProfileInquiry,
+    );
+    play_from(&mut audio, &inquiry, Port(1));
+    app.tick();
+    let sent = play(&mut audio, &[], &[], true);
+    let (to, report) = sent
+        .replies
+        .iter()
+        .find(|(_, message)| matches!(message.body, Body::ProfileEnabled { .. }))
+        .expect("a report of the change");
+    assert_eq!(report.destination, Muid::BROADCAST);
+    assert_eq!(*to, ReplyTo::Every);
+    let reply = sent
+        .replies
+        .iter()
+        .find(|(_, message)| matches!(message.body, Body::ProfileReply { .. }))
+        .expect("the reply to the inquiry");
+    assert_eq!(reply.0, ReplyTo::Port(Port(1)), "the reply to its port");
+}
+
+#[test]
+fn the_report_of_one_initiators_set_profile_on_goes_to_every_port() {
+    let (app, mut audio) = app();
+    discover(&app, &mut audio, muid(0x0044_5566), Port(1));
+    let second = muid(0x0044_7788);
+    let plugin = discover(&app, &mut audio, second, Port(2));
+    let set = packets(
+        Address::Channel(0),
+        second,
+        plugin,
+        Body::SetProfileOn {
+            profile: PIANO,
+            channels: 1,
+        },
+    );
+    play_from(&mut audio, &set, Port(2));
+    app.tick();
+    let sent = play(&mut audio, &[], &[], true);
+    let [(to, report)] = sent.replies.as_slice() else {
+        panic!("one report: {:?}", sent.replies);
+    };
+    assert!(
+        matches!(report.body, Body::ProfileEnabled { profile: PIANO, .. }),
+        "{report:?}"
+    );
+    assert_eq!(report.destination, Muid::BROADCAST);
+    assert_eq!(*to, ReplyTo::Every, "so the first initiator reads it too");
 }

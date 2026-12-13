@@ -406,7 +406,8 @@ fn midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate() {
     // there, from its first block on.
     assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
     let rounds = assert_no_allocations(
-        "MIDI-CI in the first blocks after an activation, the tick that replies, and the block          that sends the reply",
+        "MIDI-CI in the first blocks after an activation, the tick that replies, and the block \
+         that sends the reply",
         || {
             let mut rounds = [0; 3];
             for sent in &mut rounds {
@@ -1132,7 +1133,8 @@ fn midi_ci_through_the_standalone_exporter_with_ports_does_not_allocate() {
     let warm = exchange();
     assert!(warm > 0, "the responder replied to port 4");
     let rounds = assert_no_allocations(
-        "MIDI-CI through the standalone exporter, with ports, the tick that replies, and the          block that sends the reply",
+        "MIDI-CI through the standalone exporter, with ports, the tick that replies, and the \
+         block that sends the reply",
         || [exchange(), exchange(), exchange()],
     );
     assert_eq!(rounds, [warm; 3], "each round sends what the first did");

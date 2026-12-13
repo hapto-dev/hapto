@@ -573,18 +573,20 @@ impl<P: Plugin> StandaloneAudio<P> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct Port(pub u8);
 
-/// Where one of MIDI-CI's replies goes, as [`Sent::replies`] says.
+/// Where one of MIDI-CI's replies goes. [`Sent::replies`] gives one with
+/// each run of replies.
 ///
 /// # Examples
 ///
 /// ```
 /// use hapto_host::standalone::{Port, ReplyTo};
 ///
-/// // Each port that a report for every device goes to, of three.
+/// // The ports that a reply goes to, in an app with three ports.
 /// let ports = |to: ReplyTo| -> Vec<u8> {
 ///     match to {
 ///         ReplyTo::Port(port) => vec![port.0],
-///         _ => (0..3).collect(),
+///         ReplyTo::Every => (0..3).collect(),
+///         _ => Vec::new(),
 ///     }
 /// };
 /// assert_eq!(ports(ReplyTo::Every), [0, 1, 2]);
@@ -594,8 +596,8 @@ pub struct Port(pub u8);
 pub enum ReplyTo {
     /// The port that the message it replies to came in on.
     Port(Port),
-    /// Every port, for a report of a change that the plugin made itself,
-    /// which MIDI-CI sends to every device.
+    /// Every port, for a message to MIDI-CI's broadcast MUID, which is meant
+    /// for every device, such as a report that a profile turned on.
     Every,
 }
 
@@ -734,16 +736,16 @@ pub struct StandaloneBlock<'a, 'c> {
     /// The port that each packet of `midi` came in on, at the same index. A
     /// packet past it is on port 0, as every packet is when it's empty.
     pub ports: &'a [Port],
-    /// Whether the app passes the plugin MIDI-CI's SysEx and sends each of
-    /// MIDI-CI's replies to the port that its inquiry came on, as
-    /// [`process_routed`](StandaloneAudio::process_routed) says it.
+    /// Whether the engine replies to MIDI-CI for the plugin in this block.
+    /// An app sets it when it sends each reply to the port that
+    /// [`process_routed`](StandaloneAudio::process_routed) names for it.
     ///
-    /// A plugin that names a MIDI-CI identity and takes MIDI then replies to
-    /// MIDI-CI itself. It takes each MIDI-CI SysEx on its first group out of
-    /// the block, so its processor never reads one, and sends the replies at
-    /// frame 0 of a later block, ahead of its own MIDI. An app that sends
-    /// the plugin's MIDI elsewhere leaves it clear, and the processor then
-    /// receives MIDI-CI as any other SysEx.
+    /// For a plugin that names a MIDI-CI identity and takes MIDI, the engine
+    /// then takes each MIDI-CI SysEx on the plugin's first group out of the
+    /// block, so the processor never reads one. It sends the replies at
+    /// frame 0 of a later block, ahead of the plugin's own MIDI. When the
+    /// field is false, as it is unless the app sets it, the engine replies
+    /// to nothing, and the processor receives MIDI-CI as any other SysEx.
     pub midi_ci: bool,
 }
 

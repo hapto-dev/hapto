@@ -3,8 +3,10 @@
 //!   real-time message inside one, another message that cuts one, a first
 //!   packet of fewer than three bytes, other SysEx and other groups, a
 //!   packet that doesn't fit the inbox, and the port that each message
-//!   keeps.
-//! - A reply's destination through the replies' queue.
+//!   keeps, port 0 where the block names none.
+//! - A reply's destination through the replies' queue, every port for a
+//!   message to the broadcast MUID, and a list of destinations that stops
+//!   at its room.
 //! - The offers that reach the processor: the first at each place, only the
 //!   changes that it acts on, and a change that waits for room.
 //! - A block's status while MIDI-CI waits for the tick or its replies wait
@@ -423,4 +425,41 @@ fn a_reply_comes_out_of_its_queue_with_its_destination() {
 fn random_bits_differ_from_one_call_to_the_next() {
     let draws: Vec<u32> = (0..8).map(|_| random()).collect();
     assert!(draws.windows(2).all(|pair| pair[0] != pair[1]));
+}
+
+#[test]
+fn a_packet_past_the_ports_is_on_port_0() {
+    let mut take = Take::<16>::new();
+    let ci = packets(0, &CI);
+    let mut list = EventList::with_capacity(8);
+    for &event in &ci {
+        list.push(event);
+    }
+    take_ci(&mut list, &[], &mut take.taking, &take.inbox, &take.taken);
+    let mut ports = Vec::new();
+    let _ = take.inbox.drain(|packet| ports.push(packet.offset));
+    assert_eq!(ports, vec![0; ci.len()]);
+}
+
+#[test]
+fn the_destinations_stop_at_their_room() {
+    let queues = queues(true);
+    push_reply(&queues, &mut Vec::new(), 0, &CI, To::Port(7));
+    let mut out = EventList::with_capacity(8);
+    let mut to = Vec::with_capacity(2);
+    assert_eq!(queues.send_replies(&mut out, &mut to), 3);
+    assert_eq!((to.len(), to.capacity()), (2, 2), "no allocation");
+}
+
+#[test]
+fn a_message_to_the_broadcast_muid_goes_to_every_port() {
+    // A Profile Enabled Report's header, to the broadcast MUID, then one to
+    // the MUID 1 2 3 4.
+    let mut report = vec![0x7E, 0x7F, 0x0D, 0x24, 0x02, 9, 9, 9, 9];
+    report.extend([0x7F; 4]);
+    assert_eq!(destination(&report, To::Port(3)), To::Every);
+    let mut reply = report.clone();
+    reply.splice(9..13, [1, 2, 3, 4]);
+    assert_eq!(destination(&reply, To::Port(3)), To::Port(3));
+    assert_eq!(destination(&[0x7E], To::Port(3)), To::Port(3), "too short");
 }

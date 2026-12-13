@@ -20,10 +20,12 @@
 //!
 //! A host with several MIDI ports, such as the standalone app with each of
 //! the computer's devices, says the port of each packet ([`Ports`]). A take
-//! gives each message the port of its first packet, the inbox keeps it, and
-//! each reply goes back to the port of the message that it replies to. A
-//! report that the plugin's own change sends at the tick goes to every port
-//! ([`To::Every`]). A host with one port leaves every packet on port 0.
+//! gives each message the port of its first packet, and the inbox keeps it.
+//! Each reply goes back to the port of the message that it replies to, and
+//! each message to the broadcast MUID goes to every port ([`To::Every`]).
+//! That includes the reports that the responder sends at the tick or before
+//! a reply, such as a Profile Enabled Report. A host with one port leaves
+//! every packet on port 0.
 //!
 //! A queue that is full drops what doesn't fit. When a packet doesn't fit
 //! the inbox, the block drops the rest of its message too, and the main
@@ -81,13 +83,13 @@ const GROUPS: u8 = 1;
 pub(crate) enum To {
     /// The port that the message it replies to came in on.
     Port(u8),
-    /// Every port, for a report of a change that the plugin made itself.
+    /// Every port, for a message to the broadcast MUID, such as a report.
     Every,
 }
 
 impl To {
-    /// Returns the destination as a queue's `offset`, which a MIDI-CI packet
-    /// has no frame for.
+    /// Returns the destination as the `offset` of a packet in a queue. A
+    /// MIDI-CI packet in a queue has no frame, so the field is free.
     fn offset(self) -> u32 {
         match self {
             To::Port(port) => u32::from(port),
@@ -357,8 +359,9 @@ impl CiMain {
                     // A take gives every packet of a message its port, so
                     // the last packet's is the message's.
                     let to = To::from_offset(packet.offset);
-                    let mut send =
-                        |group: u8, bytes: &[u8]| push_reply(queues, reply, group, bytes, to);
+                    let mut send = |group: u8, bytes: &[u8]| {
+                        push_reply(queues, reply, group, bytes, destination(bytes, to));
+                    };
                     responder.receive(message.group, message.data(), &mut device, &mut send);
                 }
             }
@@ -436,6 +439,23 @@ fn push_reply(queues: &CiQueues, packets: &mut Vec<Timed>, group: u8, bytes: &[u
     if queues.replies.push_whole(packets) {
         let count = u32::try_from(packets.len()).unwrap_or(u32::MAX);
         queues.pushed.fetch_add(count, Ordering::Release);
+    }
+}
+
+/// Returns every port for a message to the broadcast MUID, and `to` for any
+/// other.
+///
+/// MIDI-CI meant such a message for every device. The responder sends one
+/// while it replies to a message from one port, such as the Profile Enabled
+/// Report after a Set Profile On, or a report of the plugin's own change
+/// that was waiting.
+fn destination(bytes: &[u8], to: To) -> To {
+    // `7E`, the Device ID, `0D`, the Sub-ID#2 and the version come first,
+    // then the source MUID and the destination MUID, four bytes each.
+    if bytes.get(9..13) == Some(&[0x7F; 4][..]) {
+        To::Every
+    } else {
+        to
     }
 }
 
