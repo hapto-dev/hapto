@@ -3,10 +3,11 @@
 //! MIDI-CI's replies.
 //!
 //! The main thread sets the routes as devices open and close, and the audio
-//! thread reads them each block. A block that reads them while the main
-//! thread sets them may send to the outputs of either, which a device that
-//! opens or closes meets anyway, because the writer sends only to an output
-//! that a device reads.
+//! thread reads them each block. The routes are atomics that the main thread
+//! stores one by one, so a block that reads them meanwhile may follow some
+//! old routes and some new ones. The writer sends only to an output that a
+//! device reads, so the block's MIDI never reaches a closed device. It may
+//! reach a device that opened in a closed one's slot during that block.
 
 #[cfg(test)]
 mod tests;
