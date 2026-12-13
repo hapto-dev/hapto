@@ -416,8 +416,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   MIDI-CI goes to the computer's devices until the app pairs each input with
   its output. The C header gains `HAPTO_MIDI_CI_EVENTS`, the most packets
   that MIDI-CI's replies take in `midi_out` beside `HAPTO_MAX_EVENTS`. The
-  dev host and the JUCE adapter now give `midi_out` room for both, and the
-  engine holds a processor to its own room beside the replies'.
+  dev host and the JUCE adapter now give `midi_out` room for both. A caller
+  of the C interface that sets `HAPTO_MIDI_CI` gives `midi_out` room for
+  `HAPTO_MIDI_CI_EVENTS` packets beside the room for the plugin's own MIDI.
+  The engine holds a processor to its own room beside the replies', so what
+  it sends past that room is dropped, and a SysEx from `MidiOut::send` is
+  dropped whole.
 - `hapto-ci`'s responder reports a profile that stays on with another number
   of channels with a Profile Enabled Report, and `Config::max_reply` limits
   the size of a reply.

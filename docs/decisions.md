@@ -707,8 +707,9 @@ the plugin's declarations (D147) onto VST3's interfaces.
 Built so far: in-band replies through the C interface, in a block whose
 caller sets `HAPTO_MIDI_CI`, which the JUCE adapter does as Audio Units. The
 dev host sets it too, for its MIDI-CI tab (D148), and sends none of the
-plugin's MIDI-CI to the computer's devices, so every reply goes to the tab
-that asked. Not built yet:
+plugin's MIDI-CI to the computer's devices. So the tab reads every reply,
+and a device that asks the plugin gets none, though the plugin acts on what
+the device sent. Not built yet:
 
 - the standalone app, which first pairs each input with its output
 - Hapto's Audio Units exporter, which sends no MIDI out yet

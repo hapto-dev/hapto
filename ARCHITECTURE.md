@@ -203,8 +203,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   Its MIDI-CI tab (`dev_host/ci.rs`) is an initiator that sends SysEx into the
   plugin's next block through a queue, reads the replies from a ring of the
   plugin's SysEx out, and runs `hapto-ci`'s conformance suite from a thread
-  of its own. None of the plugin's MIDI-CI goes to the computer's devices
-  until the app pairs each input with its output.
+  of its own. It works for a plugin hosted through the C interface, and for
+  one hosted as VST3 it says why it sends nothing. None of the plugin's
+  MIDI-CI goes to the computer's devices until the app pairs each input with
+  its output.
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved
