@@ -237,7 +237,8 @@ fn retune(&mut self) {
 The parameters carry their stores, so the processor needs no handle to the set
 to read them. Reading takes atomics only, and the audio thread never
 allocates, locks or waits ([the invariants](../ARCHITECTURE.md#invariants)).
-The loop itself is plain DSP.
+The loop itself is plain DSP. Hapto flushes denormals to zero around every
+`process` call, so a filter or a delay line needs no flush of its own.
 
 Open: Hapto has no smoothing yet. The gain is read once per block, at its
 start, so a change steps there, and a large one can click.
@@ -269,6 +270,12 @@ fn activate(&mut self, _setup: &ProcessSetup) -> GainProcessor {
 
 The processor gets a clone of the parameters, and the writer of [the level
 meter](#a-level-meter).
+
+A plugin that delays its signal returns the delay from `Plugin::latency`, for
+the host to compensate. One that sounds on after its input goes silent, as a
+delay or a reverb does, returns how long from `Plugin::tail`, so that a host
+that stops processing a quiet plugin waits for it. The gain does neither, so
+it leaves both as the trait gives them.
 
 The host saves and loads through the saved state in the parts, on threads of
 its own, without touching the plugin. The saved block is JSON: Hapto's version
@@ -473,7 +480,9 @@ what a host can reach: it sets up, activates and starts the host, each call
 answering `Ok(())` or the plugin's refusal, then calls `process_in_place` with
 changes given by host id, in the host's 0 to 1 (`normalize` converts dB first),
 reads the modes' names through `parameter` and `text`, and carries the saved
-block through `save` and `load`.
+block through `save` and `load`. Once the host has started, a test passes a
+change with a block, because `set_normalized` is the write of a host's
+controller, which Hapto ignores while the host processes.
 
 Learn and undo are driven on the plugin itself, since a host cannot reach
 them. The test builds the plugin as an exporter does,
@@ -619,8 +628,10 @@ methods sit in another impl block. The plugin names the block in its
 const COMMANDS: Commands<Self> = Commands::methods();
 ```
 
-The page calls one with `useCommand("version")`, and sends its arguments as
-an object keyed by the parameter names. The call waits for the plugin's next
+The page calls one with the `run` that `useCommand("version")` returns. It
+sends its arguments as an object keyed by the parameter names, and returns a
+promise of the result. [The page package's README](../page/README.md) lists
+what else the hook returns. The call waits for the plugin's next
 tick, which runs the method with the plugin borrowed mutably, before `idle`, so
 `idle` sees what the command did. A parameter or a value that the
 page writes doesn't wait, so a write that the page sends after a call and before

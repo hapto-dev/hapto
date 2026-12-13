@@ -617,6 +617,18 @@ impl<P: Plugin> TestHost<P> {
     /// Sets a parameter as a host's own controller would, through
     /// `setParamNormalized`.
     ///
+    /// The exporter ignores the write in two cases, and the call still
+    /// returns `Ok`:
+    ///
+    /// - From [`start`](Self::start) until [`stop`](Self::stop) or
+    ///   [`deactivate`](Self::deactivate), because a host that is processing
+    ///   sends the value with a block. A test passes the change to a
+    ///   `process` call that takes changes, such as
+    ///   [`process_in_place`](Self::process_in_place).
+    /// - While Hapto tells the host of a change that the plugin made to the
+    ///   parameter itself, because a VST3 host sends each value that it is
+    ///   told back.
+    ///
     /// # Errors
     ///
     /// The [`Refused`] answer, for an id the plugin does not list say.
