@@ -3522,6 +3522,9 @@ deliberate bugs, and for docs, tests and style. In the audit:
 - The doc tests of each mistake no longer claim that a stable compiler checks
   their error code, here and in the other refusal files.
 
+Later on 2026-12-12 one owner confirmed each choice on the To confirm list, and
+the other has not confirmed them.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

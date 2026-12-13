@@ -9177,7 +9177,7 @@ C++.
   interface, Audio Units and the standalone app the controller arrives in
   the plugin's MIDI alone.
 
-To confirm:
+To confirm, each chosen by one owner:
 
 - the declaration as a field of `PluginInfo`, beside `note_controllers`
 - the parameter named by its key, and the controller by a bank and an index,
