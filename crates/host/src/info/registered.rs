@@ -1,5 +1,5 @@
 //! The MIDI 2.0 registered controllers that a plugin ties to its parameters,
-//! and the rules that their declaration keeps.
+//! and the checks of their declaration.
 
 use std::fmt;
 
@@ -13,34 +13,62 @@ use hapto_params::ParamSet;
 /// in it, such as the channel's fine tuning (bank 0, index 1). MIDI 1.0
 /// sends one as an RPN. The declaration ties it to the parameter that the
 /// plugin declares under `key`, so a host that routes controllers to
-/// parameters moves that parameter with it.
+/// parameters can move that parameter with it.
 ///
 /// The VST3 exporter lists each one through `IMidiMapping2`, on every
 /// channel of each of the plugin's event buses, so a host that reads the
-/// list sends the controller to its parameter at full resolution. The host
-/// sends the controller's 32 bits as the parameter's 0 to 1, which the
-/// parameter takes as it takes the host's automation. So the controller's
-/// centre lands at the middle of the parameter's normalized range, which is
-/// the centre of a linear range and the skew centre of a skewed one.
+/// list can send the controller to its parameter at full resolution. Such a
+/// host is expected to send the controller's 32 bits as the parameter's 0 to
+/// 1, which the parameter takes as it takes the host's automation. MIDI 2.0's
+/// centre (`0x8000_0000`) is then just past the middle of the parameter's
+/// normalized range, which is the centre of a linear range and the skew
+/// centre of a skewed one.
 ///
-/// When a host sends the controller as MIDI 1.0's RPN instead, through the
-/// controller proxies, it reaches the plugin's MIDI as
-/// [`Message::Registered`](crate::Message::Registered) at 14 bits, and the
-/// parameter doesn't move. The other exporters don't read the declaration
-/// yet, so through them the controller arrives in the plugin's MIDI alone.
+/// The controller's value moves the parameter along its range, so the
+/// controller suits a parameter only when its value is a position in a
+/// range, as the fine tuning's is. Some registered controllers hold a number
+/// or an entry of a list in their bits instead, such as the coarse tuning,
+/// the pitch bend range or a profile's list of tunings. A parameter reads
+/// one of these correctly only if its range matches the controller's
+/// encoding, so a plugin usually leaves such a controller out of the list and
+/// reads it from its MIDI as [`Message::Registered`].
+///
+/// When a host sends the controller as MIDI 1.0's RPN through the controller
+/// proxies instead, it reaches the plugin's MIDI as `Message::Registered` at
+/// 14 bits, and the parameter doesn't move. Only the VST3 exporter routes a
+/// declared controller to its parameter so far, so through the other
+/// exporters the controller arrives in the plugin's MIDI alone.
+///
+/// [`Message::Registered`]: crate::Message::Registered
 ///
 /// # Examples
 ///
 /// ```
-/// use hapto_host::RegisteredController;
+/// use hapto_host::{AuCodes, Category, PluginInfo, RegisteredController};
 ///
-/// // A synth that reads the channel's fine and coarse tuning (bank 0,
-/// // indexes 1 and 2) through its parameters "fine" and "coarse".
-/// const TUNING: &[RegisteredController] = &[
-///     RegisteredController::new(0, 1, "fine"),
-///     RegisteredController::new(0, 2, "coarse"),
-/// ];
-/// assert_eq!((TUNING[1].index(), TUNING[1].key()), (2, "coarse"));
+/// // A synth that reads the channel's fine tuning (bank 0, index 1), a
+/// // semitone either way, through its parameter "fine".
+/// const INFO: PluginInfo = PluginInfo {
+///     name: "Tone",
+///     vendor: "Example",
+///     url: "",
+///     email: "",
+///     description: "",
+///     version: "0.1.0",
+///     id: "com.example.tone",
+///     vst3_class_id: [0; 16],
+///     au_codes: AuCodes { subtype: *b"tone", manufacturer: *b"Exmp" },
+///     category: Category::Instrument,
+///     features: &[],
+///     layouts: &[],
+///     midi_input: true,
+///     midi_output: false,
+///     midi_groups: 1,
+///     note_controllers: &[],
+///     registered_controllers: &[RegisteredController::new(0, 1, "fine")],
+/// };
+/// let fine = INFO.registered_controllers[0];
+/// assert_eq!((fine.bank(), fine.index(), fine.key()), (0, 1, "fine"));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RegisteredController {
@@ -55,11 +83,32 @@ impl RegisteredController {
     ///
     /// # Panics
     ///
-    /// If `bank` or `index` is past 127, or `key` is empty. In a plugin's
-    /// `INFO` the panic is a compile error.
+    /// In a plugin's `INFO` each panic is a compile error. It panics:
+    ///
+    /// - If `bank` or `index` is past 127.
+    /// - For bank 127, index 127, which is MIDI 1.0's null function, so it
+    ///   selects no controller.
+    /// - For the MPE Profile's bipolar pressure and third dimension (bank
+    ///   0x20, indexes 0x20 and 0x21). They carry each note's expression on
+    ///   the note's own channel, which one parameter can't hold, so a plugin
+    ///   reads them from its MIDI.
+    /// - If `key` is empty.
     pub const fn new(bank: u8, index: u8, key: &'static str) -> RegisteredController {
         if bank > 127 || index > 127 {
             panic!("a registered controller's bank and index are each from 0 to 127");
+        }
+        if bank == 127 && index == 127 {
+            panic!(
+                "bank 127, index 127 is MIDI 1.0's null function, which selects no \
+                 registered controller"
+            );
+        }
+        if bank == 0x20 && (index == 0x20 || index == 0x21) {
+            panic!(
+                "the MPE Profile's bipolar pressure and third dimension carry each \
+                 note's expression on its own channel, which one parameter can't hold, \
+                 so read them from MIDI"
+            );
         }
         if key.is_empty() {
             panic!(
@@ -144,31 +193,46 @@ const fn same(one: &str, two: &str) -> bool {
 ///
 /// # Errors
 ///
-/// Returns the first controller whose key names no parameter of `set`. A
-/// parameter made at run time is in no set, so a host can't send to it, and
-/// its key is refused too.
+/// Returns every controller whose key names no parameter of `set`, in the
+/// order declared. A parameter made at run time is in no set, so a host
+/// can't send to it, and its key is refused too.
 pub(crate) fn check_keys(
     controllers: &[RegisteredController],
     set: &ParamSet,
 ) -> Result<(), Untied> {
-    match controllers.iter().find(|tied| set.id(tied.key).is_none()) {
-        Some(&controller) => Err(Untied(controller)),
-        None => Ok(()),
+    let untied: Vec<RegisteredController> = controllers
+        .iter()
+        .filter(|tied| set.id(tied.key).is_none())
+        .copied()
+        .collect();
+    if untied.is_empty() {
+        Ok(())
+    } else {
+        Err(Untied(untied))
     }
 }
 
-/// A registered controller tied to a key that no declared parameter has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Untied(pub(crate) RegisteredController);
+/// The registered controllers tied to keys that no declared parameter has,
+/// at least one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Untied(pub(crate) Vec<RegisteredController>);
 
 impl fmt::Display for Untied {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let RegisteredController { bank, index, key } = self.0;
-        write!(
-            f,
-            "registered controller {bank}:{index} is tied to key \"{key}\", which no declared \
-             parameter has"
-        )
+        f.write_str("no declared parameter has the key ")?;
+        let last = self.0.len().saturating_sub(1);
+        for (at, RegisteredController { bank, index, key }) in self.0.iter().enumerate() {
+            let join = match at {
+                0 => "",
+                _ if at == last => " or ",
+                _ => ", ",
+            };
+            write!(
+                f,
+                "{join}\"{key}\" (registered controller bank {bank:#04X}, index {index:#04X})"
+            )?;
+        }
+        Ok(())
     }
 }
 

@@ -2480,6 +2480,47 @@ fn a_refused_declaration_builds_no_instance_and_says_why_through_the_cabi_export
     assert!(lines.iter().any(|line| line == refusal), "{lines:?}");
 }
 
+/// A plugin that ties a registered controller to a key that none of its
+/// parameters has, so no instance is built. It is `Send`, so it has a table
+/// whose instances are bound to no thread as well.
+struct Untied;
+
+impl Plugin for Untied {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Untied",
+        midi_input: true,
+        registered_controllers: &[crate::RegisteredController::new(0x3D, 0, "azimuth")],
+        ..Probe::INFO
+    };
+    type Params = Table;
+    type Processor = Through;
+
+    fn new(_: Table, _: Parts) -> Self {
+        unreachable!("never built")
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Through {
+        unreachable!("never built")
+    }
+}
+
+#[test]
+fn a_registered_controller_tied_to_no_parameter_builds_no_instance_through_the_cabi_exporter() {
+    let refusal = "hapto: Untied: no instance was built, since a declaration was refused: \
+                   no declared parameter has the key \"azimuth\" (registered controller bank \
+                   0x3D, index 0x00).";
+    for table in [plugin::<Untied>(), super::plugin_moving::<Untied>()] {
+        let faults = thread_faults();
+        written();
+        // SAFETY: `create` takes a null host as one with no callbacks.
+        let instance = unsafe { (table.create)(std::ptr::null()) };
+        assert!(instance.is_null(), "no instance");
+        assert_eq!(thread_faults(), faults + 1, "the refusal counts as a fault");
+        let lines = written();
+        assert!(lines.iter().any(|line| line == refusal), "{lines:?}");
+    }
+}
+
 /// The handle that the last [`Posting`] made, which a test takes.
 static POSTING: std::sync::Mutex<Option<crate::PluginHandle<Posting>>> =
     std::sync::Mutex::new(None);

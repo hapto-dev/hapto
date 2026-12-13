@@ -1032,3 +1032,43 @@ fn the_apps_midi_reaches_the_processor_at_its_frames_and_midi_1_upgraded() {
         "MIDI 2.0 as sent"
     );
 }
+
+/// A plugin that ties a registered controller to a key that none of its
+/// parameters has, so no instance is built.
+struct Untied;
+
+impl Plugin for Untied {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Untied",
+        midi_input: true,
+        registered_controllers: &[crate::RegisteredController::new(0x3D, 0, "azimuth")],
+        ..Amp::INFO
+    };
+    type Params = Level;
+    type Processor = Scale;
+
+    fn new(_: Level, _: Parts) -> Self {
+        unreachable!("never built")
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Scale {
+        unreachable!("never built")
+    }
+}
+
+#[test]
+fn a_registered_controller_tied_to_no_parameter_builds_no_app() {
+    written();
+    let built = std::panic::catch_unwind(Standalone::<Untied>::new);
+    let refused = built.expect_err("no instance");
+    let message = refused.downcast_ref::<String>().expect("a formatted panic");
+    assert!(
+        message.contains("Untied: a declaration was refused"),
+        "{message}"
+    );
+    let refusal = "hapto: Untied: no instance was built, since a declaration was refused: \
+                   no declared parameter has the key \"azimuth\" (registered controller bank \
+                   0x3D, index 0x00).";
+    let lines = written();
+    assert!(lines.iter().any(|line| line == refusal), "{lines:?}");
+}

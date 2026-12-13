@@ -1,9 +1,10 @@
 //! Tests of the registered controllers that a plugin ties to its
 //! parameters. The VST3 exporter lists each through `IMidiMapping2` on every
-//! channel of each of the plugin's event buses, a host that reads the list
-//! sends the controller to its parameter at full resolution, an RPN through
-//! the controller proxies still reaches the plugin's MIDI and leaves the
-//! parameter, and a key that names no parameter builds no instance.
+//! channel of each of the plugin's event buses, and the test host, as a host
+//! that reads the list, sends the controller to its parameter at full
+//! resolution, with MIDI 2.0's centre at a skewed range's skew centre. An RPN
+//! through the controller proxies still reaches the plugin's MIDI and leaves
+//! the parameter, and keys that name no parameter build no instance.
 
 use ::vst3::Steinberg::IPluginBaseTrait;
 use ::vst3::Steinberg::Vst::{BusDirections, BusDirections_, IComponent};
@@ -26,25 +27,31 @@ use crate::{
 /// The input, where the plugin's controllers are mapped.
 const INPUT: BusDirections = BusDirections_::kInput;
 
-/// MIDI's 3D sound controllers' azimuth (bank 0x3D, index 0), tied to the
-/// parameter "azimuth", and the channel's fine tuning (bank 0, index 1),
-/// tied to "fine".
+/// MIDI's 3D sound controllers' azimuth (bank 0x3D, index 0) and distance
+/// ratio (index 3), and the channel's fine tuning (bank 0, index 1), each
+/// tied to the parameter of its name.
 const TIED: &[RegisteredController] = &[
     RegisteredController::new(0x3D, 0, "azimuth"),
     RegisteredController::new(0, 1, "fine"),
+    RegisteredController::new(0x3D, 3, "distance"),
 ];
 
+/// Where the distance's skewed range puts the middle of its 0 to 1.
+const NEAR: f32 = 10.0;
+
 /// The parameters that [`TIED`] names, with no steps, so a value keeps
-/// every bit that a float holds.
+/// every bit that a float holds. The distance is skewed.
 struct Placed;
 
 impl Params for Placed {
     fn declare(p: &mut Declarer) -> Self {
         let degrees = Kind::continuous(-180.0, 180.0, 0.0, None);
         let cents = Kind::continuous(-100.0, 100.0, 0.0, None);
+        let ratio = Kind::continuous(0.0, 100.0, 0.0, Some(NEAR));
         p.extend([
             ParamDecl::new("azimuth", "Azimuth", degrees, 0.0),
             ParamDecl::new("fine", "Fine Tuning", cents, 0.0),
+            ParamDecl::new("distance", "Distance", ratio, 0.0),
         ]);
         Placed
     }
@@ -86,14 +93,18 @@ impl Plugin for Spatial {
     }
 }
 
-/// A plugin that ties the azimuth to a key that none of its parameters
-/// has.
+/// A plugin that ties the 3D sound controllers' gain to its gain, and then
+/// the azimuth and the elevation to keys that none of its parameters has.
 struct Untied;
 
 impl Plugin for Untied {
     const INFO: PluginInfo = PluginInfo {
         name: "Untied",
-        registered_controllers: &[RegisteredController::new(0x3D, 0, "azimuth")],
+        registered_controllers: &[
+            RegisteredController::new(0x3D, 2, "gain"),
+            RegisteredController::new(0x3D, 0, "azimuth"),
+            RegisteredController::new(0x3D, 1, "elevation"),
+        ],
         ..Spatial::INFO
     };
     type Params = Table;
@@ -173,7 +184,10 @@ fn each_registered_controller_is_listed_on_every_channel_of_every_group_with_its
         .filter(|info| info.can_automate && !info.is_hidden)
         .map(|info| info.id)
         .collect();
-    assert_eq!(automated, [host_id("azimuth"), host_id("fine")]);
+    assert_eq!(
+        automated,
+        [host_id("azimuth"), host_id("fine"), host_id("distance")]
+    );
     // Learn's pool binds nothing yet, and the output maps nothing.
     assert_eq!(host.midi2_mappings(INPUT), []);
     assert_eq!(host.midi2_registered(BusDirections_::kOutput), []);
@@ -208,8 +222,8 @@ fn a_registered_controller_sent_through_the_list_moves_its_parameter_at_full_res
 #[test]
 fn an_rpn_through_the_controller_proxies_reaches_the_plugin_s_midi_and_leaves_the_parameter() {
     let host = playing::<Spatial>();
-    // The azimuth as MIDI 1.0's RPN 0x3D/0: its address, then its value's
-    // high and low bytes.
+    // The azimuth as MIDI 1.0's RPN 0x3D/0, which is its address and then
+    // its value's high and low bytes.
     let rpn = [(101, 0x3D), (100, 0), (6, 0x50), (38, 0x21)].map(|(controller, value)| {
         let voice = Midi1Voice {
             group: 0,
@@ -241,14 +255,42 @@ fn a_registered_controller_tied_to_no_parameter_builds_no_instance_and_says_why(
     written();
     let component = Component::<Untied>::wrap(Clock::ByHand);
     let plugin = component.to_com_ptr::<IComponent>().expect("a component");
-    // SAFETY: the component was just made and `plugin` holds it;
+    // SAFETY: the component was just made and `plugin` holds it, and
     // `initialize` takes a null context.
     let initialized = unsafe { plugin.initialize(std::ptr::null_mut()) };
     assert_eq!(initialized, kInternalError, "no instance");
     assert_eq!(thread_faults(), faults + 1, "the refusal counts as a fault");
     let lines = written();
+    // The gain is declared, so only the other two are named.
     let refusal = "hapto: Untied: no instance was built, since a declaration was refused: \
-                   registered controller 61:0 is tied to key \"azimuth\", which no declared \
-                   parameter has.";
+                   no declared parameter has the key \"azimuth\" (registered controller bank \
+                   0x3D, index 0x00) or \"elevation\" (registered controller bank 0x3D, index \
+                   0x01).";
     assert!(lines.iter().any(|line| line == refusal), "{lines:?}");
+}
+
+#[test]
+fn midi_2_0_s_centre_moves_a_skewed_parameter_to_its_skew_centre() {
+    let host = playing::<Spatial>();
+    let distance = host_id("distance");
+    let sent = ChannelVoice {
+        group: 0,
+        channel: 0,
+        message: ChannelMessage::RegisteredController {
+            bank: 0x3D,
+            index: 3,
+            value: 0x8000_0000,
+        },
+    };
+    assert_eq!(play_midi(&host, &[sent.event(0)]), 0, "nothing dropped");
+    // Just past the middle of the 0 to 1, which an `f32` holds as the skew
+    // centre itself or the value just above it.
+    let normalized = host.normalized(distance);
+    assert!((normalized - 0.5).abs() < 1e-6, "{normalized}");
+    let plain = host.plain(distance, normalized);
+    let above = f64::from(f32::from_bits(NEAR.to_bits() + 1));
+    assert!(
+        (f64::from(NEAR)..=above).contains(&plain),
+        "{plain} at the skew centre"
+    );
 }

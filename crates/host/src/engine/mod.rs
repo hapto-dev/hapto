@@ -1446,9 +1446,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     }
 }
 
-/// Writes that no instance of `P` was built, because `error` refused one of
-/// its declarations, and panics with it, which the exporter catches at its
-/// boundary.
+/// Writes a line that says no instance of `P` was built because of `error`,
+/// a declaration that was refused, and then panics with `error`. The
+/// exporter catches the panic at its boundary.
 fn refuse<P: Plugin>(error: &dyn Error) -> ! {
     report_refused_declarations(P::INFO.name, error);
     panic!("{}: a declaration was refused: {error}", P::INFO.name)
