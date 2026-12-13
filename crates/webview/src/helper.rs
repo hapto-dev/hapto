@@ -973,7 +973,9 @@ impl XConnection {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::fs::Permissions;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    use std::sync::atomic::AtomicBool;
     use std::sync::mpsc;
 
     use hapto_testkit::sync::PATIENCE;
@@ -1039,7 +1041,7 @@ mod tests {
     }
 
     #[test]
-    fn checking_a_folder_without_a_lock_file_makes_none() {
+    fn checking_a_folder_without_a_lock_file_makes_no_lock_file() {
         let (base, _test) = temporary_folder().expect("a folder for the test");
         let partway = base.join(temporary_name(1, 1, 0));
         std::fs::create_dir_all(partway.join("storage")).expect("a folder");
@@ -1113,23 +1115,22 @@ mod tests {
         std::fs::create_dir_all(folder.join(LOCK)).expect("a folder");
         let (checked, check) = mpsc::channel();
         let checking = std::thread::spawn({
-            let fifo = fifo.clone();
+            let (fifo, folder, base) = (fifo.clone(), folder.clone(), base.clone());
             move || {
-                let left = left_behind(&fifo);
+                let no_locks = [&fifo, &folder].map(|checked| left_behind(checked).is_none());
+                remove_left_behind(&base);
                 let _ = checked.send(());
-                left.is_none()
+                no_locks
             }
         });
         let returned = check.recv_timeout(PATIENCE).is_ok();
-        if !returned {
-            // A writer ends the check's open, so the thread can be joined.
-            let _writer = File::options().write(true).open(fifo.join(LOCK));
-        }
-        let fifo_is_no_lock = checking.join().expect("the checking thread");
-        assert!(returned, "the check doesn't wait for the FIFO's writer");
-        assert!(fifo_is_no_lock, "a FIFO is no lock");
-        assert!(left_behind(&folder).is_none(), "a folder is no lock");
-        remove_left_behind(&base);
+        // Opened for reading and writing, the FIFO lets every open of it
+        // return, whichever way it opens, so the thread can be joined.
+        let _release =
+            (!returned).then(|| File::options().read(true).write(true).open(fifo.join(LOCK)));
+        let no_locks = checking.join().expect("the checking thread");
+        assert!(returned, "the checks don't wait on the FIFO");
+        assert_eq!(no_locks, [true, true], "a FIFO and a folder are no locks");
         assert!(fifo.exists() && folder.exists(), "both folders stay");
         std::fs::remove_dir_all(base).expect("the test's folder goes");
     }
@@ -1161,6 +1162,77 @@ mod tests {
         remove_left_behind(&base);
         assert!(link.symlink_metadata().is_ok(), "the symlink stays");
         assert!(elsewhere.join(LOCK).exists(), "its folder stays");
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn helpers_remove_their_folders_while_another_removes_those_left_behind() {
+        const CYCLES: u64 = 1000;
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        let done = AtomicBool::new(false);
+        let failures: Vec<io::Error> = std::thread::scope(|scope| {
+            // Four threads check at once, because with one or two, a check
+            // that made the lock's file met a removal too rarely on ext4.
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        remove_left_behind(&base);
+                    }
+                });
+            }
+            // Nothing here panics, so `done` is set and the scope ends.
+            let failures = (0..CYCLES)
+                .filter_map(|cycle| make_and_remove(&base, cycle).err())
+                .collect();
+            done.store(true, Ordering::Relaxed);
+            failures
+        });
+        assert!(
+            failures.is_empty(),
+            "{} of {CYCLES} removals failed, the first with {:?}",
+            failures.len(),
+            failures.first()
+        );
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    /// Makes a temporary folder in `base` as a helper does, with some data,
+    /// and removes it as the helper does as it exits.
+    fn make_and_remove(base: &Path, cycle: u64) -> io::Result<()> {
+        let name = temporary_name(std::process::id(), 0, cycle);
+        let making = base.join(format!(".{name}"));
+        std::fs::create_dir(&making)?;
+        let owner = lock(&making).map_err(io::Error::other)?;
+        // More files make the removal longer, so a check meets it more often.
+        for file in 0..8 {
+            std::fs::write(making.join(format!("data-{file}")), b"data")?;
+        }
+        std::fs::create_dir_all(making.join("storage/deeper"))?;
+        std::fs::write(making.join("storage/deeper/data"), b"data")?;
+        let folder = base.join(name);
+        std::fs::rename(&making, &folder)?;
+        let removed = std::fs::remove_dir_all(&folder);
+        drop(owner);
+        removed
+    }
+
+    #[test]
+    fn a_folder_whose_lock_file_can_t_be_opened_stays() {
+        // The superuser can open any file.
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        let shut = base.join(temporary_name(1, 1, 0));
+        std::fs::create_dir(&shut).expect("a folder");
+        File::create(shut.join(LOCK)).expect("a lock's file");
+        let set_mode = |mode| std::fs::set_permissions(&shut, Permissions::from_mode(mode));
+        set_mode(0o000).expect("a folder that this user can't open");
+        let no_lock = left_behind(&shut).is_none();
+        remove_left_behind(&base);
+        set_mode(0o700).expect("a folder that this user can open");
+        assert!(no_lock, "a lock file that can't be opened is no lock");
+        assert!(shut.join(LOCK).exists(), "the folder stays");
         std::fs::remove_dir_all(base).expect("the test's folder goes");
     }
 }
