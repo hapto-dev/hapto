@@ -1,8 +1,10 @@
 //! Tests of MIDI-CI's queues on each thread:
 //! - The take of MIDI-CI from a block: a message split across blocks, a
 //!   real-time message inside one, another message that cuts one, a first
-//!   packet of fewer than three bytes, other SysEx and other groups, and a
-//!   packet that doesn't fit the inbox.
+//!   packet of fewer than three bytes, other SysEx and other groups, a
+//!   packet that doesn't fit the inbox, and the port that each message
+//!   keeps.
+//! - A reply's destination through the replies' queue.
 //! - The offers that reach the processor: the first at each place, only the
 //!   changes that it acts on, and a change that waits for room.
 //! - A block's status while MIDI-CI waits for the tick or its replies wait
@@ -82,7 +84,7 @@ impl<const N: usize> Take<N> {
         for &event in events {
             list.push(event);
         }
-        take_ci(&mut list, &mut self.taking, &self.inbox, &self.taken);
+        take_ci(&mut list, &[], &mut self.taking, &self.inbox, &self.taken);
         words(list.as_slice())
     }
 
@@ -344,11 +346,12 @@ fn a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick() {
     assert_eq!(again, now);
 }
 
-#[test]
-fn a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_block() {
-    let queues = CiQueues {
+/// Returns empty queues of a shell that replies in-band, whose last block
+/// set `in_band`.
+fn queues(in_band: bool) -> CiQueues {
+    CiQueues {
         answers: true,
-        in_band: AtomicBool::new(true),
+        in_band: AtomicBool::new(in_band),
         inbox: Queue::new(),
         replies: Queue::new(),
         changes: Queue::new(),
@@ -356,24 +359,64 @@ fn a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_
         answered: AtomicU32::new(0),
         pushed: AtomicU32::new(0),
         sent: AtomicU32::new(0),
-    };
+    }
+}
+
+#[test]
+fn a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_block() {
+    let queues = queues(true);
     assert_eq!(queues.status(Status::Sleep), Status::Sleep);
     let mut events = EventList::with_capacity(8);
     for event in packets(0, &CI) {
         events.push(event);
     }
-    queues.take(&mut events, &mut Taking::default());
+    queues.take(&mut events, &[], &mut Taking::default());
     assert_eq!(queues.status(Status::Sleep), Status::Continue);
     // The tick reads what was taken and pushes a reply.
     let asked = queues.taken.load(Ordering::Acquire);
     let _ = queues.inbox.drain(|_| {});
-    push_reply(&queues, &mut Vec::new(), 0, &CI);
+    push_reply(&queues, &mut Vec::new(), 0, &CI, To::Port(0));
     queues.answered.store(asked, Ordering::Release);
     assert_eq!(queues.status(Status::Tail), Status::Continue);
     // The next block sends it.
     let mut out = EventList::with_capacity(8);
-    assert_eq!(queues.send_replies(&mut out), 3);
+    assert_eq!(queues.send_replies(&mut out, &mut Vec::new()), 3);
     assert_eq!(queues.status(Status::Sleep), Status::Sleep);
+}
+
+#[test]
+fn a_taken_message_keeps_its_first_packets_port_across_blocks() {
+    let mut take = Take::<16>::new();
+    let ci = packets(0, &CI);
+    // The message starts on port 5 in one block and ends in the next, whose
+    // packets are on port 2, and a note after it stays in the block.
+    let (taking, inbox, taken) = (&mut take.taking, &take.inbox, &take.taken);
+    let mut list = EventList::with_capacity(8);
+    list.push(ci[0]);
+    list.push(ci[1]);
+    take_ci(&mut list, &[5, 5], taking, inbox, taken);
+    let mut list = EventList::with_capacity(8);
+    list.push(ci[2]);
+    list.push(NOTE);
+    take_ci(&mut list, &[2, 2], taking, inbox, taken);
+    assert_eq!(words(list.as_slice()), words(&[NOTE]));
+    let mut ports = Vec::new();
+    let _ = take.inbox.drain(|packet| ports.push(packet.offset));
+    assert_eq!(ports, [5, 5, 5], "each packet on its message's port");
+}
+
+#[test]
+fn a_reply_comes_out_of_its_queue_with_its_destination() {
+    let queues = queues(true);
+    push_reply(&queues, &mut Vec::new(), 0, &CI, To::Port(7));
+    push_reply(&queues, &mut Vec::new(), 0, &CI, To::Every);
+    let mut out = EventList::with_capacity(8);
+    let mut to = Vec::with_capacity(8);
+    assert_eq!(queues.send_replies(&mut out, &mut to), 6);
+    let mut expected = vec![To::Port(7); 3];
+    expected.extend([To::Every; 3]);
+    assert_eq!(to, expected);
+    assert!(out.as_slice().iter().all(|event| event.offset == 0));
 }
 
 #[test]

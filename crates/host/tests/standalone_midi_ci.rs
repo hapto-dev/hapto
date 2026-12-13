@@ -1,0 +1,288 @@
+//! MIDI-CI through the standalone exporter, for an app with several MIDI
+//! ports:
+//! - Each reply goes to the port that its inquiry came on, two initiators on
+//!   two ports each get their own, and so does one initiator that asks on two
+//!   ports.
+//! - A message keeps the port of its first packet.
+//! - A report of a change that the plugin made itself goes to every port.
+//! - The plugin's own MIDI comes after the replies, apart from them.
+//! - A block that the app doesn't mark for MIDI-CI gets no reply, and its
+//!   processor receives MIDI-CI as any SysEx.
+
+#![cfg(feature = "standalone")]
+
+use std::cell::Cell;
+
+use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileId};
+use hapto_host::layout::{StereoOut, Width};
+use hapto_host::standalone::{Port, ReplyTo, Sent, Standalone, StandaloneAudio, StandaloneBlock};
+use hapto_host::{
+    AuCodes, Block, Category, Event, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+};
+use hapto_ump::{SysEx7, SysExJoin};
+
+const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+const FRAMES: usize = 32;
+
+thread_local! {
+    /// Set to have a [`Piano`] plugin turn its profile on in its next idle,
+    /// on the test's own thread, which ticks the plugin.
+    static TURN_ON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A piano with a MIDI-CI identity that offers the Piano Profile, off until
+/// it turns it on itself, and whose processor sends back every SysEx that
+/// it receives and a note in each block.
+struct Piano {
+    on: bool,
+}
+
+impl Plugin for Piano {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Piano",
+        vendor: "Hapto",
+        url: "",
+        email: "",
+        description: "",
+        version: "0.1.0",
+        id: "dev.hapto.routed-piano",
+        vst3_class_id: [0; 16],
+        au_codes: AuCodes {
+            subtype: *b"Rpno",
+            manufacturer: *b"Hapt",
+        },
+        category: Category::Instrument,
+        features: &[],
+        layouts: &[],
+        midi_input: true,
+        midi_output: true,
+        midi_groups: 1,
+        note_controllers: &[],
+    };
+    const MIDI_CI: Option<Identity> = Some(Identity {
+        manufacturer: [0x7D, 0, 0],
+        family: 1,
+        model: 2,
+        revision: [0, 1, 0, 0],
+    });
+    type Params = ();
+    type Processor = Echo;
+
+    fn new(_: (), _: Parts) -> Self {
+        Piano { on: false }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Echo {
+        Echo
+    }
+
+    fn idle(&mut self) {
+        if TURN_ON.replace(false) {
+            self.on = true;
+        }
+    }
+
+    fn profiles(&self, offers: &mut Vec<Offer>) {
+        offers.push(Offer::channel(PIANO, 0, 0, self.on));
+    }
+}
+
+/// The note that an [`Echo`] sends in each block, at frame 5.
+const NOTE: Event = Event::new(5, [0x4090_3C00, 0xFFFF_0000, 0, 0]);
+
+/// Sends back each SysEx packet that it receives, then [`NOTE`].
+struct Echo;
+
+impl Processor for Echo {
+    type Layout = StereoOut;
+
+    fn process(&mut self, block: Block<'_, StereoOut>) -> Status {
+        let mut out = block.midi_out;
+        for packet in block.midi.packets() {
+            if packet.sysex7().is_some() {
+                out.send_packet(packet);
+            }
+        }
+        out.send_packet(NOTE);
+        Status::Continue
+    }
+}
+
+/// What a block sent: each reply message with where it goes, and the
+/// plugin's own MIDI.
+#[derive(Debug, Default)]
+struct Out {
+    replies: Vec<(ReplyTo, Message<'static>)>,
+    own: Vec<Event>,
+}
+
+/// Returns the replies and own MIDI of `sent`, each reply read whole.
+fn out(sent: Sent<'_>) -> Out {
+    let mut replies = Vec::new();
+    for (to, packets) in sent.replies() {
+        let mut join = SysExJoin::with_room(4096);
+        for packet in packets {
+            assert_eq!(packet.offset, 0, "a reply at frame 0");
+            if let Some(whole) = join.push(packet).whole {
+                let bytes: &'static [u8] = whole.data().to_vec().leak();
+                let message = Message::read(0, bytes).expect("a MIDI-CI message");
+                replies.push((to, message));
+            }
+        }
+    }
+    Out {
+        replies,
+        own: sent.own().to_vec(),
+    }
+}
+
+/// Plays a block of `midi`, each packet from its port in `ports`, through
+/// `audio`, marked for MIDI-CI if `midi_ci`, and returns what it sent.
+fn play(audio: &mut StandaloneAudio<Piano>, midi: &[Event], ports: &[Port], midi_ci: bool) -> Out {
+    let (mut left, mut right) = ([0.0_f32; FRAMES], [0.0_f32; FRAMES]);
+    let outputs = &mut [&mut left[..], &mut right[..]];
+    let mut block = StandaloneBlock::new(&[], outputs).with_midi(FRAMES, midi);
+    if midi_ci {
+        block = block.with_midi_ci(ports);
+    }
+    let mut sent = Out::default();
+    let played = audio.process_routed(block, |routed| sent = out(routed));
+    assert!(played.is_some(), "the block played");
+    sent
+}
+
+/// Returns an initiator's MUID, from 28 bits.
+fn muid(bits: u32) -> Muid {
+    Muid::new(bits).expect("28 bits")
+}
+
+/// Returns the packets of a Discovery from `from`, each at frame 0.
+fn discovery(from: Muid) -> Vec<Event> {
+    let asking = Discovery {
+        identity: Identity::default(),
+        categories: Categories::PROFILES,
+        max_sysex: 4096,
+        output_path: 0,
+    };
+    let message = Message::new(
+        0,
+        Address::FunctionBlock,
+        from,
+        Muid::BROADCAST,
+        Body::Discovery(asking),
+    );
+    let mut bytes = Vec::new();
+    message.write(&mut bytes).expect("a message");
+    let mut packets = Vec::new();
+    SysEx7::packets(0, &bytes, |words| packets.push(Event::new(0, words)));
+    packets
+}
+
+/// Returns the app, activated, and its audio side.
+fn app() -> (Standalone<Piano>, StandaloneAudio<Piano>) {
+    let app = Standalone::<Piano>::new();
+    assert_eq!(app.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    let audio = app.audio();
+    (app, audio)
+}
+
+/// Returns whom each reply answers and where it goes, in order.
+fn destinations(out: &Out) -> Vec<(Muid, ReplyTo)> {
+    out.replies
+        .iter()
+        .map(|(to, message)| {
+            assert!(
+                matches!(message.body, Body::DiscoveryReply { .. }),
+                "{message:?}"
+            );
+            (message.destination, *to)
+        })
+        .collect()
+}
+
+#[test]
+fn each_reply_goes_to_the_port_that_its_inquiry_came_on() {
+    let (app, mut audio) = app();
+    // Two initiators, the first on port 3 and the second on port 1, then the
+    // first again on port 0, as one initiator that asks on two ports.
+    let (first, second) = (muid(0x00A1_B2C3), muid(0x00D4_E5F6));
+    let mut midi = discovery(first);
+    let mut ports = vec![Port(3); midi.len()];
+    for (from, port) in [(second, Port(1)), (first, Port(0))] {
+        let asked = discovery(from);
+        ports.extend(std::iter::repeat_n(port, asked.len()));
+        midi.extend(asked);
+    }
+    let taken = play(&mut audio, &midi, &ports, true);
+    assert_eq!(taken.own, [NOTE], "the processor received no MIDI-CI");
+    assert!(taken.replies.is_empty(), "no reply before the tick");
+    app.tick();
+    let replied = play(&mut audio, &[], &[], true);
+    assert_eq!(
+        destinations(&replied),
+        [
+            (first, ReplyTo::Port(Port(3))),
+            (second, ReplyTo::Port(Port(1))),
+            (first, ReplyTo::Port(Port(0))),
+        ]
+    );
+    assert_eq!(replied.own, [NOTE], "after the replies, apart from them");
+    assert_eq!(app.faults(), 0);
+}
+
+#[test]
+fn a_message_keeps_the_port_of_its_first_packet() {
+    let (app, mut audio) = app();
+    let asking = muid(0x0012_3456);
+    let midi = discovery(asking);
+    // Only the first packet names its port, so the rest are on port 0.
+    play(&mut audio, &midi, &[Port(2)], true);
+    app.tick();
+    let replied = play(&mut audio, &[], &[], true);
+    assert_eq!(destinations(&replied), [(asking, ReplyTo::Port(Port(2)))]);
+}
+
+#[test]
+fn a_report_of_the_plugins_own_change_goes_to_every_port() {
+    let (app, mut audio) = app();
+    // A block marked for MIDI-CI, then a tick that reads the offers once.
+    play(&mut audio, &[], &[], true);
+    app.tick();
+    // The plugin turns its profile on in its idle, which the tick runs before
+    // MIDI-CI's part.
+    TURN_ON.set(true);
+    app.tick();
+    let reported = play(&mut audio, &[], &[], true);
+    let [(to, report)] = reported.replies.as_slice() else {
+        panic!("one report: {:?}", reported.replies);
+    };
+    assert_eq!(*to, ReplyTo::Every);
+    assert_eq!(report.destination, Muid::BROADCAST);
+    assert!(
+        matches!(report.body, Body::ProfileEnabled { profile: PIANO, .. }),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_block_not_marked_for_midi_ci_gets_no_reply_and_its_processor_receives_midi_ci() {
+    let (app, mut audio) = app();
+    let midi = discovery(muid(0x00FE_DCBA));
+    let echoed = play(&mut audio, &midi, &[], false);
+    assert!(echoed.replies.is_empty());
+    let mut expected = midi.clone();
+    expected.push(NOTE);
+    assert_eq!(
+        echoed
+            .own
+            .iter()
+            .map(|event| event.words)
+            .collect::<Vec<_>>(),
+        expected.iter().map(|event| event.words).collect::<Vec<_>>(),
+        "the processor sends the Discovery back, then its note"
+    );
+    app.tick();
+    let after = play(&mut audio, &[], &[], false);
+    assert!(after.replies.is_empty(), "no reply");
+    assert_eq!(after.own, [NOTE]);
+}

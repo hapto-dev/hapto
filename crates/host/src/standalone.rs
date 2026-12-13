@@ -13,6 +13,12 @@
 //! comes in each [`StandaloneBlock`], and what it sends goes to the app
 //! through [`StandaloneAudio::process`]'s `sent`.
 //!
+//! For a plugin that names a MIDI-CI identity and takes MIDI, an app that
+//! sends each of MIDI-CI's replies to the port that its inquiry came on says
+//! so with [`StandaloneBlock::with_midi_ci`], and the engine then replies
+//! for the plugin. [`StandaloneAudio::process_routed`] hands the app each
+//! reply with where it goes ([`Sent`]).
+//!
 //! `hapto-standalone` is such an app, for any plugin.
 
 #[cfg(test)]
@@ -30,7 +36,9 @@ use crate::engine::{TAIL_INFINITE, TAIL_NONE};
 use raw_window_handle::{HandleError, HasWindowHandle};
 
 use crate::boundary::{ParentWindow, guard};
-use crate::engine::{EditorSlot, Engine, HostLink, Opened, Outcome, Release, Restart, Setup};
+use crate::engine::{
+    EditorSlot, Engine, HostLink, MidiIn, Opened, Outcome, Release, Restart, Setup, To,
+};
 use crate::layout::Width;
 use crate::{Event, LoadError, Plugin, Size, Status, Tail, widths};
 
@@ -46,9 +54,10 @@ impl HostLink for Link {
     const ACTIVATION_TELLS_LATENCY: bool = true;
     const QUEUES: bool = false;
     const READS_ARTICULATIONS: bool = false;
-    /// The app sends a plugin's MIDI to every output, so a reply waits for
-    /// the app to pair each input with its output.
-    const ANSWERS_MIDI_CI: bool = false;
+    /// The engine replies in a block whose app says, with
+    /// [`StandaloneBlock::midi_ci`], that it sends each reply to the port
+    /// that its inquiry came on.
+    const ANSWERS_MIDI_CI: bool = true;
 
     fn tell(&self, _set: &ParamSet, _event: HostEvent) {}
 
@@ -410,7 +419,10 @@ impl<P: Plugin> StandaloneAudio<P> {
     ///
     /// After a block plays, `sent` gets what the plugin sent, for the app to
     /// send to its devices. That is MIDI 2.0, each packet at a frame of the
-    /// block, in the order sent.
+    /// block, in the order sent. In a block with
+    /// [`midi_ci`](StandaloneBlock::midi_ci) set, MIDI-CI's replies come
+    /// first, and [`process_routed`](Self::process_routed) says where each
+    /// goes.
     ///
     /// The processor sees the activation's layout, so a missing input reads
     /// silence. Two inputs may be one buffer, but inputs that share part of
@@ -420,11 +432,70 @@ impl<P: Plugin> StandaloneAudio<P> {
         block: StandaloneBlock<'_, '_>,
         sent: impl FnOnce(&[Event]),
     ) -> Option<Status> {
+        self.play(block, |events, _| sent(events))
+    }
+
+    /// Plays `block` as [`process`](Self::process) does, and passes `sent`
+    /// what the plugin sent with MIDI-CI's replies apart, each with where it
+    /// goes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../doc/gain.rs")]
+    /// use hapto_host::Event;
+    /// use hapto_host::standalone::{Port, ReplyTo, Standalone, StandaloneBlock};
+    ///
+    /// let app = Standalone::<Gain>::new();
+    /// app.activate(48_000.0, 4, Width::STEREO)?;
+    /// let mut audio = app.audio();
+    /// let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
+    /// let outputs = &mut [&mut left[..], &mut right[..]];
+    /// // A note from the app's first port and a clock from its second.
+    /// let midi = [
+    ///     Event::new(0, [0x4090_3C00, 0xFFFF_0000, 0, 0]),
+    ///     Event::new(2, [0x10F8_0000, 0, 0, 0]),
+    /// ];
+    /// let ports = [Port(0), Port(1)];
+    /// let block = StandaloneBlock::new(&[], outputs)
+    ///     .with_midi(4, &midi)
+    ///     .with_midi_ci(&ports);
+    /// audio.process_routed(block, |sent| {
+    ///     for (to, packets) in sent.replies() {
+    ///         match to {
+    ///             // To the output that pairs with the input on `port`.
+    ///             ReplyTo::Port(port) => println!("{} to port {}", packets.len(), port.0),
+    ///             ReplyTo::Every => println!("{} to every port", packets.len()),
+    ///             _ => {}
+    ///         }
+    ///     }
+    ///     // The gain sends no MIDI of its own, and names no MIDI-CI identity.
+    ///     assert!(sent.all().is_empty());
+    /// });
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn process_routed(
+        &mut self,
+        block: StandaloneBlock<'_, '_>,
+        sent: impl FnOnce(Sent<'_>),
+    ) -> Option<Status> {
+        self.play(block, |events, to| sent(Sent::new(events, to)))
+    }
+
+    /// Plays `block`, and passes `sent` what the plugin sent and the
+    /// destination of each reply at its front.
+    fn play(
+        &mut self,
+        block: StandaloneBlock<'_, '_>,
+        sent: impl FnOnce(&[Event], &[To]),
+    ) -> Option<Status> {
         let StandaloneBlock {
             inputs,
             outputs,
             frames,
             midi,
+            ports,
+            midi_ci,
         } = block;
         let ins = &inputs[..inputs.len().min(MAX_CHANNELS)];
         let outs_len = outputs.len().min(MAX_CHANNELS);
@@ -447,6 +518,13 @@ impl<P: Plugin> StandaloneAudio<P> {
         for (ptr, channel) in out_ptrs.iter_mut().zip(outputs.iter_mut()) {
             *ptr = channel.as_mut_ptr();
         }
+        self.engine.set_midi_ci(midi_ci);
+        let midi_in = |into: &mut MidiIn<'_>| {
+            for (index, &event) in midi.iter().enumerate() {
+                let port = ports.get(index).map_or(0, |port| port.0);
+                into.push_from(event, port);
+            }
+        };
         // SAFETY: each pointer is a channel borrowed for this call and at
         // least `frames` long, so valid for it. The outputs are exclusive
         // borrows, so none is read or written elsewhere meanwhile, and none
@@ -454,12 +532,12 @@ impl<P: Plugin> StandaloneAudio<P> {
         // are one buffer or share no float in their first `frames`, as the
         // check above refused any other. The engine writes no input.
         let outcome = unsafe {
-            self.engine.process(
+            self.engine.process_routed(
                 frames,
                 &in_ptrs[..ins.len()],
                 &out_ptrs[..outs_len],
                 |_| {},
-                |into| into.extend(midi.iter().copied()),
+                midi_in,
                 sent,
             )
         };
@@ -477,13 +555,135 @@ impl<P: Plugin> StandaloneAudio<P> {
     }
 }
 
+/// One of the app's MIDI ports, which a packet of a [`StandaloneBlock`]
+/// came in on, and which MIDI-CI's reply to it goes back to.
+///
+/// The app numbers its ports, such as its MIDI inputs, from 0.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_host::standalone::{Port, ReplyTo};
+///
+/// // A reply to a message that came in on the app's third input.
+/// let to = ReplyTo::Port(Port(2));
+/// assert_eq!(to, ReplyTo::Port(Port(2)));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct Port(pub u8);
+
+/// Where one of MIDI-CI's replies goes, as [`Sent::replies`] says.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_host::standalone::{Port, ReplyTo};
+///
+/// // Each port that a report for every device goes to, of three.
+/// let ports = |to: ReplyTo| -> Vec<u8> {
+///     match to {
+///         ReplyTo::Port(port) => vec![port.0],
+///         _ => (0..3).collect(),
+///     }
+/// };
+/// assert_eq!(ports(ReplyTo::Every), [0, 1, 2]);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ReplyTo {
+    /// The port that the message it replies to came in on.
+    Port(Port),
+    /// Every port, for a report of a change that the plugin made itself,
+    /// which MIDI-CI sends to every device.
+    Every,
+}
+
+impl From<To> for ReplyTo {
+    fn from(to: To) -> ReplyTo {
+        match to {
+            To::Port(port) => ReplyTo::Port(Port(port)),
+            To::Every => ReplyTo::Every,
+        }
+    }
+}
+
+/// What a block sent, for the app to pass to its devices: MIDI-CI's replies,
+/// each with where it goes, then the plugin's own MIDI.
+///
+/// [`StandaloneAudio::process_routed`] hands one to the app after each block
+/// that plays.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_host::Event;
+/// use hapto_host::standalone::Sent;
+///
+/// // What a block with no replies sent is the plugin's own MIDI.
+/// let notes = [Event::new(0, [0x4090_3C00, 0xFFFF_0000, 0, 0])];
+/// let sent = Sent::from(&notes[..]);
+/// assert_eq!(sent.own(), &notes[..]);
+/// assert_eq!(sent.replies().count(), 0);
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct Sent<'a> {
+    events: &'a [Event],
+    /// The destination of each reply at the front of `events`.
+    to: &'a [To],
+}
+
+impl<'a> Sent<'a> {
+    /// Returns what a block sent, `events`, whose first packets are replies
+    /// that `to` gives a destination each.
+    fn new(events: &'a [Event], to: &'a [To]) -> Sent<'a> {
+        let to = to.get(..to.len().min(events.len())).unwrap_or_default();
+        Sent { events, to }
+    }
+
+    /// Returns every packet that the block sent, MIDI-CI's replies first,
+    /// each at a frame of the block.
+    #[must_use]
+    pub fn all(&self) -> &'a [Event] {
+        self.events
+    }
+
+    /// Returns the plugin's own MIDI, after MIDI-CI's replies.
+    #[must_use]
+    pub fn own(&self) -> &'a [Event] {
+        self.events.get(self.to.len()..).unwrap_or_default()
+    }
+
+    /// Returns MIDI-CI's replies, at frame 0, as runs of whole messages that
+    /// go to one place each, in the order sent.
+    pub fn replies(&self) -> impl Iterator<Item = (ReplyTo, &'a [Event])> + 'a {
+        let (mut events, mut to) = (self.events, self.to);
+        std::iter::from_fn(move || {
+            let &first = to.first()?;
+            let run = to.iter().take_while(|&&next| next == first).count();
+            let (packets, rest) = events.split_at_checked(run)?;
+            events = rest;
+            to = to.get(run..).unwrap_or_default();
+            Some((ReplyTo::from(first), packets))
+        })
+    }
+}
+
+impl<'a> From<&'a [Event]> for Sent<'a> {
+    /// Returns what a block sent with no reply, all of it the plugin's own.
+    fn from(events: &'a [Event]) -> Sent<'a> {
+        Sent { events, to: &[] }
+    }
+}
+
 /// One block for [`StandaloneAudio::process`] to play, with its channels, its
 /// length in frames and the app's MIDI in for it.
 ///
 /// [`new`](Self::new) makes a block of audio only, as long as its shortest
 /// channel. [`with_midi`](Self::with_midi) adds MIDI and sets the length, so
-/// a plugin with no channels plays its MIDI too. An app can change any of the
-/// public fields afterwards.
+/// a plugin with no channels plays its MIDI too, and
+/// [`with_midi_ci`](Self::with_midi_ci) the port of each packet, for
+/// MIDI-CI's replies. An app can change any of the public fields
+/// afterwards.
 ///
 /// `'a` borrows the lists and the MIDI, and `'c` the channels, so an app can
 /// lend its list of outputs again for its next block.
@@ -530,6 +730,20 @@ pub struct StandaloneBlock<'a, 'c> {
     ///   [`ProcessSetup::max_events`](crate::ProcessSetup::max_events) gives
     ///   is dropped and counted.
     pub midi: &'a [Event],
+    /// The port that each packet of `midi` came in on, at the same index. A
+    /// packet past it is on port 0, as every packet is when it's empty.
+    pub ports: &'a [Port],
+    /// Whether the app passes the plugin MIDI-CI's SysEx and sends each of
+    /// MIDI-CI's replies to the port that its inquiry came on, as
+    /// [`process_routed`](StandaloneAudio::process_routed) says it.
+    ///
+    /// A plugin that names a MIDI-CI identity and takes MIDI then replies to
+    /// MIDI-CI itself. It takes each MIDI-CI SysEx on its first group out of
+    /// the block, so its processor never reads one, and sends the replies at
+    /// frame 0 of a later block, ahead of its own MIDI. An app that sends
+    /// the plugin's MIDI elsewhere leaves it clear, and the processor then
+    /// receives MIDI-CI as any other SysEx.
+    pub midi_ci: bool,
 }
 
 impl<'a, 'c> StandaloneBlock<'a, 'c> {
@@ -551,6 +765,8 @@ impl<'a, 'c> StandaloneBlock<'a, 'c> {
             inputs,
             outputs,
             midi: &[],
+            ports: &[],
+            midi_ci: false,
         }
     }
 
@@ -560,6 +776,18 @@ impl<'a, 'c> StandaloneBlock<'a, 'c> {
         StandaloneBlock {
             frames,
             midi,
+            ..self
+        }
+    }
+
+    /// Returns the block with [`midi_ci`](Self::midi_ci) set, and `ports`
+    /// as the port of each packet of its MIDI, so the plugin replies to
+    /// MIDI-CI and each reply goes to the port that its inquiry came on.
+    #[must_use]
+    pub fn with_midi_ci(self, ports: &'a [Port]) -> Self {
+        StandaloneBlock {
+            ports,
+            midi_ci: true,
             ..self
         }
     }

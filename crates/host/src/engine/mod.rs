@@ -59,10 +59,12 @@ pub(crate) use automation::Points;
 use blocks::Blocks;
 #[cfg(hapto_editor)]
 pub(crate) use editor::{EditorSlot, Opened};
+#[cfg(feature = "standalone")]
+pub(crate) use midi_ci::To;
 use midi_ci::{CiMain, CiQueues};
 #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
 pub(crate) use process::Arrivals;
-#[cfg(hapto_hosted)]
+#[cfg(any(hapto_hosted, feature = "standalone"))]
 pub(crate) use process::MidiIn;
 #[cfg(hapto_exporter)]
 pub(crate) use process::Outcome;
@@ -1063,8 +1065,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 
     /// Sets whether this block's host passes the plugin MIDI-CI's SysEx and
     /// sends what the plugin writes on to the port that the MIDI came from,
-    /// as the C interface's caller says with each block. Thread: audio.
-    #[cfg(feature = "cabi")]
+    /// as the C interface's caller and the standalone app say with each
+    /// block. Thread: audio.
+    #[cfg(any(feature = "cabi", feature = "standalone"))]
     pub(crate) fn set_midi_ci(&self, on: bool) {
         if let Some(ci) = self.ci.as_deref() {
             ci.set_in_band(on);
