@@ -2762,6 +2762,10 @@ controller on already declares it to receive it. Built the same day, the out
 path finds each controller among the types that the component lists, so the
 six and the declared ones go out the same way.
 
+On 2026-12-12, D154 moved this, so playing position and the piano's positions
+list only where the profile that claims them is on, once the plugin offers
+it, while the audio thread still takes and sends them on every channel.
+
 ### D131. A note's attribute through VST3
 
 [The decision](decisions.md#d131-a-notes-attribute-through-vst3)
@@ -2802,6 +2806,10 @@ reads only a note-on's pitch, or sends the note-on on alone, loses a tuning
 that the host's attribute moved to the note's own pitch, which the record now
 states.
 
+On 2026-12-12, D154 moved this, so a note-on's attribute that comes as a
+note expression's value from 0 to 1 reaches the note as the data of the
+nearest of 65,535 steps, beside the integer note expression.
+
 ### D132. The articulations a plugin plays
 
 [The decision](decisions.md#d132-the-articulations-a-plugin-plays)
@@ -2839,6 +2847,12 @@ where it had returned an empty table. The audit also found that the examples
 named the wrong subclasses, so the probe's sets and the docs now follow
 M2-123's tables, with core subclass 0x0 in every set, and that a table built
 from data had no path without a panic, which `checked_with` now is.
+
+On 2026-12-12, D154 moved this, so `IInfo` returns a plugin's articulations
+only where its Orchestral Articulation Profile is on, once it offers one,
+and a change of articulations that no list shows restarts nothing. The MIDI
+probe offers the profile on channel 1, so a VST3 host reads its
+articulations there alone.
 
 ### D133. A plugin's groups as VST3 event buses
 
@@ -3415,6 +3429,9 @@ notifications, such as the drum map's reply when a program change changes its
 sounds, and that they come with the engine's rules for the profiles in a later
 change.
 
+On 2026-12-12, D154 built VST3's own signal to its host, the items that a
+profile lists through VST3's interfaces and a restart when they move.
+
 ### D148. The dev host as a MIDI-CI initiator
 
 [The decision](decisions.md#d148-the-dev-host-as-a-midi-ci-initiator)
@@ -3522,6 +3539,11 @@ deliberate bugs, and for docs, tests and style. In the audit:
 - The doc tests of each mistake no longer claim that a stable compiler checks
   their error code, here and in the other refusal files.
 
+On 2026-12-12, D154 moved this, so a declared controller that a profile
+claims lists only where the profile is on, once the plugin offers it, and a
+change of the profiles that moves one restarts the component with
+`kMidiCCAssignmentChanged`.
+
 Later on 2026-12-12 one owner confirmed each choice on the To confirm list, and
 the other has not confirmed them.
 
@@ -3542,18 +3564,19 @@ and the other has not confirmed them:
   only check that an offer agrees with the declarations, or to keep them
   apart with no check.
 - A profile with no counterpart in VST3 lists nothing, and the docs say that
-  a VST3 host can't learn of it from the plugin, in place of a note while the
-  plugin builds.
+  a VST3 host can't find it among the plugin's lists, in place of a note
+  while the plugin builds.
 - A profile's state is the plugin's own, because VST3 gives a host no call to
   turn a plugin's profile on or off. Only a profile that is on lists its
   items, and a change restarts the component with the flags of what it
   moved, as a change of articulations does, in place of listing every
   offered profile whatever its state.
 
-Built the same day. Checking each profile against its specification and the
-VST3 SDK found two items that the plan didn't name: the Rotary Speaker
-Profile defines registered controllers (bank 0x60), which the plan had among
-the profiles with no counterpart, and the Orchestral Articulation Profile
+Built the same day, and D24's projection onto VST3's interfaces with it.
+Checking each profile against its specification and the VST3 SDK found two
+items that the plan didn't name. The Rotary Speaker Profile defines
+registered controllers in bank 0x60, though the plan had it among the
+profiles with no counterpart, and the Orchestral Articulation Profile
 defines the mute's type and amount as registered controllers in bank 0x20,
 beside MPE's. Both became items, to confirm. The check also found that the
 SDK defines a note-off attribute type for orchestral articulations and that
@@ -3562,6 +3585,43 @@ which nothing declares, so the record leaves them open. The other choices on
 the record's list to confirm were made in the implementation and are for the
 owners to confirm. The profile IDs are constants of the exporter's own,
 because `hapto-ci`'s profile modules weren't merged yet.
+
+An audit by three reviewers, the same day, checked the change against the
+VST3 SDK and the profiles' specifications, for Rust correctness and threads
+with 44 deliberate bugs, and for docs, tests and style. The spec reviewer
+found every profile ID, bank, index, per-note controller and attribute type
+right. In the audit:
+
+- MPE has a counterpart in VST3, the physical UI mapping
+  (`INoteExpressionPhysicalUIMapping`), which the SDK's documentation names
+  for MPE. One owner chose to leave it for later, and the record keeps it
+  open, with the offer's count of channels that it would need.
+- The attribute types were continuous, and the component read them from
+  integer note expressions alone, so a host that sent one as a note
+  expression's value lost the articulation without a sign. One owner chose
+  65,535 steps, and the value read as the data of the nearest step, to
+  confirm.
+- A change of articulations restarted the component even where a profile
+  kept them off every channel, so the restart now comes from what the
+  host's lists show.
+- For a plugin with an identity, the lists read the engine's main-thread
+  state, so off the main thread or before `initialize` they differed from
+  what the plugin listed before, and the list of controllers returned
+  `kResultTrue` without the registered controllers. The lists now come from
+  the declarations alone while no offer that the host read claims an item,
+  and the list of controllers is refused whole once one does.
+- The lists compared with the offers that the processor was last sent, so a
+  change that didn't fit its queue while the plugin was inactive waited for
+  the activation. They now compare with the offers that the plugin listed.
+- The four mapped profiles are single-channel ones, so the docs say to offer
+  them at a channel, and an offer at a group or the function block is read
+  leniently, to confirm.
+- A host has no defined signal to read `IInfo` again, which the record now
+  says, and the custom classifications' titles now carry the profile's
+  numbers, 11 to 16, and are Hapto's own.
+- The docs reviewer's mutants showed tests that couldn't fail, which now
+  can, and tests that the record and its docs lacked, among them one of the
+  MIDI probe's articulations through the VST3 test host's new readers.
 
 ### D159. CI's test builds
 
