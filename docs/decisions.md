@@ -5998,7 +5998,8 @@ The component calls them as follows:
 
 - When both are set, it calls the event list's block alone, as JUCE's wrapper
   does. `AUAudioUnit.h` says that the framework gives an Audio Unit both
-  blocks and translates what either one sends to the host's protocol.
+  blocks, and it and `AudioUnitProperties.h` say that the framework converts
+  what the Audio Unit sends to the host's protocol.
 - It calls a callback in the render, after the block plays, with the render's
   time stamp, and each packet's time stamp is its frame in the render, as
   Apple's header describes.
