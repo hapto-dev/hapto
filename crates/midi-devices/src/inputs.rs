@@ -87,8 +87,8 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 /// notes and pedals it holds down, as [`InputsReader`] says.
 ///
 /// Each open device holds one of the [`MAX_INPUTS`] slots until it closes.
-/// [`InputsReader::read_with_slots`] names the slot of each packet that it reads,
-/// and [`device`](Self::device) names the device in a slot.
+/// [`InputsReader::read_with_slots`] names the slot of each packet that it
+/// reads, and [`device`](Self::device) names the device in a slot.
 ///
 /// A device that the system won't close leaves its buffers to the driver for
 /// good, 16 KB on WinMM, which was seen to refuse the close of a USB keyboard

@@ -368,7 +368,7 @@ fn a_send_to_one_slot_reaches_that_port_alone() {
     writer.write_to(slot, Instant::now(), 48_000.0, &[note(0x3C)]);
     assert_eq!(second.heard(|heard| heard.len() >= 3), [0x90, 0x3C, 0x64]);
     // Then a note to every port. An output sends in order, so the first
-    // port would hear key 60 before key 62 had it been sent.
+    // port would take key 60 before key 62 if key 60 had gone to it.
     writer.write(Instant::now(), 48_000.0, &[note(0x3E)]);
     assert_eq!(first.heard(|heard| heard.len() >= 3), [0x90, 0x3E, 0x64]);
     assert_eq!(second.heard(|heard| heard.len() >= 3), [0x90, 0x3E, 0x64]);

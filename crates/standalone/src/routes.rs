@@ -137,9 +137,9 @@ impl Routes {
                         writer.write_to(slot, start, rate, packets);
                     }
                 }
-                // A destination that this app doesn't know goes nowhere,
-                // because any output could be a device that the message
-                // isn't meant for.
+                // A destination added to `ReplyTo` after this code goes
+                // nowhere, because any output could be a device that the
+                // message isn't meant for.
                 _ => {}
             }
         }

@@ -404,7 +404,8 @@ fn a_send_to_one_slot_reaches_that_destination_alone() {
     writer.write_to(slot, Instant::now(), 48_000.0, &[note(0x3C)]);
     assert_eq!(second.heard(|heard| !heard.is_empty()), [0x2090_3C64]);
     // Then a note to every destination. An output sends in order, so the
-    // first destination would hear key 60 before key 62 had it been sent.
+    // first destination would take key 60 before key 62 if key 60 had gone
+    // to it.
     writer.write(Instant::now(), 48_000.0, &[note(0x3E)]);
     assert_eq!(first.heard(|heard| !heard.is_empty()), [0x2090_3E64]);
     assert_eq!(second.heard(|heard| !heard.is_empty()), [0x2090_3E64]);

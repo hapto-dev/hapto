@@ -189,11 +189,11 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   (`device/cpal.rs`) or, on Linux with the `pipewire` feature, through Hapto's
   own PipeWire client (`device/pipewire.rs`), which implement one interface. The
   app opens the computer's MIDI inputs and outputs for a plugin that takes or
-  sends MIDI (`midi.rs`), which its author's code picks (`routing.rs`), and for
-  a plugin that replies to MIDI-CI the output that pairs with each input. The
-  player sends the plugin's MIDI and each MIDI-CI reply where the main thread's
-  routes say (`routes.rs`). The app keeps its saved block between runs
-  (`session.rs`). With
+  sends MIDI (`midi.rs`), as its author's code picks them (`routing.rs`). For
+  a plugin that replies to MIDI-CI, it also opens the output that pairs with
+  each open input. The main thread works out where the plugin's MIDI and each
+  MIDI-CI reply go and stores it, and the player sends them there
+  (`routes.rs`). The app keeps its saved block between runs (`session.rs`). With
   `--page-bindings <folder>` it writes the page's bindings, `hapto.ts`, into
   the folder and exits, for `cargo hapto` (`page_bindings.rs`). A plugin
   crate's binary

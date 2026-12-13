@@ -248,9 +248,9 @@ fn each_reply_goes_to_the_port_that_its_inquiry_came_on() {
     let mut midi = discovery(first);
     let mut ports = vec![Port(3); midi.len()];
     for (from, port) in [(second, Port(1)), (first, Port(0))] {
-        let asked = discovery(from);
-        ports.extend(std::iter::repeat_n(port, asked.len()));
-        midi.extend(asked);
+        let inquiry = discovery(from);
+        ports.extend(std::iter::repeat_n(port, inquiry.len()));
+        midi.extend(inquiry);
     }
     let taken = play(&mut audio, &midi, &ports, true);
     assert_eq!(taken.own, [NOTE], "the processor received no MIDI-CI");

@@ -11,6 +11,9 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- In the standalone app, the processor of a plugin that names a MIDI-CI
+  identity and takes MIDI no longer receives MIDI-CI from the app's devices,
+  because the engine replies to it for the plugin.
 - `hapto_params::HostEventDrain` has `tick`, which an exporter calls once per
   main-thread tick, after `drain`, to end the relay's bursts, and `end_bursts`,
   which ends them at once. `drain` may run more often.
@@ -428,17 +431,19 @@ Nothing is released yet. Not built: the CLAP exporter.
 - MIDI-CI in the standalone app. For a plugin that names an identity and
   takes MIDI, the app pairs each open input with its output and opens that
   output, even when the plugin sends no MIDI of its own or the outputs'
-  filter passes none, and the engine replies to MIDI-CI for the plugin. Each
-  reply goes to the output that pairs with the input that the inquiry came
-  on, and a line says where each input's replies go. The plugin's processor
-  no longer receives MIDI-CI from the app's devices, and its own MIDI still
-  goes only to the outputs that the filter passes.
-- `hapto_host::standalone` replies to MIDI-CI port by port.
-  `StandaloneBlock::with_midi_ci` gives the port of each packet and turns the
-  replies on, and `StandaloneAudio::process_routed` hands the app a `Sent`,
-  whose `replies` say where each reply goes, as a `ReplyTo`, apart from the
-  plugin's own MIDI. `StandaloneBlock` has the public fields `ports` and
-  `midi_ci`.
+  filter passes none. On WinMM, which lets one app at a time open a device,
+  the app then holds that output from other apps, such as a DAW. The engine
+  replies to MIDI-CI for the plugin, and the app sends each reply to the
+  output that pairs with the input that the inquiry came on, and each message
+  to the broadcast MUID, such as a report that a profile turned on, to every
+  paired output. A line says where each input's replies go.
+- The standalone exporter can reply to MIDI-CI for an app with several MIDI
+  ports. `StandaloneBlock::with_midi_ci` names the port of each packet and
+  turns the engine's replies on, and `StandaloneAudio::process_routed` passes
+  the app a `Sent`. Its `replies` gives each run of replies with a `ReplyTo`,
+  which names the port that the run goes to, or every port, and its `own`
+  gives the plugin's own MIDI. `StandaloneBlock` has the public fields `ports`
+  and `midi_ci`.
 - `hapto-midi-devices` names the slot of each packet's input and sends to one
   output. `InputsReader::read_with_slots` passes the `InputSlot` of each run of
   packets that it reads, `OutputsWriter::write_to` hands a block to the

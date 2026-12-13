@@ -8,10 +8,11 @@ use crate::{MAX_INPUTS, MAX_OUTPUTS};
 /// One of the [`MAX_INPUTS`] slots of the app's MIDI in, which an open
 /// device holds.
 ///
-/// [`InputsReader::read_with_slots`](crate::InputsReader::read_with_slots) names the slot
-/// that each packet came from, and [`Inputs::device`](crate::Inputs::device)
-/// names the device open there. A device keeps its slot while it is open, and
-/// the next device to open may take the slot once it closes.
+/// [`InputsReader::read_with_slots`](crate::InputsReader::read_with_slots)
+/// names the slot that each packet came from, and
+/// [`Inputs::device`](crate::Inputs::device) names the device open there. A
+/// device keeps its slot while it is open, and the next device to open may
+/// take the slot once it closes.
 ///
 /// # Examples
 ///

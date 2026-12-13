@@ -114,7 +114,7 @@ building it, and the owners have not confirmed them:
   take and the inbox, and each reply's destination through the replies'
   queue. The app could have routed each reply by the initiator's MUID with no
   change to the engine, but that sends a reply to the wrong port when one
-  initiator asks on two ports.
+  initiator sends inquiries on two ports.
 - A report of a change that the plugin made itself goes to every output that
   pairs with an open input, as a hardware device sends it on its one output.
   Sending it only to the outputs whose inputs sent MIDI-CI was the other
@@ -123,11 +123,56 @@ building it, and the owners have not confirmed them:
   the first reply never waits for its output to open. Opening it once the
   input sends MIDI-CI would hold fewer ports from other apps.
 - MIDI-CI from an input that pairs with no open output is taken out of the
-  block and its replies go nowhere, so a plugin in the app never receives
-  MIDI-CI, whatever its devices.
+  block and its replies go nowhere, so a plugin that replies to MIDI-CI, one
+  that names an identity and takes MIDI, never receives MIDI-CI in the app,
+  whatever its devices.
 
-The dev host keeps the plugin's replies off the devices until it routes them
-as the app does.
+On main at the time, the dev host's C interface sent the plugin's replies to
+every open output, because its test host sets `HAPTO_MIDI_CI`. The dev
+host's MIDI-CI tab, then under review, keeps them off the devices until the
+dev host routes them as the app does.
+
+An audit of the change on 2026-12-12, by three reviewers for the engine and
+its concurrency, for the systems' MIDI APIs and MIDI-CI's rules, and for
+docs, tests and style, found:
+
+- A message to the broadcast MUID went to the port of the message that the
+  responder replied to, so a pending report of the plugin's own change that
+  the responder sends ahead of a reply, the reports that follow a Set
+  Profile, and the Invalidate MUID of a collision reached no other
+  initiator. MIDI-CI means such a message for several devices, and requires
+  the broadcast MUID on a Profile Enabled Report. Each now goes to every
+  paired output, chosen in the audit and to confirm.
+- The app opens paired outputs whatever the outputs' filter says, which on
+  WinMM holds them from other apps, and the app's docs still said that it
+  opens no output without a filter. The docs now say so, and the
+  alternatives, a way for the author to refuse a pair and opening a pair once
+  its input sends MIDI-CI, are on the list to confirm for the owners.
+- The app closed and opened outputs before it stored new routes, so a device
+  that opened in a closed one's slot got what the old routes sent there. The
+  app now stores routes that leave the closing outputs out first.
+- The responder still acts on a message from an input with no paired output,
+  such as a Set Profile On, though its reply goes nowhere. MIDI-CI requires
+  each such input to be paired. Recorded with that choice, to confirm.
+- A processor can send past the room that its activation gave it, beside the
+  replies' room. The change under review that holds a processor to its own
+  room covers it once merged, and an Open records it until then.
+- A reply can end a SysEx of the plugin's own that spans two blocks, and an
+  Invalidate MUID renews the plugin's MUID without telling other ports. Both
+  are recorded as Open.
+- The pairing rules' gaps on CoreMIDI, for a loopback bus and for WinMM's
+  port order are recorded as Open, and pairing by CoreMIDI's entity is on the
+  list to confirm.
+- Eighteen of 54 deliberately broken versions of the code passed every test.
+  New tests catch most of them: the runs of note-offs that a full block owed
+  or a loss ended, the slot that a device opens in, a port whose two
+  directions have different names, messages in a block of no frames, an
+  unmarked block after one with replies, a report that reaches each paired
+  output, a reply behind another input's notes, a plugin that replies and
+  sends no MIDI, and which plugins get the app's MIDI for MIDI-CI.
+- The names `pair_in` and `read_from` became `pair_among` and
+  `read_with_slots`, and the docs lost claims that the code didn't keep and
+  sentences that personified it.
 
 ### D30. An NRPN data entry with only its high byte
 
@@ -1597,11 +1642,11 @@ packets too: each place it serves writes MIDI 1.0 as bytes or as a host's MIDI
 
 [The decision](decisions.md#d115-the-computers-midi-devices)
 
-On 2026-12-12 the reader came to name the slot of each packet's input, the
-writer to send to the output in one slot, and `Device::pair_among` to find the
-other direction of a device's port, for MIDI-CI's replies in the app (D24).
-The implementer chose these while building them, and the owners have not
-confirmed them:
+Three things were built on 2026-12-12 for MIDI-CI's replies in the app (D24).
+The reader names the slot of each packet's input, the writer can send to the
+output in one slot, and `Device::pair_among` finds the other direction of a
+device's port. The implementer chose these while building them, and the
+owners have not confirmed them:
 
 - The slots live in the reader and writer that every backend shares, so no
   backend changed. A tag in each backend's packets was the other choice.
@@ -1611,6 +1656,12 @@ confirmed them:
   Windows 10, so the first rule pairs them.
 - An output that the app opens for MIDI-CI's replies alone gets none of the
   plugin's own MIDI.
+
+The audit of the change on 2026-12-12 (D24) renamed `pair_in` and `read_from`
+to `pair_among` and `read_with_slots`, and recorded the pairing rules' gaps:
+CoreMIDI keys each of a device's endpoints by its own id, a loopback bus
+pairs with itself, and WinMM's ports of one interface pair by their order.
+Pairing by CoreMIDI's entity is on the list to confirm.
 
 ### D117. An instrument's voices
 

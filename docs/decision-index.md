@@ -290,12 +290,13 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/muid.rs`: `Muid`, `Muid::from_random`, `Muid::is_reserved`, `Renewal`
 - `crates/ci/src/read.rs`: module, `Message::read`
 - `crates/ci/src/responder.rs`: `Responder`, `Responder::receive`, `Responder::invalidate`
-- `crates/host/src/engine/midi_ci.rs`: module, `CiQueues`, `CiQueues::status`, `CiQueues::clear_changes`, `CiQueues::send_replies`, `CiMain::tick`, `Taking`, `take_ci`, `short_starts`, `To`, `Ports`, `tag`, `push_reply`
+- `crates/host/src/engine/midi_ci.rs`: module, `CiQueues`, `CiQueues::status`, `CiQueues::clear_changes`, `CiQueues::send_replies`, `CiMain::tick`, `Taking`, `take_ci`, `short_starts`, `To`, `Ports`, `tag`, `push_reply`, `destination`
 - `crates/host/src/engine/mod.rs`: `HostLink::ANSWERS_MIDI_CI`, `Engine::set_midi_ci`
 - `crates/host/src/engine/process.rs`: `pieces`, `install`, `fill`, `keep`, `Arrivals`, `MidiIn::push_from`, `Engine::process_routed`
 - `crates/host/src/standalone.rs`: `Link`, `StandaloneBlock`, `StandaloneBlock::with_midi_ci`, `StandaloneAudio::process_routed`, `Port`, `ReplyTo`, `Sent`, `Sent::own`, `Sent::replies`
-- `crates/standalone/src/routes.rs`: module, `Routes`, `Routes::set`, `Routes::send`, `port`
-- `crates/standalone/src/midi.rs`: `Midi::with_midi_ci`, `Midi::follow_all`, `Midi::route`, `pairs`, `pair_of`, `replies_line`
+- `crates/standalone/src/routes.rs`: module, `Routes`, `Routes::set`, `Routes::send`, `port`, `opens`, `own`, `Pair`, `pairs`, `pair_of`, `RepliesSaid`, `RepliesSaid::lines`, `replies_line`
+- `crates/standalone/src/midi.rs`: `Midi::for_plugin`, `Midi::with_midi_ci`, `Midi::follow_all`, `Midi::follow_inputs`, `Midi::follow_outputs`, `Midi::paired_outputs`, `Midi::plan`, `Midi::route`, `store`
+- `crates/standalone/src/gate.rs`: `Callback::app_with_routed_midi`
 - `crates/standalone/src/block.rs`: `Render::render_routed`, `Player::with_routes`
 - `crates/standalone/src/app.rs`: `run`, `start_audio`
 - `crates/host/src/cabi/abi.rs`: `MIDI_CI`, `MIDI_CI_EVENTS`
@@ -304,12 +305,12 @@ move its line here; when a decision gains code, add one.
 - `adapters/juce/HaptoPluginProcessor.cpp`: `processBlock`
 - test `crates/ci/tests/messages.rs`: `a_muid_keeps_its_edges`
 - test `crates/ci/tests/responder.rs`: `a_collision_before_the_muid_is_used_takes_a_new_one_and_replies_with_it`, `a_collision_after_the_muid_is_used_invalidates_it_from_the_new_one`, `an_echo_and_a_message_for_another_device_get_no_reply`, `an_invalidate_muid_for_the_responder_takes_a_new_one_without_a_reply`, `a_device_that_shuts_down_invalidates_its_muid`
-- test `crates/host/src/engine/midi_ci/tests.rs`: module, `a_taken_message_keeps_its_first_packets_port_across_blocks`, `a_reply_comes_out_of_its_queue_with_its_destination`, `a_midi_ci_message_split_across_two_blocks_is_taken_whole`, `a_real_time_message_inside_midi_ci_stays_in_the_block_and_doesn_t_end_it`, `another_message_on_the_group_ends_midi_ci_and_the_rest_of_it_is_dropped`, `other_sysex_and_midi_ci_on_another_group_stay_in_the_block`, `a_first_packet_of_fewer_than_three_bytes_is_read_on_through_the_next`, `a_packet_that_doesn_t_fit_the_inbox_drops_the_rest_of_its_message`, `a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_block`
+- test `crates/host/src/engine/midi_ci/tests.rs`: module, `a_taken_message_keeps_its_first_packets_port_across_blocks`, `a_packet_past_the_ports_is_on_port_0`, `a_reply_comes_out_of_its_queue_with_its_destination`, `the_destinations_stop_at_their_room`, `a_message_to_the_broadcast_muid_goes_to_every_port`, `a_midi_ci_message_split_across_two_blocks_is_taken_whole`, `a_real_time_message_inside_midi_ci_stays_in_the_block_and_doesn_t_end_it`, `another_message_on_the_group_ends_midi_ci_and_the_rest_of_it_is_dropped`, `other_sysex_and_midi_ci_on_another_group_stay_in_the_block`, `a_first_packet_of_fewer_than_three_bytes_is_read_on_through_the_next`, `a_packet_that_doesn_t_fit_the_inbox_drops_the_rest_of_its_message`, `a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_block`
 - test `crates/host/tests/midi_ci.rs`: `a_plugin_with_an_identity_receives_every_sysex_but_midi_ci`, `a_new_processor_receives_none_of_the_old_one_s_changes_and_the_report_still_goes_out`, `midi_ci_past_the_inbox_s_room_is_dropped_and_the_next_message_is_read`, `a_block_continues_until_the_replies_to_its_midi_ci_go_out`, `a_host_that_doesn_t_set_the_flag_gets_no_replies_and_its_processor_receives_midi_ci`, `the_juce_settings_declare_midi_out_for_a_plugin_with_an_identity_that_takes_midi`, `a_midi_ci_message_split_across_two_blocks_is_read`, `a_reply_past_4096_bytes_goes_out_as_a_nak`
-- test `crates/host/tests/standalone_midi_ci.rs`: module, `each_reply_goes_to_the_port_that_its_inquiry_came_on`, `a_message_keeps_the_port_of_its_first_packet`, `a_report_of_the_plugins_own_change_goes_to_every_port`, `a_block_not_marked_for_midi_ci_gets_no_reply_and_its_processor_receives_midi_ci`
+- test `crates/host/tests/standalone_midi_ci.rs`: module, `each_reply_goes_to_the_port_that_its_inquiry_came_on`, `a_message_keeps_the_port_of_its_first_packet`, `a_report_of_the_plugins_own_change_goes_to_every_port`, `a_block_not_marked_for_midi_ci_gets_no_reply_and_its_processor_receives_midi_ci`, `a_message_in_a_block_of_no_frames_keeps_its_port`, `a_block_not_marked_after_one_that_sent_replies_sends_only_the_plugins_own`, `a_report_of_the_plugins_own_change_ahead_of_a_reply_goes_to_every_port`, `the_report_of_one_initiators_set_profile_on_goes_to_every_port`
 - test `crates/host/tests/alloc_gate.rs`: `midi_ci_through_the_standalone_exporter_with_ports_does_not_allocate`
-- test `crates/standalone/src/routes/tests.rs`: module, `a_reply_goes_to_the_output_paired_with_the_input_that_asked_and_no_other`, `a_reply_to_an_input_that_pairs_with_no_output_goes_nowhere`, `every_paired_output_is_named_once`
-- test `crates/standalone/src/midi.rs`: `each_open_input_pairs_with_the_open_output_of_its_port`, `a_line_says_where_an_inputs_replies_go_or_that_they_go_nowhere`
+- test `crates/standalone/src/routes/tests.rs`: module, `a_reply_goes_to_the_output_paired_with_its_inquirys_input_and_no_other`, `a_reply_keeps_its_inputs_port_behind_many_messages_from_another_input`, `a_reply_to_an_input_that_pairs_with_no_output_goes_nowhere`, `a_report_of_the_plugins_own_change_reaches_each_paired_output_once`, `the_report_of_one_initiators_set_profile_on_reaches_both_initiators_outputs`, `every_paired_output_is_named_once`, `each_inputs_port_finds_the_output_that_it_pairs_with`, `an_output_that_pairs_with_an_open_input_opens_whatever_the_filter_says`, `an_output_open_for_the_replies_alone_gets_none_of_the_plugins_own_midi`, `each_open_input_pairs_with_the_open_output_of_its_port`, `a_line_says_where_an_inputs_replies_go_or_that_they_go_nowhere`, `the_line_about_an_inputs_replies_comes_once_for_each_change`, `a_plugin_with_an_identity_that_takes_midi_gets_the_apps_midi_for_midi_ci`
+- test `crates/standalone/src/midi.rs`: `a_plugin_that_replies_but_sends_no_midi_gets_a_writer_for_its_replies`, `a_stream_that_stops_leaves_no_route`
 - test `crates/standalone/tests/alloc_gate.rs`: `the_apps_callback_with_midi_ci_replies_routed_does_not_allocate`
 - test `crates/learn/tests/dispatch.rs`: `every_packet_reaches_the_processor_untouched_and_in_order`
 - test `examples/midi-probe/tests/midi_ci.rs`: module, `the_probe_passes_every_check_of_the_conformance_suite`
@@ -1586,6 +1587,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/held.rs`: module, `Held`, `Held::read`, `Held::release`, `Group`, `Group::pedals`, `Pedal`, `Pedal::of`, `Pedal::controller`, `Ending`, `Ending::midi1`, `Ending::midi2`, `Ended`
 - test `crates/midi-devices/src/held.rs`: module
 - `crates/midi-devices/src/ports.rs`: `Ports`, `Ports::index_of`, `Ports::device_at`, `InputSlot`, `OutputSlot`
+- test `crates/midi-devices/src/ports.rs`: `each_device_is_found_in_the_slot_that_it_opened_in`
 - test `crates/midi-devices/tests/losses.rs`: module
 - `crates/ump/src/upgrade.rs`: `Upgrade::reset`
 - `crates/midi-devices/src/ring.rs`: module, `Mark`, `Producer::push`, `Producer::close`, `Producer::renew`, `Consumer::peek_at`, `Consumer::take_loss_at_end`, `Consumer::has_loss_at_end`, `Consumer::reading`, `Reading`
@@ -1610,7 +1612,7 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/src/routing.rs`: `Filters`, `plan`
 - `crates/standalone/src/lib.rs`: `App`
 - `crates/standalone/src/block.rs`: `Render`, `Dropped`, `Player::new`, `Player::dropped`, `Player::with_midi`, `Player::with_midi_out`, `Player::block_start`, `Player::input_until`, `Player::play_at`
-- test `crates/midi-devices/src/inputs/tests.rs`: module
+- test `crates/midi-devices/src/inputs/tests.rs`: module, `each_run_of_packets_names_the_slot_of_the_input_that_it_came_from`, `the_notes_that_a_close_ends_belong_to_the_closed_devices_slot`, `the_note_offs_that_a_full_block_owed_belong_to_their_inputs_slot`, `the_note_offs_of_a_loss_at_the_blocks_end_belong_to_their_inputs_slot`
 - test `crates/midi-devices/src/winmm/input/tests.rs`: module
 - test `crates/midi-devices/src/outputs/tests.rs`: module
 - test `crates/midi-devices/src/winmm/output/tests.rs`: module

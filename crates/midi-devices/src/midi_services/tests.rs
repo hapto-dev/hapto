@@ -606,8 +606,8 @@ fn a_send_to_one_slot_reaches_that_output_alone() {
     writer.write_to(slot, Instant::now(), 48_000.0, &[Event::new(0, volume(1))]);
     read_until(&mut second.reader, |read| has_volume(read, 1));
     // Then a change to every output. An output sends in order, so the first
-    // pair would read the change for the second before this one had it been
-    // sent.
+    // pair would read the change for the second before this one if that
+    // change had gone to it.
     write_now(&mut writer, &[Event::new(0, volume(2))]);
     let read = read_until(&mut first.reader, |read| has_volume(read, 2));
     assert!(!has_volume(&read, 1), "{read:?}");
