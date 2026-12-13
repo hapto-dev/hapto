@@ -2931,6 +2931,10 @@ exporter's order, and counts one for a note with no host id. It reads back
 every event bus that the plugin sends on. It still sends on the first bus
 alone, which carries group 1, where a MIDI 1.0 device's input lands.
 
+On 2026-12-12 the test host began to send a MIDI 2.0 registered controller
+that the plugin maps through `IMidiMapping2` to its parameter, as a host that
+reads the list does, so the dev host does too in VST3 (D150).
+
 ### D138. The controller that drives a parameter
 
 [The decision](decisions.md#d138-the-controller-that-drives-a-parameter)

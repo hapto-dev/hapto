@@ -408,9 +408,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   controllers tied to one parameter, and a declaration in a plugin that takes
   no MIDI each fail the build. A key that names no declared parameter builds
   no instance, in any format, and the line that Hapto writes names the
-  controller and the key. The VST3 test host's audio side sends a MIDI 2.0
-  registered controller that the list maps to its parameter, as such a host
-  does.
+  controller and the key. The VST3 test host's audio side, and so the dev
+  host in VST3, sends a MIDI 2.0 registered controller that the list maps to
+  its parameter, as such a host does.
 
 ### Added
 

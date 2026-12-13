@@ -7778,7 +7778,10 @@ test host translates MIDI as a host of that format does.
   device's input lands. A packet that a MIDI 2.0 device sends on another
   group is dropped and counted. A note that a MIDI 2.0 source sent, and its
   pressure, become events with the note's 16-bit velocity and its pitch
-  attribute's tuning. Everything else becomes MIDI 1.0 first, by the Default
+  attribute's tuning. A registered controller that a MIDI 2.0 source sent,
+  and that the plugin maps to a parameter through `IMidiMapping2` on its
+  channel, becomes a point on that parameter (D150). Everything else becomes
+  MIDI 1.0 first, by the Default
   Translation, so MIDI 1.0 reaches the plugin as a host that works in MIDI
   1.0 sends it. Its notes and a program change become events. A controller,
   channel pressure and the pitch bend become points on the proxy parameters
