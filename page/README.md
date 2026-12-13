@@ -56,6 +56,11 @@ type. `Remaps` is the plugin's generated union of the keys in
 `useEvent("clipWarning", handler)`. An id that is not in its map is a compile
 error, so a renamed method fails the page's type check.
 
+`useCommand(name)` returns `run`, `pending`, `data` and `error`. `run(args)`
+calls the command and returns a promise of what it returns. `pending` is true
+while a call is in flight. `data` is what the last successful call returned,
+and `error` is the last call's error, which a later success clears.
+
 A command that takes a `Channel<T>` streams messages to the page, as Tauri's
 channels do. Pass it `new Channel<T>(onmessage)` from this package, as in
 `run({ progress: new Channel<number>((done) => setDone(done)) })`. Each message

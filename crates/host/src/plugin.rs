@@ -292,6 +292,13 @@ pub trait Plugin: Sized + 'static {
     /// Returns how long the output can still sound after the input goes
     /// silent, for a host that stops processing a quiet plugin.
     ///
+    /// The exporter reads it when it reads [`latency`](Self::latency). A
+    /// [`Tail::Frames`] counts frames at the host's sample rate, which this
+    /// call isn't given, so a plugin whose tail is a time keeps the rate from
+    /// the [`ProcessSetup`] of its last [`activate`](Self::activate). Before
+    /// the first one any rate will do, because the exporter reads the tail
+    /// again after each activation.
+    ///
     /// Thread: main.
     fn tail(&self) -> Tail {
         Tail::None
