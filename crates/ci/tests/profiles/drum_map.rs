@@ -1,13 +1,80 @@
 //! The Default Drum Note Map Profile: its ID, its tables and its details
 //! reply, in each of the three lengths that its specification gives.
 
-use hapto_ci::Body;
 use hapto_ci::profiles::DataError;
 use hapto_ci::profiles::drum_map::{
     self, DETAILS, Details, EXCLUSIVE, FIRST, Features, LAST, NAMES, PANS, Sounds,
 };
+use hapto_ci::{Body, Message};
 
 use crate::{read, sysex, written};
+
+/// Table 5's rows: each note, its sound's name and its recommended pan in
+/// percent, negative to the left.
+const TABLE_5: [(u8, &str, i8); 62] = [
+    (27, "High Q", -23),
+    (28, "Slap", -23),
+    (29, "Scratch Push", -16),
+    (30, "Scratch Pull", -16),
+    (31, "Sticks", 0),
+    (32, "Square Click", -16),
+    (33, "Metronome Click", 0),
+    (34, "Metronome Bell", 0),
+    (35, "Acoustic Bass Drum", 0),
+    (36, "Bass Drum 1", 0),
+    (37, "Side Stick", 0),
+    (38, "Acoustic Snare", 0),
+    (39, "Hand Clap", -16),
+    (40, "Electric Snare", 0),
+    (41, "Low Floor Tom", -47),
+    (42, "Closed Hi-hat", 32),
+    (43, "High Floor Tom", -28),
+    (44, "Pedal Hi-hat", 32),
+    (45, "Low Tom", -9),
+    (46, "Open Hi-hat", 32),
+    (47, "Low-Mid Tom", 10),
+    (48, "High Mid Tom", 29),
+    (49, "Crash Cymbal 1", 32),
+    (50, "High Tom", 48),
+    (51, "Ride Cymbal 1", -31),
+    (52, "Chinese Cymbal", -31),
+    (53, "Ride Bell", -31),
+    (54, "Tambourine", 16),
+    (55, "Splash Cymbal", -16),
+    (56, "Cowbell", 32),
+    (57, "Crash Cymbal 2", -31),
+    (58, "Vibra-slap", -55),
+    (59, "Ride Cymbal 2", -31),
+    (60, "High Bongo", 56),
+    (61, "Low Bongo", 56),
+    (62, "Mute High Conga", -39),
+    (63, "Open High Conga", -39),
+    (64, "Low Conga", -39),
+    (65, "High Timbale", 32),
+    (66, "Low Timbale", 32),
+    (67, "High Agogo", -55),
+    (68, "Low Agogo", -55),
+    (69, "Cabasa", -55),
+    (70, "Maracas", -63),
+    (71, "Short Whistle", 56),
+    (72, "Long Whistle", 56),
+    (73, "Short Guiro", 48),
+    (74, "Long Guiro", 48),
+    (75, "Claves", 32),
+    (76, "High Wood Block", 56),
+    (77, "Low Wood Block", 56),
+    (78, "Mute Cuica", -31),
+    (79, "Open Cuica", -31),
+    (80, "Mute Triangle", -63),
+    (81, "Open Triangle", -63),
+    (82, "Shaker", 48),
+    (83, "Jingle Bell", 56),
+    (84, "Bell Tree", 60),
+    (85, "Castanets", -47),
+    (86, "Mute Surdo", -31),
+    (87, "Open Surdo", -31),
+    (88, "Applause", 0),
+];
 
 /// The profile, target 0x01 and a length, before a reply's data.
 fn reply(len: u8, data: &[u8]) -> Vec<u8> {
@@ -21,6 +88,18 @@ fn the_id_and_target_are_the_profile_s_table_4_and_table_9() {
     assert_eq!(drum_map::ID.0, [0x7E, 0x20, 0x03, 0x01, 0x01]);
     assert_eq!(DETAILS, 0x01);
     assert_eq!((FIRST, LAST), (27, 88));
+    // Table 9's inquiry, from the initiator to the device on channel 1.
+    let mut wire = vec![0x7E, 0x00, 0x0D, 0x28, 0x02];
+    wire.extend(crate::common::daw().to_bytes());
+    wire.extend(crate::common::piano().to_bytes());
+    wire.extend([0x7E, 0x20, 0x03, 0x01, 0x01, 0x01]);
+    assert_eq!(
+        Message::read(0, &wire).unwrap().body,
+        Body::DetailsInquiry {
+            profile: drum_map::ID,
+            target: DETAILS,
+        }
+    );
 }
 
 #[test]
@@ -118,6 +197,9 @@ fn the_reserved_bits_are_kept_and_notes_outside_the_map_have_no_sound() {
     assert_eq!(Sounds::NONE.checked_with(26), None);
     assert_eq!(Sounds::NONE.checked_with(89), None);
     assert_eq!(Sounds::from_bits(1 << 63), None);
+    // Bit 62, the reserved one, is a bit that the wire carries.
+    assert_eq!(Sounds::from_bits(1 << 62).unwrap().bits(), 1 << 62);
+    assert_eq!(Features::from_bits(0x7F).unwrap().bits(), 0x7F);
     assert_eq!(Features::from_bits(0x80), None);
 }
 
@@ -137,17 +219,17 @@ fn a_short_or_eight_bit_reply_does_not_read() {
 
 #[test]
 fn the_tables_name_each_note_and_its_set() {
-    // Table 5's rows at either end and at each set.
     let name = |note: u8| NAMES[usize::from(note - FIRST)];
     let pan = |note: u8| PANS[usize::from(note - FIRST)];
-    assert_eq!((name(27), pan(27)), ("High Q", -23));
-    assert_eq!((name(36), pan(36)), ("Bass Drum 1", 0));
-    assert_eq!((name(42), pan(42)), ("Closed Hi-hat", 32));
-    assert_eq!((name(47), pan(47)), ("Low-Mid Tom", 10));
-    assert_eq!((name(70), pan(70)), ("Maracas", -63));
-    assert_eq!((name(84), pan(84)), ("Bell Tree", 60));
-    assert_eq!((name(88), pan(88)), ("Applause", 0));
-    // The section after Table 5 lists the sets, as MES 1 to 7.
+    for (note, expected_name, expected_pan) in TABLE_5 {
+        assert_eq!(
+            (name(note), pan(note)),
+            (expected_name, expected_pan),
+            "{note}"
+        );
+    }
+    // The section after Table 5 lists the sets as its mutually exclusive sets
+    // 1 to 7.
     let sets: Vec<Vec<&str>> = EXCLUSIVE
         .iter()
         .map(|set| set.iter().map(|&note| name(note)).collect())

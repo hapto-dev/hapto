@@ -19,7 +19,7 @@ fn each_id_is_its_profile_s_table_of_five_bytes() {
 }
 
 #[test]
-fn the_nine_profiles_are_nine_profiles_each_at_level_1() {
+fn the_nine_ids_name_nine_profiles_each_at_level_1() {
     let all = [
         piano::ID,
         orchestral::ID,
@@ -38,8 +38,12 @@ fn the_nine_profiles_are_nine_profiles_each_at_level_1() {
             assert!(!id.same_profile(*other), "{id:?} and {other:?}");
         }
     }
-    // A Reply to Profile Inquiry at the function block lists the General
-    // MIDI 2 Profile there, as its section 3.3 asks.
+}
+
+#[test]
+fn general_midi_2_is_listed_at_the_function_block_with_device_id_0x7f() {
+    // A Reply to Profile Inquiry at the function block lists the General MIDI
+    // 2 Profile there, as its section 3.3 requires.
     let enabled = [gm2::ID];
     let reply = Message::new(
         0,
@@ -53,6 +57,8 @@ fn the_nine_profiles_are_nine_profiles_each_at_level_1() {
     );
     let mut bytes = Vec::new();
     reply.write(&mut bytes).unwrap();
+    // The device ID is 0x7F, the function block's.
+    assert_eq!(&bytes[..3], &[0x7E, 0x7F, 0x0D]);
     assert_eq!(&bytes[13..20], &[0x01, 0x00, 0x7E, 0x00, 0x00, 0x01, 0x01]);
     let listed: Vec<ProfileId> = match Message::read(0, &bytes).unwrap().body {
         Body::ProfileReply { enabled, .. } => enabled.iter().collect(),

@@ -69,6 +69,10 @@ enum Fault {
     NoDetails,
     /// Every NAK that it sends has status 0x00.
     BareNaks,
+    /// Its reply to details target 0x00 has a fifth byte.
+    LongChannels,
+    /// Its reply to details target 0x00 has three bytes.
+    ShortChannels,
 }
 
 /// The profile that the suite's Set Profile On names, which no device
@@ -89,6 +93,23 @@ fn written(message: Message<'_>) -> (u8, Vec<u8>) {
 }
 
 impl Faulty {
+    /// Returns a reply to details target 0x00, broken as the fault says.
+    fn channels(&self, message: Message<'_>, profile: ProfileId, data: &[u8]) -> (u8, Vec<u8>) {
+        let none = [0, 0, data[2], data[3]];
+        let long = [data[0], data[1], data[2], data[3], 0];
+        let data = match self.fault {
+            Fault::NoChannels => &none[..],
+            Fault::LongChannels => &long[..],
+            _ => &data[..3],
+        };
+        let body = Body::DetailsReply {
+            profile,
+            target: 0,
+            data,
+        };
+        written(Message { body, ..message })
+    }
+
     /// Returns what the responder sent, broken as the fault says.
     fn break_rule(&self, message: Message<'_>, bytes: Vec<u8>) -> Vec<(u8, Vec<u8>)> {
         let is_report = matches!(
@@ -134,21 +155,13 @@ impl Faulty {
                 ..message
             })],
             (
-                Fault::NoChannels,
+                Fault::NoChannels | Fault::LongChannels | Fault::ShortChannels,
                 Body::DetailsReply {
                     profile,
-                    target,
+                    target: 0,
                     data,
                 },
-            ) => {
-                let none = [0, 0, data[2], data[3]];
-                let body = Body::DetailsReply {
-                    profile,
-                    target,
-                    data: &none,
-                };
-                vec![written(Message { body, ..message })]
-            }
+            ) => vec![self.channels(message, profile, data)],
             (Fault::TwoBlockReplies, Body::ProfileReply { .. })
                 if message.address == Address::FunctionBlock =>
             {
@@ -499,7 +512,7 @@ fn a_device_that_does_not_reply_fails_the_first_check_and_the_suite_stops() {
 }
 
 /// Each fault, with the checks that it breaks.
-const FAULTS: [(Fault, Expected); 20] = [
+const FAULTS: [(Fault, Expected); 22] = [
     (
         Fault::OutputPath,
         &[("A Reply to Discovery repeats t", "failed", "output path 0")],
@@ -605,6 +618,22 @@ const FAULTS: [(Fault, Expected); 20] = [
             ("A message whose version sets a", "failed", "status 0x00"),
             ("A malformed message gets NAK 0", "warned", "status 0x00"),
         ],
+    ),
+    (
+        Fault::LongChannels,
+        &[(
+            "A Profile Details Inquiry for ",
+            "failed",
+            "5 bytes instead of 4",
+        )],
+    ),
+    (
+        Fault::ShortChannels,
+        &[(
+            "A Profile Details Inquiry for ",
+            "failed",
+            "3 bytes instead of 4",
+        )],
     ),
 ];
 

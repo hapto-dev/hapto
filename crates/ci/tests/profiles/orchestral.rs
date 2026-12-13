@@ -88,6 +88,7 @@ fn each_feature_is_its_bit_of_table_21_and_the_second_byte_holds_bits_7_to_13() 
     let details = Details::read(&data).unwrap();
     assert_eq!(details.features.bits(), 1 << 13);
     assert_eq!(details.to_bytes().unwrap(), data);
+    assert_eq!(Features::from_bits(1 << 13).unwrap().bits(), 1 << 13);
     assert_eq!(Features::from_bits(1 << 14), None);
 }
 
@@ -129,6 +130,28 @@ fn a_count_past_16_is_kept_and_one_past_127_is_refused() {
     assert_eq!(Custom::read(&bytes).unwrap(), custom);
     custom.variations[2][3] = 128;
     assert_eq!(custom.to_bytes(), Err(WriteError::NotSevenBit));
+    let mut details = Details::default();
+    details.variations[7][15] = 17;
+    let bytes = details.to_bytes().unwrap();
+    assert_eq!(Details::read(&bytes).unwrap(), details);
+    details.variations[7][15] = 128;
+    assert_eq!(details.to_bytes(), Err(WriteError::NotSevenBit));
+}
+
+#[test]
+fn a_longer_reply_of_a_later_revision_reads_its_first_130_bytes() {
+    // The note below Table 22: classifications 0x18 and 0x19 may join the
+    // reply, 16 bytes each.
+    let mut data = vec![0x01, 0x00];
+    data.extend([1; 128]);
+    data.extend([2; 32]);
+    let details = Details::read(&data).unwrap();
+    assert_eq!(details.features, Features::MUTE_TYPE);
+    assert_eq!(details.variations, [[1; 16]; 8]);
+    assert_eq!(
+        details.to_bytes().unwrap().as_slice(),
+        &data[..Details::LEN]
+    );
 }
 
 #[test]
