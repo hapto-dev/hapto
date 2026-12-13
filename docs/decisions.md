@@ -9383,16 +9383,14 @@ declares, and lists each profile's items where the profile is on.
   controllers from the plugin's info (D150), so it sends a declared
   registered controller to its parameter on every channel.
 
-To confirm:
+To confirm, each chosen by one owner:
 
-- the four profiles' items derived from the plugin's own declarations and
-  listed only on each profile's address, which one owner chose
-- a profile with no counterpart listing nothing, with the docs saying so,
-  which one owner chose
-- a profile's state as the plugin's own, only a profile that is on listed,
-  and a change restarting the component with the flags of what it moved,
-  which one owner chose
-- MPE's physical UI mapping left for later, which one owner chose
+- the four profiles' items derived from the plugin's own declarations and listed
+  only on each profile's address
+- a profile with no counterpart listing nothing, with the docs saying so
+- a profile's state as the plugin's own, only a profile that is on listed, and a
+  change restarting the component with the flags of what it moved
+- MPE's physical UI mapping left for later
 - the Rotary Speaker Profile's registered controllers among the items,
   where the plan had the profile among those with no counterpart
 - the mute's type and amount among the Orchestral Articulation Profile's

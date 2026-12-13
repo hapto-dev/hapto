@@ -3623,6 +3623,10 @@ right. In the audit:
   can, and tests that the record and its docs lacked, among them one of the
   MIDI probe's articulations through the VST3 test host's new readers.
 
+Later on 2026-12-12 one owner confirmed each choice on the To confirm list that
+it hadn't chosen, those chosen in the implementation and in the audit included,
+and the other has not confirmed them.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)
