@@ -393,6 +393,24 @@ Nothing is released yet. Not built: the CLAP exporter.
   carries, the objc2 crates that the VST3 and Audio Units exporters and a page
   bring on macOS, and the crates of the page's helper on Linux that it left out.
   It also gives the second copyright line of `javascriptcore-rs`'s licence.
+- **Breaking.** `PluginInfo` gains `registered_controllers`, the MIDI 2.0
+  registered controllers that a plugin reads through its parameters, each a
+  `RegisteredController` of a bank, an index and the key of the parameter
+  that it moves. A `PluginInfo` written out field by field adds
+  `registered_controllers: &[]`, and `manifest_info!` leaves it empty unless
+  it is given, so a plugin that uses the macro or copies another info with
+  `..` needs no change. The VST3 exporter lists each declared controller
+  through `IMidiMapping2` on every channel of each of the plugin's event
+  buses, before learn's proxies, so a host that reads the list sends it to
+  its parameter at full resolution. An RPN through the controller proxies
+  still reaches the plugin's MIDI at 14 bits and leaves the parameter. A bank
+  or an index past 127, an empty key, a controller declared twice, two
+  controllers tied to one parameter, and a declaration in a plugin that takes
+  no MIDI each fail the build. A key that names no declared parameter builds
+  no instance, in any format, and the line that Hapto writes names the
+  controller and the key. The VST3 test host's audio side sends a MIDI 2.0
+  registered controller that the list maps to its parameter, as such a host
+  does.
 
 ### Added
 

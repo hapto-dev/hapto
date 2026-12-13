@@ -2276,6 +2276,28 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/midi_ci.rs`: `a_processor_sends_no_more_than_its_own_room_beside_the_replies`, `a_sysex_that_passes_the_processor_s_own_room_goes_out_whole_or_not_at_all`
 - test `crates/host/src/engine/process/tests.rs`: `the_room_s_cut_leaves_out_a_sysex_that_it_would_open_and_never_a_reply`
 
+### D150. The registered controllers a plugin ties to its parameters
+
+[Record section](decisions.md#d150-the-registered-controllers-a-plugin-ties-to-its-parameters)
+
+- `crates/host/src/info.rs`: `PluginInfo::registered_controllers`, `check_info`
+- `crates/host/src/info/registered.rs`: module, `RegisteredController`, `RegisteredController::new`, `check_registered`, `same`, `check_keys`, `Untied`
+- `crates/host/src/vst3/mod.rs`: `export_vst3`
+- `crates/host/src/cabi/mod.rs`: `export_cabi`
+- `crates/host/src/au_export.rs`: `export_au`
+- `crates/macros/src/manifest.rs`: `defaults`, `left_out`
+- `crates/host/src/engine/mod.rs`: `Engine::build`, `refuse`
+- `crates/host/src/vst3/component/mapping.rs`: module, `Component::midi2_list`, `registered_list`, `registered`
+- `crates/host/src/vst3/test_host.rs`: `TestHost::midi2_registered`, `TestHost::midi2_mappings`, `Registered`, `is_registered`, `AudioSide::process_midi`
+- `crates/host/src/vst3/test_host/midi.rs`: module, `HostMidi::new`, `HostMidi::registered_controller`
+- test `crates/host/src/info/registered/tests.rs`: module, `a_bank_past_127_is_refused`, `an_index_past_127_is_refused`, `a_registered_controller_without_a_key_is_refused`, `a_registered_controller_keeps_its_bank_index_and_key`, `registered_controllers_without_midi_input_are_refused`, `a_registered_controller_declared_twice_is_refused`, `two_registered_controllers_tied_to_one_parameter_are_refused`, `one_index_in_two_banks_and_two_keys_that_share_a_start_are_two`, `a_plugin_that_takes_no_midi_may_declare_no_registered_controller`, `registered_controllers_tied_to_declared_keys_pass`, `a_registered_controller_tied_to_an_undeclared_key_is_refused_and_named`
+- test `crates/host/src/info/registered_refusals.rs`: module, `Twice`, `WithoutMidi`, `OneParameter`, `PastBank`
+- test `crates/host/src/info/manifest_refusals.rs`: `FieldInNeither`
+- test `crates/macros/src/manifest.rs`: `fields_left_out_take_their_defaults`
+- test `crates/host/src/vst3/tests/registered.rs`: module, `each_registered_controller_is_listed_on_every_channel_of_every_group_with_its_parameter`, `a_registered_controller_sent_through_the_list_moves_its_parameter_at_full_resolution`, `an_rpn_through_the_controller_proxies_reaches_the_plugin_s_midi_and_leaves_the_parameter`, `a_registered_controller_tied_to_no_parameter_builds_no_instance_and_says_why`
+- test `crates/host/src/vst3/tests/learn.rs`: `the_pool_s_proxies_follow_the_registered_controllers_and_a_read_still_frees_a_slot`
+- test `crates/host/src/vst3/test_host/midi/tests.rs`: `a_registered_controller_that_the_plugin_maps_moves_its_parameter_with_all_32_bits`
+
 ### D159. CI's test builds
 
 [Record section](decisions.md#d159-cis-test-builds)

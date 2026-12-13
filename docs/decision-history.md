@@ -102,6 +102,9 @@ planned for the exporter's MIDI work, ran early as a probe plugin on
 plugin has it, so the grid, first listed through `IMidiMapping` alone, is
 listed through both. Recorded 2026-11-12.
 
+On 2026-12-12 the MIDI 2.0 list gained the registered controllers that a
+plugin ties to its parameters, before the pool's proxies (D150).
+
 ### D24. Answering MIDI-CI
 
 [The decision](decisions.md#d24-answering-midi-ci)
@@ -3465,6 +3468,29 @@ room beside the replies' room.
 Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
 those that one owner chose for the tab included, and the other has not confirmed
 them.
+
+### D150. The registered controllers a plugin ties to its parameters
+
+[The decision](decisions.md#d150-the-registered-controllers-a-plugin-ties-to-its-parameters)
+
+Planned on 2026-12-12 in the owners' queue. Until then a registered
+controller, such as one of the Piano Profile's, reached a plugin only as an
+RPN through the grid, at 14 bits, because `IMidiMapping2` listed only the
+grid and learn's pool. A host sends a MIDI 2.0 registered controller only to
+a parameter that the list names, and some hosts read a plugin as on a
+profile when the list holds every controller that the profile needs. The
+queue chose a declaration beside `PluginInfo::note_controllers` that ties
+each controller to a parameter, which Property Exchange's controller lists
+and the MIDI Message Report can read later.
+
+Built the same day. Every choice on the record's list to confirm was made in
+the implementation, and is to confirm by the owners. The build found that a
+plugin's parameters are declared only as an instance is built, so the engine
+checks the keys then, in every format, as it checks a refused declaration.
+It found too that the VST3 test host's audio side sent every MIDI 2.0
+controller as MIDI 1.0, so it now sends a registered controller that the
+list maps to its parameter, which lets a plugin's own test send one as a
+host that reads the list does.
 
 ### D159. CI's test builds
 

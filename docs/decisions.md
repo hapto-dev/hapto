@@ -185,6 +185,7 @@ comments never cite an id: they state the reason in words, and
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the profile modules, and the responder, the initiator and the conformance suite for management and Profile Configuration are built, and Property Exchange and Process Inquiry are not. | to confirm |
 | D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives a change through `Processor::profile`, before `process` in the block after the tick that read the change, and writes a MIDI Message Report through `Processor::report`. Built through the C interface, apart from the report, the details that a profile sends as notifications and a format's own signal to its host. | to confirm |
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
+| D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses, before the pool's proxies, so a host that reads the list sends it to the parameter at full resolution. An RPN through the grid still reaches the plugin's MIDI at 14 bits and leaves the parameter. A plugin without MIDI input, a controller declared twice, two controllers on one parameter and a bank or an index past 127 fail the build, and a key that names no parameter builds no instance. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
@@ -546,7 +547,8 @@ point a frame in each queue, the last, sends the null number alone there, so
 the data entry beside it finds no number, and no order can mend that.
 
 `IMidiMapping2` and the pool are built. `IMidiMapping2` lists the grid as its
-MIDI 1.0 controllers and the pool's bound proxies as its MIDI 2.0 ones. The
+MIDI 1.0 controllers. Its MIDI 2.0 ones are the registered controllers that
+the plugin ties to its parameters (D150) and then the pool's bound proxies. The
 pool holds 128 proxies, listed hidden after the grid, each carrying one
 MIDI 2.0 assignable controller on one channel of one group. A slot is bound:
 
@@ -9082,6 +9084,118 @@ the tab's own traffic would reach the devices too, against D24's condition
 that a reply goes to the port that asked.
 
 [History](decision-history.md#d148-the-dev-host-as-a-midi-ci-initiator)
+
+### D150. The registered controllers a plugin ties to its parameters
+
+**Question and C++ Seam.** Which MIDI 2.0 registered controllers does a host
+send to a plugin's parameters, and how? (D22, D130, D133) Not checked against
+C++.
+
+**Rust.** Those that the plugin declares, each tied to one of its parameters.
+
+- **The declaration.** `PluginInfo::registered_controllers` lists them, each a
+  `RegisteredController` made by `new(bank, index, key)`, and `manifest_info!`
+  leaves the list empty unless it is given. The key names the parameter,
+  because a parameter's id exists only once its set is declared, and its VST3
+  id is the key's hash (D31). The declaration holds the numbers alone. Named
+  constants for a profile's controllers belong in `hapto_midi::controller`
+  with the profile, as `Controller` constants, and none is added yet. Later
+  work reads the same declaration for Property Exchange's controller lists
+  and the MIDI Message Report, which can take a title, a default and the
+  current value from the parameter.
+- **What fails.** A bank or an index past 127, an empty key, a declaration in
+  a plugin that takes no MIDI input, the same controller twice, and two
+  controllers tied to one parameter each fail the plugin's build, in its info
+  or in each exporter's macro. A plugin declares its parameters as an
+  instance is built, so a key that names no parameter can only be found then.
+  The engine then refuses to build the instance in every format, as it does
+  for a refused declaration, and writes a line that names the controller and
+  the key. A parameter made at run time is in no set, so its key is refused
+  the same way. VST3 can automate every declared parameter, so no other kind
+  is refused.
+- **VST3.** `IMidiMapping2`'s list of MIDI 2.0 controllers holds each declared
+  controller on every channel of each of the plugin's event buses, marked
+  registered and mapped to its parameter's id, and then the pool's bound
+  proxies (D22). The declared part never changes, so it needs no restart. A
+  host that reads the list sends the controller to the parameter as its
+  32-bit value over full scale, and the parameter takes that as automation.
+  So 0 is the range's start, full scale its end, and the controller's centre
+  the normalized middle, which is the skew centre of a skewed range. The
+  value keeps the precision of the parameter's `f32`, past MIDI 1.0's 14
+  bits.
+- **The grid.** The grid still carries MIDI 1.0's parameter-number
+  controllers, so a declared controller that a host sends as an RPN reaches
+  the plugin's MIDI as `Message::Registered` at 14 bits, and the parameter
+  doesn't move. A host sends each change one way, so the plugin sees it once,
+  as the parameter from a host that reads the list and routes MIDI 2.0, and
+  as the message from one that sends MIDI 1.0. A plugin that wants the
+  message to move the parameter too can write it with `AudioParams::sync` as
+  it reads the message.
+- **Learn.** Learn binds no registered controller (D22), so it can't take a
+  declared one, and the pool's assignable controllers never meet them. Learn
+  can still map another controller to the same parameter, as it can to any
+  parameter that the host automates.
+- **The test host.** The audio side of `vst3::TestHost` sends a MIDI 2.0
+  registered controller that the list maps on the first event bus to its
+  parameter, as a host that reads the list does, and sends one that it
+  doesn't map as an RPN through the grid.
+- **The other formats.** Only the VST3 exporter reads the declaration so far,
+  so through the C interface, Audio Units and the standalone app the
+  controller arrives in the plugin's MIDI alone.
+
+To confirm:
+
+- the declaration as a field of `PluginInfo`, beside `note_controllers`
+- the parameter named by its key, and the controller by a bank and an index,
+  with no constants for a profile yet
+- each controller listed on every channel of every group, with no channel or
+  group of its own
+- two controllers tied to one parameter refused, as well as one controller
+  declared twice
+- a key that names no parameter found as an instance is built, which then
+  fails in every format
+- the host's value taken as the parameter's automation, so a centred
+  controller rests at the normalized middle
+- an RPN through the grid left as MIDI, which doesn't move the parameter
+- the VST3 test host's audio side sending a mapped registered controller to
+  its parameter
+
+Open: whether Cubase 16 and MultitrackStudio read the list, send a registered
+controller to its parameter, and record what they send, because no host has
+been checked. Open: whether a host sends one change both ways, which the
+plugin would then see twice, as the parameter and as the message. Open: no
+other exporter moves a declared controller's parameter.
+
+**Alternatives.**
+
+- The declaration could be a const of `Plugin` with a default, as
+  `Plugin::MIDI_CI` is (D147). That breaks no plugin's code, but it splits
+  what a plugin takes between `PluginInfo` and the trait, which D130 chose
+  against.
+- It could name the parameter by its `ParamId`, which doesn't exist while
+  compiling, or by its host id, which is a hash that a reader can't check.
+- Each controller could carry a group and a channel, which a multi-timbral
+  plugin with a parameter for each channel would need. A plugin's parameter
+  is the same on every channel, so the list names every channel, and a scope
+  can join later without breaking a declaration.
+- Two controllers could share a parameter, which a host would move from both.
+  Refusing it now leaves room to allow it later without breaking a plugin.
+- The engine could turn a declared controller in the plugin's MIDI into a
+  write of its parameter in every format, and drop the message. The
+  declaration would then mean the same everywhere, and an RPN through the
+  grid would move the parameter too, at 14 bits. But the engine would write a
+  parameter without the host's knowledge, which is a new route of its own in
+  every format.
+- The VST3 exporter could drop a declared controller's RPN from the grid, so
+  the plugin never sees the message, but a host that sends only MIDI 1.0
+  would then lose it.
+- The VST3 exporter could map each declared controller to a hidden proxy, as
+  the pool does for learn, and turn its value into `Message::Registered` at
+  32 bits, so the plugin reads it the same way in every format. But the host
+  would show no parameter for it, and the controller wouldn't move a
+  parameter that the host saves and automates.
+
+[History](decision-history.md#d150-the-registered-controllers-a-plugin-ties-to-its-parameters)
 
 ### D159. CI's test builds
 

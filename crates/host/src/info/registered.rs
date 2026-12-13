@@ -6,8 +6,8 @@ use std::fmt;
 use hapto_params::ParamSet;
 
 /// A MIDI 2.0 registered controller that a plugin reads through one of its
-/// parameters, which it declares in
-/// [`PluginInfo::registered_controllers`](crate::PluginInfo::registered_controllers).
+/// parameters, which it declares in its info's
+/// [`registered_controllers`](crate::PluginInfo::registered_controllers).
 ///
 /// A registered controller is one that MIDI defines, by a bank and an index
 /// in it, such as the channel's fine tuning (bank 0, index 1). MIDI 1.0
@@ -86,10 +86,9 @@ impl RegisteredController {
     }
 }
 
-/// Checks `controllers` by the rules of
-/// [`PluginInfo::registered_controllers`](crate::PluginInfo::registered_controllers)
-/// that hold while compiling, for a plugin that takes MIDI input if
-/// `midi_input`.
+/// Checks `controllers` by the rules of the info's
+/// [`registered_controllers`](crate::PluginInfo::registered_controllers) that
+/// hold while compiling, for a plugin that takes MIDI input if `midi_input`.
 pub(super) const fn check_registered(midi_input: bool, controllers: &[RegisteredController]) {
     if !midi_input && !controllers.is_empty() {
         panic!("a plugin reads registered controllers from MIDI, so set `midi_input`");
