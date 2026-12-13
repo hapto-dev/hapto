@@ -294,7 +294,8 @@ exporter with `hapto_host::au::TestHost`, as AudioToolbox calls it, into an
 `Output` made before the gate, so the test host's render allocates nothing
 either. It renders with MIDI out too, through each of the host's output
 callbacks, which copy what they receive into room that the test host made
-beforehand. Each:
+beforehand: a few messages, lists that fill, the longest SysEx and MIDI-CI's
+replies. Each:
 
 1. installs the counting allocator once: `hapto_testkit::install_alloc_gate!();`
 2. builds and activates what it tests outside the gate, where allocating is
@@ -348,8 +349,8 @@ process path,
 automation walk and channel staging (`crates/host/src/boundary/channels.rs`),
 the VST3 exporter's MIDI in and out, its note expressions, its pool and a
 note's attributes, the Audio Units exporter's render and MIDI out
-(`crates/host/src/au/render.rs` and `midi_out.rs`), a plugin's MIDI to its own
-processor
+(`crates/host/src/au/render.rs`, `midi_out.rs` and `midi_out/lists.rs`), a
+plugin's MIDI to its own processor
 (`crates/host/src/midi_sender.rs`), the queue of MIDI from other threads
 (`crates/host/src/boundary/queue.rs`), the take of MIDI-CI from a block and
 its queues (`crates/host/src/engine/midi_ci.rs`), a plugin's handoffs

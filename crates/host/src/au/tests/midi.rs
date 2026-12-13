@@ -240,8 +240,8 @@ fn the_component_reports_the_protocol_that_the_host_set_last_and_latches_it_at_i
     assert_eq!(synth.initialize(), Ok(()));
     assert_eq!(reported(&synth), MidiProtocol::Midi1, "latched again");
 
-    // The component's own handling, which AudioToolbox hides from a host:
-    // it takes every value, while initialized too, and refuses a read.
+    // Past AudioToolbox, which hides this from a host, the component takes
+    // every value, while initialized too, and refuses a read.
     let host_protocol = kAudioUnitProperty_HostMIDIProtocol;
     assert_eq!(own_info(&synth, host_protocol, GLOBAL), Ok((4, true)));
     assert_eq!(own_set(&synth, host_protocol, GLOBAL, &3_i32), Ok(()));
@@ -251,6 +251,9 @@ fn the_component_reports_the_protocol_that_the_host_set_last_and_latches_it_at_i
         Err(kAudioUnitErr_InvalidProperty),
         "a host only sets it"
     );
+    // On macOS 26.3, AudioToolbox handles a host's read itself, with the
+    // value that the host set through it last.
+    assert_eq!(synth.handle().get::<i32>(host_protocol, GLOBAL, 0), Ok(1));
     assert_eq!(
         own_info(&synth, host_protocol, INPUT),
         Err(kAudioUnitErr_InvalidScope)

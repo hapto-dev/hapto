@@ -212,8 +212,8 @@ pub(super) fn write_outputs(out: &mut OutData) {
     out.write(handed(CFArray::from_objects(&[&*name])));
 }
 
-/// Returns the size of the MIDI out buffer that the component asks the
-/// framework for (`kAudioUnitProperty_MIDIOutputBufferSizeHint`), for blocks
+/// Returns the size of the MIDI out buffer that the component hints to the
+/// framework (`kAudioUnitProperty_MIDIOutputBufferSizeHint`), for blocks
 /// of up to `room` packets. Apple's header counts it in MIDI 1.0 messages of
 /// three bytes or MIDI 2.0 messages of two words, and a packet of the
 /// plugin's MIDI out takes at most four of either.

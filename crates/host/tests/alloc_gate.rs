@@ -1415,7 +1415,7 @@ mod audio_units {
 
     /// What a [`Flood`] sends: nothing, 2,048 registered controllers, or a
     /// SysEx of 8,192 bytes. Only one test sets it, and only a [`Flood`]
-    /// reads it, so the tests that run beside it never see it.
+    /// reads it, so it changes nothing in the tests that run beside it.
     static EXTRA: AtomicU8 = AtomicU8::new(NOTHING);
     const NOTHING: u8 = 0;
     const CONTROLLERS: u8 = 1;

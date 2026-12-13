@@ -385,7 +385,7 @@ moved. `ANSWERS_MIDI_CI` says whether the engine may reply to MIDI-CI for the
 plugin in-band. The C interface's caller allows it for each block with
 `HAPTO_MIDI_CI`, the standalone app for each block that it marks with
 `StandaloneBlock::midi_ci`, and the Audio Units exporter while its host has
-set a MIDI output callback (`au/midi_out.rs`). The engine is generic over the
+set a MIDI output callback (`au/render.rs`). The engine is generic over the
 trait, so one engine serves every shell.
 
 | Host's call | VST3 (`vst3/component.rs`; the controller half in `vst3/component/controller.rs`) | C interface (`cabi/mod.rs`) | Audio Units (`au/selectors.rs`) | Standalone (`standalone.rs`) | `Engine` method |
