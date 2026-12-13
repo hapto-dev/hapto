@@ -440,10 +440,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   plugin's own MIDI. `StandaloneBlock` has the public fields `ports` and
   `midi_ci`.
 - `hapto-midi-devices` names the slot of each packet's input and sends to one
-  output. `InputsReader::read_from` passes the `InputSlot` of each run of
+  output. `InputsReader::read_with_slots` passes the `InputSlot` of each run of
   packets that it reads, `OutputsWriter::write_to` hands a block to the
   output in one `OutputSlot`, and `Inputs` and `Outputs` have `slot` and
-  `device`. `Device::pair_in` finds the other direction of a device's port:
+  `device`. `Device::pair_among` finds the other direction of a device's port:
   the same port in the system's list, then a device of the same name, then
   WinMM's numbered `MIDIIN2` and `MIDIOUT2` names.
 - The dev host plays the computer's MIDI devices into the plugin as the app

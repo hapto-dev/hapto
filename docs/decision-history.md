@@ -1598,7 +1598,7 @@ packets too: each place it serves writes MIDI 1.0 as bytes or as a host's MIDI
 [The decision](decisions.md#d115-the-computers-midi-devices)
 
 On 2026-12-12 the reader came to name the slot of each packet's input, the
-writer to send to the output in one slot, and `Device::pair_in` to find the
+writer to send to the output in one slot, and `Device::pair_among` to find the
 other direction of a device's port, for MIDI-CI's replies in the app (D24).
 The implementer chose these while building them, and the owners have not
 confirmed them:

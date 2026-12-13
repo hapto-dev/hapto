@@ -324,7 +324,7 @@ Two senses:
 
 The input and output that one MIDI port has, such as a keyboard's, which
 MIDI-CI needs, because a device reads each reply on the port that pairs with
-the one that it sent on. [`Device::pair_in`](../crates/midi-devices/src/id.rs)
+the one that it sent on. [`Device::pair_among`](../crates/midi-devices/src/id.rs)
 finds a device's pair, and the standalone app sends each MIDI-CI reply to the
 output that pairs with the input that its inquiry came on
 ([`Routes`](../crates/standalone/src/routes.rs)).

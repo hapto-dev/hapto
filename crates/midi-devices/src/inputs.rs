@@ -87,7 +87,7 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 /// notes and pedals it holds down, as [`InputsReader`] says.
 ///
 /// Each open device holds one of the [`MAX_INPUTS`] slots until it closes.
-/// [`InputsReader::read_from`] names the slot of each packet that it reads,
+/// [`InputsReader::read_with_slots`] names the slot of each packet that it reads,
 /// and [`device`](Self::device) names the device in a slot.
 ///
 /// A device that the system won't close leaves its buffers to the driver for
@@ -95,8 +95,9 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 /// unplugged while open. Its notes still end, and its input takes the next
 /// device.
 ///
-/// Open: how learn tells devices apart. The reader can name each packet's
-/// slot, but learn reads the packets alone.
+/// Open: learn reads the packets alone, so a mapping can't name the device
+/// that its controller came from, although the reader can name each
+/// packet's slot.
 ///
 /// Thread: main.
 ///
@@ -182,10 +183,10 @@ impl Inputs {
         self.ports.devices()
     }
 
-    /// Returns the slot that the device `id` names is open in, or `None` if
-    /// it isn't open.
+    /// Returns the slot of the device that `id` names, or `None` if it isn't
+    /// open.
     pub fn slot(&self, id: &DeviceId) -> Option<InputSlot> {
-        self.ports.place(id).and_then(InputSlot::new)
+        self.ports.index_of(id).and_then(InputSlot::new)
     }
 
     /// Returns the device open in `slot`, if any.
@@ -451,7 +452,7 @@ impl InputsReader {
     /// Thread: audio. Allocates nothing.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn read(&mut self, now: Instant, frames: usize, out: &mut EventList) {
-        self.read_from(now, frames, out, |_, _| {});
+        self.read_with_slots(now, frames, out, |_, _| {});
     }
 
     /// Does what [`read`](Self::read) does, and passes `from` each run of
@@ -476,13 +477,13 @@ impl InputsReader {
     /// let mut slots: Vec<InputSlot> = Vec::with_capacity(2048);
     /// midi.clear();
     /// slots.clear();
-    /// reader.read_from(Instant::now(), 512, &mut midi, |slot, count| {
+    /// reader.read_with_slots(Instant::now(), 512, &mut midi, |slot, count| {
     ///     slots.extend(std::iter::repeat_n(slot, count));
     /// });
     /// assert_eq!(slots.len(), midi.as_slice().len());
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn read_from(
+    pub fn read_with_slots(
         &mut self,
         now: Instant,
         frames: usize,

@@ -183,8 +183,8 @@ impl Outputs {
             return Err(OpenError::NotAnOutput);
         }
         let signals = &self.signals;
-        self.ports.open(device, |place, mut consumer| {
-            let Some(signal) = signals.get(place) else {
+        self.ports.open(device, |index, mut consumer| {
+            let Some(signal) = signals.get(index) else {
                 return Err((OpenError::NoRoom, Some(consumer)));
             };
             // A device doesn't send what a block pushed before it came.
@@ -212,10 +212,10 @@ impl Outputs {
         self.ports.devices()
     }
 
-    /// Returns the slot that the device `id` names is open in, or `None` if
-    /// it isn't open.
+    /// Returns the slot of the device that `id` names, or `None` if it isn't
+    /// open.
     pub fn slot(&self, id: &DeviceId) -> Option<OutputSlot> {
-        self.ports.place(id).and_then(OutputSlot::new)
+        self.ports.index_of(id).and_then(OutputSlot::new)
     }
 
     /// Returns the device open in `slot`, if any.
@@ -353,8 +353,9 @@ impl OutputsWriter {
     ///
     /// An app calls it once for each output that a block's MIDI goes to, such
     /// as the output that pairs with the input that a message came from. Each
-    /// call is a block of its own to the output, so one that its device starts
-    /// to read between two calls takes the second.
+    /// call checks whether a device reads the output, so an output that a
+    /// device starts to read between two calls gets the second call's MIDI
+    /// and not the first's.
     ///
     /// Thread: audio. Allocates nothing, and wakes the output if it handed it
     /// MIDI.

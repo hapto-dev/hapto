@@ -164,9 +164,11 @@ impl Device {
     ///
     /// 1. The same port in the other direction, which the system lists for a
     ///    device that both sends and takes MIDI. That is the same interface on
-    ///    WinMM, the same port on ALSA, the same endpoint and group through
-    ///    Windows MIDI Services, and a virtual endpoint of the same name on
-    ///    CoreMIDI.
+    ///    WinMM, at the same place among the interface's ports, the same port
+    ///    on ALSA, and through Windows MIDI Services the same endpoint, and for
+    ///    a MIDI 1.0 endpoint the same cable's group. On CoreMIDI it is only a
+    ///    virtual endpoint of the same name, because each of a device's
+    ///    endpoints is keyed by an id of its own.
     /// 2. A device of the other direction with the same name: the first for
     ///    the first device of the name, the second for the second, and so on.
     ///    That pairs a CoreMIDI device's source and destination, a loopMIDI
@@ -174,9 +176,20 @@ impl Device {
     /// 3. WinMM's numbered names, `MIDIOUT2 (Keys)` for `MIDIIN2 (Keys)` and
     ///    back, which a multi-port device without an interface path has.
     ///
-    /// Open: on CoreMIDI, two devices of one name may pair the wrong way
-    /// round, because the rules don't read CoreMIDI's entities, which say
-    /// which source and destination belong together.
+    /// Open: the rules don't read CoreMIDI's entities, which say which
+    /// source and destination belong together. So two CoreMIDI devices of
+    /// one name may pair the wrong way round, and a device whose source and
+    /// destination have names of their own, such as "Keys Out" and "Keys
+    /// In", pairs with nothing.
+    ///
+    /// Open: a loopback bus, such as a loopMIDI port, an IAC bus or ALSA's
+    /// Midi Through, pairs with itself. With one bus each way between a DAW
+    /// and the app, what the app sends back on the bus that it reads comes
+    /// back to its own input, and the DAW never reads it.
+    ///
+    /// Open: on WinMM, the first rule pairs the ports of one interface by
+    /// their order in each direction. A device whose first port only sends
+    /// pairs its second input with its first output.
     ///
     /// # Examples
     ///
@@ -185,13 +198,13 @@ impl Device {
     ///
     /// let devices = Devices::new();
     /// for input in devices.inputs() {
-    ///     match input.pair_in(devices.all()) {
+    ///     match input.pair_among(devices.all()) {
     ///         Some(output) => println!("{} pairs with {}", input.name(), output.name()),
     ///         None => println!("{} has no output", input.name()),
     ///     }
     /// }
     /// ```
-    pub fn pair_in<'a>(&self, devices: &'a [Device]) -> Option<&'a Device> {
+    pub fn pair_among<'a>(&self, devices: &'a [Device]) -> Option<&'a Device> {
         let other = self.direction.other();
         let others = || {
             devices
@@ -298,7 +311,7 @@ mod tests {
             .iter()
             .filter(|device| device.direction() == Input)
             .map(|input| {
-                let output = input.pair_in(&devices);
+                let output = input.pair_among(&devices);
                 (
                     input.id().as_str(),
                     output.map(|output| output.id().as_str()),
@@ -317,8 +330,17 @@ mod tests {
             ]
         );
         let output = &devices[2];
-        assert_eq!(output.pair_in(&devices), Some(&devices[1]), "and back");
-        assert_eq!(devices[11].pair_in(&devices), None, "the synth");
+        assert_eq!(output.pair_among(&devices), Some(&devices[1]), "and back");
+        assert_eq!(devices[11].pair_among(&devices), None, "the synth");
+        // A port whose output has a name of its own pairs by its port, not
+        // with another output of the input's name.
+        let named_apart = [
+            device(Input, "Keys", "usb-2", 0),
+            device(Output, "Keys", "other", 0),
+            device(Output, "Keys Out", "usb-2", 0),
+        ];
+        let paired = named_apart[0].pair_among(&named_apart);
+        assert_eq!(paired.map(Device::name), Some("Keys Out"));
     }
 
     #[test]

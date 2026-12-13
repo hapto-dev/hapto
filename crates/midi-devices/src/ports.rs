@@ -8,7 +8,7 @@ use crate::{MAX_INPUTS, MAX_OUTPUTS};
 /// One of the [`MAX_INPUTS`] slots of the app's MIDI in, which an open
 /// device holds.
 ///
-/// [`InputsReader::read_from`](crate::InputsReader::read_from) names the slot
+/// [`InputsReader::read_with_slots`](crate::InputsReader::read_with_slots) names the slot
 /// that each packet came from, and [`Inputs::device`](crate::Inputs::device)
 /// names the device open there. A device keeps its slot while it is open, and
 /// the next device to open may take the slot once it closes.
@@ -126,7 +126,7 @@ pub(crate) trait Port: Sized {
     fn close(self) -> Option<Self::Room>;
 }
 
-/// One room, and what holds it.
+/// One slot: its room, and the device open on it, if any.
 enum Slot<P: Port> {
     /// No device, so the room is free.
     Free(P::Room),
@@ -166,7 +166,7 @@ impl<P: Port> Slot<P> {
     }
 }
 
-/// A fixed set of rooms for one direction's devices.
+/// A fixed set of slots for one direction's devices, each with its room.
 pub(crate) struct Ports<P: Port> {
     slots: Vec<Slot<P>>,
 }
@@ -178,10 +178,10 @@ impl<P: Port> Ports<P> {
         }
     }
 
-    /// Opens `device` in the first free room with `open`, unless it is
+    /// Opens `device` in the first free slot with `open`, unless it is
     /// already open.
     ///
-    /// `open` takes the room's place and the room, and returns the port, or
+    /// `open` takes the slot's index and its room, and returns the port, or
     /// the error and the room unless the room was lost.
     pub(crate) fn open(
         &mut self,
@@ -191,15 +191,15 @@ impl<P: Port> Ports<P> {
         if self.is_open(device.id()) {
             return Ok(());
         }
-        let (place, slot, room) = self
+        let (index, slot, room) = self
             .slots
             .iter_mut()
             .enumerate()
-            .find_map(|(place, slot)| {
-                Some((place, slot.take_free()?)).map(|(place, room)| (place, slot, room))
+            .find_map(|(index, slot)| {
+                Some((index, slot.take_free()?)).map(|(index, room)| (index, slot, room))
             })
             .ok_or(OpenError::NoRoom)?;
-        match open(place, room) {
+        match open(index, room) {
             Ok(port) => {
                 *slot = Slot::Open(device.clone(), port);
                 Ok(())
@@ -235,16 +235,17 @@ impl<P: Port> Ports<P> {
         self.devices().any(|device| device.id() == id)
     }
 
-    /// Returns the place of the room that the device `id` names is open in.
-    pub(crate) fn place(&self, id: &DeviceId) -> Option<usize> {
+    /// Returns the index of the slot of the device that `id` names, or
+    /// `None` if it isn't open.
+    pub(crate) fn index_of(&self, id: &DeviceId) -> Option<usize> {
         self.slots
             .iter()
             .position(|slot| slot.device().is_some_and(|device| device.id() == id))
     }
 
-    /// Returns the device open in the room at `place`.
-    pub(crate) fn device_at(&self, place: usize) -> Option<&Device> {
-        self.slots.get(place).and_then(Slot::device)
+    /// Returns the device open in the slot at `index`, if any.
+    pub(crate) fn device_at(&self, index: usize) -> Option<&Device> {
+        self.slots.get(index).and_then(Slot::device)
     }
 
     /// Closes and returns the devices that left while open.
@@ -261,9 +262,9 @@ impl<P: Port> Ports<P> {
         left
     }
 
-    /// Returns the room at `place` if it is free.
-    pub(crate) fn free_mut(&mut self, place: usize) -> Option<&mut P::Room> {
-        match self.slots.get_mut(place) {
+    /// Returns the room of the slot at `index`, if no device is open there.
+    pub(crate) fn free_mut(&mut self, index: usize) -> Option<&mut P::Room> {
+        match self.slots.get_mut(index) {
             Some(Slot::Free(room)) => Some(room),
             _ => None,
         }
@@ -320,4 +321,48 @@ pub trait OpenDevices {
     ///
     /// Call it once per tick.
     fn tick(&mut self) -> Vec<Device>;
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests the slots with a port that stands in for a backend's: the
+    //! index of the slot that each device opens in.
+
+    use super::{Port, Ports};
+    use crate::id::{Device, Direction};
+
+    /// A port that never leaves, on a room of nothing.
+    struct Fake;
+
+    impl Port for Fake {
+        type Room = ();
+
+        fn has_left(&self) -> bool {
+            false
+        }
+
+        fn close(self) -> Option<()> {
+            Some(())
+        }
+    }
+
+    #[test]
+    fn each_device_is_found_in_the_slot_that_it_opened_in() {
+        let mut ports = Ports::<Fake>::new([(), (), ()]);
+        let keys = Device::for_tests("Keys", Direction::Input);
+        let pads = Device::for_tests("Pads", Direction::Input);
+        let drums = Device::for_tests("Drums", Direction::Input);
+        for device in [&keys, &pads] {
+            ports.open(device, |_, ()| Ok(Fake)).expect("opens");
+        }
+        assert_eq!(ports.index_of(keys.id()), Some(0));
+        assert_eq!(ports.index_of(pads.id()), Some(1));
+        assert_eq!(ports.device_at(1), Some(&pads));
+        // A closed device's slot is the first free one, so the next device
+        // takes it.
+        assert!(ports.close(keys.id()));
+        assert_eq!(ports.index_of(keys.id()), None);
+        ports.open(&drums, |_, ()| Ok(Fake)).expect("opens");
+        assert_eq!(ports.index_of(drums.id()), Some(0));
+    }
 }

@@ -323,7 +323,7 @@ fn a_usb_card_is_keyed_by_its_serial_only_where_it_has_one() {
 }
 
 #[test]
-fn each_packet_names_the_slot_of_the_device_it_came_from() {
+fn each_packet_names_the_slot_of_the_device_that_it_came_from() {
     let mut first = Fake::keys("first slot keys");
     let mut second = Fake::keys("second slot keys");
     let devices = [

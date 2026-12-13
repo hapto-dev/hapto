@@ -359,7 +359,7 @@ fn a_message_on_a_sysexs_group_drops_the_sysex_as_on_windows() {
 }
 
 #[test]
-fn each_packet_names_the_slot_of_the_source_it_came_from() {
+fn each_packet_names_the_slot_of_the_source_that_it_came_from() {
     let first = Keys::new("first slot keys", Protocol::Midi1);
     let second = Keys::new("second slot keys", Protocol::Midi1);
     let devices = [

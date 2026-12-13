@@ -9,7 +9,7 @@
 //! and the dev host shows them in its Activity log too.
 //!
 //! For a plugin that replies to MIDI-CI, the app also opens the output that
-//! pairs with each open input ([`Device::pair_in`]), whatever the outputs'
+//! pairs with each open input ([`Device::pair_among`]), whatever the outputs'
 //! filter says, and sends each reply to the output that pairs with the input
 //! that its inquiry came on ([`Routes`]). A line says where each input's
 //! replies go.
@@ -462,7 +462,7 @@ fn pair_of<'a>(
     departed: &[(DeviceId, Instant)],
 ) -> Option<&'a Device> {
     input
-        .pair_in(devices)
+        .pair_among(devices)
         .filter(|output| !departed.iter().any(|(id, _)| id == output.id()))
 }
 

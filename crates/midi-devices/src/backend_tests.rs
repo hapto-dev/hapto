@@ -45,7 +45,7 @@ pub(crate) fn read_slots_until(
     wait_until("the inputs to read it", || {
         let mut block = EventList::with_capacity(8192);
         let mut runs = Vec::new();
-        reader.read_from(Instant::now(), 512, &mut block, |slot, count| {
+        reader.read_with_slots(Instant::now(), 512, &mut block, |slot, count| {
             runs.push((slot, count));
         });
         let mut events = block.as_slice().iter();

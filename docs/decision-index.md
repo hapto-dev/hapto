@@ -1579,13 +1579,13 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d115-the-computers-midi-devices)
 
 - `crates/midi-devices/src/lib.rs`: module, `OnItsThread`, `OneThreadAtATime`
-- `crates/midi-devices/src/id.rs`: `DeviceId`, `named`, `Device::pair_in`, `DeviceId::other_direction`, `numbered_counterpart`
+- `crates/midi-devices/src/id.rs`: `DeviceId`, `named`, `Device::pair_among`, `DeviceId::other_direction`, `numbered_counterpart`
 - test `crates/midi-devices/src/id.rs`: `an_input_pairs_with_its_own_port_first_then_a_name_then_winmms_numbers`, `only_winmms_pattern_of_a_number_and_a_name_counts_as_numbered`
 - `crates/midi-devices/src/devices.rs`: `Devices`, `Devices::tick`, `Looks`
-- `crates/midi-devices/src/inputs.rs`: `Inputs`, `Inputs::open`, `Inputs::slot`, `Inputs::device`, `InputsReader::read`, `InputsReader::read_from`, `ran`, `ready`, `inside_sysex`, `frame`, `MAX_INPUTS`, `BURST`, `Lane::take`, `Lane::read`, `Lane::lose`
+- `crates/midi-devices/src/inputs.rs`: `Inputs`, `Inputs::open`, `Inputs::slot`, `Inputs::device`, `InputsReader::read`, `InputsReader::read_with_slots`, `ran`, `ready`, `inside_sysex`, `frame`, `MAX_INPUTS`, `BURST`, `Lane::take`, `Lane::read`, `Lane::lose`
 - `crates/midi-devices/src/held.rs`: module, `Held`, `Held::read`, `Held::release`, `Group`, `Group::pedals`, `Pedal`, `Pedal::of`, `Pedal::controller`, `Ending`, `Ending::midi1`, `Ending::midi2`, `Ended`
 - test `crates/midi-devices/src/held.rs`: module
-- `crates/midi-devices/src/ports.rs`: `Ports`, `Ports::place`, `Ports::device_at`, `InputSlot`, `OutputSlot`
+- `crates/midi-devices/src/ports.rs`: `Ports`, `Ports::index_of`, `Ports::device_at`, `InputSlot`, `OutputSlot`
 - test `crates/midi-devices/tests/losses.rs`: module
 - `crates/ump/src/upgrade.rs`: `Upgrade::reset`
 - `crates/midi-devices/src/ring.rs`: module, `Mark`, `Producer::push`, `Producer::close`, `Producer::renew`, `Consumer::peek_at`, `Consumer::take_loss_at_end`, `Consumer::has_loss_at_end`, `Consumer::reading`, `Reading`
@@ -1617,8 +1617,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/src/windows_backend/signal/tests.rs`: module
 - test `crates/midi-devices/tests/by_hand.rs`: module, `is_synth`, `every_input_shows_the_output_that_pairs_with_it`, `a_packet_names_its_input_and_a_send_to_one_slot_reaches_that_output_alone`
 - test `crates/midi-devices/src/backend_tests.rs`: `read_slots_until`
-- test `crates/midi-devices/src/coremidi/tests.rs`: `each_packet_names_the_slot_of_the_source_it_came_from`, `a_send_to_one_slot_reaches_that_destination_alone`
-- test `crates/midi-devices/src/alsa/tests.rs`: `each_packet_names_the_slot_of_the_device_it_came_from`, `a_send_to_one_slot_reaches_that_port_alone`
+- test `crates/midi-devices/src/coremidi/tests.rs`: `each_packet_names_the_slot_of_the_source_that_it_came_from`, `a_send_to_one_slot_reaches_that_destination_alone`
+- test `crates/midi-devices/src/alsa/tests.rs`: `each_packet_names_the_slot_of_the_device_that_it_came_from`, `a_send_to_one_slot_reaches_that_port_alone`
 - test `crates/midi-devices/src/midi_services/tests.rs`: `each_packet_names_the_slot_of_the_input_that_it_came_from`, `a_send_to_one_slot_reaches_that_output_alone`
 - `crates/host/src/standalone.rs`: `StandaloneAudio::process`
 - test `crates/host/src/standalone/tests.rs`: `what_the_plugin_sends_comes_back_at_its_frames_of_the_block_once_it_has_played`

@@ -4485,7 +4485,7 @@ and a mapping learned in one plays in the other, whichever device opened first.
 On Linux, on macOS and through Windows MIDI Services, a MIDI 2.0 device's
 messages arrive on the groups the device sends them on (D118, D121, D124).
 Each open device holds one of its direction's 16 slots until it closes.
-`InputsReader::read_from` names the slot of each run of packets that it reads,
+`InputsReader::read_with_slots` names the slot of each run of packets that it reads,
 so an app can tell which device each packet came from, and
 `Inputs::device` names the device in a slot. Open: learn telling two devices
 apart, because it reads the packets alone.
@@ -4666,7 +4666,7 @@ default. Players hear that where a steady delay of the same length goes
 unnoticed, and a drum machine that follows the app's clock would swing.
 
 A device that both sends and takes MIDI appears as an input and an output,
-and `Device::pair_in` finds one's pair, which MIDI-CI needs (D24). The first
+and `Device::pair_among` finds one's pair, which MIDI-CI needs (D24). The first
 of three rules that finds a device decides:
 
 - the same port in the other direction, which is the same interface on WinMM,

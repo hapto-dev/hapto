@@ -66,7 +66,7 @@ fn every_device_the_system_lists_shows_its_name_and_direction() {
 fn every_input_shows_the_output_that_pairs_with_it() {
     let devices = Devices::new();
     for input in devices.inputs() {
-        match input.pair_in(devices.all()) {
+        match input.pair_among(devices.all()) {
             Some(output) => println!("{} pairs with {}", input.id(), output.id()),
             None => println!("{} pairs with no output", input.id()),
         }
@@ -521,7 +521,7 @@ fn a_packet_names_its_input_and_a_send_to_one_slot_reaches_that_output_alone() {
         thread::sleep(Duration::from_millis(10));
         block.clear();
         let mut runs = Vec::new();
-        reader.read_from(Instant::now(), 480, &mut block, |slot, count| {
+        reader.read_with_slots(Instant::now(), 480, &mut block, |slot, count| {
             runs.push((slot, count));
         });
         let mut events = block.as_slice().iter();
@@ -535,7 +535,14 @@ fn a_packet_names_its_input_and_a_send_to_one_slot_reaches_that_output_alone() {
         }
     }
     let input = inputs.slot(back.id()).expect("open");
-    println!("other output: {:?}", other.map(Device::name));
+    match other {
+        Some(other) => println!("the other output: {}", other.name()),
+        None => println!(
+            "skipped in part: no other output opens here, so only the slot of \
+             what came back is checked, not that a send to one slot reaches \
+             that output alone"
+        ),
+    }
     assert_eq!(came, [(input, 0x10F3_0200)], "the loopback's song alone");
 }
 

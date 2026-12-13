@@ -6,8 +6,9 @@
 //! - A loss in an input's ring, which ends what the input held down.
 //! - A block whose list is full, and the next block, which ends what the
 //!   input held down at its first frame.
-//! - Each block's MIDI handed to every output that is read, an event a
-//!   slot, or to the output in one slot.
+//! - Each block's MIDI handed to every output that is read, each event in an
+//!   entry of the output's ring, or to the output in one of the app's output
+//!   slots.
 //! - A block read with the slot of each run of packets passed on.
 
 hapto_testkit::install_alloc_gate!();
@@ -134,7 +135,7 @@ fn reading_each_packets_slot_does_not_allocate() {
             let at = Instant::from_nanos(input as u64);
             inputs.push(input, at, [0x2090_3C7F, 0, 0, 0]);
         }
-        reader.read_from(
+        reader.read_with_slots(
             Instant::from_nanos(1_000),
             128,
             &mut block,

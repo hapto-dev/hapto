@@ -488,7 +488,7 @@ impl<R: Render> Player<R> {
             }) => {
                 block.clear();
                 ports.clear();
-                reader.read_from(until, length, block, |slot, count| {
+                reader.read_with_slots(until, length, block, |slot, count| {
                     let room = ports.capacity() - ports.len();
                     ports.extend(std::iter::repeat_n(routes::port(slot), count.min(room)));
                 });

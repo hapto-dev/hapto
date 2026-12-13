@@ -1,7 +1,8 @@
 //! Tests the reader with rings that the tests push to as devices would: the
 //! timing of each block, the order across inputs, the slot that each run of
-//! packets names, the upgrade, SysEx held until whole, and the notes that a
-//! close or a loss ends.
+//! packets names, the note-offs of a close, of a loss and those that a full
+//! block owed among them, the upgrade, SysEx held until whole, and the notes
+//! that a close or a loss ends.
 
 use hapto_ump::{ChannelMessage, Origin, SysExForm, SysExJoin, scale};
 
@@ -566,14 +567,14 @@ fn read_runs(
 ) -> (Vec<Event>, Vec<(usize, usize)>) {
     let mut out = EventList::with_capacity(32);
     let mut runs = Vec::new();
-    reader.read_from(now, frames, &mut out, |slot, count| {
+    reader.read_with_slots(now, frames, &mut out, |slot, count| {
         runs.push((slot.index(), count));
     });
     (out.as_slice().to_vec(), runs)
 }
 
 #[test]
-fn each_run_of_packets_names_the_slot_of_the_input_it_came_from() {
+fn each_run_of_packets_names_the_slot_of_the_input_that_it_came_from() {
     let (mut producers, mut reader) = rig(16);
     read(&mut reader, at(0), 10);
     producers[3].push(at(2), tagged(30));
@@ -619,4 +620,36 @@ fn a_device_that_isn_t_open_has_no_slot_and_an_empty_slot_has_no_device() {
     let first = InputSlot::new(0).expect("a slot");
     assert_eq!(inputs.device(first), None);
     assert_eq!(InputSlot::new(MAX_INPUTS), None, "past the last slot");
+}
+
+#[test]
+fn the_note_offs_that_a_full_block_owed_belong_to_their_inputs_slot() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    producers[4].push(at(1), on(60));
+    producers[4].push(at(2), on(62));
+    producers[4].close(at(3));
+    // The two notes fill the block, so the close's offs wait.
+    let mut out = EventList::with_capacity(2);
+    reader.read(at(10), 10, &mut out);
+    let (events, runs) = read_runs(&mut reader, at(20), 10);
+    assert_eq!(voices(&events), [(0, "off", 60), (0, "off", 62)]);
+    assert_eq!(runs, [(4, 2)]);
+}
+
+#[test]
+fn the_note_offs_of_a_loss_at_the_blocks_end_belong_to_their_inputs_slot() {
+    // A ring of two, so the note-offs are lost and nothing comes after.
+    let (mut producers, mut reader) = rig(2);
+    read(&mut reader, at(0), 10);
+    producers[6].push(at(1), on(60));
+    producers[6].push(at(2), on(61));
+    producers[6].push(at(3), off(60));
+    producers[6].push(at(4), off(61));
+    let (events, runs) = read_runs(&mut reader, at(10), 10);
+    assert_eq!(
+        voices(&events),
+        [(1, "on", 60), (2, "on", 61), (9, "off", 60), (9, "off", 61)]
+    );
+    assert_eq!(runs, [(6, 1), (6, 1), (6, 2)]);
 }
