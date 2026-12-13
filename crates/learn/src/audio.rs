@@ -270,9 +270,12 @@ impl Rules<'_, '_> {
 
 /// Rewrites each of `events` that plays a remap, and puts the copy after each
 /// one that it copies, as `verdict` says. Each of `copies` takes one more
-/// place at the end of the list, and a copy that finds no room there is
-/// dropped and counted, from the last, as the list drops any event that finds
-/// none.
+/// place at the end of the list.
+///
+/// A full list counts each copy that finds no room as dropped, as it counts
+/// any event that finds none. Then the copies that fit are the last ones, and
+/// the earliest are dropped, so a remap that gets a copy ends the block at its
+/// latest value. A list with no room left drops every copy.
 ///
 /// It walks from the end, where the list grew, so it never writes over an
 /// event that it hasn't read.
@@ -282,8 +285,8 @@ fn rewrite(events: &mut EventList, copies: usize, verdict: impl Fn(&Event) -> Ve
         events.push(Event::default());
     }
     let grown = events.as_slice().len();
-    // The last copies, which the full list dropped.
-    let mut dropped = copies.saturating_sub(grown.saturating_sub(kept));
+    // The walk meets the last copies first, so they take the room.
+    let mut fits = grown.saturating_sub(kept);
     let slots = events.as_mut_slice();
     let mut place = grown;
     for read in (0..kept).rev() {
@@ -292,11 +295,12 @@ fn rewrite(events: &mut EventList, copies: usize, verdict: impl Fn(&Event) -> Ve
         };
         let (first, second) = match verdict(&event) {
             Verdict::Rewrite(played) => (played, None),
-            Verdict::Copy(_) if dropped > 0 => {
-                dropped = dropped.saturating_sub(1);
-                (event, None)
+            Verdict::Copy(played) if fits > 0 => {
+                fits = fits.saturating_sub(1);
+                (event, Some(played))
             }
-            Verdict::Copy(played) => (event, Some(played)),
+            // A copy that found no room, which the list counted as it grew.
+            Verdict::Copy(_) => (event, None),
             // The first pass removed every event that it found to remove, and
             // the verdict on an event is the same in both.
             Verdict::Keep | Verdict::Remove => (event, None),

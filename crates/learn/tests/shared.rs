@@ -2,14 +2,16 @@
 //! drives a parameter, that learn captures, that is a remap's own or that plays
 //! a remap still reaches the plugin on its channels. Every other group and
 //! channel, a note or an NRPN of the same number, and an empty list, leave
-//! learn as it was. Also what the list holds, and a copy that finds no room in
-//! the block.
+//! learn as it was. Also what the list holds, and the copies in a list that is
+//! short of room, which keeps the last that fit, by example and as a property.
 
 mod common;
 
 use hapto_learn::{Config, Control, Learned, Mapping, Remap, SharedControllers, Source, Takes};
 use hapto_midi::{Channel, Group};
-use hapto_ump::{ChannelMessage, Event, EventList, Midi1Message, Upgrade};
+use hapto_ump::{ChannelMessage, Event, EventList, Midi1Message};
+use proptest::prelude::*;
+use proptest::test_runner::FileFailurePersistence;
 
 use common::{Rig, midi2, on, upgraded};
 
@@ -203,29 +205,61 @@ fn a_shared_controller_that_plays_a_remap_plays_no_remap_while_learn_captures_it
     assert_eq!(read(&mut rig, &sent), expected);
 }
 
+/// Runs `sent` through `rig` as one block in a list with room for `room`
+/// events, each message at the frame of its place, and returns what the
+/// plugin then reads and how many events the list dropped.
+fn read_in(rig: &mut Rig, sent: &[Event], room: usize) -> (Vec<Event>, u32) {
+    let sent: Vec<Event> = sent
+        .iter()
+        .zip(0..)
+        .map(|(event, offset)| Event { offset, ..*event })
+        .collect();
+    let mut events = EventList::with_capacity(room);
+    rig.upgrade.block(&sent, &mut events);
+    rig.audio.process(&mut events);
+    (events.as_slice().to_vec(), events.dropped())
+}
+
 #[test]
-fn a_copy_that_finds_no_room_is_dropped_and_counted_from_the_last() {
+fn a_full_block_drops_the_earliest_copies_so_a_pedal_ends_at_its_latest_value() {
+    let mut rig = Rig::new(1, 0.5, piano(false));
+    // The sostenuto pedal (66), which the piano shares, plays the sustain
+    // pedal.
+    rig.learn.map(SUSTAIN, any_cc(66)).expect("legal");
+    rig.learn.set_shared(&profile());
+    // The modulation wheel (1), which nothing maps, then the pedal's press
+    // and release, in room for one copy, so the sustain pedal comes up with
+    // the pedal.
+    let sent = [cc(0, 1, 5), cc(0, 66, 127), cc(0, 66, 0)];
+    let (read_back, dropped) = read_in(&mut rig, &sent, 4);
+    let read_back: Vec<_> = read_back.iter().map(controller).collect();
+    let expected = [(0, 0, 1, 5), (1, 0, 66, 127), (2, 0, 66, 0), (2, 0, 64, 0)];
+    assert_eq!(read_back, expected);
+    assert_eq!(dropped, 1, "the press's copy");
+
+    // With no room left, every copy is dropped.
+    let (read_back, dropped) = read_in(&mut rig, &sent, 3);
+    let read_back: Vec<_> = read_back.iter().map(controller).collect();
+    assert_eq!(read_back, [(0, 0, 1, 5), (1, 0, 66, 127), (2, 0, 66, 0)]);
+    assert_eq!(dropped, 2);
+}
+
+#[test]
+fn a_copy_takes_the_room_of_a_message_that_learn_removes() {
     let mut rig = Rig::new(1, 0.5, piano(false));
     rig.learn.map(SUSTAIN, any_cc(11)).expect("legal");
     rig.learn.map(SOFT, any_cc(5)).expect("legal");
     rig.learn.set_shared(&profile());
-    // A full block, with room for one copy in the place of a message that
-    // learn removes: controller 67 on channel 2, the soft pedal's own, which
-    // 5 plays.
-    let mut upgrade = Upgrade::new();
+    // A full list. Learn removes the soft pedal's own controller (67) on
+    // channel 2, where it isn't shared, because 5 plays the soft pedal. That
+    // leaves room for one of the two copies of 11, and the earlier one is
+    // dropped.
     let sent = [cc(0, 11, 127), cc(1, 67, 1), cc(0, 5, 3), cc(0, 11, 0)];
-    let mut events = EventList::with_capacity(sent.len());
-    upgrade.block(&sent, &mut events);
-    rig.audio.process(&mut events);
-    let read_back: Vec<_> = events.as_slice().iter().map(controller).collect();
-    let expected = [
-        (0, 0, 11, 127),
-        (0, 0, 64, 127),
-        (0, 0, 67, 3),
-        (0, 0, 11, 0),
-    ];
+    let (read_back, dropped) = read_in(&mut rig, &sent, sent.len());
+    let read_back: Vec<_> = read_back.iter().map(controller).collect();
+    let expected = [(0, 0, 11, 127), (2, 0, 67, 3), (3, 0, 11, 0), (3, 0, 64, 0)];
     assert_eq!(read_back, expected);
-    assert_eq!(events.dropped(), 1, "the last copy");
+    assert_eq!(dropped, 1);
 }
 
 #[test]
@@ -365,4 +399,62 @@ fn a_list_holds_what_it_shares_on_each_channel_and_compares_by_it() {
 #[should_panic(expected = "controller 128 is past 127")]
 fn sharing_a_controller_past_127_panics() {
     SharedControllers::new().share(Group::FIRST, Channel::FIRST, [128]);
+}
+
+/// A message of the property test below: controller 11 or 66, which play the
+/// pedals and are shared on channel 1, the pedals' own, 64 and 67, a
+/// controller that moves the slider, or one that nothing maps, on channel 1
+/// or 2.
+fn message() -> impl Strategy<Value = Event> {
+    let number = prop::sample::select(vec![11_u8, 66, 64, 67, 1, 4]);
+    (0_u8..2, number, 0_u8..128).prop_map(|(channel, number, value)| cc(channel, number, value))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(FileFailurePersistence::Direct(
+            "tests/shared.proptest-regressions",
+        ))),
+        ..ProptestConfig::default()
+    })]
+
+    /// In a list with room for `short` fewer events than learn would leave in
+    /// it, though never less room than what was sent, the plugin reads what it
+    /// reads with room to spare, less the earliest copies that don't fit, and
+    /// the list counts those as dropped.
+    #[test]
+    fn a_short_list_reads_as_a_roomy_one_less_its_earliest_copies(
+        sent in prop::collection::vec(message(), 1..24),
+        exclusive: bool,
+        armed: bool,
+        short in 0_usize..6,
+    ) {
+        let run = |room: usize| {
+            let mut rig = Rig::new(1, 0.5, piano(exclusive));
+            rig.learn.map(SUSTAIN, any_cc(11)).expect("legal");
+            rig.learn.map(SOFT, any_cc(66)).expect("legal");
+            rig.learn.map(rig.ids[0], any_cc(1)).expect("legal");
+            rig.learn.set_shared(&profile());
+            if armed {
+                rig.learn.arm(rig.ids[0], Takes::CONTROLLER).expect("known");
+            }
+            read_in(&mut rig, &sent, room)
+        };
+        let (roomy, none) = run(sent.len() * 2);
+        prop_assert_eq!(none, 0);
+        // Each message is at a frame of its own, so a copy is an event at the
+        // frame of the one before it.
+        let copies: Vec<usize> = (1..roomy.len())
+            .filter(|&at| roomy[at].offset == roomy[at - 1].offset)
+            .collect();
+        let room = roomy.len().saturating_sub(short).max(sent.len());
+        let short = roomy.len().saturating_sub(room);
+        let mut expected = roomy.clone();
+        for &at in copies.iter().take(short).rev() {
+            expected.remove(at);
+        }
+        let (read_back, dropped) = run(room);
+        prop_assert_eq!(read_back, expected);
+        prop_assert_eq!(dropped as usize, short);
+    }
 }

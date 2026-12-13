@@ -9500,8 +9500,10 @@ that learn shares with the processor instead of taking them.
   by a copy as the remap's own controller. While learn captures it, the copy is
   left out, unless it's a footswitch's release (D142). A remap on its own
   controller, such as a pedal reversed on it, plays as before, with no copy.
-  The block's room is fixed, so a copy that finds none is dropped and counted,
-  from the last, as any event that finds none is.
+  The block's room is fixed, so when it's short, the earliest copies are
+  dropped and counted, as any event that finds no room is. So a remap that gets
+  a copy ends the block at its latest value, and a block with no room left
+  drops every copy.
 - **Everything else.** Only the named channels change. Notes, NRPNs and the
   controllers of other channels are as before.
 - **A test with no host.** `Driver::read_shared_controllers` reads a plugin's
@@ -9527,7 +9529,11 @@ To confirm, the choices made beyond the owners':
 - no copy for a remap on its own controller
 - a shared message that learn captures stays in the block, and its copy is
   left out
-- a copy that finds no room dropped from the last
+- the earliest copies dropped when the block is short, so a remap that gets a
+  copy ends the block at its latest value. The alternatives were dropping the
+  last copies, which can leave a pedal down when its release's copy is
+  dropped, and room kept free for the copies, which takes room from the
+  host's MIDI
 - `Driver::read_shared_controllers` for a test with no host
 - a panic in `shared_controllers` at a tick, a fault that leaves the list as it
   was

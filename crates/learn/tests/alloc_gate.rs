@@ -1,6 +1,6 @@
 //! Learn's audio entry neither allocates nor frees, including the
-//! first block after a publish, when it takes a new table, and a block whose
-//! shared controllers it copies.
+//! first block after a publish, when it takes a new table, a block whose
+//! shared controllers it copies, and a block with no room for some copies.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -331,6 +331,45 @@ fn sharing_controllers_neither_allocates_nor_frees() {
     }
     learn.set_shared(&SharedControllers::new());
     assert!(gained("a block after the list was emptied") < 0);
+}
+
+#[test]
+fn copies_that_find_no_room_neither_allocate_nor_free() {
+    let set = set();
+    let sustain = Remap::new("sustain", 64);
+    let mut config = Config::default();
+    config.remaps = vec![sustain];
+    let (mut learn, mut audio) = Learn::new(&set, config);
+    learn
+        .map(sustain, Mapping::new(Source::any(Control::Cc(11))))
+        .expect("legal");
+    let mut shared = SharedControllers::new();
+    shared.share(Group::FIRST, Channel::FIRST, [11, 64]);
+    learn.set_shared(&shared);
+    // 64 messages of a shared controller that plays the sustain pedal, so
+    // each one gets a copy, in lists from no room for a copy to room for all.
+    let sent: Vec<Event> = (0..64)
+        .map(|value| {
+            let message = Midi1Message::ControlChange {
+                controller: 11,
+                value,
+            };
+            Midi1Voice {
+                group: 0,
+                channel: 0,
+                message,
+            }
+            .event(0)
+        })
+        .collect();
+    let mut upgrade = Upgrade::new();
+    for room in [64, 65, 100, 127, 128] {
+        let mut events = EventList::with_capacity(room);
+        upgrade.block(&sent, &mut events);
+        assert_no_allocations("a list short of room", || audio.process(&mut events));
+        assert_eq!(events.as_slice().len(), room);
+        assert_eq!(events.dropped() as usize, 128 - room);
+    }
 }
 
 /// A target that counts what it is told, allocating nothing.

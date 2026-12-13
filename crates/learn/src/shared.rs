@@ -39,9 +39,10 @@ use crate::parse::Message;
 ///   the remap's own controller, at the same frame. A remap on its own
 ///   controller, such as a pedal reversed on it, plays as before. While a
 ///   target is armed, a message that learn captures plays no remap unless it's
-///   a footswitch's release, as before. The block's room is fixed, so a copy
-///   that finds none is dropped and counted, as any message that finds none
-///   is.
+///   a footswitch's release, as before. The block's room is fixed, so when
+///   it's short, the earliest copies are dropped and counted, as any message
+///   that finds no room is. So a remap that gets a copy ends the block at its
+///   latest value, and a block with no room left drops every copy.
 ///
 /// Only the channels named here change. Learn treats a shared controller on
 /// any other channel as it treats any controller.
