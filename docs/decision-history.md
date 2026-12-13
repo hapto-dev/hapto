@@ -2922,6 +2922,11 @@ that no event told a plugin that a key came up under a pedal, and that many of
 - `dampers` covers every channel and skips released notes.
 - `KeyUp` came.
 
+On 2026-12-13 `Poly::tracker` came. A synth built on `Poly` lit its page's
+keys from `Poly::notes`, as that method's doc then suggested, and each key
+stayed lit through its note's release. `Poly` kept its tracker private, so the
+synth's voices each kept a flag of their own for it.
+
 ### D144. The audio thread's writes and the host
 
 [The decision](decisions.md#d144-the-audio-threads-writes-and-the-host)

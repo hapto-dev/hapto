@@ -195,10 +195,52 @@ impl<V, L> Poly<V, L> {
         self.voices.iter_mut()
     }
 
-    /// Returns the sounding notes as their note-ons arrived, such as to light
-    /// a page's keyboard.
+    /// Returns the note-on of each sounding note, in no particular order.
+    ///
+    /// A note sounds on through its release, so [`tracker`](Self::tracker)
+    /// tells which of them are still held.
     pub fn notes(&self) -> impl Iterator<Item = &NoteOn> {
         self.tracker.notes().map(|note| note.on)
+    }
+
+    /// Returns the tracker that follows the voices' notes, to read which of
+    /// them are held and which keys are down, such as to light a page's
+    /// keyboard.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_audio::layout::Mono;
+    /// use hapto_midi::{Expression, Key, Message, NoteOff, NoteOn, Poly, Voice, VoiceAudio};
+    ///
+    /// /// A voice that rings on after its note is released.
+    /// struct Bell;
+    ///
+    /// impl Voice<Mono> for Bell {
+    ///     fn start(&mut self, _: &NoteOn) {}
+    ///     fn release(&mut self, _: &NoteOff) {}
+    ///     fn render(&mut self, _: &Expression<'_>, _: &mut VoiceAudio<'_, Mono>) {}
+    ///     fn is_done(&self) -> bool {
+    ///         false
+    ///     }
+    /// }
+    ///
+    /// let mut voices: Poly<Bell, Mono> = Poly::new(4, || Bell);
+    /// let note = NoteOn::new(Key::A4, 1.0);
+    /// // The keys to light are the ones that are down.
+    /// let is_lit = |voices: &Poly<Bell, Mono>| {
+    ///     let mut notes = voices.tracker().notes();
+    ///     notes.any(|note| note.is_key_down() && note.on.key == Key::A4)
+    /// };
+    /// voices.handle(&Message::NoteOn(note));
+    /// assert!(is_lit(&voices));
+    /// voices.handle(&Message::NoteOff(note.off(0.5)));
+    /// // The bell still sounds, and its key is up.
+    /// assert_eq!(voices.notes().count(), 1);
+    /// assert!(!is_lit(&voices));
+    /// ```
+    pub fn tracker(&self) -> &NoteTracker {
+        &self.tracker
     }
 
     /// Returns whether no voice sounds.
