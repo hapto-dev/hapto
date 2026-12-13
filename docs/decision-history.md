@@ -102,6 +102,33 @@ planned for the exporter's MIDI work, ran early as a probe plugin on
 plugin has it, so the grid, first listed through `IMidiMapping` alone, is
 listed through both. Recorded 2026-11-12.
 
+### D24. Answering MIDI-CI
+
+[The decision](decisions.md#d24-answering-midi-ci)
+
+The standalone app's part was built on 2026-12-12, once the MIDI device layer
+could name each packet's input (D115). The implementer chose these while
+building it, and the owners have not confirmed them:
+
+- The engine carries each message's port, its first packet's, through the
+  take and the inbox, and each reply's destination through the replies'
+  queue. The app could have routed each reply by the initiator's MUID with no
+  change to the engine, but that sends a reply to the wrong port when one
+  initiator asks on two ports.
+- A report of a change that the plugin made itself goes to every output that
+  pairs with an open input, as a hardware device sends it on its one output.
+  Sending it only to the outputs whose inputs sent MIDI-CI was the other
+  choice.
+- The app opens the paired output of each open input as the input opens, so
+  the first reply never waits for its output to open. Opening it once the
+  input sends MIDI-CI would hold fewer ports from other apps.
+- MIDI-CI from an input that pairs with no open output is taken out of the
+  block and its replies go nowhere, so a plugin in the app never receives
+  MIDI-CI, whatever its devices.
+
+The dev host keeps the plugin's replies off the devices until it routes them
+as the app does.
+
 ### D30. An NRPN data entry with only its high byte
 
 [The decision](decisions.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
@@ -1565,6 +1592,25 @@ When the exporters came to send MIDI out, the downgrade came to pass only what
 MIDI 1.0's bytes carry, which drops utility, flex data, stream and 8-bit SysEx
 packets too: each place it serves writes MIDI 1.0 as bytes or as a host's MIDI
 1.0 events, and each had filtered what came out by a rule of its own.
+
+### D115. The computer's MIDI devices
+
+[The decision](decisions.md#d115-the-computers-midi-devices)
+
+On 2026-12-12 the reader came to name the slot of each packet's input, the
+writer to send to the output in one slot, and `Device::pair_in` to find the
+other direction of a device's port, for MIDI-CI's replies in the app (D24).
+The implementer chose these while building them, and the owners have not
+confirmed them:
+
+- The slots live in the reader and writer that every backend shares, so no
+  backend changed. A tag in each backend's packets was the other choice.
+- An input pairs with the same port in the other direction first, then with
+  a device of the same name, then by WinMM's numbered names. A USB
+  keyboard's input and output share one interface path on WinMM, as seen on
+  Windows 10, so the first rule pairs them.
+- An output that the app opens for MIDI-CI's replies alone gets none of the
+  plugin's own MIDI.
 
 ### D117. An instrument's voices
 

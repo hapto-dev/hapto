@@ -320,6 +320,15 @@ Two senses:
   and tells a plugin's own packets from the host's
   ([`hapto_ump::Origin`](../crates/ump/src/lib.rs)).
 
+### Pair
+
+The input and output that one MIDI port has, such as a keyboard's, which
+MIDI-CI needs, because a device reads each reply on the port that pairs with
+the one that it sent on. [`Device::pair_in`](../crates/midi-devices/src/id.rs)
+finds a device's pair, and the standalone app sends each MIDI-CI reply to the
+output that pairs with the input that its inquiry came on
+([`Routes`](../crates/standalone/src/routes.rs)).
+
 ### Parameter made at run time
 
 A [typed parameter](#typed-parameter) a plugin makes while it runs, with
@@ -450,6 +459,13 @@ One participant's part of the saved block's `extra` object, a JSON value under
 its key ([`Section`](../crates/session/src/lib.rs)). A section no participant
 claims is kept and saved back, and applied to the next participant that
 registers its key.
+
+### Slot
+
+One of the 16 places that an open MIDI device holds among the app's inputs or
+outputs, until it closes. The reader names the slot of each packet that it
+reads, and the writer can send to the output in one slot
+([`InputSlot`, `OutputSlot`](../crates/midi-devices/src/ports.rs)).
 
 ### Span
 

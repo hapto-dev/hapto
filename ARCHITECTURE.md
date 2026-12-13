@@ -157,9 +157,11 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   engines, as a `Panel` (`panel.rs`).
 - `crates/midi-devices`: `hapto-midi-devices`, the computer's MIDI devices as
   UMP, for the app: the system's list and its changes (`devices.rs`), what names
-  a device (`id.rs`), the inputs open on the main thread and read into each
-  block on the audio thread (`inputs.rs`), the outputs each block's MIDI goes
-  to, sent at its frames by a thread of each output's own (`outputs.rs`,
+  a device and which output pairs with an input (`id.rs`), the slots that the
+  open devices hold (`ports.rs`), the inputs open on the main thread and read
+  into each block on the audio thread, with the slot of each packet
+  (`inputs.rs`), the outputs each block's MIDI goes to, all of them or the one
+  in a slot, sent at its frames by a thread of each output's own (`outputs.rs`,
   `outputs/feed.rs`), the ring between the threads, either way, whose marks
   tell a loss, a new device and a close (`ring.rs`), the table of what a port
   holds down, which a close or a loss ends (`held.rs`), and the backends. On
@@ -187,8 +189,11 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   (`device/cpal.rs`) or, on Linux with the `pipewire` feature, through Hapto's
   own PipeWire client (`device/pipewire.rs`), which implement one interface. The
   app opens the computer's MIDI inputs and outputs for a plugin that takes or
-  sends MIDI (`midi.rs`), which its author's code picks (`routing.rs`), and
-  keeps its saved block between runs (`session.rs`). With
+  sends MIDI (`midi.rs`), which its author's code picks (`routing.rs`), and for
+  a plugin that replies to MIDI-CI the output that pairs with each input. The
+  player sends the plugin's MIDI and each MIDI-CI reply where the main thread's
+  routes say (`routes.rs`). The app keeps its saved block between runs
+  (`session.rs`). With
   `--page-bindings <folder>` it writes the page's bindings, `hapto.ts`, into
   the folder and exits, for `cargo hapto` (`page_bindings.rs`). A plugin
   crate's binary
@@ -528,10 +533,11 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 
 - The JUCE adapter's own editor, which brings the page to AU hosts.
 - MIDI-CI in the other formats. The engine replies in-band through the C
-  interface, where the JUCE adapter allows it as Audio Units, and the dev
-  host for its MIDI-CI tab alone. The standalone
-  app will once it pairs each input with its output, Hapto's Audio Units
-  exporter once it sends MIDI out, and CLAP once its exporter is built. In
+  interface, where the JUCE adapter allows it as Audio Units, in the dev
+  host for its MIDI-CI tab alone, and in the standalone app, which sends
+  each reply to the output that pairs with the input that the inquiry came
+  on. Hapto's Audio Units exporter will once it sends MIDI out, and CLAP
+  once its exporter is built. In
   VST3 the host handles MIDI-CI for the plugin, and the plugin will state
   what it supports through VST3's interfaces, which the dev host's MIDI-CI
   tab will then read, as a DAW does.

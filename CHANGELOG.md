@@ -425,6 +425,27 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto-ci`'s responder reports a profile that stays on with another number
   of channels with a Profile Enabled Report, and `Config::max_reply` limits
   the size of a reply.
+- MIDI-CI in the standalone app. For a plugin that names an identity and
+  takes MIDI, the app pairs each open input with its output and opens that
+  output, even when the plugin sends no MIDI of its own or the outputs'
+  filter passes none, and the engine replies to MIDI-CI for the plugin. Each
+  reply goes to the output that pairs with the input that the inquiry came
+  on, and a line says where each input's replies go. The plugin's processor
+  no longer receives MIDI-CI from the app's devices, and its own MIDI still
+  goes only to the outputs that the filter passes.
+- `hapto_host::standalone` replies to MIDI-CI port by port.
+  `StandaloneBlock::with_midi_ci` gives the port of each packet and turns the
+  replies on, and `StandaloneAudio::process_routed` hands the app a `Sent`,
+  whose `replies` say where each reply goes, as a `ReplyTo`, apart from the
+  plugin's own MIDI. `StandaloneBlock` has the public fields `ports` and
+  `midi_ci`.
+- `hapto-midi-devices` names the slot of each packet's input and sends to one
+  output. `InputsReader::read_from` passes the `InputSlot` of each run of
+  packets that it reads, `OutputsWriter::write_to` hands a block to the
+  output in one `OutputSlot`, and `Inputs` and `Outputs` have `slot` and
+  `device`. `Device::pair_in` finds the other direction of a device's port:
+  the same port in the system's list, then a device of the same name, then
+  WinMM's numbered `MIDIIN2` and `MIDIOUT2` names.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
   as a host does, with notes as events, controllers, channel pressure and the

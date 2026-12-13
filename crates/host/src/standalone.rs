@@ -444,7 +444,8 @@ impl<P: Plugin> StandaloneAudio<P> {
     /// ```
     #[doc = include_str!("../doc/gain.rs")]
     /// use hapto_host::Event;
-    /// use hapto_host::standalone::{Port, ReplyTo, Standalone, StandaloneBlock};
+    /// use hapto_host::standalone::{Port, ReplyTo, StandaloneBlock};
+    /// use hapto_host::standalone::Standalone;
     ///
     /// let app = Standalone::<Gain>::new();
     /// app.activate(48_000.0, 4, Width::STEREO)?;
