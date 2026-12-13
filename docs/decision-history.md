@@ -209,6 +209,9 @@ turn its replies off. One owner's direction was to record that as a choice to
 confirm, with a switch that is off by default as its alternative, and the other
 owner has not confirmed it.
 
+Later on 2026-12-12 one owner confirmed each choice that this change added to
+the To confirm list, and the other has not confirmed them.
+
 ### D30. An NRPN data entry with only its high byte
 
 [The decision](decisions.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
@@ -2094,6 +2097,10 @@ joined clauses with colons. Twelve of the deliberately broken versions passed
 every test, and the tests that the reviewer wrote for them are now among the
 exporter's own. `properties.rs` and `midi_out.rs` were split along their
 ideas.
+
+Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
+those chosen in the implementation and in the audit included, and the other has
+not confirmed them.
 
 ### D123. The Audio Units bundle
 

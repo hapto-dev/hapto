@@ -6126,7 +6126,7 @@ a host clears one is unchecked.
 Open: whether the framework reads the buffer size hint when it loads the
 component out of process is unchecked, because `auval -oop` sends no MIDI out.
 
-To confirm:
+To confirm, each chosen by one owner:
 
 - MIDI 2.0 reported only to a host that sets MIDI 2.0 as its own protocol, and
   MIDI 1.0, which the engine upgrades, to every other host
