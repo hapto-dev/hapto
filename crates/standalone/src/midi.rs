@@ -7,6 +7,12 @@
 //! that opens, leaves, closes or fails to open, a direction whose filter
 //! passes no device, and MIDI that was dropped. The app prints the lines,
 //! and the dev host shows them in its Activity log too.
+//!
+//! For a plugin that replies to MIDI-CI, the app also opens the output that
+//! pairs with each open input ([`Device::pair_in`]), whatever the outputs'
+//! filter says, and sends each reply to the output that pairs with the input
+//! that its inquiry came on ([`Routes`]). A line says where each input's
+//! replies go.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,11 +20,12 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use hapto_host::MAX_EVENTS;
 use hapto_midi_devices::{
-    Device, DeviceId, Devices, Direction, Inputs, InputsReader, MidiApi, OpenDevices, OpenError,
-    Outputs, OutputsWriter,
+    Device, DeviceId, Devices, Direction, InputSlot, Inputs, InputsReader, MidiApi, OpenDevices,
+    OpenError, OutputSlot, Outputs, OutputsWriter,
 };
 
 use crate::block::Dropped;
+use crate::routes::Routes;
 use crate::routing::{Filters, plan};
 
 /// How many packets each input holds between two blocks, beyond which they
@@ -81,6 +88,12 @@ pub(crate) struct Midi {
     filters: Filters,
     takes: bool,
     sends: bool,
+    /// Where the player sends the plugin's MIDI and MIDI-CI's replies, which
+    /// say whether the plugin replies to MIDI-CI.
+    routes: Arc<Routes>,
+    /// Each open input, and the output that the last line said its MIDI-CI
+    /// replies go to.
+    replies_said: Vec<(DeviceId, Option<String>)>,
     /// The plugin's name, for the lines.
     name: &'static str,
 }
@@ -130,8 +143,24 @@ impl Midi {
             filters,
             takes,
             sends,
+            routes: Arc::new(Routes::new(false)),
+            replies_said: Vec::new(),
             name,
         })
+    }
+
+    /// Returns the app's MIDI for a plugin that replies to MIDI-CI, which
+    /// opens the output that pairs with each open input, and sends each
+    /// reply there.
+    pub(crate) fn with_midi_ci(mut self) -> Midi {
+        self.routes = Arc::new(Routes::new(true));
+        self
+    }
+
+    /// Returns where the player sends the plugin's MIDI and MIDI-CI's
+    /// replies, which follow the devices as they open and close.
+    pub(crate) fn routes(&self) -> Arc<Routes> {
+        Arc::clone(&self.routes)
     }
 
     /// Opens the devices that the filters pass again for a new stream, and
@@ -141,62 +170,17 @@ impl Midi {
     /// at a time hold a device.
     pub(crate) fn streams(&mut self) -> (Option<InputsReader>, Option<OutputsWriter>) {
         self.stop();
-        let Filters {
-            inputs: takes,
-            outputs: sends,
-        } = &self.filters;
-        let mut closed = false;
-        let [none_in, none_out] = &mut self.none;
         let reader = self.takes.then(|| {
-            let (mut inputs, reader) = hapto_midi_devices::inputs(ROOM);
-            let listed = listed(
-                self.devices.all(),
-                &self.departed,
-                Direction::Input,
-                &**takes,
-            );
-            say_none(
-                self.name,
-                Direction::Input,
-                &listed,
-                none_in,
-                &mut self.lines,
-            );
-            closed |= follow(
-                self.name,
-                &listed,
-                &mut inputs,
-                &mut self.said,
-                &mut self.lines,
-            );
+            let (inputs, reader) = hapto_midi_devices::inputs(ROOM);
             self.inputs = Some(inputs);
             reader
         });
-        let writer = self.sends.then(|| {
-            let (mut outputs, writer) = hapto_midi_devices::outputs(OUT_ROOM);
-            let listed = listed(
-                self.devices.all(),
-                &self.departed,
-                Direction::Output,
-                &**sends,
-            );
-            say_none(
-                self.name,
-                Direction::Output,
-                &listed,
-                none_out,
-                &mut self.lines,
-            );
-            closed |= follow(
-                self.name,
-                &listed,
-                &mut outputs,
-                &mut self.said,
-                &mut self.lines,
-            );
+        let writer = (self.sends || self.routes.replies()).then(|| {
+            let (outputs, writer) = hapto_midi_devices::outputs(OUT_ROOM);
             self.outputs = Some(outputs);
             writer
         });
+        let closed = self.follow_all();
         self.retry.after(Instant::now(), closed);
         (reader, writer)
     }
@@ -209,6 +193,7 @@ impl Midi {
     pub(crate) fn stop(&mut self) {
         drop(self.inputs.take());
         drop(self.outputs.take());
+        self.routes.clear();
         self.dropped = None;
     }
 
@@ -259,9 +244,21 @@ impl Midi {
         if !moved {
             return false;
         }
+        let closed = self.follow_all();
+        self.retry.after(now, closed);
+        true
+    }
+
+    /// Opens the inputs and outputs that pass and aren't open, closes the
+    /// ones that no longer pass or aren't listed, and sets the routes to
+    /// match. Returns whether a device that passes is still not open.
+    ///
+    /// The inputs go first, because an output that pairs with an open input
+    /// passes for MIDI-CI's replies.
+    fn follow_all(&mut self) -> bool {
         let Filters {
             inputs: takes,
-            outputs: sends,
+            outputs: sends_to,
         } = &self.filters;
         let mut closed = false;
         let [none_in, none_out] = &mut self.none;
@@ -281,24 +278,82 @@ impl Midi {
             );
             closed |= follow(self.name, &listed, inputs, &mut self.said, &mut self.lines);
         }
+        let paired: Vec<DeviceId> = match &self.inputs {
+            Some(inputs) if self.routes.replies() => inputs
+                .devices()
+                .filter_map(|input| pair_of(input, self.devices.all(), &self.departed))
+                .map(|output| output.id().clone())
+                .collect(),
+            _ => Vec::new(),
+        };
         if let Some(outputs) = &mut self.outputs {
-            let listed = listed(
-                self.devices.all(),
-                &self.departed,
-                Direction::Output,
-                &**sends,
-            );
-            say_none(
-                self.name,
-                Direction::Output,
-                &listed,
-                none_out,
-                &mut self.lines,
-            );
+            let all = self.devices.all();
+            if self.sends {
+                let listed = listed(all, &self.departed, Direction::Output, &**sends_to);
+                say_none(
+                    self.name,
+                    Direction::Output,
+                    &listed,
+                    none_out,
+                    &mut self.lines,
+                );
+            }
+            let sends = self.sends;
+            let wanted =
+                |device: &Device| (sends && sends_to(device)) || paired.contains(device.id());
+            let listed = listed(all, &self.departed, Direction::Output, &wanted);
             closed |= follow(self.name, &listed, outputs, &mut self.said, &mut self.lines);
         }
-        self.retry.after(now, closed);
-        true
+        self.route();
+        closed
+    }
+
+    /// Sets the routes to the open devices: the plugin's own MIDI to each
+    /// open output that the filter passes, and each open input's MIDI-CI
+    /// replies to the open output that pairs with it. Adds a line for each
+    /// input whose replies now go somewhere else.
+    fn route(&mut self) {
+        let Some(outputs) = &self.outputs else {
+            self.routes.clear();
+            return;
+        };
+        let open_outputs: Vec<(OutputSlot, &Device)> = outputs
+            .devices()
+            .filter_map(|device| Some((outputs.slot(device.id())?, device)))
+            .collect();
+        let filter = &self.filters.outputs;
+        let own = open_outputs
+            .iter()
+            .filter(|(_, device)| self.sends && filter(device))
+            .map(|&(slot, _)| slot);
+        let open_inputs: Vec<(InputSlot, &Device)> = match &self.inputs {
+            Some(inputs) if self.routes.replies() => inputs
+                .devices()
+                .filter_map(|device| Some((inputs.slot(device.id())?, device)))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let paired = pairs(
+            &open_inputs,
+            &open_outputs,
+            self.devices.all(),
+            &self.departed,
+        );
+        let mut said = Vec::new();
+        for &(_, input, output) in &paired {
+            let goes_to = output.map(|(_, output)| output.name().to_owned());
+            let before = self.replies_said.iter().find(|(id, _)| id == input.id());
+            if before.is_none_or(|(_, said)| *said != goes_to) {
+                let line = replies_line(self.name, input, goes_to.as_deref());
+                self.lines.push(line);
+            }
+            said.push((input.id().clone(), goes_to));
+        }
+        let pairs = paired
+            .iter()
+            .filter_map(|&(slot, _, output)| Some((slot, output?.0)));
+        self.routes.set(own, pairs);
+        self.replies_said = said;
     }
 
     /// Returns the lines since the last call, for the app to print.
@@ -371,6 +426,58 @@ impl Midi {
     /// and opens and closes devices to match.
     pub(crate) fn refilter(&mut self) {
         self.refilter = true;
+    }
+}
+
+/// An open input, and the open output that pairs with it, if one does.
+type Pair<'a> = (InputSlot, &'a Device, Option<(OutputSlot, &'a Device)>);
+
+/// Returns each of the open `inputs` with the open output among `outputs`
+/// that pairs with it in `devices`, if one does.
+fn pairs<'a>(
+    inputs: &[(InputSlot, &'a Device)],
+    outputs: &[(OutputSlot, &'a Device)],
+    devices: &[Device],
+    departed: &[(DeviceId, Instant)],
+) -> Vec<Pair<'a>> {
+    inputs
+        .iter()
+        .map(|&(slot, input)| {
+            let output = pair_of(input, devices, departed).and_then(|output| {
+                outputs
+                    .iter()
+                    .find(|(_, open)| open.id() == output.id())
+                    .copied()
+            });
+            (slot, input, output)
+        })
+        .collect()
+}
+
+/// Returns the output that `input` pairs with in `devices`, unless it is one
+/// that left and is kept out.
+fn pair_of<'a>(
+    input: &Device,
+    devices: &'a [Device],
+    departed: &[(DeviceId, Instant)],
+) -> Option<&'a Device> {
+    input
+        .pair_in(devices)
+        .filter(|output| !departed.iter().any(|(id, _)| id == output.id()))
+}
+
+/// Returns the line that says where MIDI-CI's replies to `input` go, to the
+/// output named `output`, or nowhere.
+fn replies_line(name: &str, input: &Device, output: Option<&str>) -> String {
+    match output {
+        Some(output) => format!(
+            "{name}: MIDI-CI's replies to {} go out to {output}",
+            input.name()
+        ),
+        None => format!(
+            "{name}: MIDI-CI's replies to {} go nowhere, because no open output pairs with it",
+            input.name()
+        ),
     }
 }
 
@@ -610,8 +717,59 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
-    use super::{RETRY, Retry, Said, drop_lines, follow, listed, look_at_drops, none_passes};
+    use hapto_midi_devices::{InputSlot, OutputSlot};
+
+    use super::{
+        RETRY, Retry, Said, drop_lines, follow, listed, look_at_drops, none_passes, pairs,
+        replies_line,
+    };
     use crate::block::Dropped;
+
+    #[test]
+    fn each_open_input_pairs_with_the_open_output_of_its_port() {
+        let keys_in = Device::for_tests("Keys", Direction::Input);
+        let keys_out = Device::for_tests("Keys", Direction::Output);
+        let pads = Device::for_tests("Pads", Direction::Input);
+        let synth = Device::for_tests("Synth", Direction::Output);
+        let devices = [
+            keys_in.clone(),
+            pads.clone(),
+            keys_out.clone(),
+            synth.clone(),
+        ];
+        let input = |index| InputSlot::new(index).expect("a slot");
+        let output = |index| OutputSlot::new(index).expect("a slot");
+        let inputs = [(input(0), &keys_in), (input(1), &pads)];
+        let outputs = [(output(0), &synth), (output(2), &keys_out)];
+        let paired = pairs(&inputs, &outputs, &devices, &[]);
+        assert_eq!(
+            paired,
+            [
+                (input(0), &keys_in, Some((output(2), &keys_out))),
+                (input(1), &pads, None),
+            ],
+            "the keyboard's output, and none for the pads"
+        );
+        // An output that isn't open, or that left, pairs with nothing.
+        let closed = pairs(&inputs, &outputs[..1], &devices, &[]);
+        assert_eq!(closed[0].2, None);
+        let departed = [(keys_out.id().clone(), Instant::now())];
+        let left = pairs(&inputs, &outputs, &devices, &departed);
+        assert_eq!(left[0].2, None);
+    }
+
+    #[test]
+    fn a_line_says_where_an_inputs_replies_go_or_that_they_go_nowhere() {
+        let keys = Device::for_tests("Keys", Direction::Input);
+        assert_eq!(
+            replies_line("Piano", &keys, Some("Keys")),
+            "Piano: MIDI-CI's replies to Keys go out to Keys"
+        );
+        assert_eq!(
+            replies_line("Piano", &keys, None),
+            "Piano: MIDI-CI's replies to Keys go nowhere, because no open output pairs with it"
+        );
+    }
 
     #[test]
     fn a_direction_whose_filter_passes_no_device_says_so_and_names_them() {

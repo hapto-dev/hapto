@@ -81,6 +81,8 @@ bytemuck = { version = "1.25.2", optional = true }
 # gate.
 hapto-params.workspace = true
 hapto-testkit.workspace = true
+# The packets of the MIDI-CI messages in the tests of the app's routing.
+hapto-ump.workspace = true
 
 # The app's test ends the app on macOS as the app menu's Quit does.
 [target.'cfg(target_os = "macos")'.dev-dependencies]

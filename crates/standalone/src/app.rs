@@ -89,12 +89,15 @@ pub(crate) fn run<P: Plugin>(
         eprintln!("{line}");
     }
     // Only a plugin that takes MIDI opens the computer's inputs, and only one
-    // that sends MIDI its outputs, because WinMM, where Windows MIDI Services
-    // doesn't share the devices, lets one app at a time hold a device.
+    // that sends MIDI or replies to MIDI-CI its outputs, because WinMM, where
+    // Windows MIDI Services doesn't share the devices, lets one app at a time
+    // hold a device.
     let (takes, sends) = (P::INFO.midi_input, P::INFO.midi_output);
+    let replies = takes && P::MIDI_CI.is_some();
     let mut midi = (takes || sends)
         .then(|| Midi::new(P::INFO.name, takes, sends, filters, api))
-        .transpose()?;
+        .transpose()?
+        .map(|midi| if replies { midi.with_midi_ci() } else { midi });
     if let Some(midi) = &mut midi {
         print_lines(midi);
     }
@@ -150,8 +153,9 @@ fn check_xkbcommon_x11() -> Result<()> {
 /// first layout, and starts the output playing it.
 ///
 /// The plugin's inputs get `signal`, and its blocks get `midi`'s inputs and
-/// send to `midi`'s outputs, both opened again for the stream. A device that
-/// doesn't start leaves the plugin deactivated again.
+/// send to `midi`'s outputs, both opened again for the stream, as `midi`'s
+/// routes say. A device that doesn't start leaves the plugin deactivated
+/// again.
 ///
 /// # Errors
 ///
@@ -177,7 +181,11 @@ fn start_audio<P: Plugin>(
         Plan::new(Blocks::Device, signal),
     );
     let (reader, writer) = midi.as_deref_mut().map_or((None, None), Midi::streams);
-    let player = player.with_midi(reader).with_midi_out(writer);
+    let routes = midi.as_deref().map(Midi::routes);
+    let player = player
+        .with_midi(reader)
+        .with_midi_out(writer)
+        .with_routes(routes);
     if let Some(midi) = midi.as_deref_mut() {
         midi.watch(player.dropped());
         print_lines(midi);

@@ -62,6 +62,8 @@ pub mod gate;
 mod options;
 #[cfg(any(hapto_app, test))]
 mod page_bindings;
+#[cfg(any(hapto_app, test))]
+mod routes;
 mod routing;
 #[cfg(any(hapto_app, test))]
 mod session;
