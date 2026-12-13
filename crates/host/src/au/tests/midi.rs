@@ -7,7 +7,8 @@
 //!   and on macOS 26.3 AudioToolbox's conversion of a MIDI 2.0 host's MIDI 1.0
 //!   and its refusals of the output callbacks.
 //! - MIDI-CI's replies through a callback, and MIDI-CI in the block without
-//!   one.
+//!   one. A burst of replies and a reply longer than the exporter's budget,
+//!   which go out a budget a render, each reply that fits whole in one.
 //!
 //! The plugins, the hosts and the helpers here serve the MIDI out's tests in
 //! `midi/out.rs` too.
@@ -28,7 +29,7 @@ use super::{Effect, GLOBAL, INPUT, Player, Refused, Synth, Table, TestHost, list
 use crate::au::data::{InData, OutData};
 use crate::au::protocol::MidiProtocol;
 use crate::au::test_host::{MidiOut, MidiOutCallback};
-use crate::ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
+use crate::ci::{Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileId};
 use crate::layout::{AnyLayout, Width};
 use crate::{AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
 
@@ -436,21 +437,7 @@ fn sysex(frame: u32, data: &[u8]) -> Vec<Event> {
 /// Returns a Discovery from [`daw`], as packets of the first group at frame
 /// 0.
 fn discovery() -> Vec<Event> {
-    let message = Message::new(
-        0,
-        Address::FunctionBlock,
-        daw(),
-        Muid::BROADCAST,
-        Body::Discovery(Discovery {
-            identity: Identity::default(),
-            categories: Categories::PROFILES,
-            max_sysex: 4096,
-            output_path: 0,
-        }),
-    );
-    let mut bytes = Vec::new();
-    message.write(&mut bytes).expect("a message");
-    sysex(0, &bytes)
+    discovery_from(daw())
 }
 
 /// Returns the data of each SysEx that `packets` carry whole.
@@ -606,4 +593,243 @@ fn once_its_callbacks_are_cleared_in_the_component_midi_ci_reaches_the_processor
     assert_eq!(unit.midi_list(MidiProtocol::Midi2, &discovery()), Ok(()));
     assert!(unit.render(64, 2).is_ok());
     assert!(heard_one_sysex(), "the second Discovery, as any SysEx");
+}
+
+/// The Piano Profile, which a [`Detailed`] plugin offers.
+const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+
+/// The Piano Profile's details at target `0x40` in a [`Detailed`] plugin,
+/// whose reply takes more packets than the exporter's budget.
+fn long_details() -> Vec<u8> {
+    (0..1000_u32).map(|index| (index % 128) as u8).collect()
+}
+
+/// An [`Identified`] instrument that offers the Piano Profile on its function
+/// block, with long details.
+struct Detailed {
+    parts: Parts,
+}
+
+impl Plugin for Detailed {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Detailed",
+        id: "dev.hapto.au.detailed",
+        au_codes: AuCodes {
+            subtype: *b"dtld",
+            manufacturer: *b"Hapt",
+        },
+        ..Identified::INFO
+    };
+    const MIDI_CI: Option<Identity> = Identified::MIDI_CI;
+    type Params = Table;
+    type Processor = Player;
+
+    fn new(_: Table, parts: Parts) -> Self {
+        seen(|seen| *seen = super::Seen::default());
+        Detailed { parts }
+    }
+
+    fn activate(&mut self, setup: &ProcessSetup) -> Player {
+        Player::new(&self.parts, setup)
+    }
+
+    fn profiles(&self, offers: &mut Vec<Offer>) {
+        offers.push(Offer::function_block(PIANO, true));
+    }
+
+    fn profile_details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
+        let ours = offer.profile == PIANO && target == 0x40;
+        if ours {
+            reply.extend(long_details());
+        }
+        ours
+    }
+}
+
+/// The hosts of the budget's tests: a host's protocol, the callback that it
+/// sets, and whether it sets it in the component itself, past AudioToolbox.
+const REPLYING: [(Option<MidiProtocol>, MidiOutCallback, bool); 4] = [
+    (Some(MidiProtocol::Midi2), MidiOutCallback::EventList, false),
+    (Some(MidiProtocol::Midi1), MidiOutCallback::EventList, false),
+    (None, MidiOutCallback::PacketList, false),
+    (None, MidiOutCallback::PacketList, true),
+];
+
+/// Opens an instance of `P` for a host of `protocol` that sets `callback`,
+/// through AudioToolbox or `in_component`, and initializes it.
+fn replying<P: Plugin>(
+    (protocol, callback, in_component): (Option<MidiProtocol>, MidiOutCallback, bool),
+) -> TestHost<P> {
+    let unit = TestHost::<P>::new();
+    if let Some(protocol) = protocol {
+        assert_eq!(unit.set_host_protocol(protocol), Ok(()));
+    }
+    if in_component {
+        assert_eq!(unit.set_midi_out_in_component(callback, true), Ok(()));
+    } else {
+        assert_eq!(unit.record_midi_out(callback), Ok(()));
+    }
+    assert_eq!(unit.initialize(), Ok(()));
+    unit
+}
+
+/// Returns the packets of `message` on the first group at frame 0.
+fn message_packets(message: &Message<'_>) -> Vec<Event> {
+    let mut bytes = Vec::new();
+    message.write(&mut bytes).expect("a message");
+    sysex(0, &bytes)
+}
+
+/// Returns a Discovery from the initiator whose MUID is `from`, as packets
+/// of the first group at frame 0.
+fn discovery_from(from: Muid) -> Vec<Event> {
+    message_packets(&Message::new(
+        0,
+        Address::FunctionBlock,
+        from,
+        Muid::BROADCAST,
+        Body::Discovery(Discovery {
+            identity: Identity::default(),
+            categories: Categories::PROFILES,
+            max_sysex: 4096,
+            output_path: 0,
+        }),
+    ))
+}
+
+/// Renders `count` times, and returns what each render sent.
+fn renders<P: Plugin>(unit: &TestHost<P>, count: usize) -> Vec<Vec<MidiOut>> {
+    (0..count)
+        .map(|_| {
+            assert!(unit.render(64, 2).is_ok());
+            unit.midi_out()
+        })
+        .collect()
+}
+
+/// Returns how many SysEx7 packets the event lists in `out` hold.
+fn sysex7_packets(out: &[MidiOut]) -> usize {
+    out.iter()
+        .map(|out| match out {
+            MidiOut::EventList { events, .. } => events
+                .iter()
+                .filter(|event| event.sysex7().is_some())
+                .count(),
+            MidiOut::PacketList { .. } => 0,
+        })
+        .sum()
+}
+
+/// Returns the data of each SysEx that `out` carries whole, joined across
+/// its lists and their packets, each checked to go out at frame 0. Its event
+/// lists are in `protocol`.
+fn sysex_out(out: &[MidiOut], protocol: MidiProtocol) -> Vec<Vec<u8>> {
+    match out.first() {
+        Some(MidiOut::EventList { .. }) => {
+            let sent = ump_out(out, protocol);
+            assert!(sent.iter().all(|&(frame, _)| frame == 0), "at frame 0");
+            joined(&sent)
+        }
+        Some(MidiOut::PacketList { .. }) => {
+            let sent = bytes_out(out);
+            assert!(sent.iter().all(|&(frame, _)| frame == 0), "at frame 0");
+            let mut whole = Vec::new();
+            let mut under_way: Option<Vec<u8>> = None;
+            for &byte in sent.iter().flat_map(|(_, bytes)| bytes) {
+                match byte {
+                    0xF0 => under_way = Some(Vec::new()),
+                    0xF7 => whole.extend(under_way.take()),
+                    _ => under_way.iter_mut().for_each(|data| data.push(byte)),
+                }
+            }
+            whole
+        }
+        None => Vec::new(),
+    }
+}
+
+#[test]
+fn a_burst_of_replies_goes_out_96_packets_a_render_and_each_reply_whole_in_one() {
+    let initiators: Vec<Muid> = (1..=30)
+        .map(|index| Muid::new(0x0A1B_2C00 + index).expect("28 bits"))
+        .collect();
+    let burst: Vec<Event> = initiators
+        .iter()
+        .copied()
+        .flat_map(discovery_from)
+        .collect();
+    for case in REPLYING {
+        let unit = replying::<Identified>(case);
+        let protocol = case.0.unwrap_or(MidiProtocol::Midi1);
+        assert_eq!(unit.midi_list(protocol, &burst), Ok(()));
+        assert!(unit.render(64, 2).is_ok());
+        unit.tick();
+        let renders = renders(&unit, 3);
+        // Sixteen Replies to Discovery, of six packets each, fill the budget,
+        // and the next render sends the other 14.
+        let replies: Vec<Vec<Vec<u8>>> =
+            renders.iter().map(|out| sysex_out(out, protocol)).collect();
+        let counts: Vec<usize> = replies.iter().map(Vec::len).collect();
+        assert_eq!(counts, [16, 14, 0], "{case:?}");
+        if case.1 == MidiOutCallback::EventList {
+            let packets: Vec<usize> = renders.iter().map(|out| sysex7_packets(out)).collect();
+            assert_eq!(packets, [96, 84, 0], "{case:?}");
+        }
+        let destinations: Vec<Muid> = replies
+            .iter()
+            .flatten()
+            .map(|reply| Message::read(0, reply).expect("a reply").destination)
+            .collect();
+        assert_eq!(destinations, initiators, "{case:?}");
+        assert_eq!(unit.midi_out_lost(), 0, "{case:?}");
+    }
+}
+
+#[test]
+fn a_reply_longer_than_the_budget_goes_out_over_two_renders_and_reads_back_whole() {
+    let data = long_details();
+    let details = Body::DetailsReply {
+        profile: PIANO,
+        target: 0x40,
+        data: &data,
+    };
+    for case in REPLYING {
+        let unit = replying::<Detailed>(case);
+        let protocol = case.0.unwrap_or(MidiProtocol::Midi1);
+        assert_eq!(unit.midi_list(protocol, &discovery()), Ok(()));
+        assert!(unit.render(64, 2).is_ok());
+        unit.tick();
+        assert!(unit.render(64, 2).is_ok());
+        let muid = sysex_out(&unit.midi_out(), protocol)
+            .iter()
+            .find_map(|reply| {
+                let reply = Message::read(0, reply).ok()?;
+                matches!(reply.body, Body::DiscoveryReply { .. }).then_some(reply.source)
+            })
+            .expect("a Reply to Discovery");
+        let inquiry = Body::DetailsInquiry {
+            profile: PIANO,
+            target: 0x40,
+        };
+        let inquiry = Message::new(0, Address::FunctionBlock, daw(), muid, inquiry);
+        assert_eq!(unit.midi_list(protocol, &message_packets(&inquiry)), Ok(()));
+        assert!(unit.render(64, 2).is_ok());
+        unit.tick();
+        let renders = renders(&unit, 3);
+        if case.1 == MidiOutCallback::EventList {
+            let reply = Message::new(0, Address::FunctionBlock, muid, daw(), details);
+            let length = message_packets(&reply).len();
+            let packets: Vec<usize> = renders.iter().map(|out| sysex7_packets(out)).collect();
+            assert_eq!(packets, [96, length - 96, 0], "{case:?}");
+        }
+        let replies = sysex_out(&renders.concat(), protocol);
+        assert_eq!(replies.len(), 1, "{case:?}");
+        let reply = Message::read(0, &replies[0]).expect("a reply");
+        assert_eq!(
+            (reply.destination, reply.body),
+            (daw(), details),
+            "{case:?}"
+        );
+        assert_eq!(unit.midi_out_lost(), 0, "{case:?}");
+    }
 }

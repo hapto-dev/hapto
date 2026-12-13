@@ -251,6 +251,14 @@ pub(crate) trait HostLink: Clone + 'static {
     /// second responder, with a MUID of its own, on its port.
     const ANSWERS_MIDI_CI: bool;
 
+    /// The most packets of MIDI-CI's replies that the engine sends in one
+    /// block, or `None` for no limit, as
+    /// [`CiQueues::send_replies`](midi_ci::CiQueues::send_replies) sends them.
+    /// Only the Audio Units exporter sets one, because its host drops MIDI
+    /// past a fixed amount in each render, so the other shells keep this
+    /// default.
+    const MIDI_CI_REPLY_BUDGET: Option<NonZeroUsize> = None;
+
     /// Tells the host of one edit.
     fn tell(&self, set: &ParamSet, event: HostEvent);
 
@@ -702,7 +710,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let answers = Answers::new(layout, &plugin);
         let mut played = played_room::<P, H>();
         read_articulations(&plugin, &mut played);
-        let ci = CiQueues::of::<P>(H::ANSWERS_MIDI_CI).map(Arc::new);
+        let ci = CiQueues::of::<P>(H::ANSWERS_MIDI_CI, H::MIDI_CI_REPLY_BUDGET).map(Arc::new);
         let ci_main = ci.as_deref().map(|queues| CiMain::new(&plugin, queues));
         let profiles = match &ci_main {
             Some(ci) if H::READS_PROFILES => ci.listed().to_vec(),
@@ -1195,7 +1203,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 
     /// Returns how many packets a block's MIDI out holds at most: the
     /// processor's room, which `ProcessSetup::max_out_events` gives it, and
-    /// the room for MIDI-CI's replies where the shell may reply in-band.
+    /// the room for MIDI-CI's replies where the shell may reply in-band, as
+    /// [`out_room`](process::out_room) says.
     #[cfg(hapto_au)]
     pub(crate) fn midi_out_room(&self) -> usize {
         process::out_room(events_room(P::INFO.midi_output), self.ci.as_deref())

@@ -12,7 +12,9 @@
 //! - **Replies.** The main thread joins the packets at the tick, passes each
 //!   message to the responder, and pushes each reply whole to
 //!   [`CiQueues::replies`]. The next block sends them at frame 0, ahead of
-//!   the plugin's own MIDI, in room of their own.
+//!   the plugin's own MIDI, in room of their own. Under the shell's budget,
+//!   it sends some of them and the blocks after it send the rest
+//!   ([`CiQueues::send_replies`]).
 //! - **Changes.** After the responder, the main thread reads the plugin's
 //!   profiles again and pushes each offer that turned on or off, or changed
 //!   its channels, to [`CiQueues::changes`]. The next block passes each to
@@ -33,8 +35,8 @@
 //! start, so the responder never reads a message with a packet missing. An
 //! initiator that gets no reply can send its message again. A change that
 //! doesn't fit waits on the main thread, which sends it again at the next
-//! tick. A reply is never larger than [`MAX_SYSEX`], so one fits the queue
-//! whenever the blocks drain it.
+//! tick. A reply is never larger than [`MAX_SYSEX`], so one fits the empty
+//! queue, but one that doesn't fit behind the replies that wait is lost.
 //!
 //! A block that took MIDI-CI, or whose replies haven't all gone out yet,
 //! returns [`Status::Continue`], so a host that stops calling a plugin that
@@ -52,6 +54,7 @@
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use hapto_ci::{Address, Config, Device, Muid, Offer, ProfileChange, ProfileId, Responder};
@@ -62,7 +65,7 @@ use crate::{Plugin, Status};
 
 /// The packets that each queue of MIDI-CI SysEx holds, 6 bytes each, so
 /// room for a message of [`MAX_SYSEX`] bytes and more. A block's MIDI out
-/// keeps this much room for the replies.
+/// keeps this much room for the replies when its shell sets no budget.
 pub(super) const ROOM: usize = 1024;
 
 /// The changes that wait for the next block.
@@ -88,19 +91,36 @@ pub(crate) enum To {
 }
 
 impl To {
-    /// Returns the destination as the `offset` of a packet in a queue. A
-    /// MIDI-CI packet in a queue has no frame, so the field is free.
+    /// Returns the destination as the low half of the `offset` of a packet in
+    /// a queue. A MIDI-CI packet in a queue has no frame, so the field is
+    /// free, and a reply's packet keeps its high half for [`reply_offset`].
     fn offset(self) -> u32 {
         match self {
             To::Port(port) => u32::from(port),
-            To::Every => u32::MAX,
+            To::Every => u32::from(u16::MAX),
         }
     }
 
-    /// Returns the destination that [`offset`](Self::offset) wrote.
+    /// Returns the destination that [`offset`](Self::offset) wrote in the low
+    /// half of `offset`.
     fn from_offset(offset: u32) -> To {
-        u8::try_from(offset).map_or(To::Every, To::Port)
+        u8::try_from(offset & u32::from(u16::MAX)).map_or(To::Every, To::Port)
     }
+}
+
+/// Returns the `offset` of a reply's packet in the replies' queue: `to` in
+/// the low half, as [`To::offset`] writes it, and in the high half `rest`,
+/// how many packets of the reply are left from this one, itself included.
+/// A reply of [`MAX_SYSEX`] bytes takes far fewer packets than the high half
+/// holds.
+fn reply_offset(to: To, rest: u32) -> u32 {
+    to.offset() | rest.min(u32::from(u16::MAX)) << 16
+}
+
+/// Returns how many packets of its reply are left from the packet whose
+/// `offset` [`reply_offset`] wrote, that packet included.
+fn rest_of_reply(offset: u32) -> usize {
+    usize::try_from(offset >> 16).unwrap_or(usize::MAX)
 }
 
 /// The port of each packet that a block reads, and the destination of each
@@ -139,13 +159,20 @@ pub(super) fn tag(ports: &mut Vec<u8>, port: u8, count: usize) {
 /// The queues between the threads, which the engine keeps for a plugin that
 /// names a MIDI-CI identity and takes MIDI.
 pub(crate) struct CiQueues {
-    /// Whether the plugin's shell may reply in-band, which the C interface's
-    /// and the Audio Units exporter's do.
+    /// Whether the plugin's shell may reply in-band, which the C interface's,
+    /// the standalone exporter's and the Audio Units exporter's do.
     answers: bool,
     /// Whether the last block's host passed MIDI-CI's SysEx and sent the
     /// replies on, which the shell says for each block.
     in_band: AtomicBool,
+    /// The most packets of replies that one block sends, from the shell's
+    /// [`HostLink::MIDI_CI_REPLY_BUDGET`](super::HostLink::MIDI_CI_REPLY_BUDGET).
+    budget: Option<NonZeroUsize>,
     pub(super) inbox: Queue<ROOM>,
+    /// The packets of the replies, each reply's pushed whole. They go out at
+    /// frame 0, so each packet's offset holds its destination and how many
+    /// packets of its reply are left from it, itself included
+    /// ([`reply_offset`]), for [`send_replies`](Self::send_replies) to read.
     pub(super) replies: Queue<ROOM>,
     pub(super) changes: Queue<CHANGES>,
     /// The packets that blocks have pushed to the inbox. Only the audio
@@ -169,11 +196,13 @@ pub(crate) const fn takes_part_in_midi_ci<P: Plugin>() -> bool {
 
 impl CiQueues {
     /// Returns the queues of plugin `P`, or `None` when it takes no part in
-    /// MIDI-CI. `answers` is whether its shell may reply in-band.
-    pub(super) fn of<P: Plugin>(answers: bool) -> Option<CiQueues> {
+    /// MIDI-CI. `answers` is whether its shell may reply in-band, and
+    /// `budget` the most packets of replies that one block sends.
+    pub(super) fn of<P: Plugin>(answers: bool, budget: Option<NonZeroUsize>) -> Option<CiQueues> {
         takes_part_in_midi_ci::<P>().then(|| CiQueues {
             answers,
             in_band: AtomicBool::new(false),
+            budget,
             inbox: Queue::new(),
             replies: Queue::new(),
             changes: Queue::new(),
@@ -184,10 +213,20 @@ impl CiQueues {
         })
     }
 
-    /// Returns whether the plugin's shell may reply in-band, so that the
-    /// block keeps room for the replies.
+    /// Returns whether the plugin's shell may reply in-band.
     pub(super) fn answers(&self) -> bool {
         self.answers
+    }
+
+    /// Returns the room that a block's MIDI out keeps for the replies, which
+    /// is the most that one block sends, or 0 when the shell may not reply
+    /// in-band.
+    pub(super) fn reply_room(&self) -> usize {
+        match self.budget {
+            _ if !self.answers => 0,
+            Some(budget) => budget.get().min(ROOM),
+            None => ROOM,
+        }
     }
 
     /// Sets whether this block's host passes MIDI-CI's SysEx and sends the
@@ -219,19 +258,45 @@ impl CiQueues {
     /// Moves the replies that wait into `out` at frame 0, and their
     /// destinations into `to`, as far as its room allows, and returns how
     /// many packets they take. Thread: audio.
+    ///
+    /// With a budget, the block sends at most that many packets, and the
+    /// rest wait for the next block:
+    ///
+    /// - A reply that doesn't fit what is left of the budget waits whole.
+    ///   So no reply that fits the budget spans blocks, and the plugin's own
+    ///   MIDI on the replies' group never lands inside one, which would end
+    ///   it at a receiver that joins SysEx as [`SysExJoin`] does.
+    /// - A block that starts with a reply longer than the budget, or with the
+    ///   rest of one, sends as much of it as the budget allows, because a
+    ///   SysEx7 message may span blocks.
     pub(super) fn send_replies(&self, out: &mut EventList, to: &mut Vec<To>) -> usize {
-        let mut count = 0_u32;
+        let budget = self.budget.map_or(usize::MAX, NonZeroUsize::get);
+        let mut count = 0_usize;
         to.clear();
-        self.replies.drain(|packet| {
-            out.push(Event::new(0, packet.words));
-            if to.len() < to.capacity() {
-                to.push(To::from_offset(packet.offset));
-            }
-            count = count.wrapping_add(1);
-        });
+        // Whether the next packet starts a reply, or the rest of one.
+        let mut starts = true;
+        self.replies.drain_while(
+            |packet| {
+                let left = budget.saturating_sub(count);
+                let rest = rest_of_reply(packet.offset);
+                let wanted = left > 0 && (count == 0 || !starts || rest <= left);
+                if wanted {
+                    count = count.saturating_add(1);
+                    starts = rest <= 1;
+                }
+                wanted
+            },
+            |packet| {
+                out.push(Event::new(0, packet.words));
+                if to.len() < to.capacity() {
+                    to.push(To::from_offset(packet.offset));
+                }
+            },
+        );
         let sent = self.sent.load(Ordering::Relaxed);
-        self.sent.store(sent.wrapping_add(count), Ordering::Relaxed);
-        count as usize
+        let added = u32::try_from(count).unwrap_or(u32::MAX);
+        self.sent.store(sent.wrapping_add(added), Ordering::Relaxed);
+        count
     }
 
     /// Returns `status`, or [`Status::Continue`] while MIDI-CI that a block
@@ -249,9 +314,10 @@ impl CiQueues {
     }
 
     /// Drops the changes that wait for the next block, as an activation
-    /// builds a new processor from the plugin's state. The replies stay,
-    /// because they are for MIDI-CI's peers. The caller holds the audio
-    /// slot, so no block drains the queue meanwhile.
+    /// builds a new processor from the plugin's state. The replies stay, the
+    /// rest of one that a block sent in part included, because they are for
+    /// MIDI-CI's peers. The caller holds the audio slot, so no block drains
+    /// the queue meanwhile.
     pub(super) fn clear_changes(&self) {
         self.changes.clear();
     }
@@ -262,6 +328,7 @@ impl std::fmt::Debug for CiQueues {
         f.debug_struct("CiQueues")
             .field("answers", &self.answers)
             .field("in_band", &self.in_band)
+            .field("budget", &self.budget)
             .finish_non_exhaustive()
     }
 }
@@ -447,13 +514,20 @@ fn pass_changes(offers: &[Offer], fresh: &mut Vec<Offer>, changes: &Queue<CHANGE
 
 /// Pushes the reply `bytes` on `group` for `to` to the replies' queue as
 /// SysEx7 packets, whole or not at all, building them in `packets`, and
-/// counts them.
+/// counts them. Each packet's offset holds `to` and how many of the reply's
+/// packets are left from it, itself included ([`reply_offset`]).
 fn push_reply(queues: &CiQueues, packets: &mut Vec<Timed>, group: u8, bytes: &[u8], to: To) {
     packets.clear();
-    let offset = to.offset();
-    SysEx7::packets(group, bytes, |words| packets.push(Timed { offset, words }));
-    // A reply fits the queue's room whenever the blocks drain it, so it is
-    // lost only while no block runs, and the initiator can send again.
+    SysEx7::packets(group, bytes, |words| {
+        packets.push(Timed { offset: 0, words })
+    });
+    let length = u32::try_from(packets.len()).unwrap_or(u32::MAX);
+    for (packet, rest) in packets.iter_mut().zip((1..=length).rev()) {
+        packet.offset = reply_offset(to, rest);
+    }
+    // A reply always fits the empty queue, so it is lost only when the
+    // replies before it, which the blocks may send a budget at a time, leave
+    // too little room, or while no block runs. The initiator can send again.
     if queues.replies.push_whole(packets) {
         let count = u32::try_from(packets.len()).unwrap_or(u32::MAX);
         queues.pushed.fetch_add(count, Ordering::Release);

@@ -16,7 +16,8 @@
 //!   with the host's MIDI and parameter writes between renders, and renders
 //!   that send the plugin's MIDI out through each of the host's output
 //!   callbacks: a few messages, lists that fill, the longest SysEx, and
-//!   MIDI-CI's replies.
+//!   MIDI-CI's replies, one alone and a burst that the exporter's budget
+//!   spreads over two renders.
 //! - A processor's take of a value that the plugin handed it.
 //! - A plugin's idle tick when nothing changed, which every instance runs
 //!   about 60 times a second, and the quiet ticks of a burst that the host
@@ -1648,11 +1649,17 @@ mod audio_units {
 
     /// Returns a Discovery, as packets of the first group at frame 0.
     fn discovery() -> Vec<Event> {
+        discovery_from(0x0A1B2C3)
+    }
+
+    /// Returns a Discovery from the initiator whose MUID is `from`, as
+    /// packets of the first group at frame 0.
+    fn discovery_from(from: u32) -> Vec<Event> {
         use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
         let message = Message::new(
             0,
             Address::FunctionBlock,
-            Muid::new(0x0A1B2C3).expect("28 bits"),
+            Muid::new(from).expect("28 bits"),
             Muid::BROADCAST,
             Body::Discovery(Discovery {
                 identity: Identity::default(),
@@ -1694,6 +1701,45 @@ mod audio_units {
                 assert_eq!(host.render_into(&mut output, 512), Ok(()));
             });
             assert_eq!(notes_and_sysex(&host.midi_out()), (0, 1), "{case:?}");
+            assert_eq!(host.faults(), 0);
+        }
+    }
+
+    #[test]
+    fn renders_that_send_a_burst_of_replies_a_budget_at_a_time_do_not_allocate() {
+        let burst: Vec<Event> = (1..=30)
+            .flat_map(|index| discovery_from(0x0A1B_2C00 + index))
+            .collect();
+        for case in [HOSTS[0], HOSTS[4], HOSTS[5]] {
+            let host = host::<Identified>(case);
+            let mut output = Output::new(2, 512);
+            let protocol = case.0.unwrap_or(MidiProtocol::Midi1);
+            // A first round outside the gate, as above.
+            assert_eq!(host.initialize(), Ok(()));
+            assert_eq!(host.midi_list(protocol, &burst), Ok(()));
+            assert_eq!(host.render_into(&mut output, 512), Ok(()));
+            host.tick();
+            for _ in 0..2 {
+                assert_eq!(host.render_into(&mut output, 512), Ok(()));
+            }
+            assert_eq!(notes_and_sysex(&host.midi_out()), (0, 30), "{case:?}");
+            assert_eq!(host.uninitialize(), Ok(()));
+            assert_eq!(host.initialize(), Ok(()));
+            assert_eq!(host.midi_list(protocol, &burst), Ok(()));
+            assert_no_allocations("the render that takes 30 Discoveries", || {
+                assert_eq!(host.render_into(&mut output, 512), Ok(()));
+            });
+            host.tick();
+            // Each render sends what fits the budget, 16 replies of six
+            // packets, and leaves the rest for the next.
+            let mut sent = Vec::new();
+            for _ in 0..2 {
+                assert_no_allocations("a render that sends replies and leaves some", || {
+                    assert_eq!(host.render_into(&mut output, 512), Ok(()));
+                });
+                sent.push(notes_and_sysex(&host.midi_out()));
+            }
+            assert_eq!(sent, [(0, 16), (0, 14)], "{case:?}");
             assert_eq!(host.faults(), 0);
         }
     }
