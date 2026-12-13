@@ -8838,7 +8838,7 @@ because MIDI-CI gives each its own MUID, and nothing joins them yet.
 Open: whether a profile's receiver logic, such as a piano's, moves into a crate
 of Hapto's own once a second plugin needs it.
 
-To confirm:
+To confirm, each chosen by one owner:
 
 - the responder, the initiator and the conformance suite in the one core crate
 - one responder for each function block, behind a `Device` trait whose offers

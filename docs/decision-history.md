@@ -3328,6 +3328,10 @@ The audit found, and these changes followed:
   Speaker's ID, and the MIDI probe built the orchestral ID by hand. Both use
   the modules' IDs now.
 
+Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
+those that the profile modules added and those chosen in their audit included,
+and the other has not confirmed them.
+
 ### D147. The profiles a plugin offers
 
 [The decision](decisions.md#d147-the-profiles-a-plugin-offers)
