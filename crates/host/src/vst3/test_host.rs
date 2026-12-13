@@ -16,28 +16,27 @@ use ::vst3::Steinberg::Vst::NoteOnOrchestralArticulation::{
     ClassificationVariations, IInfo, IInfoTrait, Variations,
 };
 use ::vst3::Steinberg::Vst::{
-    AudioBusBuffers, AudioBusBuffers__type0, BusDirection, BusDirections, BusDirections_,
-    DataEvent, Event, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler,
-    IComponentHandler2, IComponentHandler2Trait, IComponentHandlerTrait, IComponentTrait,
-    IEditController, IEditControllerTrait, IEventList, IEventListTrait, IMidiMapping,
-    IMidiMapping2, IMidiMapping2Trait, IMidiMappingTrait, IParamValueQueue, IParamValueQueueTrait,
-    IParameterChanges, IParameterChangesTrait, LegacyMIDICCOutEvent, MediaTypes_, Midi2Controller,
+    AudioBusBuffers, AudioBusBuffers__type0, BusDirection, BusDirections_, DataEvent, Event,
+    IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandler2,
+    IComponentHandler2Trait, IComponentHandlerTrait, IComponentTrait, IEditController,
+    IEditControllerTrait, IEventList, IEventListTrait, IMidiMapping, IMidiMappingTrait,
+    IParamValueQueue, IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait,
+    LegacyMIDICCOutEvent, MediaTypes_, NoteExpressionIntValueEvent, NoteExpressionValueEvent,
+    NoteOffEvent, NoteOnEvent, ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_,
+    PolyPressureEvent, ProcessData, ProcessModes_, ProcessSetup as VstSetup, SpeakerArr,
+    SpeakerArrangement, String128, SymbolicSampleSizes_,
+};
+#[cfg(test)]
+use ::vst3::Steinberg::Vst::{
+    BusDirections, IMidiLearn2, IMidiLearn2Trait, IMidiMapping2, IMidiMapping2Trait,
+    Midi1ControllerParamIDAssignment, Midi1ControllerParamIDAssignmentList, Midi2Controller,
     Midi2ControllerParamIDAssignment, Midi2ControllerParamIDAssignmentList,
-    NoteExpressionIntValueEvent, NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent, ParamID,
-    ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_, PolyPressureEvent, ProcessData,
-    ProcessModes_, ProcessSetup as VstSetup, SpeakerArr, SpeakerArrangement, String128,
-    SymbolicSampleSizes_,
 };
 #[cfg(test)]
 use ::vst3::Steinberg::Vst::{BusInfo, BusType, MediaType};
 use ::vst3::Steinberg::Vst::{
     IComponentHandler3, IComponentHandler3Trait, IContextMenu, IContextMenuItem,
     IContextMenuTarget, IContextMenuTargetTrait, IContextMenuTrait,
-};
-#[cfg(test)]
-use ::vst3::Steinberg::Vst::{
-    IMidiLearn2, IMidiLearn2Trait, Midi1ControllerParamIDAssignment,
-    Midi1ControllerParamIDAssignmentList,
 };
 #[cfg(test)]
 use ::vst3::Steinberg::Vst::{
@@ -1021,9 +1020,9 @@ impl<P: Plugin> TestHost<P> {
     }
 
     /// Returns the assignable controllers in `IMidiMapping2`'s list of
-    /// MIDI 2.0 controllers in `direction`, read as a host reads it: each
-    /// proxy's id, channel and controller, numbered bank × 128 + index.
-    /// [`midi2_registered`](Self::midi2_registered) returns the rest.
+    /// MIDI 2.0 controllers in `direction`, read as a host reads it, each as
+    /// its proxy's id, its channel and its controller, numbered bank × 128 +
+    /// index. [`midi2_registered`](Self::midi2_registered) returns the rest.
     #[cfg(test)]
     pub(crate) fn midi2_mappings(&self, direction: BusDirections) -> Vec<(u32, u8, u16)> {
         self.midi2_assignments(direction)
@@ -1040,6 +1039,7 @@ impl<P: Plugin> TestHost<P> {
     /// Returns the registered controllers in `IMidiMapping2`'s list of
     /// MIDI 2.0 controllers in `direction`, read as a host reads it, in the
     /// list's order.
+    #[cfg(test)]
     pub(crate) fn midi2_registered(&self, direction: BusDirections) -> Vec<Registered> {
         self.midi2_assignments(direction)
             .iter()
@@ -1066,6 +1066,7 @@ impl<P: Plugin> TestHost<P> {
 
     /// Returns `IMidiMapping2`'s list of MIDI 2.0 controllers in `direction`,
     /// read as a host reads it.
+    #[cfg(test)]
     fn midi2_assignments(&self, direction: BusDirections) -> Vec<Midi2ControllerParamIDAssignment> {
         let Some(mapping) = self.controller.cast::<IMidiMapping2>() else {
             return Vec::new();
@@ -1373,7 +1374,7 @@ impl<P: Plugin> TestHost<P> {
                 P::INFO.midi_groups,
                 P::INFO.note_controllers,
                 |channel, controller| self.midi_mapping(channel, controller),
-                self.midi2_registered(BusDirections_::kInput),
+                P::INFO.registered_controllers,
             ),
             host: PhantomData,
         }
@@ -1849,9 +1850,11 @@ impl AudioSide<'_> {
     /// the proxies that [`TestHost::midi_mapping`] returns, and into points
     /// on the parameters that the plugin's
     /// [`registered_controllers`](crate::PluginInfo::registered_controllers)
-    /// are tied to. It turns the plugin's events back into packets as Hapto's
-    /// VST3 exporter reads a host's. The test host's module docs say what
-    /// each message becomes.
+    /// are tied to. The test host takes those controllers from the plugin's
+    /// info, as the exporter lists them, so making an audio side calls
+    /// nothing of the plugin's. It turns the plugin's events back into
+    /// packets as Hapto's VST3 exporter reads a host's. The test host's module
+    /// docs say what each message becomes.
     ///
     /// Returns how many of `midi`'s packets reached the plugin in no form,
     /// because VST3 has none for them, the plugin maps no proxy to their
@@ -2829,6 +2832,7 @@ impl IBStreamTrait for Stream {
 
 /// A registered controller that `IMidiMapping2` maps to one of the plugin's
 /// parameters on one channel of one event bus.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Registered {
     /// The event bus, which carries the group of the same number.
@@ -2845,12 +2849,14 @@ pub(crate) struct Registered {
 
 /// Returns whether `controller` is a registered one, which bit 7 of its
 /// first byte marks.
+#[cfg(test)]
 fn is_registered(controller: Midi2Controller) -> bool {
     controller.byte1 & 0x80 != 0
 }
 
 /// A blank MIDI 2.0 assignment, as a host's list holds before the plugin
 /// fills it.
+#[cfg(test)]
 fn blank_midi2() -> Midi2ControllerParamIDAssignment {
     Midi2ControllerParamIDAssignment {
         pId: 0,

@@ -1,14 +1,17 @@
 //! Tests of what the VST3 test host makes of MIDI for a plugin: notes as
 //! events, controllers as points on the plugin's proxies, a registered
-//! controller that the plugin maps as points on its parameter, SysEx as data
-//! events, and a count of what VST3 has no event for.
+//! controller that the plugin ties to a parameter as points on it, SysEx as
+//! data events, and a count of what VST3 has no event for.
 
+use hapto_params::host_id;
+use hapto_ump::scale::unit_of_32;
 use hapto_ump::{
     Attribute, Bank, ChannelMessage, ChannelVoice, Event, Midi1Message, Midi1Voice, Origin, SysEx7,
 };
 
-use super::super::{BusEvent, EVENTS, POINTS, QUEUES, Registered};
+use super::super::{BusEvent, EVENTS, POINTS, QUEUES};
 use super::HostMidi;
+use crate::RegisteredController;
 use crate::engine::SYSEX_BYTES;
 
 /// The proxy id that the tests' plugin maps to `channel`'s `controller`.
@@ -22,7 +25,7 @@ fn translation() -> HostMidi {
         1,
         &[],
         |channel, controller| Some(proxy(channel, controller)),
-        Vec::new(),
+        &[],
     )
 }
 
@@ -364,48 +367,93 @@ fn an_rpn_and_an_nrpn_reach_the_proxies_of_the_four_controllers_that_carry_them(
     assert_eq!(points.len(), 8);
 }
 
-#[test]
-fn a_registered_controller_that_the_plugin_maps_moves_its_parameter_with_all_32_bits() {
-    // The plugin maps registered controller 0x3D:0 on channel 2 of the first
-    // bus to parameter 7, and the second bus's to parameter 8.
-    let mapped = [0, 1].map(|bus| Registered {
-        bus,
-        channel: 2,
-        bank: 0x3D,
-        index: 0,
-        id: 7 + u32::try_from(bus).expect("small"),
-    });
-    let mut host = HostMidi::new(
+/// The registered controllers that the tests' plugin ties to its
+/// parameters: four that differ in their bank or their index alone.
+const TIED: &[RegisteredController] = &[
+    RegisteredController::new(0x3D, 2, "gain"),
+    RegisteredController::new(0, 1, "fine"),
+    RegisteredController::new(0x3D, 0, "azimuth"),
+    RegisteredController::new(0x3D, 1, "elevation"),
+];
+
+/// The translation for a plugin that maps a proxy to each controller and
+/// ties [`TIED`] to its parameters.
+fn tied_translation() -> HostMidi {
+    HostMidi::new(
         1,
         &[],
         |channel, controller| Some(proxy(channel, controller)),
-        mapped.to_vec(),
-    );
-    let azimuth = |value| ChannelMessage::RegisteredController {
-        bank: 0x3D,
-        index: 0,
-        value,
-    };
-    let as_midi_1 = Event {
-        origin: Origin::Midi1,
-        ..midi2(3, 2, azimuth(0x8000_0000))
-    };
+        TIED,
+    )
+}
+
+/// Registered controller `index` of `bank` at `value`.
+fn registered(bank: u8, index: u8, value: u32) -> ChannelMessage {
+    ChannelMessage::RegisteredController { bank, index, value }
+}
+
+#[test]
+fn a_registered_controller_that_the_plugin_ties_moves_its_parameter_with_all_32_bits() {
+    let mut host = tied_translation();
+    // Each on its own channel, since every channel lists them all.
     let midi = [
-        midi2(1, 2, azimuth(0x0FA2_3E89)),
-        // On a channel that the plugin doesn't map it on, and sent as
-        // MIDI 1.0, it goes to the proxies as an RPN.
-        midi2(2, 5, azimuth(0)),
-        as_midi_1,
+        midi2(1, 2, registered(0x3D, 0, 0x0FA2_3E89)),
+        midi2(2, 5, registered(0, 1, 0x1000_0000)),
+        midi2(3, 9, registered(0x3D, 1, 0x2000_0000)),
+        midi2(4, 15, registered(0x3D, 2, 0x3000_0000)),
     ];
     let (events, queues, dropped) = play(&mut host, &midi, &[]);
     assert!(events.is_empty(), "{events:?}");
     assert_eq!(dropped, 0);
-    let unit = f64::from(0x0FA2_3E89_u32) / f64::from(u32::MAX);
-    assert!(queues.contains(&(7, vec![(1, unit)])), "{queues:?}");
+    let mut expected = vec![
+        (host_id("azimuth"), vec![(1, unit_of_32(0x0FA2_3E89))]),
+        (host_id("fine"), vec![(2, unit_of_32(0x1000_0000))]),
+        (host_id("elevation"), vec![(3, unit_of_32(0x2000_0000))]),
+        (host_id("gain"), vec![(4, unit_of_32(0x3000_0000))]),
+    ];
+    expected.sort_by_key(|(id, _)| *id);
+    assert_eq!(
+        queues, expected,
+        "each packet moves its own parameter alone"
+    );
+}
+
+#[test]
+fn midi_2_0_s_centre_moves_a_tied_parameter_just_past_its_middle() {
+    let mut host = tied_translation();
+    let (_, queues, _) = play(
+        &mut host,
+        &[midi2(0, 0, registered(0, 1, 0x8000_0000))],
+        &[],
+    );
+    let [(id, ref points)] = queues[..] else {
+        panic!("one queue: {queues:?}");
+    };
+    assert_eq!(id, host_id("fine"));
+    let [(0, value)] = points[..] else {
+        panic!("one point: {points:?}");
+    };
+    assert!(value > 0.5 && value - 0.5 < 1e-9, "{value}");
+}
+
+#[test]
+fn a_registered_controller_sent_as_midi_1_or_not_tied_goes_through_the_proxies() {
+    let mut host = tied_translation();
+    let as_midi_1 = Event {
+        origin: Origin::Midi1,
+        ..midi2(3, 2, registered(0x3D, 0, 0x8000_0000))
+    };
+    // The 3D sound controllers' distance ratio, which the plugin ties to
+    // nothing.
+    let untied = midi2(2, 5, registered(0x3D, 3, 0));
+    let (events, queues, dropped) = play(&mut host, &[untied, as_midi_1], &[]);
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(dropped, 0);
     assert!(queues.contains(&(proxy(5, 101), vec![(2, 0x3D as f64 / 127.0)])));
+    assert!(queues.contains(&(proxy(5, 100), vec![(2, 3.0 / 127.0)])));
     assert!(queues.contains(&(proxy(2, 101), vec![(3, 0x3D as f64 / 127.0)])));
-    // The parameter, and the two RPNs' four controllers.
-    assert_eq!(queues.len(), 9, "{queues:?}");
+    // The two RPNs' four controllers each, and no parameter.
+    assert_eq!(queues.len(), 8, "{queues:?}");
 }
 
 #[test]
@@ -442,7 +490,7 @@ fn what_vst3_has_no_event_for_is_counted_and_a_clock_or_a_utility_message_is_not
         1,
         &[],
         |channel, controller| (controller != 3).then(|| proxy(channel, controller)),
-        Vec::new(),
+        &[],
     );
     let second_group = Midi1Voice {
         group: 1,
