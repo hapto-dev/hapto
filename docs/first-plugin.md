@@ -1078,7 +1078,9 @@ cargo hapto dev
 
 `info` says what to install for each tool or library that is missing, too old
 or unusable. On Linux it names the packages on Debian and Ubuntu, and gives the
-`apt install` line of them.
+`apt install` line of them. Its first line names the commit that the command
+was built from, as `cargo hapto --version` does. When the checkout has moved
+past that commit, install the command again.
 
 `init` writes a smaller plugin than the gain, in a folder of its own: a gain
 in dB and a bypass, its page with a knob and a switch, the standalone binary of

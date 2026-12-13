@@ -371,6 +371,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   notes, to read. `Poly::notes` lists a note through its release, so a page's
   keyboard lit from it kept a key lit after it came up. A plugin now reads
   `is_key_down` or `is_held` on the tracker's notes.
+- `cargo hapto --version` and `cargo hapto info` name the commit that the
+  command was built from, as `0.1.0 (1a2b3c4 2026-12-13)`, when it was built in
+  a Hapto checkout. Every build has the same version until Hapto's crates are
+  published, so an old install read the same as a new one.
 - `hapto_params::AudioParams::edit` writes one of the processor's own parameters
   from the audio thread, as JUCE's `setValueNotifyingHost` does from
   `processBlock`, and the host hears it at the next tick as one gesture for each
