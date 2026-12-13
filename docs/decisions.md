@@ -8788,12 +8788,16 @@ controller's firmware can use it as a plugin does.
     requirements, and the levels that the common rules define are constants
     in `level`.
   - Reading borrows the bytes and allocates nothing, so the modules need no
-    `alloc` feature. It ignores bytes after a format, as reading a message
-    does, and keeps the bits and values that a profile reserves, so what it
-    reads writes back to the same bytes. It refuses a reserved value only
-    where the value decides what follows, as the piano's command does.
+    `alloc` feature. It reads a format's bytes and ignores any after them, as
+    reading a message does, and keeps the bits and values that a profile
+    reserves, so writing what it read gives the same bytes. It refuses a
+    reserved value only where the value determines the layout of what
+    follows, which the piano's command and its number of points do.
   - The reply to target 0x00, which every profile shares, is `Channels`, and
     the responder and the conformance suite use it.
+  - MIDI-CI keeps details targets 0x00 to 0x3F for registered data, whose
+    format is the same for every profile, but four profiles put their own
+    details at target 0x01, and their modules follow them.
   - The orchestral details carry each classification's row of variations as
     the wire has it, which `hapto_midi::Articulations::subclasses` returns,
     so the table keeps one type, in `hapto-midi`, and `hapto-ci` depends on
@@ -8801,6 +8805,10 @@ controller's firmware can use it as a plugin does.
   - The drum map's details reply is written with the 10 bytes that its table
     of bytes defines, and read from 10 bytes or more, because the
     specification also gives it as 11 and 20 bytes.
+  - The tables that a specification gives beside its wire formats are data in
+    its module: the drum map's names, pans and sets of sounds that mute each
+    other, and the values that Reset All Controllers sets under the Default
+    Control Change Mapping. The engine's use of them comes later.
 - **Property Exchange.** It sits behind a `pe` feature and runs on the main
   thread only. JSON goes through `serde_json`, which Hapto already uses, and
   zlib through `miniz_oxide`, with a cap on the size it inflates. ResourceList,
@@ -8863,25 +8871,48 @@ To confirm:
 - the suite failing a reply that lists a profile both enabled and disabled
 - the profile modules under `hapto_ci::profiles`, named `piano`,
   `orchestral`, `cc_map`, `drum_map`, `mpe`, `drawbar_organ`,
-  `rotary_speaker`, `gm2` and `gm2_channel`, with the levels in
-  `hapto_ci::level`
+  `rotary_speaker`, `gm2` and `gm2_channel`, in place of nine modules at the
+  crate's root
+- the levels as `u8` constants in `hapto_ci::level`, in place of a `Level`
+  type that would change `ProfileId::standard`
 - each module's `ID` at level 0x01, the minimum, with other levels named
-  where a profile defines them, such as the Drawbar Organ's `EXTENDED`
+  where a profile defines them, such as the Drawbar Organ's `LEVEL_EXTENDED`
+- a Set Profile On at level 0x7F read as one for level 0x01 by the Piano and
+  Orchestral Articulation profiles, which reserve 0x7F
+- `profiles::DataError`, a public error type of its own, in place of
+  `ReadError`, whose variants carry a message's header
 - reading that keeps reserved bits and values and ignores bytes after a
-  format, and refuses a reserved value only where it decides what follows
+  format, and refuses a reserved value only where it determines the layout
+  of what follows, in place of reading that refuses every reserved value
+- a Get's reserved number of points kept as `piano::Prefer`, in place of a
+  refusal, chosen in the audit
+- an enumerated byte as a newtype with constants that keeps a reserved value,
+  as `mpe::Support`, `mpe::Response` and `piano::Prefer` are, in place of an
+  enum that refuses one
+- `read` on each type, and `to_bytes` returning an array, with a `Result`
+  only where a field can hold a value that the wire can't carry, and the
+  curve's `write`, `write_to` and `wire_len`, as a message has them
+- `piano::Points` borrowing the wire's bytes or a slice, and comparing and
+  hashing by velocity
+- `piano::Count`, non-exhaustive, and `piano::Command` as enums
+- `drum_map::Sounds::with` panicking outside notes 27 to 88, beside
+  `checked_with`, as `Articulations::with` does
+- the names that the audit chose: `mpe::Support::DEFAULT_MESSAGE`,
+  `drawbar_organ::LEVEL_EXTENDED`, `piano::Count::received`, and the curve's
+  `lowest_note` and `highest_note`
 - details target 0x01 for the orchestral, drum map, MPE and Drawbar Organ
-  details, as those profiles give it, though the common rules keep 0x00 to
-  0x3F for targets of their own
+  details, as those profiles give it, though MIDI-CI keeps 0x00 to 0x3F for
+  registered data
 - the orchestral details as rows of the wire, filled from
   `Articulations::subclasses`, in place of `Articulations` moved into
   `hapto-ci`
-- the drum map's details written as 10 bytes and read from 10 or more
+- the drum map's details written as 10 bytes and read from 10 or more, in
+  place of 11 bytes with a pad, or 20
 - a velocity curve's point as seven, seven and two bits, lowest first, as
   Figure 12 of the Piano Profile draws it, though its labels number the bits
   otherwise
-- the drum map's names and recommended pans as tables in its module, and no
-  table yet of the Default Control Change Mapping's controllers and reset
-  values
+- `drum_map::EXCLUSIVE`, `NAMES` and `PANS`, and `cc_map::RESET`, chosen in
+  the audit, as tables in their modules
 - a NAK in place of a details reply to target 0x00 whose count is past 14
   bits
 
@@ -8936,8 +8967,9 @@ that `Plugin::profile_details` writes, profile data, all through the C
 interface, and `Processor::profile` in every format. Not built yet:
 
 - `Processor::report`, which comes with Process Inquiry
-- the details that a profile sends as notifications, which come with the
-  engine's rules for each profile
+- the details that a profile sends as notifications, such as the drum map's
+  reply when a program change changes its sounds, which come with the
+  engine's rules for the profiles, in a later change
 - a format's own signal to its host
 
 Open: whether the engine watches General MIDI's System On and Off for a plugin

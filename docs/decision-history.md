@@ -3236,25 +3236,25 @@ The choices that building the responder settled are listed under D146's To
 confirm.
 
 The profile modules were built on 2026-12-12, one for each of the nine
-published profiles, from the specifications' own tables. Reading them again
-found:
+published profiles, from the specifications' own tables. Building them found
+these errors in the specifications:
 
 - The Default Drum Note Map's details reply has three lengths: 20 in its
   length field, 11 in the row below it, and 10 in the table of its bytes. A
   reply is written with the 10 bytes that the table defines, and read from 10
   bytes or more.
 - The Orchestral Articulation, Default Drum Note Map, MPE and Drawbar Organ
-  profiles put their details at target 0x01, in the range 0x00 to 0x3F that
-  the common rules keep for targets of their own. The modules follow the
+  profiles put their own details at target 0x01. MIDI-CI section 7.6.1 keeps
+  0x00 to 0x3F for registered data, of which "All Profiles shall have the
+  same format", and the common rules' section 3.3 asks a profile to define a
+  profile-specific target for its optional features. The modules follow the
   profiles.
 - The Piano Profile's Figure 12 labels the first byte of a velocity curve's
   point with bits 7 to 0 and the second with bits 13 to 8, but draws seven
   bits in each, as MIDI-CI lays out its other values. The module reads and
-  writes seven, seven and two bits, lowest first. The same profile's Table 20
-  refers the reader to Table 17 for itself.
+  writes seven, seven and two bits, lowest first.
 
-The queue's sketch of the API had the right IDs and the right sets of drum
-sounds that mute each other, but it named a `Level` type and a
+The sketch of the API that the work started from named a `Level` type and a
 `ProfileId::from_bytes` that the crate doesn't have. The levels are `u8`
 constants in `level`, as `ProfileId::standard` takes them. The orchestral
 details hold each classification's row of variations as the wire has it,
@@ -3263,8 +3263,70 @@ layer below `hapto-midi`, so it can't use `Articulations`, and moving the type
 into `hapto-ci` would make `hapto-midi` depend on `hapto-ci` for one type. The
 responder and the conformance suite now write and read details target 0x00
 through `Channels`, and the responder sends a NAK for a count past 14 bits,
-which it had written wrapped. The choices that building the modules made
-were chosen in the implementation and are listed under D146's To confirm.
+which it had written wrapped. Each choice that building the modules made is
+on D146's To confirm list, chosen in the implementation and not yet
+confirmed by an owner.
+
+An audit by four reviewers the same day, two against the specifications,
+one for Rust correctness and one for docs, style and tests, found no wrong
+byte, bit, ID or table value, and measured Figure 12 to confirm the seven,
+seven and two bits. The spec reviewers found more errors in the
+specifications:
+
+- The Piano Profile's paragraph on the number of adjustment points says "See
+  Table 17" where it means Table 20, and its paragraph on the points says "as
+  show in Figure 10" where it means Figure 12. Its page 42 calls Table 19
+  "The content of the Inquiry Target field", though the table is the Profile
+  Specific Data.
+- The Piano and Orchestral Articulation profiles reserve level 0x7F, which
+  the common rules' Table 13 uses in Set Profile On for the highest level
+  that a device supports. The modules' docs read such a request as one for
+  level 0x01.
+- The Drawbar Organ's Table 11 lists "Profile Specific Data / Discover
+  Optional Features", which means the details inquiry, because the profile
+  defines no Profile Specific Data.
+- The Default Control Change Mapping's Appendix A prints its hex numbers
+  without "0x" from controller 71, and lists the sound controllers, the
+  general purpose controllers 5 to 8 and the portamento control as "LSB",
+  though each is a controller of seven bits.
+
+The audit found, and these changes followed:
+
+- A Get whose number of points the profile reserves was refused, though a
+  Get carries no points and a reply may have any number. It now reads and
+  writes back, as `piano::Prefer`, chosen in the audit. Only the piano's
+  command and the number of points of a set or a declaration, which
+  determine the layout of what follows, refuse a reserved value.
+- The Default Control Change Mapping's section 2.3 says that a device "shall
+  assign" its controllers as Appendix A shows, and section 2.4 that Reset All
+  Controllers "should set" the values that the appendix gives. Nothing in
+  Hapto held those values, and `hapto-midi`'s reset follows RP-015, which
+  resets fewer controllers. `cc_map::RESET`, chosen in the audit, holds the
+  value of each of the 128 controllers, checked against the rendered pages,
+  and the engine's use of it comes later.
+- Names misled. `mpe::Support::DEFAULT` was 0x01 though the derived `Default`
+  is `NONE`, and is now `DEFAULT_MESSAGE`. `drawbar_organ::EXTENDED` sat
+  beside the targets, and is now `LEVEL_EXTENDED`. `Count::x` is now
+  `received`, and the curve's `lowest` and `highest` are now `lowest_note`
+  and `highest_note`. `Count` is non-exhaustive, `mpe::Response` has
+  `from_byte` and `to_byte`, and `Points::iter` borrows only the data, so a
+  function can return it from a borrowed curve.
+- The docs credited the range of registered targets to the common rules,
+  which define only target 0x00, and so did this history's account of a
+  review of D147. MIDI-CI section 7.6.1 gives the range. The docs also said
+  that reading ignores the bytes after a format, though one there with its
+  top bit set still fails, and that a reply longer than `LEN` was invalid,
+  though the orchestral reply may grow. The reviewers also listed many
+  sentences that broke the style rules, and examples that built a message and
+  never used it.
+- 20 of 68 deliberately broken versions of the code passed the tests. Tests
+  now catch 18 of them. A bitmap's check for bits past its bytes, which no
+  type could reach, is gone, and a hash that ignores the velocities still
+  passes, because no test can require two unequal sets of points to hash
+  apart.
+- A test of `hapto-host`'s engine named the drum map with the Rotary
+  Speaker's ID, and the MIDI probe built the orchestral ID by hand. Both use
+  the modules' IDs now.
 
 ### D147. The profiles a plugin offers
 
@@ -3331,9 +3393,16 @@ A review on 2026-12-12 changed no code. It narrowed D24 to hosts that also
 send the replies to the port that asked, and recorded there that no Audio
 Units host has been checked to do so. It listed among D147's choices to
 confirm that the processor is passed a profile's new state alone. It
-corrected the targets of a details inquiry in the docs: the common rules for
-profiles define `0x00` to `0x3F` alike for every profile, and a profile
-defines `0x40` to `0x7F`.
+corrected the targets of a details inquiry in the docs: MIDI-CI keeps `0x00` to
+`0x3F` for registered data, alike for every profile, and leaves `0x40` to
+`0x7F` to each profile. The review had credited the range to the common rules
+for profiles, which define only target `0x00`, and the audit of D146's profile
+modules on 2026-12-12 corrected the credit.
+
+The same audit said in D147's record which details a profile sends as
+notifications, such as the drum map's reply when a program change changes its
+sounds, and that they come with the engine's rules for the profiles in a later
+change.
 
 ### D148. The dev host as a MIDI-CI initiator
 

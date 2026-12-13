@@ -2209,12 +2209,12 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/message.rs`: `Message`, `Body`, `Header`, `Discovery`, `ReadError`, `WriteError`, `VERSION`
 - `crates/ci/src/profile.rs`: `ProfileId`, `ProfileIds`, `ProfileId::same_profile`, `level`
 - `crates/ci/src/profiles.rs`: module, `CHANNELS`, `Channels`, `DataError`, `Fields`, `to_array`, `fill`
-- `crates/ci/src/profiles/piano.rs`: module, `ID`, `DETAILS`, `Parts`, `Features`, `Sender`, `Receiver`, `Details`, `Count`, `Count::x`, `Points`, `Command`, `Curve`
+- `crates/ci/src/profiles/piano.rs`: module, `ID`, `DETAILS`, `Parts`, `Features`, `Sender`, `Receiver`, `Details`, `Count`, `Count::received`, `Points`, `Points::iter`, `Prefer`, `Command`, `Curve`
 - `crates/ci/src/profiles/orchestral.rs`: module, `ID`, `DETAILS`, `CUSTOM`, `Features`, `Details`, `Custom`
 - `crates/ci/src/profiles/drum_map.rs`: module, `ID`, `DETAILS`, `EXCLUSIVE`, `NAMES`, `PANS`, `Features`, `Sounds`, `Details`
 - `crates/ci/src/profiles/mpe.rs`: module, `ID`, `DETAILS`, `Features`, `Support`, `Details`, `Response`
-- `crates/ci/src/profiles/drawbar_organ.rs`: module, `ID`, `EXTENDED`, `DETAILS`, `Features`, `Details`
-- `crates/ci/src/profiles/cc_map.rs`: module, `ID`
+- `crates/ci/src/profiles/drawbar_organ.rs`: module, `ID`, `LEVEL_EXTENDED`, `DETAILS`, `Features`, `Details`
+- `crates/ci/src/profiles/cc_map.rs`: module, `ID`, `Reset`, `RESET`
 - `crates/ci/src/profiles/rotary_speaker.rs`: module, `ID`
 - `crates/ci/src/profiles/gm2.rs`: module, `ID`
 - `crates/ci/src/profiles/gm2_channel.rs`: module, `ID`
@@ -2233,12 +2233,13 @@ move its line here; when a decision gains code, add one.
 - test `crates/ci/tests/rules.rs`: module, `every_shared_message_follows_the_rules`
 - test `crates/ci/tests/profiles/main.rs`: module
 - test `crates/ci/tests/profiles/channels.rs`: `the_reply_to_target_0x00_reads_as_the_common_rules_lay_it_out`, `a_count_past_14_bits_is_refused_and_a_short_reply_does_not_read`
-- test `crates/ci/tests/profiles/piano.rs`: `a_tone_generator_s_reply_reads_as_table_23_and_writes_back`, `each_feature_is_the_bit_of_table_23_for_a_sender_and_a_receiver`, `a_set_of_9_points_reads_as_table_19_from_a_message_of_table_18`, `a_point_s_velocity_is_seven_bits_seven_bits_and_two_as_figure_12_shows`, `a_reserved_command_or_count_and_a_short_curve_do_not_read`
-- test `crates/ci/tests/profiles/orchestral.rs`: `a_reply_to_target_0x01_reads_as_tables_21_to_23_and_writes_back`, `a_reply_to_target_0x40_reads_as_tables_24_and_25_and_writes_back`
-- test `crates/ci/tests/profiles/drum_map.rs`: `the_ten_bytes_of_table_11_read_and_write_back`, `a_reply_of_11_or_20_bytes_as_table_10_gives_them_reads_the_same`, `each_note_is_the_bit_that_table_5_gives_it`, `the_tables_name_each_note_and_its_set`
-- test `crates/ci/tests/profiles/mpe.rs`: `the_features_reply_reads_as_tables_7_and_8_and_writes_back`, `the_channel_response_reads_as_table_5_and_writes_back`, `appendix_a_negotiates_the_channels_with_target_0x00`
-- test `crates/ci/tests/profiles/drawbar_organ.rs`: `the_features_reply_reads_as_table_5_and_writes_back`
-- test `crates/ci/tests/profiles/ids.rs`: `each_id_is_its_profile_s_table_of_five_bytes`, `the_nine_profiles_are_nine_profiles_each_at_level_1`
+- test `crates/ci/tests/profiles/piano.rs`: `a_tone_generator_s_reply_reads_as_table_23_and_writes_back`, `each_feature_is_the_bit_of_table_23_for_a_sender_and_a_receiver`, `the_sizes_of_table_8_write_as_its_14_bit_values`, `reserved_bits_are_kept_and_bytes_after_the_reply_are_ignored`, `each_field_past_its_width_is_refused_and_each_full_width_is_kept`, `a_set_of_9_points_reads_as_table_19_from_a_message_of_table_18`, `three_curves_shape_the_keyboard_as_the_example_on_page_44_does`, `a_get_with_a_reserved_count_reads_and_writes_back`, `a_point_s_velocity_is_seven_bits_seven_bits_and_two_as_figure_12_shows`, `every_16th_of_129_points_is_one_of_9_as_the_example_on_page_43_reads_them`, `a_reserved_bit_of_a_point_is_kept_and_its_velocity_ignores_it`, `points_iterate_on_the_data_alone`, `a_reserved_command_or_count_and_a_short_curve_do_not_read`, `a_curve_that_cannot_be_written_writes_nothing`
+- test `crates/ci/tests/profiles/orchestral.rs`: `the_id_and_targets_are_the_profile_s_table_4_and_section_10`, `a_reply_to_target_0x01_reads_as_tables_21_to_23_and_writes_back`, `each_feature_is_its_bit_of_table_21_and_the_second_byte_holds_bits_7_to_13`, `a_reply_to_target_0x40_reads_as_tables_24_and_25_and_writes_back`, `a_count_past_16_is_kept_and_one_past_127_is_refused`, `a_longer_reply_of_a_later_revision_reads_its_first_130_bytes`
+- test `crates/ci/tests/profiles/drum_map.rs`: `the_id_and_target_are_the_profile_s_table_4_and_table_9`, `the_ten_bytes_of_table_11_read_and_write_back`, `the_reserved_bits_are_kept_and_notes_outside_the_map_have_no_sound`, `a_reply_of_11_or_20_bytes_as_table_10_gives_them_reads_the_same`, `each_note_is_the_bit_that_table_5_gives_it`, `the_tables_name_each_note_and_its_set`
+- test `crates/ci/tests/profiles/mpe.rs`: `the_id_and_target_are_the_profile_s_table_4_and_table_6`, `the_features_reply_reads_as_tables_7_and_8_and_writes_back`, `the_channel_response_reads_as_table_5_and_writes_back`, `appendix_a_negotiates_the_channels_with_target_0x00`, `reserved_values_are_kept_and_a_short_reply_does_not_read`
+- test `crates/ci/tests/profiles/drawbar_organ.rs`: `the_id_levels_and_target_are_the_profile_s_table_4_and_section_4_2`, `the_features_reply_reads_as_table_5_and_writes_back`, `reserved_bits_and_a_later_revision_s_bytes_are_kept_or_ignored`
+- test `crates/ci/tests/profiles/ids.rs`: `each_id_is_its_profile_s_table_of_five_bytes`, `the_nine_ids_name_nine_profiles_each_at_level_1`, `general_midi_2_is_listed_at_the_function_block_with_device_id_0x7f`
+- test `crates/ci/tests/profiles/cc_map.rs`: `the_reset_values_are_appendix_a_s_last_column`, `the_appendix_sets_26_values_keeps_35_and_leaves_67_to_the_device`
 - `fuzz/fuzz_targets/ci_messages.rs`: `profiles`
 
 ### D147. The profiles a plugin offers
