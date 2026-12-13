@@ -6,8 +6,9 @@
 //! Cubase asks only `IMidiMapping2` when a plugin has it, so the grid is
 //! listed through both. Only `IMidiMapping2` can name a MIDI 2.0 controller,
 //! so it alone lists the registered controllers that the plugin ties to its
-//! parameters, on the channels where its profiles let each list
-//! (`profiles`). A host reads the lists at load, and again inside each
+//! parameters, on the channels where its profiles let each list, as
+//! [`Plugin::profiles`](crate::Plugin::profiles) says. A host reads the lists
+//! at load, and again inside each
 //! `restartComponent(kMidiCCAssignmentChanged)`, which a tick sends after the
 //! pool changed or the profiles moved a registered controller. Its read of
 //! the MIDI 2.0 list frees the slots that the pool let go, since the host no
@@ -67,7 +68,10 @@ impl<P: Plugin> IMidiMappingTrait for Component<P> {
 /// no MIDI lists none, and none goes out.
 impl<P: Plugin> IMidiMapping2Trait for Component<P> {
     unsafe fn getNumMidi2ControllerAssignments(&self, direction: BusDirections) -> uint32 {
-        self.guard(0, || count(&self.midi2_list(direction)))
+        self.guard(0, || {
+            self.midi2_list(direction)
+                .map_or(0, |assignments| count(&assignments))
+        })
     }
 
     unsafe fn getMidi2ControllerAssignments(
@@ -81,9 +85,14 @@ impl<P: Plugin> IMidiMapping2Trait for Component<P> {
             let Some(list) = (unsafe { list.as_ref() }) else {
                 return kInvalidArgument;
             };
+            // A partial list would read as whole, so a list that can't be
+            // made writes nothing and frees no slot.
+            let Some(assignments) = self.midi2_list(direction) else {
+                return kResultFalse;
+            };
             // SAFETY: by the SDK's contract, the host's list has room for
             // `count` assignments at `map`.
-            let written = unsafe { write_list(list.map, list.count, &self.midi2_list(direction)) };
+            let written = unsafe { write_list(list.map, list.count, &assignments) };
             if written == kResultTrue && maps_input::<P>(direction) {
                 self.pool.read();
             }
@@ -167,20 +176,20 @@ impl<P: Plugin> Component<P> {
     /// Returns the list of MIDI 2.0 controllers in `direction`, on the input
     /// of a plugin that takes MIDI. The plugin's registered controllers come
     /// first, where its profiles let each list, and then each proxy that the
-    /// pool binds. Where the host's last read of the profiles can't be had
-    /// ([`with_told`](Component::with_told)), no registered controller is
-    /// listed.
-    fn midi2_list(&self, direction: BusDirections) -> Vec<Midi2ControllerParamIDAssignment> {
+    /// pool binds. Returns `None` where
+    /// [`with_told`](Component::with_told) refuses the call.
+    fn midi2_list(
+        &self,
+        direction: BusDirections,
+    ) -> Option<Vec<Midi2ControllerParamIDAssignment>> {
         if !maps_input::<P>(direction) {
-            return Vec::new();
+            return Some(Vec::new());
         }
-        let mut list: Vec<_> = self
-            .with_told(|told| {
-                registered_list::<P>(told)
-                    .map(|(group, channel, tied)| registered(tied, group, channel))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut list: Vec<_> = self.with_told(|told| {
+            registered_list::<P>(told)
+                .map(|(group, channel, tied)| registered(tied, group, channel))
+                .collect()
+        })?;
         let bound = self
             .pool
             .bound()
@@ -191,7 +200,7 @@ impl<P: Plugin> Component<P> {
                 controller: controller.into(),
             });
         list.extend(bound);
-        list
+        Some(list)
     }
 }
 

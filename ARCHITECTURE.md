@@ -374,10 +374,12 @@ orchestral articulations the plugin plays, which only VST3's does.
 `READS_PROFILES` says whether the host reads anything that the plugin's
 MIDI-CI profiles bring to its format's own interfaces, which only VST3's does,
 because its component lists each profile's items where the profile is on
-(`vst3/component/profiles.rs`). `HostLink::profiles_changed` says what a
-change of the profiles asks the host to read again. `ANSWERS_MIDI_CI` says
-whether the engine may reply to MIDI-CI for the plugin in-band, which only the
-C interface's caller can allow so far, for each block, with `HAPTO_MIDI_CI`.
+(`vst3/component/profiles.rs`). `HostLink::profiles_changed` returns the
+restart of the lists that a change of the profiles or the articulations
+moved. `ANSWERS_MIDI_CI` says
+whether the engine may reply to MIDI-CI for the plugin in-band. The C
+interface's caller allows it for each block with `HAPTO_MIDI_CI`, and the
+standalone app for each block that it marks with `StandaloneBlock::midi_ci`.
 The engine is generic over the trait, so one engine serves every shell.
 
 | Host's call | VST3 (`vst3/component.rs`; the controller half in `vst3/component/controller.rs`) | C interface (`cabi/mod.rs`) | Audio Units (`au/selectors.rs`) | Standalone (`standalone.rs`) | `Engine` method |

@@ -179,9 +179,14 @@ impl HostLink for Handler {
     fn profiles_changed<P: Plugin>(
         before: &[Offer],
         now: &[Offer],
-        played: &[[Articulations; 16]],
+        played_before: &[[Articulations; 16]],
+        played_now: &[[Articulations; 16]],
     ) -> Restart {
-        profiles::changed::<P>(Told::new(before, played), Told::new(now, played))
+        profiles::changed::<P>(Told::new(before, played_before), Told::new(now, played_now))
+    }
+
+    fn claims(offers: &[Offer]) -> bool {
+        profiles::claims(offers)
     }
 }
 

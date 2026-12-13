@@ -85,13 +85,13 @@ const VIBRATO_RATE: f32 = 5.5;
 /// How far the vibrato swings either way at full modulation, in semitones.
 const VIBRATO_DEPTH: f32 = 0.5;
 
-/// One set of articulations that the probe offers, sustains in two
+/// One set of articulations that the probe plays, sustains in two
 /// variations and a spiccato.
 const STRINGS: Articulations =
     Articulations::NONE
         .with(Classification::CORE, 0x0, 2)
         .with(Classification::SHORTS, 0x5, 1);
-/// The other set of articulations that the probe offers, sustains, a
+/// The other set of articulations that the probe plays, sustains, a
 /// marcato, gestures in two variations and a library's own sound.
 const BRASS: Articulations = Articulations::NONE
     .with(Classification::CORE, 0x0, 1)
@@ -99,7 +99,7 @@ const BRASS: Articulations = Articulations::NONE
     .with(Classification::GESTURES, 0x4, 2)
     .with(Classification::custom(1), 0x0, 1);
 
-/// Which set of articulations the probe offers.
+/// Which set of articulations the probe plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 enum Set {
     /// [`STRINGS`].

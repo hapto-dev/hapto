@@ -3,11 +3,9 @@
 //! group's event bus, and the note-on attribute types that carry them.
 //!
 //! `getVariationsInfo` returns what the engine last read of the plugin's
-//! `articulations`, and a change reaches the host as a restart at the next
-//! tick. Once the plugin offers the Orchestral Articulation Profile, it
-//! returns them only where the profile is on, and the component lists the
-//! note-on attribute type of each classification that the plugin plays
-//! there as a note expression, so a host has a sign that it should send it.
+//! `articulations`, where its profiles let them list, as
+//! [`Plugin::profiles`](crate::Plugin::profiles) says, and a change of what
+//! a host sees reaches it as a restart at the next tick.
 
 use ::vst3::Steinberg::Vst::NoteOnOrchestralArticulation::{
     ClassificationVariations, IInfoTrait, Variations,
@@ -103,10 +101,13 @@ pub(super) fn note_on_type(classification: Classification) -> u32 {
 }
 
 /// Writes the info of the note expression for the note-on attribute type
-/// that carries `classification` into `info`. It comes once, with its note's
-/// note-on, and sets the note's articulation outright, so it is one-shot and
-/// absolute. Its value is the attribute's data, as an integer note
-/// expression carries it, so its range says nothing.
+/// that carries `classification` into `info`.
+///
+/// It comes once, with its note's note-on, and sets the note's articulation
+/// outright, so it is one-shot and absolute. Its value is the attribute's 16
+/// bits of data, which an integer note expression carries as they are. A
+/// note expression's value from 0 to 1 carries them in 65,535 steps, so
+/// each step is one value of the data.
 pub(super) fn describe(classification: Classification, info: &mut NoteExpressionTypeInfo) {
     let title = title(classification);
     info.typeId = note_on_type(classification);
@@ -117,14 +118,16 @@ pub(super) fn describe(classification: Classification, info: &mut NoteExpression
     info.valueDesc.defaultValue = 0.0;
     info.valueDesc.minimum = 0.0;
     info.valueDesc.maximum = 1.0;
-    info.valueDesc.stepCount = 0;
+    info.valueDesc.stepCount = int32::from(u16::MAX);
     info.associatedParameterId = 0;
     info.flags =
         (NoteExpressionTypeFlags_::kIsOneShot | NoteExpressionTypeFlags_::kIsAbsolute) as int32;
 }
 
 /// Returns the name that the Orchestral Articulation Profile gives
-/// `classification`. A custom one takes its number, 1 to 6.
+/// `classification`. The profile names the six custom ones together, as
+/// custom, library specific or device specific sounds, and numbers them 11
+/// to 16, so their titles are Hapto's own, with that number.
 fn title(classification: Classification) -> &'static str {
     match classification.attribute_type() {
         0x10 => "Core Sounds - Sustains and Strikes",
@@ -135,11 +138,11 @@ fn title(classification: Classification) -> &'static str {
         0x15 => "Pitch and Dynamic Gestures",
         0x16 => "Scales, Runs, and Arpeggios",
         0x17 => "Effects and Noises",
-        0x1A => "Custom 1",
-        0x1B => "Custom 2",
-        0x1C => "Custom 3",
-        0x1D => "Custom 4",
-        0x1E => "Custom 5",
-        _ => "Custom 6",
+        0x1A => "Custom 1 (classification 11)",
+        0x1B => "Custom 2 (classification 12)",
+        0x1C => "Custom 3 (classification 13)",
+        0x1D => "Custom 4 (classification 14)",
+        0x1E => "Custom 5 (classification 15)",
+        _ => "Custom 6 (classification 16)",
     }
 }

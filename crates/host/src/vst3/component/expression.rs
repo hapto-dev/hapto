@@ -6,14 +6,13 @@
 //! per-note controllers that the plugin declares, each under VST3's type for
 //! MIDI 2.0's controller of its number, 201000 and up for an assignable
 //! controller and 202000 and up for a registered one. A registered controller
-//! that one of the six stands for isn't listed again. On a channel where the
-//! plugin's Orchestral Articulation Profile is on, the note-on attribute
-//! types of its articulations come last.
+//! that one of the six stands for isn't listed again. The plugin's profiles
+//! scope the declared controllers and add the note-on attribute types of its
+//! articulations, as [`Plugin::profiles`](crate::Plugin::profiles) says.
 //!
-//! A profile that the plugin offers keeps the controllers that it claims off
-//! the channels that it doesn't reach (`profiles`). The audio thread reads no
-//! profiles, so it takes and sends every declared controller on every
-//! channel, as a host sends only those that it finds listed.
+//! The audio thread reads no profiles, so it takes and sends every declared
+//! controller on every channel, because a host sends only those that it
+//! finds listed.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
@@ -135,15 +134,14 @@ enum Curve {
 }
 
 impl Expression {
-    /// Returns the expression whose VST3 type id is `id`, among those that
-    /// the component lists for a plugin that declares `declared`.
+    /// Returns the expression whose VST3 type id is `id`, among VST3's six
+    /// and the controllers in `declared`, on any channel.
     pub(super) fn by_type(id: u32, declared: &[NoteController]) -> Option<Expression> {
         listed(declared).find(|expression| expression.id == id)
     }
 
     /// Returns the expression for the per-note controller at `address`,
-    /// among those that the component lists for a plugin that declares
-    /// `declared`.
+    /// among VST3's six and the controllers in `declared`, on any channel.
     pub(super) fn by_address(
         address: NoteAddress,
         declared: &[NoteController],
@@ -484,8 +482,7 @@ impl<P: Plugin> INoteExpressionControllerTrait for Component<P> {
 impl<P: Plugin> Component<P> {
     /// Returns what `read` makes of the note expressions that the component
     /// lists on `bus` and `channel`. Returns `None` off the event buses, and
-    /// where the host's last read of the profiles can't be had
-    /// ([`with_told`](Component::with_told)).
+    /// where [`with_told`](Component::with_told) refuses the call.
     fn on_channel<R>(
         &self,
         bus: int32,

@@ -1001,11 +1001,12 @@ fn note_off(
 }
 
 /// Pushes a note expression on `group` as its per-note controller, among
-/// the note expressions that the component lists for a plugin that
-/// declares `declared`.
+/// VST3's six and the controllers in `declared`, on any channel.
 ///
-/// An expression for a note without a host id, or of a type that the
-/// component doesn't list, is dropped.
+/// An expression for a note without a host id, or of a type that is neither
+/// one of the six nor declared, is dropped. A note-on's attribute that comes
+/// as a note expression's value is read with the block's attributes
+/// (`Attributes::read`).
 fn expression(
     value: &NoteExpressionValueEvent,
     offset: u32,

@@ -1,12 +1,14 @@
-//! Tests of which profile claims each item of VST3's interfaces, and where
-//! an offer lets an item list: on every channel while no offer claims it,
-//! and otherwise only where an offer that is on reaches, by its channel, its
-//! group or the function block, at any level of its profile.
+//! Tests of which profile claims each item of VST3's interfaces, which
+//! offers claim any, and where an offer lets an item list: on every channel
+//! while no offer claims it, and otherwise only where an offer that is on
+//! reaches, by its channel, its group or the function block, at any level
+//! of its profile but at its version alone. Also of the articulations that
+//! the host read, kept by group and channel.
 
 use hapto_ci::{Address, Offer, ProfileId};
 use hapto_midi::{Articulations, Channel, Classification, Group};
 
-use super::{DRAWBAR_ORGAN, Item, ORCHESTRAL, PIANO, ROTARY_SPEAKER, Told};
+use super::{DRAWBAR_ORGAN, Item, ORCHESTRAL, PIANO, ROTARY_SPEAKER, Told, claims};
 
 /// The Piano Profile's lid position, a registered controller of bank 0x41.
 const LID: Item = Item::Registered(0x41, 0x07);
@@ -142,4 +144,19 @@ fn an_offer_at_the_function_block_reaches_every_bus_whatever_group_it_names() {
     let told = Told::new(&offers, &[]);
     assert!(lists(told, Item::NoteController(12), 0, 7));
     assert_eq!(offers[0].address, Address::FunctionBlock);
+}
+
+#[test]
+fn only_an_offer_of_a_profile_that_claims_items_claims_any() {
+    let mpe = ProfileId::standard(0x31, 0x00, 0x01, 0x01);
+    assert!(!claims(&[]));
+    assert!(!claims(&[Offer::channel(mpe, 0, 0, true)]));
+    for profile in [ORCHESTRAL, PIANO, DRAWBAR_ORGAN, ROTARY_SPEAKER] {
+        // Off, and at another level, it claims them still.
+        let off = Offer::channel(profile.with_level(0x00), 0, 0, false);
+        assert!(
+            claims(&[Offer::channel(mpe, 0, 0, true), off]),
+            "{profile:?}"
+        );
+    }
 }

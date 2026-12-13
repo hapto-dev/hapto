@@ -1,39 +1,12 @@
-//! The items of VST3's interfaces that a plugin's MIDI-CI profiles claim, and
-//! where each of them lists.
+//! Which items of VST3's interfaces each of a plugin's MIDI-CI profiles
+//! claims, and where each item lists, by the rule that
+//! [`Plugin::profiles`](crate::Plugin::profiles) states.
 //!
-//! A VST3 host handles MIDI-CI for its plugins, and VST3 has no interface that
-//! lists a plugin's profiles. So a host can learn of a profile only from the
-//! items that the plugin lists through VST3's own interfaces: its note
-//! expressions, `NoteOnOrchestralArticulation::IInfo` and the controllers of
-//! `IMidiMapping2`. Each profile below claims the items that its specification
-//! defines and that VST3 carries, and the plugin's own declarations say which
-//! of those it has:
-//!
-//! - The Orchestral Articulation Profile claims the articulations, which
-//!   `IInfo` returns and which the note-on attribute types carry, playing
-//!   position (registered per-note controller 12), and the mute's type and
-//!   amount (registered controllers 0x20/0x22 and 0x20/0x23).
-//! - The Piano Profile claims the key, hammer and damper positions
-//!   (registered per-note controllers 13 to 15) and the registered
-//!   controllers of bank 0x41.
-//! - The Drawbar Organ Profile claims the registered controllers of bank
-//!   0x40.
-//! - The Rotary Speaker Profile claims the registered controllers of bank
-//!   0x60.
-//!
-//! An item that an offer claims, on or off, lists only where an offer of its
-//! profile that is on reaches. A channel's offer reaches that channel of its
-//! group's bus, a group's offer every channel of its group's bus, and the
-//! function block's offer every channel of every bus. An item that no offer
-//! claims lists on every channel, as the plugin declares it. The note-on
-//! attribute types are the profile's alone, so they list only where it
-//! reaches. Every other profile, such as MPE or the Default Drum Note Map,
-//! claims nothing, so a VST3 host can't learn of it from the plugin.
-//!
-//! The host reads the lists again when a tick finds that the plugin's
-//! profiles changed what they hold: the note expressions with
-//! `kNoteExpressionChanged`, `IInfo` as a change of articulations does, and
-//! the controllers with `kMidiCCAssignmentChanged`.
+//! The lists come from the offers and the articulations that the host last
+//! read, which the engine keeps on the main thread and changes only at a tick
+//! that restarts the component with the flags of the lists that moved
+//! ([`changed`]). While no offer that the host read claims an item, every
+//! list is the one that the plugin's declarations make, on any thread.
 
 use hapto_ci::{Address, Offer, ProfileId};
 use hapto_midi::{Articulations, Channel, Group};
@@ -47,8 +20,7 @@ use crate::Plugin;
 use crate::engine::Restart;
 
 // The four profiles, at the level that meets each one's minimum
-// requirements. A match compares every byte but the level. `hapto_ci` names
-// no profile yet, so these could move there once it does.
+// requirements. A match compares every byte but the level.
 
 /// The Note-On Orchestral Articulation Profile.
 const ORCHESTRAL: ProfileId = ProfileId::standard(0x21, 0x01, 0x01, 0x01);
@@ -104,8 +76,8 @@ pub(super) struct Told<'a> {
 }
 
 impl<'a> Told<'a> {
-    /// No profiles and no articulations, for a plugin that offers no
-    /// profiles.
+    /// No profiles and no articulations, for a plugin whose offers, as the
+    /// host last read them, claim no item.
     pub(super) const NOTHING: Told<'static> = Told {
         offers: &[],
         played: &[],
@@ -157,17 +129,30 @@ impl<'a> Told<'a> {
 
 impl<P: Plugin> Component<P> {
     /// Returns what `read` makes of what the host last read of the plugin's
-    /// profiles and articulations. A plugin without a MIDI-CI identity, or
-    /// that takes no MIDI, offers no profiles, so `read` gets nothing and
-    /// the engine isn't asked. For another plugin it returns `None` before
-    /// `initialize`, and for a call that the threading rule refuses.
+    /// profiles and articulations.
+    ///
+    /// While no offer that the host read claims an item, which is always so
+    /// for a plugin without a MIDI-CI identity and before `initialize`,
+    /// `read` gets [`Told::NOTHING`] on any thread, without the engine. Once
+    /// one does, the offers are the engine's main-thread state, so this
+    /// returns `None` for a call that the threading rule refuses, which
+    /// counts as a fault.
     pub(super) fn with_told<R>(&self, read: impl FnOnce(Told<'_>) -> R) -> Option<R> {
-        if P::MIDI_CI.is_none() || !P::INFO.midi_input {
-            return Some(read(Told::NOTHING));
+        match self.engine() {
+            Some(engine) if engine.told_claims() => {
+                engine.with_told(|offers, played| read(Told::new(offers, played)))
+            }
+            _ => Some(read(Told::NOTHING)),
         }
-        self.engine()?
-            .with_told(|offers, played| read(Told::new(offers, played)))
     }
+}
+
+/// Returns whether one of `offers` is of a profile that claims items.
+pub(super) fn claims(offers: &[Offer]) -> bool {
+    let claimants = [ORCHESTRAL, PIANO, DRAWBAR_ORGAN, ROTARY_SPEAKER];
+    offers
+        .iter()
+        .any(|offer| claimants.iter().any(|profile| is(offer, *profile)))
 }
 
 /// Returns whether `offer` is of `profile`, at any level.
@@ -175,11 +160,13 @@ fn is(offer: &Offer, profile: ProfileId) -> bool {
     offer.profile.same_profile(profile)
 }
 
-/// Returns what a host must read again when plugin `P`'s profiles change
-/// from what `before` holds to what `now` holds: the note expressions, the
-/// articulations or the MIDI 2.0 controllers of any channel where they list
-/// another item. Nothing is asked when the change moves no item, as for a
-/// profile that claims none of the plugin's.
+/// Returns what a host must read again when plugin `P`'s profiles or
+/// articulations change from what `before` holds to what `now` holds: the
+/// note expressions, the articulations or the MIDI 2.0 controllers of any
+/// channel where they list another item. A change that moves no item, such
+/// as one of a profile that claims none of the plugin's items, or of
+/// articulations that a profile keeps off every channel, returns no
+/// restart.
 pub(super) fn changed<P: Plugin>(before: Told<'_>, now: Told<'_>) -> Restart {
     let declared = P::INFO.note_controllers;
     let mut restart = Restart::default();

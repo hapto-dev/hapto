@@ -448,29 +448,35 @@ pub trait Plugin: Sized + 'static {
     /// A VST3 host handles MIDI-CI for its plugins and has no call that
     /// lists their profiles, so the VST3 exporter lists a profile's items
     /// through VST3's own interfaces instead, from what the plugin declares.
-    /// Once the plugin offers the Orchestral Articulation Profile, the Piano
-    /// Profile, the Drawbar Organ Profile or the Rotary Speaker Profile, on
-    /// or off, the items that the profile claims list only where an offer of
-    /// it that is on reaches:
+    /// Four profiles claim items:
     ///
-    /// - The Orchestral Articulation Profile's are the
-    ///   [`articulations`](Self::articulations), with the note-on attribute
-    ///   type of each classification that the plugin plays as a note
-    ///   expression, playing position among
+    /// - The Orchestral Articulation Profile claims the
+    ///   [`articulations`](Self::articulations), with a note expression for
+    ///   the note-on attribute type of each classification that the plugin
+    ///   plays, playing position among
     ///   [`note_controllers`](PluginInfo::note_controllers), and the mute's
     ///   type and amount (registered controllers 0x20/0x22 and 0x20/0x23)
     ///   among [`registered_controllers`](PluginInfo::registered_controllers).
-    /// - The Piano Profile's are the key, hammer and damper positions among
+    /// - The Piano Profile claims the key, hammer and damper positions among
     ///   the note controllers, and the registered controllers of bank 0x41.
-    /// - The Drawbar Organ Profile's are the registered controllers of bank
-    ///   0x40, and the Rotary Speaker Profile's those of bank 0x60.
+    /// - The Drawbar Organ Profile claims the registered controllers of bank
+    ///   0x40, and the Rotary Speaker Profile those of bank 0x60.
     ///
-    /// A channel's offer reaches that channel of its group's event bus, a
-    /// group's offer every channel of its group's bus, and the function
-    /// block's offer every channel of every bus. The exporter tells the host
-    /// at the next tick when a change of the profiles moves an item. Any
-    /// other profile, such as MPE or the Default Drum Note Map, lists
-    /// nothing, so a VST3 host can't learn of it from the plugin.
+    /// Once the plugin offers one of these, on or off, the exporter lists an
+    /// item that it claims only on the channels where an offer of it is on.
+    /// Each is a single-channel profile, so offer it at a channel, which
+    /// lists the items on that channel of its group's event bus. An offer at
+    /// a group is read as every channel of the group's bus, and one at the
+    /// function block as every channel of every bus. An item that no offer
+    /// claims lists on every channel. At the next tick after a change of the
+    /// profiles moves an item, the exporter restarts the component, so the
+    /// host reads the lists again.
+    ///
+    /// Any other profile lists nothing, so a VST3 host can't find it among
+    /// the plugin's lists. MPE's counterpart in VST3, the physical UI mapping
+    /// of note expressions, isn't built yet. The Default Control Change
+    /// Mapping, the Default Drum Note Map and both General MIDI 2 profiles
+    /// use controllers that the plugin lists whatever its profiles.
     ///
     /// Thread: main.
     ///

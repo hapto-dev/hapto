@@ -271,6 +271,9 @@ pub(crate) struct CiMain {
     reply: Vec<Timed>,
     /// The offers as the processor was last sent them.
     offers: Vec<Offer>,
+    /// The offers as the plugin listed them at the last tick, before a
+    /// change that didn't fit the queue was undone for the processor.
+    listed: Vec<Offer>,
     /// The room that each tick reads the offers into.
     fresh: Vec<Offer>,
 }
@@ -327,15 +330,15 @@ impl CiMain {
             drained: Vec::with_capacity(ROOM),
             reply: Vec::with_capacity(ROOM),
             fresh: Vec::with_capacity(offers.len()),
+            listed: offers.clone(),
             offers,
         }
     }
 
-    /// Returns the offers as the processor was last sent them. They are what
-    /// the plugin listed at the last tick, except a change that didn't fit
-    /// the queue, which waits for the next tick.
-    pub(super) fn offers(&self) -> &[Offer] {
-        &self.offers
+    /// Returns the offers as the plugin listed them at the last tick, a
+    /// change that didn't fit the processor's queue included.
+    pub(super) fn listed(&self) -> &[Offer] {
+        &self.listed
     }
 
     /// Replies to the MIDI-CI that came since the last tick, reports what
@@ -348,6 +351,7 @@ impl CiMain {
             drained,
             reply,
             offers,
+            listed,
             fresh,
         } = self;
         // Before the drain, so the drain holds every packet that it counts.
@@ -381,6 +385,7 @@ impl CiMain {
         fresh.clear();
         device.0.profiles(fresh);
         keep_first(fresh);
+        listed.clone_from(fresh);
         pass_changes(offers, fresh, &queues.changes);
         std::mem::swap(offers, fresh);
     }

@@ -12,6 +12,7 @@ use ::vst3::Steinberg::IPlugView;
 use ::vst3::Steinberg::Linux::IRunLoop;
 use ::vst3::Steinberg::Vst::IContextMenuItem_::Flags_::{kIsGroupEnd, kIsGroupStart, kIsSeparator};
 #[cfg(test)]
+use ::vst3::Steinberg::Vst::NoteExpressionTypeInfo_::NoteExpressionTypeFlags_;
 use ::vst3::Steinberg::Vst::NoteOnOrchestralArticulation::{
     ClassificationVariations, IInfo, IInfoTrait, Variations,
 };
@@ -38,10 +39,8 @@ use ::vst3::Steinberg::Vst::{
     IComponentHandler3, IComponentHandler3Trait, IContextMenu, IContextMenuItem,
     IContextMenuTarget, IContextMenuTargetTrait, IContextMenuTrait,
 };
-#[cfg(test)]
 use ::vst3::Steinberg::Vst::{
     INoteExpressionController, INoteExpressionControllerTrait, NoteExpressionTypeInfo,
-    NoteExpressionTypeInfo_::NoteExpressionTypeFlags_,
 };
 use ::vst3::Steinberg::{
     FIDString, IBStream, IBStreamTrait, IPluginBaseTrait, TBool, int8, int32, int64,
@@ -84,9 +83,8 @@ pub const RESTART_ARTICULATIONS: i32 = 1 << 6 | 1 << 10;
 /// VST3's restart flag for the note expressions, which the plugin sets when
 /// its MIDI-CI profiles change the note expressions that it lists.
 pub const RESTART_NOTE_EXPRESSIONS: i32 = 1 << 6;
-/// VST3's restart flag asking the host to read again which MIDI controllers
-/// the plugin maps, which the plugin sets when learn or its MIDI-CI profiles
-/// change them.
+/// VST3's restart flag for the MIDI controllers that the plugin maps, which
+/// the plugin sets when learn or its MIDI-CI profiles change them.
 pub const RESTART_CONTROLLERS: i32 = 1 << 5;
 
 /// What the plugin told the host through its component handler.
@@ -920,6 +918,60 @@ impl<P: Plugin> TestHost<P> {
         self.midi_mapping_on(0, channel, controller)
     }
 
+    /// Returns the VST3 types of the note expressions that the plugin lists
+    /// on `channel` (0 to 15) of event bus `bus`, in the plugin's order, as a
+    /// host reads them through `INoteExpressionController`.
+    ///
+    /// The plugin's per-note controllers and its MIDI-CI profiles make the
+    /// list, as [`Plugin::profiles`](crate::Plugin::profiles) says.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/synth.rs")]
+    /// use hapto_host::vst3::TestHost;
+    ///
+    /// let host = TestHost::<Synth>::new();
+    /// // VST3's own six: volume, pan, tuning, vibrato, expression and
+    /// // brightness.
+    /// assert_eq!(host.note_expression_types(0, 0), [0, 1, 2, 3, 4, 5]);
+    /// // The synth takes one group, so the second bus lists none.
+    /// assert!(host.note_expression_types(1, 0).is_empty());
+    /// ```
+    pub fn note_expression_types(&self, bus: i32, channel: i16) -> Vec<u32> {
+        self.expression_infos(bus, channel)
+            .iter()
+            .map(|info| info.typeId)
+            .collect()
+    }
+
+    /// Returns the orchestral articulations that the plugin plays on
+    /// `channel` (0 to 15) of event bus `bus`, as a host reads them through
+    /// `NoteOnOrchestralArticulation::IInfo`: the number of variations of
+    /// each subclass in each of VST3's 17 classifications, whose first is
+    /// attribute type 0x10. Returns `None` if the plugin refuses the call.
+    ///
+    /// The plugin's [`articulations`](crate::Plugin::articulations) and its
+    /// MIDI-CI profiles make the table, as
+    /// [`Plugin::profiles`](crate::Plugin::profiles) says.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/synth.rs")]
+    /// use hapto_host::vst3::TestHost;
+    ///
+    /// let host = TestHost::<Synth>::new();
+    /// // The synth plays no orchestral articulations.
+    /// assert_eq!(host.articulation_table(0, 0), Some([[0; 16]; 17]));
+    /// // It has no second event bus.
+    /// assert_eq!(host.articulation_table(1, 0), None);
+    /// ```
+    pub fn articulation_table(&self, bus: i32, channel: i16) -> Option<[[u8; 16]; 17]> {
+        let (answer, table) = self.articulation_info(bus, channel, true);
+        (answer == kResultOk).then_some(table)
+    }
+
     /// Returns what the host's parameter menus saw.
     #[cfg(test)]
     pub(crate) fn host_menu(&self) -> HostMenuSeen {
@@ -1252,7 +1304,6 @@ impl<P: Plugin> TestHost<P> {
     /// `getVariationsInfo` on `bus` and `channel`, with room for the table
     /// if `room` and a null pointer if not, and the number of variations of
     /// each subclass in each of VST3's 17 classifications.
-    #[cfg(test)]
     pub(crate) fn articulation_info(
         &self,
         bus: i32,
@@ -1307,7 +1358,6 @@ impl<P: Plugin> TestHost<P> {
 
     /// Returns the info of each note expression that the plugin offers on
     /// `channel` of event bus `bus`.
-    #[cfg(test)]
     pub(crate) fn expression_infos(&self, bus: i32, channel: i16) -> Vec<NoteExpressionTypeInfo> {
         let Some(expressions) = self.controller.cast::<INoteExpressionController>() else {
             return Vec::new();

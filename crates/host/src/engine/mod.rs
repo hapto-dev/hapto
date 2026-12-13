@@ -190,11 +190,19 @@ pub(crate) struct Restart {
 
 impl BitOrAssign for Restart {
     fn bitor_assign(&mut self, other: Restart) {
-        self.values |= other.values;
-        self.latency |= other.latency;
-        self.controllers |= other.controllers;
-        self.articulations |= other.articulations;
-        self.note_expressions |= other.note_expressions;
+        // Destructured, so a new field fails to compile until it is joined.
+        let Restart {
+            values,
+            latency,
+            controllers,
+            articulations,
+            note_expressions,
+        } = other;
+        self.values |= values;
+        self.latency |= latency;
+        self.controllers |= controllers;
+        self.articulations |= articulations;
+        self.note_expressions |= note_expressions;
     }
 }
 
@@ -221,8 +229,8 @@ pub(crate) trait HostLink: Clone + 'static {
     /// Whether the host reads anything that the plugin's MIDI-CI profiles
     /// bring to its format's own interfaces, so the engine keeps the offers
     /// that the host last read and calls
-    /// [`profiles_changed`](Self::profiles_changed) when they change. Only
-    /// VST3 lists anything from them.
+    /// [`profiles_changed`](Self::profiles_changed) when they or the
+    /// articulations change. Only VST3 lists anything from them.
     const READS_PROFILES: bool;
 
     /// Whether the engine may reply to MIDI-CI for the plugin in-band, in a
@@ -254,16 +262,24 @@ pub(crate) trait HostLink: Clone + 'static {
     }
 
     /// Returns what the host must read again now that plugin `P` offers
-    /// the profiles `now`, where the host last read `before`, while it plays
-    /// the articulations `played`, by group and then by channel. The
-    /// default, for a host that reads nothing from the profiles, asks for
-    /// nothing.
+    /// the profiles `now` and plays the articulations `played_now`, where
+    /// the host last read `before` and `played_before`, each by group and
+    /// then by channel. The default, for a host that reads nothing from the
+    /// profiles, returns no restart.
     fn profiles_changed<P: Plugin>(
         _before: &[Offer],
         _now: &[Offer],
-        _played: &[[Articulations; 16]],
+        _played_before: &[[Articulations; 16]],
+        _played_now: &[[Articulations; 16]],
     ) -> Restart {
         Restart::default()
+    }
+
+    /// Returns whether one of `offers` claims an item that the host lists,
+    /// so the host's lists depend on the offers. The default, for a host
+    /// that reads nothing from the profiles, returns false.
+    fn claims(_offers: &[Offer]) -> bool {
+        false
     }
 }
 
@@ -288,6 +304,9 @@ struct Answers {
     latency: AtomicU32,
     /// As `tail` answers it.
     tail: AtomicU32,
+    /// Whether an offer that the host last read claims an item of its
+    /// format's interfaces ([`HostLink::claims`]).
+    claims: AtomicBool,
 }
 
 impl Answers {
@@ -295,6 +314,7 @@ impl Answers {
         let answers = Answers {
             layout: AtomicU64::new(0),
             latency: AtomicU32::new(0),
+            claims: AtomicBool::new(false),
             tail: AtomicU32::new(TAIL_NONE),
         };
         answers.set_layout(layout);
@@ -673,9 +693,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let ci = CiQueues::of::<P>(H::ANSWERS_MIDI_CI).map(Arc::new);
         let ci_main = ci.as_deref().map(|queues| CiMain::new(&plugin, queues));
         let profiles = match &ci_main {
-            Some(ci) if H::READS_PROFILES => ci.offers().to_vec(),
+            Some(ci) if H::READS_PROFILES => ci.listed().to_vec(),
             _ => Vec::new(),
         };
+        answers
+            .claims
+            .store(H::claims(&profiles), Ordering::Release);
         let main = Main {
             reported: Cell::new(answers.latency.load(Ordering::Acquire)),
             articulations: RefCell::new(played.clone()),
@@ -866,6 +889,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let offers = main.profiles.try_borrow().ok()?;
         let played = main.articulations.try_borrow().ok()?;
         Some(read(&offers, &played))
+    }
+
+    /// Returns whether an offer that the host last read claims an item of
+    /// its format's interfaces ([`HostLink::claims`]), on any thread.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn told_claims(&self) -> bool {
+        self.answers.claims.load(Ordering::Acquire)
     }
 
     /// Counts a main-thread call refused for `why` as its fault.
@@ -1314,24 +1344,16 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             articulations: false,
             note_expressions: false,
         };
-        if let Some(latency) = latency {
-            if latency != main.reported.get() {
-                main.reported.set(latency);
-                restart.latency = true;
-            }
-            // Kept only for a host to tell, as the values are, so a host
-            // that links later is told at its first tick.
-            if linked
-                && let (Ok(fresh), Ok(mut kept)) =
-                    (main.fresh.try_borrow(), main.articulations.try_borrow_mut())
-                && *fresh != *kept
-            {
-                kept.copy_from_slice(&fresh);
-                restart.articulations = true;
-            }
+        if let Some(latency) = latency
+            && latency != main.reported.get()
+        {
+            main.reported.set(latency);
+            restart.latency = true;
         }
+        // Kept only for a host to tell, as the values are, so a host that
+        // links later is told at its first tick.
         if linked {
-            restart |= self.tell_profiles(main);
+            restart |= self.tell_lists(main, latency.is_some());
         }
         if restart != Restart::default()
             && let Some(host) = Self::linked(main)
@@ -1348,30 +1370,50 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// Keeps the profiles that the plugin offers now as the host's, for a
-    /// host that reads them, and returns what the host must read again
-    /// because they changed. The articulations are those that this tick
-    /// kept, so a change of articulations alone asks for nothing here.
-    fn tell_profiles(&self, main: &Main<P, H>) -> Restart {
-        if !H::READS_PROFILES {
-            return Restart::default();
-        }
-        let (Ok(ci), Ok(mut told), Ok(played)) = (
+    /// Keeps the articulations that this tick read, if the plugin
+    /// `answered`, and the profiles that it lists now, as the host's, and
+    /// returns what the host must read again because they changed.
+    ///
+    /// For a host that reads the profiles, a change of either returns the
+    /// restart of what the host's lists show, from
+    /// [`HostLink::profiles_changed`], so a change of articulations that a
+    /// profile keeps off every channel returns none. For another host, a
+    /// change of articulations returns their restart.
+    fn tell_lists(&self, main: &Main<P, H>, answered: bool) -> Restart {
+        let (Ok(fresh), Ok(mut kept), Ok(ci), Ok(mut told)) = (
+            main.fresh.try_borrow(),
+            main.articulations.try_borrow_mut(),
             main.ci.try_borrow(),
             main.profiles.try_borrow_mut(),
-            main.articulations.try_borrow(),
         ) else {
             return Restart::default();
         };
-        let Some(now) = ci.as_ref().map(CiMain::offers) else {
-            return Restart::default();
-        };
-        if told.as_slice() == now {
+        let played = answered && *fresh != *kept;
+        let now = ci
+            .as_ref()
+            .filter(|_| H::READS_PROFILES)
+            .map(CiMain::listed);
+        let offered = now.is_some_and(|now| now != told.as_slice());
+        if !played && !offered {
             return Restart::default();
         }
-        let restart = H::profiles_changed::<P>(&told, now, &played);
-        told.clear();
-        told.extend_from_slice(now);
+        let restart = if H::READS_PROFILES {
+            let after: &[[Articulations; 16]] = if played { &fresh } else { &kept };
+            H::profiles_changed::<P>(&told, now.unwrap_or(&told), &kept, after)
+        } else {
+            Restart {
+                articulations: played,
+                ..Restart::default()
+            }
+        };
+        if played {
+            kept.copy_from_slice(&fresh);
+        }
+        if let Some(now) = now.filter(|_| offered) {
+            told.clear();
+            told.extend_from_slice(now);
+            self.answers.claims.store(H::claims(now), Ordering::Release);
+        }
         restart
     }
 

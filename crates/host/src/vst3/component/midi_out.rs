@@ -437,10 +437,9 @@ fn expressed(offset: u32, value: Option<NoteExpressionValueEvent>) -> Native {
 }
 
 /// Converts the per-note controller at `address` of the note with host id
-/// `id` on `key` of `group` to its note expression, among those that the
-/// component lists for a plugin that declares `declared`. Returns `None` if
-/// the note has no host id or the component lists no expression for the
-/// controller.
+/// `id` on `key` of `group` to its note expression, among VST3's six and the
+/// controllers in `declared`, on any channel. Returns `None` if the note has
+/// no host id or the controller is neither one of the six nor declared.
 fn expression(
     group: u8,
     id: int32,
