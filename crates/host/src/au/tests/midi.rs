@@ -302,6 +302,23 @@ fn a_change_of_the_reported_protocol_notifies_its_listeners() {
     assert_eq!(heard(), Vec::<u32>::new(), "no change");
 }
 
+#[test]
+fn uninitialize_notifies_nothing_when_the_value_set_meanwhile_counts_as_the_same_protocol() {
+    let changes = RefCell::new(Vec::new());
+    let synth = TestHost::<Synth>::new();
+    listen(&synth, kAudioUnitProperty_AudioUnitMIDIProtocol, &changes);
+    let heard = || -> Vec<u32> { changes.take().into_iter().map(|(id, ..)| id).collect() };
+    // Each value is set while the one before it is latched, and each counts
+    // as MIDI 1.0: no protocol, 3, MIDI 1.0 itself and no protocol again.
+    for id in [3, 1, 0] {
+        assert_eq!(synth.initialize(), Ok(()));
+        set_host_id(&synth, id);
+        assert_eq!(synth.uninitialize(), Ok(()));
+        assert_eq!(heard(), Vec::<u32>::new(), "{id}");
+        assert_eq!(reported(&synth), MidiProtocol::Midi1, "{id}");
+    }
+}
+
 /// Opens an instance of [`Relaying`] for a host of `protocol` that sets
 /// `callbacks` through AudioToolbox, and initializes it.
 fn relaying(protocol: Option<MidiProtocol>, callbacks: &[MidiOutCallback]) -> TestHost<Relaying> {

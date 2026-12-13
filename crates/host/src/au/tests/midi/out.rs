@@ -27,9 +27,11 @@ use objc2_core_foundation::{CFArray, CFRetained, CFString};
 use super::super::{Effect, GLOBAL, INPUT, Output, Refused, Synth, Table, TestHost};
 use super::{
     NOTE_ON_2, PER_NOTE, Packets, Relaying, bytes_out, own_info, packets, relaying, send, sysex,
-    ump_out,
+    ump_out, upgraded,
 };
+use crate::au::Handle;
 use crate::au::data::InData;
+use crate::au::instance::Instance;
 use crate::au::midi_out::{EventListFn, PacketCallback};
 use crate::au::protocol::MidiProtocol;
 use crate::au::test_host::{MidiOut, MidiOutCallback, time_stamp};
@@ -457,6 +459,57 @@ fn a_sysex_that_spans_renders_goes_out_whole_in_the_last_unless_a_reset_comes_be
     send([end.event(2)]);
     assert!(unit.render(64, 2).is_ok());
     assert_eq!(unit.midi_out(), [], "the reset forgot the start");
+
+    // Only the render after the reset forgets, so the next SysEx that spans
+    // renders goes out whole again.
+    send([start.event(60)]);
+    assert!(unit.render(64, 2).is_ok());
+    send([end.event(2)]);
+    assert!(unit.render(64, 2).is_ok());
+    assert_eq!(
+        bytes_out(&unit.midi_out()),
+        [(2, vec![0xF0, 1, 2, 3, 4, 5, 6, 7, 0xF7])],
+        "after the render that the reset applied to"
+    );
+}
+
+#[test]
+fn a_reset_forgets_the_parameter_number_that_the_upgrade_for_a_midi_2_event_list_keeps() {
+    let unit = in_component(Some(MidiProtocol::Midi2), MidiOutCallback::EventList);
+    let address = [[0x20B0_6500, 0, 0, 0], [0x20B0_6402, 0, 0, 0]];
+    let data_entry = Event::new(4, [0x20B0_0640, 0, 0, 0]);
+    send(address.map(|words| Event::new(1, words)));
+    assert!(unit.render(64, 2).is_ok());
+    assert_eq!(unit.reset(), Ok(()));
+    send([data_entry]);
+    assert!(unit.render(64, 2).is_ok());
+    // With no parameter number selected, the data entry goes out as a
+    // control change of its own, as a new upgrade makes it.
+    assert_eq!(
+        ump_out(&unit.midi_out(), MidiProtocol::Midi2),
+        packets(&upgraded(&[data_entry]))
+    );
+}
+
+#[test]
+fn a_sysex_that_a_packet_list_s_join_drops_counts_as_lost() {
+    let unit = in_component(None, MidiOutCallback::PacketList);
+    // A SysEx that a second one on its group cuts short.
+    let start = SysEx7::new(0, SysExForm::Start, &[1, 2, 3, 4, 5, 6]);
+    let end = SysEx7::new(0, SysExForm::End, &[7]);
+    send([start.event(0), start.event(5), end.event(9)]);
+    assert!(unit.render(64, 2).is_ok());
+    assert_eq!(
+        bytes_out(&unit.midi_out()),
+        [(9, vec![0xF0, 1, 2, 3, 4, 5, 6, 7, 0xF7])]
+    );
+    assert_eq!(unit.midi_out_lost(), 1, "the SysEx cut short");
+
+    // A SysEx one byte longer than the join holds.
+    send(sysex(3, &vec![0x11_u8; SYSEX_BYTES + 1]));
+    assert!(unit.render(64, 2).is_ok());
+    assert_eq!(unit.midi_out(), [], "nothing whole");
+    assert_eq!(unit.midi_out_lost(), 2, "the SysEx too long to join");
 }
 
 #[test]
@@ -491,6 +544,127 @@ fn the_packets_of_a_list_that_its_callback_refuses_count_as_lost() {
     send([Event::new(0, NOTE_ON_2), Event::new(1, NOTE_ON_2)]);
     assert!(unit.render(64, 2).is_ok());
     assert_eq!(unit.midi_out_lost(), 2);
+}
+
+#[test]
+fn the_messages_of_an_event_list_that_its_block_refuses_count_as_lost() {
+    for protocol in [MidiProtocol::Midi1, MidiProtocol::Midi2] {
+        let unit = relaying(Some(protocol), &[]);
+        let block: RcBlock<EventListFn> = RcBlock::new(|_: i64, _: u8, _: *const c_void| -1);
+        let pointer: *const Block<EventListFn> = &*block;
+        let size = u32::try_from(size_of::<*const c_void>()).expect("small");
+        // SAFETY: the pointer lives through the call.
+        let data = unsafe { InData::new(std::ptr::from_ref(&pointer).cast(), size) };
+        assert_eq!(unit.instance().set_event_list_callback(data), Ok(()));
+        send([Event::new(0, NOTE_ON_2), Event::new(1, NOTE_ON_2)]);
+        assert!(unit.render(64, 2).is_ok());
+        assert_eq!(unit.midi_out_lost(), 2, "{protocol:?}");
+    }
+}
+
+#[test]
+fn an_event_list_callback_gets_no_empty_list_when_nothing_goes_out() {
+    for protocol in [MidiProtocol::Midi1, MidiProtocol::Midi2] {
+        let unit = in_component(Some(protocol), MidiOutCallback::EventList);
+        // A parameter number's address, which the upgrade for a MIDI 2.0
+        // list holds until its data entry.
+        if protocol == MidiProtocol::Midi2 {
+            send(
+                [[0x20B0_6500, 0, 0, 0], [0x20B0_6402, 0, 0, 0]].map(|words| Event::new(1, words)),
+            );
+            assert!(unit.render(64, 2).is_ok());
+            assert_eq!(unit.midi_out(), [], "no call for the address alone");
+            assert_eq!(unit.midi_out_lost(), 0);
+        }
+        // A reserved type alone, which neither protocol carries.
+        send([Event::new(1, [0x6000_0000, 0, 0, 0])]);
+        assert!(unit.render(64, 2).is_ok());
+        assert_eq!(
+            unit.midi_out(),
+            [],
+            "{protocol:?}: no call for a reserved type alone"
+        );
+        assert_eq!(unit.midi_out_lost(), 1, "{protocol:?}");
+    }
+}
+
+#[test]
+fn the_event_lists_stay_in_the_protocol_latched_at_initialize_while_the_host_sets_another() {
+    for (latched, set) in [
+        (MidiProtocol::Midi2, MidiProtocol::Midi1),
+        (MidiProtocol::Midi1, MidiProtocol::Midi2),
+    ] {
+        let unit = in_component(Some(latched), MidiOutCallback::EventList);
+        assert_eq!(unit.set_host_protocol(set), Ok(()));
+        send([Event::new(3, super::NOTE_ON_1)]);
+        assert!(unit.render(64, 2).is_ok());
+        // `ump_out` checks each list's protocol.
+        let out = ump_out(&unit.midi_out(), latched);
+        assert_eq!(out.len(), 1, "{latched:?}: {out:?}");
+    }
+}
+
+/// The calls of [`clear_itself`], and whether its clear returned.
+static CLEAR_CALLS: AtomicU32 = AtomicU32::new(0);
+static CLEARED: AtomicBool = AtomicBool::new(false);
+
+/// A packet list callback that clears itself in the instance at `data`, as a
+/// host may from its render thread.
+unsafe extern "C-unwind" fn clear_itself(
+    data: *mut c_void,
+    _time: *const AudioTimeStamp,
+    _output: u32,
+    _list: *const c_void,
+) -> i32 {
+    CLEAR_CALLS.fetch_add(1, Ordering::SeqCst);
+    // SAFETY: the test's instance, which stays open through the render.
+    let instance = unsafe { &*data.cast::<Instance<Relaying>>() };
+    let none = PacketCallback {
+        proc_: None,
+        data: std::ptr::null_mut(),
+    };
+    let size = u32::try_from(size_of::<PacketCallback>()).expect("small");
+    // SAFETY: the callback lives through the call.
+    let data = unsafe { InData::new(std::ptr::from_ref(&none).cast(), size) };
+    let cleared = instance.set_packet_callback(data);
+    CLEARED.store(cleared.is_ok(), Ordering::SeqCst);
+    0
+}
+
+#[test]
+fn a_callback_that_clears_itself_on_the_render_s_thread_does_not_wait_for_the_render() {
+    let unit = relaying(None, &[]);
+    let instance = std::ptr::from_ref(unit.instance()).cast_mut().cast();
+    set_packet_callback(
+        &unit,
+        PacketCallback {
+            proc_: Some(clear_itself),
+            data: instance,
+        },
+    );
+    // SAFETY: the instance stays open while the render runs: until it
+    // returns, or for good if it never does.
+    let handle = unsafe { Handle::of(unit.unit()) };
+    let (done, finished) = std::sync::mpsc::channel();
+    // The processor reads what `send` left on its own thread.
+    std::thread::spawn(move || {
+        send([Event::new(0, NOTE_ON_2)]);
+        let _sent = done.send(handle.render(64, 2).is_ok());
+    });
+    let Ok(rendered) = finished.recv_timeout(std::time::Duration::from_secs(10)) else {
+        // The render still waits for itself, so the instance stays open.
+        std::mem::forget(unit);
+        panic!("the clear on the render's own thread waited for the render");
+    };
+    assert!(rendered);
+    assert!(CLEARED.load(Ordering::SeqCst), "the clear returned Ok");
+    send([Event::new(0, NOTE_ON_2)]);
+    assert!(unit.render(64, 2).is_ok());
+    assert_eq!(
+        CLEAR_CALLS.load(Ordering::SeqCst),
+        1,
+        "cleared after one call"
+    );
 }
 
 static STALL: AtomicBool = AtomicBool::new(false);
