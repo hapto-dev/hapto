@@ -2,10 +2,12 @@
 //! reads at creation and at each tick. A learned slider and a remapped pedal on
 //! a shared controller, a list that changes at a tick, a list on one channel,
 //! an empty list and one that the plugin never names, played through the
-//! engine. Through the C interface, the list from the first block and after a
-//! tick, a Set Profile Off that changes the list in its own tick, a plugin
-//! without learn, whose list the engine never reads, and a panic in the
-//! plugin's list, after which the host is still told what the tick did.
+//! engine. The driver of a test with no host, which hands learn nothing while
+//! the plugin holds learn and refuses another plugin. Through the C interface,
+//! the list from the first block and after a tick, a Set Profile Off that
+//! changes the list in its own tick, a plugin without learn, whose list the
+//! engine never reads, a panic in the plugin's list at a tick, after which the
+//! host is still told what the tick did, and one at creation, which fails it.
 
 #![cfg(feature = "test-host")]
 
@@ -13,7 +15,7 @@ use hapto_host::layout::Bus;
 use hapto_host::midi::{Channel, Group};
 use hapto_host::play::{Play, Sound};
 use hapto_host::{
-    AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    AuCodes, Block, Category, Driver, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
 use hapto_learn::{Config, Control, Mapping, Remap, SharedControllers, Source};
 use hapto_params::{Bool, BoolDecl, Declarer, Float, FloatDecl, Params};
@@ -148,6 +150,63 @@ impl Plugin for Plain {
     fn activate(&mut self, _: &ProcessSetup) -> Thru {
         Thru(self.0.clone())
     }
+}
+
+/// The same instrument, which keeps its parts, so a test can hold learn's
+/// guard, and shares the sustain pedal on channel 1.
+struct Holding {
+    knobs: Knobs,
+    parts: Parts,
+}
+
+impl Plugin for Holding {
+    const INFO: PluginInfo = INFO;
+    const REMAPS: &'static [Remap] = &[SUSTAIN];
+    type Params = Knobs;
+    type Processor = Thru;
+
+    fn new(knobs: Knobs, mut parts: Parts) -> Self {
+        learn(&knobs, &mut parts);
+        Holding { knobs, parts }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Thru {
+        Thru(self.knobs.clone())
+    }
+
+    fn shared_controllers(&self, shared: &mut SharedControllers) {
+        shared.share(Group::FIRST, Channel::FIRST, [64]);
+    }
+}
+
+/// Returns whether learn shares the sustain pedal on channel 1, or `None`
+/// while learn is borrowed.
+fn shares_the_sustain_pedal(driver: &Driver) -> Option<bool> {
+    driver.with_learn(|learn| learn.shared().contains(Group::FIRST, Channel::FIRST, 64))
+}
+
+#[test]
+fn the_driver_hands_learn_nothing_while_the_plugin_holds_learn() {
+    let (knobs, parts) = Parts::for_plugin::<Holding>().expect("declared");
+    let driver = Driver::of(&parts);
+    let holding = Holding::new(knobs, parts);
+    {
+        let _learn = holding.parts.learn();
+        driver.read_shared_controllers(&holding);
+    }
+    assert_eq!(shares_the_sustain_pedal(&driver), Some(false));
+    driver.read_shared_controllers(&holding);
+    assert_eq!(shares_the_sustain_pedal(&driver), Some(true));
+}
+
+#[test]
+#[should_panic(expected = "so they can't serve a")]
+fn the_driver_refuses_a_plugin_that_its_parts_were_not_made_for() {
+    let (knobs, parts) = Parts::for_plugin::<Holding>().expect("declared");
+    let driver = Driver::of(&parts);
+    let _holding = Holding::new(knobs, parts);
+    let (knobs, parts) = Parts::for_plugin::<Sharing>().expect("declared");
+    driver.read_shared_controllers(&Sharing::new(knobs, parts));
 }
 
 /// A play of `P` that renders one block of 64 frames at a time.
@@ -412,6 +471,35 @@ mod c_interface {
         host.set(2, 0.0);
         host.idle();
         assert_eq!(play(&host, &pedal), [], "the list read at the next tick");
+    }
+
+    /// An instrument with learn, whose list panics at its first read.
+    struct Refused(Knobs);
+
+    impl Plugin for Refused {
+        const INFO: PluginInfo = INFO;
+        const REMAPS: &'static [Remap] = &[SUSTAIN];
+        type Params = Knobs;
+        type Processor = Thru;
+
+        fn new(knobs: Knobs, mut parts: Parts) -> Self {
+            learn(&knobs, &mut parts);
+            Refused(knobs)
+        }
+
+        fn activate(&mut self, _: &ProcessSetup) -> Thru {
+            Thru(self.0.clone())
+        }
+
+        fn shared_controllers(&self, _: &mut SharedControllers) {
+            panic!("the plugin's list panics at creation");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "create answered null")]
+    fn a_panic_in_the_plugin_s_list_at_creation_fails_the_creation() {
+        TestHost::<Refused>::new();
     }
 
     /// A piano that offers the Piano Profile, with [`learn`]'s learn, and

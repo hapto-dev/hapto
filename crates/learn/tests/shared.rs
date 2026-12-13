@@ -1,9 +1,10 @@
 //! Controllers that learn shares with the plugin. A shared controller that
 //! drives a parameter, that learn captures, that is a remap's own or that plays
-//! a remap still reaches the plugin on its channels. Every other group and
-//! channel, a note or an NRPN of the same number, and an empty list, leave
-//! learn as it was. Also what the list holds, and the copies in a list that is
-//! short of room, which keeps the last that fit, by example and as a property.
+//! a remap still reaches the plugin on its channels. Every other group, channel
+//! and controller, a note or an NRPN of the same number, and an empty list,
+//! leave learn as it was. Also what the list holds, a project loaded while a
+//! list is shared, and the copies in a list that is short of room, which keeps
+//! the last that fit, by example and as a property.
 
 mod common;
 
@@ -76,7 +77,8 @@ fn a_learned_slider_moves_and_the_plugin_still_reads_its_controller_where_it_s_s
     let mut rig = Rig::new(1, 0.5, piano(true));
     rig.learn.map(rig.ids[0], any_cc(11)).expect("legal");
 
-    // Nothing shared: an exclusive learn takes the pedal on every channel.
+    // With nothing shared, an exclusive learn takes the pedal on every
+    // channel.
     assert_eq!(read(&mut rig, &[cc(0, 11, 0), cc(1, 11, 0)]), []);
     assert_eq!(rig.value(0), 0.0);
 
@@ -96,7 +98,7 @@ fn a_learned_slider_moves_and_the_plugin_still_reads_its_controller_where_it_s_s
 }
 
 #[test]
-fn a_shared_controller_is_learned_as_any_other_and_stays_while_learn_takes_it() {
+fn a_shared_controller_is_learned_as_any_other_and_stays_while_learn_captures_it() {
     for exclusive in [false, true] {
         let mut rig = Rig::new(1, 0.5, piano(exclusive));
         rig.learn.set_shared(&profile());
@@ -314,8 +316,8 @@ fn a_list_on_one_group_leaves_every_other_group_and_channel_as_it_was() {
         };
         on(group, channel, message)
     };
-    // Group 2's channel 1 alone, and not channel 2 of group 1, which comes
-    // as many places after it among the 256 as group 2 does.
+    // Channel 1 of group 2 alone. Channel 2 of group 1 isn't shared, though
+    // a list that added the group's number to the channel's would share it.
     let sent = [
         on_group(0, 0),
         on_group(1, 0),
@@ -397,7 +399,12 @@ fn an_empty_list_leaves_every_message_as_learn_leaves_it_without_one() {
         rig.learn.map(rig.ids[0], any_cc(11)).expect("legal");
         rig.learn.map(SUSTAIN, any_cc(4)).expect("legal");
         if share {
+            // A list that was shared and then emptied, which publishes a
+            // table of its own.
+            rig.learn.set_shared(&profile());
+            let revision = rig.learn.revision();
             rig.learn.set_shared(&SharedControllers::new());
+            assert_ne!(rig.learn.revision(), revision);
         }
         let read_back = read(&mut rig, &sent);
         (read_back, rig.value(0))
@@ -431,6 +438,56 @@ fn a_list_holds_what_it_shares_on_each_channel_and_compares_by_it() {
     shared.clear();
     assert!(shared.is_empty());
     assert_ne!(shared, same);
+
+    // Each controller has a bit of its own, so 64 isn't 0 and 127 isn't 63.
+    let mut pedals = SharedControllers::new();
+    pedals.share(Group::FIRST, Channel::FIRST, [64, 127]);
+    for other in [0, 1, 63, 65, 126] {
+        assert!(!pedals.contains(Group::FIRST, Channel::FIRST, other));
+    }
+}
+
+#[test]
+fn sharing_the_sustain_pedal_shares_no_other_controller_of_its_channel() {
+    let mut rig = Rig::new(4, 0.5, piano(true));
+    for (index, number) in [0, 1, 63, 65].into_iter().enumerate() {
+        rig.learn
+            .map(rig.ids[index], any_cc(number))
+            .expect("legal");
+    }
+    let mut shared = SharedControllers::new();
+    shared.share(Group::FIRST, Channel::FIRST, [64]);
+    rig.learn.set_shared(&shared);
+    let sent = [
+        cc(0, 0, 1),
+        cc(0, 1, 1),
+        cc(0, 63, 1),
+        cc(0, 64, 1),
+        cc(0, 65, 1),
+    ];
+    // An exclusive learn takes every controller that it maps, and the sustain
+    // pedal, which it doesn't map, stays.
+    assert_eq!(read(&mut rig, &sent), [(3, 0, 64, 1)]);
+}
+
+#[test]
+fn a_project_loaded_while_a_list_is_shared_keeps_the_list_and_saves_none_of_it() {
+    let mut saving = Rig::new(1, 0.5, piano(true));
+    saving.learn.map(SUSTAIN, any_cc(11)).expect("legal");
+    let project = saving.learn.save();
+
+    let mut rig = Rig::new(1, 0.5, piano(true));
+    rig.learn.set_shared(&profile());
+    rig.learn.restore(Some(&project)).expect("readable");
+    assert_eq!(rig.learn.shared(), &profile());
+    // The project's mapping plays the pedal, and the shared expression pedal
+    // still reaches the plugin.
+    let read_back = read(&mut rig, &[cc(0, 11, 100), cc(1, 11, 100)]);
+    assert_eq!(
+        read_back,
+        [(0, 0, 11, 100), (0, 0, 64, 100), (1, 1, 64, 100)]
+    );
+    assert_eq!(rig.learn.save(), project, "the list isn't saved");
 }
 
 #[test]
