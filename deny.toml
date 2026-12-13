@@ -39,17 +39,25 @@ confidence-threshold = 0.93
 private = { ignore = true }
 
 [advisories]
-# Known vulnerabilities, unmaintained crates and yanked releases fail.
+# Known vulnerabilities, unmaintained crates, unsound code and yanked releases
+# fail, in any crate of the tree. Left at its default, `unsound` would report
+# only the crates that a workspace crate depends on directly.
 unmaintained = "all"
+unsound = "all"
 yanked = "deny"
 # The first two reach the tree only through iai-callgrind, the benchmark
 # harness (a dev-dependency of four crates), and neither ships in a plugin.
 # proc-macro-error is a macro crate of the GTK bindings, so it runs while the
-# page's helper builds and doesn't ship either.
+# page's helper builds and doesn't ship either. The helper does ship glib
+# 0.18, whose `VariantStrIter` is unsound, but only `Variant::array_iter_str`
+# makes one, and neither Hapto nor any crate in the tree calls it. glib 0.20
+# fixes it, and the first wry that reaches a fixed glib is 0.58, through gtk
+# 0.19.
 ignore = [
     { id = "RUSTSEC-2025-0141", reason = "bincode, in the benchmark harness only" },
     { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2, in the benchmark harness's macros only" },
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error, in the GTK bindings' macros only" },
+    { id = "RUSTSEC-2024-0429", reason = "glib's VariantStrIter, which nothing in the tree makes" },
 ]
 
 [bans]
