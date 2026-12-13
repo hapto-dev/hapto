@@ -17,7 +17,8 @@
 //!   no request while the suite runs, and reaches the plugin under the MUID
 //!   that it found last.
 //! - An exchange with no block waits for one and notes it, the suite stops,
-//!   and a suite run after a stall reads only its own replies.
+//!   and a suite run after a stall reads only its own replies. Both hold for
+//!   a request made long after the blocks stopped.
 //! - An exchange counts only the replies to the MUID that sent it, waits for
 //!   the block that took its message to end, and ends two blocks after the
 //!   tick that read it.
@@ -596,6 +597,46 @@ fn the_suite_stops_when_no_block_plays_and_a_new_run_reads_only_its_own_replies(
     rig.settle();
     let results = rig.ci.results.as_ref().expect("results");
     assert!(results.passed(), "{results}");
+}
+
+#[test]
+fn a_request_made_long_after_the_blocks_stopped_is_still_noted_as_waiting() {
+    let mut rig = Rig::new::<Profiled<0>>();
+    for _ in 0..=STALL_TICKS * 2 {
+        rig.tick();
+    }
+    assert!(rig.texts().is_empty(), "{:?}", rig.texts());
+    rig.ci.request(CiRequest::Discover);
+    for _ in 0..=STALL_TICKS {
+        rig.tick();
+    }
+    assert!(
+        rig.texts()
+            .last()
+            .is_some_and(|text| text.starts_with("Waiting for a block")),
+        "{:?}",
+        rig.texts()
+    );
+}
+
+#[test]
+fn a_suite_started_long_after_the_blocks_stopped_still_stops() {
+    let mut rig = Rig::new::<Profiled<0>>();
+    for _ in 0..=STALL_TICKS * 2 {
+        rig.tick();
+    }
+    rig.ci.request(CiRequest::Suite);
+    for _ in 0..=STALL_TICKS {
+        rig.tick();
+    }
+    assert!(rig.ci.suite.is_none() && rig.ci.results.is_none());
+    assert!(
+        rig.texts()
+            .iter()
+            .any(|text| text.starts_with("The conformance suite stopped")),
+        "{:?}",
+        rig.texts()
+    );
 }
 
 #[test]

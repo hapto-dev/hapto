@@ -343,6 +343,9 @@ impl MidiCi {
         if self.why.is_some() || self.suite.is_some() || self.busy() {
             return;
         }
+        // The stall is counted from the request, so one that comes after
+        // the blocks stopped is still noted.
+        self.idle_ticks = 0;
         self.ask(request);
     }
 
