@@ -16,7 +16,8 @@
 //!   hears.
 //! - MIDI-CI through the C interface: the block that carries an initiator's
 //!   message, the tick that replies to it, and the block that sends the
-//!   reply.
+//!   reply. The same through the standalone exporter, with each packet's
+//!   port, and each reply read with where it goes.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -269,16 +270,17 @@ impl Plugin for UndoAndLearn {
 }
 
 /// A plugin that offers the Piano Profile under a MIDI-CI identity, so the
-/// engine replies to MIDI-CI for it through the C interface.
-#[cfg(all(feature = "cabi", feature = "test-host"))]
+/// engine replies to MIDI-CI for it through the C interface and the
+/// standalone exporter.
+#[cfg(any(all(feature = "cabi", feature = "test-host"), feature = "standalone"))]
 struct Profiled {
     on: bool,
 }
 
-#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[cfg(any(all(feature = "cabi", feature = "test-host"), feature = "standalone"))]
 const PIANO: hapto_ci::ProfileId = hapto_ci::ProfileId::standard(0x20, 0x00, 0x01, 0x01);
 
-#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[cfg(any(all(feature = "cabi", feature = "test-host"), feature = "standalone"))]
 impl Plugin for Profiled {
     const INFO: PluginInfo = PluginInfo {
         id: "dev.hapto.profiled",
@@ -404,7 +406,8 @@ fn midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate() {
     // there, from its first block on.
     assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
     let rounds = assert_no_allocations(
-        "MIDI-CI in the first blocks after an activation, the tick that replies, and the block          that sends the reply",
+        "MIDI-CI in the first blocks after an activation, the tick that replies, and the block \
+         that sends the reply",
         || {
             let mut rounds = [0; 3];
             for sent in &mut rounds {
@@ -1068,6 +1071,73 @@ fn a_block_through_the_standalone_exporter_does_not_allocate() {
             audio.process(StandaloneBlock::new(&[], &mut outputs), |_| {});
         },
     );
+    assert_eq!(app.faults(), 0);
+    drop(audio);
+}
+
+#[cfg(feature = "standalone")]
+#[test]
+fn midi_ci_through_the_standalone_exporter_with_ports_does_not_allocate() {
+    use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
+    use hapto_host::standalone::{Port, ReplyTo, Standalone, StandaloneBlock};
+    use hapto_ump::SysEx7;
+
+    let app = Standalone::<Profiled>::new();
+    assert_eq!(app.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let mut audio = app.audio();
+    let daw = Muid::new(0x0A1B2C3).expect("28 bits");
+    let packets = |message: Message<'_>| {
+        let mut bytes = Vec::new();
+        message.write(&mut bytes).expect("a message");
+        let mut packets = Vec::new();
+        SysEx7::packets(0, &bytes, |words| packets.push(Event::new(0, words)));
+        packets
+    };
+    let discovery = packets(Message::new(
+        0,
+        Address::FunctionBlock,
+        daw,
+        Muid::BROADCAST,
+        Body::Discovery(Discovery {
+            identity: Identity::default(),
+            categories: Categories::PROFILES,
+            max_sysex: 4096,
+            output_path: 0,
+        }),
+    ));
+    // Every packet of the Discovery from the app's fifth port.
+    let ports: Vec<Port> = (0..discovery.len()).map(|_| Port(4)).collect();
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    // A block with the Discovery, the tick, and the block after it, which
+    // returns how many reply packets went to port 4.
+    let mut exchange = || {
+        let outputs = &mut [&mut left[..], &mut right[..]];
+        let block = StandaloneBlock::new(&[], outputs)
+            .with_midi(256, &discovery)
+            .with_midi_ci(&ports);
+        audio.process_routed(block, |_| {});
+        app.tick();
+        let mut replied = 0;
+        let outputs = &mut [&mut left[..], &mut right[..]];
+        let block = StandaloneBlock::new(&[], outputs).with_midi_ci(&[]);
+        audio.process_routed(block, |sent| {
+            for (to, packets) in sent.replies() {
+                if to == ReplyTo::Port(Port(4)) {
+                    replied += packets.len();
+                }
+            }
+        });
+        replied
+    };
+    // Once, so the responder's lists reach the room they keep.
+    let warm = exchange();
+    assert!(warm > 0, "the responder replied to port 4");
+    let rounds = assert_no_allocations(
+        "MIDI-CI through the standalone exporter, with ports, the tick that replies, and the \
+         block that sends the reply",
+        || [exchange(), exchange(), exchange()],
+    );
+    assert_eq!(rounds, [warm; 3], "each round sends what the first did");
     assert_eq!(app.faults(), 0);
     drop(audio);
 }

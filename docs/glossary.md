@@ -320,6 +320,16 @@ Two senses:
   and tells a plugin's own packets from the host's
   ([`hapto_ump::Origin`](../crates/ump/src/lib.rs)).
 
+### Pair
+
+A MIDI input and the output that belongs to the same device or port, such as
+a keyboard's MIDI in and MIDI out. MIDI-CI needs the two, because a device
+that sends an inquiry on its output reads the reply on its input.
+[`Device::pair_among`](../crates/midi-devices/src/id.rs) finds a device's
+pair, and the standalone app sends each MIDI-CI reply to the output of the
+input that its inquiry came on
+([`Routes`](../crates/standalone/src/routes.rs)).
+
 ### Parameter made at run time
 
 A [typed parameter](#typed-parameter) a plugin makes while it runs, with
@@ -450,6 +460,16 @@ One participant's part of the saved block's `extra` object, a JSON value under
 its key ([`Section`](../crates/session/src/lib.rs)). A section no participant
 claims is kept and saved back, and applied to the next participant that
 registers its key.
+
+### Slot (MIDI device)
+
+One of the 16 places that an open MIDI device holds among the app's inputs or
+outputs, until it closes. The reader names the slot of each packet that it
+reads, and the writer can send to the output in one slot
+([`InputSlot`, `OutputSlot`](../crates/midi-devices/src/ports.rs)). Hapto
+uses the word in other senses too: an entry of a lock-free ring or queue, the
+audio slot that holds the processor (`AudioSlot`), and the editor's slot
+(`EditorSlot`).
 
 ### Span
 

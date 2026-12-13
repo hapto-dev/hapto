@@ -4,16 +4,20 @@
 //! does, on the calling thread, so the gate counts what it allocates.
 
 use std::fmt;
+use std::sync::Arc;
 
 use hapto_host::Plugin;
 use hapto_host::layout::Width;
 use hapto_host::standalone::Standalone;
-use hapto_midi_devices::{InputsReader, OutputsWriter};
+use hapto_midi_devices::{
+    InputSlot, InputsReader, MAX_INPUTS, MAX_OUTPUTS, OutputSlot, OutputsWriter,
+};
 
 pub use crate::settings::Blocks;
 pub use crate::signal::Signal;
 
 use crate::block::{Plan, Player, Render};
+use crate::routes::Routes;
 
 /// What fills a device's buffer: a player the callback owns, of whatever
 /// audio side.
@@ -77,6 +81,29 @@ impl Callback {
         let plan = Plan::new(Blocks::Device, Signal::Silence);
         let player = Player::of_app(plugin, layout, 2, 48_000.0, 1024, plan);
         Callback::of(player.with_midi(Some(midi)).with_midi_out(Some(out)))
+    }
+
+    /// Returns the shipped app's callback with MIDI, as
+    /// [`app_with_midi`](Self::app_with_midi) makes it, for a plugin that
+    /// replies to MIDI-CI. Its routes send the plugin's own MIDI to every
+    /// output, and each input's MIDI-CI replies to the output in the slot of
+    /// the same number.
+    pub fn app_with_routed_midi<P: Plugin>(
+        plugin: &Standalone<P>,
+        layout: Width,
+        midi: InputsReader,
+        out: OutputsWriter,
+    ) -> Callback {
+        let routes = Routes::new(true);
+        let slots = (0..MAX_INPUTS.min(MAX_OUTPUTS))
+            .filter_map(|index| Some((InputSlot::new(index)?, OutputSlot::new(index)?)));
+        routes.set((0..MAX_OUTPUTS).filter_map(OutputSlot::new), slots);
+        let plan = Plan::new(Blocks::Device, Signal::Silence);
+        let player = Player::of_app(plugin, layout, 2, 48_000.0, 1024, plan)
+            .with_midi(Some(midi))
+            .with_midi_out(Some(out))
+            .with_routes(Some(Arc::new(routes)));
+        Callback::of(player)
     }
 
     /// Fills `data`, the device's interleaved buffer.

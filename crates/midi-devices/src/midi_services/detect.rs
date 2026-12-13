@@ -94,9 +94,16 @@ impl Detected {
     /// service's reason for refusing it.
     #[cfg(test)]
     pub(crate) fn create_loopback(self, a: &str, b: &str) -> Result<windows_core::GUID, String> {
-        // The service keeps a loopback's unique id across its sides, and this
-        // one is the test's own.
-        let unique = format!("hapto{}", std::process::id());
+        // The service keeps a loopback's unique id across its sides, puts it
+        // in each side's endpoint id, and refuses a second loopback with an
+        // id that one already has. So the id holds the test's process and a
+        // hash of side A's name: two pairs in one test get two ids, and a
+        // pair made again under the same names comes back with the same
+        // endpoint ids.
+        let hash = a.bytes().fold(0x811C_9DC5_u32, |hash, byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+        });
+        let unique = format!("hapto{}x{hash:08x}", std::process::id());
         let side =
             |name: &str| MidiLoopbackEndpointDefinition::CreateInstance3(name, name, &unique);
         let config = MidiLoopbackCreationConfig::CreateInstance(

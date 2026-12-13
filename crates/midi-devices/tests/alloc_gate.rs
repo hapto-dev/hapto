@@ -6,12 +6,16 @@
 //! - A loss in an input's ring, which ends what the input held down.
 //! - A block whose list is full, and the next block, which ends what the
 //!   input held down at its first frame.
-//! - Each block's MIDI handed to every output that is read, an event a
-//!   slot.
+//! - Each block's MIDI handed to every output that is read, each event in an
+//!   entry of the output's ring, or to the output in one of the app's output
+//!   slots.
+//! - A block read with the slot of each run of packets passed on.
 
 hapto_testkit::install_alloc_gate!();
 
-use hapto_midi_devices::{Instant, MAX_INPUTS, MAX_OUTPUTS, inputs, outputs};
+use hapto_midi_devices::{
+    InputSlot, Instant, MAX_INPUTS, MAX_OUTPUTS, OutputSlot, inputs, outputs,
+};
 use hapto_testkit::alloc::assert_no_allocations;
 use hapto_ump::{Event, EventList};
 
@@ -118,4 +122,55 @@ fn writing_blocks_to_every_output_does_not_allocate() {
     let taken = outputs.take(0).map(|taken| taken.len());
     assert_eq!(taken, Some(4 * 4), "each event once, as one entry");
     assert_eq!((writer.dropped(), writer.untranslated()), (0, 0));
+}
+
+#[test]
+fn reading_each_packets_slot_does_not_allocate() {
+    let (mut inputs, mut reader) = inputs(64);
+    let mut block = EventList::with_capacity(256);
+    // The caller's own room for a slot per packet, made outside the gate.
+    let mut slots: Vec<InputSlot> = Vec::with_capacity(256);
+    let read = assert_no_allocations("inputs read with their slots", || {
+        for input in 0..MAX_INPUTS {
+            let at = Instant::from_nanos(input as u64);
+            inputs.push(input, at, [0x2090_3C7F, 0, 0, 0]);
+        }
+        reader.read_with_slots(
+            Instant::from_nanos(1_000),
+            128,
+            &mut block,
+            |slot, count| {
+                slots.extend(std::iter::repeat_n(slot, count));
+            },
+        );
+        block.as_slice().len()
+    });
+    assert_eq!(read, MAX_INPUTS);
+    let indexes: Vec<usize> = slots.iter().map(|slot| slot.index()).collect();
+    assert_eq!(indexes, (0..MAX_INPUTS).collect::<Vec<_>>());
+}
+
+#[test]
+fn writing_blocks_to_one_output_does_not_allocate() {
+    let (mut outputs, mut writer) = outputs(64);
+    for output in 0..MAX_OUTPUTS {
+        outputs.take(output);
+    }
+    let block = [Event::new(0, [0x4090_3C00, 0xFFFF_0000, 0, 0])];
+    let last = OutputSlot::new(MAX_OUTPUTS - 1).expect("a slot");
+    assert_no_allocations("blocks written to one output", || {
+        for round in 0..4_u64 {
+            writer.write_to(
+                last,
+                Instant::from_nanos(round * 1_000_000),
+                48_000.0,
+                &block,
+            );
+        }
+    });
+    assert_eq!(outputs.take(0).map(|taken| taken.len()), Some(0));
+    assert_eq!(
+        outputs.take(MAX_OUTPUTS - 1).map(|taken| taken.len()),
+        Some(4)
+    );
 }

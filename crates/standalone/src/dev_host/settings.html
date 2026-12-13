@@ -957,8 +957,8 @@
       why.replaceChildren(
         "Through the C interface the plugin replies to MIDI-CI itself. The tab sends each message "
         + "into the plugin's next block, as a device's message would arrive. A device's MIDI-CI "
-        + "reaches the plugin too, but its replies go to no MIDI output until the app pairs each "
-        + "input with its output, so no reply goes to a port that didn't ask.");
+        + "reaches the plugin too, but its replies go to no MIDI output until the dev host sends "
+        + "each one to the output paired with its input, so no reply goes to a port that didn't ask.");
     }
     const facts = [];
     const identity = (id) => `manufacturer ${id.manufacturer}, family ${id.family}, model ${id.model}, `

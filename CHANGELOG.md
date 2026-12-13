@@ -11,6 +11,11 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- In the standalone app, the processor of a plugin that names a MIDI-CI
+  identity and takes MIDI no longer receives MIDI-CI from the app's devices,
+  because the engine replies to it for the plugin. For such a plugin the app
+  also opens outputs that the outputs' filter leaves closed, which the entry
+  on MIDI-CI in the standalone app describes under Added.
 - `hapto_params::HostEventDrain` has `tick`, which an exporter calls once per
   main-thread tick, after `drain`, to end the relay's bursts, and `end_bursts`,
   which ends them at once. `drain` may run more often.
@@ -413,9 +418,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   the plugin, lists its profiles with buttons to turn each on and off and to
   read its channels, runs the conformance suite from a thread of its own, and
   logs its messages and the plugin's replies, decoded. None of the plugin's
-  MIDI-CI goes to the computer's devices until the app pairs each input with
-  its output. The C header gains `HAPTO_MIDI_CI_EVENTS`, the most packets
-  that MIDI-CI's replies take in `midi_out` beside `HAPTO_MAX_EVENTS`. The
+  MIDI-CI goes to the computer's devices until the dev host sends each reply
+  to the output paired with its input, as the app does. The C header gains
+  `HAPTO_MIDI_CI_EVENTS`, the most packets that MIDI-CI's replies take in
+  `midi_out` beside `HAPTO_MAX_EVENTS`. The
   dev host and the JUCE adapter now give `midi_out` room for both. A caller
   of the C interface that sets `HAPTO_MIDI_CI` gives `midi_out` room for
   `HAPTO_MIDI_CI_EVENTS` packets beside the room for the plugin's own MIDI.
@@ -425,6 +431,35 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto-ci`'s responder reports a profile that stays on with another number
   of channels with a Profile Enabled Report, and `Config::max_reply` limits
   the size of a reply.
+- MIDI-CI in the standalone app. For a plugin that names an identity and
+  takes MIDI, the app pairs each open input with its output and opens that
+  output, even when the plugin sends no MIDI of its own or the outputs'
+  filter passes none. On WinMM, which lets one app at a time open a device,
+  the app then holds that output from other apps, such as a DAW. The engine
+  replies to MIDI-CI for the plugin, and the app sends each reply to the
+  output that pairs with the input that the inquiry came on, and each message
+  to the broadcast MUID, such as a report that a profile turned on, to every
+  paired output. A line says where each input's replies go.
+- `hapto_standalone::App::with_midi_ci_outputs` takes a filter of the
+  outputs that pair with open inputs, which passes every one by default. The
+  app doesn't open an output that the filter refuses as a pair, and sends it
+  none of MIDI-CI's replies, even when the outputs' filter opens it for the
+  plugin's own MIDI. The input's MIDI-CI still doesn't reach the processor,
+  and the line says why its replies go nowhere.
+- The standalone exporter can reply to MIDI-CI for an app with several MIDI
+  ports. `StandaloneBlock::with_midi_ci` names the port of each packet and
+  turns the engine's replies on, and `StandaloneAudio::process_routed` passes
+  the app a `Sent`. Its `replies` gives each run of replies with a `ReplyTo`,
+  which names the port that the run goes to, or every port, and its `own`
+  gives the plugin's own MIDI. `StandaloneBlock` has the public fields `ports`
+  and `midi_ci`.
+- `hapto-midi-devices` names the slot of each packet's input and sends to one
+  output. `InputsReader::read_with_slots` passes the `InputSlot` of each run of
+  packets that it reads, `OutputsWriter::write_to` hands a block to the
+  output in one `OutputSlot`, and `Inputs` and `Outputs` have `slot` and
+  `device`. `Device::pair_among` finds the other direction of a device's port:
+  the same port in the system's list, then a device of the same name, then
+  WinMM's numbered `MIDIIN2` and `MIDIOUT2` names.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
   as a host does, with notes as events, controllers, channel pressure and the

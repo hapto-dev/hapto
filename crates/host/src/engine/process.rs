@@ -29,7 +29,7 @@ use hapto_midi::{Decoder, MidiList, MidiOut};
 use hapto_params::audio_thread;
 use hapto_ump::{ChannelMessage, Midi1Message, SysEx7, Upgrade};
 
-use super::midi_ci::{self, CiQueues};
+use super::midi_ci::{self, CiQueues, To};
 use super::{Engine, HostLink, Points, Setup};
 use crate::boundary::queue::Timed;
 use crate::boundary::{AudioSlot, Channels, FlushDenormals};
@@ -104,6 +104,10 @@ pub(super) struct Active<R> {
     /// silence. The flag lives with the processor, so the one an activation
     /// builds starts clean.
     faulted: bool,
+    /// The port of each packet in and the destination of each reply out,
+    /// kept for a shell that replies to MIDI-CI in-band, and empty lists for
+    /// any other.
+    ci_ports: midi_ci::Ports,
     /// The queues of MIDI-CI, for a plugin with an identity that takes MIDI.
     ci: Option<Arc<CiQueues>>,
     /// What the take of MIDI-CI keeps from one block to the next.
@@ -154,6 +158,9 @@ impl<R> Active<R> {
             max_out_events.saturating_add(reply_room),
             P::INFO.midi_groups,
         );
+        if replies {
+            audio.ci_ports = midi_ci::Ports::with_room(max_events);
+        }
         if ci.is_some() {
             audio.ci_changes = Vec::with_capacity(midi_ci::CHANGES);
         }
@@ -202,6 +209,7 @@ impl<R> Active<R> {
             groups,
             learn: None,
             faulted: false,
+            ci_ports: midi_ci::Ports::default(),
             ci: None,
             ci_taking: midi_ci::Taking::default(),
             ci_changes: Vec::new(),
@@ -245,7 +253,19 @@ impl MidiIn<'_> {
         expect(dead_code, reason = "no exporter is built")
     )]
     pub(crate) fn push(&mut self, event: Event) {
-        self.arrivals.push(event, Rank::Listed);
+        self.arrivals.push(event, Rank::Listed, 0);
+    }
+
+    /// Adds a packet that came in on the host's MIDI port `port`, as
+    /// [`push`](Self::push) does, for a host with several ports. MIDI-CI's
+    /// replies to it go back to that port, and [`push`](Self::push) puts a
+    /// packet on port 0.
+    #[cfg_attr(
+        not(feature = "standalone"),
+        expect(dead_code, reason = "the standalone app alone has several ports")
+    )]
+    pub(crate) fn push_from(&mut self, event: Event, port: u8) {
+        self.arrivals.push(event, Rank::Listed, port);
     }
 
     /// Adds a packet that goes at its frame by `rank`, then by the order that
@@ -260,7 +280,7 @@ impl MidiIn<'_> {
         expect(dead_code, reason = "VST3 alone hands controllers over apart")
     )]
     pub(crate) fn push_ranked(&mut self, event: Event, rank: Rank) {
-        self.arrivals.push(event, rank);
+        self.arrivals.push(event, rank, 0);
     }
 
     /// Returns whether the block has room for another packet, if it ends a
@@ -424,13 +444,14 @@ const ENDING_SHARE: usize = 8;
 /// The block's MIDI in as the exporter hands it over.
 ///
 /// Each packet keeps its rank and the order that it came in, so the packets
-/// sort by frame, rank and then that order, and no two are equal.
+/// sort by frame, rank and then that order, and no two are equal. It keeps
+/// its port too, for MIDI-CI's replies.
 ///
 /// The VST3 test host reads a plugin's events back into MIDI through one, as
 /// the exporter reads a host's.
 #[derive(Debug)]
 pub(crate) struct Arrivals {
-    packets: Vec<(Event, Rank, usize)>,
+    packets: Vec<(Event, Rank, usize, u8)>,
     /// How many groups of MIDI the plugin takes.
     groups: u8,
     /// The room that MIDI waiting from blocks of no frames takes.
@@ -473,8 +494,9 @@ impl Arrivals {
             .saturating_sub(self.reserved)
     }
 
-    /// Adds `event` at `rank` if there is room for it, without allocating.
-    fn push(&mut self, event: Event, rank: Rank) {
+    /// Adds `event` at `rank`, from `port`, if there is room for it, without
+    /// allocating.
+    fn push(&mut self, event: Event, rank: Rank, port: u8) {
         // A packet on a group past the plugin's never reaches it. A SysEx is
         // counted as a dropped SysEx once, at its start.
         if !on_a_group(&event, self.groups) {
@@ -492,7 +514,7 @@ impl Arrivals {
         };
         if self.packets.len() < room {
             let order = self.packets.len();
-            self.packets.push((event, rank, order));
+            self.packets.push((event, rank, order, port));
         } else {
             self.dropped = self.dropped.saturating_add(1);
         }
@@ -509,7 +531,7 @@ impl Arrivals {
         // No two keys are equal, so an unstable sort, which sorts in place
         // without allocating, keeps the order that they came in.
         self.packets
-            .sort_unstable_by_key(|&(event, rank, order)| (event.offset, rank, order));
+            .sort_unstable_by_key(|&(event, rank, order, _)| (event.offset, rank, order));
     }
 
     /// Returns the packets that the last [`take`](Self::take) kept, in time
@@ -607,20 +629,34 @@ fn fill<R>(audio: &mut Active<R>, midi: impl FnOnce(&mut MidiIn<'_>)) {
         waiting,
         waiting_sysex,
         upgrade,
+        ci_ports,
         ..
     } = audio;
+    let midi_ci::Ports {
+        events: ports,
+        waiting: waiting_ports,
+        ..
+    } = ci_ports;
     events.clear();
+    ports.clear();
     for &event in waiting.as_slice() {
         events.push(event);
+    }
+    for &port in waiting_ports.iter() {
+        midi_ci::tag(ports, port, 1);
     }
     events.add_dropped(waiting.dropped());
     *sysex_dropped = std::mem::take(waiting_sysex);
     waiting.clear();
+    waiting_ports.clear();
     arrivals.take(events.as_slice().len(), midi);
     events.add_dropped(arrivals.dropped);
     *sysex_dropped = sysex_dropped.saturating_add(arrivals.sysex);
-    for (event, ..) in &arrivals.packets {
-        upgrade.event(event, events);
+    for &(event, .., port) in &arrivals.packets {
+        let before = events.as_slice().len();
+        upgrade.event(&event, events);
+        let added = events.as_slice().len().saturating_sub(before);
+        midi_ci::tag(ports, port, added);
     }
 }
 
@@ -636,13 +672,17 @@ fn keep<R>(audio: &mut Active<R>, midi: impl FnOnce(&mut MidiIn<'_>)) {
         waiting,
         waiting_sysex,
         upgrade,
+        ci_ports,
         ..
     } = audio;
     arrivals.take(waiting.as_slice().len(), midi);
     waiting.add_dropped(arrivals.dropped);
     *waiting_sysex = waiting_sysex.saturating_add(arrivals.sysex);
-    for &(event, ..) in &arrivals.packets {
+    for &(event, .., port) in &arrivals.packets {
+        let before = waiting.as_slice().len();
         upgrade.event(&Event { offset: 0, ..event }, waiting);
+        let added = waiting.as_slice().len().saturating_sub(before);
+        midi_ci::tag(&mut ci_ports.waiting, port, added);
     }
 }
 
@@ -825,6 +865,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// them are one buffer or share no float: an output may be the same
     /// buffer as an input, as a host processing in place hands it.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    #[cfg_attr(
+        not(any(hapto_hosted, test)),
+        expect(
+            dead_code,
+            reason = "the standalone exporter plays its blocks through `process_routed`"
+        )
+    )]
     pub(crate) unsafe fn process(
         &self,
         frames: usize,
@@ -833,6 +880,35 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         automation: impl FnOnce(&mut Points<'_>),
         midi: impl FnOnce(&mut MidiIn<'_>),
         sent: impl FnOnce(&[Event]),
+    ) -> Outcome {
+        let _audio = audio_thread::enter();
+        let sent = |events: &[Event], _: &[To]| sent(events);
+        // SAFETY: this function's contract, passed on whole.
+        let block = || unsafe { self.play(frames, inputs, outputs, automation, midi, sent) };
+        self.faults.guard(Outcome::Silent, block)
+    }
+
+    /// Does what [`process`](Self::process) does, for a host with several
+    /// MIDI ports, which puts each packet on its port with
+    /// [`MidiIn::push_from`].
+    ///
+    /// `sent` also gets the destination of each of MIDI-CI's replies, which
+    /// come first in what the block sent, one for each packet. It's empty
+    /// when the block sent no reply.
+    ///
+    /// # Safety
+    ///
+    /// As [`process`](Self::process).
+    #[cfg(feature = "standalone")]
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub(crate) unsafe fn process_routed(
+        &self,
+        frames: usize,
+        inputs: &[*mut f32],
+        outputs: &[*mut f32],
+        automation: impl FnOnce(&mut Points<'_>),
+        midi: impl FnOnce(&mut MidiIn<'_>),
+        sent: impl FnOnce(&[Event], &[To]),
     ) -> Outcome {
         let _audio = audio_thread::enter();
         // SAFETY: this function's contract, passed on whole.
@@ -854,7 +930,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         outputs: &[*mut f32],
         automation: impl FnOnce(&mut Points<'_>),
         midi: impl FnOnce(&mut MidiIn<'_>),
-        sent: impl FnOnce(&[Event]),
+        sent: impl FnOnce(&[Event], &[To]),
     ) -> Outcome {
         {
             let mut room = self.automation.try_hold();
@@ -888,7 +964,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             // `sent` is the exporter's code too. The block has already
             // played, so a panic in it is counted and the block stands.
             let out = audio.out_events.as_slice();
-            self.faults.caught(|| sent(out));
+            let to = audio.ci_ports.replies.as_slice();
+            self.faults.caught(|| sent(out, to));
             Outcome::Played(status)
         });
         match held {
@@ -954,6 +1031,7 @@ unsafe fn pieces<R: Processor>(
         out_events,
         groups,
         learn,
+        ci_ports,
         ci,
         ci_taking,
         ci_changes,
@@ -966,7 +1044,7 @@ unsafe fn pieces<R: Processor>(
     if let Some(ci) = ci.as_deref()
         && in_band
     {
-        ci.take(events, ci_taking);
+        ci.take(events, &ci_ports.events, ci_taking);
     }
     if let Some(learn) = learn {
         learn.process(events);
@@ -975,11 +1053,12 @@ unsafe fn pieces<R: Processor>(
     midi.read(events, frames);
     midi.add_sysex_dropped(sysex_dropped.saturating_add(sysex_lost));
     out_events.clear();
+    ci_ports.replies.clear();
     let mut replies = 0;
     if let Some(ci) = ci.as_deref() {
         // The replies go out at frame 0, ahead of the processor's own MIDI.
         if in_band {
-            replies = ci.send_replies(out_events);
+            replies = ci.send_replies(out_events, &mut ci_ports.replies);
         }
         // Drained in full before the first call to `Processor::profile`, so
         // a panic in the processor still leaves the queue empty.

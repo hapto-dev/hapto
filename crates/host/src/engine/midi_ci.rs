@@ -18,6 +18,15 @@
 //!   its channels, to [`CiQueues::changes`]. The next block passes each to
 //!   [`Processor::profile`](crate::Processor::profile) before `process`.
 //!
+//! A host with several MIDI ports, such as the standalone app with each of
+//! the computer's devices, says the port of each packet ([`Ports`]). A take
+//! gives each message the port of its first packet, and the inbox keeps it.
+//! Each reply goes back to the port of the message that it replies to, and
+//! each message to the broadcast MUID goes to every port ([`To::Every`]).
+//! That includes the reports that the responder sends at the tick or before
+//! a reply, such as a Profile Enabled Report. A host with one port leaves
+//! every packet on port 0.
+//!
 //! A queue that is full drops what doesn't fit. When a packet doesn't fit
 //! the inbox, the block drops the rest of its message too, and the main
 //! thread's join drops the part that came through at the message's next
@@ -68,6 +77,64 @@ const MAX_SYSEX: u32 = 4096;
 /// no UMP endpoint, so it declares no function block, and MIDI-CI then
 /// treats one group as the function block.
 const GROUPS: u8 = 1;
+
+/// Where one of MIDI-CI's replies goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum To {
+    /// The port that the message it replies to came in on.
+    Port(u8),
+    /// Every port, for a message to the broadcast MUID, such as a report.
+    Every,
+}
+
+impl To {
+    /// Returns the destination as the `offset` of a packet in a queue. A
+    /// MIDI-CI packet in a queue has no frame, so the field is free.
+    fn offset(self) -> u32 {
+        match self {
+            To::Port(port) => u32::from(port),
+            To::Every => u32::MAX,
+        }
+    }
+
+    /// Returns the destination that [`offset`](Self::offset) wrote.
+    fn from_offset(offset: u32) -> To {
+        u8::try_from(offset).map_or(To::Every, To::Port)
+    }
+}
+
+/// The port of each packet that a block reads, and the destination of each
+/// reply that it sends, for a host with several MIDI ports. The lists have
+/// room for a block from the start, so a block allocates nothing.
+#[derive(Debug, Default)]
+pub(crate) struct Ports {
+    /// The port of each packet of the block's MIDI in, at the same index.
+    pub(super) events: Vec<u8>,
+    /// The port of each packet that waits from blocks of no frames.
+    pub(super) waiting: Vec<u8>,
+    /// The destination of each reply packet at the front of the block's MIDI
+    /// out.
+    pub(super) replies: Vec<To>,
+}
+
+impl Ports {
+    /// Returns the lists, with room for `events` packets in and the replies'
+    /// room out. Allocates.
+    pub(super) fn with_room(events: usize) -> Ports {
+        Ports {
+            events: Vec::with_capacity(events),
+            waiting: Vec::with_capacity(events),
+            replies: Vec::with_capacity(ROOM),
+        }
+    }
+}
+
+/// Adds `count` of `port` to `ports`, as far as its room allows, so it never
+/// allocates. Each list's room is that of the list that it runs beside.
+pub(super) fn tag(ports: &mut Vec<u8>, port: u8, count: usize) {
+    let room = ports.capacity().saturating_sub(ports.len());
+    ports.extend(std::iter::repeat_n(port, count.min(room)));
+}
 
 /// The queues between the threads, which the engine keeps for a plugin that
 /// names a MIDI-CI identity and takes MIDI.
@@ -120,8 +187,11 @@ impl CiQueues {
     /// Sets whether this block's host passes MIDI-CI's SysEx and sends the
     /// replies on. Thread: audio.
     #[cfg_attr(
-        not(feature = "cabi"),
-        expect(dead_code, reason = "only the C interface's caller says it")
+        not(any(feature = "cabi", feature = "standalone")),
+        expect(
+            dead_code,
+            reason = "only the C interface's caller and the standalone app say it"
+        )
     )]
     pub(super) fn set_in_band(&self, on: bool) {
         self.in_band.store(on, Ordering::Relaxed);
@@ -134,17 +204,23 @@ impl CiQueues {
     }
 
     /// Takes MIDI-CI out of `events` into the inbox, as [`take_ci`] says.
-    /// Thread: audio.
-    pub(super) fn take(&self, events: &mut EventList, taking: &mut Taking) {
-        take_ci(events, taking, &self.inbox, &self.taken);
+    /// `ports` holds the port of each packet of `events`, or nothing for a
+    /// host with one port. Thread: audio.
+    pub(super) fn take(&self, events: &mut EventList, ports: &[u8], taking: &mut Taking) {
+        take_ci(events, ports, taking, &self.inbox, &self.taken);
     }
 
-    /// Moves the replies that wait into `out` at frame 0, and returns how
+    /// Moves the replies that wait into `out` at frame 0, and their
+    /// destinations into `to`, as far as its room allows, and returns how
     /// many packets they take. Thread: audio.
-    pub(super) fn send_replies(&self, out: &mut EventList) -> usize {
+    pub(super) fn send_replies(&self, out: &mut EventList, to: &mut Vec<To>) -> usize {
         let mut count = 0_u32;
+        to.clear();
         self.replies.drain(|packet| {
             out.push(Event::new(0, packet.words));
+            if to.len() < to.capacity() {
+                to.push(To::from_offset(packet.offset));
+            }
             count = count.wrapping_add(1);
         });
         let sent = self.sent.load(Ordering::Relaxed);
@@ -274,16 +350,23 @@ impl CiMain {
         // inbox holds no packet past a gap, and the drops need no count.
         let _ = queues.inbox.drain(|packet| drained.push(packet));
         let mut device = PluginDevice(plugin);
-        let mut send = |group: u8, bytes: &[u8]| push_reply(queues, reply, group, bytes);
         if let Some(responder) = responder
             && queues.in_band()
         {
             for packet in drained.iter() {
                 let joined = join.push(&Event::new(0, packet.words));
                 if let Some(message) = joined.whole {
+                    // A take gives every packet of a message its port, so
+                    // the last packet's is the message's.
+                    let to = To::from_offset(packet.offset);
+                    let mut send = |group: u8, bytes: &[u8]| {
+                        push_reply(queues, reply, group, bytes, destination(bytes, to));
+                    };
                     responder.receive(message.group, message.data(), &mut device, &mut send);
                 }
             }
+            let mut send =
+                |group: u8, bytes: &[u8]| push_reply(queues, reply, group, bytes, To::Every);
             responder.tick(&device, &mut send);
         }
         // After the replies' pushes, as `CiQueues::status` reads them.
@@ -344,19 +427,35 @@ fn pass_changes(offers: &[Offer], fresh: &mut Vec<Offer>, changes: &Queue<CHANGE
     }
 }
 
-/// Pushes the reply `bytes` on `group` to the replies' queue as SysEx7
-/// packets, whole or not at all, building them in `packets`, and counts
-/// them.
-fn push_reply(queues: &CiQueues, packets: &mut Vec<Timed>, group: u8, bytes: &[u8]) {
+/// Pushes the reply `bytes` on `group` for `to` to the replies' queue as
+/// SysEx7 packets, whole or not at all, building them in `packets`, and
+/// counts them.
+fn push_reply(queues: &CiQueues, packets: &mut Vec<Timed>, group: u8, bytes: &[u8], to: To) {
     packets.clear();
-    SysEx7::packets(group, bytes, |words| {
-        packets.push(Timed { offset: 0, words })
-    });
+    let offset = to.offset();
+    SysEx7::packets(group, bytes, |words| packets.push(Timed { offset, words }));
     // A reply fits the queue's room whenever the blocks drain it, so it is
     // lost only while no block runs, and the initiator can send again.
     if queues.replies.push_whole(packets) {
         let count = u32::try_from(packets.len()).unwrap_or(u32::MAX);
         queues.pushed.fetch_add(count, Ordering::Release);
+    }
+}
+
+/// Returns every port for a message to the broadcast MUID, and `to` for any
+/// other.
+///
+/// MIDI-CI meant such a message for every device. The responder sends one
+/// while it replies to a message from one port, such as the Profile Enabled
+/// Report after a Set Profile On, or a report of the plugin's own change
+/// that was waiting.
+fn destination(bytes: &[u8], to: To) -> To {
+    // `7E`, the Device ID, `0D`, the Sub-ID#2 and the version come first,
+    // then the source MUID and the destination MUID, four bytes each.
+    if bytes.get(9..13) == Some(&[0x7F; 4][..]) {
+        To::Every
+    } else {
+        to
     }
 }
 
@@ -409,6 +508,8 @@ pub(super) struct Taking {
     /// on the group cut it or a packet didn't fit the inbox. The rest of its
     /// packets are taken out of the block and dropped.
     skip: u16,
+    /// The port of the message under way, its first packet's.
+    port: u8,
 }
 
 /// Moves each MIDI-CI SysEx on the groups that the responder replies on out
@@ -423,9 +524,15 @@ pub(super) struct Taking {
 /// `taking` holds the groups whose MIDI-CI SysEx is under way across
 /// blocks. Any other packet on the group, except a real-time message, ends
 /// one, as it ends any SysEx, and the rest of its packets are dropped.
+///
+/// `ports` holds the port of each packet of `events`, at the same index. A
+/// message keeps its first packet's port, which each of its packets carries
+/// into the inbox as its `offset`. A packet past `ports`, as every packet is
+/// when `ports` is empty, is on port 0.
 #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
 pub(super) fn take_ci<const N: usize>(
     events: &mut EventList,
+    ports: &[u8],
     taking: &mut Taking,
     inbox: &Queue<N>,
     taken: &AtomicU32,
@@ -433,7 +540,9 @@ pub(super) fn take_ci<const N: usize>(
     let short = short_starts(events.as_slice());
     let mut shorts = 0_u32;
     let mut pushed = 0_u32;
+    let mut ports = ports.iter().copied();
     events.retain(|event| {
+        let port = ports.next().unwrap_or(0);
         let group = event.group();
         if group >= GROUPS || !event.message_type().has_group() {
             return true;
@@ -463,6 +572,7 @@ pub(super) fn take_ci<const N: usize>(
             if !packet.form.ends() {
                 taking.open |= bit;
             }
+            taking.port = port;
         } else if taking.open & bit != 0 {
             if packet.form.ends() {
                 taking.open &= !bit;
@@ -475,8 +585,8 @@ pub(super) fn take_ci<const N: usize>(
         } else {
             return true;
         }
-        let words = event.words;
-        if inbox.push_whole(&[Timed { offset: 0, words }]) {
+        let (offset, words) = (u32::from(taking.port), event.words);
+        if inbox.push_whole(&[Timed { offset, words }]) {
             pushed = pushed.wrapping_add(1);
         } else if taking.open & bit != 0 {
             // The rest of the message would reach the main thread with a

@@ -1,3 +1,9 @@
+//! Tests the reader with rings that the tests push to as devices would: the
+//! timing of each block, the order across inputs, the slot that each run of
+//! packets names, the note-offs of a close, of a loss and those that a full
+//! block owed among them, the upgrade, SysEx held until whole, and the notes
+//! that a close or a loss ends.
+
 use hapto_ump::{ChannelMessage, Origin, SysExForm, SysExJoin, scale};
 
 use super::*;
@@ -550,4 +556,100 @@ fn a_device_not_in_the_list_is_gone_and_leaves_its_input_free() {
     );
     let free = (0..MAX_INPUTS).all(|input| inputs.push(input, at(0), [0x10F8_0000, 0, 0, 0]));
     assert!(free, "every input free");
+}
+
+/// Reads a block as [`read`] does, and returns the slot and length of each
+/// run that it passed on, with the events.
+fn read_runs(
+    reader: &mut InputsReader,
+    now: Instant,
+    frames: usize,
+) -> (Vec<Event>, Vec<(usize, usize)>) {
+    let mut out = EventList::with_capacity(32);
+    let mut runs = Vec::new();
+    reader.read_with_slots(now, frames, &mut out, |slot, count| {
+        runs.push((slot.index(), count));
+    });
+    (out.as_slice().to_vec(), runs)
+}
+
+#[test]
+fn each_run_of_packets_names_the_slot_of_the_input_that_it_came_from() {
+    let (mut producers, mut reader) = rig(16);
+    read(&mut reader, at(0), 10);
+    producers[3].push(at(2), tagged(30));
+    producers[1].push(at(4), tagged(10));
+    // A SysEx in three packets, which comes whole as one run.
+    producers[5].push(at(5), sysex(SysExForm::Start, 6, 1));
+    producers[5].push(at(5), sysex(SysExForm::Continue, 6, 2));
+    producers[5].push(at(6), sysex(SysExForm::End, 2, 3));
+    producers[3].push(at(7), tagged(31));
+    let (events, runs) = read_runs(&mut reader, at(10), 10);
+    assert_eq!(runs, [(3, 1), (1, 1), (5, 3), (3, 1)]);
+    assert_eq!(events.len(), 6, "every packet in a run");
+}
+
+#[test]
+fn the_notes_that_a_close_ends_belong_to_the_closed_devices_slot() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    producers[2].push(at(1), on(60));
+    producers[2].push(at(2), cc(64, 127));
+    producers[2].close(at(6));
+    producers[0].push(at(8), tagged(1));
+    let (events, runs) = read_runs(&mut reader, at(10), 10);
+    // The note, the pedal, then the close's note-off and the pedal's lift
+    // as one run, then the other input's message.
+    assert_eq!(runs, [(2, 1), (2, 1), (2, 2), (0, 1)]);
+    assert_eq!(
+        voices(&events),
+        [
+            (1, "on", 60),
+            (2, "down", 64),
+            (6, "off", 60),
+            (6, "up", 64)
+        ]
+    );
+}
+
+#[test]
+fn a_device_that_isn_t_open_has_no_slot_and_an_empty_slot_has_no_device() {
+    let (inputs, _reader) = inputs(8);
+    let keys = DeviceId::new(Direction::Input, "Keys", 0);
+    assert_eq!(inputs.slot(&keys), None);
+    let first = InputSlot::new(0).expect("a slot");
+    assert_eq!(inputs.device(first), None);
+    assert_eq!(InputSlot::new(MAX_INPUTS), None, "past the last slot");
+}
+
+#[test]
+fn the_note_offs_that_a_full_block_owed_belong_to_their_inputs_slot() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    producers[4].push(at(1), on(60));
+    producers[4].push(at(2), on(62));
+    producers[4].close(at(3));
+    // The two notes fill the block, so the close's offs wait.
+    let mut out = EventList::with_capacity(2);
+    reader.read(at(10), 10, &mut out);
+    let (events, runs) = read_runs(&mut reader, at(20), 10);
+    assert_eq!(voices(&events), [(0, "off", 60), (0, "off", 62)]);
+    assert_eq!(runs, [(4, 2)]);
+}
+
+#[test]
+fn the_note_offs_of_a_loss_at_the_blocks_end_belong_to_their_inputs_slot() {
+    // A ring of two, so the note-offs are lost and nothing comes after.
+    let (mut producers, mut reader) = rig(2);
+    read(&mut reader, at(0), 10);
+    producers[6].push(at(1), on(60));
+    producers[6].push(at(2), on(61));
+    producers[6].push(at(3), off(60));
+    producers[6].push(at(4), off(61));
+    let (events, runs) = read_runs(&mut reader, at(10), 10);
+    assert_eq!(
+        voices(&events),
+        [(1, "on", 60), (2, "on", 61), (9, "off", 60), (9, "off", 61)]
+    );
+    assert_eq!(runs, [(6, 1), (6, 1), (6, 2)]);
 }

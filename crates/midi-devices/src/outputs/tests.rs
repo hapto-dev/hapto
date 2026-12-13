@@ -1,5 +1,6 @@
 //! Tests, with no device, what the app's MIDI writer hands each output that
-//! is read, when each event is due, and what is dropped.
+//! is read, or the one output in a slot, when each event is due, and what is
+//! dropped.
 
 use std::time::Duration;
 
@@ -99,4 +100,37 @@ fn an_input_is_not_an_output() {
     let keyboard = Device::for_tests("Keys", Direction::Input);
     assert_eq!(outputs.open(&keyboard), Err(OpenError::NotAnOutput));
     assert_eq!(outputs.devices().count(), 0);
+}
+
+#[test]
+fn a_block_written_to_one_slot_reaches_that_output_alone() {
+    let (mut outputs, mut writer) = outputs(16);
+    // Outputs 0 and 1 are read as open devices read them, but 2 is not.
+    outputs.take(0);
+    outputs.take(1);
+    let note = [Event::new(480, [0x4090_3C00, 0xFFFF_0000, 0, 0])];
+    let second = OutputSlot::new(1).expect("a slot");
+    writer.write_to(second, START, 48_000.0, &note);
+    assert_eq!(outputs.take(0), Some(Vec::new()), "not the first output");
+    let taken = outputs.take(1).expect("no device there");
+    assert_eq!(
+        first_words(&taken),
+        [(later(Duration::from_millis(10)), 0x4090_3C00)],
+        "the second, due at its frame"
+    );
+    // A slot that no device reads takes nothing.
+    let third = OutputSlot::new(2).expect("a slot");
+    writer.write_to(third, START, 48_000.0, &note);
+    assert_eq!(outputs.take(2), Some(Vec::new()));
+    assert_eq!(writer.dropped(), 0);
+}
+
+#[test]
+fn a_device_that_isn_t_open_has_no_slot_and_an_empty_slot_has_no_device() {
+    let (outputs, _writer) = outputs(4);
+    let synth = Device::for_tests("Synth", Direction::Output);
+    assert_eq!(outputs.slot(synth.id()), None);
+    let first = OutputSlot::new(0).expect("a slot");
+    assert_eq!(outputs.device(first), None);
+    assert_eq!(OutputSlot::new(MAX_OUTPUTS), None, "past the last slot");
 }

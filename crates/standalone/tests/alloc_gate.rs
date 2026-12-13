@@ -2,8 +2,9 @@
 //! after activation on.
 //!
 //! The gate covers the shipped app's callback, through the standalone
-//! exporter with MIDI in from every input and out to every output, and the
-//! dev host's, through the VST3 exporter and the C interface, with and
+//! exporter with MIDI in from every input and out to every output, and with
+//! MIDI-CI's replies routed to the output that pairs with each input, and
+//! the dev host's, through the VST3 exporter and the C interface, with and
 //! without MIDI. Each runs for
 //! every way of cutting blocks, every test signal, and devices of fewer and
 //! more channels than the plugin.
@@ -193,6 +194,105 @@ mod where_the_app_runs {
         assert_eq!(plugin.faults(), 0);
         let sent = outputs.take(0).map_or(0, |taken| taken.len());
         assert!(sent > 0, "the plugin's MIDI reached the outputs");
+    }
+
+    /// [`Thru`] with a MIDI-CI identity, so the engine replies to MIDI-CI
+    /// for it.
+    struct Profiled;
+
+    impl Plugin for Profiled {
+        const INFO: PluginInfo = PluginInfo {
+            name: "Profiled",
+            id: "dev.hapto.profiled",
+            ..Thru::INFO
+        };
+        const MIDI_CI: Option<hapto_host::ci::Identity> = Some(hapto_host::ci::Identity {
+            manufacturer: [0x7D, 0, 0],
+            family: 1,
+            model: 4,
+            revision: [0, 1, 0, 0],
+        });
+        type Params = Level;
+        type Processor = Forwarding;
+
+        fn new(_: Level, _: Parts) -> Self {
+            Profiled
+        }
+
+        fn activate(&mut self, _: &ProcessSetup) -> Forwarding {
+            Forwarding
+        }
+    }
+
+    /// Returns the packets of a Discovery, which the engine replies to.
+    fn discovery() -> Vec<[u32; 4]> {
+        use hapto_host::ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
+
+        let message = Message::new(
+            0,
+            Address::FunctionBlock,
+            Muid::new(0x0A1B2C3).expect("28 bits"),
+            Muid::BROADCAST,
+            Body::Discovery(Discovery {
+                identity: Identity::default(),
+                categories: Categories::PROFILES,
+                max_sysex: 4096,
+                output_path: 0,
+            }),
+        );
+        let mut bytes = Vec::new();
+        message.write(&mut bytes).expect("a message");
+        let mut packets = Vec::new();
+        hapto_ump::SysEx7::packets(0, &bytes, |words| packets.push(words));
+        packets
+    }
+
+    #[test]
+    fn the_apps_callback_with_midi_ci_replies_routed_does_not_allocate() {
+        let mut buffer = vec![0.0f32; 4096 * 2];
+        let plugin = Standalone::<Profiled>::new();
+        assert_eq!(plugin.activate(48_000.0, 1024, Width::STEREO), Ok(()));
+        let (mut inputs, reader) = hapto_midi_devices::inputs(1024);
+        let (mut outputs, writer) = hapto_midi_devices::outputs(4096);
+        for output in 0..hapto_midi_devices::MAX_OUTPUTS {
+            outputs.take(output);
+        }
+        let mut callback = Callback::app_with_routed_midi(&plugin, Width::STEREO, reader, writer);
+        let discovery = discovery();
+        // A Discovery on input 3, a note on every input, the main thread's
+        // tick that replies, and the buffers after it, which send the reply.
+        let mut round = |frames: usize| {
+            let at = hapto_midi_devices::Instant::from_nanos(0);
+            for &words in &discovery {
+                inputs.push(3, at, words);
+            }
+            for input in 0..hapto_midi_devices::MAX_INPUTS {
+                inputs.push(input, at, [0x2090_3C7F, 0, 0, 0]);
+            }
+            callback.play(&mut buffer[..frames * 2]);
+            plugin.tick();
+            callback.play(&mut buffer[..frames * 2]);
+        };
+        // Once, so the responder's lists reach the room they keep.
+        round(512);
+        let what = "the app's callback, with MIDI-CI's replies routed to paired outputs";
+        assert_no_allocations(what, || {
+            for frames in BUFFERS {
+                round(frames);
+            }
+        });
+        drop(callback);
+        assert_eq!(plugin.faults(), 0);
+        let mut sysex = |output: usize| {
+            outputs.take(output).map_or(0, |taken| {
+                taken
+                    .iter()
+                    .filter(|(_, words)| words[0] >> 28 == 0x3)
+                    .count()
+            })
+        };
+        assert!(sysex(3) > 0, "the replies reached the paired output");
+        assert_eq!(sysex(0), 0, "and no other");
     }
 
     #[cfg(hapto_dev_host)]

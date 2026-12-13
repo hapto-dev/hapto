@@ -14,10 +14,13 @@ use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use hapto_host::layout::Width;
-use hapto_host::standalone::{MAX_CHANNELS, Standalone, StandaloneAudio, StandaloneBlock};
+use hapto_host::standalone::{
+    MAX_CHANNELS, Port, Sent, Standalone, StandaloneAudio, StandaloneBlock,
+};
 use hapto_host::{Event, EventList, MAX_EVENTS, Plugin};
 use hapto_midi_devices::{InputsReader, Instant, OutputsWriter};
 
+use crate::routes::{self, Routes};
 use crate::settings::Blocks;
 use crate::signal::{Generator, Signal};
 
@@ -38,6 +41,15 @@ pub(crate) trait Render: Send + 'static {
     /// A plugin can have no channels, and a block no frames.
     fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event]));
 
+    /// Plays `block` as [`render`](Self::render) does, and passes `sent` what
+    /// the plugin sent with MIDI-CI's replies apart, each with where it goes.
+    ///
+    /// The default passes everything that the plugin sent as its own MIDI,
+    /// with no replies apart. The dev host's formats use it.
+    fn render_routed(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(Sent<'_>)) {
+        self.render(block, &mut |events| sent(Sent::from(events)));
+    }
+
     /// Takes `start`, when the next block's first frame plays on the MIDI
     /// devices' clock, before [`render`](Self::render) plays it. The dev
     /// host's log stamps each message with it. The default ignores it.
@@ -51,6 +63,10 @@ impl Render for Box<dyn Render> {
         (**self).render(block, sent);
     }
 
+    fn render_routed(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(Sent<'_>)) {
+        (**self).render_routed(block, sent);
+    }
+
     fn starts_at(&mut self, start: Instant) {
         (**self).starts_at(start);
     }
@@ -60,14 +76,21 @@ impl<P: hapto_host::Plugin> Render for StandaloneAudio<P> {
     fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
         self.process(block, sent);
     }
+
+    fn render_routed(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(Sent<'_>)) {
+        self.process_routed(block, sent);
+    }
 }
 
-/// The app's MIDI inputs on the audio thread, with the reader and the
-/// block's list that it reads into.
+/// The app's MIDI inputs on the audio thread, with the reader, the block's
+/// list that it reads into, and the port of each packet in the list.
 #[derive(Debug)]
 struct MidiIn {
     reader: InputsReader,
     block: EventList,
+    /// The port of each packet of `block`, its input's, with room for as
+    /// many as `block` holds.
+    ports: Vec<Port>,
 }
 
 /// How many MIDI messages the app dropped since its stream started, of
@@ -289,6 +312,9 @@ pub(crate) struct Player<R> {
     midi: Option<MidiIn>,
     /// The app's MIDI outputs, which each block's MIDI goes to, if any.
     midi_out: Option<OutputsWriter>,
+    /// Which outputs the plugin's MIDI and MIDI-CI's replies go to, or every
+    /// output for all of it, without routes.
+    routes: Option<Arc<Routes>>,
     /// What the app's MIDI dropped, which the main thread reads.
     dropped: Arc<Dropped>,
     /// The device's rate, which places a block's MIDI in time.
@@ -336,6 +362,7 @@ impl<R: Render> Player<R> {
             queued: 0,
             midi: None,
             midi_out: None,
+            routes: None,
             dropped: Arc::default(),
             sample_rate,
             asked: Instant::from_nanos(0),
@@ -367,7 +394,18 @@ impl<R: Render> Player<R> {
         self.midi = reader.map(|reader| MidiIn {
             reader,
             block: EventList::with_capacity(MAX_EVENTS),
+            ports: Vec::with_capacity(MAX_EVENTS),
         });
+        self
+    }
+
+    /// Sends the plugin's MIDI and MIDI-CI's replies to the outputs that
+    /// `routes` names, and marks each block for MIDI-CI if they say that the
+    /// plugin replies to it.
+    ///
+    /// Without routes, every output gets all that the plugin sends.
+    pub(crate) fn with_routes(mut self, routes: Option<Arc<Routes>>) -> Self {
+        self.routes = routes;
         self
     }
 
@@ -442,29 +480,43 @@ impl<R: Render> Player<R> {
             *slot = &mut channel[..length];
         }
         let dropped = &*self.dropped;
-        let midi = match &mut self.midi {
-            Some(MidiIn { reader, block }) => {
+        let (midi, ports) = match &mut self.midi {
+            Some(MidiIn {
+                reader,
+                block,
+                ports,
+            }) => {
                 block.clear();
-                reader.read(until, length, block);
+                ports.clear();
+                reader.read_with_slots(until, length, block, |slot, count| {
+                    let room = ports.capacity() - ports.len();
+                    ports.extend(std::iter::repeat_n(routes::port(slot), count.min(room)));
+                });
                 dropped.inputs.store(reader.dropped(), Ordering::Relaxed);
                 let past_room = u64::from(block.dropped());
                 if past_room > 0 {
                     dropped.block.fetch_add(past_room, Ordering::Relaxed);
                 }
-                block.as_slice()
+                (block.as_slice(), ports.as_slice())
             }
-            None => &[],
+            None => (&[][..], &[][..]),
         };
         let rate = self.sample_rate;
-        let midi_out = &mut self.midi_out;
-        let mut sent = |packets: &[Event]| {
-            if let Some(writer) = midi_out {
-                writer.write(start, rate, packets);
-            }
+        let (midi_out, routes) = (&mut self.midi_out, self.routes.as_deref());
+        let mut sent = |sent: Sent<'_>| match (midi_out.as_mut(), routes) {
+            (Some(writer), Some(routes)) => routes.send(writer, start, rate, sent),
+            (Some(writer), None) => writer.write(start, rate, sent.all()),
+            (None, _) => {}
         };
-        let block = StandaloneBlock::new(&inputs[..ins], &mut outputs[..outs]);
+        let block =
+            StandaloneBlock::new(&inputs[..ins], &mut outputs[..outs]).with_midi(length, midi);
+        let block = if routes.is_some_and(Routes::replies) {
+            block.with_midi_ci(ports)
+        } else {
+            block
+        };
         self.render.starts_at(start);
-        self.render.render(block.with_midi(length, midi), &mut sent);
+        self.render.render_routed(block, &mut sent);
         if let Some(writer) = &self.midi_out {
             dropped.outputs.store(writer.dropped(), Ordering::Relaxed);
             dropped

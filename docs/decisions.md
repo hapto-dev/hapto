@@ -60,7 +60,7 @@ comments never cite an id: they state the reason in words, and
 | D21 | [What does a learn binding record of where its MIDI came from? (L2, L9)](#d21-what-a-learn-binding-records-of-its-midi-source) | The UMP group and the channel, each with −1 meaning any, in the source and in every saved `midiLearn` entry from schema 1. | decided |
 | D22 | [How do controllers reach learn in VST3, which delivers them only as parameter changes? (L2, L3)](#d22-controllers-reaching-learn-in-vst3) | The VST3 exporter owns hidden proxy parameters in a reserved id range: a 16 × 130 grid listed through both `IMidiMapping` and `IMidiMapping2`, and a fixed pool for MIDI 2.0 assignable controllers. The route was checked in Cubase with MIDI 1.0 controllers, and all of it is built. The pool holds 128 proxies, bound for learn's mappings and for what `IMidiLearn2` reports while learn is armed, and brought in line with learn at each tick, so the saved state gains nothing. Open: the pool hasn't been checked with a MIDI 2.0 source. | decided |
 | D23 | [How does the processor send MIDI?](#d23-how-the-processor-sends-midi) | `Processor::process` takes one `Block`: its audio in place, `midi`, the block's MIDI decoded once into messages with the packets they came in, and `midi_out`, which sends messages or packets into a list whose capacity `ProcessSetup::max_out_events` fixes at activation. | decided |
-| D24 | [Who answers MIDI-CI when a plugin must answer for itself?](#d24-answering-midi-ci) | `hapto-ci` answers in-band wherever a host passes SysEx to the plugin and sends the replies to the port that the SysEx came from, which is the standalone app and, where the host does both, the C interface, CLAP and Audio Units. A VST3 host speaks MIDI-CI for the plugin, so the VST3 exporter projects the plugin's declarations onto VST3's interfaces and answers nothing in-band. | to confirm |
+| D24 | [Who replies to MIDI-CI when a plugin must reply for itself?](#d24-answering-midi-ci) | `hapto-ci` replies in-band wherever a host passes SysEx to the plugin and sends the replies to the port that the SysEx came from, which is the standalone app and, where the host does both, the C interface, CLAP and Audio Units. The app sends each reply to the output that pairs with the input that the inquiry came on, and each message to the broadcast MUID to every paired output, but none to an output that the author's filter of MIDI-CI's outputs refuses. A VST3 host handles MIDI-CI for the plugin, so the VST3 exporter projects the plugin's declarations onto VST3's interfaces and replies to nothing in-band. | to confirm |
 | D25 | [Who owns the SysEx manufacturer ID that a MIDI-CI identity needs? (D24)](#d25-the-sysex-manufacturer-id) | Each plugin, in its `[package.metadata.hapto]` table, beside its family and model, and `midi_ci!` writes all three into `Plugin::MIDI_CI`. Hapto takes none, and a plugin without one takes no part in MIDI-CI. MIDI-CI keeps `0x7D` off any released product, and allows `0x7C` in a released product that earns nothing, directly or indirectly, and uses only what MIDI-CI standardizes, so any other plugin that answers MIDI-CI itself needs its maker's own ID. | to confirm |
 | D26 | [How does a debug build load the page from a dev server? (B5)](#d26-loading-the-page-from-a-dev-server) | `HAPTO_PAGE_DEV_URL`, read in debug builds only: set, `hapto-webview` loads that URL, so Vite's hot reload works; unset, it serves the bundled page. | decided |
 | D27 | [What runs the generator? (B3)](#d27-what-runs-the-generator) | An xtask: `cargo xtask gen` writes the files that the repository generates from its own code. `cargo hapto` has a plugin's standalone app write the plugin's page map (D109). | decided |
@@ -151,7 +151,7 @@ comments never cite an id: they state the reason in words, and
 | D112 | [How does a processor see its block's audio, and the widths it runs at? (D23, D97)](#d112-the-blocks-audio-and-the-layout-as-a-type) | As a type: `Processor::Layout` names the main bus's channels, a `Bus<IN, OUT>` at one width, with `Mono`, `Stereo` and the like for the common ones, or `AnyLayout` at each width `PluginInfo::layouts` lists. `Block::audio` lends the channels as `Audio`, walked by frame or by channel with no index or frame count, and in a `Bus` both are arrays that destructure. `Width` counts channels at run time, and `AudioBuf` owns audio for tests. | decided |
 | D113 | [Where do the audio types live? (D112)](#d113-the-audio-types-crate) | In `hapto-audio`, a core crate of layer 1 beside `hapto-params` and `hapto-ump`, which `hapto-host` re-exports, so code that only writes audio, such as a voice, needs no host. | decided |
 | D114 | [Which MIDI does Hapto pass inside, and how does MIDI 1.0 reach it? (D10, D23, D70)](#d114-midi-20-inside) | MIDI 2.0: `ChannelVoice` reads and writes MIDI 2.0's channel voice messages alone. The engine upgrades MIDI 1.0 on the way in with `Upgrade`, for every exporter, and an exporter downgrades with `Downgrade` only for a destination that takes MIDI 1.0 alone, both by the specification's Default Translation. Each packet keeps its `Origin`, so learn reads a value upgraded from MIDI 1.0 at the width it was sent at. | to confirm |
-| D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. WinMM, Windows MIDI Services (D124), ALSA's sequencer (D118) and CoreMIDI (D121) are its backends so far. | to confirm |
+| D115 | [How does the standalone app reach the computer's MIDI devices? (D110, D114)](#d115-the-computers-midi-devices) | Through `hapto-midi-devices`, Hapto's own device layer, which only the app links: UMP alone, a device named by an id that survives the system's renumbering, the list's changes told at the tick, and each input read on the system's thread into a ring that never blocks, its packets placed at frames on the audio thread. Every MIDI 1.0 input is merged on group 1, as a host hands a plugin its MIDI, each upgraded with a translation of its own, and a SysEx from a device that sends no faster than the reader reads reaches a block whole. Each output's own thread sends each message at its frame's time. A device's close, or a loss in its ring, ends the notes and pedals it held. The reader names the slot that each packet came from, the writer can send to one output, and a device's input and output pair for MIDI-CI. WinMM, Windows MIDI Services (D124), ALSA's sequencer (D118) and CoreMIDI (D121) are its backends so far. | to confirm |
 | D116 | [What does a plugin read of MIDI, and in what terms? (D10, D114)](#d116-midi-in-musicians-terms) | `hapto-midi`'s `Message`s, decoded from MIDI 2.0 in its meanings: values from 0 to 1 as `f32`, values with a centre as `Centred`, and keys, channels, groups and programs as types shown as musicians count them. Each note has a `NoteId` from its note-on until its voice ends, the host's where it names one, a note's own message names its key and only the note its host named, and a SysEx comes whole. The `Decoder` keeps its tables fixed, so decoding allocates nothing; what overflows them is counted. | to confirm |
 | D117 | [How does an instrument give its notes voices? (D112, D116)](#d117-an-instruments-voices) | `hapto-midi`'s `Poly`, which gives each note one of the plugin's `Voice`s and plays a block with them: it cuts the block at each message, acts on it and renders the voices between. A voice renders by the note's `Expression`, its pitch, pressure, timbre, damper and pan from every source combined, into a `VoiceAudio`: the span's audio in the processor's own layout, whose frames place a mono voice by its pan at constant power. Notes are named by id, a key may sound twice, per-note controllers belong to the key as MIDI 2.0 keeps them, the pedals are continuous, and controllers 120 to 127 act as MIDI 1.0 defines them. | to confirm |
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
@@ -651,15 +651,42 @@ D115).
 **Question and C++ Seam.** Who answers MIDI-CI when a plugin must answer for
 itself? Not applicable.
 
-**Rust.** `hapto-ci` (D146) answers in-band in every format whose host passes
+**Rust.** `hapto-ci` (D146) replies in-band in every format whose host passes
 SysEx to the plugin and sends the replies to the port that the SysEx came
-from. A VST3 host speaks MIDI-CI for the plugin, so the VST3 exporter projects
-the plugin's declarations (D147) onto VST3's interfaces.
+from. A VST3 host handles MIDI-CI for the plugin, so the VST3 exporter
+projects the plugin's declarations (D147) onto VST3's interfaces.
 
-- **The standalone app.** It answers each device's MIDI-CI, over MIDI 1.0 or
-  UMP, and sends the replies to the output that pairs with the input that
-  asked. It opens that output even when the app's filters open none for the
-  plugin's own MIDI.
+- **The standalone app.** For a plugin that names an identity and takes
+  MIDI, the engine replies to each device's MIDI-CI, over MIDI 1.0 or UMP, and
+  the app sends each reply to the output that pairs with the input that the
+  inquiry came on (D115). The app opens that output even when the outputs'
+  filter opens none for the plugin's own MIDI, unless the author's filter of
+  MIDI-CI's outputs (`App::with_midi_ci_outputs`) refuses it. That filter
+  passes every output by default. On WinMM, which lets one app at a time open
+  a device, the app then holds each open paired output from other apps, such
+  as a DAW.
+  - Each block names the port of each packet, which is the slot of the input
+    that it came from, and turns the replies on
+    (`StandaloneBlock::with_midi_ci`).
+  - A message keeps the port of its first packet through the engine's take
+    and inbox. Each reply carries the port of the message that it replies to
+    through the replies' queue, and `StandaloneAudio::process_routed` hands
+    it to the app with that port.
+  - A message to the broadcast MUID goes to every output that pairs with an
+    open input and that the filter passes, because MIDI-CI means it for
+    several devices. That covers a
+    report of a change that the plugin made itself, whether the responder
+    sends it at the tick or ahead of a reply, the Profile Enabled and
+    Disabled Reports that follow a Set Profile, and an Invalidate MUID.
+  - A reply to an input that pairs with no open output goes nowhere.
+  - An input whose paired output the filter refuses is treated as one with
+    no open paired output. Its replies go nowhere, even while the outputs'
+    filter opens that output for the plugin's own MIDI, because the outputs'
+    filter decides only where that MIDI goes. The line on the terminal for
+    the input names the filter as the reason.
+  - Before the app closes an output, it stores routes that leave the output
+    out, so a device that opens in its slot gets nothing meant for the old
+    one.
 - **The C interface, CLAP and Audio Units.** The engine replies for the
   plugin with UMP in and out, SysEx7 included, beside the block's own MIDI,
   and makes room for the replies even in a plugin that sends no MIDI of its
@@ -705,13 +732,16 @@ the plugin's declarations (D147) onto VST3's interfaces.
   marked work in progress and holds a Discovery query only.
 
 Built so far: in-band replies through the C interface, in a block whose
-caller sets `HAPTO_MIDI_CI`, which the JUCE adapter does as Audio Units. The
-dev host sets it too, for its MIDI-CI tab (D148), and sends none of the
+caller sets `HAPTO_MIDI_CI`, which the JUCE adapter does as Audio Units, and
+through the standalone app, which pairs each input with its output. The dev
+host sets the flag too, for its MIDI-CI tab (D148), and sends none of the
 plugin's MIDI-CI to the computer's devices. So the tab reads every reply,
 and a device that asks the plugin gets none, though the plugin acts on what
 the device sent. Not built yet:
 
-- the standalone app, which first pairs each input with its output
+- the dev host's replies to a device, which wait until the dev host routes
+  them as the app does. It opens no paired output, so it doesn't call the
+  filter of MIDI-CI's outputs
 - Hapto's Audio Units exporter, which sends no MIDI out yet
 - CLAP, which has no exporter yet
 - the projection onto VST3's interfaces
@@ -721,10 +751,58 @@ that its MIDI came from. Until one is, the JUCE adapter sets the flag on a
 promise that it can't see kept, and a reply may reach the track's MIDI output
 or nothing at all.
 
-To confirm:
+Open: no initiator on a hardware port or a DAW's virtual port has read the
+app's replies yet. The tests run the app's routing with the MIDI devices' test
+hooks in place of devices.
 
-- the standalone app answering each device, and opening the paired output
-  that its filters would leave closed
+Open: a reply goes to the output that pairs with its inquiry's input when the
+reply goes out, a tick later. If that input's device closes meanwhile and
+another device opens in its slot, the reply goes to the new device's pair,
+whose initiator drops it, because it names another MUID.
+
+Open: a reply at frame 0 can end a SysEx of the plugin's own that spans two
+blocks, on an output that gets both. The output's feed then drops the
+plugin's SysEx and counts it with the outputs' drops, as a SysEx that a
+device couldn't take whole.
+
+Open: an Invalidate MUID that names the plugin gives it a new MUID, and the
+responder sends no message about it. An initiator on another port keeps the
+old MUID until it discovers the plugin again.
+
+To confirm, each chosen by one owner:
+
+- the standalone app replying to each device, and opening the paired output
+  that the outputs' filter would leave closed
+- in the app, a filter of the paired outputs, apart from the outputs'
+  filter, which lets the author refuse a paired output and passes every one
+  by default. A paired output that the filter passes opens as its input
+  opens, whatever the outputs' filter says, and on WinMM the app then holds
+  it from other apps and sends it the reports of the plugin's own changes.
+  An input whose paired output the filter refuses is treated as one with no
+  open paired output. The alternatives were opening every pair with no way
+  to refuse one, refusing a pair through the outputs' filter, and opening a
+  pair only once its input sends MIDI-CI
+- a message to the broadcast MUID sent to every output that pairs with an
+  open input, whichever port the message it replies to came on, because
+  MIDI-CI means it for several devices and requires the broadcast MUID on a
+  Profile Enabled Report. The alternatives were the port that the message
+  came on, which hides a report from every other initiator, and only the
+  outputs whose inputs sent MIDI-CI
+- MIDI-CI from an input that pairs with no open output, or whose paired
+  output the filter refuses, taken out of the block, its replies dropped,
+  rather than passed to the processor as SysEx. The
+  responder still acts on a message that changes state, such as a Set Profile
+  On, though the initiator reads no reply. MIDI-CI requires each input that
+  takes part in MIDI-CI to be paired with an output (its section 2.1)
+- a message's port taken from its first packet, and each reply carried with
+  its destination through the engine's queues, rather than routed by the
+  initiator's MUID
+- the API: `StandaloneAudio::process_routed` and `Sent` beside an unchanged
+  `process`, and `StandaloneBlock`'s public fields `ports` and `midi_ci`
+- a line on the terminal that says where each input's replies go, or why
+  they go nowhere, once for each change
+- the routes stored one atomic at a time, so a block may read some old routes
+  and some new ones
 - Audio Units answering in-band, as the C interface and CLAP do
 - the replies at frame 0, ahead of the plugin's own MIDI, in room of their
   own
@@ -735,11 +813,34 @@ To confirm:
 - the responder on one group with no function block
 - the replies kept and the changes dropped at an activation
 
+To confirm, the choices made beyond the owner's:
+
+- the filter's name, `App::with_midi_ci_outputs`, beside `with_midi_inputs`
+  and `with_midi_outputs`, and its taking the output alone, as the other
+  filters take one device. The alternatives were names such as
+  `with_midi_pairs` and `with_paired_outputs`, and a filter that takes the
+  input and its output
+- an output that the filter refuses getting none of MIDI-CI's replies and
+  none of the messages to the broadcast MUID, even while the outputs' filter
+  opens it for the plugin's own MIDI, so each filter decides where one kind
+  of MIDI goes, and an author can keep MIDI-CI off an output that gets the
+  plugin's notes. The alternative was sending replies to every open output
+  that pairs with an open input, so that the filter would decide only which
+  outputs open for the replies
+
 **Alternatives.** Projection alone would leave the standalone app, the C
 interface and CLAP without MIDI-CI, because no host answers for the plugin
 there. In-band answering in VST3 too, behind a switch that is off by default,
-would leave each plugin's author to guess whether a host speaks for the
-plugin, which no host says.
+would leave each plugin's author to guess whether a host handles MIDI-CI for
+the plugin, which no host says. The app could route each reply by its
+destination MUID, which it would read from each inquiry's source, with no
+change to the engine. That sends a reply to the wrong port when one initiator
+sends inquiries on two ports, as a test tool that sends to several outputs
+does, so the engine carries each message's port instead, as CLAP's several
+note ports will need too. A port in `hapto_ump::Origin` would have taken the
+place of the MIDI 1.0 or 2.0 origin that a reader needs.
+
+[History](decision-history.md#d24-answering-midi-ci)
 
 ### D25. The SysEx manufacturer ID
 
@@ -3985,6 +4086,9 @@ against C++.
   and no automation reaches the plugin; the computer's MIDI inputs reach one
   that takes MIDI, and what one that sends MIDI sent comes back to the app once
   its block has played, at its frames, for the devices the app sends to (D115).
+  An app that sends each of MIDI-CI's replies back to the port that its
+  inquiry came on says the port of each packet, and `process_routed` hands it
+  each reply with where it goes (D24).
   `Standalone` is made on the app's main thread and is not `Send`. Its
   `StandaloneAudio` side is `Send` for the device's callback and allocates
   nothing: its channel lists live on the stack, up to 32 each way. A block is as
@@ -4445,7 +4549,11 @@ hands a plugin its MIDI: so a plugin hears in the app what it hears in a host,
 and a mapping learned in one plays in the other, whichever device opened first.
 On Linux, on macOS and through Windows MIDI Services, a MIDI 2.0 device's
 messages arrive on the groups the device sends them on (D118, D121, D124).
-Open: learn telling two devices apart, which a packet does not say.
+Each open device holds one of its direction's 16 slots until it closes.
+`InputsReader::read_with_slots` names the slot of each run of packets that it
+reads, and `Inputs::device` names the device in a slot, so an app can find the
+device that each packet came from. Open: learn reads the packets alone, so a
+mapping can't name the device that its controller came from.
 
 The system's thread reads each message as it arrives with `ByteStream`, stamps
 it on one clock, and pushes its packets into a ring made when `Inputs` was. The
@@ -4550,9 +4658,11 @@ for their frames while the next block's arrive. Each event is due when the
 block's first frame is, plus its frame at the block's rate. The writer asks
 once a block which outputs a device reads, so an output that opens during a
 block takes the next one whole, and a ring counts as read from the moment its
-output opens, so MIDI written then is sent. Every group goes to every output.
-A MIDI 1.0 device has none, and a MIDI 2.0 device through Windows MIDI
-Services takes each message on its own group (D124).
+output opens, so MIDI written then is sent. `OutputsWriter::write` hands a
+block to every open output, and `OutputsWriter::write_to` to the output in one
+slot alone. A device takes every message that it is handed, whatever its
+group. A MIDI 1.0 device has no groups, and a MIDI 2.0 device through Windows
+MIDI Services takes each message on its own group (D124).
 
 A thread of each output's own takes each event once its time comes, at once if
 that has passed, so none goes early or is dropped for being late. The feed
@@ -4621,17 +4731,62 @@ early, so its jitter is the device's whole buffer, about 10 ms at Windows'
 default. Players hear that where a steady delay of the same length goes
 unnoticed, and a drum machine that follows the app's clock would swing.
 
+A device that both sends and takes MIDI appears as an input and an output,
+and `Device::pair_among` finds one's pair, which MIDI-CI needs (D24). The first
+of three rules that finds a device decides:
+
+- the same port in the other direction, which is the same interface on WinMM,
+  at the same place among the interface's ports, the same port on ALSA, and
+  through Windows MIDI Services the same endpoint, and for a MIDI 1.0 endpoint
+  the same cable's group. On CoreMIDI it is only a virtual endpoint of the
+  same name, because each of a device's endpoints is keyed by an id of its
+  own;
+- a device of the other direction with the same name, among the devices that
+  the first rule leaves without a pair, the first for the first device of
+  that name and so on, which pairs a CoreMIDI device's source and
+  destination, a loopMIDI port and an IAC bus;
+- WinMM's numbered names, `MIDIOUT2 (Keys)` for `MIDIIN2 (Keys)` and back.
+
+A USB keyboard on Windows 10 lists its input and output under one interface
+path, so the first rule pairs them.
+
+Open: the rules don't read CoreMIDI's entities, which say which source and
+destination belong together. So two CoreMIDI devices of one name may pair the
+wrong way round, and a device whose source and destination have names of
+their own, such as "Keys Out" and "Keys In", pairs with nothing. On every
+system, a device whose two directions share neither a port nor a name pairs
+with nothing, apart from WinMM's numbered names.
+
+Open: a loopback bus, such as a loopMIDI port, an IAC bus or ALSA's Midi
+Through, pairs with itself. With one bus each way between a DAW and the app,
+what the app sends back on the bus that it reads comes back to its own input,
+and the DAW never reads it.
+
+Open: on WinMM, the first rule pairs the ports of one interface by their order
+in each direction. A device whose first port only sends pairs its second input
+with its first output.
+
 Which devices the app opens is its binary's to say, in code, before it runs.
 `App`'s `with_midi_inputs` and `with_midi_outputs` take a filter each, which
-the app asks of each device the system lists and of each that appears later.
-Every input opens by default, as before, and no output, for a plugin that takes
-MIDI or sends it, because opening every output would loop a plugin's MIDI back
-to it through a virtual port that is both an input and an output, drive gear
-no one asked it to, and hold every port from other apps. JUCE's standalone
+the app calls with each device the system lists and each that appears later.
+Every input opens by default, as before, and no output for the plugin's own
+MIDI, for a plugin that takes MIDI or sends it, because sending it to every
+output would loop a plugin's MIDI back to it through a virtual port that is
+both an input and an output, and drive gear that nobody chose to drive, and
+opening every output would hold every port from other apps. JUCE's standalone
 opens none either way until its settings dialog picks them, a single output
-among them. Hapto adds no command-line flags for it, as an app's command line
-is its author's, and no settings of its own. The player stamps each block's
-MIDI out where its first frame falls in the device's stream, which is when the
+among them. For a plugin that replies to MIDI-CI (D24), the app also opens the
+output that pairs with each open input, whatever the outputs' filter says,
+unless a third filter, `with_midi_ci_outputs`, refuses it. That filter passes
+every output by default. It decides which paired outputs get MIDI-CI's
+replies, and the outputs' filter decides which outputs get the plugin's own
+MIDI. On WinMM, which lets one app at a time open a device, the app then holds
+each open paired output from other apps, such as a DAW, and takes it back
+within a second of the other app letting it go. A line says where each
+input's replies go, or why they go nowhere. Hapto adds no command-line flags
+for it, as an app's command line is its author's, and no settings of its own.
+The player stamps each block's MIDI out where its first frame falls in the
+device's stream, which is when the
 device asked for the buffer, plus the frames the parts of it before this one
 and the queue hold,
 so blocks rendered back to back keep the spacing of their audio. Each block
@@ -4666,6 +4821,23 @@ device's id just before. A device that leaves between the two moves the places,
 so another device could open in its stead, and nothing checks the device that
 opened.
 
+To confirm, each chosen by one owner:
+
+- the slots, which name an input's packets and an output for a block, in the
+  reader and writer that every backend shares, not in each backend
+- the three rules that pair an input with its output, in their order. Pairing
+  by CoreMIDI's entity, the source and destination at one index of the
+  endpoint's entity (`MIDIEndpointGetEntity`), is the alternative there, which
+  would pair a device whose endpoints are named by direction and two devices
+  of one name exactly
+- a reply-only output, which the outputs' filter doesn't pass and the filter
+  of MIDI-CI's outputs does, and which gets MIDI-CI's replies and none of the
+  plugin's own MIDI (D24)
+- the names `Device::pair_among` and `InputsReader::read_with_slots`, over
+  `pair_in`, which reads as the pair's input, and `read_from`, and
+  `read_with_slots` passing a callback each run of packets from one input
+  rather than filling a list of slots
+
 **Alternatives.** The alternatives were midir or RtMidi, whose MIDI 1.0 byte
 callbacks fight both this design and D114, and RtMidi's places in the list; a
 handle that changes the filters while the app runs, which waits for its first
@@ -4678,7 +4850,14 @@ endpoint, which tells devices apart but makes a learned mapping hang on which
 device opened first and differ from what a host hands a plugin; holding every
 other device while one sends a SysEx, which stalls them for a slow device's
 whole dump; and handing SysEx buffers back inside the callback, as JUCE, midir
-and RtMidi do against WinMM's documentation.
+and RtMidi do against WinMM's documentation. A packet could have carried its
+device in a field of its own, but `Event` is the core crates' type, so the
+reader passes each run's slot beside the list instead. Pairing by name alone
+would miss a WinMM port whose two directions WinMM names apart, and reading
+CoreMIDI's entities would pair two devices of one name exactly but needs code
+in that backend alone.
+
+[History](decision-history.md#d115-the-computers-midi-devices)
 
 ### D116. MIDI in musicians' terms
 
@@ -8554,9 +8733,9 @@ the host handles MIDI-CI. Not built yet:
   for the plugin's declarations through VST3's interfaces
 - each details reply decoded by `hapto-ci`'s profile types, which come with
   the profile modules, and Property Exchange's resources
-- a reply to a device on its paired output. Until the app pairs each input
-  with its output, the dev host sends none of the plugin's MIDI-CI to the
-  devices, so D24's condition holds, and an outside initiator gets no reply.
+- a reply to a device on its paired output, as the app sends one. Until
+  then the dev host sends none of the plugin's MIDI-CI to the devices, so
+  D24's condition holds, and an outside initiator gets no reply.
 
 To confirm, each chosen by one owner:
 
@@ -8567,8 +8746,8 @@ To confirm, each chosen by one owner:
   a queue into its blocks, not to a second instance
 - the suite run against that plugin from a thread of its own
 - the VST3 tab showing what it can't do yet, until the declarations are read
-- none of the plugin's MIDI-CI going to the devices until the app pairs each
-  input with its output
+- none of the plugin's MIDI-CI going to the devices until the dev host sends
+  each reply to the output paired with its input, as the app does
 
 **Alternatives.** An author could test with an outside initiator alone, such
 as JUCE's CapabilityInquiryDemo, which needs a loopback port and shows nothing

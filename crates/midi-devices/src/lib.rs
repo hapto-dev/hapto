@@ -7,11 +7,12 @@
 //! - [`inputs`] makes the app's MIDI in. [`Inputs`] opens devices on the main
 //!   thread, and [`InputsReader`] reads them all into each block on the
 //!   audio thread, a MIDI 1.0 device's merged on group 1 as a host hands a
-//!   plugin its MIDI, at frames timed by one [`Instant`] clock.
+//!   plugin its MIDI, at frames timed by one [`Instant`] clock. The reader
+//!   can name the [`InputSlot`] that each packet came from.
 //! - [`outputs`] makes the app's MIDI out. [`Outputs`] opens devices on the
-//!   main thread, and [`OutputsWriter`] hands each block's MIDI to them on
-//!   the audio thread. Each device's own thread sends each message at its
-//!   frame's time.
+//!   main thread, and [`OutputsWriter`] hands each block's MIDI to all of
+//!   them, or to the one in an [`OutputSlot`], on the audio thread. Each
+//!   device's own thread sends each message at its frame's time.
 //! - A device that closes, or a ring that drops messages, leaves no note on,
 //!   because what an input's device held down ends in the next block, and an
 //!   output's thread ends what it turned on.
@@ -146,6 +147,8 @@ const _: () = {
     send_and_sync::<MidiApi>();
     send_and_sync::<ApiError>();
     send_and_sync::<OpenError>();
+    send_and_sync::<InputSlot>();
+    send_and_sync::<OutputSlot>();
 };
 
 /// A marker that keeps a type on the thread that made it, `Send` and `Sync`
@@ -164,7 +167,7 @@ pub use error::OpenError;
 pub use id::{Device, DeviceId, Direction};
 pub use inputs::{Inputs, InputsReader, MAX_INPUTS, inputs};
 pub use outputs::{MAX_OUTPUTS, Outputs, OutputsWriter, outputs};
-pub use ports::OpenDevices;
+pub use ports::{InputSlot, OpenDevices, OutputSlot};
 // Inlined: `Event` and `EventList` are `hapto_ump`'s, shown here as this
 // crate's, so an app needs no `hapto_ump` import for the MIDI it reads and
 // writes.

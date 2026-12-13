@@ -18,7 +18,7 @@ use super::bindings::{
 use super::detect::{Detected, detect};
 use super::time::ticks_in;
 use super::watch;
-use crate::backend_tests::{frame, joined, packets, read_until, sysex};
+use crate::backend_tests::{frame, joined, packets, read_slots_until, read_until, sysex};
 use crate::{
     ApiError, Device, Devices, Direction, Inputs, InputsReader, Instant, MidiApi, inputs, outputs,
 };
@@ -566,6 +566,51 @@ fn an_input_whose_device_leaves_is_closed_at_the_tick() {
         !closed.is_empty()
     });
     assert_eq!(closed, [pair.input]);
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn each_packet_names_the_slot_of_the_input_that_it_came_from() {
+    let mut first = Pair::new("Hapto Slot A", "Hapto Slot B");
+    let second = Pair::new("Hapto Slot C", "Hapto Slot D");
+    first
+        .inputs
+        .open(&second.input)
+        .expect("the second pair's side D opens too");
+    first.sender.send(&volume(1)[..2]);
+    second.sender.send(&volume(2)[..2]);
+    let read = read_slots_until(&mut first.reader, |read| read.len() >= 2);
+    for (device, value) in [(&first.input, 1), (&second.input, 2)] {
+        let slot = first.inputs.slot(device.id()).expect("open");
+        assert_eq!(first.inputs.device(slot), Some(device));
+        let came: Vec<[u32; 4]> = read
+            .iter()
+            .filter(|(from, _)| *from == slot)
+            .map(|(_, event)| event.words)
+            .collect();
+        assert_eq!(came, [volume(value)], "{}", device.name());
+    }
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn a_send_to_one_slot_reaches_that_output_alone() {
+    let mut first = Pair::new("Hapto To A", "Hapto To B");
+    let mut second = Pair::new("Hapto To C", "Hapto To D");
+    let (mut outputs, mut writer) = outputs(8192);
+    for device in [&first.output, &second.output] {
+        outputs.open(device).expect("side A opens as an output");
+    }
+    let slot = outputs.slot(second.output.id()).expect("open");
+    assert_eq!(outputs.device(slot), Some(&second.output));
+    writer.write_to(slot, Instant::now(), 48_000.0, &[Event::new(0, volume(1))]);
+    read_until(&mut second.reader, |read| has_volume(read, 1));
+    // Then a change to every output. An output sends in order, so the first
+    // pair would read the change for the second before this one if that
+    // change had gone to it.
+    write_now(&mut writer, &[Event::new(0, volume(2))]);
+    let read = read_until(&mut first.reader, |read| has_volume(read, 2));
+    assert!(!has_volume(&read, 1), "{read:?}");
 }
 
 /// Hands `sent` to the outputs that `writer` writes to, due now.

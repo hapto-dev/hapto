@@ -67,21 +67,25 @@ impl Plugin for Quiet {
 fn what_the_builder_says_reaches_the_apps_filters() {
     let app = App::<Quiet>::new()
         .with_midi_inputs(|device| device.name() == "Keys")
-        .with_midi_outputs(|_| true);
+        .with_midi_outputs(|_| true)
+        .with_midi_ci_outputs(|device| device.name() != "Keys");
     let Filters { inputs, outputs } = &app.filters;
     assert!(inputs(&Device::for_tests("Keys", Direction::Input)));
     assert!(!inputs(&Device::for_tests("Pads", Direction::Input)));
     assert!(outputs(&Device::for_tests("Synth", Direction::Output)));
-    // A default app opens every input and no output, and names its plugin.
+    let MidiCiOutputs(pairs) = &app.midi_ci_outputs;
+    assert!(!pairs(&Device::for_tests("Keys", Direction::Output)));
+    assert!(pairs(&Device::for_tests("Pads", Direction::Output)));
+    // A default app opens every input, no output for the plugin's own MIDI
+    // and every pair for MIDI-CI's replies, and names its plugin.
     let plain = App::<Quiet>::default();
     assert!((plain.filters.inputs)(&Device::for_tests(
         "Pads",
         Direction::Input
     )));
-    assert!(!(plain.filters.outputs)(&Device::for_tests(
-        "Synth",
-        Direction::Output
-    )));
+    let synth = Device::for_tests("Synth", Direction::Output);
+    assert!(!(plain.filters.outputs)(&synth));
+    assert!((plain.midi_ci_outputs.0)(&synth));
     assert!(format!("{plain:?}").contains("Quiet"));
 }
 

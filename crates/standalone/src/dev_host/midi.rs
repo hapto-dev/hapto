@@ -19,8 +19,9 @@
 //! a block reads first, at frame 0, ahead of the devices' MIDI. The plugin's
 //! SysEx out on its first group comes back to the tab through a ring of its
 //! own, and for a plugin that replies to MIDI-CI in-band, the devices get
-//! none of its MIDI-CI. A device then gets no reply until the app pairs each
-//! input with its output, so no reply goes to a port that didn't ask.
+//! none of its MIDI-CI. A device then gets no reply until the dev host sends
+//! each reply to the output paired with its input, as the app does, so no
+//! reply goes to a port that didn't ask.
 
 mod ring;
 #[cfg(test)]

@@ -7,7 +7,7 @@ use hapto_ump::{Event, EventList, SysEx7, SysExJoin};
 
 #[cfg(not(windows))]
 use crate::{Device, Direction, backend};
-use crate::{InputsReader, Instant};
+use crate::{InputSlot, InputsReader, Instant};
 
 /// Waits until the list holds the device called `name` in `direction`, and
 /// returns it.
@@ -30,6 +30,28 @@ pub(crate) fn read_until(reader: &mut InputsReader, done: impl Fn(&[Event]) -> b
         let mut block = EventList::with_capacity(8192);
         reader.read(Instant::now(), 512, &mut block);
         read.extend_from_slice(block.as_slice());
+        done(&read)
+    });
+    read
+}
+
+/// Returns the MIDI read into blocks of 512 frames, each packet with the
+/// slot of the input that it came from, once `done` accepts it.
+pub(crate) fn read_slots_until(
+    reader: &mut InputsReader,
+    done: impl Fn(&[(InputSlot, Event)]) -> bool,
+) -> Vec<(InputSlot, Event)> {
+    let mut read = Vec::new();
+    wait_until("the inputs to read it", || {
+        let mut block = EventList::with_capacity(8192);
+        let mut runs = Vec::new();
+        reader.read_with_slots(Instant::now(), 512, &mut block, |slot, count| {
+            runs.push((slot, count));
+        });
+        let mut events = block.as_slice().iter();
+        for (slot, count) in runs {
+            read.extend(events.by_ref().take(count).map(|event| (slot, *event)));
+        }
         done(&read)
     });
     read
