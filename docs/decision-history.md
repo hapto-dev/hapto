@@ -174,6 +174,26 @@ docs, tests and style, found:
   `read_with_slots`, and the docs lost claims that the code didn't keep and
   sentences that personified it.
 
+Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
+those chosen in the implementation and in the audit included, and the other
+has not confirmed them. The same owner chose that an author can refuse a
+paired output through a filter of its own, which passes every pair by
+default, in place of opening every pair whatever the outputs' filter says. An
+input whose pair the filter refuses is treated as one with no open paired
+output.
+
+Two choices about that filter were made in the implementation, and are to
+confirm. Its name is `App::with_midi_ci_outputs`, and it takes the output
+alone. An output that it refuses gets no replies even while the outputs'
+filter opens it for the plugin's own MIDI. The owner's request said that such
+an output would still get replies, and asked the implementation to check that
+in the code and to choose. A filter that only kept refused pairs closed
+would have sent them replies, because the routes sent replies to any open
+paired output. The implementation chose to have the filter decide where the
+replies go, as the outputs' filter decides where the plugin's own MIDI goes,
+so that an author can keep MIDI-CI off an output that gets the plugin's notes,
+and a refused pair is treated the same whether or not its output is open.
+
 ### D30. An NRPN data entry with only its high byte
 
 [The decision](decisions.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
@@ -1662,6 +1682,16 @@ to `pair_among` and `read_with_slots`, and recorded the pairing rules' gaps:
 CoreMIDI keys each of a device's endpoints by its own id, a loopback bus
 pairs with itself, and WinMM's ports of one interface pair by their order.
 Pairing by CoreMIDI's entity is on the list to confirm.
+
+Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
+those chosen in the implementation and in the audit included, and the other
+has not confirmed them. The same owner chose that an author can refuse a
+paired output through a filter of its own, which passes every pair by default
+(D24), so the reply-only output on the list is now one that this filter
+passes and the outputs' filter doesn't. The filter's name, and that an output
+that it refuses gets no replies while the outputs' filter opens it for the
+plugin's own MIDI, were chosen in the implementation, and are on D24's list
+to confirm.
 
 ### D117. An instrument's voices
 
