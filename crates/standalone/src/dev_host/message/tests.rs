@@ -3,12 +3,14 @@
 
 use std::time::{Duration, Instant};
 
+use hapto_host::ci::{Address, ProfileId};
 use hapto_midi_devices::{Device, Direction};
 use hapto_ump::{Midi1Message, Midi1Voice};
 
 use super::{About, AudioChange, AudioShown, BarShown, Message, Shown};
 use crate::app::EditorShown;
 use crate::dev_host::activity::{Activity, Entry};
+use crate::dev_host::ci::CiRequest;
 use crate::dev_host::describe::describe;
 use crate::dev_host::format::{Call, Format};
 use crate::dev_host::hosted::Param;
@@ -62,6 +64,7 @@ fn shown<'a>(activity: Vec<&'a Entry>, midi: &'a [DeviceShown]) -> Shown<'a> {
             note: None,
         },
         midi,
+        midi_ci: None,
     }
 }
 
@@ -170,6 +173,49 @@ fn the_midi_tab_s_switches_and_rescan_are_read() {
         })
     );
     assert_eq!(Message::read(r#"{"kind":"rescan"}"#), Some(Message::Rescan));
+}
+
+#[test]
+fn the_midi_ci_tab_s_requests_are_read() {
+    let ci = |text: &str| Message::read(&format!(r#"{{"kind":"ci",{text}}}"#));
+    assert_eq!(
+        ci(r#""do":"discover""#),
+        Some(Message::Ci(CiRequest::Discover))
+    );
+    assert_eq!(
+        ci(r#""do":"inquire""#),
+        Some(Message::Ci(CiRequest::Inquire))
+    );
+    assert_eq!(ci(r#""do":"suite""#), Some(Message::Ci(CiRequest::Suite)));
+    let piano = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+    assert_eq!(
+        ci(r#""do":"profile","group":0,"address":0,"profile":[126,32,0,1,1],"on":false"#),
+        Some(Message::Ci(CiRequest::Profile {
+            group: 0,
+            address: Address::Channel(0),
+            profile: piano,
+            on: false,
+        }))
+    );
+    assert_eq!(
+        ci(r#""do":"details","group":2,"address":127,"profile":[126,32,0,1,1],"target":64"#),
+        Some(Message::Ci(CiRequest::Details {
+            group: 2,
+            address: Address::FunctionBlock,
+            profile: piano,
+            target: 0x40,
+        }))
+    );
+    for text in [
+        r#""do":"profile","group":16,"address":0,"profile":[126,32,0,1,1],"on":true"#,
+        r#""do":"profile","group":0,"address":32,"profile":[126,32,0,1,1],"on":true"#,
+        r#""do":"profile","group":0,"address":0,"profile":[126,32,0,1],"on":true"#,
+        r#""do":"profile","group":0,"address":0,"profile":[126,32,0,1,128],"on":true"#,
+        r#""do":"details","group":0,"address":0,"profile":[126,32,0,1,1],"target":128"#,
+        r#""do":"reset""#,
+    ] {
+        assert_eq!(ci(text), None, "{text}");
+    }
 }
 
 #[test]
@@ -409,4 +455,20 @@ fn the_bar_shows_the_format_the_audio_and_the_faults() {
         note.starts_with("The plugin's editor did not open"),
         "not taken for one it lacks: {note}"
     );
+}
+
+#[test]
+fn the_page_s_fixture_holds_every_field_of_an_update() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/midi_ci_tab.json"))
+            .expect("JSON");
+    let script = shown(Vec::new(), &[]).script();
+    let state: serde_json::Value =
+        serde_json::from_str(&script["window.update(".len()..script.len() - 1]).expect("JSON");
+    let without_tab = |state: &serde_json::Value| {
+        let mut shape = crate::dev_host::ci::tests::shape(state);
+        shape.as_object_mut().map(|fields| fields.remove("midiCi"));
+        shape
+    };
+    assert_eq!(without_tab(&fixture["state"]), without_tab(&state));
 }

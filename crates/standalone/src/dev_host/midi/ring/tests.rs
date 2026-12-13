@@ -1,3 +1,6 @@
+//! The ring between the audio thread and the main thread: order, a full
+//! ring, a whole push, and entries across threads.
+
 use super::{Entry, Ring};
 
 fn entry(number: u32) -> Entry {
@@ -33,6 +36,22 @@ fn a_full_ring_refuses_an_entry_until_one_is_taken() {
     assert!(ring.push(entry(5)), "a slot that was taken is free again");
     let rest: Vec<Entry> = std::iter::from_fn(|| ring.pop()).collect();
     assert_eq!(rest, [entry(1), entry(2), entry(3), entry(5)]);
+}
+
+#[test]
+fn a_whole_push_adds_every_entry_or_none() {
+    let ring = Ring::with_room(4);
+    assert!(ring.push(entry(0)));
+    assert!(
+        !ring.push_whole(&[entry(1), entry(2), entry(3), entry(4)]),
+        "4 don't fit in 3"
+    );
+    assert_eq!(ring.waiting(), 1, "none of them went in");
+    assert!(ring.push_whole(&[entry(1), entry(2), entry(3)]));
+    assert_eq!(ring.waiting(), 4);
+    let all: Vec<Entry> = std::iter::from_fn(|| ring.pop()).collect();
+    assert_eq!(all, [entry(0), entry(1), entry(2), entry(3)]);
+    assert_eq!(ring.waiting(), 0);
 }
 
 #[test]

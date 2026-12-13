@@ -252,11 +252,15 @@ c_consts! {
     /// MIDI-CI itself. It takes each MIDI-CI SysEx on its first group out of
     /// the block, so its processor never reads one, and writes the replies
     /// to `midi_out` at frame 0 of a later block, ahead of its own MIDI, in
-    /// up to 1,024 packets beside `HAPTO_MAX_EVENTS`. A caller that handles
-    /// MIDI-CI for its plugins, as a VST3 host does, or that sends the
-    /// plugin's MIDI elsewhere, leaves it clear, and the processor then
+    /// up to `HAPTO_MIDI_CI_EVENTS` packets beside `HAPTO_MAX_EVENTS`. So a
+    /// caller that sets it gives `midi_out` room for both. A caller that
+    /// handles MIDI-CI for its plugins, as a VST3 host does, or that sends
+    /// the plugin's MIDI elsewhere, leaves it clear, and the processor then
     /// receives MIDI-CI as any other SysEx.
     pub const MIDI_CI = 2 => "HAPTO_MIDI_CI";
+    /// The most packets of MIDI-CI's replies that a block writes to
+    /// `midi_out` under `HAPTO_MIDI_CI`, beside `HAPTO_MAX_EVENTS`.
+    pub const MIDI_CI_EVENTS = 1024 => "HAPTO_MIDI_CI_EVENTS";
     /// A parameter whose value is a number in a range, continuous or
     /// stepped; a stepped range stays continuous to the host.
     pub const KIND_CONTINUOUS = 0 => "HAPTO_KIND_CONTINUOUS";

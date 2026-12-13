@@ -9,7 +9,7 @@ use hapto_ump::{
     Attribute, ChannelMessage, ChannelVoice, EventList, Midi1Message, Midi1Voice, Origin, Upgrade,
 };
 
-use super::{Active, Rank, Role, ends_a_sound, fill, keep, pieces};
+use super::{Active, Rank, Role, ends_a_sound, fill, keep, pieces, whole_within};
 use crate::layout::{AnyLayout, Width};
 use crate::midi_sender::{MidiInbox, MidiSender};
 use crate::{Block, Event, MAX_EVENTS, Processor, Status};
@@ -867,6 +867,34 @@ fn what_ends_a_sound_is_a_note_off_a_pedal_s_release_or_a_channel_mode_message()
     for event in others {
         assert!(!ends_a_sound(&event), "{event:?}");
     }
+}
+
+#[test]
+fn the_room_s_cut_leaves_out_a_sysex_that_it_would_open_and_never_a_reply() {
+    use hapto_ump::{SysEx7, SysExForm};
+    let note = Event::new(0, [0x2090_3C7F, 0, 0, 0]);
+    let part = |form| SysEx7::new(0, form, &[1, 2, 3]).event(0);
+    let (start, middle, end) = (
+        part(SysExForm::Start),
+        part(SysExForm::Continue),
+        part(SysExForm::End),
+    );
+    // Within the room, all of it goes out.
+    assert_eq!(whole_within(&[start, middle, end], 0, 3), 3);
+    // A cut after a SysEx's end, or after a note, stays where it is.
+    assert_eq!(whole_within(&[start, end, note], 0, 2), 2);
+    assert_eq!(whole_within(&[note, start, end], 0, 1), 1);
+    // A cut inside a SysEx moves back to before its first packet.
+    assert_eq!(whole_within(&[note, start, middle, end], 0, 3), 1);
+    assert_eq!(whole_within(&[note, start, middle, end], 0, 2), 1);
+    assert_eq!(whole_within(&[start, middle, end], 0, 2), 0);
+    // Only as far as the SysEx before it, which ended.
+    assert_eq!(whole_within(&[start, end, start, end], 0, 3), 2);
+    // A reply of two packets stays, whatever the processor sent after it,
+    // and with no room of its own the processor sends nothing.
+    assert_eq!(whole_within(&[start, end, start, middle, end], 2, 2), 2);
+    assert_eq!(whole_within(&[start, end, start, end], 2, 0), 2);
+    assert_eq!(whole_within(&[start, middle], 0, 0), 0);
 }
 
 #[test]

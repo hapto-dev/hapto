@@ -13,10 +13,11 @@
 //! changed as a host changes it ([`audio`]); the parameters as the host
 //! lists them, with a control for each; the Activity log of what the plugin
 //! told the host and what the dev host did ([`activity`]); the saved block
-//! and how its first load went ([`saved`]); and the faults. A switch of
-//! format keeps the saved block and the format in the session and starts
-//! the app again: under `cargo hapto dev` by its exit code, which asks the
-//! command to, and otherwise by starting itself.
+//! and how its first load went ([`saved`]); the faults; and MIDI-CI, an
+//! initiator that sends MIDI-CI to the plugin as a device would ([`ci`]). A
+//! switch of format keeps the saved block and the format in the session and
+//! starts the app again: under `cargo hapto dev` by its exit code, which asks
+//! the command to, and otherwise by starting itself.
 //!
 //! Open: the plugin is linked in, so neither the module's loading nor its
 //! factory is the one a host meets; and the instance is stopped and
@@ -25,6 +26,7 @@
 
 mod activity;
 mod audio;
+mod ci;
 mod describe;
 mod format;
 mod hosted;
@@ -58,6 +60,7 @@ use crate::routing::Filters;
 use crate::session::{RELAUNCH, Session};
 use activity::Activity;
 use audio::Audio;
+use ci::MidiCi;
 pub use format::Format;
 pub(crate) use hosted::{Hosted, host};
 use message::{About, BarShown, Message, Shown};
@@ -161,6 +164,7 @@ pub(crate) fn run<P: Plugin>(
         first_load,
         last_save: LastSave::default(),
         activity,
+        ci: MidiCi::new::<P>(format),
         shown: Told::default(),
         switch: None,
         failed: None,
@@ -226,6 +230,8 @@ struct Told {
     saved: Option<Vec<u8>>,
     /// What each parameter was learned from, in that block.
     learned: Vec<String>,
+    /// The version of the MIDI-CI tab that it shows.
+    ci: Option<u64>,
 }
 
 /// The dev host's state while its windows are open. A teardown goes in the
@@ -255,6 +261,7 @@ struct DevHost {
     first_load: FirstLoad,
     last_save: LastSave,
     activity: Activity,
+    ci: MidiCi,
     shown: Told,
     /// The format to start again in.
     switch: Option<Format>,
@@ -291,7 +298,10 @@ impl DevHost {
     }
 
     fn tick(&mut self, event_loop: &ActiveEventLoop) {
-        self.hosted.tick();
+        // The MIDI-CI tab marks the tick that reads its message, from which it
+        // counts the blocks until its replies are in.
+        let injection = self.audio.midi().injection().clone();
+        self.ci.tick(&*self.hosted, &injection);
         let now = Instant::now();
         // MIDI goes first, because most of it played before this tick. A
         // message stamped after the tick's time moves the calls logged with
@@ -393,6 +403,7 @@ impl DevHost {
                 let note = "The MIDI tab's Rescan reads the system's list of devices again";
                 self.activity.note(note.to_owned(), Instant::now());
             }
+            Message::Ci(request) => self.ci.request(request),
         }
     }
 
@@ -456,9 +467,11 @@ impl DevHost {
             started: self.started,
             audio: self.audio.shown(),
             midi: self.audio.midi().shown(),
+            midi_ci: (opened || told.ci != Some(self.ci.version())).then(|| self.ci.json()),
         };
         settings.panel.run(&shown.script());
         told.activity = self.activity.last();
+        told.ci = Some(self.ci.version());
         if changed {
             told.saved = saved;
         }
