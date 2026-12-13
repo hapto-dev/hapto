@@ -457,16 +457,18 @@ Apache License
    limitations under the License.
 
 -------------------------------------------------------------------------------
-The gtk-rs bindings (the gtk-rs project), gtk 0.18.2
+The gtk-rs bindings (the gtk-rs project)
 -------------------------------------------------------------------------------
 
 On Linux, a plugin whose editor is a page shows the page from a helper program,
 `hapto-webview-helper`, which ships in the plugin's bundle. The helper carries
-the gtk-rs project's bindings to GTK 3 and the libraries below it, through wry:
-`atk`, `cairo-rs`, `gdk`, `gdk-pixbuf`, `gio`, `glib`, `gtk`,
-`javascriptcore-rs`, `pango` and `soup3`, the `-sys` crate of each (`atk-sys`,
-`cairo-sys-rs`, `gdk-sys`, `gdk-pixbuf-sys`, `gio-sys`, `glib-sys`, `gtk-sys`,
-`javascriptcore-rs-sys`, `pango-sys` and `soup3-sys`), and `gobject-sys`. The
+the gtk-rs project's bindings to GTK 3 and the libraries below it, through wry.
+They are `atk` 0.18.2, `cairo-rs` 0.18.5, `gdk` 0.18.2, `gdk-pixbuf` 0.18.5,
+`gio` 0.18.4, `glib` 0.18.5, `gtk` 0.18.2, `javascriptcore-rs` 1.1.2, `pango`
+0.18.3 and `soup3` 0.5.0, the `-sys` crate of each (`atk-sys` 0.18.2,
+`cairo-sys-rs` 0.18.2, `gdk-sys` 0.18.2, `gdk-pixbuf-sys` 0.18.0, `gio-sys`
+0.18.1, `glib-sys` 0.18.1, `gtk-sys` 0.18.2, `javascriptcore-rs-sys` 1.1.1,
+`pango-sys` 0.18.0 and `soup3-sys` 0.5.0), and `gobject-sys` 0.18.0. The
 plugin's module carries none of them. Each crate's `LICENSE` file gives the
 notice below. The `LICENSE` files of `javascriptcore-rs`,
 `javascriptcore-rs-sys`, `soup3` and `soup3-sys` add the title "The MIT License
@@ -656,12 +658,12 @@ ICU4X (the ICU4X project, Unicode, Inc.), version 2.4.0, and its crates
 
 On macOS a plugin whose editor is a page carries ICU4X's normalization and its
 data, which wry reaches through `url` and `idna` to read web addresses. The
-crates are `icu_collections`, `icu_locale_core`, `icu_normalizer`,
-`icu_normalizer_data`, `icu_properties`, `icu_properties_data` and
-`icu_provider`, version 2.4.0, with `litemap` 0.8.3, `potential_utf` 0.1.6,
-`tinystr` 0.8.5, `writeable` 0.6.4, `yoke` 0.8.4, `zerofrom` 0.1.8, `zerotrie`
-0.2.5 and `zerovec` 0.11.9. Each crate's `LICENSE` is the same. The notice, as
-it gives it:
+crates are `icu_collections` 2.4.0, `icu_locale_core` 2.4.0, `icu_normalizer`
+2.4.0, `icu_normalizer_data` 2.4.0, `icu_properties` 2.4.0,
+`icu_properties_data` 2.4.0 and `icu_provider` 2.4.0, with `litemap` 0.8.3,
+`potential_utf` 0.1.6, `tinystr` 0.8.5, `writeable` 0.6.4, `yoke` 0.8.4,
+`zerofrom` 0.1.8, `zerotrie` 0.2.5 and `zerovec` 0.11.9. Each crate's `LICENSE`
+is the same. The notice, as it gives it:
 
 UNICODE LICENSE V3
 

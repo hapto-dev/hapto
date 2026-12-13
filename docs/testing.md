@@ -14,7 +14,7 @@ cargo test --workspace --all-features --release --test alloc_gate   # pull reque
 cargo test --workspace --all-features --release                      # full run: everything, optimised, doc tests included
 cargo clippy --workspace --all-targets --all-features --release -- -D warnings   # full run: with debug assertions off
 python3 scripts/check-core-deps.py   # pull request; `python` on Windows, where python3 is the Store stub
-python3 scripts/check-notices.py     # pull request: THIRD-PARTY-NOTICES names what each shipped build carries
+python3 scripts/check-notices.py     # pull request: THIRD-PARTY-NOTICES names the crates that each shipped build carries
 cargo test -p xtask --no-default-features   # pull request: the Rust reader the next two checks use
 python3 scripts/check-comment-tags.py                                # pull request
 python scripts/check-example-coverage.py   # full run; needs a nightly compiler (NIGHTLY names it)
@@ -122,7 +122,7 @@ real-time sanitizer, which needs Linux.
 | `cargo hapto init` (Windows, Linux, macOS) | Each crate that `cargo hapto init` writes, an effect and an instrument, each with its page and without it, builds with this checkout's crates and passes its own tests, and a page's map matches its declarations, so a change to the crates cannot break the template unseen. |
 | `benchmarks` | On a pull request, no benchmark's instruction count grew more than 2 % against the base (see [Benchmarks](#benchmarks)). |
 | `core builds alone`: No window, WebView or host dependency | No core crate or `hapto-bridge` links a window, WebView, UI toolkit or plugin-format crate, and no crate depends on one of its own layer or above (see [Repository checks](#repository-checks)). |
-| `core builds alone`: The notices name what each build carries | THIRD-PARTY-NOTICES names each crate that a plugin, the page's helper or the app carries on any system under a licence that offers no choice, in the part for that build, and the versions that its entries name are the lockfile's (see [Repository checks](#repository-checks)). |
+| `core builds alone`: The notices name what each build carries | THIRD-PARTY-NOTICES names each crate that a plugin, a plugin for the JUCE adapter, the page's helper or the app carries under a licence that offers no choice, and each crate that one of its entries names, at the version that the build carries and in a part that covers the build. It names no version that those builds don't carry (see [Repository checks](#repository-checks)). |
 | `core builds alone`: The Rust reader's tests | `cargo xtask scan`, `defs` and `wrap` read comments, string literals, `fn` names and item definitions as the language does (see [Repository checks](#repository-checks)). |
 | `core builds alone`: Comments wrap at 80 columns | No `///`, `//!` or `//` prose line of `crates/`, `examples/` or `xtask/` passes 80 columns (see [Repository checks](#repository-checks)). |
 | `core builds alone`: Docs wrap at 80 columns | No prose line of README.md, ARCHITECTURE.md, CHANGELOG.md, `bench/README.md`, `page/README.md` or `docs/*.md` passes 80 columns (see [Repository checks](#repository-checks)). |
@@ -747,9 +747,9 @@ not in the format they parse:
   Rust file;
 - `check-core-deps.py` fails on a workspace crate it has no layer for, and on a
   table entry that is no crate;
-- `check-notices.py` fails when no entry's title names a crate, when a part it
-  checks has no title in the file, and when `cargo tree` lists nothing for a
-  build;
+- `check-notices.py` fails when no entry names a crate, when a part that it
+  checks is missing from the file, when `cargo` fails, and when `cargo tree`
+  lists nothing for a build;
 - `check-shape-append-only.py` fails on a shape file with no version line, in
   either revision;
 - the drift gate fails when `cargo xtask gen` writes no file, and the allocation
@@ -780,15 +780,20 @@ fails on.
 - **Third-party notices** (`scripts/check-notices.py`). For each shipped build
   (a plugin with a page, a plugin for the JUCE adapter, the page's helper on
   Linux, and the app on each system, with and without PipeWire on Linux), `cargo
-  tree` lists the crates that the build carries on the targets that CI builds
-  for, without build scripts and procedural macros. THIRD-PARTY-NOTICES must
-  name each one whose licence offers no choice, and each one that an entry's
-  title names anywhere in the file, in a part that covers the build: the
-  plugin's part for a plugin and the helper, and for the app the plugin's part,
-  the app's and the one for its system. A part names a crate in an entry's
-  title or in backticks. Each crate that a title names must be carried at the
-  version that it names. A crate offered under a choice of licences, such as
-  MIT or Apache 2.0, needs no entry until a title names it.
+  tree` lists the crates that the build carries, without build scripts and
+  procedural macros. It lists them on the targets that CI builds for, and for
+  the JUCE adapter's build on Windows on ARM, iOS and Android too. The plugin's
+  part of THIRD-PARTY-NOTICES covers every build. The app's part covers each
+  app, and the parts for Linux, for PipeWire and for macOS cover the apps that
+  their titles name. An entry for crates names them and their versions in its
+  title. An entry for a work that is not a crate, such as the gtk-rs bindings,
+  names each crate that its text gives in backticks followed by a version. The
+  check fails when a build carries a crate whose licence offers no choice, or a
+  crate that some entry names, and no part that covers the build names that
+  crate at that version. It also fails when a part names a version that no build
+  that the part covers carries, and when a title names neither crates nor a
+  work that the script lists. A crate offered under a choice of licences, such
+  as MIT or Apache 2.0, needs no entry until an entry names it.
 - **The Rust reader** (`xtask/src/scan.rs`, tested in `xtask/tests/scan.rs`).
   The two checks below do not tokenise Rust. `cargo xtask scan` lexes it with
   proc-macro2, so a string over several lines, a raw, byte or C string with any
@@ -846,9 +851,11 @@ fails on.
     index check;
   - a method report that lists the methods without an example;
   - a protocol-shape line overwritten or removed;
-  - a crate under one licence that no part of the notices names, a crate that
-    the app's part names and a plugin carries, and an entry's version that no
-    build carries;
+  - in the notices, a crate under one licence that no part names, a crate that
+    only another crate's entry mentions, a second version of a named crate, a
+    version that no build of its part carries, a licence that adds a second
+    licence to a choice, a title that names neither crates nor a known work, and
+    the check's reading of cargo's output and its exit status;
   - a benchmark run that fails with the base checked out.
 - **Protocol shape history** (`scripts/check-shape-append-only.py`, on pull
   requests). `crates/bridge/protocol-shape.txt` only gains lines against the

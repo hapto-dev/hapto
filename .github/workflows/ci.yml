@@ -222,8 +222,9 @@ jobs:
       - name: No window, WebView or host dependency
         run: python3 scripts/check-core-deps.py
       # THIRD-PARTY-NOTICES names each crate that a plugin, the page's helper
-      # or the app carries on any system under a licence that offers no
-      # choice, in the part for that build, at the lockfile's version.
+      # or the app carries under a licence that offers no choice, and each
+      # crate that one of its entries names, at the version that the build
+      # carries and in a part that covers the build (docs/testing.md).
       - name: The notices name what each build carries
         run: python3 scripts/check-notices.py
       # The two checks below read Rust through `cargo xtask scan` and `defs`
