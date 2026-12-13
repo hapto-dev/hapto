@@ -1,0 +1,310 @@
+//! Controllers that learn shares with the plugin: a shared controller that
+//! drives a parameter, that learn captures, that is a remap's own or that plays
+//! a remap still reaches the plugin on its channels, and every other channel,
+//! and an empty list, leave learn as it was. Also what the list holds, and a
+//! copy that finds no room in the block.
+
+mod common;
+
+use hapto_learn::{Config, Control, Learned, Mapping, Remap, SharedControllers, Source, Takes};
+use hapto_midi::{Channel, Group};
+use hapto_ump::{ChannelMessage, Event, EventList, Midi1Message, Upgrade};
+
+use common::{Rig, on, upgraded};
+
+const SUSTAIN: Remap = Remap::new("sustain", 64);
+const SOFT: Remap = Remap::new("soft", 67);
+
+/// A piano's config, exclusive or not, with its sustain and soft pedals as
+/// remaps.
+fn piano(exclusive: bool) -> Config {
+    let mut config = Config::default();
+    config.exclusive = exclusive;
+    config.remaps = vec![SUSTAIN, SOFT];
+    config
+}
+
+/// The controllers of the Piano Profile that a piano shares on the first
+/// channel of the first group.
+fn profile() -> SharedControllers {
+    let mut shared = SharedControllers::new();
+    shared.share(Group::FIRST, Channel::FIRST, [7, 11, 64, 66, 67, 72, 74]);
+    shared
+}
+
+/// The mapping of controller `number` on any group and channel.
+fn any_cc(number: u8) -> Mapping {
+    Mapping::new(Source::any(Control::Cc(number)))
+}
+
+/// A MIDI 1.0 controller on group 0 and `channel`, 0 for channel 1.
+fn cc(channel: u8, controller: u8, value: u8) -> Event {
+    on(
+        0,
+        channel,
+        Midi1Message::ControlChange { controller, value },
+    )
+}
+
+/// Runs `sent` through `rig` as one block, each message at the frame of its
+/// place, and returns each message that the plugin then reads as its frame,
+/// channel, controller and 7-bit value.
+fn read(rig: &mut Rig, sent: &[Event]) -> Vec<(u32, u8, u8, u8)> {
+    let mut events = upgraded(&mut rig.upgrade, sent);
+    rig.audio.process(&mut events);
+    events.as_slice().iter().map(controller).collect()
+}
+
+/// The frame, channel, controller and 7-bit value of `event`.
+fn controller(event: &Event) -> (u32, u8, u8, u8) {
+    match event.channel_voice() {
+        Some(voice) => match voice.message {
+            ChannelMessage::ControlChange { controller, value } => {
+                (event.offset, voice.channel, controller, (value >> 25) as u8)
+            }
+            other => panic!("a controller, not {other:?}"),
+        },
+        None => panic!("a channel voice message, not {event:?}"),
+    }
+}
+
+#[test]
+fn a_learned_slider_moves_and_the_plugin_still_reads_its_controller_where_it_s_shared() {
+    let mut rig = Rig::new(1, 0.5, piano(true));
+    rig.learn.map(rig.ids[0], any_cc(11)).expect("legal");
+
+    // Nothing shared: an exclusive learn takes the pedal on every channel.
+    assert_eq!(read(&mut rig, &[cc(0, 11, 0), cc(1, 11, 0)]), []);
+    assert_eq!(rig.value(0), 0.0);
+
+    // Shared on channel 1, the pedal moves the slider on both, and the
+    // plugin reads it on channel 1 alone.
+    rig.learn.set_shared(&profile());
+    let read_back = read(&mut rig, &[cc(0, 11, 127), cc(1, 11, 64), cc(0, 11, 127)]);
+    assert_eq!(read_back, [(0, 0, 11, 127), (2, 0, 11, 127)]);
+    assert_eq!(rig.value(0), 1.0);
+    assert_eq!(read(&mut rig, &[cc(1, 11, 0)]), []);
+    assert_eq!(rig.value(0), 0.0);
+
+    // Off the list again, learn takes it again.
+    rig.learn.set_shared(&SharedControllers::new());
+    assert_eq!(read(&mut rig, &[cc(0, 11, 127)]), []);
+    assert_eq!(rig.value(0), 1.0);
+}
+
+#[test]
+fn a_shared_controller_is_learned_as_any_other_and_stays_while_learn_takes_it() {
+    for exclusive in [false, true] {
+        let mut rig = Rig::new(1, 0.5, piano(exclusive));
+        rig.learn.set_shared(&profile());
+        rig.learn.arm(rig.ids[0], Takes::CONTROLLER).expect("known");
+        // While a parameter is armed, and while a remap is.
+        assert_eq!(read(&mut rig, &[cc(0, 11, 9)]), [(0, 0, 11, 9)]);
+        let learned = rig.learn.poll();
+        let mapping = Mapping::new(Source {
+            control: Control::Cc(11),
+            group: Some(0),
+            channel: Some(0),
+        });
+        let mapped = Learned::Mapped {
+            target: rig.ids[0].into(),
+            mapping,
+        };
+        assert_eq!(learned, Some(mapped), "exclusive: {exclusive}");
+        rig.learn.arm(SOFT, Takes::CONTROLLER).expect("a remap");
+        assert_eq!(read(&mut rig, &[cc(0, 72, 9)]), [(0, 0, 72, 9)]);
+        assert!(matches!(rig.learn.poll(), Some(Learned::Mapped { .. })));
+        // A controller that isn't shared is taken while a remap learns it.
+        rig.learn.arm(SOFT, Takes::CONTROLLER).expect("a remap");
+        assert_eq!(read(&mut rig, &[cc(0, 4, 9)]), []);
+    }
+}
+
+#[test]
+fn a_remapped_pedal_and_its_own_shared_controller_both_play_it() {
+    let mut rig = Rig::new(1, 0.5, piano(false));
+    rig.learn.map(SUSTAIN, any_cc(4)).expect("legal");
+    rig.learn.set_shared(&profile());
+    let sent = [
+        cc(0, 4, 127),
+        cc(0, 64, 0),
+        cc(0, 64, 127),
+        cc(0, 4, 0),
+        // The pedal's own controller on channel 2 plays nothing, as before.
+        cc(1, 64, 127),
+        cc(1, 4, 127),
+    ];
+    let expected = [
+        (0, 0, 64, 127),
+        (1, 0, 64, 0),
+        (2, 0, 64, 127),
+        (3, 0, 64, 0),
+        (5, 1, 64, 127),
+    ];
+    assert_eq!(read(&mut rig, &sent), expected);
+}
+
+#[test]
+fn a_shared_controller_that_plays_a_remap_is_read_as_itself_and_then_as_the_remap() {
+    let mut rig = Rig::new(1, 0.5, piano(true));
+    // The expression pedal plays the sustain pedal.
+    rig.learn.map(SUSTAIN, any_cc(11)).expect("legal");
+    rig.learn.set_shared(&profile());
+    let sent = [cc(0, 11, 100), cc(1, 11, 100), cc(0, 11, 0)];
+    let expected = [
+        (0, 0, 11, 100),
+        (0, 0, 64, 100),
+        (1, 1, 64, 100),
+        (2, 0, 11, 0),
+        (2, 0, 64, 0),
+    ];
+    assert_eq!(read(&mut rig, &sent), expected);
+}
+
+#[test]
+fn two_pedals_swapped_on_shared_controllers_each_play_both() {
+    let mut rig = Rig::new(1, 0.5, piano(false));
+    rig.learn.map(SUSTAIN, any_cc(67)).expect("legal");
+    rig.learn.map(SOFT, any_cc(64)).expect("legal");
+    rig.learn.set_shared(&profile());
+    // Each controller reaches the plugin as itself, then as the other pedal,
+    // and the one rewritten into the other is never copied again.
+    let sent = [cc(0, 64, 127), cc(0, 67, 30), cc(1, 64, 127)];
+    let expected = [
+        (0, 0, 64, 127),
+        (0, 0, 67, 127),
+        (1, 0, 67, 30),
+        (1, 0, 64, 30),
+        (2, 1, 67, 127),
+    ];
+    assert_eq!(read(&mut rig, &sent), expected);
+}
+
+#[test]
+fn a_pedal_reversed_on_its_own_shared_controller_is_read_once_reversed() {
+    let mut rig = Rig::new(1, 0.5, piano(false));
+    rig.learn.set_reversed(SOFT, true).expect("a remap");
+    rig.learn.set_shared(&profile());
+    let sent = [cc(0, 67, 127), cc(0, 67, 0)];
+    assert_eq!(read(&mut rig, &sent), [(0, 0, 67, 0), (1, 0, 67, 127)]);
+}
+
+#[test]
+fn a_shared_controller_that_plays_a_remap_plays_no_remap_while_learn_captures_it() {
+    let mut rig = Rig::new(1, 0.5, piano(false));
+    rig.learn.map(SUSTAIN, any_cc(11)).expect("legal");
+    rig.learn.set_shared(&profile());
+    rig.learn.arm(rig.ids[0], Takes::CONTROLLER).expect("known");
+    // The pedal goes down, which the slider learns. Its release plays the
+    // sustain pedal still, as a footswitch's release always does.
+    let sent = [cc(0, 11, 127), cc(0, 11, 0)];
+    let expected = [(0, 0, 11, 127), (1, 0, 11, 0), (1, 0, 64, 0)];
+    assert_eq!(read(&mut rig, &sent), expected);
+}
+
+#[test]
+fn a_copy_that_finds_no_room_is_dropped_and_counted_from_the_last() {
+    let mut rig = Rig::new(1, 0.5, piano(false));
+    rig.learn.map(SUSTAIN, any_cc(11)).expect("legal");
+    rig.learn.map(SOFT, any_cc(5)).expect("legal");
+    rig.learn.set_shared(&profile());
+    // A full block, with room for one copy in the place of a message that
+    // learn removes: controller 67 on channel 2, the soft pedal's own, which
+    // 5 plays.
+    let mut upgrade = Upgrade::new();
+    let sent = [cc(0, 11, 127), cc(1, 67, 1), cc(0, 5, 3), cc(0, 11, 0)];
+    let mut events = EventList::with_capacity(sent.len());
+    upgrade.block(&sent, &mut events);
+    rig.audio.process(&mut events);
+    let read_back: Vec<_> = events.as_slice().iter().map(controller).collect();
+    let expected = [
+        (0, 0, 11, 127),
+        (0, 0, 64, 127),
+        (0, 0, 67, 3),
+        (0, 0, 11, 0),
+    ];
+    assert_eq!(read_back, expected);
+    assert_eq!(events.dropped(), 1, "the last copy");
+}
+
+#[test]
+fn a_list_set_again_replaces_the_one_before_and_an_equal_one_changes_nothing() {
+    let mut rig = Rig::new(1, 0.5, piano(true));
+    rig.learn.map(rig.ids[0], any_cc(7)).expect("legal");
+    rig.learn.set_shared(&profile());
+    let revision = rig.learn.revision();
+    rig.learn.set_shared(&profile());
+    assert_eq!(rig.learn.revision(), revision, "nothing published");
+
+    let mut on_two = SharedControllers::new();
+    on_two.share(Group::FIRST, Channel::number(2), [7]);
+    rig.learn.set_shared(&on_two);
+    assert_eq!(rig.learn.shared(), &on_two);
+    assert_eq!(read(&mut rig, &[cc(0, 7, 1), cc(1, 7, 2)]), [(1, 1, 7, 2)]);
+}
+
+#[test]
+fn a_later_activation_s_audio_side_shares_what_learn_shares() {
+    let mut rig = Rig::new(1, 0.5, piano(true));
+    rig.learn.map(rig.ids[0], any_cc(7)).expect("legal");
+    rig.learn.set_shared(&profile());
+    rig.audio = rig.learn.replace_audio();
+    assert_eq!(read(&mut rig, &[cc(0, 7, 1)]), [(0, 0, 7, 1)]);
+}
+
+#[test]
+fn an_empty_list_leaves_every_message_as_learn_leaves_it_without_one() {
+    let sent = [
+        cc(0, 11, 127),
+        cc(0, 64, 127),
+        cc(0, 4, 127),
+        cc(0, 67, 5),
+        cc(1, 64, 0),
+        cc(0, 1, 2),
+    ];
+    let run = |share: bool| {
+        let mut rig = Rig::new(1, 0.5, piano(true));
+        rig.learn.map(rig.ids[0], any_cc(11)).expect("legal");
+        rig.learn.map(SUSTAIN, any_cc(4)).expect("legal");
+        if share {
+            rig.learn.set_shared(&SharedControllers::new());
+        }
+        let read_back = read(&mut rig, &sent);
+        (read_back, rig.value(0))
+    };
+    assert_eq!(run(true), run(false));
+    let expected = [(2, 0, 64, 127), (3, 0, 67, 5), (5, 0, 1, 2)];
+    assert_eq!(run(true).0, expected);
+}
+
+#[test]
+fn a_list_holds_what_it_shares_on_each_channel_and_compares_by_it() {
+    let mut shared = SharedControllers::new();
+    assert!(shared.is_empty());
+    shared.share(Group::number(2), Channel::number(16), []);
+    assert!(shared.is_empty(), "sharing nothing names no channel");
+
+    shared.share(Group::number(2), Channel::number(16), [127, 0]);
+    shared.share(Group::FIRST, Channel::FIRST, 64..=69);
+    shared.share(Group::number(2), Channel::number(16), [1]);
+    let mut same = SharedControllers::new();
+    same.share(Group::FIRST, Channel::FIRST, [69, 68, 67, 66, 65, 64]);
+    same.share(Group::number(2), Channel::number(16), [0, 1, 127]);
+    assert_eq!(shared, same, "the order of the calls doesn't count");
+    for controller in [0, 1, 127] {
+        assert!(shared.contains(Group::number(2), Channel::number(16), controller));
+    }
+    assert!(!shared.contains(Group::number(2), Channel::number(16), 2));
+    assert!(!shared.contains(Group::number(2), Channel::number(15), 0));
+    assert!(!shared.contains(Group::FIRST, Channel::FIRST, 200));
+
+    shared.clear();
+    assert!(shared.is_empty());
+    assert_ne!(shared, same);
+}
+
+#[test]
+#[should_panic(expected = "controller 128 is past 127")]
+fn sharing_a_controller_past_127_panics() {
+    SharedControllers::new().share(Group::FIRST, Channel::FIRST, [128]);
+}

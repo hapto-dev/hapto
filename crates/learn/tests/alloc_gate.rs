@@ -1,5 +1,6 @@
 //! Learn's audio entry neither allocates nor frees, including the
-//! first block after a publish, when it takes a new table.
+//! first block after a publish, when it takes a new table, and a block whose
+//! shared controllers it copies.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -8,9 +9,10 @@ mod common;
 use std::sync::Arc;
 
 use hapto_learn::{
-    CcReservation, Config, Control, Learn, Learned, Mapping, NrpnReservation, Remap, Source, Takes,
-    Target,
+    CcReservation, Config, Control, Learn, Learned, Mapping, NrpnReservation, Remap,
+    SharedControllers, Source, Takes, Target,
 };
+use hapto_midi::{Channel, Group};
 use hapto_params::{
     Declarer, Float, FloatDecl, Kind, ParamDecl, ParamSet, ParamSetBuilder, Range, audio_thread,
 };
@@ -279,6 +281,56 @@ fn rewriting_a_remap_s_controllers_neither_allocates_nor_frees() {
     for _ in 0..64 {
         assert_ne!(played("a warm block"), 0);
     }
+}
+
+#[test]
+fn sharing_controllers_neither_allocates_nor_frees() {
+    let set = set();
+    let ids: Vec<_> = set.ids().collect();
+    let remaps = [Remap::new("sustain", 64), Remap::new("soft", 67)];
+    let mut config = Config::default();
+    config.exclusive = true;
+    config.remaps = remaps.to_vec();
+    let (mut learn, mut audio) = Learn::new(&set, config);
+    // Controller 1 plays the sustain pedal and is shared, so each of its
+    // messages is copied. Controller 2 moves a parameter and is shared, and
+    // controller 3 plays the soft pedal and isn't, so its rewrite waits for
+    // the copies.
+    learn
+        .map(remaps[0], Mapping::new(Source::any(Control::Cc(1))))
+        .expect("legal");
+    learn
+        .map(ids[0], Mapping::new(Source::any(Control::Cc(2))))
+        .expect("legal");
+    learn
+        .map(remaps[1], Mapping::new(Source::any(Control::Cc(3))))
+        .expect("legal");
+    let mut shared = SharedControllers::new();
+    shared.share(Group::FIRST, Channel::number(2), [1, 2, 64]);
+    learn.set_shared(&shared);
+    // Runs a block and returns how many messages it gained. Each block is a
+    // new list, with room for the copies.
+    let mut gained = |what: &str| {
+        let mut block = events();
+        let sent = block.as_slice().len();
+        assert_no_allocations(what, || audio.process(&mut block));
+        assert_eq!(block.dropped(), 0, "{what}");
+        block.as_slice().len() as isize - sent as isize
+    };
+
+    assert!(gained("the first block after a publish") > 0);
+    for _ in 0..64 {
+        assert!(gained("a warm block") > 0);
+    }
+    // A list that changes at a tick, published on this thread, reaches the
+    // next block, which takes it without freeing the old.
+    for controller in [3, 4, 5] {
+        shared.share(Group::FIRST, Channel::number(2), [controller]);
+        learn.set_shared(&shared);
+        gained("a block after the list changed");
+    }
+    learn.set_shared(&SharedControllers::new());
+    assert!(gained("a block after the list was emptied") < 0);
 }
 
 /// A target that counts what it is told, allocating nothing.

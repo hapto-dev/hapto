@@ -1,6 +1,7 @@
 //! Remaps: what a taught controller plays, what becomes of the remap's own
 //! controller, which target a controller goes to when two want it, and what a
-//! project saves of it.
+//! project saves of it. The model's test also shares some controllers with the
+//! plugin.
 
 mod common;
 
@@ -9,8 +10,9 @@ use std::rc::Rc;
 
 use hapto_learn::{
     CcReservation, Config, Control, Curve, Learn, LearnError, Learned, Mapping, NrpnReservation,
-    Remap, SESSION_KEY, Source, Takes, Target, TargetId,
+    Remap, SESSION_KEY, SharedControllers, Source, Takes, Target, TargetId,
 };
+use hapto_midi::{Channel, Group};
 use hapto_params::{Declarer, FloatDecl, Kind, ParamDecl, ParamSet};
 use hapto_session::Session;
 use hapto_ump::scale::{unit_of_32, up_7_to_32, up_14_to_32};
@@ -892,24 +894,31 @@ fn teach(mappings: &mut Vec<Taught>, taught: Taught, exclusive: bool) {
     mappings.push(taught);
 }
 
-/// What the plugin reads in place of `event`, which the upgrade has read, or
-/// `None` where learn removes it.
+/// A controller that the model's plugin shares: its group, channel and number.
+type Shared = (u8, u8, u8);
+
+/// What the plugin reads in place of `event`, which the upgrade has read:
+/// nothing where learn removes it, and two messages where it's shared and
+/// plays a remap on another controller.
 fn model(
     event: &Event,
     mappings: &[Taught],
     armed: Option<usize>,
     exclusive: bool,
-) -> Option<Event> {
+    shared: &[Shared],
+) -> Vec<Event> {
     let Some(voice) = event.channel_voice() else {
-        return Some(*event);
+        return vec![*event];
     };
     let control = match voice.message {
         ChannelMessage::ControlChange { controller, .. } => Control::Cc(controller),
         ChannelMessage::AssignableController { bank, index, .. } => {
             Control::Nrpn(u16::from(bank) * 128 + u16::from(index))
         }
-        _ => return Some(*event),
+        _ => return vec![*event],
     };
+    let is_shared = matches!(control, Control::Cc(number)
+        if shared.contains(&(voice.group, voice.channel, number)));
     let hears = |source: &Source, control: Control| {
         source.control == control
             && source.group.is_none_or(|group| group == voice.group)
@@ -933,7 +942,7 @@ fn model(
             *target == own && hears(&here, control)
         });
         if elsewhere {
-            return None;
+            return if is_shared { vec![*event] } else { Vec::new() };
         }
     }
     let plugin_reads = plays.map_or(*event, |taught| rewritten(event, *taught));
@@ -944,7 +953,28 @@ fn model(
     let taken = armed.is_some() && !matches!(control, Control::Cc(120..=127));
     let hidden = exclusive && (moves || taken)
         || taken && (plays.is_some() || armed.is_some_and(|target| target < REMAPS.len()));
-    (!hidden || is_up(&plugin_reads)).then_some(plugin_reads)
+    let reads = (!hidden || is_up(&plugin_reads)).then_some(plugin_reads);
+    // A shared controller reaches the plugin as itself, and then as the remap
+    // that it plays, unless that remap is its own.
+    let own = plays.is_some_and(|taught| control == Control::Cc(REMAPS[taught.0].controller()));
+    if !is_shared || own {
+        return reads.into_iter().collect();
+    }
+    let copy = reads.filter(|_| plays.is_some());
+    std::iter::once(*event).chain(copy).collect()
+}
+
+/// The list that shares each of `shared`.
+fn sharing(shared: &[Shared]) -> SharedControllers {
+    let mut list = SharedControllers::new();
+    for &(group, channel, controller) in shared {
+        list.share(
+            Group::from_wire(group),
+            Channel::from_wire(channel),
+            [controller],
+        );
+    }
+    list
 }
 
 /// Whether the plugin reads `event` as a footswitch coming up.
@@ -1004,14 +1034,18 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// Whatever was taught and in whatever order, the mappings are the
-    /// model's, the plugin reads what the model says, and no parameter moves
-    /// but one whose mapping heard a message.
+    /// Whatever was taught and in whatever order, and whatever the plugin
+    /// shares, the mappings are the model's, the plugin reads what the model
+    /// says, and no parameter moves but one whose mapping heard a message.
     #[test]
     fn the_plugin_reads_what_a_model_says(
         taught in prop::collection::vec((0..TARGETS, source(), prop::bool::ANY), 0..8),
         armed in prop::option::of(0..TARGETS),
         exclusive: bool,
+        shared in prop::collection::vec(
+            (0_u8..2, 0_u8..2, prop::sample::select(vec![4_u8, 5, 64, 66, 67, 68, 123])),
+            0..4,
+        ),
         sent in prop::collection::vec(message(), 0..24),
     ) {
         let mut rig = Rig::new(2, 0.25, modelled(exclusive));
@@ -1039,11 +1073,12 @@ proptest! {
         if let Some(place) = armed {
             rig.learn.arm(target(place), Takes::CONTROLLER).expect("known");
         }
+        rig.learn.set_shared(&sharing(&shared));
         let before = upgraded(&mut rig.upgrade, &sent);
         let expected: Vec<Event> = before
             .as_slice()
             .iter()
-            .filter_map(|event| model(event, &mappings, armed, exclusive))
+            .flat_map(|event| model(event, &mappings, armed, exclusive, &shared))
             .collect();
         prop_assert_eq!(read(&mut rig, &sent), expected);
         for (index, place) in [(0, REMAPS.len()), (1, REMAPS.len() + 1)] {
