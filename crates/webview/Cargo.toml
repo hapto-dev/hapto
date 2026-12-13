@@ -55,7 +55,7 @@ raw-window-handle.workspace = true
 gtk = { workspace = true, optional = true }
 wry = { workspace = true, optional = true, features = ["os-webview"] }
 x11rb = { workspace = true, optional = true }
-rustix = { workspace = true, optional = true }
+rustix = { workspace = true, optional = true, features = ["fs", "process"] }
 
 # Lists `page/dist`, the page of two files that `include_page!`'s doc example
 # embeds.

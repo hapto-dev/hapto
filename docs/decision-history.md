@@ -1201,12 +1201,32 @@ Changed on 2026-12-13, after a helper test failed in CI's Linux job with
 "Directory not empty". A helper checked another helper's temporary folder
 with the call that locks its own folder, which makes the lock file when it is
 missing. A check made while the folder's owner was removing it, after the
-owner had deleted the folder's files, made a new lock file there, so the
+owner had deleted the folder's lock file, made a new lock file there, so the
 owner's removal of the folder failed. The checking helper then removed the
 folder itself. The check now opens the lock file without making it. A folder
 without a lock file is still removed, as it was when the check locked the file
 that it made. The implementer chose that over skipping such a folder, and it
 is to confirm.
+
+An audit of the change, also on 2026-12-13, found it correct, and found two
+older problems in the same check, which it fixed:
+
+- With `$XDG_RUNTIME_DIR` unset, the check ran in the shared temporary
+  folder, where another user could make a folder with a temporary folder's
+  name and a FIFO as its lock file. Opening the FIFO blocked the helper, and
+  the editor gave up on the page after its timeout. A symlink there was
+  followed too. The check now counts only a folder that this user owns,
+  opens its lock file without following a symlink or waiting, and takes only
+  a regular file as a lock.
+- With the user's data folder unknown, a plugin's data folder is in the
+  runtime folder, named after its id. So the folder of a plugin whose id
+  starts with `hapto-webview-` was removed while its helper ran. The check now
+  counts only an entry with a temporary folder's whole name.
+
+Both fixes were chosen in the audit and are to confirm. The audit also found
+that no test raced a real removal against the check, so the earlier tests
+passed with the old check, and that no test covered a lock file that can't be
+opened. It added a test of each.
 
 ### D104. The WebView's messages and what it takes
 

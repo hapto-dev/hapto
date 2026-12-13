@@ -1270,7 +1270,7 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/src/platform/windows.rs`: `WebView2::FOLDER`, `WebView2::fallback`
 - `crates/webview/src/platform/linux.rs`: `WebKitGtk::FOLDER`, `WebKitGtk::fallback`, `Helper::running`
 - `crates/webview/src/platform/macos.rs`: `WkWebView::FOLDER`, `WkWebView::fallback`, `store_id`
-- `crates/webview/src/helper.rs`: `DataFolder`, `DataFolder::new`, `lock`, `temporary_folder`, `remove_left_behind`, `LeftBehind`, `left_behind`, `LOCK`, `TEMPORARY`
+- `crates/webview/src/helper.rs`: `DataFolder`, `DataFolder::new`, `lock`, `temporary_folder`, `temporary_name`, `is_temporary_name`, `remove_left_behind`, `LeftBehind`, `left_behind`, `LOCK`, `TEMPORARY`
 - `crates/webview/src/editor.rs`: `engine_folder`, `PageEditor::new`, `PageEditor::open`
 - `crates/standalone/src/session.rs`: `Session::open`
 - test `crates/host/src/data_folder/tests.rs`: `each_system_s_data_folder_comes_from_its_own_variable`, `an_unset_empty_or_relative_xdg_folder_falls_back_to_the_home_s`, `an_unset_or_empty_variable_names_no_folder_and_the_error_names_it`, `the_plugins_folder_is_its_own_below_the_base`
@@ -1278,7 +1278,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/webview/src/platform/windows.rs`: `webview2_s_folder_keeps_its_name`
 - test `crates/webview/src/platform/linux.rs`: `webkitgtk_s_folder_keeps_its_name`
 - test `crates/webview/src/platform/macos.rs`: `wkwebview_s_folder_keeps_its_name`
-- test `crates/webview/src/helper.rs`: `a_second_helper_on_a_locked_folder_keeps_its_data_apart_and_removes_it`, `a_temporary_folder_that_no_helper_holds_is_removed`, `a_temporary_folder_without_a_lock_file_is_removed`, `checking_a_folder_without_a_lock_file_makes_none`, `a_helper_removes_its_folder_while_another_checks_it`
+- test `crates/webview/src/helper.rs`: `a_second_helper_on_a_locked_folder_keeps_its_data_apart_and_removes_it`, `a_temporary_folder_that_no_helper_holds_is_removed`, `a_temporary_folder_without_a_lock_file_is_removed`, `checking_a_folder_without_a_lock_file_makes_none`, `a_helper_removes_its_folder_while_another_checks_it`, `only_a_whole_temporary_name_counts`, `a_plugin_s_folder_whose_name_starts_like_a_temporary_one_stays`, `a_lock_file_that_isn_t_a_regular_file_is_no_lock`, `a_lock_file_that_is_a_symlink_is_no_lock`, `a_symlink_with_a_temporary_folder_s_name_stays`
 - test `crates/host/src/data_folder/tests.rs`: `the_runtime_folder_is_xdg_s_unless_it_is_unset_empty_or_relative`
 - test `crates/webview/tests/hidden_window/page.rs`: `sixteen_editors_open_in_one_process`
 
