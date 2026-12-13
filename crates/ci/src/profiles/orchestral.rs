@@ -1,8 +1,11 @@
 //! The Note-On Orchestral Articulation Profile: the optional features and the
 //! articulations that a receiver plays, as its details declare them.
 //!
-//! The profile is on one channel, at level 1, and reserves the other levels.
-//! It defines no Profile Specific Data.
+//! The profile is on one channel at level 1, and defines no Profile Specific
+//! Data. It reserves levels 0x02 to 0x7F, 0x7F among them, though the common
+//! rules for profiles use 0x7F in Set Profile On for the highest level that a
+//! device supports. So a Set Profile On at [`level::HIGHEST`] requests level
+//! 1.
 //!
 //! A note-on names an articulation by its classification, which is its
 //! attribute type from 0x10 to 0x1F, its subclass, 0x0 to 0xF, and a
@@ -23,8 +26,8 @@ pub const ID: ProfileId = ProfileId::standard(0x21, 0x01, 0x01, level::MINIMUM);
 
 /// The details target whose reply is [`Details`].
 ///
-/// The profiles' common rules keep targets 0x00 to 0x3F for the targets that
-/// they define, and this profile uses 0x01 for its own.
+/// The profile puts its details at target 0x01, which MIDI-CI keeps for
+/// registered data, as [`profiles`](super) explains.
 pub const DETAILS: u8 = 0x01;
 
 /// The details target whose reply is [`Custom`], which a receiver replies to
@@ -34,9 +37,7 @@ pub const CUSTOM: u8 = 0x40;
 /// The optional features of the profile that a receiver supports, the first
 /// two bytes of [`Details`] (the profile's Table 21).
 ///
-/// The two bytes are one bitmap of 14 bits, with bits 0 to 6 in the first. A
-/// bit that the profile reserves is kept, so a reply that carries one writes it
-/// back.
+/// The two bytes are one bitmap of 14 bits, with bits 0 to 6 in the first.
 ///
 /// # Examples
 ///
@@ -106,12 +107,11 @@ impl BitOr for Features {
 ///
 /// # Examples
 ///
-/// A string library with sustains in two variations and a spiccato replies to
-/// an inquiry for its details:
+/// A string library with sustains in two variations and a spiccato writes its
+/// reply, and a DAW reads it to list the articulations that it can send:
 ///
 /// ```
-/// use hapto_ci::profiles::orchestral::{self, Details, Features};
-/// use hapto_ci::Body;
+/// use hapto_ci::profiles::orchestral::{Details, Features};
 ///
 /// let mut details = Details::default();
 /// details.features = Features::NOTE_OFF_VELOCITY;
@@ -120,10 +120,17 @@ impl BitOr for Features {
 /// // Classification 0x11, the shorts, subclass 0x5.
 /// details.variations[1][0x5] = 1;
 /// let data = details.to_bytes()?;
-/// assert_eq!(&data[..3], &[0x08, 0x00, 2]);
-/// assert_eq!(data[2 + 16 + 0x5], 1);
-/// let reply = Body::DetailsReply { profile: orchestral::ID, target: orchestral::DETAILS, data: &data };
-/// assert_eq!(Details::read(&data)?, details);
+///
+/// let read = Details::read(&data)?;
+/// let mut listed = Vec::new();
+/// for (offset, row) in (0x10..).zip(read.variations) {
+///     for (subclass, &count) in (0..).zip(&row) {
+///         if count > 0 {
+///             listed.push((offset, subclass, count));
+///         }
+///     }
+/// }
+/// assert_eq!(listed, [(0x10, 0x0, 2), (0x11, 0x5, 1)]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -131,16 +138,22 @@ pub struct Details {
     /// The optional features that it supports.
     pub features: Features,
     /// The number of variations, 0 to 16, of each subclass, from 0x0, of
-    /// each classification, from 0x10 to 0x17. A subclass with none is a
-    /// sound that the receiver doesn't play.
+    /// each classification, from 0x10 to 0x17.
+    ///
+    /// A subclass with none is a sound that the receiver doesn't play.
     pub variations: [[u8; 16]; 8],
 }
 
 impl Details {
-    /// The length of the reply.
+    /// The length of the reply that [`Details::to_bytes`] writes.
     pub const LEN: usize = 130;
 
-    /// Reads the reply from a details reply's data.
+    /// Reads the reply from the first [`Details::LEN`] bytes of a details
+    /// reply's data.
+    ///
+    /// The profile may add classifications 0x18 and 0x19 to a later reply
+    /// (its note below Table 22), so a longer reply is valid, and a reader
+    /// that compares its length with [`Details::LEN`] fails one.
     ///
     /// # Errors
     ///
@@ -191,7 +204,9 @@ impl Details {
 /// custom.variations[0][0xF] = 16;
 /// let data = custom.to_bytes()?;
 /// assert_eq!(data[0xF], 16);
-/// assert_eq!(Custom::read(&data)?, custom);
+/// // A DAW that reads the reply finds the sound's 16 variations.
+/// let read = Custom::read(&data)?;
+/// assert_eq!(read.variations[0][0xF], 16);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]

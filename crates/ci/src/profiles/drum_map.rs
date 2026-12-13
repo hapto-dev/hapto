@@ -10,7 +10,7 @@
 //! The profile's Table 10 gives the details reply's length as 20 in its length
 //! field and as 11 in the row below, and its Table 11 defines 10 bytes.
 //! [`Details::to_bytes`] writes the 10 bytes that Table 11 defines, and
-//! [`Details::read`] reads them and ignores any bytes after them.
+//! [`Details::read`] reads a reply of any of the three lengths.
 
 use core::ops::BitOr;
 
@@ -23,10 +23,10 @@ pub const ID: ProfileId = ProfileId::standard(0x20, 0x03, 0x01, level::MINIMUM);
 
 /// The details target whose reply is [`Details`].
 ///
-/// The profiles' common rules keep targets 0x00 to 0x3F for the targets that
-/// they define, and this profile uses 0x01 for its own. A device also sends
-/// the reply without an inquiry, as a notification, when the notes that have
-/// a sound change, such as after a program change.
+/// The profile puts its details at target 0x01, which MIDI-CI keeps for
+/// registered data, as [`profiles`](super) explains. A device also sends the
+/// reply without an inquiry, as a notification, when the notes that have a
+/// sound change, such as after a program change.
 pub const DETAILS: u8 = 0x01;
 
 /// The lowest note that the map names.
@@ -35,9 +35,11 @@ pub const FIRST: u8 = 27;
 /// The highest note that the map names.
 pub const LAST: u8 = 88;
 
-/// The sets of sounds that mute each other, by note: a sound that starts mutes
-/// the others of its set, as a closed hi-hat mutes an open one. They are the
-/// profile's mutually exclusive sets 1 to 7, in order.
+/// The sets of sounds that mute each other, by note, which are the profile's
+/// mutually exclusive sets 1 to 7.
+///
+/// A sound that starts mutes the others of its set, as a closed hi-hat mutes
+/// an open one.
 pub const EXCLUSIVE: [&[u8]; 7] = [
     &[42, 44, 46],
     &[71, 72],
@@ -48,9 +50,10 @@ pub const EXCLUSIVE: [&[u8]; 7] = [
     &[29, 30],
 ];
 
-/// The name of each note's sound, from [`FIRST`] to [`LAST`] (the profile's
-/// Table 5). A device may play any sound that fills the role that the name
-/// gives.
+/// The name of each note's sound, from [`FIRST`] to [`LAST`] (the Default Drum
+/// Note Map Profile's Table 5).
+///
+/// A device may play any sound that fills the role that the name gives.
 pub const NAMES: [&str; 62] = [
     "High Q",
     "Slap",
@@ -118,7 +121,7 @@ pub const NAMES: [&str; 62] = [
 
 /// The pan position that the profile recommends for each note's sound, from
 /// [`FIRST`] to [`LAST`], in percent from the centre, negative to the left
-/// (the profile's Table 5).
+/// (the Default Drum Note Map Profile's Table 5).
 pub const PANS: [i8; 62] = [
     -23, -23, -16, -16, 0, -16, 0, 0, 0, 0, 0, 0, -16, 0, -47, 32, -28, 32, -9, 32, 10, 29, 32, 48,
     -31, -31, -31, 16, -16, 32, -31, -55, -31, 56, 56, -39, -39, -39, 32, 32, -55, -55, -55, -63,
@@ -126,10 +129,7 @@ pub const PANS: [i8; 62] = [
 ];
 
 /// The optional features of the profile that a receiver supports, the first
-/// byte of [`Details`] (the profile's Table 11).
-///
-/// A bit that the profile reserves is kept, so a reply that carries one writes
-/// it back.
+/// byte of [`Details`] (the Default Drum Note Map Profile's Table 11).
 ///
 /// # Examples
 ///
@@ -186,8 +186,8 @@ impl BitOr for Features {
 /// The notes from [`FIRST`] to [`LAST`] that have their default sound now,
 /// bytes 2 to 10 of [`Details`].
 ///
-/// Bit 0 is note 27 and bit 61 is note 88, seven to a byte. Bit 62, which the
-/// profile reserves, is kept, so a reply that carries it writes it back.
+/// Bit 0 is note 27 and bit 61 is note 88, seven to a byte. The profile
+/// reserves bit 62.
 ///
 /// # Examples
 ///
@@ -288,22 +288,22 @@ impl Sounds {
 ///
 /// # Examples
 ///
-/// A drum machine replies that it plays the kick, the snare and the hi-hats,
-/// and takes per-note controllers:
+/// A drum machine writes that it plays the kick, the snare and the hi-hats, and
+/// a DAW reads the reply to name the notes in its drum editor:
 ///
 /// ```
-/// use hapto_ci::profiles::drum_map::{self, Details, Features, Sounds};
-/// use hapto_ci::Body;
+/// use hapto_ci::profiles::drum_map::{Details, FIRST, Features, NAMES, Sounds};
 ///
 /// let details = Details {
 ///     features: Features::PER_NOTE_CONTROLLERS,
 ///     sounds: Sounds::NONE.with(36).with(38).with(42).with(44).with(46),
 /// };
 /// let data = details.to_bytes();
-/// assert_eq!(data.len(), Details::LEN);
-/// let reply = Body::DetailsReply { profile: drum_map::ID, target: drum_map::DETAILS, data: &data };
-/// assert_eq!(Details::read(&data)?, details);
-/// # Ok::<(), Box<dyn std::error::Error>>(())
+///
+/// let read = Details::read(&data)?;
+/// let names: Vec<&str> = read.sounds.notes().map(|note| NAMES[usize::from(note - FIRST)]).collect();
+/// assert_eq!(names, ["Bass Drum 1", "Acoustic Snare", "Closed Hi-hat", "Pedal Hi-hat", "Open Hi-hat"]);
+/// # Ok::<(), hapto_ci::profiles::DataError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Details {
@@ -314,11 +314,11 @@ pub struct Details {
 }
 
 impl Details {
-    /// The length of the reply that Table 11 defines.
+    /// The length of the reply that the profile's Table 11 defines.
     pub const LEN: usize = 10;
 
-    /// Reads the reply from a details reply's data, and ignores any bytes
-    /// after the first [`Details::LEN`].
+    /// Reads the reply from the first [`Details::LEN`] bytes of a details
+    /// reply's data.
     ///
     /// # Errors
     ///
@@ -332,7 +332,8 @@ impl Details {
         })
     }
 
-    /// Returns the reply's bytes, the [`Details::LEN`] that Table 11 defines.
+    /// Returns the reply's bytes, the [`Details::LEN`] that the profile's
+    /// Table 11 defines.
     #[must_use]
     pub fn to_bytes(&self) -> [u8; Details::LEN] {
         fill(|sink| {

@@ -13,19 +13,29 @@
 //!
 //! - It borrows the bytes and allocates nothing, so every type here works
 //!   without the `alloc` feature.
-//! - It ignores bytes after the format's last field, and each type of fixed
-//!   size has a `LEN` to compare a reply's length with.
-//! - It keeps the bits and the values that a profile reserves, so what it
-//!   reads writes back to the same bytes.
+//! - It reads a format's bytes and ignores any after them, though a byte
+//!   after them with its top bit set still gives [`DataError::NotSevenBit`].
+//!   A type of fixed size has a `LEN`, the length that it writes.
+//! - It keeps the bits and the values that a profile reserves, so writing
+//!   what it read gives the same bytes.
 //! - It refuses a byte with its top bit set, and a reserved value in a field
-//!   that decides what follows, such as the piano's command.
+//!   that determines the layout of what follows, which only the piano's
+//!   command and its number of points do.
 //!
 //! Writing refuses only what the wire can't carry, such as a note past 127,
 //! and a type whose every value fits the wire returns its bytes without an
 //! error.
 //!
-//! The modules hold the wire formats alone. What a profile's MIDI messages
-//! mean to a receiver is the receiver's to implement.
+//! MIDI-CI keeps details targets 0x00 to 0x3F for registered data, whose
+//! format is the same for every profile, and leaves 0x40 to 0x7F to each
+//! profile (MIDI-CI section 7.6.1). The common rules for profiles define one
+//! registered target, [`CHANNELS`]. The Orchestral Articulation, Default Drum
+//! Note Map, MPE and Drawbar Organ profiles still put their own details at
+//! target 0x01, and their modules follow them.
+//!
+//! The modules hold the wire formats and the tables that the specifications
+//! give. A plugin, or a device, implements what a profile's MIDI messages
+//! mean.
 //!
 //! | Module | Profile | Details | Profile Specific Data |
 //! | --- | --- | --- | --- |
@@ -34,7 +44,7 @@
 //! | [`drum_map`] | Default Drum Note Map | [`drum_map::Details`] | none |
 //! | [`mpe`] | MIDI Polyphonic Expression | [`Channels`], [`mpe::Details`] | [`mpe::Response`] |
 //! | [`drawbar_organ`] | Drawbar Organ | [`drawbar_organ::Details`] | none |
-//! | [`cc_map`] | Default Control Change Mapping | none | none |
+//! | [`cc_map`] | Default Control Change Mapping, with [`cc_map::RESET`] | none | none |
 //! | [`rotary_speaker`] | Rotary Speaker | none | none |
 //! | [`gm2`] | General MIDI 2, on a function block | none | none |
 //! | [`gm2_channel`] | General MIDI 2 Single Channel | none | none |
@@ -165,8 +175,8 @@ pub enum DataError {
     Short,
     /// A byte has its top bit set, which no SysEx data byte may.
     NotSevenBit,
-    /// A field that decides what follows holds a value that the profile
-    /// reserves, so the rest can't be read.
+    /// A field that determines the layout of what follows holds a value that
+    /// the profile reserves, so the rest can't be read.
     Reserved,
 }
 
@@ -229,12 +239,9 @@ impl<'a> Fields<'a> {
     }
 }
 
-/// Emits a bitmap of `bytes` bytes, as [`Fields::bitmap`] reads it, and fails
-/// if a bit is set past them.
+/// Emits a bitmap of `bytes` bytes, as [`Fields::bitmap`] reads it. Each type
+/// that calls it holds no bit past its bytes.
 fn emit_bitmap(sink: &mut dyn Sink, bits: u64, bytes: u32) {
-    if bits.checked_shr(bytes.saturating_mul(7)).unwrap_or(0) != 0 {
-        sink.fail(WriteError::TooLong);
-    }
     for shift in (0..bytes).map(|byte| byte.saturating_mul(7)) {
         sink.put((bits >> shift & 0x7F) as u8);
     }

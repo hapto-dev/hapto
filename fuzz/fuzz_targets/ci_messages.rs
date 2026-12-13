@@ -4,7 +4,8 @@
 //! - A message that reads writes back, to as many bytes as `wire_len` says.
 //! - What it writes reads again as the same message.
 //! - The data of a details reply or of Profile Specific Data, read as each
-//!   profile's format that it fits, writes back to the bytes that were read.
+//!   profile's format that it fits, gives the same bytes when what was read
+//!   is written.
 #![no_main]
 
 use hapto_ci::profiles::{Channels, drawbar_organ, drum_map, mpe, orchestral, piano};
@@ -24,8 +25,8 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
-/// Reads `data` as each profile's format, and checks that what reads writes
-/// back to the bytes that it read. Bytes after a format are ignored.
+/// Reads `data` as each profile's format, and checks that writing what it
+/// read gives the same bytes. Bytes after a format are ignored.
 fn profiles(data: &[u8]) {
     let same = |written: &[u8]| assert_eq!(data.get(..written.len()), Some(written));
     if let Ok(reply) = Channels::read(data) {
