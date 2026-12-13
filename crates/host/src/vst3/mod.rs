@@ -61,7 +61,8 @@ use ::vst3::{ComPtr, ComWrapper};
 #[cfg_attr(docsrs, doc(cfg(feature = "test-host")))]
 pub use test_host::{
     AudioSide, BusEvent, ChildWindow, HiddenWindow, HostCall, Options, ParamInfo,
-    RESTART_ARTICULATIONS, RESTART_LATENCY, RESTART_VALUES, Refused, TestHost, TestView,
+    RESTART_ARTICULATIONS, RESTART_CONTROLLERS, RESTART_LATENCY, RESTART_NOTE_EXPRESSIONS,
+    RESTART_VALUES, Refused, TestHost, TestView,
 };
 #[cfg(test)]
 pub(crate) use test_host::{RunLoopIn, TestRunLoop};

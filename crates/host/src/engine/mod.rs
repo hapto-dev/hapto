@@ -36,6 +36,7 @@ use std::error::Error;
 #[cfg(hapto_editor)]
 use std::fmt::Display;
 use std::num::NonZeroUsize;
+use std::ops::BitOrAssign;
 #[cfg(hapto_editor)]
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -44,6 +45,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
+use hapto_ci::Offer;
 use hapto_learn::Learn;
 use hapto_midi::{Articulations, Channel, Group};
 #[cfg(hapto_hosted)]
@@ -175,11 +177,25 @@ pub(crate) struct Restart {
     /// The latency.
     pub(crate) latency: bool,
     /// Which MIDI controllers the host routes to the plugin, after the
-    /// shell brought them in line with learn. Only VST3 has a call for it.
+    /// shell brought them in line with learn or the plugin's profiles
+    /// changed. Only VST3 has a call for it.
     pub(crate) controllers: bool,
     /// The orchestral articulations that the plugin plays. Only VST3 has a
     /// call for it.
     pub(crate) articulations: bool,
+    /// The note expressions that the plugin lists, after its profiles
+    /// changed. Only VST3 has a call for it.
+    pub(crate) note_expressions: bool,
+}
+
+impl BitOrAssign for Restart {
+    fn bitor_assign(&mut self, other: Restart) {
+        self.values |= other.values;
+        self.latency |= other.latency;
+        self.controllers |= other.controllers;
+        self.articulations |= other.articulations;
+        self.note_expressions |= other.note_expressions;
+    }
 }
 
 /// A shell's link to its host, on the main thread: how the plugin's edits
@@ -201,6 +217,13 @@ pub(crate) trait HostLink: Clone + 'static {
     /// plays, so the engine reads them at creation and at each tick. Only
     /// VST3 has a call for it.
     const READS_ARTICULATIONS: bool;
+
+    /// Whether the host reads anything that the plugin's MIDI-CI profiles
+    /// bring to its format's own interfaces, so the engine keeps the offers
+    /// that the host last read and calls
+    /// [`profiles_changed`](Self::profiles_changed) when they change. Only
+    /// VST3 lists anything from them.
+    const READS_PROFILES: bool;
 
     /// Whether the engine may reply to MIDI-CI for the plugin in-band, in a
     /// block whose host passes the plugin SysEx and sends on the SysEx that
@@ -228,6 +251,19 @@ pub(crate) trait HostLink: Clone + 'static {
     /// default, which routes nothing.
     fn sync_controllers(&self, _learn: &Learn, _faults: &Faults) -> bool {
         false
+    }
+
+    /// Returns what the host must read again now that plugin `P` offers
+    /// the profiles `now`, where the host last read `before`, while it plays
+    /// the articulations `played`, by group and then by channel. The
+    /// default, for a host that reads nothing from the profiles, asks for
+    /// nothing.
+    fn profiles_changed<P: Plugin>(
+        _before: &[Offer],
+        _now: &[Offer],
+        _played: &[[Articulations; 16]],
+    ) -> Restart {
+        Restart::default()
     }
 }
 
@@ -362,6 +398,9 @@ pub(crate) struct Main<P: Plugin, H> {
     /// The responder and the profiles as they were last sent to the
     /// processor, for a plugin with a MIDI-CI identity that takes MIDI.
     ci: RefCell<Option<CiMain>>,
+    /// The profiles that the plugin offered, if its host reads them, as
+    /// read at creation or at the last tick that had a host to tell.
+    profiles: RefCell<Vec<Offer>>,
     /// Inside a tick: a release from one of the host's callbacks then
     /// leaks the engine, since the tick is still using it.
     ticking: Cell<bool>,
@@ -584,9 +623,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             // are `Send` (the bounds above), so the plugin holds no `Parts`,
             // which are not. So are the event drain, the upgrade kept between
             // activations, the articulations last told, the room that a tick
-            // reads them into, the MIDI-CI responder and the profiles last
-            // sent to the processor, and the `Cell`s and `RefCell`s around
-            // them.
+            // reads them into, the MIDI-CI responder, the profiles last sent
+            // to the processor and those last told, and the `Cell`s and
+            // `RefCell`s around them.
             // Everything that is not, the parts'
             // driver, the editor's parts, the timer slot and the editors, is
             // in `on_thread`, which is `None` here and stays so:
@@ -633,11 +672,16 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         read_articulations(&plugin, &mut played);
         let ci = CiQueues::of::<P>(H::ANSWERS_MIDI_CI).map(Arc::new);
         let ci_main = ci.as_deref().map(|queues| CiMain::new(&plugin, queues));
+        let profiles = match &ci_main {
+            Some(ci) if H::READS_PROFILES => ci.offers().to_vec(),
+            _ => Vec::new(),
+        };
         let main = Main {
             reported: Cell::new(answers.latency.load(Ordering::Acquire)),
             articulations: RefCell::new(played.clone()),
             fresh: RefCell::new(played),
             ci: RefCell::new(ci_main),
+            profiles: RefCell::new(profiles),
             plugin: RefCell::new(plugin),
             drain: RefCell::new(drain),
             host: RefCell::new(host),
@@ -809,15 +853,19 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         Some(f(&mut plugin))
     }
 
-    /// Returns the articulations that the plugin played on `channel` of
-    /// `group`, as read at creation or at the last tick that had a host to
-    /// tell. Returns `None` for a call that the threading rule refuses, or
-    /// for a group past the plugin's.
+    /// Returns what `read` makes of the profiles that the plugin offered and
+    /// the articulations that it played on each channel of each group, as
+    /// read at creation or at the last tick that had a host to tell. Returns
+    /// `None` for a call that the threading rule refuses.
     #[cfg(feature = "vst3")]
-    pub(crate) fn articulations(&self, group: Group, channel: Channel) -> Option<Articulations> {
+    pub(crate) fn with_told<R>(
+        &self,
+        read: impl FnOnce(&[Offer], &[[Articulations; 16]]) -> R,
+    ) -> Option<R> {
         let main = self.main()?;
-        let kept = main.articulations.try_borrow().ok()?;
-        kept.get(group.index())?.get(channel.index()).copied()
+        let offers = main.profiles.try_borrow().ok()?;
+        let played = main.articulations.try_borrow().ok()?;
+        Some(read(&offers, &played))
     }
 
     /// Counts a main-thread call refused for `why` as its fault.
@@ -1239,9 +1287,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Tells the host of the edits the plugin made since the last call and of
     /// the writes that the audio thread relayed, then of a sync's request to
     /// re-read every value, a latency that moved, the controllers it routes
-    /// after the shell brought them in line with learn, or articulations that
-    /// changed, and then of state it does not list that changed (the
-    /// **Unlisted state** rule above).
+    /// after the shell brought them in line with learn, articulations that
+    /// changed, or what the plugin's profiles bring to the host's interfaces,
+    /// all in one restart, and then of state it does not list that changed
+    /// (the **Unlisted state** rule above).
     fn tell_host(&self, main: &Main<P, H>) {
         if let Ok(mut drain) = main.drain.try_borrow_mut() {
             drain.drain(|event| self.emit(main, event));
@@ -1263,6 +1312,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             latency: false,
             controllers: linked && self.sync_controllers(main),
             articulations: false,
+            note_expressions: false,
         };
         if let Some(latency) = latency {
             if latency != main.reported.get() {
@@ -1280,6 +1330,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 restart.articulations = true;
             }
         }
+        if linked {
+            restart |= self.tell_profiles(main);
+        }
         if restart != Restart::default()
             && let Some(host) = Self::linked(main)
         {
@@ -1293,6 +1346,33 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         {
             host.state_changed();
         }
+    }
+
+    /// Keeps the profiles that the plugin offers now as the host's, for a
+    /// host that reads them, and returns what the host must read again
+    /// because they changed. The articulations are those that this tick
+    /// kept, so a change of articulations alone asks for nothing here.
+    fn tell_profiles(&self, main: &Main<P, H>) -> Restart {
+        if !H::READS_PROFILES {
+            return Restart::default();
+        }
+        let (Ok(ci), Ok(mut told), Ok(played)) = (
+            main.ci.try_borrow(),
+            main.profiles.try_borrow_mut(),
+            main.articulations.try_borrow(),
+        ) else {
+            return Restart::default();
+        };
+        let Some(now) = ci.as_ref().map(CiMain::offers) else {
+            return Restart::default();
+        };
+        if told.as_slice() == now {
+            return Restart::default();
+        }
+        let restart = H::profiles_changed::<P>(&told, now, &played);
+        told.clear();
+        told.extend_from_slice(now);
+        restart
     }
 
     /// Brings what the host routes to the plugin in line with learn, and

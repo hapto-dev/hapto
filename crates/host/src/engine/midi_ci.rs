@@ -331,6 +331,13 @@ impl CiMain {
         }
     }
 
+    /// Returns the offers as the processor was last sent them. They are what
+    /// the plugin listed at the last tick, except a change that didn't fit
+    /// the queue, which waits for the next tick.
+    pub(super) fn offers(&self) -> &[Offer] {
+        &self.offers
+    }
+
     /// Replies to the MIDI-CI that came since the last tick, reports what
     /// the plugin's profiles did, and passes each change to the processor's
     /// queue. Thread: main.

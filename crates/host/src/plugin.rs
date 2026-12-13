@@ -314,7 +314,9 @@ pub trait Plugin: Sized + 'static {
     /// plugin that takes MIDI input, and tells the host when they changed.
     /// So keep the list that a sound plays as it loads, and return it here.
     /// Only the VST3 exporter's host reads them, through VST3's articulation
-    /// info.
+    /// info. Once the plugin offers the Orchestral Articulation Profile, the
+    /// host reads them only where the profile is on, as
+    /// [`profiles`](Self::profiles) says.
     ///
     /// Thread: main.
     ///
@@ -442,6 +444,33 @@ pub trait Plugin: Sized + 'static {
     /// offers on the plugin's first group and its function block's, because
     /// the plugin declares no function block of its own. The processor is
     /// passed the offers on its other groups too.
+    ///
+    /// A VST3 host handles MIDI-CI for its plugins and has no call that
+    /// lists their profiles, so the VST3 exporter lists a profile's items
+    /// through VST3's own interfaces instead, from what the plugin declares.
+    /// Once the plugin offers the Orchestral Articulation Profile, the Piano
+    /// Profile, the Drawbar Organ Profile or the Rotary Speaker Profile, on
+    /// or off, the items that the profile claims list only where an offer of
+    /// it that is on reaches:
+    ///
+    /// - The Orchestral Articulation Profile's are the
+    ///   [`articulations`](Self::articulations), with the note-on attribute
+    ///   type of each classification that the plugin plays as a note
+    ///   expression, playing position among
+    ///   [`note_controllers`](PluginInfo::note_controllers), and the mute's
+    ///   type and amount (registered controllers 0x20/0x22 and 0x20/0x23)
+    ///   among [`registered_controllers`](PluginInfo::registered_controllers).
+    /// - The Piano Profile's are the key, hammer and damper positions among
+    ///   the note controllers, and the registered controllers of bank 0x41.
+    /// - The Drawbar Organ Profile's are the registered controllers of bank
+    ///   0x40, and the Rotary Speaker Profile's those of bank 0x60.
+    ///
+    /// A channel's offer reaches that channel of its group's event bus, a
+    /// group's offer every channel of its group's bus, and the function
+    /// block's offer every channel of every bus. The exporter tells the host
+    /// at the next tick when a change of the profiles moves an item. Any
+    /// other profile, such as MPE or the Default Drum Note Map, lists
+    /// nothing, so a VST3 host can't learn of it from the plugin.
     ///
     /// Thread: main.
     ///

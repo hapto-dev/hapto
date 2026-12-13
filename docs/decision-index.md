@@ -691,7 +691,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d59-the-shape-of-the-vst3-exporter)
 
 - `crates/host/src/vst3/component/midi_out.rs`: module, `Out`, `write_events`, `native`, `expression`, `midi_1`, `system_event`, `midi_1_event`, `sysex`
-- `crates/host/src/vst3/component/expression.rs`: module, `EXPRESSIONS`, `Expression`, `Expression::by_address`, `Expression::value`, `Curve`, `volume_of_expression`, `expression_of_volume`, `semitones_of_tuning`, `tuning_of_semitones`, `offers_expressions`
+- `crates/host/src/vst3/component/expression.rs`: module, `EXPRESSIONS`, `Expression`, `Expression::by_address`, `Expression::value`, `Curve`, `volume_of_expression`, `expression_of_volume`, `semitones_of_tuning`, `tuning_of_semitones`, `Component::on_channel`
 - test `crates/host/src/vst3/tests/midi_out.rs`: module, `pan_vibrato_and_expression_go_back_out_as_they_came`, `what_the_host_was_sent_keeps_its_sysex_after_a_block_on_an_audio_side`
 - `crates/host/src/vst3/component/midi.rs`: module, `read_events`, `note_on`, `note_off`, `RELEASE_VELOCITY`, `expression`, `Notes`, `Notes::end`, `sysex`, `push_legacy`, `system_data`, `SYSTEM`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives`, `a_synth_s_bank_dump_arrives_and_the_longest_sysex_does_too`, `a_sysex_that_leaves_no_room_for_the_events_after_it_is_dropped_and_they_arrive`, `a_sysex_of_a_mebibyte_is_refused_before_a_packet_is_built`
@@ -2100,13 +2100,13 @@ move its line here; when a decision gains code, add one.
 
 - `crates/midi/src/articulation.rs`: module, `Classification`, `Classification::custom`, `Classification::from_attribute_type`, `Classification::attribute_type`, `Articulations`, `Articulations::NONE`, `Articulations::with`, `Articulations::checked_with`, `Articulations::set`, `Articulations::variations`, `Articulations::subclasses`
 - `crates/host/src/plugin.rs`: `Plugin::articulations`
-- `crates/host/src/engine/mod.rs`: `HostLink::READS_ARTICULATIONS`, `Restart`, `Main`, `Engine`, `read_articulations`, `Engine::articulations`, `Engine::tell_host`
+- `crates/host/src/engine/mod.rs`: `HostLink::READS_ARTICULATIONS`, `Restart`, `Main`, `Engine`, `read_articulations`, `Engine::with_told`, `Engine::tell_host`
 - `crates/host/src/vst3/component.rs`: `Handler`, `Handler::restart`
 - `crates/host/src/cabi/instance.rs`: `Callbacks`
 - `crates/host/src/au/host.rs`: `Host`
 - `crates/host/src/standalone.rs`: `Link`
-- `crates/host/src/vst3/component/articulations.rs`: module, `table`
-- `crates/host/src/vst3/component/expression.rs`: `event_channel`, `offers_expressions`
+- `crates/host/src/vst3/component/articulations.rs`: module, `shown`, `table`
+- `crates/host/src/vst3/component/expression.rs`: `event_channel`, `Component::on_channel`
 - `crates/host/src/vst3/test_host.rs`: `RESTART_ARTICULATIONS`, `TestHost::articulation_info`
 - `examples/midi-probe/src/lib.rs`: `STRINGS`, `BRASS`, `Set`, `ProbeParams`, `MidiProbe`
 - test `crates/midi/tests/articulation.rs`: module, `a_classification_is_the_attribute_type_that_carries_it`, `articulations_keep_each_subclass_s_variations_in_place_of_the_number_before`, `each_classification_keeps_its_own_subclasses`, `checked_with_returns_none_where_with_panics`, `a_custom_classification_past_6_is_refused`, `a_custom_classification_0_is_refused`, `a_subclass_past_0xf_is_refused`, `more_than_16_variations_are_refused`
@@ -2134,7 +2134,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/vst3/component/midi.rs`: module, `CHANNELS`, `LATER_GRIDS`, `proxies`, `Proxy::of`, `Proxy::within`, `Proxy::at`, `GridProxy`, `GridProxy::named`, `GridProxy::at`, `GridProxy::mapped`, `GridProxy::id`, `GridProxy::title`, `Notes`, `Named`, `Place`, `Place::of`, `Notes::start`, `Notes::end`, `Notes::find`, `read_controllers`, `queue_at`, `read_events`, `event_at`, `read_event`, `push_legacy`, `send`, `note_on`, `note_off`, `expression`, `sysex`
 - `crates/host/src/vst3/component/midi_out.rs`: module, `Out`, `Out::new`, `Out::clear`, `write_events`, `native`, `expression`
 - `crates/host/src/vst3/component/attribute.rs`: `Attributes`, `Attributes::read`, `Attributes::keep`, `Attributes::get`
-- `crates/host/src/vst3/component/expression.rs`: `event_channel`, `offers_expressions`
+- `crates/host/src/vst3/component/expression.rs`: `event_channel`, `Component::on_channel`
 - `crates/host/src/vst3/component/mapping.rs`: `Component::getMidiControllerAssignment`, `Component::onLiveMidi2ControllerInput`, `Component::midi2_list`, `midi1_list`
 - `crates/host/src/vst3/component/pool.rs`: module, `Assignable`, `Assignable::of`, `Slot::word`, `Slot::from_word`, `Sources`, `Sources::of`, `Sources::maps`, `Pool`, `Pool::new`, `Pool::sync`, `Pool::report`, `Pool::bind_reported`
 - `crates/host/src/vst3/component/articulations.rs`: module
@@ -2301,6 +2301,24 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/cabi/tests.rs`: `a_registered_controller_tied_to_no_parameter_builds_no_instance_through_the_cabi_exporter`
 - test `crates/host/src/standalone/tests.rs`: `a_registered_controller_tied_to_no_parameter_builds_no_app`
 - test `crates/host/tests/alloc_gate.rs`: `registered_controllers_through_the_vst3_test_host_s_audio_side_do_not_allocate`
+- test `crates/host/src/vst3/tests/profiles.rs`: `the_organ_s_and_the_rotary_speaker_s_controllers_list_where_each_is_on`, `a_profile_added_or_removed_restarts_only_what_it_moves`
+
+### D154. What a plugin's profiles bring to VST3
+
+[Record section](decisions.md#d154-what-a-plugins-profiles-bring-to-vst3)
+
+- `crates/host/src/vst3/component/profiles.rs`: module, `ORCHESTRAL`, `PIANO`, `DRAWBAR_ORGAN`, `ROTARY_SPEAKER`, `Item`, `Item::profile`, `Told`, `Told::lists`, `Told::reaches`, `Told::played`, `Component::with_told`, `changed`, `event_channels`
+- `crates/host/src/vst3/component/expression.rs`: module, `Listed`, `Listed::describe`, `listed_on`, `listed`, `Component::on_channel`, `Component::find`
+- `crates/host/src/vst3/component/articulations.rs`: module, `shown`, `played`, `note_on_type`, `describe`, `title`
+- `crates/host/src/vst3/component/mapping.rs`: module, `Component::midi2_list`, `registered_list`
+- `crates/host/src/vst3/component.rs`: `Handler::READS_PROFILES`, `Handler::profiles_changed`, `Handler::restart`
+- `crates/host/src/engine/mod.rs`: `HostLink::READS_PROFILES`, `HostLink::profiles_changed`, `Restart::note_expressions`, `Main::profiles`, `Engine::with_told`, `Engine::tell_host`, `Engine::tell_profiles`
+- `crates/host/src/engine/midi_ci.rs`: `CiMain::offers`
+- `crates/host/src/plugin.rs`: `Plugin::profiles`
+- `crates/host/src/vst3/test_host.rs`: `RESTART_NOTE_EXPRESSIONS`, `RESTART_CONTROLLERS`, `TestHost::expression_infos`
+- `examples/midi-probe/src/lib.rs`: module
+- test `crates/host/src/vst3/component/profiles/tests.rs`: module, `each_profile_claims_the_items_that_its_specification_defines`, `an_item_that_no_offer_claims_lists_on_every_channel`, `an_offer_that_is_on_reaches_its_channel_its_group_or_every_bus`, `a_profile_that_is_off_claims_its_items_and_lists_them_nowhere`, `an_item_lists_where_any_offer_of_its_profile_is_on`, `a_match_ignores_the_level_but_not_the_version`, `an_offer_reaches_nothing_for_an_item_that_no_profile_claims`, `the_articulations_played_are_kept_by_group_and_channel`, `an_offer_at_the_function_block_reaches_every_bus_whatever_group_it_names`
+- test `crates/host/src/vst3/tests/profiles.rs`: module, `a_plugin_that_offers_no_profiles_lists_what_it_did_before`, `the_orchestral_profile_lists_its_items_on_its_channel_alone`, `the_piano_profile_at_a_group_lists_its_items_on_that_group_s_bus`, `the_organ_s_and_the_rotary_speaker_s_controllers_list_where_each_is_on`, `a_profile_turned_off_lists_nothing_and_restarts_with_the_flags_of_what_it_moved`, `a_profile_added_or_removed_restarts_only_what_it_moves`, `a_profile_with_no_counterpart_in_vst3_lists_nothing_and_restarts_nothing`, `a_change_that_moves_no_item_restarts_nothing`, `an_offer_on_a_group_that_the_plugin_doesn_t_take_reaches_no_bus`, `two_offers_that_reach_one_channel_list_its_items_once`, `a_profile_and_the_articulations_that_change_in_one_tick_restart_once`, `a_host_that_counted_before_a_change_reads_nothing_with_the_old_count`, `a_host_that_reads_inside_the_restart_reads_the_new_lists`, `a_change_made_with_no_host_linked_is_told_once_one_is`
 
 ### D159. CI's test builds
 

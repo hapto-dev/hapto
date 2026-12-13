@@ -81,6 +81,13 @@ pub const RESTART_LATENCY: i32 = 8;
 /// VST3's restart flags for the note expressions and the key switches
 /// together, which the plugin sets when its articulations change.
 pub const RESTART_ARTICULATIONS: i32 = 1 << 6 | 1 << 10;
+/// VST3's restart flag for the note expressions, which the plugin sets when
+/// its MIDI-CI profiles change the note expressions that it lists.
+pub const RESTART_NOTE_EXPRESSIONS: i32 = 1 << 6;
+/// VST3's restart flag asking the host to read again which MIDI controllers
+/// the plugin maps, which the plugin sets when learn or its MIDI-CI profiles
+/// change them.
+pub const RESTART_CONTROLLERS: i32 = 1 << 5;
 
 /// What the plugin told the host through its component handler.
 ///
@@ -111,7 +118,8 @@ pub enum HostCall {
     /// `endEdit`.
     End(u32),
     /// `restartComponent`, with its flags ([`RESTART_VALUES`],
-    /// [`RESTART_LATENCY`], [`RESTART_ARTICULATIONS`]).
+    /// [`RESTART_LATENCY`], [`RESTART_ARTICULATIONS`],
+    /// [`RESTART_NOTE_EXPRESSIONS`], [`RESTART_CONTROLLERS`]).
     Restart(i32),
     /// `IComponentHandler2::setDirty`, with its state: state the host does
     /// not list changed, so its project counts as changed.
@@ -1219,7 +1227,7 @@ impl<P: Plugin> TestHost<P> {
     /// VST3 type and title.
     #[cfg(test)]
     pub(crate) fn note_expressions(&self, channel: i16) -> Vec<(u32, String)> {
-        self.expression_infos(channel)
+        self.expression_infos(0, channel)
             .iter()
             .map(|info| (info.typeId, wide(&info.title)))
             .collect()
@@ -1231,7 +1239,7 @@ impl<P: Plugin> TestHost<P> {
     #[cfg(test)]
     pub(crate) fn note_expression_rests(&self, channel: i16) -> Vec<(u32, f64, bool)> {
         let bipolar = NoteExpressionTypeFlags_::kIsBipolar as int32;
-        self.expression_infos(channel)
+        self.expression_infos(0, channel)
             .iter()
             .map(|info| {
                 let centred = info.flags & bipolar != 0;
@@ -1298,15 +1306,15 @@ impl<P: Plugin> TestHost<P> {
     }
 
     /// Returns the info of each note expression that the plugin offers on
-    /// `channel`.
+    /// `channel` of event bus `bus`.
     #[cfg(test)]
-    fn expression_infos(&self, channel: i16) -> Vec<NoteExpressionTypeInfo> {
+    pub(crate) fn expression_infos(&self, bus: i32, channel: i16) -> Vec<NoteExpressionTypeInfo> {
         let Some(expressions) = self.controller.cast::<INoteExpressionController>() else {
             return Vec::new();
         };
         // SAFETY: the component is alive while this host holds its
         // interfaces, and the call passes no pointer.
-        let count = unsafe { expressions.getNoteExpressionCount(0, channel) };
+        let count = unsafe { expressions.getNoteExpressionCount(bus, channel) };
         (0..count)
             .filter_map(|index| {
                 // SAFETY: all zeros is a valid info, which the call
@@ -1315,7 +1323,7 @@ impl<P: Plugin> TestHost<P> {
                 // SAFETY: as above, and `info` is valid for writing one info
                 // during the call.
                 let read =
-                    unsafe { expressions.getNoteExpressionInfo(0, channel, index, &mut info) };
+                    unsafe { expressions.getNoteExpressionInfo(bus, channel, index, &mut info) };
                 (read == kResultOk).then_some(info)
             })
             .collect()

@@ -6,7 +6,14 @@
 //! per-note controllers that the plugin declares, each under VST3's type for
 //! MIDI 2.0's controller of its number, 201000 and up for an assignable
 //! controller and 202000 and up for a registered one. A registered controller
-//! that one of the six stands for isn't listed again.
+//! that one of the six stands for isn't listed again. On a channel where the
+//! plugin's Orchestral Articulation Profile is on, the note-on attribute
+//! types of its articulations come last.
+//!
+//! A profile that the plugin offers keeps the controllers that it claims off
+//! the channels that it doesn't reach (`profiles`). The audio thread reads no
+//! profiles, so it takes and sends every declared controller on every
+//! channel, as a host sends only those that it finds listed.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
@@ -30,11 +37,13 @@ use ::vst3::Steinberg::Vst::{
 use ::vst3::Steinberg::{
     int16, int32, kInternalError, kInvalidArgument, kResultFalse, kResultOk, tresult,
 };
-use hapto_midi::{Channel, Group, controller};
+use hapto_midi::{Articulations, Channel, Classification, Group, controller};
 use hapto_ump::{ChannelMessage, scale};
 
 use super::Component;
+use super::articulations::{describe, note_on_type, played};
 use super::midi::{CHANNELS, Named, bits};
+use super::profiles::{Item, Told};
 use crate::Plugin;
 use crate::info::{NoteAddress, NoteController};
 use crate::vst3::text::{copy_utf16, read_utf16};
@@ -253,9 +262,77 @@ impl From<&NoteController> for Expression {
     }
 }
 
+/// A note expression that the component lists on one channel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Listed {
+    /// One that becomes a per-note controller.
+    Controller(Expression),
+    /// The note-on attribute type that carries a classification of
+    /// orchestral articulations.
+    Articulation(Classification),
+}
+
+impl Listed {
+    /// Returns its VST3 type id.
+    fn id(&self) -> u32 {
+        match self {
+            Listed::Controller(expression) => expression.id,
+            Listed::Articulation(classification) => note_on_type(*classification),
+        }
+    }
+
+    /// Writes its info into `info`.
+    fn describe(&self, info: &mut NoteExpressionTypeInfo) {
+        let expression = match self {
+            Listed::Controller(expression) => expression,
+            Listed::Articulation(classification) => return describe(*classification, info),
+        };
+        info.typeId = expression.id;
+        copy_utf16(expression.title, &mut info.title);
+        copy_utf16(expression.title, &mut info.shortTitle);
+        copy_utf16(expression.units(), &mut info.units);
+        info.unitId = kRootUnitId;
+        info.valueDesc.defaultValue = expression.default;
+        info.valueDesc.minimum = 0.0;
+        info.valueDesc.maximum = 1.0;
+        info.valueDesc.stepCount = 0;
+        info.associatedParameterId = 0;
+        info.flags = expression.flags;
+    }
+}
+
+/// Returns the note expressions that the component lists on `channel` of
+/// `group`'s bus, for a plugin that declares `declared`, as the profiles and
+/// articulations in `told` scope them. They are VST3's six, then each
+/// declared controller that none of the six stands for and that no profile
+/// keeps off the channel, then the note-on attribute type of each
+/// classification that the plugin plays there, where its Orchestral
+/// Articulation Profile is on.
+pub(super) fn listed_on<'a>(
+    declared: &'a [NoteController],
+    told: Told<'a>,
+    group: Group,
+    channel: Channel,
+) -> impl Iterator<Item = Listed> + 'a {
+    let controllers = listed(declared)
+        .filter(move |expression| match expression.address {
+            NoteAddress::Registered(number) => {
+                told.lists(Item::NoteController(number), group, channel)
+            }
+            NoteAddress::Assignable(_) => true,
+        })
+        .map(Listed::Controller);
+    let articulations = told
+        .played(group, channel)
+        .filter(|_| told.reaches(Item::Articulations, group, channel))
+        .unwrap_or(Articulations::NONE);
+    controllers.chain(played(articulations).map(Listed::Articulation))
+}
+
 /// Returns the note expressions that the component lists for a plugin that
-/// declares `declared`: VST3's six, then each declared controller that none
-/// of the six stands for.
+/// declares `declared`, on a channel that no profile scopes: VST3's six,
+/// then each declared controller that none of the six stands for. The audio
+/// thread takes and sends these on every channel.
 fn listed(declared: &[NoteController]) -> impl Iterator<Item = Expression> + '_ {
     let more = declared
         .iter()
@@ -295,13 +372,6 @@ fn expression_of_volume(volume: f64) -> f64 {
     volume.clamp(0.0, 1.0).powi(2) / 4.0
 }
 
-/// Returns whether the component offers note expressions on `bus` and
-/// `channel`, as it does on the 16 channels of each group's event bus, for a
-/// plugin that takes MIDI.
-fn offers_expressions<P: Plugin>(bus: int32, channel: int16) -> bool {
-    event_channel::<P>(bus, channel).is_some()
-}
-
 /// Returns the group and channel that `bus` and `channel` name, if `bus` is
 /// the event bus of one of the groups that a plugin takes MIDI on, and
 /// `channel` one of its 16.
@@ -315,18 +385,18 @@ pub(super) fn event_channel<P: Plugin>(bus: int32, channel: int16) -> Option<(Gr
     Some((Group::from_wire(group), Channel::from_wire(wire)))
 }
 
-/// The note expressions that a host may send on every channel of each
+/// The note expressions that a host may send on each channel of each
 /// group's event bus: VST3's six, then the per-note controllers that the
-/// plugin declares.
-/// Each reaches the plugin as a per-note controller, and a plugin that takes
-/// no MIDI has none.
+/// plugin declares, as its profiles scope them, then the note-on attribute
+/// types of its articulations where its Orchestral Articulation Profile is
+/// on. A plugin that takes no MIDI has none.
 impl<P: Plugin> INoteExpressionControllerTrait for Component<P> {
     unsafe fn getNoteExpressionCount(&self, bus: int32, channel: int16) -> int32 {
-        if offers_expressions::<P>(bus, channel) {
-            int32::try_from(listed(P::INFO.note_controllers).count()).unwrap_or(0)
-        } else {
-            0
-        }
+        self.guard(0, || {
+            self.on_channel(bus, channel, |listed| listed.count())
+                .and_then(|count| int32::try_from(count).ok())
+                .unwrap_or(0)
+        })
     }
 
     unsafe fn getNoteExpressionInfo(
@@ -337,26 +407,16 @@ impl<P: Plugin> INoteExpressionControllerTrait for Component<P> {
         info: *mut NoteExpressionTypeInfo,
     ) -> tresult {
         self.guard(kInternalError, || {
-            let expression = usize::try_from(index)
+            let listed = usize::try_from(index)
                 .ok()
-                .filter(|_| offers_expressions::<P>(bus, channel))
-                .and_then(|index| listed(P::INFO.note_controllers).nth(index));
+                .and_then(|index| self.on_channel(bus, channel, |mut listed| listed.nth(index)))
+                .flatten();
             // SAFETY: by the SDK's contract, `info` is null or valid for
             // writing one `NoteExpressionTypeInfo` until this call returns.
-            let (Some(expression), Some(info)) = (expression, unsafe { info.as_mut() }) else {
+            let (Some(listed), Some(info)) = (listed, unsafe { info.as_mut() }) else {
                 return kInvalidArgument;
             };
-            info.typeId = expression.id;
-            copy_utf16(expression.title, &mut info.title);
-            copy_utf16(expression.title, &mut info.shortTitle);
-            copy_utf16(expression.units(), &mut info.units);
-            info.unitId = kRootUnitId;
-            info.valueDesc.defaultValue = expression.default;
-            info.valueDesc.minimum = 0.0;
-            info.valueDesc.maximum = 1.0;
-            info.valueDesc.stepCount = 0;
-            info.associatedParameterId = 0;
-            info.flags = expression.flags;
+            listed.describe(info);
             kResultOk
         })
     }
@@ -370,12 +430,16 @@ impl<P: Plugin> INoteExpressionControllerTrait for Component<P> {
         string: *mut String128,
     ) -> tresult {
         self.guard(kInternalError, || {
-            let expression = Expression::by_type(id, P::INFO.note_controllers)
-                .filter(|_| offers_expressions::<P>(bus, channel));
+            let listed = self.find(bus, channel, id);
             // SAFETY: by the SDK's contract, `string` is null or valid for
             // writing one `String128` until this call returns.
-            let (Some(expression), Some(string)) = (expression, unsafe { string.as_mut() }) else {
+            let (Some(listed), Some(string)) = (listed, unsafe { string.as_mut() }) else {
                 return kInvalidArgument;
+            };
+            // An attribute type's value is the attribute's data, which has no
+            // text of its own.
+            let Listed::Controller(expression) = listed else {
+                return kResultFalse;
             };
             copy_utf16(&expression.text(value), string);
             kResultOk
@@ -391,12 +455,14 @@ impl<P: Plugin> INoteExpressionControllerTrait for Component<P> {
         value: *mut NoteExpressionValue,
     ) -> tresult {
         self.guard(kInternalError, || {
-            let expression = Expression::by_type(id, P::INFO.note_controllers)
-                .filter(|_| offers_expressions::<P>(bus, channel));
+            let listed = self.find(bus, channel, id);
             // SAFETY: by the SDK's contract, `value` is null or valid for
             // writing one value until this call returns.
-            let (Some(expression), Some(value)) = (expression, unsafe { value.as_mut() }) else {
+            let (Some(listed), Some(value)) = (listed, unsafe { value.as_mut() }) else {
                 return kInvalidArgument;
+            };
+            let Listed::Controller(expression) = listed else {
+                return kResultFalse;
             };
             // SAFETY: by the SDK's contract, `string` is null or a
             // NUL-terminated string of at most a `String128`, readable until
@@ -412,5 +478,31 @@ impl<P: Plugin> INoteExpressionControllerTrait for Component<P> {
                 None => kResultFalse,
             }
         })
+    }
+}
+
+impl<P: Plugin> Component<P> {
+    /// Returns what `read` makes of the note expressions that the component
+    /// lists on `bus` and `channel`. Returns `None` off the event buses, and
+    /// where the host's last read of the profiles can't be had
+    /// ([`with_told`](Component::with_told)).
+    fn on_channel<R>(
+        &self,
+        bus: int32,
+        channel: int16,
+        read: impl FnOnce(Box<dyn Iterator<Item = Listed> + '_>) -> R,
+    ) -> Option<R> {
+        let (group, channel) = event_channel::<P>(bus, channel)?;
+        let declared = P::INFO.note_controllers;
+        self.with_told(|told| read(Box::new(listed_on(declared, told, group, channel))))
+    }
+
+    /// Returns the note expression of VST3 type `id` that the component
+    /// lists on `bus` and `channel`, if it lists one.
+    fn find(&self, bus: int32, channel: int16, id: u32) -> Option<Listed> {
+        self.on_channel(bus, channel, |mut listed| {
+            listed.find(|listed| listed.id() == id)
+        })
+        .flatten()
     }
 }

@@ -54,6 +54,7 @@ impl HostLink for Link {
     const ACTIVATION_TELLS_LATENCY: bool = true;
     const QUEUES: bool = false;
     const READS_ARTICULATIONS: bool = false;
+    const READS_PROFILES: bool = false;
     /// The engine replies in a block whose app says, with
     /// [`StandaloneBlock::midi_ci`], that it sends each reply to the port
     /// that its inquiry came on.

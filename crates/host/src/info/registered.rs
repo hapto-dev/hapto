@@ -17,7 +17,9 @@ use hapto_params::ParamSet;
 ///
 /// The VST3 exporter lists each one through `IMidiMapping2`, on every
 /// channel of each of the plugin's event buses, so a host that reads the
-/// list can send the controller to its parameter at full resolution. Such a
+/// list can send the controller to its parameter at full resolution. One that
+/// a profile claims lists only where the profile is on, once the plugin
+/// offers it, as [`Plugin::profiles`](crate::Plugin::profiles) says. Such a
 /// host is expected to send the controller's 32 bits as the parameter's 0 to
 /// 1, which the parameter takes as it takes the host's automation. MIDI 2.0's
 /// centre (`0x8000_0000`) is then just past the middle of the parameter's

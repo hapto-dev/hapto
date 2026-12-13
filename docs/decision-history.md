@@ -3525,6 +3525,44 @@ deliberate bugs, and for docs, tests and style. In the audit:
 Later on 2026-12-12 one owner confirmed each choice on the To confirm list, and
 the other has not confirmed them.
 
+### D154. What a plugin's profiles bring to VST3
+
+[The decision](decisions.md#d154-what-a-plugins-profiles-bring-to-vst3)
+
+Planned on 2026-12-12. D24 had planned that the VST3 exporter projects the
+plugin's declarations onto VST3's interfaces, and D147 had left a format's own
+signal to its host unbuilt, so a plugin's offer reached its processor in every
+format while VST3 listed nothing from it. One owner chose these the same day,
+and the other has not confirmed them:
+
+- A profile that the plugin offers and has on lists its VST3 items on its own
+  bus and channel, built from the plugin's articulations, note controllers
+  and registered controllers, and an item that no offered profile claims
+  lists as before. The alternatives were to keep the interfaces apart and
+  only check that an offer agrees with the declarations, or to keep them
+  apart with no check.
+- A profile with no counterpart in VST3 lists nothing, and the docs say that
+  a VST3 host can't learn of it from the plugin, in place of a note while the
+  plugin builds.
+- A profile's state is the plugin's own, because VST3 gives a host no call to
+  turn a plugin's profile on or off. Only a profile that is on lists its
+  items, and a change restarts the component with the flags of what it
+  moved, as a change of articulations does, in place of listing every
+  offered profile whatever its state.
+
+Built the same day. Checking each profile against its specification and the
+VST3 SDK found two items that the plan didn't name: the Rotary Speaker
+Profile defines registered controllers (bank 0x60), which the plan had among
+the profiles with no counterpart, and the Orchestral Articulation Profile
+defines the mute's type and amount as registered controllers in bank 0x20,
+beside MPE's. Both became items, to confirm. The check also found that the
+SDK defines a note-off attribute type for orchestral articulations and that
+the Piano Profile defines a note-on attribute type for the key's velocity,
+which nothing declares, so the record leaves them open. The other choices on
+the record's list to confirm were made in the implementation and are for the
+owners to confirm. The profile IDs are constants of the exporter's own,
+because `hapto-ci`'s profile modules weren't merged yet.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

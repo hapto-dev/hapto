@@ -132,6 +132,8 @@ impl HostLink for Host {
     const QUEUES: bool = false;
     /// Audio Units has no property that carries them.
     const READS_ARTICULATIONS: bool = false;
+    /// Hapto's Audio Units component lists nothing from them.
+    const READS_PROFILES: bool = false;
     /// The Audio Units exporter sends no MIDI out yet.
     const ANSWERS_MIDI_CI: bool = false;
 

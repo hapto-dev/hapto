@@ -576,6 +576,22 @@ Nothing is released yet. Not built: the CLAP exporter.
   target 0x00, and `hapto_ci::level` names the levels of the common rules. The
   types read without allocating and need no `alloc` feature. The responder
   sends a NAK in reply to a target 0x00 inquiry whose count is past 14 bits.
+- The VST3 exporter lists what a plugin's MIDI-CI profiles bring to VST3's own
+  interfaces, because a VST3 host handles MIDI-CI for its plugins and VST3
+  lists no profiles. Once a plugin offers the Orchestral Articulation
+  Profile, the Piano Profile, the Drawbar Organ Profile or the Rotary Speaker
+  Profile, on or off, the items that the profile claims among the plugin's
+  articulations, `note_controllers` and `registered_controllers` list only
+  where an offer of it that is on reaches: its channel of its group's event
+  bus, every channel of its group's bus, or every channel of every bus. Where
+  the Orchestral Articulation Profile is on, the note expressions also list
+  the note-on attribute type of each classification that the plugin plays. A
+  change of the profiles that moves an item restarts the component once,
+  with the flags of what it moved, which the VST3 test host names as
+  `RESTART_NOTE_EXPRESSIONS` and `RESTART_CONTROLLERS`. Any other profile
+  lists nothing, and a plugin that offers none lists what it did before. So
+  the MIDI probe, which offers the Orchestral Articulation Profile on channel
+  1, lists its articulations there alone.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
   as a host does, with notes as events, controllers, channel pressure and the

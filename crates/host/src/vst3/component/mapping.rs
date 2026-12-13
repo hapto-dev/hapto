@@ -6,10 +6,12 @@
 //! Cubase asks only `IMidiMapping2` when a plugin has it, so the grid is
 //! listed through both. Only `IMidiMapping2` can name a MIDI 2.0 controller,
 //! so it alone lists the registered controllers that the plugin ties to its
-//! parameters, which never change. A host reads the lists at load, and again
-//! inside each `restartComponent(kMidiCCAssignmentChanged)`, which a tick
-//! sends after the pool changed. Its read of the MIDI 2.0 list frees the
-//! slots that the pool let go, since the host no longer sends to them.
+//! parameters, on the channels where its profiles let each list
+//! (`profiles`). A host reads the lists at load, and again inside each
+//! `restartComponent(kMidiCCAssignmentChanged)`, which a tick sends after the
+//! pool changed or the profiles moved a registered controller. Its read of
+//! the MIDI 2.0 list frees the slots that the pool let go, since the host no
+//! longer sends to them.
 
 use ::vst3::Steinberg::Vst::{
     BusDirections, BusDirections_, BusIndex, CtrlNumber, IMidiLearn2Trait, IMidiMapping2Trait,
@@ -21,12 +23,14 @@ use ::vst3::Steinberg::{
     int16, int32, kInternalError, kInvalidArgument, kNotInitialized, kResultFalse, kResultTrue,
     tresult, uint32,
 };
+use hapto_midi::{Channel, Group};
 use hapto_params::host_id;
 
 use super::Component;
 use super::expression::event_channel;
 use super::midi::{CHANNELS, GRID, GridProxy};
 use super::pool::{Assignable, Reported};
+use super::profiles::{Item, Told};
 use crate::{Plugin, RegisteredController};
 
 /// The proxies that carry a host's MIDI 1.0 controllers, one for each
@@ -161,13 +165,22 @@ impl<P: Plugin> IMidiLearn2Trait for Component<P> {
 
 impl<P: Plugin> Component<P> {
     /// Returns the list of MIDI 2.0 controllers in `direction`, on the input
-    /// of a plugin that takes MIDI. The plugin's registered controllers,
-    /// which never change, come first, and then each proxy that the pool
-    /// binds.
+    /// of a plugin that takes MIDI. The plugin's registered controllers come
+    /// first, where its profiles let each list, and then each proxy that the
+    /// pool binds. Where the host's last read of the profiles can't be had
+    /// ([`with_told`](Component::with_told)), no registered controller is
+    /// listed.
     fn midi2_list(&self, direction: BusDirections) -> Vec<Midi2ControllerParamIDAssignment> {
         if !maps_input::<P>(direction) {
             return Vec::new();
         }
+        let mut list: Vec<_> = self
+            .with_told(|told| {
+                registered_list::<P>(told)
+                    .map(|(group, channel, tied)| registered(tied, group, channel))
+                    .collect()
+            })
+            .unwrap_or_default();
         let bound = self
             .pool
             .bound()
@@ -177,24 +190,30 @@ impl<P: Plugin> Component<P> {
                 channel: controller.channel,
                 controller: controller.into(),
             });
-        registered_list::<P>().chain(bound).collect()
+        list.extend(bound);
+        list
     }
 }
 
-/// Returns plugin `P`'s registered controllers as MIDI 2.0 assignments, each
-/// to its parameter on every channel of each group that `P` takes, group by
-/// group and channel by channel.
+/// Returns plugin `P`'s registered controllers, each with the group and the
+/// channel of a bus where it lists, group by group and channel by channel.
+/// Each lists on every channel of each group that `P` takes, but one that a
+/// profile in `told` claims lists only where the profile is on.
 ///
 /// The engine refused to build an instance whose keys name no parameter, so
 /// each key's host id is one of the plugin's parameters.
-fn registered_list<P: Plugin>() -> impl Iterator<Item = Midi2ControllerParamIDAssignment> {
+pub(super) fn registered_list<P: Plugin>(
+    told: Told<'_>,
+) -> impl Iterator<Item = (u8, u8, &'static RegisteredController)> + '_ {
     let declared = P::INFO.registered_controllers;
     let channels = (0..CHANNELS).filter_map(|channel| u8::try_from(channel).ok());
     (0..P::INFO.midi_groups).flat_map(move |group| {
         channels.clone().flat_map(move |channel| {
-            declared
-                .iter()
-                .map(move |tied| registered(tied, group, channel))
+            declared.iter().filter_map(move |tied| {
+                let item = Item::Registered(tied.bank(), tied.index());
+                let (at, on) = (Group::from_wire(group), Channel::from_wire(channel));
+                told.lists(item, at, on).then_some((group, channel, tied))
+            })
         })
     })
 }
