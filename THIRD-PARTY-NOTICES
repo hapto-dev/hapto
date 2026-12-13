@@ -80,17 +80,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-ts-rs (Moritz Bischof), version 12.0.1
+ts-rs (Aleph Alpha GmbH), version 12.0.1
 -------------------------------------------------------------------------------
 
 Every plugin carries `ts-rs`, which writes the TypeScript of a plugin's
-commands. Its package holds no licence file, and its manifest and README name
-the MIT licence, so the notice below is the MIT licence with its author's name,
-as the manifest gives it:
+commands. Its package has no licence file, and its manifest names the MIT
+licence. Its notice, as `LICENSE` in its repository gives it at commit
+7182ad82, which the 12.0.1 package was made from:
 
 MIT License
 
-Copyright (c) Moritz Bischof
+Copyright (c) 2020 Aleph Alpha GmbH
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -176,8 +176,9 @@ SOFTWARE.
 bytes (Carl Lerche), version 1.12.1
 -------------------------------------------------------------------------------
 
-The same plugin carries `bytes`, through wry's `http`, on Linux in its page's
-helper. Its notice, as its `LICENSE` file gives it:
+The same plugin carries `bytes`, through wry's `http`, in its module on Windows
+and macOS and in its page's helper on Linux. Its notice, as its `LICENSE` file
+gives it:
 
 Copyright (c) 2018 Carl Lerche
 
@@ -246,11 +247,12 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 dpi (the winit project), version 0.1.2
 -------------------------------------------------------------------------------
 
-The same plugin carries `dpi`, through wry, on Linux in its page's helper, and
-an app carries it through winit whether or not its plugin has a page. Both
-build it with its `std` feature. So built, the crate says, its licence is the
-Apache License 2.0 alone, and the part its `LICENSE-LIBM-MIT` covers is left
-out. The licence, as the crate's `LICENSE` file gives it:
+The same plugin carries `dpi`, through wry, in its module on Windows and macOS
+and in its page's helper on Linux, and an app carries it through winit whether
+or not its plugin has a page. Both build it with its `std` feature. So built,
+the crate says, its licence is the Apache License 2.0 alone, and the part its
+`LICENSE-LIBM-MIT` covers is left out. The licence, as the crate's `LICENSE`
+file gives it:
 
 Apache License
                            Version 2.0, January 2004
@@ -598,10 +600,10 @@ objc2, objc2-encode, objc2-foundation and block2 (Mads Marquart), versions
 On macOS a plugin that builds the VST3 or the Audio Units exporter carries
 `objc2`, `objc2-encode` and `objc2-foundation`, through which the exporters
 call Objective-C and use Foundation's types. A plugin whose editor is a page
-carries them through wry too, and `block2` besides, for its blocks. At these
-versions the crates' `LICENSE.md` names the MIT licence without a copyright
-line, so the notice below is the one in the repository's later
-`LICENSE-MIT.txt`:
+carries them through wry too, and `block2` besides, for its blocks. The crates
+hold no licence file. At these releases the repository's `LICENSE.md` names the
+MIT licence without a copyright line, so the notice below is the one in the
+repository's later `LICENSE-MIT.txt`:
 
 Copyright 2026 Mads Marquart
 
@@ -637,14 +639,16 @@ Marquart), versions 0.3.2, 0.3.2, 0.3.2, 0.3.2, 0.3.2 and 0.1.1
 
 On macOS the VST3 and Audio Units exporters call AppKit through
 `objc2-app-kit`, and `objc2-foundation` brings `objc2-core-foundation` with it,
-so a plugin that builds either exporter carries those two. The Audio Units
-exporter also calls CoreFoundation, AudioToolbox and CoreAudio's types through
-`objc2-core-foundation`, `objc2-audio-toolbox` and `objc2-core-audio-types`, so
-a plugin that builds it carries the last two too. A plugin whose editor is a
-page carries `objc2-web-kit` and `objc2-exception-helper` besides, through wry.
-Each crate is offered under the Zlib, Apache 2.0 or MIT licence, and Hapto uses
-them under MIT. None of them holds a licence file, so their notice is the one
-quoted for `objc2`, above.
+so a plugin that builds either exporter carries those two. A plugin whose
+editor is a page carries them through `hapto-webview` and wry too, and an app
+always carries them through `hapto-host`'s `standalone` feature. The Audio
+Units exporter also calls CoreFoundation, AudioToolbox and CoreAudio's types
+through `objc2-core-foundation`, `objc2-audio-toolbox` and
+`objc2-core-audio-types`, so a plugin that builds it carries the last two too.
+A plugin whose editor is a page carries `objc2-web-kit` and
+`objc2-exception-helper` besides, through wry. Each crate is offered under the
+Zlib, Apache 2.0 or MIT licence, and Hapto uses them under MIT. None of them
+holds a licence file, so their notice is the one quoted for `objc2`, above.
 
 -------------------------------------------------------------------------------
 ICU4X (the ICU4X project, Unicode, Inc.), version 2.4.0, and its crates
