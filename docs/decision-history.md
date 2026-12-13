@@ -194,6 +194,15 @@ outputs' filter decides where the plugin's own MIDI goes. An author can then
 keep MIDI-CI off an output that gets the plugin's notes, and a refused pair
 is treated the same whether or not its output is open.
 
+On 2026-12-12 one owner chose in-band replies through Hapto's Audio Units
+exporter, on by default, once it sends MIDI out, and the other has not
+confirmed it. Building it the same day settled when, which was chosen in the
+implementation and is to confirm: the exporter replies while its host has set a
+MIDI output callback, which the replies go out through, and leaves MIDI-CI in
+the block while it has set none, as the C interface does in a block without
+`HAPTO_MIDI_CI`. The Open that no Audio Units host has been checked to send a
+reply to the port that asked now covers Hapto's exporter too.
+
 ### D30. An NRPN data entry with only its high byte
 
 [The decision](decisions.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
@@ -2000,6 +2009,38 @@ Units that way. The owner chose to run such a call on the main thread, through
 the main dispatch queue with a time limit, over lending a `Send` plugin to any
 thread, which would leave a plugin that isn't `Send` failing and a lent one
 without its parts. All three examples then passed `auval -oop -strict`.
+
+On 2026-12-12 one owner chose three things for MIDI, and the other has not
+confirmed them:
+
+- MIDI 2.0 reported only to a host that sets MIDI 2.0 as its own protocol, so
+  that a MIDI 1.0 host's MIDI still goes through D114's upgrade, as D121 chose
+  for CoreMIDI, over MIDI 2.0 reported to every host.
+- MIDI out through both of Apple's output callbacks, in the host's protocol
+  through the event list's and in MIDI 1.0 bytes through the packet list's,
+  each called in the render from lists made at `Initialize`.
+- MIDI-CI's replies in-band with it, as D24 planned (D24's history).
+
+Building it the same day settled the rest, which was chosen in the
+implementation and is to confirm. The event list's block alone is called when
+a host sets both callbacks, as JUCE's wrapper calls it, and a callback that a
+host sets after `Initialize` takes effect at the next render. A full list is
+passed on and another begun in the same render, so nothing is dropped for
+room. One output serves every group, and it and its callbacks are offered only
+by a plugin that sends MIDI or replies to MIDI-CI. The packets go in time
+order, those at one frame in the order sent, and a packet list holds each
+SysEx whole. A host protocol other than MIDI 1.0 and MIDI 2.0 is refused.
+
+The tests on the Mac mini, with macOS 26.3, found that AudioToolbox stands
+between the host and the component's MIDI. It converts what a host sends to the
+component's protocol, sets both of the component's output callbacks to its own
+whichever one a host sets, and passes on what the component sends in the form
+that the host's callback takes. It refuses a host's clearing of either
+callback, and then crashes inside AudioToolbox at the component's next MIDI
+out, so the tests clear callbacks in the component itself. The MIDI probe and
+the example synth, built under names and codes of their own so as not to
+replace the components that the Mac already had, passed `auval -strict` in and
+out of process, the probe's MIDI test included.
 
 ### D123. The Audio Units bundle
 

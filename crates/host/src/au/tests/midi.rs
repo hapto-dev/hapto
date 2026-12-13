@@ -141,7 +141,7 @@ const PER_NOTE: [u32; 4] = [0x4010_3C07, 0x1234_5678, 0, 0];
 /// A MIDI 1.0 note-on of middle C at a velocity of 100.
 const NOTE_ON_1: [u32; 4] = [0x2090_3C64, 0, 0, 0];
 
-/// Returns `events` as D114's upgrade makes them, at their frames.
+/// Returns `events` as the engine's upgrade makes them, at their frames.
 fn upgraded(events: &[Event]) -> Vec<Event> {
     let mut out = EventList::with_capacity(16);
     Upgrade::new().block(events, &mut out);

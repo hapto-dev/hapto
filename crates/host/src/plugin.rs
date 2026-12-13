@@ -405,12 +405,12 @@ pub trait Plugin: Sized + 'static {
     /// that the plugin sends back, the engine replies to MIDI-CI for the
     /// plugin. The C interface's caller says so for each block with
     /// `HAPTO_MIDI_CI`, and the Audio Units exporter while its host has set a
-    /// MIDI output callback. It replies to Discovery, Profile Configuration and the other
-    /// messages that [`Responder`](crate::ci::Responder) replies to. It
-    /// takes every MIDI-CI message on the plugin's first group out of the
-    /// block, so the processor never reads one, and it makes room for the
-    /// replies even in a plugin that sends no MIDI of its own. So the plugin
-    /// can't act as a MIDI-CI initiator itself. The Reply to Discovery
+    /// MIDI output callback. It replies to Discovery, Profile Configuration
+    /// and the other messages that [`Responder`](crate::ci::Responder)
+    /// replies to. It takes every MIDI-CI message on the plugin's first group
+    /// out of the block, so the processor never reads one, and it makes room
+    /// for the replies even in a plugin that sends no MIDI of its own. So the
+    /// plugin can't act as a MIDI-CI initiator itself. The Reply to Discovery
     /// always announces Profile Configuration, because a plugin may list
     /// profiles later, and the announcement can't change while the plugin
     /// runs.

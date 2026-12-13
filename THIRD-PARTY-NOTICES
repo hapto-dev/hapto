@@ -602,10 +602,12 @@ objc2, objc2-encode, objc2-foundation and block2 (Mads Marquart), versions
 On macOS a plugin that builds the VST3 or the Audio Units exporter carries
 `objc2`, `objc2-encode` and `objc2-foundation`, through which the exporters
 call Objective-C and use Foundation's types. A plugin whose editor is a page
-carries them through wry too, and `block2` besides, for its blocks. The crates
-hold no licence file. At these releases the repository's `LICENSE.md` names the
-MIT licence without a copyright line, so the notice below is the one in the
-repository's later `LICENSE-MIT.txt`:
+carries them through wry too, and `block2` besides, for its blocks. A plugin
+that builds the Audio Units exporter also carries `block2`, through which the
+exporter calls a host's MIDI output block. The crates hold no licence file. At
+these releases the repository's `LICENSE.md` names the MIT licence without a
+copyright line, so the notice below is the one in the repository's later
+`LICENSE-MIT.txt`:
 
 Copyright 2026 Mads Marquart
 

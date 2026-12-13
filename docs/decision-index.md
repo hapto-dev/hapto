@@ -290,9 +290,9 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/muid.rs`: `Muid`, `Muid::from_random`, `Muid::is_reserved`, `Renewal`
 - `crates/ci/src/read.rs`: module, `Message::read`
 - `crates/ci/src/responder.rs`: `Responder`, `Responder::receive`, `Responder::invalidate`
-- `crates/host/src/engine/midi_ci.rs`: module, `CiQueues`, `CiQueues::status`, `CiQueues::clear_changes`, `CiQueues::send_replies`, `CiMain::tick`, `Taking`, `take_ci`, `short_starts`, `To`, `Ports`, `tag`, `push_reply`, `destination`
-- `crates/host/src/engine/mod.rs`: `HostLink::ANSWERS_MIDI_CI`, `Engine::set_midi_ci`
-- `crates/host/src/engine/process.rs`: `pieces`, `install`, `fill`, `keep`, `Arrivals`, `MidiIn::push_from`, `Engine::process_routed`
+- `crates/host/src/engine/midi_ci.rs`: module, `takes_part_in_midi_ci`, `CiQueues`, `CiQueues::status`, `CiQueues::clear_changes`, `CiQueues::send_replies`, `CiMain::tick`, `Taking`, `take_ci`, `short_starts`, `To`, `Ports`, `tag`, `push_reply`, `destination`
+- `crates/host/src/engine/mod.rs`: `HostLink::ANSWERS_MIDI_CI`, `Engine::set_midi_ci`, `Engine::midi_out_room`
+- `crates/host/src/engine/process.rs`: `pieces`, `install`, `fill`, `keep`, `Arrivals`, `MidiIn::push_from`, `Engine::process_routed`, `out_room`
 - `crates/host/src/standalone.rs`: `Link`, `StandaloneBlock`, `StandaloneBlock::with_midi_ci`, `StandaloneAudio::process_routed`, `Port`, `ReplyTo`, `Sent`, `Sent::own`, `Sent::replies`
 - `crates/standalone/src/routes.rs`: module, `Routes`, `Routes::set`, `Routes::store`, `Routes::send`, `port`, `pairs_to_open`, `opens`, `own`, `Paired`, `Pair`, `pairs`, `pair_of`, `RepliesSaid`, `RepliesSaid::lines`, `replies_line`
 - `crates/standalone/src/midi.rs`: `Midi::for_plugin`, `Midi::with_midi_ci`, `Midi::follow_all`, `Midi::follow_inputs`, `Midi::follow_outputs`, `Midi::paired_outputs`, `Midi::plan`, `Midi::route`
@@ -301,6 +301,9 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/src/gate.rs`: `Callback::app_with_routed_midi`
 - `crates/standalone/src/block.rs`: `Render::render_routed`, `Player::with_routes`
 - `crates/standalone/src/app.rs`: `run`, `start_audio`
+- `crates/host/src/au/host.rs`: `Host`
+- `crates/host/src/au/render.rs`: `play`
+- `crates/host/src/au/midi_out.rs`: `sends_midi`, `Callbacks::is_set`
 - `crates/host/src/cabi/abi.rs`: `MIDI_CI`, `MIDI_CI_EVENTS`
 - `crates/host/src/cabi/juce.rs`: `juce_settings`
 - `crates/host/src/cabi/test_host.rs`: `TestHost::set_midi_ci`
@@ -317,6 +320,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/standalone/tests/alloc_gate.rs`: `the_apps_callback_with_midi_ci_replies_routed_does_not_allocate`
 - test `crates/learn/tests/dispatch.rs`: `every_packet_reaches_the_processor_untouched_and_in_order`
 - test `examples/midi-probe/tests/midi_ci.rs`: module, `the_probe_passes_every_check_of_the_conformance_suite`
+- test `crates/host/src/au/tests/midi.rs`: `midi_ci_s_replies_go_out_through_a_callback_from_a_plugin_that_sends_no_midi_of_its_own`, `without_a_callback_midi_ci_reaches_the_processor_and_no_reply_goes_out`
 
 ### D25. The SysEx manufacturer ID
 
@@ -1859,7 +1863,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/au/swap.rs`: module, `Swap`
 - `crates/host/src/au/listeners.rs`: module, `Listeners`, `Listeners::notify`
 - `crates/host/src/au/buses.rs`: module, `Format`, `default_width`, `channel_infos`, `set_format`, `Instance::connect`
-- `crates/host/src/au/render.rs`: module, `render`, `Buffers`, `this_thread`
+- `crates/host/src/au/render.rs`: module, `render`, `Buffers`, `this_thread`, `play`
+- `crates/host/src/au/midi_out.rs`: module, `MidiProtocol`, `sends_midi`, `PacketCallback`, `EventListFn`, `Callbacks`, `Instance::midi_protocol`, `Instance::out_protocol`, `Instance::set_host_protocol`, `Instance::set_event_list_callback`, `Instance::set_packet_callback`, `write_outputs`, `Lists`, `Lists::send`, `Lists::sort`, `EventList`, `PacketList`, `ALIGNED`
 - `crates/host/src/au/data.rs`: module, `AnyBitPattern`, `InData`, `OutData`
 - `crates/host/src/au/properties.rs`: module, `Property`, `Scope`, `Place`, `Access`, `check_place`
 - `crates/host/src/au/params.rs`: module, `info`, `display`, `string_from_value`, `value_from_string`
@@ -1867,6 +1872,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/au/state.rs`: module, `save`, `restore`
 - `crates/host/src/au/view.rs`: module, `OWNER`, `token`, `cocoa_view_info`, `instance_of`, `description`
 - `crates/host/src/au/test_host.rs`: module, `TestHost`, `Handle`, `Output`, `Told`, `Refused`, `TestHost::told`, `TestHost::view`
+- `crates/host/src/au/test_host/midi.rs`: module, `MidiOut`, `MidiOutCallback`, `Recorder`, `TestHost::set_host_protocol`, `TestHost::midi_protocol`, `TestHost::midi_list`, `TestHost::catch_midi_out`, `TestHost::set_midi_out_in_component`, `TestHost::midi_out`
 - `crates/host/src/engine/mod.rs`: `Engine::release`, `Engine::close_editors`, `Engine::open_editor`, `Engine::keep_editor`
 - `crates/host/src/engine/process.rs`: `MidiIn::add_dropped_sysex`, `sysex_data`
 - `crates/host/src/boundary/window.rs`: `ParentWindow::app_kit`
@@ -1878,10 +1884,12 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/au/tests/render.rs`: `a_render_takes_no_more_frames_than_the_buffers_that_initialize_built`, `a_render_whose_input_pull_fails_still_plays_the_block_on_silent_input`, `an_effect_that_nothing_feeds_plays_silent_input_and_returns_no_connection`, `a_render_of_another_bus_or_with_no_time_or_buffers_is_refused`, `a_block_that_did_not_play_is_marked_as_silence_and_one_that_played_is_not`, `an_input_that_its_source_marks_as_silence_is_silence`, `uninitialize_from_a_render_notification_is_refused_and_leaves_the_instance_initialized`, `uninitialize_from_the_input_callback_is_refused_and_leaves_the_instance_initialized`
 - test `crates/host/src/au/tests/state.rs`: `the_class_info_restores_the_state_it_was_read_with`, `a_class_info_of_version_0_or_1_restores_and_one_of_another_version_is_refused`, `a_class_info_without_hapto_s_block_restores_the_parameter_data_as_an_untitled_preset`, `a_class_info_restore_prefers_hapto_s_block_then_juce_s_then_the_parameter_data`, `the_present_preset_is_a_name_the_host_sets_and_a_factory_preset_is_refused`, `a_change_of_state_during_the_plugin_s_own_gestures_is_announced_as_the_last_one_ends`
 - test `crates/host/src/au/tests/view.rs`: `only_a_plugin_with_an_editor_offers_a_view`, `the_view_factory_describes_itself_with_the_plugin_s_name`, `a_host_on_another_thread_finds_the_same_view_with_no_fault_and_no_new_editor`
+- test `crates/host/src/au/tests/midi.rs`: module, `the_component_reports_midi_2_only_to_a_host_that_sets_midi_2_and_only_while_uninitialized`, `a_change_of_the_host_s_protocol_notifies_the_listeners_of_both_protocols`, `a_midi_2_event_list_from_a_midi_2_host_reaches_the_processor_as_it_came`, `a_midi_1_event_list_from_a_midi_1_host_reaches_the_processor_upgraded_as_before`, `a_midi_2_host_s_event_list_callback_gets_the_plugin_s_midi_2_as_it_was_sent`, `a_midi_1_host_s_event_list_callback_gets_the_plugin_s_midi_downgraded`, `a_host_that_sets_no_protocol_gets_midi_1_bytes_through_the_packet_list_callback`, `a_callback_that_a_host_sets_after_initialize_gets_the_next_render_s_midi_out`, `the_component_s_own_event_list_callback_goes_first_and_its_packet_list_callback_goes_alone`, `each_of_the_component_s_callbacks_gets_the_render_s_time_stamp_and_the_midi_out_in_time_order`, `a_block_that_fills_a_list_goes_out_in_several_calls_and_loses_nothing`, `a_plugin_that_sends_midi_names_one_output_and_one_that_sends_none_offers_no_callbacks`
+- test `crates/host/src/au/midi_out/tests.rs`: module, `an_event_list_reads_back_as_the_event_list_selector_reads_a_host_s`, `a_packet_list_puts_each_packet_where_midi_packet_next_finds_it`, `a_full_list_refuses_the_next_message_and_an_empty_one_takes_it`, `the_order_is_by_frame_and_then_by_the_order_sent`
 - test `crates/host/tests/au_view.rs`: module, `a_view_opens_the_editor_passes_it_the_host_s_sizes_and_closes_it_when_freed`, `closing_the_instance_closes_the_editor_of_a_view_that_the_host_still_holds`, `each_view_has_an_editor_of_its_own_and_the_first_is_the_one_made_at_open`, `a_plugin_that_makes_no_editor_offers_no_view`, `an_initialize_and_an_uninitialize_from_another_thread_run_on_the_main_thread`, `an_initialize_from_another_thread_is_refused_when_the_main_thread_never_takes_it`
 - test `crates/host/src/engine/tests.rs`: `through_every_shell`, `Editing`, `a_release_closes_each_editor_that_a_view_still_holds_open`
 - test `crates/host/src/boundary/loom_models.rs`: `loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order`
-- test `crates/host/tests/alloc_gate.rs`: `a_render_through_the_audio_units_exporter_does_not_allocate`
+- test `crates/host/tests/alloc_gate.rs`: `a_render_through_the_audio_units_exporter_does_not_allocate`, `a_render_that_sends_midi_out_through_the_audio_units_exporter_does_not_allocate`
 
 ### D123. The Audio Units bundle
 

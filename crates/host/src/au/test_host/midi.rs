@@ -93,7 +93,8 @@ pub enum MidiOutCallback {
 /// let MidiOut::EventList { protocol, events, .. } = &sent[0] else {
 ///     panic!("an event list");
 /// };
-/// assert_eq!((*protocol, events[0].offset, events[0].words), (MidiProtocol::Midi2, 8, note_on.words));
+/// assert_eq!(*protocol, MidiProtocol::Midi2);
+/// assert_eq!((events[0].offset, events[0].words), (8, note_on.words));
 /// # Ok::<(), hapto_host::au::Refused>(())
 /// ```
 #[derive(Debug, Clone, PartialEq)]

@@ -17,12 +17,17 @@
 //! - `kAudioUnitProperty_MIDIOutputCallback`, a function that takes a MIDI
 //!   packet list of MIDI 1.0 bytes, downgraded the same way.
 //!
-//! When a host sets both, only the event list's block is called, as JUCE's
-//! wrapper calls it. A callback is called in the render, after the block
-//! plays, with the render's time stamp, and a packet's time stamp is its frame
-//! in the render. The lists are made at `Initialize`, 64 KiB each, and a
-//! render that fills one passes it to the callback and goes on in an empty
-//! one. So a render allocates nothing and drops nothing for lack of room.
+//! When both are set, only the event list's block is called, as JUCE's
+//! wrapper calls it. On macOS 26.3 that is always the case, because
+//! AudioToolbox sets both of the component's callbacks to its own whichever
+//! one a host sets, and passes on what the component sends in the form that
+//! the host's callback takes.
+//!
+//! A callback is called in the render, after the block plays, with the
+//! render's time stamp, and a packet's time stamp is its frame in the render.
+//! The lists are made at `Initialize`, 64 KiB each, and a render that fills
+//! one passes it to the callback and goes on in an empty one. So a render
+//! allocates nothing and drops nothing for lack of room.
 //!
 //! Each message goes in a packet of its own. The packets are in time order,
 //! as CoreMIDI requires, and the messages at one frame stay in the order that

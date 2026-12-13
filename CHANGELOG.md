@@ -468,6 +468,18 @@ Nothing is released yet. Not built: the CLAP exporter.
   command was built from, as `0.1.0 (1a2b3c4 2026-12-13)`, when it was built in
   a Hapto checkout. Every build has the same version until Hapto's crates are
   published, so an old install read the same as a new one.
+- MIDI 2.0 and MIDI out in Audio Units. The component reports MIDI 2.0 to a
+  host that sets MIDI 2.0 as its own protocol, so the processor receives that
+  host's MIDI as it was sent, with its per-note controllers and note
+  attributes, and MIDI 1.0, which the engine upgrades as before, to any other
+  host. A plugin that sends MIDI offers a MIDI output, and its MIDI out reaches
+  the host through `kAudioUnitProperty_MIDIOutputEventListCallback`, in the
+  host's protocol, or `kAudioUnitProperty_MIDIOutputCallback`, as MIDI 1.0
+  bytes. A plugin that names a MIDI-CI identity replies to MIDI-CI through them
+  while the host has set one, from a plugin that sends no MIDI of its own too.
+  `hapto_host::au::TestHost` has `set_host_protocol`, `midi_protocol`,
+  `midi_list`, `catch_midi_out` and `midi_out`, with `MidiProtocol`,
+  `MidiOutCallback` and `MidiOut`.
 - `hapto_params::AudioParams::edit` writes one of the processor's own parameters
   from the audio thread, as JUCE's `setValueNotifyingHost` does from
   `processBlock`, and the host hears it at the next tick as one gesture for each
