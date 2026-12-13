@@ -1,8 +1,9 @@
-//! Controllers that learn shares with the plugin: a shared controller that
+//! Controllers that learn shares with the plugin. A shared controller that
 //! drives a parameter, that learn captures, that is a remap's own or that plays
-//! a remap still reaches the plugin on its channels, and every other channel,
-//! and an empty list, leave learn as it was. Also what the list holds, and a
-//! copy that finds no room in the block.
+//! a remap still reaches the plugin on its channels. Every other group and
+//! channel, a note or an NRPN of the same number, and an empty list, leave
+//! learn as it was. Also what the list holds, and a copy that finds no room in
+//! the block.
 
 mod common;
 
@@ -10,7 +11,7 @@ use hapto_learn::{Config, Control, Learned, Mapping, Remap, SharedControllers, S
 use hapto_midi::{Channel, Group};
 use hapto_ump::{ChannelMessage, Event, EventList, Midi1Message, Upgrade};
 
-use common::{Rig, on, upgraded};
+use common::{Rig, midi2, on, upgraded};
 
 const SUSTAIN: Remap = Remap::new("sustain", 64);
 const SOFT: Remap = Remap::new("soft", 67);
@@ -225,6 +226,63 @@ fn a_copy_that_finds_no_room_is_dropped_and_counted_from_the_last() {
     ];
     assert_eq!(read_back, expected);
     assert_eq!(events.dropped(), 1, "the last copy");
+}
+
+#[test]
+fn a_list_on_one_group_leaves_every_other_group_and_channel_as_it_was() {
+    let mut rig = Rig::new(1, 0.5, piano(true));
+    rig.learn.map(rig.ids[0], any_cc(7)).expect("legal");
+    let mut shared = SharedControllers::new();
+    shared.share(Group::number(2), Channel::FIRST, [7]);
+    rig.learn.set_shared(&shared);
+    let on_group = |group, channel| {
+        let message = Midi1Message::ControlChange {
+            controller: 7,
+            value: 1,
+        };
+        on(group, channel, message)
+    };
+    // Group 2's channel 1 alone, and not channel 2 of group 1, which comes
+    // as many places after it among the 256 as group 2 does.
+    let sent = [
+        on_group(0, 0),
+        on_group(1, 0),
+        on_group(0, 1),
+        on_group(1, 1),
+    ];
+    let mut events = upgraded(&mut rig.upgrade, &sent);
+    rig.audio.process(&mut events);
+    let read_back: Vec<(u8, u8)> = events
+        .as_slice()
+        .iter()
+        .filter_map(Event::channel_voice)
+        .map(|voice| (voice.group, voice.channel))
+        .collect();
+    assert_eq!(read_back, [(1, 0)]);
+}
+
+#[test]
+fn a_note_or_an_nrpn_of_a_shared_controller_s_number_is_not_shared() {
+    let mut rig = Rig::new(2, 0.5, piano(true));
+    let note = Mapping::new(Source::any(Control::Note(64)));
+    let nrpn = Mapping::new(Source::any(Control::Nrpn(64)));
+    rig.learn.map(rig.ids[0], note).expect("legal");
+    rig.learn.map(rig.ids[1], nrpn).expect("legal");
+    rig.learn.set_shared(&profile());
+    let key = Midi1Message::NoteOn {
+        note: 64,
+        velocity: 100,
+    };
+    let assignable = ChannelMessage::AssignableController {
+        bank: 0,
+        index: 64,
+        value: u32::MAX,
+    };
+    let sent = [on(0, 0, key), midi2(0, 0, assignable)];
+    let mut events = upgraded(&mut rig.upgrade, &sent);
+    rig.audio.process(&mut events);
+    assert_eq!(events.as_slice(), [], "an exclusive learn takes both");
+    assert!(rig.value(0) > 0.5 && rig.value(1) == 1.0, "both moved");
 }
 
 #[test]

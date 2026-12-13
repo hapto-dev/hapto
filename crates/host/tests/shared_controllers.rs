@@ -3,8 +3,9 @@
 //! a shared controller, a list that changes at a tick, a list on one channel,
 //! an empty list and one that the plugin never names, played through the
 //! engine. Through the C interface, the list from the first block and after a
-//! tick, a plugin without learn, whose list the engine never reads, and a
-//! panic in the plugin's list.
+//! tick, a Set Profile Off that changes the list in its own tick, a plugin
+//! without learn, whose list the engine never reads, and a panic in the
+//! plugin's list, after which the host is still told what the tick did.
 
 #![cfg(feature = "test-host")]
 
@@ -89,8 +90,12 @@ fn learn(knobs: &Knobs, parts: &mut Parts) {
 }
 
 /// An instrument whose learn is [`learn`]'s, and which shares the expression
-/// and sustain pedals on channel 1 while its `share` is on.
-struct Sharing(Knobs);
+/// and sustain pedals on channel 1 while its `share` is on, as its idle last
+/// read it.
+struct Sharing {
+    knobs: Knobs,
+    share: bool,
+}
 
 impl Plugin for Sharing {
     const INFO: PluginInfo = INFO;
@@ -100,16 +105,27 @@ impl Plugin for Sharing {
 
     fn new(knobs: Knobs, mut parts: Parts) -> Self {
         learn(&knobs, &mut parts);
-        Sharing(knobs)
+        let share = knobs.share.get();
+        Sharing { knobs, share }
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Thru {
-        Thru(self.0.clone())
+        Thru(self.knobs.clone())
+    }
+
+    fn idle(&mut self) {
+        self.share = self.knobs.share.get();
+    }
+
+    /// A latency that moves with `panic`, so the tick that panics has
+    /// something to tell the host.
+    fn latency(&self) -> u32 {
+        if self.knobs.panic.get() { 64 } else { 0 }
     }
 
     fn shared_controllers(&self, shared: &mut SharedControllers) {
-        assert!(!self.0.panic.get(), "the plugin's list panics");
-        if self.0.share.get() {
+        assert!(!self.knobs.panic.get(), "the plugin's list panics");
+        if self.share {
             shared.share(Group::FIRST, Channel::FIRST, [11, 64]);
         }
     }
@@ -276,8 +292,13 @@ fn an_empty_list_plays_as_a_plugin_that_names_none() {
 
 #[cfg(feature = "cabi")]
 mod c_interface {
-    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+    use hapto_ci::{
+        Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileChange,
+        ProfileId,
+    };
+    use hapto_host::cabi::{HaptoPacket, HostCall, MidiBlock, RESTART_LATENCY, TestHost};
     use hapto_host::layout::Width;
+    use hapto_ump::{Event, SysEx7, SysExJoin};
 
     use super::*;
 
@@ -378,12 +399,142 @@ mod c_interface {
         // reading.
         host.set(2, 1.0);
         host.set(1, 0.0);
+        let _ = host.calls();
         host.idle();
         assert_eq!(host.faults(), 1);
         host.expect_faults(1);
+        let told = host
+            .calls()
+            .iter()
+            .any(|call| matches!(call, HostCall::Restart(flags) if flags & RESTART_LATENCY != 0));
+        assert!(told, "the latency's change, told after the panic");
         assert_eq!(play(&host, &pedal), [(1, 64, true)], "still shared");
         host.set(2, 0.0);
         host.idle();
         assert_eq!(play(&host, &pedal), [], "the list read at the next tick");
+    }
+
+    /// A piano that offers the Piano Profile, with [`learn`]'s learn, and
+    /// shares the expression and sustain pedals on channel 1 while the
+    /// profile is on.
+    struct Profiled {
+        knobs: Knobs,
+        on: bool,
+    }
+
+    const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+
+    impl Plugin for Profiled {
+        const INFO: PluginInfo = INFO;
+        const MIDI_CI: Option<Identity> = Some(Identity {
+            manufacturer: [0x7D, 0, 0],
+            family: 1,
+            model: 1,
+            revision: [0, 1, 0, 0],
+        });
+        const REMAPS: &'static [Remap] = &[SUSTAIN];
+        type Params = Knobs;
+        type Processor = Thru;
+
+        fn new(knobs: Knobs, mut parts: Parts) -> Self {
+            learn(&knobs, &mut parts);
+            Profiled { knobs, on: true }
+        }
+
+        fn activate(&mut self, _: &ProcessSetup) -> Thru {
+            Thru(self.knobs.clone())
+        }
+
+        fn profiles(&self, offers: &mut Vec<Offer>) {
+            offers.push(Offer::channel(PIANO, 0, 0, self.on));
+        }
+
+        fn set_profile(&mut self, change: &ProfileChange) {
+            self.on = change.on;
+        }
+
+        fn shared_controllers(&self, shared: &mut SharedControllers) {
+            if self.on {
+                shared.share(Group::FIRST, Channel::FIRST, [11, 64]);
+            }
+        }
+    }
+
+    /// Returns the packets of a message from an initiator.
+    fn packets(message: &Message<'_>) -> Vec<HaptoPacket> {
+        let mut bytes = Vec::new();
+        message.write(&mut bytes).expect("a message");
+        let mut packets = Vec::new();
+        SysEx7::packets(0, &bytes, |words| {
+            packets.push(HaptoPacket { frame: 0, words })
+        });
+        packets
+    }
+
+    /// Plays one block of `midi_in` and returns the packets that came out.
+    fn sent<P: Plugin>(host: &TestHost<P>, midi_in: &[HaptoPacket]) -> Vec<HaptoPacket> {
+        let mut out = vec![HaptoPacket::NONE; 4096];
+        let mut samples = [0.0_f32; 16];
+        let midi = MidiBlock {
+            midi_in,
+            midi_out: &mut out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        let (_, sent) = host.process_with_midi(&mut [&mut samples[..]], 16, midi);
+        out.truncate(sent);
+        out
+    }
+
+    #[test]
+    fn a_set_profile_off_stops_the_sharing_from_the_block_after_its_tick() {
+        let host = running::<Profiled>();
+        let daw = Muid::new(0x0A1B2C3).expect("28 bits");
+        let asking = Discovery {
+            identity: Identity::default(),
+            categories: Categories::PROFILES,
+            max_sysex: 4096,
+            output_path: 0,
+        };
+        let discovery = Message::new(
+            0,
+            Address::FunctionBlock,
+            daw,
+            Muid::BROADCAST,
+            Body::Discovery(asking),
+        );
+        sent(&host, &packets(&discovery));
+        host.idle();
+        let mut join = SysExJoin::with_room(4096);
+        let reply = sent(&host, &[])
+            .iter()
+            .find_map(|packet| {
+                let whole = join.push(&Event::new(packet.frame, packet.words)).whole?;
+                Some(whole.data().to_vec())
+            })
+            .expect("a Reply to Discovery");
+        let piano = Message::read(0, &reply).expect("a reply").source;
+        let pedal = [cc2(1, 64, true)];
+        assert_eq!(play(&host, &pedal), [(1, 64, true)]);
+
+        let off = Message::new(
+            0,
+            Address::Channel(0),
+            daw,
+            piano,
+            Body::SetProfileOff { profile: PIANO },
+        );
+        sent(&host, &packets(&off));
+        host.idle();
+        let read: Vec<u32> = sent(&host, &pedal)
+            .iter()
+            .filter(|packet| packet.words[0] >> 28 == 4)
+            .map(|packet| packet.words[0])
+            .collect();
+        let empty: [u32; 0] = [];
+        assert_eq!(
+            read, empty,
+            "the tick that turned the profile off read the list"
+        );
     }
 }
