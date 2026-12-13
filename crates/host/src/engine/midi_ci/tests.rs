@@ -369,8 +369,8 @@ fn queues(in_band: bool) -> CiQueues {
     }
 }
 
-/// Returns queues that reply in-band, whose blocks each send at most `budget`
-/// packets of replies.
+/// Returns the queues of a shell that replies in-band, whose blocks each send
+/// at most `budget` packets of replies.
 fn replying(budget: Option<usize>) -> CiQueues {
     CiQueues {
         budget: budget.and_then(NonZeroUsize::new),
