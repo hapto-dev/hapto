@@ -9,18 +9,20 @@
 //! - `mpe`: the MPE Profile's details reply, its channel response, and the
 //!   negotiation of channels in its Appendix A.
 //! - `drawbar_organ`: the Drawbar Organ Profile's levels and details reply.
+//! - `cc_map`: the Default Control Change Mapping Profile's reset values.
 //! - `ids`: the IDs of the Default Control Change Mapping, Rotary Speaker and
-//!   both General MIDI 2 profiles, which define no details and no data, and
-//!   that the nine profiles' IDs differ.
+//!   both General MIDI 2 profiles, which define no details and no data, that
+//!   the nine profiles' IDs differ, and General MIDI 2 at the function block.
 //!
-//! Each file reads its specification's own messages and tables, and writes
-//! them back to the same bytes. It also checks that the IDs are the
-//! specification's, that reading keeps reserved bits and refuses what the
+//! Between them, the files check that each ID is its specification's, that
+//! the specifications' messages and tables read and write back to the same
+//! bytes, that reading keeps reserved bits and values and refuses what a
 //! format can't hold, and that writing refuses what the wire can't carry.
 
 #[path = "../common/mod.rs"]
 mod common;
 
+mod cc_map;
 mod channels;
 mod drawbar_organ;
 mod drum_map;
