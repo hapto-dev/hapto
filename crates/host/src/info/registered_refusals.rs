@@ -443,3 +443,59 @@ struct NullFunction;
 /// ```
 #[cfg(feature = "cabi")]
 struct MpePressure;
+
+/// A declaration in a plugin that takes no MIDI, which the standalone
+/// exporter refuses as it builds the app, because an app's crate may use no
+/// exporter's macro.
+///
+/// ```compile_fail,E0080
+#[doc = include_str!("../../doc/gain.rs")]
+/// # use hapto_host::RegisteredController;
+/// # use hapto_host::standalone::Standalone;
+/// struct Spatial(Gain);
+///
+/// impl Plugin for Spatial {
+///     const INFO: PluginInfo = PluginInfo {
+///         midi_input: false,
+///         registered_controllers: &[RegisteredController::new(0x3D, 2, "gain")],
+///         ..Gain::INFO
+///     };
+/// #   type Params = GainParams;
+/// #   type Processor = Level;
+/// #   fn new(params: GainParams, parts: Parts) -> Self {
+/// #       Spatial(Gain::new(params, parts))
+/// #   }
+/// #   fn activate(&mut self, setup: &ProcessSetup) -> Level {
+/// #       self.0.activate(setup)
+/// #   }
+/// }
+///
+/// let app = Standalone::<Spatial>::new();
+/// ```
+///
+/// ```
+#[doc = include_str!("../../doc/gain.rs")]
+/// # use hapto_host::RegisteredController;
+/// # use hapto_host::standalone::Standalone;
+/// struct Spatial(Gain);
+///
+/// impl Plugin for Spatial {
+///     const INFO: PluginInfo = PluginInfo {
+///         midi_input: true,
+///         registered_controllers: &[RegisteredController::new(0x3D, 2, "gain")],
+///         ..Gain::INFO
+///     };
+/// #   type Params = GainParams;
+/// #   type Processor = Level;
+/// #   fn new(params: GainParams, parts: Parts) -> Self {
+/// #       Spatial(Gain::new(params, parts))
+/// #   }
+/// #   fn activate(&mut self, setup: &ProcessSetup) -> Level {
+/// #       self.0.activate(setup)
+/// #   }
+/// }
+///
+/// let app = Standalone::<Spatial>::new();
+/// ```
+#[cfg(feature = "standalone")]
+struct WithoutMidiInTheApp;
