@@ -169,7 +169,8 @@ impl Device {
     ///    a MIDI 1.0 endpoint the same cable's group. On CoreMIDI it is only a
     ///    virtual endpoint of the same name, because each of a device's
     ///    endpoints is keyed by an id of its own.
-    /// 2. A device of the other direction with the same name: the first for
+    /// 2. A device of the other direction with the same name, among the
+    ///    devices that the first rule leaves without a pair: the first for
     ///    the first device of the name, the second for the second, and so on.
     ///    That pairs a CoreMIDI device's source and destination, a loopMIDI
     ///    port and an IAC bus.
@@ -180,7 +181,9 @@ impl Device {
     /// source and destination belong together. So two CoreMIDI devices of
     /// one name may pair the wrong way round, and a device whose source and
     /// destination have names of their own, such as "Keys Out" and "Keys
-    /// In", pairs with nothing.
+    /// In", pairs with nothing. On every system, a device whose two
+    /// directions share neither a port nor a name pairs with nothing, apart
+    /// from WinMM's numbered names.
     ///
     /// Open: a loopback bus, such as a loopMIDI port, an IAC bus or ALSA's
     /// Midi Through, pairs with itself. With one bus each way between a DAW
@@ -216,15 +219,21 @@ impl Device {
         {
             return Some(same_port);
         }
+        // Only the devices that the first rule leaves without a pair, in
+        // each direction, so that none takes the other end of another's
+        // port.
+        let ported = |device: &Device| {
+            let same_port = device.id.other_direction();
+            same_port.is_some_and(|id| devices.iter().any(|listed| listed.id == id))
+        };
+        let named_alike = |device: &&Device| device.name == self.name && !ported(device);
         let place = devices
             .iter()
-            .filter(|device| device.direction == self.direction && device.name == self.name)
+            .filter(|device| device.direction == self.direction)
+            .filter(named_alike)
             .position(|device| device.id == self.id)
             .unwrap_or(0);
-        if let Some(same_name) = others()
-            .filter(|device| device.name == self.name)
-            .nth(place)
-        {
+        if let Some(same_name) = others().filter(named_alike).nth(place) {
             return Some(same_name);
         }
         let numbered = numbered_counterpart(&self.name)?;
@@ -341,6 +350,25 @@ mod tests {
         ];
         let paired = named_apart[0].pair_among(&named_apart);
         assert_eq!(paired.map(Device::name), Some("Keys Out"));
+        let other = &named_apart[1];
+        assert_eq!(other.pair_among(&named_apart), None, "its input is taken");
+        // Two inputs of one name, of which only the first has its own port
+        // among the outputs. The second pairs with the output that is left,
+        // and back, in either order of the outputs.
+        let mixed = [
+            device(Input, "Keys", "usb-3", 0),
+            device(Input, "Keys", "apart-in", 0),
+            device(Output, "Keys", "apart-out", 0),
+            device(Output, "Keys", "usb-3", 0),
+        ];
+        assert_eq!(mixed[0].pair_among(&mixed), Some(&mixed[3]));
+        assert_eq!(mixed[1].pair_among(&mixed), Some(&mixed[2]));
+        assert_eq!(mixed[2].pair_among(&mixed), Some(&mixed[1]));
+        assert_eq!(mixed[3].pair_among(&mixed), Some(&mixed[0]));
+        let [first, second, left, ported] = mixed;
+        let turned = [first, second, ported, left];
+        assert_eq!(turned[0].pair_among(&turned), Some(&turned[2]));
+        assert_eq!(turned[1].pair_among(&turned), Some(&turned[3]));
     }
 
     #[test]
