@@ -421,15 +421,13 @@ fn a_send_to_one_slot_reaches_that_destination_alone() {
 #[ignore = "by hand: needs a device, or an IAC bus that Audio MIDI Setup turns on"]
 fn each_devices_source_pairs_with_a_destination_of_its_own_entity() {
     let devices = Devices::new();
-    let entity =
-        |device: &Device| super::find(device.direction(), device.id())?.entity(device.direction());
     let mut paired = 0;
     for input in devices.inputs() {
-        let Some(source) = entity(input) else {
+        let Some(source) = input.entity() else {
             continue;
         };
         let output = input.pair_among(devices.all());
-        let destination = output.and_then(entity);
+        let destination = output.and_then(Device::entity);
         println!(
             "{} {source:?} pairs with {:?} {destination:?}",
             input.name(),

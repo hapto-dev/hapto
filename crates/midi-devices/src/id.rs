@@ -154,6 +154,12 @@ impl Device {
         Device { entity, ..self }
     }
 
+    /// Returns the entity of the device's endpoint, for CoreMIDI's tests.
+    #[cfg(all(test, target_os = "macos", hapto_backend))]
+    pub(crate) fn entity(&self) -> Option<Entity> {
+        self.entity
+    }
+
     /// Returns a device named `name` that no system lists, for other crates'
     /// tests.
     #[doc(hidden)]
