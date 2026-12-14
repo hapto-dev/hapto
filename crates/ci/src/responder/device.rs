@@ -31,8 +31,8 @@ pub struct Config {
     pub identity: Identity,
     /// The largest SysEx that the device takes, in bytes with its `F0` and
     /// `F7`, up to 28 bits. MIDI-CI asks for at least 512 from a device that
-    /// announces Profile Configuration, and 128 from one that doesn't. 512 by
-    /// default.
+    /// announces Profile Configuration or Property Exchange, and 128 from one
+    /// that announces neither. 512 by default.
     pub max_sysex: u32,
     /// Whether the Reply to Discovery announces Profile Configuration. A device
     /// that never offers a profile clears it, as MIDI-CI section 7.13 asks.
@@ -86,7 +86,15 @@ impl Config {
     /// Checks the fields against MIDI-CI's rules and the widths that the wire
     /// carries.
     pub(super) fn check(&self) -> Result<(), ConfigError> {
-        let least = if self.profiles { 512 } else { 128 };
+        #[cfg(feature = "pe")]
+        let properties = self.property_exchange.is_some();
+        #[cfg(not(feature = "pe"))]
+        let properties = false;
+        let least = if self.profiles || properties {
+            512
+        } else {
+            128
+        };
         if self.max_sysex < least || self.max_sysex > 0x0FFF_FFFF {
             return Err(ConfigError::SysExSize);
         }

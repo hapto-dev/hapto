@@ -5,13 +5,15 @@
 //! - `DeviceInfo` carries the Reply to Discovery's ids, 14-bit ones as two
 //!   bytes, the names and the product instance id.
 //! - `ChannelList` has an entry for each profile that is on at a channel of
-//!   the responder's groups, in order, with a cluster for one that plays on
-//!   several channels, numbered on across the groups.
+//!   the responder's groups, in order, numbered on across the groups. One
+//!   that plays on several channels has its Manager Channel there and a
+//!   cluster of the channels after it. An offer at a channel past 15 adds no
+//!   entry.
 //! - A Set of a resource that can only be read gets status 405, one of a
 //!   resource that the device doesn't serve 404, and a header without a
 //!   resource, or that isn't JSON, 400. Flow control gets 406.
 //! - A configuration of Property Exchange that its rules don't allow is
-//!   refused.
+//!   refused, and so is one that takes less than 512 bytes.
 
 #![cfg(feature = "pe")]
 
@@ -149,7 +151,7 @@ fn channel_list_has_an_entry_for_each_profile_that_is_on_at_a_channel() {
         list,
         json!([
             {"title": "Channel 1", "channel": 1},
-            {"title": "Channels 10 to 13", "channel": 10, "clusterChannelStart": 10, "clusterLength": 4, "clusterType": "profile"},
+            {"title": "Channels 10 to 13", "channel": 10, "clusterChannelStart": 11, "clusterLength": 3, "clusterType": "profile"},
         ])
     );
 }
@@ -174,8 +176,33 @@ fn channel_list_numbers_channels_on_across_the_groups() {
     assert_eq!(
         list,
         json!([
-            {"title": "Channels 1 to 20", "channel": 1, "clusterChannelStart": 1, "clusterLength": 20, "clusterType": "profile"},
+            {"title": "Channels 1 to 20", "channel": 1, "clusterChannelStart": 2, "clusterLength": 19, "clusterType": "profile"},
             {"title": "Channel 32", "channel": 32},
+        ])
+    );
+}
+
+#[test]
+fn an_offer_at_a_channel_past_15_adds_no_entry() {
+    let mut config = pe_config();
+    config.groups = 2;
+    let device = TestDevice {
+        offers: vec![
+            Offer::channel(PIANO, 1, 241, true),
+            Offer {
+                channels: 2,
+                max_channels: 16,
+                ..Offer::channel(MPE, 1, 14, true)
+            },
+        ],
+        ..TestDevice::default()
+    };
+    let mut link = Link::new(Rig::with(config, device), 4096);
+    let (_, list) = link.get("ChannelList");
+    assert_eq!(
+        list,
+        json!([
+            {"title": "Channels 31 to 32", "channel": 31, "clusterChannelStart": 32, "clusterLength": 1, "clusterType": "profile"},
         ])
     );
 }
@@ -233,6 +260,14 @@ fn a_configuration_that_property_exchange_doesn_t_allow_is_refused() {
             Responder::new(config, 1).err(),
             Some(ConfigError::PropertyExchange)
         );
+    }
+    // A device of Property Exchange takes at least 512 bytes, even without
+    // profiles.
+    for (max_sysex, fits) in [(511, false), (512, true)] {
+        let mut config = pe_config();
+        config.profiles = false;
+        config.max_sysex = max_sysex;
+        assert_eq!(Responder::new(config, 1).is_ok(), fits, "{max_sysex}");
     }
     for (requests, fits) in [(0, false), (1, true), (127, true), (128, false)] {
         let mut config = pe_config();

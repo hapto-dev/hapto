@@ -672,7 +672,7 @@ fn a_set_profile_on_reaches_a_subscriber_at_the_next_tick() {
         list,
         json!([
             {"title": "Channel 1", "channel": 1},
-            {"title": "Channels 2 to 5", "channel": 2, "clusterChannelStart": 2, "clusterLength": 4, "clusterType": "profile"},
+            {"title": "Channels 2 to 5", "channel": 2, "clusterChannelStart": 3, "clusterLength": 3, "clusterType": "profile"},
         ])
     );
 }

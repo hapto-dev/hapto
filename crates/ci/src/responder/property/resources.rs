@@ -59,8 +59,11 @@ pub(super) fn device_info(config: &Config) -> Vec<u8> {
 /// channel of the responder's groups, in order of channel.
 ///
 /// Channels count from 1 at the first group and on across the groups, as
-/// `ChannelList` counts them. A profile that plays on several channels gets a
-/// cluster of them, from its own channel, whose type is `profile`.
+/// `ChannelList` counts them. A profile that plays on several channels gets
+/// an entry at its first channel, which is its Manager Channel, and a cluster
+/// of the channels after it, whose type is `profile`. A Manager Channel isn't
+/// a member of its cluster (the Foundational Resources for Property
+/// Exchange, section 4.4).
 pub(super) fn channel_list(config: &Config, offers: &[Offer]) -> Vec<u8> {
     let mut channels: Vec<(u16, u16)> = offers
         .iter()
@@ -69,16 +72,16 @@ pub(super) fn channel_list(config: &Config, offers: &[Offer]) -> Vec<u8> {
             let Address::Channel(channel) = offer.address else {
                 return None;
             };
+            // A channel past 15 has no byte on the wire.
+            offer.address.to_byte()?;
             let group = offer.group.checked_sub(config.first_group)?;
             (group < config.groups).then_some(())?;
             let first = u16::from(group)
                 .saturating_mul(16)
                 .saturating_add(u16::from(channel))
                 .saturating_add(1);
-            Some((
-                first,
-                offer.channels.clamp(1, 257_u16.saturating_sub(first)),
-            ))
+            let count = offer.channels.min(257_u16.saturating_sub(first)).max(1);
+            Some((first, count))
         })
         .collect();
     channels.sort_unstable();
@@ -93,8 +96,8 @@ pub(super) fn channel_list(config: &Config, offers: &[Offer]) -> Vec<u8> {
                 json!({
                     "title": format!("Channels {first} to {last}"),
                     "channel": first,
-                    "clusterChannelStart": first,
-                    "clusterLength": count,
+                    "clusterChannelStart": first.saturating_add(1),
+                    "clusterLength": count.saturating_sub(1),
                     "clusterType": "profile",
                 })
             }

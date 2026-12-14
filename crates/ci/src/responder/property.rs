@@ -46,10 +46,10 @@ const PEERS: usize = 32;
 /// - `DeviceInfo` gives the configuration's identity, the names here and the
 ///   product instance id, if any, as its serial number.
 /// - `ChannelList` has an entry for each channel at which the device offers a
-///   profile that is on, from its first group, with a cluster of the
-///   channels that the profile plays on when it plays on more than one. A
-///   profile at a group or the function block covers every channel, so it
-///   adds no entry.
+///   profile that is on, from its first group. A profile that plays on more
+///   than one channel has its Manager Channel there, and a cluster of the
+///   channels after it. A profile at a group or the function block covers
+///   every channel, so it adds no entry.
 ///
 /// # Examples
 ///
