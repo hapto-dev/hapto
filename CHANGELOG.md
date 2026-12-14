@@ -22,11 +22,14 @@ Nothing is released yet. Not built: the CLAP exporter.
   right one of two devices of one name. A port whose partner in its entity is
   offline pairs with nothing. A virtual endpoint still pairs by port and name,
   but no longer takes the port of a device of its name that the device's
-  entity pairs. On every system, a device that the list doesn't hold no longer
-  pairs with an output of its name.
-- On macOS, a read of the list while an app makes and disposes of endpoints no
-  longer misses an endpoint, so a device's open no longer fails as gone then,
-  and the list leaves out an endpoint whose name it can't read.
+  entity pairs.
+- `hapto_midi_devices::Device::pair_among` doesn't pair a device that the list
+  doesn't hold under its name, such as an input that left or was renamed, by
+  its name.
+- On macOS, the list reads CoreMIDI's endpoints again until two reads agree,
+  so it rarely misses one while an app makes and disposes of endpoints, and a
+  device's open rarely fails as gone then. It leaves out an endpoint that has
+  gone, and lists a live endpoint whose name it can't read with an empty name.
 - `cargo hapto init` writes a test that makes the plugin's instance through
   the C interface, with `hapto_host::cabi_test_host!`. A `Send` plugin that
   the C interface would refuse then fails its own tests from the start, where

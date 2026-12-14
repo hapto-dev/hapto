@@ -4846,11 +4846,12 @@ other system, the first of three rules that finds a device decides:
   same name, because each of a device's endpoints is keyed by an id of its
   own;
 - a device of the other direction with the same name, among the devices
-  whose entity has no port of the other direction and that the first rule
-  leaves without a pair, the first for the first device of that name and so
-  on, which pairs a loopMIDI port, and on CoreMIDI a device that puts its
-  source and its destination in entities of their own. A device that the list
-  doesn't hold has no place among them, so this rule pairs it with nothing;
+  that neither an entity nor the first rule pairs, the first for the first
+  device of that name and so on, which pairs a loopMIDI port, and on CoreMIDI
+  a device that puts its source and its destination in entities of their own.
+  A device that the list doesn't hold under its name, such as one that left or
+  was renamed since it was read, has no place among them, so this rule pairs
+  it with nothing;
 - WinMM's numbered names, `MIDIOUT2 (Keys)` for `MIDIIN2 (Keys)` and back.
 
 A USB keyboard on Windows 10 lists its input and output under one interface
@@ -4942,11 +4943,11 @@ To confirm, each chosen by one owner:
 
 - the slots, which name an input's packets and an output for a block, in the
   reader and writer that every backend shares, not in each backend
-- the three rules that pair an input with its output, in their order, behind
-  pairing by CoreMIDI's entity on macOS, the source and destination at one
-  index of the endpoint's entity (`MIDIEndpointGetEntity`), so a device whose
-  endpoints are named by direction pairs, and two devices of one name pair
-  each with its own
+- the three rules that pair an input with its output, in their order. On
+  macOS, pairing by CoreMIDI's entity comes before them, the source and
+  destination at one index of the endpoint's entity (`MIDIEndpointGetEntity`).
+  So a device whose endpoints are named by direction pairs, and two devices of
+  one name pair each with its own
 - a reply-only output, which the outputs' filter doesn't pass and the filter
   of MIDI-CI's outputs does, and which gets MIDI-CI's replies and none of the
   plugin's own MIDI (D24)
@@ -4978,11 +4979,17 @@ To confirm, the choices made beyond the owner's for pairing by entity:
   endpoint's `DeviceId`, so the first rule would pair them, which changes every
   CoreMIDI device's id; and asking CoreMIDI at each call of `pair_among`, which
   makes the pair depend on the system's state and not on the list passed in
-- a device that the list doesn't hold, such as an open input that has left,
-  pairing by no name, because it has no place among the devices of its name. Its
-  port and WinMM's numbered names still pair it. The alternatives were pairing
-  it as the first device of its name, which can take another device's output,
-  and pairing the device's copy in the list, looked up by its id
+
+To confirm, the choice made beyond the owner's for the rule by name, on every
+system:
+
+- a device that the list doesn't hold under its name not pairing by its name,
+  because it has no place among the devices of that name. That is a device
+  that left, such as an open input whose device was unplugged, and an open
+  device that was renamed since it opened. Its port and WinMM's numbered names
+  still pair it. The alternatives were pairing it as the first device of its
+  name, which can take another device's output, and, for a renamed device,
+  pairing its copy in the list, found by its id, by its new name
 
 **Alternatives.** The alternatives were midir or RtMidi, whose MIDI 1.0 byte
 callbacks fight both this design and D114, and RtMidi's places in the list; a
@@ -6153,12 +6160,12 @@ pairs by the same entity.
 CoreMIDI's list is read by index, and an endpoint that an app disposes of
 during a read moves every later endpoint down a place, so a read can miss one.
 So the backend reads every endpoint of the list first, and again until two
-reads agree, before it reads their properties. It leaves out an endpoint whose
-name it can't read, because CoreMIDI can still list an endpoint whose
-properties are already gone. On the Mac mini, while the backend's tests made
-and disposed of virtual endpoints, a read that took each endpoint's properties
-between its reads by index missed endpoints, so a test's open now and then
-found its destination gone, and reads listed endpoints with no name.
+reads agree, at most 32 times, before it reads their properties. It leaves out
+an endpoint whose unique id it can't read, because CoreMIDI's list can still
+hold an endpoint that an app has disposed of, whose properties are gone. A
+live endpoint whose name it can't read is listed with an empty name. The name
+is read before the unique id, so an endpoint that goes between the two reads
+is left out. An open device's endpoint counts as left by the same rule.
 
 The watch is the client's notification block. It marks the list for the next
 tick at each notification that an object was added, removed or changed, that
@@ -6210,13 +6217,25 @@ stand in for devices. These are MIDI 1.0 and MIDI 2.0 sources and MIDI 1.0
 destinations, so the tests need CoreMIDI's server but no hardware, and they run
 in CI's macOS lane. If a test made a client of its own first, on a thread that
 runs no run loop, CoreMIDI would deliver the backend's notifications to that
-thread, and the backend would never get them. A test reads the list while
-another thread makes and disposes of virtual endpoints, and checks that it
-lists none without its name. The tests make no entity, which would change the
-Mac's own MIDI setup. So an ignored test checks by hand, with a device or an
-IAC bus that a person turns on, that each listed device keeps the entity that
-CoreMIDI reports, and that a source whose entity has a listed destination
-pairs with the destination at its index. Miri can't call into CoreMIDI, so
+thread, and the backend would never get them.
+
+Four tests check the list's reads while endpoints come and go:
+
+- While another thread makes and disposes of virtual endpoints, the list holds
+  none that has gone.
+- While twenty endpoints made earlier are disposed of, every read of the whole
+  list holds a source and a destination made after them. A read that took
+  each endpoint's properties between its reads by index missed them.
+- In the same way, every read of CoreMIDI's endpoints alone, with no property
+  read, holds the two. It reads often enough that a single read of the list,
+  with no second read to agree, missed them in every run on the Mac mini.
+- A live endpoint whose app removed its name is listed with an empty name.
+
+The tests make no entity, which would change the Mac's own MIDI setup. So an
+ignored test checks by hand, with a device or an IAC bus that a person turns
+on, that each listed device keeps the entity that CoreMIDI reports, and that a
+source whose entity has destinations pairs with the destination at its index,
+or with nothing when that one isn't listed. Miri can't call into CoreMIDI, so
 macOS has no backend under Miri.
 
 Open: MIDI 2.0 out, as on Linux. A MIDI 2.0 device takes the writer's MIDI 1.0,
@@ -6250,9 +6269,32 @@ Open: as on Linux, a SysEx that a MIDI 2.0 device sends on two of its groups at
 once does not reach the block whole.
 
 Open: CI's macOS runner is thrown away after each run, so a step there could
-add an entity to its IAC Driver through CoreMIDI's setup calls, as a
-configuration editor does, and check the backend's entities in CI. Whether the
-runner's IAC Driver is online is unchecked.
+add an entity to its IAC Driver through CoreMIDI's setup calls and check the
+backend's entities in CI. The call worked on the Mac mini, though Apple
+documents it for external devices. Whether the runner's IAC Driver is online
+is unchecked.
+
+Open: CoreMIDI's server exits about five and a half seconds after its count of
+clients reaches zero, even if a client connects meanwhile, and launchd starts
+it again at most every ten seconds. On macOS 26.3, a process whose first
+client was made while the server stopped was refused, with -2 or -304, and
+was still refused 12 seconds later. So an app that starts in that window has
+no MIDI until it starts again, on `main` too. If CI's macOS lane ever shows
+it, a background process that holds a CoreMIDI client during the test step
+keeps the server running.
+
+To confirm, the choices made beyond the owners' for the list's reads:
+
+- reading every endpoint of the list until two reads agree, at most 32 times,
+  and taking the last read when none agree. The alternatives were one read of
+  every endpoint before any property, which already ended the misses that the
+  tests' opens showed, and a second read only when a read finds an endpoint of
+  0. The bound was 8 until two tests that disposed of endpoints at once made
+  eight reads all differ
+- leaving out an endpoint whose unique id can't be read, and listing a live
+  endpoint whose name can't be read with an empty name, the name read first.
+  The alternative was leaving out an endpoint whose name can't be read, which
+  drops a live endpoint whose app removed its name
 
 **Alternatives.**
 

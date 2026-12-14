@@ -1780,6 +1780,15 @@ that had left, took the first output of its name, on `main` too. The rule by
 name now pairs it with nothing, a choice that is on the list to confirm. The
 race in the CoreMIDI backend's list read that it found is in D121's history.
 
+A second audit on 2026-12-13 found the count rule correct over 201,684
+generated lists. It found that the choice for a device that the list doesn't
+hold applies on every system, and to an open device that was renamed, so it
+is on a list of its own. A test now checks that WinMM's numbered names still
+pair a device that the list doesn't hold. The by-hand test checked a source
+only if its entity had a listed destination, so a source whose entity's
+destinations were all missing went unchecked. It now checks every source whose
+entity has destinations.
+
 ### D117. An instrument's voices
 
 [The decision](decisions.md#d117-an-instruments-voices)
@@ -1916,6 +1925,29 @@ found that reads also listed endpoints with no name, whose properties were
 already gone, on `main` as on the branch. The backend now reads the whole list
 first, and again until two reads agree, and leaves out an endpoint whose name
 it can't read.
+
+A second audit on 2026-12-13 found that no test failed with the old read, and
+that the list left out a live endpoint whose app had removed its name, though
+its unique id still read, while every endpoint that had gone had no unique id
+either. The list now leaves out an endpoint whose unique id it can't read, and
+lists a live one with no name with an empty name. The churn test counted every
+endpoint with no name, so another app's endpoint named "" failed it, and it
+now counts those whose unique id is gone too. Two tests now read the list
+while twenty earlier endpoints are disposed of. With the old read, the one
+that reads the whole list missed the endpoints that stay in every run. During
+churn in one process, the audit measured a single read of CoreMIDI's endpoints
+missing an endpoint that stayed 9 times in 7,512 reads, and the double read in
+none, with at most six reads and always agreeing before eight. On the Mac
+mini, the test that reads the endpoints alone made a single read miss 6 to 12
+times in each of 10 runs, and the double read in none. While two of the tests
+disposed of endpoints at once, eight reads sometimes all differed, so the
+bound is now 32 reads, and agreement then took at most 12 in 15 runs. The name
+is now read before the unique id, so an endpoint that goes between the two
+reads is left out rather than listed with no name.
+
+The churn test's runs had sometimes failed to make the next process's client.
+The audit found that this is CoreMIDI's server stopping after its last client
+leaves, not the churn, and D121 lists it as Open.
 
 ### D122. The Audio Units exporter
 
