@@ -288,7 +288,8 @@ fn a_reply_that_ends_early_or_out_of_order_fails() {
             ..
         }]
     ));
-    // Chunk 3 after chunk 1 is out of order, which the device hears of.
+    // Chunk 3 after chunk 1 is out of order, which the device hears of in a
+    // NAK that names the Get.
     let (mut link, request) = initiator_with_get();
     let third = PropertyChunk {
         request,
@@ -301,7 +302,7 @@ fn a_reply_that_ends_early_or_out_of_order_fails() {
     let refusal = the_nak(&back);
     assert_eq!(
         (refusal.original, refusal.status, refusal.details),
-        (GET_REPLY, nak::OUT_OF_SEQUENCE, [request, 3, 0, 0, 0])
+        (0x34, nak::OUT_OF_SEQUENCE, [request, 3, 0, 0, 0])
     );
     assert!(matches!(
         link.events().as_slice(),

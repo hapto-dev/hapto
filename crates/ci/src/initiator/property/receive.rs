@@ -2,16 +2,18 @@
 //! replies to its requests joined and decoded, and a device's Subscription
 //! messages replied to.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::time::Duration;
 
 use super::{
-    Incoming, PropertyEvent, PropertyFailure, PropertyReply, PropertyRequest, TIMEOUT, failed,
+    INCOMING, Incoming, PropertyEvent, PropertyFailure, PropertyReply, PropertyRequest, REQUESTS,
+    TIMEOUT, failed, wire_cap,
 };
 use crate::initiator::Initiator;
 use crate::message::sub;
 use crate::property::assembly::{Assembly, Step};
-use crate::property::{DataError, Header, details, status};
+use crate::property::{Command, DataError, Header, details, status};
 use crate::{Acknowledgement, Address, Body, Message, Muid, PropertyChunk, ack, nak};
 
 impl Initiator {
@@ -24,10 +26,8 @@ impl Initiator {
         let device = message.source;
         match message.body {
             Body::PropertyCapabilitiesReply(capabilities) => {
-                let theirs = &mut self.property.theirs;
-                theirs.retain(|&(muid, _)| muid != device);
-                theirs.push((device, capabilities.requests));
-                self.property.events.push(PropertyEvent::Capabilities {
+                self.property.announced(device, capabilities.requests);
+                self.property.event(PropertyEvent::Capabilities {
                     device,
                     capabilities,
                 });
@@ -80,7 +80,7 @@ impl Initiator {
         pending.deadline = deadline;
         let step = match &mut pending.assembly {
             Some(assembly) => assembly.push(chunk),
-            None => match Assembly::start(chunk, cap) {
+            None => match Assembly::start(chunk, wire_cap(cap)) {
                 Some((assembly, step)) => {
                     pending.assembly = Some(assembly);
                     step
@@ -93,11 +93,14 @@ impl Initiator {
         }
         let mut pending = self.property.pending.remove(index);
         let event = match (step, pending.assembly.take()) {
-            (Step::Whole, Some(assembly)) => reply_event(device, chunk.request, kind, assembly),
+            (Step::Whole, Some(assembly)) => {
+                reply_event(device, chunk.request, kind, assembly, cap)
+            }
             (Step::Incomplete, _) => failed(&pending, PropertyFailure::Incomplete),
             _ => {
+                // A NAK names the transaction by its inquiry's Sub-ID#2.
                 let refusal = Acknowledgement {
-                    original: message.body.sub_id(),
+                    original: kind.sub_id(),
                     status: nak::OUT_OF_SEQUENCE,
                     details: details(chunk.request, chunk.chunk),
                     ..Acknowledgement::default()
@@ -113,11 +116,15 @@ impl Initiator {
                 failed(&pending, PropertyFailure::OutOfSequence)
             }
         };
-        self.property.events.push(event);
+        self.property.event(event);
     }
 
     /// Takes a chunk of a device's Subscription message, and replies once
     /// it's whole.
+    ///
+    /// The initiator follows at most [`REQUESTS`] such messages in several
+    /// chunks from each device, as its capabilities inquiry announced, and
+    /// [`INCOMING`] from every device, and refuses one more with status 343.
     pub(super) fn updated(
         &mut self,
         message: &Message<'_>,
@@ -143,8 +150,20 @@ impl Initiator {
                 }
                 (step, Some(self.property.incoming.remove(index).assembly))
             }
-            None => match Assembly::start(chunk, cap) {
+            None => match Assembly::start(chunk, wire_cap(cap)) {
                 Some((assembly, Step::More)) => {
+                    let incoming = &self.property.incoming;
+                    let theirs = incoming
+                        .iter()
+                        .filter(|incoming| incoming.device == device)
+                        .count();
+                    if theirs >= usize::from(REQUESTS) || incoming.len() >= INCOMING {
+                        let busy = (
+                            status::TOO_MANY_REQUESTS,
+                            "The initiator takes no more Subscription messages now.",
+                        );
+                        return self.answer(message, chunk.request, busy, None, out);
+                    }
                     self.property.incoming.push(Incoming {
                         device,
                         request: chunk.request,
@@ -173,40 +192,69 @@ impl Initiator {
             );
             return;
         };
-        let header = Header::read(&assembly.header).ok();
-        // A reply says the message came, whether or not the initiator can
-        // use its data (the common rules for Property Exchange, section
-        // 11.2).
-        let mut reply = Header::reply(if step == Step::Whole {
-            status::OK
-        } else {
-            status::BAD_DATA
-        });
-        reply.subscribe_id = header
-            .as_ref()
-            .and_then(|header| header.subscribe_id.clone());
+        let header = Header::read(&assembly.header);
+        // A reply says whether the message came whole and could be read,
+        // whether or not the initiator can use its data (the common rules
+        // for Property Exchange, section 11.2).
+        let answer = match (step, &header) {
+            (Step::Incomplete, _) => (status::BAD_DATA, "The data ended early."),
+            (_, Err(_)) => (
+                status::BAD_REQUEST,
+                "The header isn't one that the initiator can read.",
+            ),
+            (_, Ok(header)) => match header.command {
+                None => (status::BAD_REQUEST, "The header names no command."),
+                Some(Command::Start) => (
+                    status::BAD_REQUEST,
+                    "Only an initiator starts a subscription.",
+                ),
+                Some(_) => (status::OK, ""),
+            },
+        };
+        let id = header.ok().and_then(|header| header.subscribe_id);
+        self.answer(message, chunk.request, answer, id, out);
+        if step == Step::Whole {
+            let kind = PropertyRequest::Subscription;
+            let event = match reply_event(device, chunk.request, kind, assembly, cap) {
+                PropertyEvent::Reply(update) => PropertyEvent::Update(update),
+                other => other,
+            };
+            self.property.event(event);
+        }
+    }
+
+    /// Sends a Reply to Subscription with the status and text of `answer`,
+    /// and the subscription `id`, to a device's Subscription message.
+    fn answer(
+        &mut self,
+        message: &Message<'_>,
+        request: u8,
+        (code, text): (u16, &str),
+        id: Option<String>,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) {
+        let mut reply = Header::reply(code);
+        reply.subscribe_id = id;
+        if !text.is_empty() {
+            reply.message = Some(text.into());
+        }
         let mut line = Vec::new();
         reply.write(&mut line);
         let body = Body::SubscriptionReply(PropertyChunk {
-            request: chunk.request,
+            request,
             header: &line,
             chunks: 1,
             chunk: 1,
             data: &[],
         });
-        let _ = self.send(message.group, Address::FunctionBlock, device, body, out);
-        if step == Step::Whole {
-            let event = match reply_event(
-                device,
-                chunk.request,
-                PropertyRequest::Subscription,
-                assembly,
-            ) {
-                PropertyEvent::Reply(update) => PropertyEvent::Update(update),
-                other => other,
-            };
-            self.property.events.push(event);
-        }
+        // A reply without data fits any SysEx that MIDI-CI allows.
+        let _ = self.send(
+            message.group,
+            Address::FunctionBlock,
+            message.source,
+            body,
+            out,
+        );
     }
 
     /// Follows a device's Notify, which MIDI-CI keeps for devices of earlier
@@ -249,16 +297,19 @@ impl Initiator {
         kind: Option<PropertyRequest>,
         failure: PropertyFailure,
     ) {
-        let events = &mut self.property.events;
+        let mut ended = Vec::new();
         self.property.pending.retain(|pending| {
             let ends = pending.device == device
                 && pending.request == request
                 && kind.is_none_or(|kind| kind == pending.kind);
             if ends {
-                events.push(failed(pending, failure));
+                ended.push(failed(pending, failure));
             }
             !ends
         });
+        for event in ended {
+            self.property.event(event);
+        }
     }
 
     /// Adds `wait` to the time that the request `request` to `device` has.
@@ -272,12 +323,13 @@ impl Initiator {
 }
 
 /// Returns the event of a whole reply: the reply, or why its header or its
-/// data can't be read.
+/// data can't be read, or is larger than `cap` bytes.
 fn reply_event(
     device: Muid,
     request: u8,
     kind: PropertyRequest,
     assembly: Assembly,
+    cap: usize,
 ) -> PropertyEvent {
     let fail = |failure| PropertyEvent::Failed {
         device,
@@ -293,7 +345,7 @@ fn reply_event(
         Err(error) => return fail(PropertyFailure::Header(error)),
     };
     let encoding = header.mutual_encoding.unwrap_or_default();
-    match encoding.decode(&assembly.data, assembly.cap()) {
+    match encoding.decode(&assembly.data, cap) {
         Ok(data) => PropertyEvent::Reply(PropertyReply {
             device,
             request,

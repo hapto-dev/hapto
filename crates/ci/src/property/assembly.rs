@@ -54,11 +54,6 @@ impl Assembly {
         Some((assembly, step))
     }
 
-    /// Returns the most bytes of data that the message keeps.
-    pub(crate) const fn cap(&self) -> usize {
-        self.cap
-    }
-
     /// Adds the next chunk.
     pub(crate) fn push(&mut self, chunk: &PropertyChunk<'_>) -> Step {
         let step = step(self.last, chunk);
