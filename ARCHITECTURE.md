@@ -74,7 +74,12 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   its details replies and its Profile Specific Data have a module in
   `profiles/`, beside the reply to details target 0x00 that every profile
   shares (`profiles.rs`). The crate builds without `std`, depends on nothing,
-  and reads without allocating.
+  and reads without allocating. Property Exchange's chunks, Mcoded7
+  and status codes are in `property.rs`, and behind the `pe` feature its
+  header and encodings are in `property/`, with the responder's part in
+  `responder/property.rs`, the initiator's in `initiator/property.rs` and the
+  suite's in `conformance/property.rs`. The feature adds `serde_json` and
+  `miniz_oxide`, and needs an allocator but not `std`.
 - `crates/midi`: MIDI in musicians' terms: the values a message carries,
   each its own type (`values.rs`), the messages (`message.rs`), the decoder
   that reads packets into them (`decoder.rs`), a block's MIDI in and out,
@@ -123,7 +128,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   that names a MIDI-CI identity and takes MIDI, `engine/midi_ci.rs` holds the
   queues between the threads, which carry MIDI-CI's SysEx to the main thread
   and the replies and the profiles' changes back to the audio thread, and the
-  main thread's part, which runs the responder at each tick.
+  main thread's part, which runs the responder at each tick. Replies that
+  don't fit a block's room wait on the main thread
+  (`engine/midi_ci/outbox.rs`).
   The values that its page shows are the fields of a struct that the plugin
   names (`values.rs`), and `typescript.rs` writes the page's bindings, the
   types of the commands and values, the remaps' keys and the hooks bound to
@@ -215,8 +222,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   Its MIDI-CI tab (`dev_host/ci.rs`) is an initiator that sends SysEx into the
   plugin's next block through a queue, reads the replies from a ring of the
   plugin's SysEx out, and runs `hapto-ci`'s conformance suite from a thread
-  of its own. It works for a plugin hosted through the C interface, and for
-  one hosted as VST3 it says why it sends nothing. None of the plugin's
+  of its own. It browses the plugin's Property Exchange resources
+  (`dev_host/ci/property.rs`). It works for a plugin hosted through the C
+  interface, and for one hosted as VST3 it says why it sends nothing. None of
+  the plugin's
   MIDI-CI goes to the computer's devices until the dev host sends each reply
   to the output paired with its input, as the app does. Under `cargo hapto
   dev`, the app and the dev host open a keyboard for a plugin that takes MIDI

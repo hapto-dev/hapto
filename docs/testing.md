@@ -148,7 +148,7 @@ takes a minute or two and one hung for 23 minutes.
 | `core builds alone`: The check scripts' own tests | Each check script refuses the bad input it exists for (see [Repository checks](#repository-checks)). |
 | `core builds alone`: The fuzz crate's lockfile is current | `fuzz/Cargo.lock`, the lockfile of the fuzz crate outside the workspace, needs no change, as the nightly fuzz lane reads it `--locked`: a new dependency of a crate it fuzzes updates it in the same pull request. |
 | `core builds alone`: Build the core alone | Every workspace crate but the host, the WebView shell, the standalone app, the example plugins, the test tools and xtask builds on a runner with no WebView or GTK libraries; a new crate is built there until it is excluded. |
-| `core builds alone`: MIDI-CI's messages without an allocator | `hapto-ci` builds without its `alloc` feature, which leaves out the responder, the initiator and the conformance suite, so a device's firmware without an allocator can read and write messages and each profile's details and Profile Specific Data. |
+| `core builds alone`: MIDI-CI's messages without an allocator | `hapto-ci` builds without its `alloc` feature, which leaves out the responder, the initiator and the conformance suite, so a device's firmware without an allocator can read and write messages and each profile's details and Profile Specific Data, and cut Property Exchange's data into chunks. |
 | `protocol shape history` (pull requests) | `crates/bridge/protocol-shape.txt` only gains lines against the base revision (see [Repository checks](#repository-checks)). |
 | `loom models` | The lock-free hand-offs are correct under every interleaving their atomics allow, and `scripts/run-loom.py` fails unless every model ran (section 3). |
 | `page`: Typecheck, Test | The page compiles against the committed generated types, and its tests pass. |
@@ -285,8 +285,9 @@ target named `alloc_gate` (`tests/alloc_gate.rs`): `hapto-host`, `hapto-learn`,
 `hapto-standalone`, and the example EQ, gain and synth. `hapto-testkit` has one
 too, which checks the gate itself, and so does `hapto-bridge`, whose tick runs
 on every main-thread tick of an open editor and allocates nothing while nothing
-moved. So does `hapto-ci`, whose reading allocates nothing, so that a device's
-firmware without an allocator can use it. `hapto-standalone`'s audio path is
+moved. So does `hapto-ci`, whose reading, chunking and Mcoded7 allocate
+nothing, so that a device's firmware without an allocator can use them.
+`hapto-standalone`'s audio path is
 private to the crate, so its gate reaches it through `hapto_standalone::gate`,
 a hidden module open to the gate alone. On macOS, `hapto-host`'s gate also
 renders through the Audio Units

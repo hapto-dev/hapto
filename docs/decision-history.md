@@ -3489,6 +3489,13 @@ Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
 those that the profile modules added and those chosen in their audit included,
 and the other has not confirmed them.
 
+Property Exchange was built on 2026-12-14 (D157). The `pe` feature needs an
+allocator but not `std`, `miniz_oxide` 0.9 is under licences that `deny.toml`
+allows, and the time reaches the responder and the initiator through
+`set_time`, which replaces the To confirm item that kept a clock out of the
+responder until Property Exchange needed one. Each was chosen in the
+implementation and is to confirm.
+
 ### D147. The profiles a plugin offers
 
 [The decision](decisions.md#d147-the-profiles-a-plugin-offers)
@@ -3567,6 +3574,12 @@ change.
 
 On 2026-12-12, D154 built VST3's own signal to its host, the items that a
 profile lists through VST3's interfaces and a restart when they move.
+
+On 2026-12-14 the engine began to serve Property Exchange's three resources
+for every plugin with an identity, with no method of the plugin's own (D157).
+That ProgramList, the controller lists and a plugin's own resources come
+later through methods of `Plugin` was chosen in the implementation, and is to
+confirm.
 
 ### D148. The dev host as a MIDI-CI initiator
 
@@ -3803,6 +3816,46 @@ other owner has not confirmed either. The audit also corrected the docs, added
 a property test and an allocation gate for blocks short of room, and tested
 what the docs say of `Driver::read_shared_controllers`, of a panic at creation
 and of a project loaded while a list is shared.
+
+On 2026-12-14 the tab began to browse the plugin's Property Exchange
+resources (D157). The tab's Get, its subscription that gets the resource again
+at each notify, and an exchange that lasts for its chunks were chosen in the
+implementation, and are to confirm. A Set, a request's encoding and
+pagination wait for a resource that needs them.
+
+### D157. Property Exchange
+
+[The decision](decisions.md#d157-property-exchange)
+
+Built on 2026-12-14, from D146's plan of a `pe` feature. The protocol and the
+three resources that come from what Hapto knows are built. ProgramList waits
+for a plugin's programs, and the controller lists for the registered
+controllers that a plugin declares, which a change not yet merged adds. Each
+choice on the To confirm list was chosen in the implementation, and neither
+owner has confirmed it.
+
+Reading the specifications found three things that they leave unclear, which
+the record keeps open or settles as it says: M2-103 describes a full update of
+a list in sections 11.1 and 11.3 two ways, so the responder sends a notify;
+the ChannelList schema that M2-105's own ResourceList example names refuses
+its version 1.1 clusters; and M2-117 names `requireId` where M2-103 names
+`requireResId`. The schemas on schema.midi.org were read on 2026-12-14, and
+the suite's checks follow `M2-103-S_v1-1_ResourceList.json`,
+`M2-105-S_v1-0_DeviceInfo.json` and `M2-105-S_v1-1_ChannelList.json`.
+M2-108 holds ChannelMode, BasicChannelRx and BasicChannelTx, and ChannelList is
+M2-105's.
+
+Building it found that a reply's chunks can pass a block's room of 1,024
+packets, which the engine had dropped as a reply that couldn't fit, so the
+chunks that don't fit now wait on the main thread. A notify sent at a tick
+went to every port, as the reports do, so the engine keeps the port that each
+initiator's last message came in on. The conformance suite sent a Set larger
+than the device's largest SysEx, which the dev host's queue dropped, so it now
+cuts its requests too. The dev host's exchange ended two blocks after the tick
+that read it, before the last chunks of a long reply, so it now lasts until
+the last chunk. A JUCE 8.0.12 harness in the same process read the three
+resources, a Get of a missing one and a notify from Hapto's responder, and
+Hapto's initiator and suite read JUCE's resources and followed its notify.
 
 ### D159. CI's test builds
 
