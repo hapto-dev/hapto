@@ -9,7 +9,8 @@
 //!   which the plugin keeps too.
 //! - An exchange whose reply comes in chunks over several blocks lasts until
 //!   the last chunk has come, so the suite passes a plugin whose replies
-//!   take five ticks, at one block a tick and at 48.
+//!   take five ticks, at one block a tick and at 48, and the tab reads a
+//!   reply of more chunks than the ticks that it waits for each.
 //! - The suite's checks of Property Exchange pass the plugin.
 //! - A notify asks for no second Get while one is under way, and a
 //!   `ResourceList` that isn't a list is noted.
@@ -85,6 +86,35 @@ impl Plugin for Long {
 
     fn new(_: NoParams, _: Parts) -> Self {
         Long
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Quiet {
+        Quiet
+    }
+}
+
+/// 15,000 letters, so that `DeviceInfo` comes in more chunks than the ticks
+/// that an exchange waits for each next one.
+const LONGEST: &str = match std::str::from_utf8(&[b'a'; 15_000]) {
+    Ok(name) => name,
+    Err(_) => panic!("ASCII"),
+};
+
+/// A plugin whose name is [`LONGEST`] and whose vendor is empty.
+struct Longest;
+
+impl Plugin for Longest {
+    const INFO: PluginInfo = PluginInfo {
+        name: LONGEST,
+        vendor: "",
+        ..INFO
+    };
+    const MIDI_CI: Option<Identity> = Some(IDENTITY);
+    type Params = NoParams;
+    type Processor = Quiet;
+
+    fn new(_: NoParams, _: Parts) -> Self {
+        Longest
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Quiet {
@@ -265,9 +295,11 @@ fn the_suite_reads_every_chunk_when_many_blocks_play_between_ticks() {
     assert!(results.passed(), "{results}");
 }
 
-#[test]
-fn the_tab_s_exchange_ends_after_the_last_chunk_when_many_blocks_play_between_ticks() {
-    let mut rig = Rig::new::<Long>();
+/// Gets `DeviceInfo` from plugin `P` with 48 blocks a tick, and returns the
+/// count of chunks that its reply announced and how many had come when the
+/// exchange ended.
+fn chunks_at_the_end<P: Plugin>() -> (usize, Option<usize>) {
+    let mut rig = Rig::new::<P>();
     rig.discovered();
     rig.ci.request(CiRequest::Get {
         resource: "DeviceInfo".into(),
@@ -275,19 +307,36 @@ fn the_tab_s_exchange_ends_after_the_last_chunk_when_many_blocks_play_between_ti
     let chunks = |rig: &Rig| {
         rig.texts()
             .iter()
-            .filter(|text| text.starts_with("Reply to Get") && text.contains(" of 5"))
-            .count()
+            .filter(|text| text.starts_with("Reply to Get") && text.contains(", chunk "))
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
     };
     let mut ended_at = None;
     for tick in 0..50 {
         blocks(&mut rig, 48);
         rig.tick();
         if ended_at.is_none() && rig.ci.current.is_none() && tick > 0 {
-            ended_at = Some(chunks(&rig));
+            ended_at = Some(chunks(&rig).len());
         }
     }
-    assert_eq!(ended_at, Some(5), "the chunks in when the exchange ended");
     assert!(!rig.texts().contains(&"No reply."), "{:?}", rig.texts());
+    let last = chunks(&rig).last().cloned().unwrap_or_default();
+    let count = last
+        .split(" of ")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next())
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(0);
+    (count, ended_at)
+}
+
+#[test]
+fn the_tab_s_exchange_ends_after_the_last_chunk_when_many_blocks_play_between_ticks() {
+    assert_eq!(chunks_at_the_end::<Long>(), (5, Some(5)));
+    // More chunks than the ticks that the exchange waits for each next one.
+    let (count, ended_at) = chunks_at_the_end::<Longest>();
+    assert!(count > 10, "{count} chunks");
+    assert_eq!(ended_at, Some(count));
 }
 
 #[test]
