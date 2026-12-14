@@ -2,18 +2,22 @@
 //! Subscription, chunked each way, the resources that a device's
 //! configuration and offers give, and the timeouts.
 //!
-//! A Get gets its whole reply at once, so only a Set or a Subscription
-//! message that comes in several chunks stays under way between calls. Such
-//! a message ends when its last chunk comes, when a chunk comes out of
-//! order, when the initiator ends it, when no chunk comes for three seconds,
-//! or when an Invalidate MUID names either side. A subscription ends when
-//! its initiator ends it or an Invalidate MUID names either side.
+//! A Get gets its whole reply at once, and a Subscription message from an
+//! initiator comes in one chunk, so only a Set that comes in several chunks
+//! stays under way between calls, beside the responder's own Subscription
+//! messages that wait for their replies. A Set ends when its last chunk
+//! comes, when a chunk comes out of order, when the initiator ends it, when
+//! no chunk comes for three seconds, or when an Invalidate MUID names either
+//! side. A subscription ends when its initiator ends it, when an Invalidate
+//! MUID names either side, or when the initiator refuses a notify or doesn't
+//! reply to it in time, which the responder follows with an end of its own.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::time::Duration;
 
 use super::{Device, Responder};
+use crate::message::sub;
 use crate::property::{Chunks, Encoding, Header, HeaderError, status};
 use crate::{
     Acknowledgement, Address, Body, Message, Muid, Offer, PropertyCapabilities, PropertyChunk, ack,
@@ -26,6 +30,11 @@ mod subscriptions;
 /// How long a transaction waits for its next message (the common rules for
 /// Property Exchange, section 12.2).
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The most initiators whose requests at once the responder keeps. Past it,
+/// the one that announced them first is dropped, and the responder sends it
+/// one Subscription message at a time.
+const PEERS: usize = 32;
 
 /// What a responder's Property Exchange serves, beside what its
 /// [`Config`](crate::Config) already says.
@@ -244,13 +253,13 @@ impl Responder {
             Body::PropertyGet(chunk) => self.get(message, &chunk, device, out),
             Body::PropertySet(chunk) => self.set(message, &chunk, out),
             Body::Subscription(chunk) => self.subscription(message, &chunk, device, out),
-            Body::SubscriptionReply(chunk) => self.ended(message.source, chunk.request),
+            Body::SubscriptionReply(chunk) => self.answered(message.source, &chunk, out),
             Body::Notify(chunk) => self.notified(message.source, &chunk),
             Body::Ack(acknowledgement) if is_property(acknowledgement.original) => {
                 self.acknowledged(message.source, &acknowledgement);
             }
             Body::Nak(refusal) if is_property(refusal.original) => {
-                self.ended(message.source, refusal.details[0]);
+                self.refused(message.source, &refusal, out);
             }
             _ => return false,
         }
@@ -265,8 +274,7 @@ impl Responder {
             return;
         }
         self.expire_sets(out);
-        let now = self.property.now;
-        self.property.sent.retain(|sent| sent.deadline > now);
+        self.expire_sent(out);
         self.follow_channel_list();
         self.notify_subscribers(out);
     }
@@ -282,14 +290,17 @@ impl Responder {
         let from = message.source;
         let property = &mut self.property;
         property.theirs.retain(|&(muid, _)| muid != from);
+        if property.theirs.len() >= PEERS {
+            property.theirs.remove(0);
+        }
         property.theirs.push((from, theirs.requests));
         let requests = self
             .config
             .property_exchange
             .as_ref()
             .map_or(1, |pe| pe.requests);
-        // Version 0.0 is the version of the common rules' versions 1.0 to
-        // 1.2 (MIDI-CI Table 31).
+        // Version 0.0 is the one that the common rules for Property Exchange
+        // up to version 1.2 use (MIDI-CI Table 31).
         let ours = PropertyCapabilities {
             requests,
             major: 0,
@@ -356,29 +367,35 @@ impl Responder {
         Ok((reply, encoding.encode(&json)))
     }
 
-    /// Ends what waits on a request from or to `from`, which a Reply to
-    /// Subscription, a NAK or a Notify that ends it names.
-    fn ended(&mut self, from: Muid, request: u8) {
-        let property = &mut self.property;
-        property
+    /// Ends the Set `request` from `from`, which a NAK or a Notify that ends
+    /// it names.
+    fn end_set(&mut self, from: Muid, request: u8) {
+        self.property
             .inbound
             .retain(|inbound| inbound.from != from || inbound.request != request);
-        property
-            .sent
-            .retain(|sent| sent.to != from || sent.request != request);
+    }
+
+    /// Follows an initiator's Reply to Subscription to one of the
+    /// responder's Subscription messages. A notify whose reply has an error
+    /// status ends its subscription.
+    fn answered(&mut self, from: Muid, chunk: &PropertyChunk<'_>, out: &mut impl FnMut(u8, &[u8])) {
+        let refused = Header::read(chunk.header)
+            .ok()
+            .and_then(|header| header.status)
+            .is_some_and(|code| !status::is_success(code));
+        self.end_sent(from, chunk.request, refused, out);
     }
 
     /// Follows a Notify, which MIDI-CI keeps for devices of earlier versions:
-    /// status 144 ends a transaction, 408 times it out, and 100 asks for
-    /// three seconds more (the common rules for Property Exchange, section
-    /// 12).
+    /// status 144 ends a Set, 408 times it out, and 100 asks for three
+    /// seconds more (the common rules for Property Exchange, section 12).
     fn notified(&mut self, from: Muid, chunk: &PropertyChunk<'_>) {
         let Ok(header) = Header::read(chunk.header) else {
             return;
         };
         match header.status {
-            Some(144 | 408) => self.ended(from, chunk.request),
-            Some(100) => self.wait_longer(from, chunk.request, TIMEOUT),
+            Some(144 | 408) => self.end_set(from, chunk.request),
+            Some(100) => self.wait_longer(from, sub::PROPERTY_SET, chunk.request, TIMEOUT),
             _ => {}
         }
     }
@@ -389,23 +406,49 @@ impl Responder {
         if acknowledgement.status == ack::TIMEOUT_WAIT {
             let wait =
                 Duration::from_millis(100).saturating_mul(u32::from(acknowledgement.status_data));
-            self.wait_longer(from, acknowledgement.details[0], wait);
+            let request = acknowledgement.details[0];
+            self.wait_longer(from, acknowledgement.original, request, wait);
         }
     }
 
-    /// Adds `wait` to the time that what waits on `request` with `from`
-    /// has.
-    fn wait_longer(&mut self, from: Muid, request: u8, wait: Duration) {
-        let property = &mut self.property;
-        for inbound in &mut property.inbound {
-            if inbound.from == from && inbound.request == request {
-                inbound.deadline = inbound.deadline.saturating_add(wait);
-            }
+    /// Follows a NAK from an initiator, which ends the Set or the
+    /// responder's Subscription message that it names. A notify that is
+    /// refused ends its subscription.
+    fn refused(
+        &mut self,
+        from: Muid,
+        refusal: &Acknowledgement<'_>,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) {
+        let request = refusal.details[0];
+        match refusal.original {
+            sub::PROPERTY_SET => self.end_set(from, request),
+            sub::SUBSCRIPTION => self.end_sent(from, request, true, out),
+            _ => {}
         }
-        for sent in &mut property.sent {
-            if sent.to == from && sent.request == request {
-                sent.deadline = sent.deadline.saturating_add(wait);
-            }
+    }
+
+    /// Adds `wait` to the time that the transaction `request` with `from`
+    /// has: an initiator's Set, if `original` is a Set's Sub-ID#2, or a
+    /// Subscription message of the responder's own, if it is a Subscription
+    /// message's.
+    fn wait_longer(&mut self, from: Muid, original: u8, request: u8, wait: Duration) {
+        let property = &mut self.property;
+        let deadline = match original {
+            sub::PROPERTY_SET => property
+                .inbound
+                .iter_mut()
+                .find(|inbound| inbound.from == from && inbound.request == request)
+                .map(|inbound| &mut inbound.deadline),
+            sub::SUBSCRIPTION => property
+                .sent
+                .iter_mut()
+                .find(|sent| sent.to == from && sent.request == request)
+                .map(|sent| &mut sent.deadline),
+            _ => None,
+        };
+        if let Some(deadline) = deadline {
+            *deadline = deadline.saturating_add(wait);
         }
     }
 

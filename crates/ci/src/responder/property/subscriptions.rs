@@ -1,5 +1,6 @@
-//! The responder's subscriptions: their start and end, and the notify that
-//! each subscriber gets when its resource changes.
+//! The responder's subscriptions: their start and end, the notify that each
+//! subscriber gets when its resource changes, and the end that the responder
+//! sends when a notify fails.
 
 use alloc::format;
 use alloc::string::String;
@@ -31,6 +32,9 @@ pub(super) struct Sent {
     pub(super) to: Muid,
     pub(super) request: u8,
     pub(super) deadline: Duration,
+    /// The id of the subscription that a notify is for, which ends if the
+    /// notify fails, or `None` for an end.
+    pub(super) subscription: Option<String>,
 }
 
 impl Responder {
@@ -194,37 +198,116 @@ impl Responder {
                 continue;
             }
             let (to, group, id) = (subscription.to, subscription.group, subscription.id.clone());
-            let theirs = self
-                .property
-                .theirs
-                .iter()
-                .find(|&&(muid, _)| muid == to)
-                .map_or(1, |&(_, requests)| requests.max(1));
-            let used: Vec<u8> = self
-                .property
-                .sent
-                .iter()
-                .filter(|sent| sent.to == to)
-                .map(|sent| sent.request)
-                .collect();
-            if used.len() >= usize::from(theirs) {
-                continue;
-            }
-            let Some(request) = (0..=0x7F).find(|request| !used.contains(request)) else {
+            let Some(request) = self.free_request(to) else {
                 continue;
             };
             if let Some(subscription) = self.property.subscriptions.get_mut(index) {
                 subscription.changed = false;
             }
-            let deadline = self.property.after(TIMEOUT);
-            self.property.sent.push(Sent {
-                to,
-                request,
-                deadline,
-            });
             let mut header = Header::subscription(Command::Notify);
-            header.subscribe_id = Some(id);
-            self.send_property((group, to), Kind::Subscription, request, &header, &[], out);
+            header.subscribe_id = Some(id.clone());
+            self.send_subscription((group, to), request, &header, Some(id), out);
         }
+    }
+
+    /// Returns a request id for a Subscription message to `to` that no
+    /// message under way to it has, if it takes another at once.
+    fn free_request(&self, to: Muid) -> Option<u8> {
+        let property = &self.property;
+        let theirs = property
+            .theirs
+            .iter()
+            .find(|&&(muid, _)| muid == to)
+            .map_or(1, |&(_, requests)| requests.max(1));
+        let used: Vec<u8> = property
+            .sent
+            .iter()
+            .filter(|sent| sent.to == to)
+            .map(|sent| sent.request)
+            .collect();
+        if used.len() >= usize::from(theirs) {
+            return None;
+        }
+        (0..=0x7F).find(|request| !used.contains(request))
+    }
+
+    /// Sends a Subscription message with `header` to `to` on `group`, and
+    /// keeps it until its reply comes. `subscription` is the id of the
+    /// subscription that a notify is for.
+    fn send_subscription(
+        &mut self,
+        (group, to): (u8, Muid),
+        request: u8,
+        header: &Header,
+        subscription: Option<String>,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) {
+        let deadline = self.property.after(TIMEOUT);
+        self.property.sent.push(Sent {
+            to,
+            request,
+            deadline,
+            subscription,
+        });
+        self.send_property((group, to), Kind::Subscription, request, header, &[], out);
+    }
+
+    /// Ends the responder's Subscription message `request` to `to`, whose
+    /// reply came, and the subscription of a notify that `failed`.
+    pub(super) fn end_sent(
+        &mut self,
+        to: Muid,
+        request: u8,
+        failed: bool,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) {
+        let sent = &mut self.property.sent;
+        let Some(index) = sent
+            .iter()
+            .position(|sent| sent.to == to && sent.request == request)
+        else {
+            return;
+        };
+        let ended = sent.remove(index);
+        if let (true, Some(id)) = (failed, ended.subscription) {
+            self.drop_subscription(to, &id, out);
+        }
+    }
+
+    /// Ends each of the responder's Subscription messages whose reply
+    /// hasn't come in time, and the subscription of each such notify.
+    pub(super) fn expire_sent(&mut self, out: &mut impl FnMut(u8, &[u8])) {
+        let now = self.property.now;
+        let mut lapsed = Vec::new();
+        self.property.sent.retain_mut(|sent| {
+            let alive = sent.deadline > now;
+            if let Some(id) = sent.subscription.take_if(|_| !alive) {
+                lapsed.push((sent.to, id));
+            }
+            alive
+        });
+        for (to, id) in lapsed {
+            self.drop_subscription(to, &id, out);
+        }
+    }
+
+    /// Ends the subscription `id` of `to`, and tells it with an end of the
+    /// responder's own, which the common rules for Property Exchange allow
+    /// when a Subscription message fails (sections 11.2 and 11.5).
+    fn drop_subscription(&mut self, to: Muid, id: &str, out: &mut impl FnMut(u8, &[u8])) {
+        let subscriptions = &mut self.property.subscriptions;
+        let Some(index) = subscriptions
+            .iter()
+            .position(|subscription| subscription.to == to && subscription.id == id)
+        else {
+            return;
+        };
+        let ended = subscriptions.remove(index);
+        let Some(request) = self.free_request(to) else {
+            return;
+        };
+        let mut header = Header::subscription(Command::End);
+        header.subscribe_id = Some(ended.id);
+        self.send_subscription((ended.group, to), request, &header, None, out);
     }
 }

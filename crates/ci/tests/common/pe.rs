@@ -3,13 +3,14 @@
 
 use core::time::Duration;
 
-use hapto_ci::property::Header;
+use hapto_ci::property::{Command, Header};
 use hapto_ci::{
-    Address, Body, Config, Initiator, Message, Muid, PropertyChunk, PropertyEvent, PropertyExchange,
+    Acknowledgement, Address, Body, Config, Initiator, Message, Muid, PropertyChunk, PropertyEvent,
+    PropertyExchange,
 };
 use serde_json::Value;
 
-use super::rig::{Rig, Sent, TestDevice, announced, identity};
+use super::rig::{Rig, Sent, TestDevice, announced, identity, read};
 
 /// Returns a rig whose responder serves Property Exchange for `device`, on
 /// function block 0 and group 0, with a product instance id.
@@ -172,6 +173,39 @@ impl Link {
         (reply.header, data)
     }
 
+    /// Sends `body` from the initiator's MUID to the responder alone, and
+    /// returns what the responder sent back.
+    pub(crate) fn send(&mut self, body: Body<'_>) -> Sent {
+        let message = Message::new(
+            0,
+            Address::FunctionBlock,
+            self.initiator.muid(),
+            self.device(),
+            body,
+        );
+        self.rig.send(message)
+    }
+
+    /// Passes `body` from the responder's MUID to the initiator alone, and
+    /// returns what the initiator sent back.
+    pub(crate) fn hear(&mut self, body: Body<'_>) -> Sent {
+        let message = Message::new(
+            0,
+            Address::FunctionBlock,
+            self.device(),
+            self.initiator.muid(),
+            body,
+        );
+        let mut bytes = Vec::new();
+        message.write(&mut bytes).expect("a message");
+        let mut back = Vec::new();
+        self.initiator
+            .receive(0, &bytes, &mut |group, bytes: &[u8]| {
+                back.push((group, bytes.to_vec()));
+            });
+        back
+    }
+
     /// Returns the one reply among the initiator's events.
     pub(crate) fn reply(&mut self) -> hapto_ci::PropertyReply {
         let events = self.events();
@@ -228,4 +262,53 @@ pub(crate) fn set_chunks<'a>(
             data: part,
         })
         .collect()
+}
+
+/// Returns the header line of `header`.
+pub(crate) fn line(header: &Header) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    header.write(&mut bytes);
+    bytes
+}
+
+/// Returns a chunk with request id `request` and `header`, the only one of
+/// its message.
+pub(crate) fn one_chunk(request: u8, header: &[u8]) -> PropertyChunk<'_> {
+    PropertyChunk {
+        request,
+        header,
+        chunks: 1,
+        chunk: 1,
+        data: b"",
+    }
+}
+
+/// Returns the header line of a start of a subscription to `resource`.
+pub(crate) fn start_of(resource: &str) -> Vec<u8> {
+    let mut start = Header::request(resource);
+    start.command = Some(Command::Start);
+    line(&start)
+}
+
+/// Returns the one NAK in `sent`.
+pub(crate) fn the_nak(sent: &Sent) -> Acknowledgement<'_> {
+    let messages = read(sent);
+    let [message] = messages.as_slice() else {
+        panic!("not one message: {messages:?}");
+    };
+    let Body::Nak(refusal) = message.body else {
+        panic!("not a NAK: {message:?}");
+    };
+    refusal
+}
+
+/// Returns the header of the one Property Exchange message in `sent`, with
+/// its Sub-ID#2 and request id.
+pub(crate) fn the_header(sent: &Sent) -> (u8, u8, Header) {
+    let found = chunks(sent);
+    let [(sub_id, _, chunk, _)] = found.as_slice() else {
+        panic!("not one message: {found:?}");
+    };
+    let header = Header::read(chunk.header).expect("a header");
+    (*sub_id, chunk.request, header)
 }
