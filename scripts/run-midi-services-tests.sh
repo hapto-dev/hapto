@@ -8,8 +8,10 @@
 # puts the package's x64 DLL and .pri beside one copy of the test binary, in
 # the folder `api`. The test that needs the API runs from that copy, and the
 # test that needs the API to be missing runs from a copy with nothing beside
-# it, in `no-api`. Both folders stay on the PC, in hapto-midi-services-tests
-# in the SSH user's home folder, and the next run replaces them.
+# it, in `no-api`. The standalone app's test binary goes into `api` too, for
+# its test of MIDI-CI through the app's own endpoint. Both folders stay on the
+# PC, in hapto-midi-services-tests in the SSH user's home folder, and the next
+# run replaces them.
 #
 # Needs Git for Windows' bash, curl, unzip, sha256sum and timeout here, and on
 # the PC:
@@ -46,6 +48,7 @@ tests_of() {
     echo "$exe"
 }
 exe=$(tests_of hapto-midi-devices)
+app=$(tests_of hapto-standalone)
 
 # The package's x64 DLL and .pri, kept in the target folder once checked.
 store=$(dirname "$exe")/../../midi-services/$version
@@ -64,20 +67,22 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$remote/api" "$stage/$remote/no-api"
 cp "$exe" "$stage/$remote/api/tests.exe"
 cp "$exe" "$stage/$remote/no-api/tests.exe"
+cp "$app" "$stage/$remote/api/app-tests.exe"
 cp "$store/Windows.Devices.Midi2.dll" "$store/Windows.Devices.Midi2.pri" "$stage/$remote/api/"
 scp -q -r "$stage/$remote" "$host:"
 
 # Runs one test from one folder, and counts it if it fails or takes more
 # than five minutes, so that every test runs and a test that hangs ends. A
-# first word of `own` runs one of the app's own endpoint's tests.
+# first word of `own` runs one of the app's own endpoint's tests, and `app`
+# one of the standalone app's.
 failed=0
 run() {
-    local module=midi_services::tests
-    if [[ $1 == own ]]; then
-        module=midi_services::own::tests
-        shift
-    fi
-    timeout 300 ssh "$host" "$remote\\$1\\tests.exe --ignored --exact --nocapture --test-threads 1 $module::$2" ||
+    local binary=tests module=midi_services::tests
+    case $1 in
+    own) module=midi_services::own::tests && shift ;;
+    app) binary=app-tests module=endpoint::tests::services && shift ;;
+    esac
+    timeout 300 ssh "$host" "$remote\\$1\\$binary.exe --ignored --exact --nocapture --test-threads 1 $module::$2" ||
         failed=$((failed + 1))
 }
 run api with_the_api_a_list_reads_through_windows_midi_services
@@ -101,6 +106,7 @@ run own api another_app_discovers_the_endpoint_as_it_declares_itself
 run own api a_stream_configuration_request_gets_one_notification_and_a_missing_block_none
 run own api notes_reach_the_apps_input_and_what_the_app_sends_reaches_the_other_app
 run own api a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused_first
+run app api midi_ci_sent_to_the_endpoint_gets_the_plugins_replies_on_the_endpoint
 # Last, because they restart the MIDI service.
 run own api after_the_service_restarts_the_endpoint_is_gone_and_is_made_again
 run api an_input_opens_and_reads_again_after_the_service_restarts

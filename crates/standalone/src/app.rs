@@ -25,6 +25,7 @@ use winit::window::{Window, WindowId};
 
 use crate::block::{Plan, Player};
 use crate::device::{self, Answer, AudioSystem, LOOK, Look, Output, Playing, answer, say_once};
+use crate::endpoint::Endpoint;
 #[cfg(hapto_keyboard)]
 use crate::keyboard::{Keyboard, Link};
 use crate::midi::Midi;
@@ -70,20 +71,31 @@ pub(crate) enum Wake {
     Tick,
 }
 
+/// How the author set the app's MIDI in code.
+#[derive(Debug)]
+pub(crate) struct MidiSetup {
+    /// The filters of the devices that open.
+    pub(crate) filters: Filters,
+    /// The filter of the paired outputs that open for MIDI-CI's replies.
+    pub(crate) ci_outputs: MidiCiOutputs,
+    /// The API that the devices are read through, if the author named one.
+    pub(crate) api: Option<MidiApi>,
+    /// The app's own endpoint, if the author asked for one.
+    pub(crate) endpoint: Option<Endpoint>,
+    /// The name that the system's MIDI tools show for the app.
+    pub(crate) name: String,
+}
+
 /// Runs `P` standalone until its window closes, opening the MIDI devices
-/// that `filters` pass, and for MIDI-CI's replies the paired outputs that
-/// `ci_outputs` passes, through `api` where it names one.
+/// that `midi`'s filters pass, and for MIDI-CI's replies the paired outputs
+/// that its filter of them passes, through its API where it names one, and
+/// offering its endpoint.
 ///
 /// # Errors
 ///
 /// Returns an error if there is no audio device or window, the computer
-/// can't reach MIDI devices through `api`, or an activation is refused.
-pub(crate) fn run<P: Plugin>(
-    options: &Options,
-    filters: Filters,
-    ci_outputs: MidiCiOutputs,
-    api: Option<MidiApi>,
-) -> Result<ExitCode> {
+/// can't reach MIDI devices through the API, or an activation is refused.
+pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<ExitCode> {
     #[cfg(target_os = "linux")]
     check_xkbcommon_x11()?;
     let event_loop = EventLoop::<Wake>::with_user_event()
@@ -105,7 +117,13 @@ pub(crate) fn run<P: Plugin>(
     // that sends MIDI or replies to MIDI-CI its outputs, because WinMM, where
     // Windows MIDI Services doesn't share the devices, lets one app at a time
     // hold a device.
-    let mut midi = Midi::for_plugin::<P>(filters, ci_outputs, api)?;
+    let mut midi = Midi::for_plugin::<P>(
+        midi.filters,
+        midi.ci_outputs,
+        midi.api,
+        midi.endpoint.as_ref(),
+        &midi.name,
+    )?;
     if let Some(midi) = &mut midi {
         print_lines(midi);
     }
