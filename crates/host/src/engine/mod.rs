@@ -1167,6 +1167,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// can call from outside, is a fault that ends MIDI-CI's part of the
     /// tick, and the host is still told what the rest of the tick did.
     fn tick_ci(&self, main: &Main<P, H>, plugin: &mut P) {
+        // A plugin without MIDI-CI has no queues. Returning on the constant
+        // first lets the compiler leave the responder and Property Exchange
+        // out of its build.
+        if !midi_ci::takes_part_in_midi_ci::<P>() {
+            return;
+        }
         let (Some(queues), Ok(mut ci)) = (self.ci.as_deref(), main.ci.try_borrow_mut()) else {
             return;
         };

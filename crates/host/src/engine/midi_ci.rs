@@ -91,9 +91,11 @@ const GROUPS: u8 = 1;
 /// Where one of MIDI-CI's replies goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum To {
-    /// The port that the message it replies to came in on.
+    /// The port that the last message from the reply's destination came in
+    /// on, which for a reply is the message that it replies to.
     Port(u8),
-    /// Every port, for a message to the broadcast MUID, such as a report.
+    /// Every port, for a message to the broadcast MUID, such as a report,
+    /// and for one to a MUID that hasn't been heard from.
     Every,
 }
 
