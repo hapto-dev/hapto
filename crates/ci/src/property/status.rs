@@ -1,6 +1,6 @@
 //! The status codes of a Property Exchange reply's header (the common rules
-//! for Property Exchange, Table 15), which MIDI-CI forbids any other code
-//! than.
+//! for Property Exchange, Table 15), the only codes that a reply may carry
+//! (section 7.4.1).
 //!
 //! The hundreds group them, as HTTP's do. `200` to `299` are successes, `300`
 //! to `399` failures that sending the request again may fix, `400` to `499`
@@ -72,11 +72,11 @@ const DEFINED: [u16; 15] = [
 /// # Examples
 ///
 /// ```
-/// use hapto_ci::property::{Header, status};
+/// use hapto_ci::property::status;
 ///
-/// let reply = Header::read(br#"{"status":299}"#)?;
-/// assert!(!reply.status.is_some_and(status::is_defined));
-/// # Ok::<(), hapto_ci::property::HeaderError>(())
+/// assert!(status::is_defined(status::NOT_FOUND));
+/// // The common rules define no code between 201 and 341.
+/// assert!(!status::is_defined(299));
 /// ```
 #[must_use]
 pub fn is_defined(status: u16) -> bool {

@@ -140,7 +140,8 @@ const MAX_14: usize = 0x3FFF;
 pub enum ChunkError {
     /// The header doesn't fit one chunk, or is longer than 14 bits count.
     Header,
-    /// The data needs more chunks than 14 bits count.
+    /// The data needs more chunks than 14 bits count, or a chunk has no
+    /// room for data, at a largest SysEx of [`CHUNK_OVERHEAD`] or less.
     Data,
 }
 
@@ -148,7 +149,7 @@ impl fmt::Display for ChunkError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             ChunkError::Header => "the header doesn't fit one chunk",
-            ChunkError::Data => "the data needs more chunks than 14 bits count",
+            ChunkError::Data => "the data doesn't fit the chunks that 14 bits count",
         })
     }
 }
@@ -203,7 +204,7 @@ impl<'a> Chunks<'a> {
     ///
     /// [`ChunkError::Header`] when the header doesn't fit a chunk beside
     /// [`CHUNK_OVERHEAD`], and [`ChunkError::Data`] when the data needs more
-    /// than `0x3FFF` chunks.
+    /// than `0x3FFF` chunks, or a chunk has no room for any.
     pub fn new(
         request: u8,
         header: &'a [u8],
@@ -215,6 +216,9 @@ impl<'a> Chunks<'a> {
             .saturating_sub(CHUNK_OVERHEAD);
         if header.len() > MAX_14 || header.len() > room {
             return Err(ChunkError::Header);
+        }
+        if room == 0 && !data.is_empty() {
+            return Err(ChunkError::Data);
         }
         // Each chunk carries at least one byte of data, and no more than a
         // 14-bit length counts.

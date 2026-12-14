@@ -1,7 +1,8 @@
 //! Tests of Property Exchange's data, apart from any device:
 //! - Chunks fit the largest SysEx exactly, carry the header first and alone,
-//!   number from 1, and refuse a header that can't fit or a count past 14
-//!   bits. Data that fits beside the header is one chunk.
+//!   number from 1, and refuse a header that can't fit, a count past 14
+//!   bits, or data that no chunk has room for. Data that fits beside the
+//!   header is one chunk.
 //! - Mcoded7 round trips any bytes, as 7-bit bytes of the length that it
 //!   gives, and lays out the common rules' example as they do.
 //! - Each encoding round trips, and decoding refuses bytes past 7 bits,
@@ -99,6 +100,18 @@ fn chunks_refuse_a_header_too_long_or_more_chunks_than_14_bits_count() {
         Chunks::new(1, b"{}", &data, 128).expect("chunks").total(),
         0x3FFF
     );
+    // A largest SysEx of the overhead or less leaves no room for data.
+    for max_sysex in [0, 24] {
+        assert_eq!(
+            Chunks::new(1, b"", b"abc", max_sysex).err(),
+            Some(ChunkError::Data)
+        );
+        assert_eq!(
+            Chunks::new(1, b"", b"", max_sysex).map(|chunks| chunks.total()),
+            Ok(1)
+        );
+    }
+    assert_eq!(Chunks::new(1, b"", b"abc", 25).expect("chunks").total(), 3);
 }
 
 #[test]
