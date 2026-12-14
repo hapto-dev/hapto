@@ -129,15 +129,19 @@ impl Endpoint {
         }
     }
 
-    /// Returns the entity that the endpoint belongs to, with the endpoint's
-    /// index among the entity's endpoints of `direction`, or `None` for a
-    /// virtual endpoint, which belongs to none. An entity is named by its
-    /// unique id, so one without an id is `None` too.
+    /// Returns the entity that the endpoint belongs to, or `None` for a
+    /// virtual endpoint, which belongs to none.
+    ///
+    /// The entity is identified by its unique id, so one without an id is
+    /// `None` too. It comes with the endpoint's index among the entity's
+    /// endpoints of `direction`, and the entity's count of endpoints of the
+    /// other direction.
     pub(super) fn entity(self, direction: Direction) -> Option<Entity> {
         let entity = self.entity_ref()?;
         let id = integer(entity, Property::UniqueId)?;
         let index = in_entity(entity, direction).position(|endpoint| endpoint == self)?;
-        Some(Entity { id, index })
+        let others = usize::try_from(count_in_entity(entity, direction.other())).ok()?;
+        Some(Entity { id, index, others })
     }
 
     /// Returns the MIDI version in the endpoint's protocol property, or MIDI
@@ -194,17 +198,25 @@ fn integer(object: MIDIObjectRef, property: Property) -> Option<i32> {
     (status == 0).then_some(value)
 }
 
-/// Returns the endpoints of `direction` that `entity` holds, in its order.
-fn in_entity(entity: MIDIEntityRef, direction: Direction) -> impl Iterator<Item = Endpoint> {
+/// Returns how many endpoints of `direction` `entity` holds.
+fn count_in_entity(entity: MIDIEntityRef, direction: Direction) -> c_ulong {
     type Count = unsafe extern "C-unwind" fn(MIDIEntityRef) -> c_ulong;
-    type Get = unsafe extern "C-unwind" fn(MIDIEntityRef, c_ulong) -> MIDIEndpointRef;
-    let (count, get): (Count, Get) = match direction {
-        Direction::Input => (MIDIEntityGetNumberOfSources, MIDIEntityGetSource),
-        Direction::Output => (MIDIEntityGetNumberOfDestinations, MIDIEntityGetDestination),
+    let count: Count = match direction {
+        Direction::Input => MIDIEntityGetNumberOfSources,
+        Direction::Output => MIDIEntityGetNumberOfDestinations,
     };
     // SAFETY: the call takes an entity, and returns 0 for one that is gone.
-    let count = unsafe { count(entity) };
-    (0..count)
+    unsafe { count(entity) }
+}
+
+/// Returns the endpoints of `direction` that `entity` holds, in its order.
+fn in_entity(entity: MIDIEntityRef, direction: Direction) -> impl Iterator<Item = Endpoint> {
+    type Get = unsafe extern "C-unwind" fn(MIDIEntityRef, c_ulong) -> MIDIEndpointRef;
+    let get: Get = match direction {
+        Direction::Input => MIDIEntityGetSource,
+        Direction::Output => MIDIEntityGetDestination,
+    };
+    (0..count_in_entity(entity, direction))
         // SAFETY: the call takes an entity and an index, and returns 0 for an
         // entity or an endpoint that is gone. An endpoint of 0 is kept, so
         // each endpoint keeps its index.

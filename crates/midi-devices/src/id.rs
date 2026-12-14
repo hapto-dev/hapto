@@ -29,7 +29,7 @@ impl Direction {
     }
 
     /// Returns the other direction.
-    fn other(self) -> Direction {
+    pub(crate) fn other(self) -> Direction {
         match self {
             Direction::Input => Direction::Output,
             Direction::Output => Direction::Input,
@@ -122,9 +122,10 @@ pub struct Device {
     entity: Option<Entity>,
 }
 
-/// The CoreMIDI entity that a device's endpoint belongs to. An entity holds
-/// the sources and destinations of one part of a device, such as one pair of
-/// sockets on an interface with several.
+/// The CoreMIDI entity that a device's endpoint belongs to.
+///
+/// An entity holds the sources and destinations of one part of a device, such
+/// as one pair of sockets on an interface with several.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Entity {
     /// The entity's unique id, which stays the same from one read of the list
@@ -133,6 +134,9 @@ pub(crate) struct Entity {
     /// The endpoint's index among the entity's endpoints of its direction,
     /// from 0.
     pub(crate) index: usize,
+    /// The entity's count of endpoints of the other direction, whether the
+    /// list shows them or not.
+    pub(crate) others: usize,
 }
 
 impl Device {
@@ -193,8 +197,9 @@ impl Device {
     /// MIDI-CI needs the pair, because a device that sends an inquiry on one
     /// port reads the reply on the port that pairs with it.
     ///
-    /// On macOS, a device's endpoint pairs first within its CoreMIDI entity,
-    /// which holds the sources and destinations of one part of a device:
+    /// On macOS, an endpoint whose CoreMIDI entity has endpoints of the other
+    /// direction pairs within that entity alone. An entity holds the sources
+    /// and destinations of one part of a device.
     ///
     /// - A source pairs with the destination at its own index among the
     ///   entity's destinations, and a destination with the source at its
@@ -202,13 +207,14 @@ impl Device {
     /// - A port past the entity's last port of the other direction pairs with
     ///   that last port, so every source of an entity with one destination
     ///   pairs with that destination.
-    /// - A port whose entity has a port of the other direction in `devices`
-    ///   pairs with no port outside the entity, so it never takes a port of
-    ///   another device of its name.
+    /// - If `devices` doesn't hold that port, such as one offline, the port
+    ///   pairs with nothing, so it never takes a port of another device of
+    ///   its name.
     ///
-    /// A virtual endpoint, which an app makes, belongs to no entity. For a
-    /// device that its entity doesn't pair, and on every other system, the
-    /// first of these rules that finds a device decides:
+    /// For a port whose entity has no port of the other direction, for a
+    /// virtual endpoint, which an app makes and which belongs to no entity,
+    /// and on every other system, the first of these rules that finds a
+    /// device decides:
     ///
     /// 1. The same port in the other direction, which the system lists for a
     ///    device that both sends and takes MIDI. That is the same interface on
@@ -218,10 +224,13 @@ impl Device {
     ///    virtual endpoint of the same name, because each of a device's
     ///    endpoints is keyed by an id of its own.
     /// 2. A device of the other direction with the same name, among the
-    ///    devices that neither their entity nor the first rule pairs: the
-    ///    first for the first device of the name, the second for the second,
-    ///    and so on. That pairs a loopMIDI port, and on CoreMIDI a device that
-    ///    puts its source and its destination in entities of their own.
+    ///    devices whose entity has no port of the other direction and that the
+    ///    first rule leaves without a pair: the first for the first device of
+    ///    the name, the second for the second, and so on. That pairs a
+    ///    loopMIDI port, and on CoreMIDI a device that puts its source and its
+    ///    destination in entities of their own. A device that `devices`
+    ///    doesn't hold has no place among them, so this rule pairs it with
+    ///    nothing.
     /// 3. WinMM's numbered names, `MIDIOUT2 (Keys)` for `MIDIIN2 (Keys)` and
     ///    back, which a multi-port device without an interface path has.
     ///
@@ -232,6 +241,10 @@ impl Device {
     /// In", pairs with nothing. On every system, a device whose two
     /// directions share neither an entity, a port nor a name pairs with
     /// nothing, apart from WinMM's numbered names.
+    ///
+    /// Open: a device keeps the entity that the list read with it, so an
+    /// open device whose entity gains or loses ports pairs as the entity was
+    /// when the device opened.
     ///
     /// Open: a loopback bus, such as a loopMIDI port, an IAC bus or ALSA's
     /// Midi Through, pairs with itself. With one bus each way between a DAW
@@ -256,65 +269,46 @@ impl Device {
     /// }
     /// ```
     pub fn pair_among<'a>(&self, devices: &'a [Device]) -> Option<&'a Device> {
-        if let Some(entity) = self.entity
-            && let Some((last, last_index)) =
-                self.entity_mates(devices).max_by_key(|&(_, index)| index)
-        {
-            // The port at the same index, or for a port past the other
-            // direction's last, that last port.
-            let same_index = self
-                .entity_mates(devices)
-                .find(|&(_, index)| index == entity.index);
-            return same_index
-                .map(|(mate, _)| mate)
-                .or((last_index < entity.index).then_some(last));
-        }
         let other = self.direction.other();
         let others = || {
             devices
                 .iter()
                 .filter(move |device| device.direction == other)
         };
+        if let Some(entity) = self.entity
+            && let Some(last) = entity.others.checked_sub(1)
+        {
+            let partner = entity.index.min(last);
+            return others().find(|device| {
+                device
+                    .entity
+                    .is_some_and(|mate| mate.id == entity.id && mate.index == partner)
+            });
+        }
         if let Some(id) = self.id.other_direction()
             && let Some(same_port) = others().find(|device| device.id == id)
         {
             return Some(same_port);
         }
-        // Only the devices that neither their entity nor the first rule
-        // pairs, in each direction, so that none takes another device's own
-        // port.
+        // Only the devices that neither an entity nor the first rule pairs,
+        // in each direction, so that none takes another device's own port.
         let paired = |device: &Device| {
             let same_port = device.id.other_direction();
-            device.entity_mates(devices).next().is_some()
+            device.entity.is_some_and(|entity| entity.others > 0)
                 || same_port.is_some_and(|id| devices.iter().any(|listed| listed.id == id))
         };
         let named_alike = |device: &&Device| device.name == self.name && !paired(device);
-        let place = devices
+        if let Some(place) = devices
             .iter()
             .filter(|device| device.direction == self.direction)
             .filter(named_alike)
             .position(|device| device.id == self.id)
-            .unwrap_or(0);
-        if let Some(same_name) = others().filter(named_alike).nth(place) {
+            && let Some(same_name) = others().filter(named_alike).nth(place)
+        {
             return Some(same_name);
         }
         let numbered = numbered_counterpart(&self.name)?;
         others().find(|device| device.name == numbered)
-    }
-
-    /// Returns the devices of the other direction in `devices` that share
-    /// this device's entity, each with its index in the entity.
-    fn entity_mates<'a>(
-        &self,
-        devices: &'a [Device],
-    ) -> impl Iterator<Item = (&'a Device, usize)> + use<'a> {
-        let (entity, other) = (self.entity, self.direction.other());
-        devices.iter().filter_map(move |device| {
-            let mate = device
-                .entity
-                .filter(|mate| entity.is_some_and(|entity| entity.id == mate.id))?;
-            (device.direction == other).then_some((device, mate.index))
-        })
     }
 }
 

@@ -16,9 +16,15 @@ fn device(direction: Direction, name: &str, key: &str, place: usize) -> Device {
 }
 
 /// Returns a device of CoreMIDI's named `name`, keyed by its endpoint's own
-/// `key`, at `index` in the entity whose id is `entity`.
-fn in_entity(direction: Direction, name: &str, key: &str, entity: i32, index: usize) -> Device {
-    device(direction, name, key, 0).with_entity(Some(Entity { id: entity, index }))
+/// `key`, in `entity`.
+fn in_entity(direction: Direction, name: &str, key: &str, entity: Entity) -> Device {
+    device(direction, name, key, 0).with_entity(Some(entity))
+}
+
+/// Returns the entity whose id is `id`, for an endpoint at `index`, with
+/// `others` endpoints of the other direction.
+fn at(id: i32, index: usize, others: usize) -> Entity {
+    Entity { id, index, others }
 }
 
 /// Returns the id of each of `devices` with the id of the device that it
@@ -113,8 +119,8 @@ fn an_input_pairs_with_its_own_port_first_then_a_name_then_winmms_numbers() {
 #[test]
 fn a_source_and_a_destination_named_by_direction_pair_by_their_entity() {
     let devices = [
-        in_entity(Input, "Keys In", "keys-in", 1, 0),
-        in_entity(Output, "Keys Out", "keys-out", 1, 0),
+        in_entity(Input, "Keys In", "keys-in", at(1, 0, 1)),
+        in_entity(Output, "Keys Out", "keys-out", at(1, 0, 1)),
     ];
     assert_eq!(
         pairs(&devices),
@@ -134,10 +140,10 @@ fn two_devices_of_one_name_pair_each_with_its_own_ports() {
     // Two keyboards of one name, whose destinations CoreMIDI lists in the
     // other order from their sources.
     let devices = [
-        in_entity(Input, "Keys", "a-in", 1, 0),
-        in_entity(Input, "Keys", "b-in", 2, 0),
-        in_entity(Output, "Keys", "b-out", 2, 0),
-        in_entity(Output, "Keys", "a-out", 1, 0),
+        in_entity(Input, "Keys", "a-in", at(1, 0, 1)),
+        in_entity(Input, "Keys", "b-in", at(2, 0, 1)),
+        in_entity(Output, "Keys", "b-out", at(2, 0, 1)),
+        in_entity(Output, "Keys", "a-out", at(1, 0, 1)),
     ];
     assert_eq!(
         pairs(&devices),
@@ -159,10 +165,10 @@ fn an_entity_of_two_sources_and_two_destinations_pairs_them_by_index() {
     // The ports share one name, and the destinations are listed in the other
     // order from the sources, so only the index pairs them.
     let devices = [
-        in_entity(Input, "Hub", "hub-in-0", 7, 0),
-        in_entity(Input, "Hub", "hub-in-1", 7, 1),
-        in_entity(Output, "Hub", "hub-out-1", 7, 1),
-        in_entity(Output, "Hub", "hub-out-0", 7, 0),
+        in_entity(Input, "Hub", "hub-in-0", at(7, 0, 2)),
+        in_entity(Input, "Hub", "hub-in-1", at(7, 1, 2)),
+        in_entity(Output, "Hub", "hub-out-1", at(7, 1, 2)),
+        in_entity(Output, "Hub", "hub-out-0", at(7, 0, 2)),
     ];
     assert_eq!(
         pairs(&devices),
@@ -179,15 +185,15 @@ fn an_entity_of_two_sources_and_two_destinations_pairs_them_by_index() {
 fn an_uneven_entitys_extra_ports_pair_with_its_last_port_the_other_way() {
     let devices = [
         // Three sources and two destinations.
-        in_entity(Input, "Pads", "pads-in-0", 3, 0),
-        in_entity(Input, "Pads", "pads-in-1", 3, 1),
-        in_entity(Input, "Pads", "pads-in-2", 3, 2),
-        in_entity(Output, "Pads", "pads-out-0", 3, 0),
-        in_entity(Output, "Pads", "pads-out-1", 3, 1),
+        in_entity(Input, "Pads", "pads-in-0", at(3, 0, 2)),
+        in_entity(Input, "Pads", "pads-in-1", at(3, 1, 2)),
+        in_entity(Input, "Pads", "pads-in-2", at(3, 2, 2)),
+        in_entity(Output, "Pads", "pads-out-0", at(3, 0, 3)),
+        in_entity(Output, "Pads", "pads-out-1", at(3, 1, 3)),
         // One source and two destinations.
-        in_entity(Input, "Drums", "drums-in-0", 4, 0),
-        in_entity(Output, "Drums", "drums-out-0", 4, 0),
-        in_entity(Output, "Drums", "drums-out-1", 4, 1),
+        in_entity(Input, "Drums", "drums-in-0", at(4, 0, 2)),
+        in_entity(Output, "Drums", "drums-out-0", at(4, 0, 1)),
+        in_entity(Output, "Drums", "drums-out-1", at(4, 1, 1)),
     ];
     assert_eq!(
         pairs(&devices),
@@ -208,24 +214,44 @@ fn an_uneven_entitys_extra_ports_pair_with_its_last_port_the_other_way() {
 fn a_port_whose_entity_has_no_port_the_other_way_pairs_by_its_name() {
     // A source and a destination, each in an entity of its own.
     let devices = [
-        in_entity(Input, "Synth", "synth-in", 5, 0),
-        in_entity(Output, "Synth", "synth-out", 6, 0),
+        in_entity(Input, "Synth", "synth-in", at(5, 0, 0)),
+        in_entity(Output, "Synth", "synth-out", at(6, 0, 0)),
     ];
     assert_eq!(devices[0].pair_among(&devices), Some(&devices[1]));
     assert_eq!(devices[1].pair_among(&devices), Some(&devices[0]));
 }
 
 #[test]
-fn a_port_whose_entity_has_a_port_the_other_way_pairs_with_no_other_device() {
-    // An entity whose destination at the source's index isn't listed, beside
-    // another device's destination of the source's name.
+fn a_port_whose_partner_is_missing_below_the_others_pairs_with_no_other_device() {
+    // An entity whose destination at the source's index isn't listed, such
+    // as one offline, beside another device's destination of the source's
+    // name.
     let devices = [
-        in_entity(Input, "Pads", "pads-in-0", 8, 0),
-        in_entity(Output, "Pads", "pads-out-1", 8, 1),
-        in_entity(Output, "Pads", "other-out", 9, 0),
+        in_entity(Input, "Pads", "pads-in-0", at(8, 0, 2)),
+        in_entity(Output, "Pads", "pads-out-1", at(8, 1, 1)),
+        in_entity(Output, "Pads", "other-out", at(9, 0, 0)),
     ];
     assert_eq!(devices[0].pair_among(&devices), None);
     assert_eq!(devices[2].pair_among(&devices), None, "and back");
+}
+
+#[test]
+fn a_port_whose_partner_is_missing_above_the_others_pairs_with_nothing() {
+    // An entity of two sources and two destinations, whose second
+    // destination isn't listed, so the second source isn't past the last.
+    let devices = [
+        in_entity(Input, "Hub", "hub-in-0", at(7, 0, 2)),
+        in_entity(Input, "Hub", "hub-in-1", at(7, 1, 2)),
+        in_entity(Output, "Hub", "hub-out-0", at(7, 0, 2)),
+    ];
+    assert_eq!(
+        pairs(&devices),
+        [
+            ("in:hub-in-0#0", Some("out:hub-out-0#0")),
+            ("in:hub-in-1#0", None),
+            ("out:hub-out-0#0", Some("in:hub-in-0#0")),
+        ]
+    );
 }
 
 #[test]
@@ -233,8 +259,8 @@ fn a_virtual_endpoint_keeps_the_rules_by_port_and_name() {
     let devices = [
         // An app's virtual source, listed before a device of its name.
         device(Input, "Echo", "virtual:Echo", 0),
-        in_entity(Input, "Echo", "echo-in", 1, 0),
-        in_entity(Output, "Echo", "echo-out", 1, 0),
+        in_entity(Input, "Echo", "echo-in", at(1, 0, 1)),
+        in_entity(Output, "Echo", "echo-out", at(1, 0, 1)),
         // An app's virtual source and destination of one name, which share
         // a key.
         device(Input, "Loop", "virtual:Loop", 0),
@@ -242,7 +268,7 @@ fn a_virtual_endpoint_keeps_the_rules_by_port_and_name() {
         // An app's virtual source, and a device's destination of its name,
         // whose entity has no source.
         device(Input, "Solo", "virtual:Solo", 0),
-        in_entity(Output, "Solo", "solo-out", 2, 0),
+        in_entity(Output, "Solo", "solo-out", at(2, 0, 0)),
     ];
     assert_eq!(
         pairs(&devices),
@@ -256,6 +282,20 @@ fn a_virtual_endpoint_keeps_the_rules_by_port_and_name() {
             ("out:solo-out#0", Some("in:virtual:Solo#0")),
         ]
     );
+}
+
+#[test]
+fn an_input_that_the_list_doesnt_hold_pairs_by_no_name() {
+    // An input that left the list, beside an output of its name and an
+    // output that it shares a port with.
+    let gone = device(Input, "Keys", "keys-in", 0);
+    let ported = device(Input, "Pads", "usb-1", 0);
+    let devices = [
+        device(Output, "Keys", "keys-out", 0),
+        device(Output, "Pads", "usb-1", 0),
+    ];
+    assert_eq!(gone.pair_among(&devices), None);
+    assert_eq!(ported.pair_among(&devices), Some(&devices[1]));
 }
 
 #[test]
