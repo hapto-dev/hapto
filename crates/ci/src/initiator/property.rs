@@ -29,12 +29,12 @@ pub(super) const DATA_CAP: usize = 1 << 20;
 /// # Examples
 ///
 /// ```
-/// use hapto_ci::Request;
+/// use hapto_ci::PropertyRequest;
 ///
-/// assert_ne!(Request::Get, Request::Set);
+/// assert_ne!(PropertyRequest::Get, PropertyRequest::Set);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Request {
+pub enum PropertyRequest {
     /// Inquiry: Get Property Data.
     Get,
     /// Inquiry: Set Property Data.
@@ -43,13 +43,13 @@ pub enum Request {
     Subscription,
 }
 
-impl Request {
+impl PropertyRequest {
     /// Returns the Sub-ID#2 of the inquiry.
     const fn sub_id(self) -> u8 {
         match self {
-            Request::Get => sub::PROPERTY_GET,
-            Request::Set => sub::PROPERTY_SET,
-            Request::Subscription => sub::SUBSCRIPTION,
+            PropertyRequest::Get => sub::PROPERTY_GET,
+            PropertyRequest::Set => sub::PROPERTY_SET,
+            PropertyRequest::Subscription => sub::SUBSCRIPTION,
         }
     }
 }
@@ -59,22 +59,35 @@ impl Request {
 ///
 /// # Examples
 ///
+/// A device's reply to a Get, as the initiator hands it out:
+///
 /// ```
 /// use hapto_ci::property::{Header, status};
-/// use hapto_ci::{Muid, PropertyReply, Request};
+/// use hapto_ci::{Address, Body, Categories, Discovery, Identity, Initiator, Message, Muid, PropertyChunk, PropertyEvent, PropertyRequest};
 ///
-/// let reply = PropertyReply { device: Muid::from_random(1), request: 0, kind: Request::Get, header: Header::reply(status::OK), data: b"[]".to_vec() };
+/// let me = Discovery { identity: Identity::default(), categories: Categories::PROPERTY_EXCHANGE, max_sysex: 4096, output_path: 0 };
+/// let mut initiator = Initiator::new(me, 1)?;
+/// let device = Muid::from_random(2);
+/// let request = initiator.get(0, device, &Header::request("DeviceInfo"), &mut |_, _: &[u8]| {})?;
+/// let chunk = PropertyChunk { request, header: br#"{"status":200}"#, chunks: 1, chunk: 1, data: b"{}" };
+/// let mut bytes = Vec::new();
+/// Message::new(0, Address::FunctionBlock, device, initiator.muid(), Body::PropertyGetReply(chunk)).write(&mut bytes)?;
+/// initiator.receive(0, &bytes, &mut |_, _: &[u8]| {});
+/// let Some(PropertyEvent::Reply(reply)) = initiator.property_events().next() else { return Err("no reply".into()) };
+/// assert_eq!((reply.kind, reply.data.as_slice()), (PropertyRequest::Get, &b"{}"[..]));
 /// assert!(reply.succeeded());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct PropertyReply {
     /// The device's MUID.
     pub device: Muid,
     /// The request id that the message carried.
     pub request: u8,
-    /// What the request asked for, or [`Request::Subscription`] for an
+    /// What the request asked for, or [`PropertyRequest::Subscription`] for an
     /// update.
-    pub kind: Request,
+    pub kind: PropertyRequest,
     /// The message's header.
     pub header: Header,
     /// The message's data, decoded as its header's `mutualEncoding` says.
@@ -95,13 +108,13 @@ impl PropertyReply {
 /// # Examples
 ///
 /// ```
-/// use hapto_ci::Failure;
+/// use hapto_ci::PropertyFailure;
 ///
-/// assert_eq!(Failure::Timeout.to_string(), "no reply came in time");
+/// assert_eq!(PropertyFailure::Timeout.to_string(), "no reply came in time");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Failure {
+pub enum PropertyFailure {
     /// No reply or next chunk came within three seconds and the waits that
     /// the device asked for.
     Timeout,
@@ -121,16 +134,18 @@ pub enum Failure {
     Data(DataError),
 }
 
-impl fmt::Display for Failure {
+impl core::error::Error for PropertyFailure {}
+
+impl fmt::Display for PropertyFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Failure::Timeout => f.write_str("no reply came in time"),
-            Failure::Ended => f.write_str("the transaction ended"),
-            Failure::Nak(code) => write!(f, "a NAK with status {code:#04X}"),
-            Failure::OutOfSequence => f.write_str("a chunk came out of order"),
-            Failure::Incomplete => f.write_str("the data ended early"),
-            Failure::Header(error) => error.fmt(f),
-            Failure::Data(error) => error.fmt(f),
+            PropertyFailure::Timeout => f.write_str("no reply came in time"),
+            PropertyFailure::Ended => f.write_str("the transaction ended"),
+            PropertyFailure::Nak(code) => write!(f, "a NAK with status {code:#04X}"),
+            PropertyFailure::OutOfSequence => f.write_str("a chunk came out of order"),
+            PropertyFailure::Incomplete => f.write_str("the data ended early"),
+            PropertyFailure::Header(error) => error.fmt(f),
+            PropertyFailure::Data(error) => error.fmt(f),
         }
     }
 }
@@ -141,9 +156,9 @@ impl fmt::Display for Failure {
 /// # Examples
 ///
 /// ```
-/// use hapto_ci::{Failure, Muid, PropertyEvent, Request};
+/// use hapto_ci::{PropertyFailure, Muid, PropertyEvent, PropertyRequest};
 ///
-/// let event = PropertyEvent::Failed { device: Muid::from_random(1), request: 3, kind: Request::Get, failure: Failure::Timeout };
+/// let event = PropertyEvent::Failed { device: Muid::from_random(1), request: 3, kind: PropertyRequest::Get, failure: PropertyFailure::Timeout };
 /// assert!(matches!(event, PropertyEvent::Failed { request: 3, .. }));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -169,9 +184,9 @@ pub enum PropertyEvent {
         /// The request id.
         request: u8,
         /// What the request asked for.
-        kind: Request,
+        kind: PropertyRequest,
         /// Why.
-        failure: Failure,
+        failure: PropertyFailure,
     },
 }
 
@@ -219,7 +234,7 @@ impl core::error::Error for PropertyError {}
 struct Pending {
     device: Muid,
     request: u8,
-    kind: Request,
+    kind: PropertyRequest,
     /// The reply's chunks so far.
     assembly: Option<Assembly>,
     deadline: Duration,
@@ -269,7 +284,7 @@ impl State {
         self.pending.retain(|pending| {
             let keep = pending.device != device;
             if !keep {
-                events.push(failed(pending, Failure::Ended));
+                events.push(failed(pending, PropertyFailure::Ended));
             }
             keep
         });
@@ -283,7 +298,7 @@ impl State {
         events.extend(
             self.pending
                 .drain(..)
-                .map(|pending| failed(&pending, Failure::Ended)),
+                .map(|pending| failed(&pending, PropertyFailure::Ended)),
         );
         self.incoming.clear();
         self.theirs.clear();
@@ -291,7 +306,7 @@ impl State {
 }
 
 /// Returns the event of a request that failed.
-fn failed(pending: &Pending, failure: Failure) -> PropertyEvent {
+fn failed(pending: &Pending, failure: PropertyFailure) -> PropertyEvent {
     PropertyEvent::Failed {
         device: pending.device,
         request: pending.request,
@@ -358,7 +373,7 @@ impl Initiator {
         header: &Header,
         out: &mut impl FnMut(u8, &[u8]),
     ) -> Result<u8, PropertyError> {
-        self.request(group, device, Request::Get, header, &[], out)
+        self.request(group, device, PropertyRequest::Get, header, &[], out)
     }
 
     /// Sends a Set with `header` and `data` to `device` on `group`, in
@@ -382,7 +397,7 @@ impl Initiator {
         out: &mut impl FnMut(u8, &[u8]),
     ) -> Result<u8, PropertyError> {
         let encoded = header.mutual_encoding.unwrap_or_default().encode(data);
-        self.request(group, device, Request::Set, header, &encoded, out)
+        self.request(group, device, PropertyRequest::Set, header, &encoded, out)
     }
 
     /// Starts a subscription to the resource that `header` names on
@@ -407,7 +422,14 @@ impl Initiator {
     ) -> Result<u8, PropertyError> {
         let mut start = header.clone();
         start.command = Some(Command::Start);
-        self.request(group, device, Request::Subscription, &start, &[], out)
+        self.request(
+            group,
+            device,
+            PropertyRequest::Subscription,
+            &start,
+            &[],
+            out,
+        )
     }
 
     /// Ends the subscription `subscribe_id` on `device`, and returns the
@@ -427,7 +449,7 @@ impl Initiator {
     ) -> Result<u8, PropertyError> {
         let mut end = Header::subscription(Command::End);
         end.subscribe_id = Some(subscribe_id.into());
-        self.request(group, device, Request::Subscription, &end, &[], out)
+        self.request(group, device, PropertyRequest::Subscription, &end, &[], out)
     }
 
     /// Sets the time, as a duration since any fixed start, which Property
@@ -447,7 +469,7 @@ impl Initiator {
     }
 
     /// Ends each request whose reply hasn't come in time, with a NAK that
-    /// says so to the device, and a [`Failure::Timeout`].
+    /// says so to the device, and a [`PropertyFailure::Timeout`].
     ///
     /// A host calls it once a tick, after [`Initiator::set_time`].
     ///
@@ -456,7 +478,7 @@ impl Initiator {
     /// ```
     /// use core::time::Duration;
     /// use hapto_ci::property::Header;
-    /// use hapto_ci::{Categories, Discovery, Failure, Identity, Initiator, Muid, PropertyEvent};
+    /// use hapto_ci::{Categories, Discovery, PropertyFailure, Identity, Initiator, Muid, PropertyEvent};
     ///
     /// let me = Discovery { identity: Identity::default(), categories: Categories::PROPERTY_EXCHANGE, max_sysex: 4096, output_path: 0 };
     /// let mut initiator = Initiator::new(me, 1)?;
@@ -465,7 +487,7 @@ impl Initiator {
     /// let mut sent = 0;
     /// initiator.tick(&mut |_, _: &[u8]| sent += 1);
     /// assert_eq!(sent, 1);
-    /// assert!(matches!(initiator.property_events().next(), Some(PropertyEvent::Failed { failure: Failure::Timeout, .. })));
+    /// assert!(matches!(initiator.property_events().next(), Some(PropertyEvent::Failed { failure: PropertyFailure::Timeout, .. })));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
@@ -476,7 +498,7 @@ impl Initiator {
         self.property.pending.retain(|pending| {
             let alive = pending.deadline > now;
             if !alive {
-                events.push(failed(pending, Failure::Timeout));
+                events.push(failed(pending, PropertyFailure::Timeout));
                 let last = pending
                     .assembly
                     .as_ref()
@@ -524,7 +546,7 @@ impl Initiator {
         &mut self,
         group: u8,
         device: Muid,
-        kind: Request,
+        kind: PropertyRequest,
         header: &Header,
         data: &[u8],
         out: &mut impl FnMut(u8, &[u8]),
@@ -560,9 +582,9 @@ impl Initiator {
             Chunks::new(request, &line, data, theirs_max).map_err(|_| PropertyError::TooLong)?;
         for chunk in chunks {
             let body = match kind {
-                Request::Get => Body::PropertyGet(chunk),
-                Request::Set => Body::PropertySet(chunk),
-                Request::Subscription => Body::Subscription(chunk),
+                PropertyRequest::Get => Body::PropertyGet(chunk),
+                PropertyRequest::Set => Body::PropertySet(chunk),
+                PropertyRequest::Subscription => Body::Subscription(chunk),
             };
             // A chunk that fits the device's largest SysEx fits the wire.
             let _ = self.send(group, Address::FunctionBlock, device, body, out);

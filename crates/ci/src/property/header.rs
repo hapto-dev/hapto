@@ -21,6 +21,7 @@ use super::Encoding;
 /// assert_eq!(Command::from_name("end"), Some(Command::End));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Command {
     /// The initiator starts a subscription to a resource.
     Start,

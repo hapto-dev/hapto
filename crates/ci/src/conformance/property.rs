@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::{Outcome, Port, Received, Suite, read};
 use crate::property::assembly::{Assembly, Step};
 use crate::property::{Chunks, Command, Header, status};
-use crate::{Address, Body, Message, Muid, PropertyCapabilities, PropertyChunk, Request};
+use crate::{Address, Body, Message, Muid, PropertyCapabilities, PropertyChunk, PropertyRequest};
 
 mod schema;
 
@@ -277,7 +277,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             None => Outcome::Skipped("DeviceInfo didn't come back".into()),
             Some(data) => {
                 let set = Header::request("DeviceInfo");
-                let asked = self.ask_with(watch, Request::Set, &set, data, LARGE);
+                let asked = self.ask_with(watch, PropertyRequest::Set, &set, data, LARGE);
                 match asked.status() {
                     None => Outcome::Failed("no reply came back".into()),
                     Some(code) if status::is_success(code) => {
@@ -307,7 +307,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             Some(resource) => {
                 let mut start = Header::request(resource);
                 start.command = Some(Command::Start);
-                let asked = self.ask_with(watch, Request::Subscription, &start, &[], LARGE);
+                let asked = self.ask_with(watch, PropertyRequest::Subscription, &start, &[], LARGE);
                 match asked.reply {
                     None => Outcome::Failed("no reply to the start came back".into()),
                     Some((header, _)) if header.status != Some(status::OK) => {
@@ -333,7 +333,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         };
         let mut end = Header::subscription(Command::End);
         end.subscribe_id = Some(id);
-        let asked = self.ask_with(watch, Request::Subscription, &end, &[], LARGE);
+        let asked = self.ask_with(watch, PropertyRequest::Subscription, &end, &[], LARGE);
         match asked.status() {
             None => Outcome::Failed("no reply to the end came back".into()),
             Some(code) if status::is_success(code) => Outcome::Passed,
@@ -354,7 +354,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
 
     /// Sends a Get with `header`, and returns the reply as it came.
     fn ask(&mut self, watch: &mut Watch, header: &Header, max_sysex: usize) -> Asked {
-        self.ask_with(watch, Request::Get, header, &[], max_sysex)
+        self.ask_with(watch, PropertyRequest::Get, header, &[], max_sysex)
     }
 
     /// Sends a request of one chunk with `header` and `data`, joins the
@@ -364,7 +364,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     fn ask_with(
         &mut self,
         watch: &mut Watch,
-        kind: Request,
+        kind: PropertyRequest,
         header: &Header,
         data: &[u8],
         max_sysex: usize,
@@ -374,9 +374,9 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         let mut line = Vec::new();
         header.write(&mut line);
         let body = |chunk| match kind {
-            Request::Get => Body::PropertyGet(chunk),
-            Request::Set => Body::PropertySet(chunk),
-            Request::Subscription => Body::Subscription(chunk),
+            PropertyRequest::Get => Body::PropertyGet(chunk),
+            PropertyRequest::Set => Body::PropertySet(chunk),
+            PropertyRequest::Subscription => Body::Subscription(chunk),
         };
         // Each reply's Sub-ID#2 follows its inquiry's.
         let reply_to = body(PropertyChunk::default()).sub_id().saturating_add(1);

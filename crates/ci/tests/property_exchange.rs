@@ -34,8 +34,8 @@ use common::rig::{Rig, TestDevice, identity, read};
 use common::{PIANO, daw};
 use hapto_ci::property::{CHUNK_OVERHEAD, Command, DataError, Encoding, Header, status};
 use hapto_ci::{
-    Acknowledgement, Address, Body, Categories, Failure, Message, Muid, PropertyCapabilities,
-    PropertyChunk, PropertyError, PropertyEvent, Request, ack, nak,
+    Acknowledgement, Address, Body, Categories, Message, Muid, PropertyCapabilities, PropertyChunk,
+    PropertyError, PropertyEvent, PropertyFailure, PropertyRequest, ack, nak,
 };
 use serde_json::{Value, json};
 
@@ -258,7 +258,7 @@ fn the_initiator_joins_chunks_whose_count_comes_only_with_the_last() {
         serde_json::from_slice::<Value>(&reply.data).expect("JSON"),
         json!([{"a": 1}, {"b": 2}])
     );
-    assert_eq!((reply.request, reply.kind), (request, Request::Get));
+    assert_eq!((reply.request, reply.kind), (request, PropertyRequest::Get));
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn a_reply_that_ends_early_or_out_of_order_fails() {
     assert!(matches!(
         link.events().as_slice(),
         [PropertyEvent::Failed {
-            failure: Failure::Incomplete,
+            failure: PropertyFailure::Incomplete,
             ..
         }]
     ));
@@ -306,7 +306,7 @@ fn a_reply_that_ends_early_or_out_of_order_fails() {
     assert!(matches!(
         link.events().as_slice(),
         [PropertyEvent::Failed {
-            failure: Failure::OutOfSequence,
+            failure: PropertyFailure::OutOfSequence,
             ..
         }]
     ));
@@ -465,7 +465,7 @@ fn zlib_with_mcoded7_carries_a_get_and_the_initiator_caps_what_it_inflates() {
     assert!(matches!(
         link.events().as_slice(),
         [PropertyEvent::Failed {
-            failure: Failure::Data(DataError::TooLarge),
+            failure: PropertyFailure::Data(DataError::TooLarge),
             ..
         }]
     ));
@@ -578,8 +578,8 @@ fn a_request_without_a_reply_ends_after_three_seconds_and_the_device_hears() {
     assert!(matches!(
         link.events().as_slice(),
         [PropertyEvent::Failed {
-            failure: Failure::Timeout,
-            kind: Request::Get,
+            failure: PropertyFailure::Timeout,
+            kind: PropertyRequest::Get,
             ..
         }]
     ));
@@ -597,7 +597,7 @@ fn a_subscription_to_channel_list_follows_a_profile_turned_off_until_it_ends() {
     let reply = link.reply();
     assert_eq!(
         (reply.kind, reply.header.status),
-        (Request::Subscription, Some(status::OK))
+        (PropertyRequest::Subscription, Some(status::OK))
     );
     let id = reply.header.subscribe_id.expect("a subscription id");
     assert!(
@@ -777,8 +777,8 @@ fn an_invalidate_muid_ends_the_initiator_s_requests_to_the_device() {
         [PropertyEvent::Failed {
             device,
             request,
-            kind: Request::Get,
-            failure: Failure::Ended
+            kind: PropertyRequest::Get,
+            failure: PropertyFailure::Ended
         }]
     );
 }
@@ -802,7 +802,7 @@ fn a_nak_or_a_notify_from_the_device_ends_a_request() {
     assert!(matches!(
         link.events().as_slice(),
         [PropertyEvent::Failed {
-            failure: Failure::Ended,
+            failure: PropertyFailure::Ended,
             ..
         }]
     ));
@@ -824,7 +824,7 @@ fn a_nak_or_a_notify_from_the_device_ends_a_request() {
     assert!(matches!(
         link.events().as_slice(),
         [PropertyEvent::Failed {
-            failure: Failure::Ended,
+            failure: PropertyFailure::Ended,
             ..
         }]
     ));
@@ -947,7 +947,7 @@ fn an_ack_of_another_branch_gives_a_request_no_longer() {
     assert!(matches!(
         link.events().as_slice(),
         [PropertyEvent::Failed {
-            failure: Failure::Timeout,
+            failure: PropertyFailure::Timeout,
             ..
         }]
     ));
@@ -966,7 +966,7 @@ fn the_initiator_caps_data_that_comes_as_it_is_too() {
     assert!(matches!(
         link.events().as_slice(),
         [PropertyEvent::Failed {
-            failure: Failure::Data(DataError::TooLarge),
+            failure: PropertyFailure::Data(DataError::TooLarge),
             ..
         }]
     ));

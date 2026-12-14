@@ -2310,7 +2310,7 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/responder/property/resources.rs`: module, `resource_list`, `device_info`, `channel_list`
 - `crates/ci/src/responder/property/set.rs`: module, `Responder::set`, `Responder::take_inbound`, `Responder::expire_sets`, `set_refusal`
 - `crates/ci/src/responder/property/subscriptions.rs`: module, `Responder::start_subscription`, `Responder::end_subscription`, `Responder::follow_channel_list`, `Responder::notify_subscribers`
-- `crates/ci/src/initiator/property.rs`: module, `Initiator::get`, `Initiator::set`, `Initiator::subscribe`, `Initiator::end_subscription`, `Initiator::set_time`, `Initiator::tick`, `Initiator::property_events`, `PropertyEvent`, `PropertyReply`, `Failure`, `PropertyError`, `Request`
+- `crates/ci/src/initiator/property.rs`: module, `Initiator::get`, `Initiator::set`, `Initiator::subscribe`, `Initiator::end_subscription`, `Initiator::set_time`, `Initiator::tick`, `Initiator::property_events`, `PropertyEvent`, `PropertyReply`, `PropertyFailure`, `PropertyError`, `PropertyRequest`
 - `crates/ci/src/initiator/property/receive.rs`: module, `Initiator::replied`, `Initiator::updated`, `reply_event`
 - `crates/ci/src/conformance/property.rs`: module, `Suite::properties`, `Suite::ask_with`, `header_rules`
 - `crates/ci/src/conformance/property/schema.rs`: module, `resource_list`, `device_info`, `channel_list`

@@ -138,7 +138,9 @@ pub use identity::{Categories, Identity};
 pub use initiator::{Discovered, Initiator};
 #[cfg(feature = "pe")]
 #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
-pub use initiator::{Failure, PropertyError, PropertyEvent, PropertyReply, Request};
+pub use initiator::{
+    PropertyError, PropertyEvent, PropertyFailure, PropertyReply, PropertyRequest,
+};
 pub use message::{Body, Discovery, Header, Message, ReadError, VERSION, WriteError};
 pub use muid::Muid;
 pub use process::{ReportKinds, report};

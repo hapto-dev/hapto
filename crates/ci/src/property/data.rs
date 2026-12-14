@@ -25,6 +25,7 @@ use super::mcoded7;
 /// # Ok::<(), hapto_ci::property::DataError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Encoding {
     /// As it is, which the data's bytes must already fit, as JSON's do.
     #[default]

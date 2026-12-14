@@ -5,7 +5,9 @@
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use super::{Failure, Incoming, PropertyEvent, PropertyReply, Request, TIMEOUT, failed};
+use super::{
+    Incoming, PropertyEvent, PropertyFailure, PropertyReply, PropertyRequest, TIMEOUT, failed,
+};
 use crate::initiator::Initiator;
 use crate::message::sub;
 use crate::property::assembly::{Assembly, Step};
@@ -30,10 +32,14 @@ impl Initiator {
                     capabilities,
                 });
             }
-            Body::PropertyGetReply(chunk) => self.replied(message, Request::Get, &chunk, out),
-            Body::PropertySetReply(chunk) => self.replied(message, Request::Set, &chunk, out),
+            Body::PropertyGetReply(chunk) => {
+                self.replied(message, PropertyRequest::Get, &chunk, out)
+            }
+            Body::PropertySetReply(chunk) => {
+                self.replied(message, PropertyRequest::Set, &chunk, out)
+            }
             Body::SubscriptionReply(chunk) => {
-                self.replied(message, Request::Subscription, &chunk, out);
+                self.replied(message, PropertyRequest::Subscription, &chunk, out);
             }
             Body::Subscription(chunk) => self.updated(message, &chunk, out),
             Body::Notify(chunk) => self.notified(device, &chunk),
@@ -56,7 +62,7 @@ impl Initiator {
     pub(super) fn replied(
         &mut self,
         message: &Message<'_>,
-        kind: Request,
+        kind: PropertyRequest,
         chunk: &PropertyChunk<'_>,
         out: &mut impl FnMut(u8, &[u8]),
     ) {
@@ -88,7 +94,7 @@ impl Initiator {
         let mut pending = self.property.pending.remove(index);
         let event = match (step, pending.assembly.take()) {
             (Step::Whole, Some(assembly)) => reply_event(device, chunk.request, kind, assembly),
-            (Step::Incomplete, _) => failed(&pending, Failure::Incomplete),
+            (Step::Incomplete, _) => failed(&pending, PropertyFailure::Incomplete),
             _ => {
                 let refusal = Acknowledgement {
                     original: message.body.sub_id(),
@@ -104,7 +110,7 @@ impl Initiator {
                     Body::Nak(refusal),
                     out,
                 );
-                failed(&pending, Failure::OutOfSequence)
+                failed(&pending, PropertyFailure::OutOfSequence)
             }
         };
         self.property.events.push(event);
@@ -190,7 +196,12 @@ impl Initiator {
         });
         let _ = self.send(message.group, Address::FunctionBlock, device, body, out);
         if step == Step::Whole {
-            let event = match reply_event(device, chunk.request, Request::Subscription, assembly) {
+            let event = match reply_event(
+                device,
+                chunk.request,
+                PropertyRequest::Subscription,
+                assembly,
+            ) {
                 PropertyEvent::Reply(update) => PropertyEvent::Update(update),
                 other => other,
             };
@@ -205,8 +216,8 @@ impl Initiator {
             return;
         };
         match header.status {
-            Some(144) => self.end_pending(device, chunk.request, None, Failure::Ended),
-            Some(408) => self.end_pending(device, chunk.request, None, Failure::Timeout),
+            Some(144) => self.end_pending(device, chunk.request, None, PropertyFailure::Ended),
+            Some(408) => self.end_pending(device, chunk.request, None, PropertyFailure::Timeout),
             Some(100) => self.wait_longer(device, chunk.request, TIMEOUT),
             _ => {}
         }
@@ -215,16 +226,16 @@ impl Initiator {
     /// Follows a device's NAK of one of the initiator's requests.
     pub(super) fn refused(&mut self, device: Muid, refusal: &Acknowledgement<'_>) {
         let kind = match refusal.original {
-            sub::PROPERTY_GET => Request::Get,
-            sub::PROPERTY_SET => Request::Set,
-            sub::SUBSCRIPTION => Request::Subscription,
+            sub::PROPERTY_GET => PropertyRequest::Get,
+            sub::PROPERTY_SET => PropertyRequest::Set,
+            sub::SUBSCRIPTION => PropertyRequest::Subscription,
             _ => return,
         };
         let failure = match refusal.status {
-            nak::TERMINATE => Failure::Ended,
-            nak::TIMEOUT => Failure::Timeout,
-            nak::OUT_OF_SEQUENCE => Failure::OutOfSequence,
-            code => Failure::Nak(code),
+            nak::TERMINATE => PropertyFailure::Ended,
+            nak::TIMEOUT => PropertyFailure::Timeout,
+            nak::OUT_OF_SEQUENCE => PropertyFailure::OutOfSequence,
+            code => PropertyFailure::Nak(code),
         };
         self.end_pending(device, refusal.details[0], Some(kind), failure);
     }
@@ -235,8 +246,8 @@ impl Initiator {
         &mut self,
         device: Muid,
         request: u8,
-        kind: Option<Request>,
-        failure: Failure,
+        kind: Option<PropertyRequest>,
+        failure: PropertyFailure,
     ) {
         let events = &mut self.property.events;
         self.property.pending.retain(|pending| {
@@ -262,7 +273,12 @@ impl Initiator {
 
 /// Returns the event of a whole reply: the reply, or why its header or its
 /// data can't be read.
-fn reply_event(device: Muid, request: u8, kind: Request, assembly: Assembly) -> PropertyEvent {
+fn reply_event(
+    device: Muid,
+    request: u8,
+    kind: PropertyRequest,
+    assembly: Assembly,
+) -> PropertyEvent {
     let fail = |failure| PropertyEvent::Failed {
         device,
         request,
@@ -270,11 +286,11 @@ fn reply_event(device: Muid, request: u8, kind: Request, assembly: Assembly) -> 
         failure,
     };
     if assembly.too_large {
-        return fail(Failure::Data(DataError::TooLarge));
+        return fail(PropertyFailure::Data(DataError::TooLarge));
     }
     let header = match Header::read(&assembly.header) {
         Ok(header) => header,
-        Err(error) => return fail(Failure::Header(error)),
+        Err(error) => return fail(PropertyFailure::Header(error)),
     };
     let encoding = header.mutual_encoding.unwrap_or_default();
     match encoding.decode(&assembly.data, assembly.cap()) {
@@ -285,6 +301,6 @@ fn reply_event(device: Muid, request: u8, kind: Request, assembly: Assembly) -> 
             header,
             data,
         }),
-        Err(error) => fail(Failure::Data(error)),
+        Err(error) => fail(PropertyFailure::Data(error)),
     }
 }

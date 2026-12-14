@@ -9,7 +9,7 @@ use crate::{Address, Body, Categories, ConfigError, Discovery, Message, Muid, Wr
 mod property;
 
 #[cfg(feature = "pe")]
-pub use property::{Failure, PropertyError, PropertyEvent, PropertyReply, Request};
+pub use property::{PropertyError, PropertyEvent, PropertyFailure, PropertyReply, PropertyRequest};
 
 /// A device that replied to a Discovery, which [`Initiator::discovered`]
 /// lists.
