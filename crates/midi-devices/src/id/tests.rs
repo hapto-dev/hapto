@@ -285,17 +285,21 @@ fn a_virtual_endpoint_keeps_the_rules_by_port_and_name() {
 }
 
 #[test]
-fn an_input_that_the_list_doesnt_hold_pairs_by_no_name() {
-    // An input that left the list, beside an output of its name and an
-    // output that it shares a port with.
-    let gone = device(Input, "Keys", "keys-in", 0);
+fn an_input_that_the_list_doesnt_hold_pairs_only_by_its_port_or_winmms_number() {
+    // Three inputs that left the list: one beside an output of its name, one
+    // beside an output that it shares a port with, and one beside the output
+    // of WinMM's numbered name.
+    let named = device(Input, "Keys", "keys-in", 0);
     let ported = device(Input, "Pads", "usb-1", 0);
+    let numbered = device(Input, "MIDIIN2 (Drums)", "MIDIIN2 (Drums)", 0);
     let devices = [
         device(Output, "Keys", "keys-out", 0),
         device(Output, "Pads", "usb-1", 0),
+        device(Output, "MIDIOUT2 (Drums)", "MIDIOUT2 (Drums)", 0),
     ];
-    assert_eq!(gone.pair_among(&devices), None);
+    assert_eq!(named.pair_among(&devices), None);
     assert_eq!(ported.pair_among(&devices), Some(&devices[1]));
+    assert_eq!(numbered.pair_among(&devices), Some(&devices[2]));
 }
 
 #[test]

@@ -224,13 +224,13 @@ impl Device {
     ///    virtual endpoint of the same name, because each of a device's
     ///    endpoints is keyed by an id of its own.
     /// 2. A device of the other direction with the same name, among the
-    ///    devices whose entity has no port of the other direction and that the
-    ///    first rule leaves without a pair: the first for the first device of
-    ///    the name, the second for the second, and so on. That pairs a
-    ///    loopMIDI port, and on CoreMIDI a device that puts its source and its
-    ///    destination in entities of their own. A device that `devices`
-    ///    doesn't hold has no place among them, so this rule pairs it with
-    ///    nothing.
+    ///    devices that neither an entity nor the first rule pairs: the first
+    ///    for the first device of the name, the second for the second, and so
+    ///    on. That pairs a loopMIDI port, and on CoreMIDI a device that puts
+    ///    its source and its destination in entities of their own. A device
+    ///    that `devices` doesn't hold under its name, such as one that left
+    ///    or was renamed since it was read, has no place among them, so this
+    ///    rule pairs it with nothing.
     /// 3. WinMM's numbered names, `MIDIOUT2 (Keys)` for `MIDIIN2 (Keys)` and
     ///    back, which a multi-port device without an interface path has.
     ///
