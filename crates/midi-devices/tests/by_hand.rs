@@ -19,6 +19,11 @@
 //! `Default App Loopback (A)` and `Default App Loopback (B)`. These tests make
 //! no sound and need no person, so they can run on any machine that has the
 //! port.
+//!
+//! The endpoint test stands in for a DAW on another app's MIDI 2.0 endpoint,
+//! whose name is `HAPTO_ENDPOINT`, or `Hapto MIDI Probe` if that is unset. It
+//! prints the endpoint's UMP Stream notifications and the plugin's MIDI-CI
+//! replies, and checks that a Profile Inquiry lists a profile.
 
 use std::thread;
 use std::time::Duration;
@@ -614,4 +619,169 @@ fn a_device_unplugged_while_notes_go_out_closes_at_once_and_opens_again() {
     thread::sleep(Duration::from_millis(500));
     assert_eq!(writer.dropped(), dropped, "notes go out again");
     assert!(outputs.close(again.id()));
+}
+
+/// Returns a line for the UMP Stream message `words`, or `None` for any other
+/// message: the notifications that an endpoint sends, decoded, and the rest
+/// as words.
+fn stream_line(words: [u32; 4]) -> Option<String> {
+    let [first, second, third, fourth] = words;
+    if first >> 28 != 0xF {
+        return None;
+    }
+    let status = first >> 16 & 0x3FF;
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_be_bytes()).collect();
+    let text = |from: usize| -> String {
+        String::from_utf8_lossy(&bytes[from..])
+            .trim_end_matches('\0')
+            .to_owned()
+    };
+    Some(match status {
+        0x001 => format!(
+            "endpoint info: UMP {}.{}, {} function blocks{}, MIDI 2.0 {}, MIDI 1.0 {}",
+            first >> 8 & 0xFF,
+            first & 0xFF,
+            second >> 24 & 0x7F,
+            if second >> 31 == 1 { ", static" } else { "" },
+            second >> 9 & 1 == 1,
+            second >> 8 & 1 == 1,
+        ),
+        0x002 => format!(
+            "device identity: manufacturer {:06X}, family {:02X} {:02X}, model {:02X} {:02X}, \
+             revision {fourth:08X}",
+            second & 0x00FF_FFFF,
+            third >> 24,
+            third >> 16 & 0xFF,
+            third >> 8 & 0xFF,
+            third & 0xFF,
+        ),
+        0x003 => format!("name, part: {:?}", text(2)),
+        0x004 => format!("product instance id, part: {:?}", text(2)),
+        0x006 => format!(
+            "stream configuration: protocol {}, timestamps {}",
+            first >> 8 & 0xFF,
+            first & 0b11
+        ),
+        0x011 => format!(
+            "function block {}: active {}, direction {}, first group {}, {} groups, MIDI-CI \
+             version {}",
+            first >> 8 & 0x7F,
+            first >> 15 & 1 == 1,
+            first & 0b11,
+            (second >> 24) + 1,
+            second >> 16 & 0xFF,
+            second >> 8 & 0xFF,
+        ),
+        0x012 => format!(
+            "function block {} name, part: {:?}",
+            first >> 8 & 0xFF,
+            text(3)
+        ),
+        _ => format!("stream message {words:08X?}"),
+    })
+}
+
+#[test]
+#[ignore = "by hand: needs another app's MIDI 2.0 endpoint, such as the MIDI probe's, named in HAPTO_ENDPOINT"]
+fn another_apps_endpoint_declares_itself_and_lists_its_profiles() {
+    use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
+
+    let name = std::env::var("HAPTO_ENDPOINT").unwrap_or_else(|_| "Hapto MIDI Probe".to_owned());
+    // Through Windows MIDI Services on Windows, because WinMM carries no UMP
+    // Stream message.
+    let devices = if cfg!(windows) {
+        Devices::with_api(hapto_midi_devices::MidiApi::WindowsMidiServices)
+            .expect("Windows MIDI Services opens")
+    } else {
+        Devices::new()
+    };
+    let (mut ins, mut reader) = inputs(4096);
+    let (mut outs, mut writer) = outputs(4096);
+    open_both(&devices, &name, &mut ins, &mut outs);
+    assert_eq!(ins.devices().count(), 1, "{name} is listed as an input");
+    assert_eq!(outs.devices().count(), 1, "{name} is listed as an output");
+    let send = |writer: &mut hapto_midi_devices::OutputsWriter, events: &[Event]| {
+        writer.write(Instant::now(), 48_000.0, events);
+    };
+    // Every notification of an Endpoint Discovery and of every block.
+    send(
+        &mut writer,
+        &[
+            Event::new(0, [0xF000_0101, 0x1F, 0, 0]),
+            Event::new(0, [0xF010_FF03, 0, 0, 0]),
+        ],
+    );
+    let stream: Vec<String> = read_for(&mut reader, Duration::from_secs(1))
+        .into_iter()
+        .filter_map(|(_, event)| stream_line(event.words))
+        .collect();
+    for line in &stream {
+        println!("{line}");
+    }
+    assert!(
+        stream.iter().any(|line| line.starts_with("endpoint info")),
+        "{name} replies to an Endpoint Discovery"
+    );
+    // MIDI-CI: a Discovery, then a Profile Inquiry for the whole block.
+    let me = Muid::new(0x0012_3456).expect("28 bits");
+    let packets = |to: Muid, address: Address, body: Body<'_>| {
+        let mut bytes = Vec::new();
+        Message::new(0, address, me, to, body)
+            .write(&mut bytes)
+            .expect("a message");
+        let mut events = Vec::new();
+        SysEx7::packets(0, &bytes, |words| events.push(Event::new(0, words)));
+        events
+    };
+    let mut join = SysExJoin::with_room(4096);
+    let mut replies = |reader: &mut hapto_midi_devices::InputsReader| -> Vec<Vec<u8>> {
+        read_for(reader, Duration::from_secs(1))
+            .into_iter()
+            .filter_map(|(_, event)| join.push(&event).whole.map(|whole| whole.data().to_vec()))
+            .collect()
+    };
+    let discovery = Discovery {
+        identity: Identity::default(),
+        categories: Categories::PROFILES,
+        max_sysex: 4096,
+        output_path: 0,
+    };
+    send(
+        &mut writer,
+        &packets(
+            Muid::BROADCAST,
+            Address::FunctionBlock,
+            Body::Discovery(discovery),
+        ),
+    );
+    let mut found = None;
+    for bytes in replies(&mut reader) {
+        if let Ok(message) = Message::read(0, &bytes) {
+            println!("MIDI-CI: {message:?}");
+            if matches!(message.body, Body::DiscoveryReply { .. }) && message.destination == me {
+                found = Some(message.source);
+            }
+        }
+    }
+    let plugin = found.expect("a reply to the Discovery");
+    send(
+        &mut writer,
+        &packets(plugin, Address::FunctionBlock, Body::ProfileInquiry),
+    );
+    let mut profiles = 0;
+    for bytes in replies(&mut reader) {
+        if let Ok(message) = Message::read(0, &bytes)
+            && let Body::ProfileReply { enabled, disabled } = message.body
+        {
+            for profile in enabled.iter() {
+                println!("profile on at {:?}: {profile:?}", message.address);
+                profiles += 1;
+            }
+            for profile in disabled.iter() {
+                println!("profile off at {:?}: {profile:?}", message.address);
+                profiles += 1;
+            }
+        }
+    }
+    assert!(profiles > 0, "{name} lists a profile");
 }
