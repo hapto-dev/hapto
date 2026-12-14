@@ -220,17 +220,39 @@ impl Responder {
     /// never goes back, and a test with the time that it wants. A
     /// transaction counts its three seconds from the time last set, and
     /// [`Responder::tick`] ends one whose time is up. Until the first call
-    /// the time is zero, so nothing times out.
+    /// the time is zero, so nothing times out. A time before the last one
+    /// set is ignored, so a clock that goes back ends nothing early.
     ///
     /// # Examples
     ///
+    /// A Set whose second chunk never comes ends three seconds after its
+    /// first:
+    ///
     /// ```
     /// use core::time::Duration;
-    /// use hapto_ci::{Config, Identity, Responder};
+    /// use hapto_ci::{Address, Body, Config, Device, Identity, Message, Muid, Offer, ProfileChange, PropertyChunk, PropertyExchange, Responder, nak};
     ///
-    /// let mut responder = Responder::new(Config::new(Identity::default()), 1)?;
-    /// responder.set_time(Duration::from_millis(16));
-    /// # Ok::<(), hapto_ci::ConfigError>(())
+    /// struct Silent;
+    ///
+    /// impl Device for Silent {
+    ///     fn offers(&self, _: &mut Vec<Offer>) {}
+    ///     fn set_profile(&mut self, _: &ProfileChange) {}
+    /// }
+    ///
+    /// let mut config = Config::new(Identity::default());
+    /// config.property_exchange = Some(PropertyExchange::new("Example", "Pianos", "Upright", "0.1.0"));
+    /// let mut responder = Responder::new(config, 1)?;
+    /// responder.set_time(Duration::from_secs(10));
+    /// let first = PropertyChunk { request: 1, header: br#"{"resource":"X-Tuning"}"#, chunks: 2, chunk: 1, data: b"[" };
+    /// let mut bytes = Vec::new();
+    /// Message::new(0, Address::FunctionBlock, Muid::from_random(2), responder.muid(), Body::PropertySet(first)).write(&mut bytes)?;
+    /// responder.receive(0, &bytes, &mut Silent, &mut |_, _: &[u8]| {});
+    /// responder.set_time(Duration::from_secs(13));
+    /// let mut sent = Vec::new();
+    /// responder.tick(&Silent, &mut |_, bytes: &[u8]| sent = bytes.to_vec());
+    /// let Body::Nak(timeout) = Message::read(0, &sent)?.body else { return Err("not a NAK".into()) };
+    /// assert_eq!(timeout.status, nak::TIMEOUT);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
     pub fn set_time(&mut self, now: Duration) {

@@ -265,6 +265,13 @@ impl Responder {
     /// it replies to a message about profiles, so that the reports of a
     /// change go out before the reply.
     ///
+    /// With the `pe` feature and Property Exchange configured, it also ends
+    /// each Set whose next chunk hasn't come in time, with a NAK, ends each
+    /// subscription whose notify went unanswered, and sends a notify to each
+    /// subscriber of `ChannelList` when the list changed. A reply to a Get,
+    /// and the start of a subscription, call it first too, so that these
+    /// messages may go out within [`Responder::receive`] as well.
+    ///
     /// # Examples
     ///
     /// A piano turns its profile off itself, as a change of program might:

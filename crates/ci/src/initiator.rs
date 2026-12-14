@@ -204,6 +204,11 @@ impl Initiator {
     /// `out`. It ignores what the initiator itself sent, which a port that
     /// echoes brings back, and a message from the broadcast MUID.
     ///
+    /// With the `pe` feature, it also follows a device's Property Exchange
+    /// messages to the initiator: it joins the replies to its requests, and
+    /// replies to a device's Subscription messages through `out`. What
+    /// happened comes out of [`Initiator::property_events`].
+    ///
     /// # Examples
     ///
     /// ```

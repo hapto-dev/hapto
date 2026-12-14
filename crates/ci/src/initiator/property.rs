@@ -49,10 +49,20 @@ pub(crate) const fn wire_cap(cap: usize) -> usize {
 ///
 /// # Examples
 ///
-/// ```
-/// use hapto_ci::PropertyRequest;
+/// A Get that no device answers fails as a Get:
 ///
-/// assert_ne!(PropertyRequest::Get, PropertyRequest::Set);
+/// ```
+/// use core::time::Duration;
+/// use hapto_ci::property::Header;
+/// use hapto_ci::{Categories, Discovery, Identity, Initiator, Muid, PropertyEvent, PropertyRequest};
+///
+/// let me = Discovery { identity: Identity::default(), categories: Categories::PROPERTY_EXCHANGE, max_sysex: 4096, output_path: 0 };
+/// let mut initiator = Initiator::new(me, 1)?;
+/// initiator.get(0, Muid::from_random(2), &Header::request("DeviceInfo"), &mut |_, _: &[u8]| {})?;
+/// initiator.set_time(Duration::from_secs(3));
+/// initiator.tick(&mut |_, _: &[u8]| {});
+/// assert!(matches!(initiator.property_events().next(), Some(PropertyEvent::Failed { kind: PropertyRequest::Get, .. })));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PropertyRequest {
