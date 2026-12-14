@@ -1750,6 +1750,26 @@ that it refuses gets no replies while the outputs' filter opens it for the
 plugin's own MIDI, were chosen in the implementation, and are on D24's list
 to confirm.
 
+When that owner confirmed the three rules on 2026-12-12, they queued pairing
+by CoreMIDI's entity as a follow-up, and it was built on 2026-12-13. On macOS
+a source now pairs with the destination at its index in the same entity, before
+the three rules, and a virtual endpoint, which has no entity, keeps them. The
+implementer chose these while building it, and they are on the list to
+confirm:
+
+- An entity's extra port pairs with its last port of the other direction.
+- A port whose entity has a port of the other direction pairs within the
+  entity or with nothing, never by name.
+- Each `Device` keeps its entity's unique id and its index there, which the
+  CoreMIDI backend reads with each list (D121).
+
+On the Mac mini, a program renamed an IAC bus's source and destination "Keys
+In" and "Keys Out", and then added two IAC entities of one name, the first
+with two sources and one destination. Each source paired within its own
+entity, where the rules on `main` paired the renamed source with nothing and
+the first entity's second source with the second entity's destination. The
+program then put the IAC Driver back as it was.
+
 ### D117. An instrument's voices
 
 [The decision](decisions.md#d117-an-instruments-voices)

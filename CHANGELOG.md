@@ -14,6 +14,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 - The example gain smooths its gain. A change takes 20 ms to arrive, through
   a `Smoother` that its processor owns, where it stepped at the start of the
   block. The guide no longer says that Hapto has no smoothing.
+- On macOS, `hapto_midi_devices::Device::pair_among` pairs a device's source
+  with the destination at its index in the same CoreMIDI entity, before the
+  rules by port and name, and an entity's extra port with its last port the
+  other way. So the standalone app sends MIDI-CI's replies to a device whose
+  ports have names of their own, such as "Keys In" and "Keys Out", and to the
+  right one of two devices of one name. A virtual endpoint pairs as before.
 - `cargo hapto init` writes a test that makes the plugin's instance through
   the C interface, with `hapto_host::cabi_test_host!`. A `Send` plugin that
   the C interface would refuse then fails its own tests from the start, where

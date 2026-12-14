@@ -1595,8 +1595,8 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d115-the-computers-midi-devices)
 
 - `crates/midi-devices/src/lib.rs`: module, `OnItsThread`, `OneThreadAtATime`
-- `crates/midi-devices/src/id.rs`: `DeviceId`, `named`, `Device::pair_among`, `DeviceId::other_direction`, `numbered_counterpart`
-- test `crates/midi-devices/src/id.rs`: `an_input_pairs_with_its_own_port_first_then_a_name_then_winmms_numbers`, `only_winmms_pattern_of_a_number_and_a_name_counts_as_numbered`
+- `crates/midi-devices/src/id.rs`: `DeviceId`, `named`, `Device::pair_among`, `DeviceId::other_direction`, `numbered_counterpart`, `Entity`, `Device::with_entity`, `Device::entity_mates`
+- test `crates/midi-devices/src/id/tests.rs`: module, `an_input_pairs_with_its_own_port_first_then_a_name_then_winmms_numbers`, `only_winmms_pattern_of_a_number_and_a_name_counts_as_numbered`, `a_source_and_a_destination_named_by_direction_pair_by_their_entity`, `two_devices_of_one_name_pair_each_with_its_own_ports`, `an_entity_of_two_sources_and_two_destinations_pairs_them_by_index`, `an_uneven_entitys_extra_ports_pair_with_its_last_port_the_other_way`, `a_port_whose_entity_has_no_port_the_other_way_pairs_by_its_name`, `a_port_whose_entity_has_a_port_the_other_way_pairs_with_no_other_device`, `a_virtual_endpoint_keeps_the_rules_by_port_and_name`
 - `crates/midi-devices/src/devices.rs`: `Devices`, `Devices::tick`, `Looks`
 - `crates/midi-devices/src/inputs.rs`: `Inputs`, `Inputs::open`, `Inputs::slot`, `Inputs::device`, `InputsReader::read`, `InputsReader::read_with_slots`, `ran`, `ready`, `inside_sysex`, `frame`, `MAX_INPUTS`, `BURST`, `Lane::take`, `Lane::read`, `Lane::lose`
 - `crates/midi-devices/src/held.rs`: module, `Held`, `Held::read`, `Held::release`, `Group`, `Group::pedals`, `Pedal`, `Pedal::of`, `Pedal::controller`, `Ending`, `Ending::midi1`, `Ending::midi2`, `Ended`
@@ -1635,7 +1635,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/src/windows_backend/signal/tests.rs`: module
 - test `crates/midi-devices/tests/by_hand.rs`: module, `is_synth`, `every_input_shows_the_output_that_pairs_with_it`, `a_packet_names_its_input_and_a_send_to_one_slot_reaches_that_output_alone`
 - test `crates/midi-devices/src/backend_tests.rs`: `read_slots_until`
-- test `crates/midi-devices/src/coremidi/tests.rs`: `each_packet_names_the_slot_of_the_source_that_it_came_from`, `a_send_to_one_slot_reaches_that_destination_alone`
+- test `crates/midi-devices/src/coremidi/tests.rs`: `each_packet_names_the_slot_of_the_source_that_it_came_from`, `a_send_to_one_slot_reaches_that_destination_alone`, `a_virtual_endpoint_is_listed_by_its_name_in_its_direction_and_in_no_entity`, `each_devices_source_pairs_with_a_destination_of_its_own_entity`
 - test `crates/midi-devices/src/alsa/tests.rs`: `each_packet_names_the_slot_of_the_device_that_it_came_from`, `a_send_to_one_slot_reaches_that_port_alone`
 - test `crates/midi-devices/src/midi_services/tests.rs`: `each_packet_names_the_slot_of_the_input_that_it_came_from`, `a_send_to_one_slot_reaches_that_output_alone`
 - `crates/host/src/standalone.rs`: `StandaloneAudio::process`
@@ -1829,7 +1829,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/coremidi/mod.rs`: module, `list`, `find`, `devices_of`
 - `crates/midi-devices/src/coremidi/client.rs`: module, `get`, `start`, `create`, `check`, `InputPort::connect`, `OutputPort`
 - `crates/midi-devices/src/coremidi/watch.rs`: module, `notified`, `changes_list`, `Watch`
-- `crates/midi-devices/src/coremidi/endpoint.rs`: `Endpoint::listed`, `Endpoint::key`, `Endpoint::protocol`, `Presence::find`, `Presence::has_left`
+- `crates/midi-devices/src/coremidi/endpoint.rs`: `Endpoint::listed`, `Endpoint::key`, `Endpoint::entity`, `in_entity`, `Endpoint::protocol`, `Presence::find`, `Presence::has_left`
 - `crates/midi-devices/src/coremidi/events.rs`: module, `for_each_packet`, `Outgoing`, `LIST_WORDS`
 - `crates/midi-devices/src/group.rs`: `on_group_1`
 - `crates/midi-devices/src/coremidi/input.rs`: module, `Input`, `Reading::read`, `Reading::into_producer`

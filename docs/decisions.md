@@ -157,7 +157,7 @@ comments never cite an id: they state the reason in words, and
 | D118 | [How does the app reach a Linux computer's MIDI devices? (D114, D115)](#d118-the-computers-midi-devices-on-linux) | Through ALSA's sequencer, with a client of the app's own for each open device. An input's client speaks the device's own MIDI version, so the kernel translates nothing: a MIDI 1.0 device goes through D114's `Upgrade` as on Windows, and a MIDI 2.0 device's packets arrive as they came. An output's speaks MIDI 1.0, which the kernel upgrades for a MIDI 2.0 device. The UMP calls are looked up at run time, a USB card is keyed by its serial number where it has one and any other card by where it sits on its bus, an output paces what it sends so no device's buffer overflows, and a close ends only the notes and pedals that the output left on. | to confirm |
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
 | D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. | to confirm |
-| D121 | [How does the app reach a Mac's MIDI devices? (D114, D115, D118)](#d121-the-computers-midi-devices-on-macos) | Through CoreMIDI. The app has one client, made on a thread of its own that runs its run loop, with an input port for each open source and an output port and a thread for each open destination. An input port receives the source's own MIDI version, so a MIDI 1.0 device goes through D114's `Upgrade` as on Windows and Linux, and a MIDI 2.0 device's packets arrive as they came. Every packet keeps the time that CoreMIDI stamped it with. An output's thread hands CoreMIDI each message once it is due, and an output's close ends only the notes and pedals that it left on. A device's endpoint is keyed by CoreMIDI's unique id and a virtual endpoint by its name. | to confirm |
+| D121 | [How does the app reach a Mac's MIDI devices? (D114, D115, D118)](#d121-the-computers-midi-devices-on-macos) | Through CoreMIDI. The app has one client, made on a thread of its own that runs its run loop, with an input port for each open source and an output port and a thread for each open destination. An input port receives the source's own MIDI version, so a MIDI 1.0 device goes through D114's `Upgrade` as on Windows and Linux, and a MIDI 2.0 device's packets arrive as they came. Every packet keeps the time that CoreMIDI stamped it with. An output's thread hands CoreMIDI each message once it is due, and an output's close ends only the notes and pedals that it left on. A device's endpoint is keyed by CoreMIDI's unique id and a virtual endpoint by its name, and the list keeps each device endpoint's entity, which pairs a device's source and destination (D115). | to confirm |
 | D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It takes MIDI 1.0, which the engine upgrades, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. MIDI out, factory presets, the context name, the CPU load and AUv3 are to come. | to confirm |
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
 | D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it outside Hybrid mode, and through WinMM otherwise, and an app can ask for either. The first list waits for the service to list its devices. The bindings are generated from Microsoft's metadata. One backend thread for the process owns the watchers, and the session and each endpoint's connection open on the thread that opens a device. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole. A MIDI 2.0 endpoint gets the block's MIDI 2.0 as it is, unless it takes MIDI 1.0. Hapto ships no copy of Microsoft's DLL, so an app uses Windows' own copy, which Microsoft plans for 2027, or one that its author puts beside it. | decided |
@@ -4822,8 +4822,22 @@ default. Players hear that where a steady delay of the same length goes
 unnoticed, and a drum machine that follows the app's clock would swing.
 
 A device that both sends and takes MIDI appears as an input and an output,
-and `Device::pair_among` finds one's pair, which MIDI-CI needs (D24). The first
-of three rules that finds a device decides:
+and `Device::pair_among` finds one's pair, which MIDI-CI needs (D24). On macOS
+a device's endpoint pairs first within its CoreMIDI entity, which holds the
+sources and destinations of one part of a device (D121):
+
+- a source pairs with the destination at its own index among the entity's
+  destinations, and a destination with the source at its index;
+- a port past the entity's last port of the other direction pairs with that
+  last port, so every source of an entity with one destination pairs with
+  that destination;
+- a port whose entity has a port of the other direction in the list pairs
+  with no port outside the entity, so it never takes a port of another device
+  of its name.
+
+A virtual endpoint, which an app makes, belongs to no entity. For a device
+that its entity doesn't pair, and on every other system, the first of three
+rules that finds a device decides:
 
 - the same port in the other direction, which is the same interface on WinMM,
   at the same place among the interface's ports, the same port on ALSA, and
@@ -4832,20 +4846,33 @@ of three rules that finds a device decides:
   same name, because each of a device's endpoints is keyed by an id of its
   own;
 - a device of the other direction with the same name, among the devices that
-  the first rule leaves without a pair, the first for the first device of
-  that name and so on, which pairs a CoreMIDI device's source and
-  destination, a loopMIDI port and an IAC bus;
+  neither their entity nor the first rule pairs, the first for the first
+  device of that name and so on, which pairs a loopMIDI port, and on CoreMIDI
+  a device that puts its source and its destination in entities of their own;
 - WinMM's numbered names, `MIDIOUT2 (Keys)` for `MIDIIN2 (Keys)` and back.
 
 A USB keyboard on Windows 10 lists its input and output under one interface
-path, so the first rule pairs them.
+path, so the first rule pairs them. On the Mac mini, an IAC bus is an entity
+of the IAC Driver with one source and one destination, and the two paired by
+their entity. They still did with the source renamed "Keys In" and the
+destination "Keys Out", which the rules by name pair with nothing. A program
+then added two entities of one name to the IAC Driver through CoreMIDI's setup
+calls, the first with two sources and one destination, and removed them after.
+Each source paired within its own entity, the first entity's two with its one
+destination, where the rules by name paired the first entity's second source
+with the second entity's destination and left the second entity's source
+without a pair.
 
-Open: the rules don't read CoreMIDI's entities, which say which source and
-destination belong together. So two CoreMIDI devices of one name may pair the
-wrong way round, and a device whose source and destination have names of
-their own, such as "Keys Out" and "Keys In", pairs with nothing. On every
-system, a device whose two directions share neither a port nor a name pairs
+Open: on CoreMIDI, a device that puts its source and its destination in
+entities of their own pairs by name, so two such devices of one name may pair
+the wrong way round, and one whose source and destination have names of their
+own, such as "Keys Out" and "Keys In", pairs with nothing. On every system, a
+device whose two directions share neither an entity, a port nor a name pairs
 with nothing, apart from WinMM's numbered names.
+
+Open: no USB device was checked on a Mac, so the entities of a real device
+whose ports are named by direction, and of two real devices of one name, are
+unchecked.
 
 Open: a loopback bus, such as a loopMIDI port, an IAC bus or ALSA's Midi
 Through, pairs with itself. With one bus each way between a DAW and the app,
@@ -4917,9 +4944,10 @@ To confirm, each chosen by one owner:
   reader and writer that every backend shares, not in each backend
 - the three rules that pair an input with its output, in their order. Pairing
   by CoreMIDI's entity, the source and destination at one index of the
-  endpoint's entity (`MIDIEndpointGetEntity`), is the alternative there, which
-  would pair a device whose endpoints are named by direction and two devices
-  of one name exactly
+  endpoint's entity (`MIDIEndpointGetEntity`), was the alternative there, and
+  it is built now, before the three rules, so a device whose endpoints are
+  named by direction pairs, and two devices of one name pair each with its
+  own
 - a reply-only output, which the outputs' filter doesn't pass and the filter
   of MIDI-CI's outputs does, and which gets MIDI-CI's replies and none of the
   plugin's own MIDI (D24)
@@ -4927,6 +4955,29 @@ To confirm, each chosen by one owner:
   `pair_in`, which reads as the pair's input, and `read_from`, and
   `read_with_slots` passing a callback each run of packets from one input
   rather than filling a list of slots
+
+To confirm, the choices made beyond the owner's for pairing by entity:
+
+- an entity's extra port, past its last port of the other direction, paired with
+  that last port, so the replies to an inquiry on a device's second source reach
+  its one destination. The alternatives were the first port, which is the same
+  port in an entity with one port the other way; no pair, which sends such
+  replies nowhere; and the rules by name, which may take another device's port
+- a port whose entity has a port of the other direction in the list pairing
+  within the entity or with nothing, never by name, so a port whose own index
+  is missing from the list, such as one offline, pairs with nothing. The
+  alternative was the rules by name for such a port
+- the entity kept in the `Device` that the list returns, as the entity's unique
+  id and the endpoint's index among the entity's endpoints of its direction,
+  which the backend reads with each list (D121). So an open device from an
+  earlier read pairs by the same entity, and the pairing can be tested without
+  CoreMIDI. An entity without a unique id counts as none. The alternatives
+  were the entity's `MIDIEntityRef`, a handle that differed between two
+  processes on the Mac mini and isn't documented to last; a key of the entity
+  and the index in each endpoint's `DeviceId`, so the first rule would pair
+  them, which changes every CoreMIDI device's id; and asking CoreMIDI at each
+  call of `pair_among`, which makes the pair depend on the system's state and
+  not on the list passed in
 
 **Alternatives.** The alternatives were midir or RtMidi, whose MIDI 1.0 byte
 callbacks fight both this design and D114, and RtMidi's places in the list; a
@@ -4943,9 +4994,8 @@ whole dump; and handing SysEx buffers back inside the callback, as JUCE, midir
 and RtMidi do against WinMM's documentation. A packet could have carried its
 device in a field of its own, but `Event` is the core crates' type, so the
 reader passes each run's slot beside the list instead. Pairing by name alone
-would miss a WinMM port whose two directions WinMM names apart, and reading
-CoreMIDI's entities would pair two devices of one name exactly but needs code
-in that backend alone.
+would miss a WinMM port whose two directions WinMM names apart, and a Mac
+device whose ports are named by direction.
 
 [History](decision-history.md#d115-the-computers-midi-devices)
 
@@ -6088,10 +6138,15 @@ that are offline or private to the app that made them. A device's `DeviceId` is
 built from a key for its endpoint, which is the unique id that CoreMIDI gives
 the endpoint. A virtual endpoint, which an app makes, belongs to no device and
 may get a new id each time its app runs, so its key is its name. A device's
-shown name is CoreMIDI's display name for the endpoint. The watch is the
-client's notification block. It marks the list for the next tick at each
-notification that an object was added, removed or changed, that the setup
-changed, or that a driver had an I/O error, as WinMM's notice and the
+shown name is CoreMIDI's display name for the endpoint. The list also reads
+the entity of each device's endpoint, by the entity's unique id, and the
+endpoint's index among the entity's endpoints of its direction, which
+`Device::pair_among` pairs by (D115). Each `Device` keeps them, so a device
+that the app opened from an earlier read pairs by the same entity.
+
+The watch is the client's notification block. It marks the list for the next
+tick at each notification that an object was added, removed or changed, that
+the setup changed, or that a driver had an I/O error, as WinMM's notice and the
 sequencer's announcements do. At a tick, an open device's endpoint is looked up
 in the list again only if CoreMIDI has sent a change notification since the last
 lookup, and the device closes at that tick if the endpoint has left the list. An
@@ -6139,8 +6194,11 @@ stand in for devices. These are MIDI 1.0 and MIDI 2.0 sources and MIDI 1.0
 destinations, so the tests need CoreMIDI's server but no hardware, and they run
 in CI's macOS lane. If a test made a client of its own first, on a thread that
 runs no run loop, CoreMIDI would deliver the backend's notifications to that
-thread, and the backend would never get them. Miri can't call into CoreMIDI, so
-macOS has no backend under Miri.
+thread, and the backend would never get them. The tests make no entity, which
+would change the Mac's own MIDI setup, so an ignored test checks by hand that
+each device's source pairs with a destination of its own entity, with a device
+or an IAC bus. Miri can't call into CoreMIDI, so macOS has no backend under
+Miri.
 
 Open: MIDI 2.0 out, as on Linux. A MIDI 2.0 device takes the writer's MIDI 1.0,
 which CoreMIDI upgrades by its own rules.
