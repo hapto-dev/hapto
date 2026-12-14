@@ -5,18 +5,22 @@
 //!   its profiles, each reply at frame 0.
 //! - A subscription to `ChannelList` gets a notify at the tick after the
 //!   plugin turns its profile off itself, and a Get then shows the change.
-//! - A reply larger than one block's room for replies goes out over two
+//! - A reply larger than one block's room for replies goes out over several
 //!   blocks, in order, and the blocks continue until it has.
-//! - A plugin with an empty vendor names itself as the manufacturer.
+//! - A plugin with an empty vendor names itself as the manufacturer, and one
+//!   without a name or a version is "Unnamed" at "0.0.0".
+//! - A Set whose second chunk never comes ends with NAK 0x42 three seconds
+//!   later on the engine's clock.
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use hapto_ci::property::{Command, Header, status};
 use hapto_ci::{
-    Categories, Discovery, Identity, Initiator, Muid, Offer, ProfileChange, ProfileId,
-    PropertyEvent, PropertyReply,
+    Address, Body, Categories, Discovery, Identity, Initiator, Message, Muid, Offer, ProfileChange,
+    ProfileId, PropertyChunk, PropertyEvent, PropertyReply, nak,
 };
 use hapto_host::cabi::{HaptoPacket, MidiBlock, STATUS_CONTINUE, TestHost};
 use hapto_host::layout::Width;
@@ -132,6 +136,30 @@ impl Plugin for Long {
     }
 }
 
+/// A plugin without a name, a vendor or a version.
+struct Nameless;
+
+impl Plugin for Nameless {
+    const INFO: PluginInfo = PluginInfo {
+        name: "",
+        vendor: "",
+        version: "",
+        id: "dev.hapto.pe-nameless",
+        ..INFO
+    };
+    const MIDI_CI: Option<Identity> = IDENTITY;
+    type Params = ();
+    type Processor = Silent;
+
+    fn new(_: (), _: Parts) -> Self {
+        Nameless
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
 struct Silent;
 
 impl Processor for Silent {
@@ -217,6 +245,29 @@ impl<P: Plugin> Session<P> {
                 }
             }
         }
+    }
+
+    /// Plays one block with the packets of `message`, runs the plugin's
+    /// tick, and returns the messages that the next block sends.
+    fn exchange(&mut self, message: Option<Message<'_>>) -> Vec<Vec<u8>> {
+        let mut packets = Vec::new();
+        if let Some(message) = message {
+            let mut bytes = Vec::new();
+            message.write(&mut bytes).expect("a message");
+            SysEx7::packets(0, &bytes, |words| {
+                packets.push(HaptoPacket { frame: 0, words });
+            });
+        }
+        self.play(&packets);
+        self.host.idle();
+        let (_, out) = self.play(&[]);
+        let mut join = SysExJoin::with_room(4096);
+        out.iter()
+            .filter_map(|packet| {
+                let whole = join.push(&Event::new(0, packet.words)).whole?;
+                Some(whole.data().to_vec())
+            })
+            .collect()
     }
 
     /// Plays one block with `midi_in`, and returns its status and what came
@@ -341,4 +392,46 @@ fn a_reply_past_a_block_s_room_goes_out_over_blocks_that_continue_until_it_has()
     );
     assert_eq!(info["manufacturer"], LONG, "the name for an empty vendor");
     assert_eq!(session.host.faults(), 0);
+}
+
+#[test]
+fn a_plugin_without_a_name_or_a_version_is_unnamed_at_0_0_0() {
+    let mut session = Session::<Nameless>::new();
+    let info = json(&session.get("DeviceInfo"));
+    for key in ["manufacturer", "family", "model"] {
+        assert_eq!(info[key], "Unnamed", "{key}");
+    }
+    assert_eq!(info["version"], "0.0.0");
+}
+
+#[test]
+fn a_set_that_stops_ends_three_seconds_later_on_the_engine_s_clock() {
+    let mut session = Session::<Upright>::new();
+    let first = PropertyChunk {
+        request: 5,
+        header: br#"{"resource":"DeviceInfo"}"#,
+        chunks: 2,
+        chunk: 1,
+        data: b"{",
+    };
+    let set = Message::new(
+        0,
+        Address::FunctionBlock,
+        session.initiator.muid(),
+        session.device,
+        Body::PropertySet(first),
+    );
+    assert!(session.exchange(Some(set)).is_empty(), "the Set waits");
+    std::thread::sleep(Duration::from_millis(3_100));
+    let sent = session.exchange(None);
+    let [nak] = sent.as_slice() else {
+        panic!("not one message: {sent:?}");
+    };
+    let Body::Nak(timeout) = Message::read(0, nak).expect("a message").body else {
+        panic!("not a NAK");
+    };
+    assert_eq!(
+        (timeout.original, timeout.status, timeout.details[0]),
+        (0x36, nak::TIMEOUT, 5)
+    );
 }

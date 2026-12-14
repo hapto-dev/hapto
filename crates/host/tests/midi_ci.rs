@@ -668,15 +668,18 @@ fn midi_ci_past_the_inbox_s_room_is_dropped_and_the_next_message_is_read() {
     host.idle();
     let mut replies = joined(&play(&host, &[])).len();
     // The replies that didn't fit their queue wait for the next ticks, and
-    // the blocks continue until they have gone out.
-    loop {
+    // the blocks continue until they have gone out, within a few ticks.
+    let mut slept = false;
+    for _ in 0..16 {
         host.idle();
         let (status, out) = play_status(&host, &[]);
         replies += joined(&out).len();
         if status == STATUS_SLEEP {
+            slept = true;
             break;
         }
     }
+    assert!(slept, "the blocks still continue after 16 ticks");
     assert!(
         (1..300).contains(&replies),
         "the whole Discoveries that fit get replies: {replies}"
