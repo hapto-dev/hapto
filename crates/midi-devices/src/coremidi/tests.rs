@@ -2,8 +2,9 @@
 //! destinations that the tests make. The list shows them as it shows a
 //! keyboard or a synth. Besides what each device plays and takes, they
 //! check that each packet names the slot of its input, that a send to one
-//! slot reaches that destination alone, and that a virtual endpoint belongs
-//! to no entity, so it pairs by its name.
+//! slot reaches that destination alone, that a virtual endpoint belongs to
+//! no entity, so it pairs by its name, and that a list read while endpoints
+//! come and go lists none without its name.
 //!
 //! They need CoreMIDI's server, which every Mac runs, but no hardware. One
 //! test, ignored, needs a device or an IAC bus, and checks that each
@@ -415,6 +416,33 @@ fn a_send_to_one_slot_reaches_that_destination_alone() {
     writer.write(Instant::now(), 48_000.0, &[note(0x3E)]);
     assert_eq!(first.heard(|heard| !heard.is_empty()), [0x2090_3E64]);
     assert_eq!(second.heard(|heard| !heard.is_empty()), [0x2090_3E64]);
+}
+
+#[test]
+fn a_list_read_while_endpoints_come_and_go_lists_none_without_its_name() {
+    // Twenty virtual sources and destinations, each disposed of as the next
+    // comes, which is enough to catch a read of the list between the two
+    // without straining CoreMIDI's server.
+    let churn = std::thread::spawn(|| {
+        for _ in 0..20 {
+            let _synth = Synth::new("churned synth");
+            let _keys = Keys::new("churned keys", Protocol::Midi1);
+        }
+    });
+    let (mut reads, mut unnamed) = (0, 0);
+    loop {
+        let list = super::list();
+        unnamed += list
+            .iter()
+            .filter(|device| device.name().is_empty())
+            .count();
+        reads += 1;
+        if churn.is_finished() {
+            break;
+        }
+    }
+    churn.join().expect("the churn ends");
+    assert_eq!(unnamed, 0, "devices with no name in {reads} reads");
 }
 
 #[test]

@@ -96,7 +96,10 @@ fn devices_of(direction: Direction) -> Vec<(Device, Endpoint)> {
     let _ = client::get();
     let endpoints = Endpoint::listed(direction)
         .into_iter()
-        .map(|endpoint| (endpoint.name(), endpoint.key(), endpoint));
+        .map(|(endpoint, name)| {
+            let key = endpoint.key(&name);
+            (name, key, endpoint)
+        });
     named(direction, endpoints)
         .into_iter()
         .map(|(device, endpoint)| (device.with_entity(endpoint.entity(direction)), endpoint))
