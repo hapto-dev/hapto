@@ -1837,7 +1837,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/coremidi/signal.rs`: `Signal`, `Signal::wait`
 - `crates/midi-devices/src/coremidi/time.rs`: module, `instant`
 - `crates/midi-devices/src/worker.rs`: module, `Worker`, `Stop`
-- test `crates/midi-devices/src/coremidi/tests.rs`: module, `a_list_read_while_endpoints_come_and_go_lists_none_that_has_gone`, `reads_while_earlier_endpoints_go`, `a_list_read_while_earlier_endpoints_go_holds_every_endpoint_that_stays`, `a_live_endpoint_whose_name_is_gone_is_listed_with_an_empty_name`
+- test `crates/midi-devices/src/coremidi/tests.rs`: module, `a_list_read_while_endpoints_come_and_go_lists_none_that_has_gone`, `reads_while_earlier_endpoints_go`, `a_list_read_while_earlier_endpoints_go_holds_every_endpoint_that_stays`, `each_read_of_coremidis_list_holds_every_endpoint_that_stays_while_earlier_ones_go`, `a_live_endpoint_whose_name_is_gone_is_listed_with_an_empty_name`
 - test `crates/midi-devices/src/backend_tests.rs`: module
 - test `crates/midi-devices/src/coremidi/events.rs`: `messages_at_one_stamp_share_a_packet_and_a_later_stamp_starts_one`, `a_packet_holds_at_most_64_words_and_a_list_at_most_64_kib`
 - test `crates/midi-devices/src/group.rs`: `a_message_of_a_type_with_a_group_moves_to_group_1`

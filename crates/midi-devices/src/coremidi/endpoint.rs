@@ -112,7 +112,7 @@ impl Endpoint {
     /// a read moves every later one down a place, so the read can miss one.
     /// So the list is read until two reads in a row agree, at most
     /// [`READS`] times.
-    fn all(direction: Direction) -> Vec<Endpoint> {
+    pub(super) fn all(direction: Direction) -> Vec<Endpoint> {
         let mut last = Endpoint::read(direction);
         for _ in 1..READS {
             let next = Endpoint::read(direction);
@@ -273,7 +273,7 @@ fn in_entity(entity: MIDIEntityRef, direction: Direction) -> impl Iterator<Item 
 
 /// The most reads of CoreMIDI's list that [`Endpoint::all`] makes before it
 /// takes the last, while endpoints come and go.
-const READS: usize = 8;
+const READS: usize = 32;
 
 /// An open device's endpoint, and whether it has left the list.
 #[derive(Debug)]

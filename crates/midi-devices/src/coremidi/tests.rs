@@ -527,6 +527,17 @@ fn a_list_read_while_earlier_endpoints_go_holds_every_endpoint_that_stays() {
 }
 
 #[test]
+fn each_read_of_coremidis_list_holds_every_endpoint_that_stays_while_earlier_ones_go() {
+    // Endpoints alone, with no property read, so there are many reads while
+    // the twenty go.
+    let [reads, missed] = reads_while_earlier_endpoints_go("kept", |keys, synth| {
+        Endpoint::all(Direction::Input).contains(&Endpoint(keys.source))
+            && Endpoint::all(Direction::Output).contains(&Endpoint(synth.destination))
+    });
+    assert_eq!(missed, 0, "reads that missed an endpoint, of {reads}");
+}
+
+#[test]
 fn a_live_endpoint_whose_name_is_gone_is_listed_with_an_empty_name() {
     let keys = Keys::new("nameless keys", Protocol::Midi1);
     listed("nameless keys", Direction::Input);
