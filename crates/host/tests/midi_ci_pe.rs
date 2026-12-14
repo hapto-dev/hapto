@@ -11,7 +11,7 @@
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell;
 
 use hapto_ci::property::{Command, Header, status};
 use hapto_ci::{
@@ -59,8 +59,12 @@ const IDENTITY: Option<Identity> = Some(Identity {
     revision: [1, 2, 3, 0],
 });
 
-/// Set to have an [`Upright`] turn its profile off in its next idle.
-static TURN_OFF: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// Set to have an [`Upright`] turn its profile off in its next idle, on
+    /// the test's own thread, which ticks the plugin. Tests run in parallel,
+    /// so a shared flag would turn off another test's profile.
+    static TURN_OFF: Cell<bool> = const { Cell::new(false) };
+}
 
 /// A piano with the Piano Profile on channel 1, which it can turn off
 /// itself.
@@ -83,7 +87,7 @@ impl Plugin for Upright {
     }
 
     fn idle(&mut self) {
-        if TURN_OFF.swap(false, Ordering::Relaxed) {
+        if TURN_OFF.replace(false) {
             self.on = false;
         }
     }
@@ -300,7 +304,7 @@ fn a_subscription_follows_the_plugin_turning_its_profile_off() {
             .expect("room");
     });
     assert!(session.reply().header.subscribe_id.is_some());
-    TURN_OFF.store(true, Ordering::Relaxed);
+    TURN_OFF.set(true);
     // The tick that runs the plugin's idle reads its offers and notifies.
     session.send(|_, _| {});
     let events: Vec<PropertyEvent> = session.initiator.property_events().collect();
