@@ -228,6 +228,11 @@ fn a_header_writes_its_first_property_as_the_common_rules_ask() {
         line(&reply),
         r#"{"status":200,"subscribeId":"sub1","totalCount":128,"cacheTime":30}"#
     );
+    // A reply that names its resource, as some devices' updates do, still
+    // starts with its status.
+    let mut named = Header::reply(status::OK);
+    named.resource = Some("ChannelList".into());
+    assert_eq!(line(&named), r#"{"status":200,"resource":"ChannelList"}"#);
     let mut end = Header::subscription(Command::End);
     end.subscribe_id = Some("sub1".into());
     assert_eq!(line(&end), r#"{"command":"end","subscribeId":"sub1"}"#);

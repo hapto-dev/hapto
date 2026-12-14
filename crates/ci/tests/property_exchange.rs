@@ -17,6 +17,10 @@
 //!   turned off, and the subscriptions that the responder refuses.
 //! - An Invalidate MUID of either side ends a subscription and a Set under
 //!   way.
+//! - The responder sends a notify to an initiator that takes one request at
+//!   a time only after the last one's reply. An ACK of another branch gives
+//!   the initiator's request no longer, and the initiator caps data that
+//!   comes as it is and encodes a Set as its header names.
 //! - A responder without Property Exchange refuses it, as before.
 
 #![cfg(feature = "pe")]
@@ -851,4 +855,140 @@ fn a_responder_without_property_exchange_refuses_it_and_doesn_t_announce_it() {
     assert!(!device.categories.contains(Categories::PROPERTY_EXCHANGE));
     assert_eq!(identity(), device.identity);
     let _ = PIANO;
+}
+
+#[test]
+fn notifies_go_out_as_many_at_once_as_the_initiator_takes() {
+    let mut rig = pe_rig(TestDevice::piano());
+    let to_responder = |rig: &Rig, body| {
+        Message::new(0, Address::FunctionBlock, daw(), rig.responder.muid(), body)
+    };
+    // The initiator takes one request at a time, and subscribes twice.
+    let one = PropertyCapabilities {
+        requests: 1,
+        major: 0,
+        minor: 0,
+    };
+    rig.send(to_responder(&rig, Body::PropertyCapabilities(one)));
+    let start = line(&{
+        let mut start = Header::request("ChannelList");
+        start.command = Some(Command::Start);
+        start
+    });
+    for request in [1, 2] {
+        let chunk = PropertyChunk {
+            request,
+            header: &start,
+            chunks: 1,
+            chunk: 1,
+            data: b"",
+        };
+        assert_eq!(
+            reply_header(&rig.send(to_responder(&rig, Body::Subscription(chunk))))
+                .1
+                .status,
+            Some(status::OK)
+        );
+    }
+    rig.device.offers[0].on = false;
+    let notifies = |sent: &common::rig::Sent| {
+        chunks(sent)
+            .iter()
+            .filter(|found| found.0 == SUBSCRIPTION)
+            .map(|found| found.2.request)
+            .collect::<Vec<u8>>()
+    };
+    let first = notifies(&rig.tick());
+    assert_eq!(first.len(), 1, "one at a time");
+    assert!(
+        notifies(&rig.tick()).is_empty(),
+        "the second waits for the first's reply"
+    );
+    let replied = line(&Header::reply(status::OK));
+    let reply = PropertyChunk {
+        request: first[0],
+        header: &replied,
+        chunks: 1,
+        chunk: 1,
+        data: b"",
+    };
+    assert!(
+        rig.send(to_responder(&rig, Body::SubscriptionReply(reply)))
+            .is_empty()
+    );
+    assert_eq!(notifies(&rig.tick()).len(), 1, "then the second");
+}
+
+#[test]
+fn an_ack_of_another_branch_gives_a_request_no_longer() {
+    let (mut link, request) = initiator_with_get();
+    let device = link.device();
+    // A Timeout Wait whose details start with the request id, as a profile
+    // ID's first byte might, but for a Set Profile On.
+    let wait = Acknowledgement {
+        original: 0x22,
+        status: ack::TIMEOUT_WAIT,
+        status_data: 0x7F,
+        details: [request, 0, 0, 0, 0],
+        text: b"",
+    };
+    let message = Message::new(
+        0,
+        Address::FunctionBlock,
+        device,
+        link.initiator.muid(),
+        Body::Ack(wait),
+    );
+    let mut bytes = Vec::new();
+    message.write(&mut bytes).expect("an ACK");
+    link.initiator.receive(0, &bytes, &mut |_, _: &[u8]| {});
+    link.initiator.set_time(Duration::from_secs(3));
+    link.initiator.tick(&mut |_, _: &[u8]| {});
+    assert!(matches!(
+        link.events().as_slice(),
+        [PropertyEvent::Failed {
+            failure: Failure::Timeout,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn the_initiator_caps_data_that_comes_as_it_is_too() {
+    let mut link = Link::new(pe_rig(TestDevice::piano()), 4096);
+    link.initiator.set_data_cap(64);
+    let device = link.device();
+    link.run(|initiator, out| {
+        initiator
+            .get(0, device, &Header::request("DeviceInfo"), out)
+            .expect("room");
+    });
+    assert!(matches!(
+        link.events().as_slice(),
+        [PropertyEvent::Failed {
+            failure: Failure::Data(DataError::TooLarge),
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn a_set_s_data_goes_out_in_the_encoding_that_its_header_names() {
+    let mut link = Link::new(pe_rig(TestDevice::piano()), 4096);
+    let device = link.device();
+    let data = br#"{"note":"set"}"#;
+    let mut set = Header::request("X-Notes");
+    set.mutual_encoding = Some(Encoding::ZlibMcoded7);
+    let sent = link.run(|initiator, out| {
+        initiator.set(0, device, &set, data, out).expect("room");
+    });
+    assert_eq!(reply_header(&sent).1.status, Some(status::NOT_FOUND));
+    let found = chunks(&link.from_initiator);
+    let (_, _, chunk, _) = found.iter().find(|found| found.0 == 0x36).expect("the Set");
+    assert_eq!(
+        Encoding::ZlibMcoded7
+            .decode(chunk.data, 1024)
+            .expect("zlib"),
+        data
+    );
 }

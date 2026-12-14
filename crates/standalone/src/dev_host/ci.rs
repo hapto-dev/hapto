@@ -199,6 +199,9 @@ struct Exchange {
     /// Whether the last chunk of Property Exchange that came to the asker
     /// has more after it.
     chunks_follow: bool,
+    /// Whether its message asks for a reply. The tab's own reply to a
+    /// device's Subscription message, and its NAK, ask for none.
+    asks: bool,
 }
 
 /// What the suite's thread sends the main thread.
@@ -664,6 +667,7 @@ impl MidiCi {
             ticked: None,
             replies: Vec::new(),
             chunks_follow: false,
+            asks: !matches!(request.bytes.get(3), Some(0x39 | 0x7D | 0x7F)),
         });
         self.version += 1;
     }
@@ -676,7 +680,7 @@ impl MidiCi {
             return;
         };
         match exchange.origin {
-            Origin::Tab if exchange.replies.is_empty() => self.note("No reply."),
+            Origin::Tab if exchange.replies.is_empty() && exchange.asks => self.note("No reply."),
             origin => self.give_back(origin, exchange.replies),
         }
         self.version += 1;
@@ -716,7 +720,6 @@ impl MidiCi {
         };
         self.push_line(Some(false), describe(&message));
         self.apply(&message);
-        self.follow_properties();
         for (group, bytes) in sent {
             self.waiting.push_back(Request {
                 origin: Origin::Tab,
@@ -724,6 +727,9 @@ impl MidiCi {
                 bytes,
             });
         }
+        // After the initiator's own replies, so a reply to a notify goes out
+        // before the Get that the notify asks for.
+        self.follow_properties();
         self.version += 1;
     }
 

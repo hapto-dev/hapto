@@ -156,6 +156,19 @@ fn a_subscription_follows_the_plugin_s_change_until_a_second_press_ends_it() {
         "{:?}",
         rig.texts()
     );
+    // The tab's reply to the notify asks for none, so the log doesn't say
+    // that none came.
+    assert!(!rig.texts().contains(&"No reply."), "{:?}", rig.texts());
+    // The reply to the notify goes out before the Get that it asks for.
+    let texts = rig.texts();
+    let notify = texts
+        .iter()
+        .position(|text| text.contains("\"notify\""))
+        .expect("a notify");
+    assert!(
+        texts[notify + 1].starts_with("Reply to Subscription"),
+        "{texts:?}"
+    );
     rig.ci.request(subscribe());
     rig.settle();
     assert_eq!(

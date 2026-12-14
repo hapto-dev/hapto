@@ -45,6 +45,8 @@ enum Fault {
     StatusLast,
     OtherRequestId,
     HeaderTwice,
+    ExtraProperty,
+    OtherAtSmall,
 }
 
 /// A port to a responder that breaks one rule of Property Exchange.
@@ -106,6 +108,10 @@ impl Faulty {
             (Fault::NotFoundAs400, "X-NoSuchResource") => header.status = Some(400),
             (Fault::NotFoundAs418, "X-NoSuchResource") => header.status = Some(418),
             (Fault::SetsDeviceInfo, "DeviceInfo") if asked.set => *header = Header::reply(200),
+            (Fault::ExtraProperty, "DeviceInfo") if !asked.set => data["colour"] = json!(1),
+            (Fault::OtherAtSmall, "DeviceInfo") if !asked.set && self.max_sysex == 512 => {
+                data["model"] = json!("Another");
+            }
             (Fault::LongSubscribeId, _) if header.subscribe_id.is_some() => {
                 header.subscribe_id = Some("subscription1".into());
             }
@@ -425,6 +431,22 @@ const FAULTS: &[(Fault, Expected)] = &[
     (
         Fault::OtherRequestId,
         &[("Each reply carries its request", "failed", "request id")],
+    ),
+    (
+        Fault::ExtraProperty,
+        &[(
+            "The device serves DeviceInfo, ",
+            "failed",
+            "colour isn't a property",
+        )],
+    ),
+    (
+        Fault::OtherAtSmall,
+        &[(
+            "A device cuts each reply to fi",
+            "failed",
+            "differs at 512 bytes",
+        )],
     ),
     (
         Fault::HeaderTwice,
