@@ -196,7 +196,13 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   MIDI Services hear of a change once for the whole process, so each marks
   every list of its own (`marks.rs`). A packet's group is read and changed in
   one place (`group.rs`), which moves a MIDI 1.0 device's packets to group 1
-  and the packets that go out to a cable to the cable's group.
+  and the packets that go out to a cable to the cable's group. The app's own
+  UMP endpoint, which other apps open as a device, is described and checked
+  in `endpoint.rs`, which hands its input and output to the inputs and
+  outputs, and its replies to UMP Stream messages are built once in
+  `endpoint/stream.rs`. Windows MIDI Services makes it as a virtual device
+  (`midi_services/own.rs`), and CoreMIDI as a UMP endpoint
+  (`coremidi/own.rs`).
 - `crates/standalone`: `hapto-standalone`, the plugin as an app of its own, on
   Windows, Linux and macOS: the standalone exporter's instance, its editor in a
   winit window, and a test signal through it to the system's audio output
@@ -209,6 +215,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   each open input, unless the author's filter of MIDI-CI's outputs refuses
   it. The main thread works out where the plugin's MIDI and each MIDI-CI
   reply go and stores it, and the player sends them there (`routes.rs`).
+  When the author asks, the app offers a MIDI 2.0 endpoint of its own, which
+  the plugin fills in and the app makes again when the system removes it
+  (`endpoint.rs`, `endpoint/offer.rs`), and whose input and output it opens
+  as one more device.
   The app keeps its saved block between runs (`session.rs`). With
   `--page-bindings <folder>` it writes the page's bindings, `hapto.ts`, into
   the folder and exits, for `cargo hapto` (`page_bindings.rs`). A plugin

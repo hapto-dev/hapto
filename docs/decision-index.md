@@ -2398,6 +2398,44 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/shared_controllers.rs`: module, `a_learned_slider_moves_and_the_processor_reads_its_controller_while_it_s_shared`, `a_remapped_pedal_and_its_own_shared_controller_both_play_it`, `a_list_that_changes_at_a_tick_applies_from_the_next_block`, `a_list_on_channel_1_leaves_every_other_channel_as_it_was`, `an_empty_list_plays_as_a_plugin_that_names_none`, `the_driver_hands_learn_nothing_while_the_plugin_holds_learn`, `the_driver_refuses_a_plugin_that_its_parts_were_not_made_for`, `the_c_interface_shares_from_the_first_block_and_follows_each_tick`, `a_set_profile_off_stops_the_sharing_from_the_block_after_its_tick`, `the_engine_never_reads_the_list_of_a_plugin_without_learn`, `a_panic_in_the_plugin_s_list_is_a_fault_and_learn_keeps_what_it_shared`, `a_panic_in_the_plugin_s_list_at_creation_fails_the_creation`
 - test `crates/host/tests/alloc_gate.rs`: `shared_controllers_through_the_c_interface_and_the_ticks_that_read_them_do_not_allocate`
 
+### D158. The app as a MIDI 2.0 endpoint
+
+[Record section](decisions.md#d158-the-app-as-a-midi-20-endpoint)
+
+- `crates/midi-devices/src/endpoint.rs`: module, `EndpointInfo`, `EndpointInfo::new`, `EndpointInfo::with_block`, `EndpointInfo::check`, `product_instance_id_fits`, `FunctionBlock`, `FunctionBlock::new`, `FunctionBlock::fits`, `BlockDirection`, `EndpointError`, `VirtualEndpoint`, `VirtualEndpoint::new`, `VirtualEndpoint::input`, `VirtualEndpoint::output`, `VirtualEndpoint::is_gone`, `VirtualEndpoint::others_devices_for_tests`, `own_key`, `KEY_PREFIX`, `NAME_BYTES`, `BLOCK_NAME_BYTES`, `PRODUCT_INSTANCE_ID_BYTES`, `MAX_BLOCKS`
+- `crates/midi-devices/src/endpoint/stream.rs`: module, `Replies`, `Replies::new`, `Replies::answer`, `Request`, `Request::read`, `Form`, `head`, `is_stream`, `block_info`, `text`
+- `crates/midi-devices/src/lib.rs`: module
+- `crates/midi-devices/src/windows_backend.rs`: module, `Reader::list`
+- `crates/midi-devices/src/midi_services/mod.rs`: `gave`, `place`, `holds`, `ready`
+- `crates/midi-devices/src/midi_services/own.rs`: module, `OWN`, `Own`, `Own::is_there`, `Own::is_listed`, `Own::names`, `lists`, `place`, `holds`, `Endpoint`, `Endpoint::new`, `Endpoint::is_gone`, `Endpoint::others_devices`, `own_insert`, `configuration`, `Answers`, `Answers::open`, `Answers::answer`, `LISTED`
+- `crates/midi-devices/src/midi_services/connections.rs`: module, `host`, `Own`, `connect`, `open`, `deliver`
+- `crates/midi-devices/src/midi_services/endpoints.rs`: `Route::Own`, `Route::pass`, `Table::ids`
+- `crates/midi-devices/src/midi_services/watch.rs`: `has_endpoint`
+- `crates/midi-devices/src/midi_services/detect.rs`: `Detected::create_virtual_device`
+- `crates/midi-devices/src/midi_services/input.rs`: `Input::open`, `Input::has_left`
+- `crates/midi-devices/src/midi_services/output.rs`: `Output::open`, `Output::has_left`, `Sender::takes`
+- `crates/midi-devices/src/midi_services/bindings.rs`: `MidiVirtualDevice`, `MidiVirtualDeviceCreationConfig`, `MidiVirtualDeviceManager`, `MidiDeclaredDeviceIdentity`
+- `crates/midi-devices/src/coremidi/mod.rs`: module, `devices_of`, `listed_with`, `others_devices`, `find`
+- `crates/midi-devices/src/coremidi/own.rs`: module, `OWN`, `Shared`, `Shared::receive`, `Shared::answer`, `Shared::send`, `Shared::attach`, `Shared::detach`, `find`, `holds`, `Endpoint`, `Endpoint::new`, `made`, `function_block`
+- `crates/midi-devices/src/coremidi/input.rs`: module, `Input`, `From`, `Input::open`, `Input::has_left`, `Input::close`
+- `crates/midi-devices/src/coremidi/output.rs`: module, `Output::open`, `Target`, `Line::new`, `Line::takes`, `Line::flush`
+- `crates/midi-devices/src/alsa/mod.rs`: `OwnEndpoint`
+- `crates/midi-devices/src/none.rs`: `OwnEndpoint`
+- `crates/midi-devices/Cargo.toml`: `hapto-ci`, `MIDIUMPMutableEndpoint`, `objc2-foundation`
+- `xtask/src/generate.rs`: `MIDI_SERVICES_TYPES`
+- `crates/standalone/src/endpoint.rs`: module, `Endpoint`, `Endpoint::new`, `Endpoint::with_name`, `Endpoint::with_product_instance_id`, `Endpoint::with_identity`, `Endpoint::with_block`, `Endpoint::info`, `Endpoint::fixes_its_id`, `product_instance_id`
+- `crates/standalone/src/endpoint/offer.rs`: module, `Offer`, `Offer::new`, `Offer::devices`, `Offer::is_own`, `Offer::tick`, `Offer::make`, `Offer::try_copies`, `Offer::say`, `may_pass`, `COPIES`, `LONGEST_WAIT`
+- `crates/standalone/src/lib.rs`: module, `App::with_endpoint`, `run`
+- `crates/standalone/src/app.rs`: `MidiSetup`, `run`
+- `crates/standalone/src/midi.rs`: module, `Midi::for_plugin`, `Midi::with_endpoint`, `Midi::refresh`, `Midi::is_own`, `Midi::tick`, `Midi::follow_inputs`, `Midi::follow_outputs`, `Midi::paired_outputs`, `Midi::plan`, `own`
+- `examples/midi-probe/src/bin/standalone.rs`: `main`
+- `scripts/run-midi-services-tests.sh`: `tests_of`, `run`
+- test `crates/midi-devices/src/endpoint/tests.rs`: module, `an_endpoint_discovery_gets_the_packets_that_microsofts_api_sends`, `each_bit_of_an_endpoint_discovery_asks_for_its_own_notification`, `a_function_block_discovery_gets_one_block_or_every_block_and_none_for_a_missing_one`, `a_block_that_replies_to_midi_ci_says_its_version`, `a_stream_configuration_request_gets_midi_2_without_timestamps_whatever_it_asks`, `notifications_parts_of_messages_and_other_midi_get_no_reply`, `a_name_spans_packets_from_a_start_through_continues_to_an_end`, `the_description_is_checked_against_the_specifications_limits`, `an_endpoints_devices_carry_its_key_and_pair_with_each_other`
+- test `crates/midi-devices/src/midi_services/own/tests.rs`: module, `Peer`, `the_service_lists_the_endpoint_to_other_apps_and_the_apps_own_lists_leave_it_out`, `another_app_discovers_the_endpoint_as_it_declares_itself`, `a_stream_configuration_request_gets_one_notification_and_a_missing_block_none`, `notes_reach_the_apps_input_and_what_the_app_sends_reaches_the_other_app`, `a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused_first`, `after_the_service_restarts_the_endpoint_is_gone_and_is_made_again`
+- test `crates/midi-devices/src/coremidi/own/tests.rs`: module, `Peer`, `the_list_leaves_the_endpoint_out_and_another_apps_holds_it_until_it_drops`, `another_app_discovers_the_endpoint_as_it_declares_itself_once`, `a_stream_configuration_request_gets_one_notification`, `notes_reach_the_apps_input_and_what_the_app_sends_reaches_the_other_app`, `a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused`
+- test `crates/standalone/src/endpoint/tests.rs`: module, `what_the_author_leaves_out_comes_from_the_plugin`, `the_block_takes_and_sends_what_the_plugin_does`, `a_plugin_with_no_midi_ci_identity_declares_the_research_manufacturer`, `the_authors_choices_replace_the_plugins`, `the_product_instance_id_keeps_what_every_system_takes_and_leaves_room_for_a_copy`, `the_offer_says_whether_this_system_made_the_endpoint`, `midi_ci_sent_to_the_endpoint_gets_the_plugins_replies_on_the_endpoint`
+- test `crates/standalone/src/midi.rs`: `the_endpoints_input_and_output_open_whatever_the_filters_say`, `the_endpoints_input_pairs_with_its_output_whatever_the_filter_of_midi_cis_outputs_says`
+
 ### D159. CI's test builds
 
 [Record section](decisions.md#d159-cis-test-builds)

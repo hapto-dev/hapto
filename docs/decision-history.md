@@ -3923,6 +3923,42 @@ The audit renamed `Request` and `Failure` to `PropertyRequest` and
 `non_exhaustive`, which the To confirm list notes. A slice API for Mcoded7
 stays open.
 
+### D158. The app as a MIDI 2.0 endpoint
+
+[The decision](decisions.md#d158-the-app-as-a-midi-20-endpoint)
+
+Built on 2026-12-14 for the draft pull request that offers the app as a
+virtual MIDI 2.0 endpoint. Every choice on the record's list to confirm was
+the implementer's, and no owner has confirmed one.
+
+Probes on the test guest, Windows 11 26H2 with Microsoft's API at the version
+that `scripts/run-midi-services-tests.sh` pins, settled what Windows MIDI
+Services does for a virtual device:
+
+- Microsoft's API replies to an Endpoint Discovery with the endpoint's info,
+  its identity, its name, its product instance id and a Stream Configuration
+  Notification, and to a Function Block Discovery for a block that the device
+  has with its info and name. It keeps both from the device side's handler,
+  and the service sends both itself when the device side opens. A
+  Stream Configuration Request, a discovery of a missing block, notes and
+  MIDI-CI pass to the handler, and nothing replies to the request unless the
+  app does.
+- The device side hears the Stream Configuration Notification that it sends.
+- Every app on the client side hears every reply, the service's included.
+- The service refuses a product instance id with a dot or a space, and a
+  second device with an id that one has. After such a refusal, every virtual
+  device that the process makes fails, and a later one is made but its device
+  side doesn't open. A new process makes devices again. A refusal right after
+  a restart of the service, by contrast, leaves the process able to make the
+  next one.
+- The client side's id holds the product instance id after `midiu_apppub_`,
+  and WinMM keys the MIDI 1.0 ports that the service makes for it by the same
+  id.
+
+Building it found that the endpoint couldn't say that the service had removed
+it until the app had seen it listed, so a new endpoint waits up to two seconds
+for the list to hold its client side.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

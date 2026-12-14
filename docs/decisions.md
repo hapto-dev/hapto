@@ -189,6 +189,7 @@ comments never cite an id: they state the reason in words, and
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
 | D155 | [Which controllers can a plugin keep working beside the user's learned mappings, as a profile requires? (D142, D143, D147)](#d155-controllers-that-learn-shares) | Those that `Plugin::shared_controllers` names, by group and channel, which the engine reads at creation and at each tick, so the list follows a profile as it turns on and off. A shared message moves its target and stays in the block, a remap whose own controller is shared plays from both controllers, and a shared message that plays a remap on another controller is followed by a copy as that remap, so a shared controller taught to a pedal plays both. Learn captures and maps a shared message as it does any other, and the list is empty by default. | to confirm |
 | D157 | [How does a plugin take part in MIDI-CI's Property Exchange, before it declares programs or controllers of its own? (D24, D146, D147, D148)](#d157-property-exchange) | Through `hapto-ci`'s `pe` feature, which hapto-host turns on, so a plugin with a MIDI-CI identity serves ResourceList, DeviceInfo from its `PluginInfo`, and ChannelList from its profiles, with no code of its own, wherever the engine replies in-band. The responder chunks each reply to the initiator's largest SysEx, refuses a Set of each of the three with status 405, and sends a subscriber of ChannelList a notify when it changes. Time reaches it through `set_time`, and chunks that don't fit a block wait on the main thread. The initiator gets, sets and subscribes, and the suite checks a device from the initiator's side. ProgramList and the controller lists will come from the plugin's declarations, in a later change. | to confirm |
+| D158 | [How does the standalone app offer itself to a DAW as a MIDI 2.0 device? (D24, D115, D121, D124)](#d158-the-app-as-a-midi-20-endpoint) | Through `App::with_endpoint`, which makes the app's own UMP endpoint with `hapto-midi-devices`' `VirtualEndpoint`: a virtual device of Windows MIDI Services, or a UMP endpoint of CoreMIDI's on macOS 15 and later. It declares a name, a product instance id, a device identity and function blocks, which the plugin fills in, and replies to UMP Stream messages. Its input and output pair with each other, so a DAW plays the plugin and reaches its MIDI-CI responder through it. The app's own lists leave it out, no filter decides it, and the app makes it again after the MIDI service restarts. Not on Linux or in the dev host. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
@@ -699,6 +700,10 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
   - Before the app closes an output, it stores routes that leave the output
     out, so a device that opens in its slot gets nothing meant for the old
     one.
+  - The app's own endpoint (D158) is one more input and output, which pair
+    with each other, so MIDI-CI that a DAW sends to the endpoint gets the
+    plugin's replies there. The filter of MIDI-CI's outputs isn't called
+    with it.
 - **The C interface, CLAP and Audio Units.** The engine replies for the
   plugin with UMP in and out, SysEx7 included, beside the block's own MIDI,
   and makes room for the replies even in a plugin that sends no MIDI of its
@@ -794,6 +799,10 @@ Open: a reply at frame 0 can end a SysEx of the plugin's own that spans two
 blocks, on an output that gets both. The output's feed then drops the
 plugin's SysEx and counts it with the outputs' drops, as a SysEx that a
 device couldn't take whole.
+
+Open: on the app's own endpoint (D158), the Reply to Discovery names no
+function block, though the endpoint declares one, because the responder is
+configured from the plugin before the app makes its endpoint.
 
 Open: an Invalidate MUID that names the plugin gives it a new MUID, and the
 responder sends no message about it. An initiator on another port keeps the
@@ -4755,6 +4764,10 @@ has no groups, so its output counts every group on group 1. A message that ends
 a channel's notes, such as All Notes Off, leaves a table as it is, because a
 plugin or a device may ignore it.
 
+The app's own UMP endpoint, which other apps open as a MIDI 2.0 device, is
+D158's. Its input and output open as a device's do, and every list leaves it
+out.
+
 Open: two cases still leave a note on. An output's thread that a close leaves
 behind, stuck in its driver, sends no note-offs. A note-off that a device
 refuses twice leaves its note on at the device until the output next ends what
@@ -6491,6 +6504,10 @@ source whose entity has destinations pairs with the destination at its index,
 or with nothing when that one isn't listed. Miri can't call into CoreMIDI, so
 macOS has no backend under Miri.
 
+The app's own UMP endpoint (D158) is a `MIDIUMPMutableEndpoint` on macOS 15
+and later. The list leaves out its source and destination, and an output on
+it sends MIDI 2.0 as the plugin sent it, each message on its group.
+
 Open: MIDI 2.0 out, as on Linux. A MIDI 2.0 device takes the writer's MIDI 1.0,
 which CoreMIDI upgrades by its own rules.
 
@@ -6800,6 +6817,12 @@ another Windows, fetches Microsoft's package at a pinned version and checksum,
 and runs them over SSH, once with the DLL beside them and once without it.
 GitHub's Windows runners run Windows Server, which the API doesn't support, so
 CI builds the backend and checks its bindings but runs none of those tests.
+
+The app's own UMP endpoint (D158) is a virtual device of the service. Its input
+and output share the connection to its device side, which holds the device,
+and both of Windows' lists leave out its client side and the MIDI 1.0 ports
+that the service makes for it. The virtual device's types are among the
+bindings' main types, where only the tests had them.
 
 Open: a watcher that stops isn't started again, so a list on the backend keeps
 what it last held, and only a later list reads through WinMM.
@@ -10052,6 +10075,170 @@ fails could stay until an Invalidate MUID, as before the audit, but an
 initiator that crashed then holds its room for good.
 
 [History](decision-history.md#d157-property-exchange)
+
+### D158. The app as a MIDI 2.0 endpoint
+
+**Question and C++ Seam.** How does the standalone app offer itself to a DAW
+as a MIDI 2.0 device? (D24, D115, D121, D124) Not applicable.
+
+**Rust.** Through `App::with_endpoint`, which an author calls with an
+`Endpoint`, and `hapto-midi-devices`' `VirtualEndpoint`, which makes the app's
+own UMP endpoint through the system's MIDI API. A DAW lists the endpoint as it
+lists a device, discovers its name, product instance id, device identity and
+function blocks, plays the plugin through it, and reaches the plugin's MIDI-CI
+responder there. An app whose author doesn't call `with_endpoint` is as it
+was, so the example gain has no new code.
+
+- **What it declares.** `EndpointInfo` holds the name, the product instance
+  id, the device identity, which is `hapto_ci::Identity`, and up to 32
+  function blocks, each a `FunctionBlock`. The endpoint declares the MIDI 2.0
+  Protocol alone, no jitter-reduction timestamps, and blocks that never
+  change. `VirtualEndpoint::new` checks each field against the UMP
+  specification's limits first.
+- **What the plugin fills in.** `Endpoint` takes what the author leaves out
+  from the plugin. The name is the app's MIDI name, which `with_midi_name`
+  sets, or else the plugin's. The identity is the plugin's MIDI-CI identity,
+  or else the manufacturer ID that MIDI reserves for research and
+  development, `0x7D`, with zeros. One block spans the plugin's groups from
+  group 1. It takes MIDI if the plugin does, sends MIDI if the plugin sends
+  MIDI or replies to MIDI-CI, and declares MIDI-CI 1.2 if the plugin replies
+  to it.
+- **The product instance id.** The app makes it from the plugin's id, each
+  character other than an ASCII letter, a digit, `-` and `_` made a `-`, cut to
+  38 characters. A second copy of the app that runs at once takes `-2`, a third
+  `-3`, and so on to `-9`. Windows MIDI Services puts the id in the device's
+  own id, takes no other character, and refuses a second device with an id
+  that one has. After such a refusal every virtual device that the process
+  makes fails, as the test guest showed, so the device layer checks the
+  service's list for the id before it asks. An id that the author gives holds
+  for every copy, so a second copy offers no endpoint.
+- **Windows.** The endpoint is a virtual device of Windows MIDI Services,
+  whether the app's devices are read through Windows MIDI Services or WinMM.
+  The service makes a device side, which only the app opens, a client side,
+  which other apps list and open, and MIDI 1.0 ports for the client side,
+  which apps on WinMM open. The device lasts while the app's connection to its
+  device side is open. Its input and output share that connection, which
+  closes once the endpoint and every input and output on it have gone.
+  Microsoft's API replies for the device, from the configuration that made it,
+  to an Endpoint Discovery and to a Function Block Discovery for a block that
+  the device has, and keeps both from the connection. Every other message
+  reaches the connection's handler, where the app replies to a Stream
+  Configuration Request itself, as the test guest showed. The API's own
+  MIDI-CI responder for a virtual device stays off.
+- **macOS.** The endpoint is a `MIDIUMPMutableEndpoint` of CoreMIDI, on macOS
+  15 and later, with a `MIDIUMPMutableFunctionBlock` for each block. Nothing
+  that Apple publishes says that CoreMIDI replies to UMP Stream messages for an
+  app's endpoint, so the app replies to each one that reaches the endpoint's
+  destination. What the app sends goes out on the endpoint's source, MIDI 2.0
+  as the plugin sent it, each message on its group.
+- **Elsewhere.** On Linux, on Windows without Windows MIDI Services and on
+  macOS before 15, `VirtualEndpoint::new` returns an `EndpointError`. The app
+  says why in a line and runs without the endpoint.
+- **UMP Stream messages.** The device layer's replies cover Endpoint
+  Discovery, Function Block Discovery and the Stream Configuration Request,
+  which always gets MIDI 2.0 with no timestamps, whatever it asks for. A
+  discovery of a block that the endpoint lacks gets no reply. No UMP Stream
+  message that reaches the endpoint passes to its input, so none reaches the
+  plugin as MIDI. MIDI 1.0 channel voice packets that a DAW sends reach the
+  plugin upgraded to MIDI 2.0, as a device's do (D114).
+- **The app's devices.** The endpoint's input and output are devices that
+  `Inputs` and `Outputs` open as they open the computer's, each in a slot of
+  its own. They pair with each other (D24), so MIDI-CI's replies to what came
+  on the endpoint go back out on it. The app opens the input for a plugin that
+  takes MIDI, and the output for one that sends MIDI or replies to MIDI-CI,
+  whatever the filters say, and calls no filter with either, the filter of
+  MIDI-CI's outputs included. The plugin's own MIDI goes out on the endpoint
+  too. The app's own lists leave the endpoint out, through either of Windows'
+  APIs and on CoreMIDI, so the app never reads back what it sends there.
+- **Lifetime.** The endpoint goes when the app ends or crashes, because the
+  service and CoreMIDI drop it with the app's connection or client. When
+  Windows MIDI Services restarts, it removes the endpoint. The app notes that
+  at its next tick, closes the endpoint's input and output, and makes it again
+  a second later, then after waits that double up to a minute while the
+  service refuses it. On the test guest the service refused the first try
+  after a restart and took the next.
+- **The dev host.** It offers no endpoint, and a line on the terminal says so,
+  because it sends none of the plugin's MIDI-CI to the devices yet (D148).
+- **Lines.** A line says that the app offers the endpoint, with its name and
+  product instance id, or why it doesn't, and another that it went and is made
+  again.
+
+Built so far: the endpoint on Windows MIDI Services, which the test guest runs
+through `scripts/run-midi-services-tests.sh`, a MIDI-CI Discovery and a
+Profile Inquiry through it to a plugin's responder among them, and on CoreMIDI,
+which only CI's macOS runner runs. The MIDI probe offers one.
+
+Open: the plugin's Reply to Discovery names no function block (D24), though
+the endpoint declares one. MIDI-CI asks a device with function blocks to name
+the one that replies.
+
+Open: on macOS, CoreMIDI's function block takes no MIDI-CI version, so the
+blocks declare none whatever `FunctionBlock::midi_ci_version` says. Whether
+CoreMIDI replies to UMP Stream messages itself, and whether releasing the
+endpoint removes its source and destination at once, is unverified. CI's test
+fails if another app hears two replies to one discovery.
+
+Open: on macOS, the app checks only its own endpoints for a product instance
+id that is taken, so two copies of the app declare the same id there.
+
+Open: two copies of the app that start at the same moment on Windows can both
+find an id free. The service then refuses the second, and that process makes
+no virtual device until it restarts.
+
+To confirm, the choices made in the implementation beyond the owners':
+
+- the API: `App::with_endpoint(Endpoint)`, with `Endpoint`'s `with_name`,
+  `with_product_instance_id`, `with_identity` and `with_block`, and in the
+  device layer `EndpointInfo`, `FunctionBlock`, `BlockDirection`,
+  `VirtualEndpoint` and `EndpointError`, with `hapto_ci::Identity` as the
+  identity. The alternatives were the plan's
+  `Endpoint::new("Name").function_block("Name", Group::FIRST, 1)`, which takes
+  a name that the plugin can give and `hapto-midi`'s group, which the device
+  layer doesn't depend on, and an identity type of the device layer's own
+- what the plugin fills in, as above. The alternatives were a name of the
+  endpoint's own, such as the plugin's name with "MIDI 2.0" after it, a block
+  for each group, and an identity that the author must give
+- the product instance id from the plugin's id, with `-2` to `-9` for later
+  copies. The alternatives were a new random id for each run, which a DAW
+  can't recognise again, the process's id, and an id kept in the app's data
+  folder
+- the endpoint opened whatever the filters say, with no filter called for it,
+  and the plugin's own MIDI sent out on it. The alternatives were passing the
+  endpoint's devices to the filters as the computer's are, and keeping the
+  plugin's own MIDI off the endpoint unless the outputs' filter passes it
+- the MIDI 2.0 Protocol alone, with no jitter-reduction timestamps, and a
+  request for MIDI 1.0 answered with MIDI 2.0. The alternative was both
+  protocols, with the output downgrading after a request for MIDI 1.0, which
+  Windows' feed can do but Microsoft's notification after a discovery
+  wouldn't follow
+- the app's own replies, through the connection's handler, to what
+  Microsoft's API doesn't reply to. The alternative was the API's
+  `StreamConfigRequestReceived` event, which needs more bindings and covers
+  the request alone
+- MIDI 1.0 ports for the endpoint on Windows. The alternative was UMP
+  endpoints alone, which keeps the endpoint from apps on WinMM, most DAWs
+  among them
+- the endpoint left out of the app's own lists. The alternative was listing
+  it, which the default filter of inputs would open, so the app would read
+  back what it sends
+- UMP Stream messages kept from the endpoint's input alone, while another
+  device's still reach the plugin, as before. The alternative was keeping them
+  from every input
+- the endpoint made again after the service restarts, with waits that
+  double. The alternative was a line and no endpoint until the app restarts
+- no endpoint in the dev host. The alternative was one in the dev host's C
+  interface, which needs the dev host to send replies to devices first
+- no endpoint on Linux yet, where ALSA's sequencer makes UMP endpoints from
+  kernel 6.5 and alsa-lib 1.2.10 on
+
+**Alternatives.** The endpoint could have been an API apart from `Inputs` and
+`Outputs`, with its own reader and writer, but then the app's routes, slots
+and pairing, which MIDI-CI's replies need, would have needed a second path.
+`Devices` could have listed the endpoint among the computer's devices, but the
+filters would then decide it, and a list through WinMM would hold its MIDI 1.0
+ports too.
+
+[History](decision-history.md#d158-the-app-as-a-midi-20-endpoint)
 
 ### D159. CI's test builds
 
