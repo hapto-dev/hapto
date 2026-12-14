@@ -1635,7 +1635,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/src/windows_backend/signal/tests.rs`: module
 - test `crates/midi-devices/tests/by_hand.rs`: module, `is_synth`, `every_input_shows_the_output_that_pairs_with_it`, `a_packet_names_its_input_and_a_send_to_one_slot_reaches_that_output_alone`
 - test `crates/midi-devices/src/backend_tests.rs`: `read_slots_until`
-- test `crates/midi-devices/src/coremidi/tests.rs`: `each_packet_names_the_slot_of_the_source_that_it_came_from`, `a_send_to_one_slot_reaches_that_destination_alone`, `a_virtual_endpoint_is_listed_by_its_name_in_its_direction_and_in_no_entity`, `each_devices_source_pairs_with_a_destination_of_its_own_entity`
+- test `crates/midi-devices/src/coremidi/tests.rs`: `each_packet_names_the_slot_of_the_source_that_it_came_from`, `a_send_to_one_slot_reaches_that_destination_alone`, `a_virtual_endpoint_is_listed_by_its_name_in_its_direction_and_in_no_entity`, `each_device_keeps_its_entity_and_a_source_pairs_with_its_entitys_destination`
 - test `crates/midi-devices/src/alsa/tests.rs`: `each_packet_names_the_slot_of_the_device_that_it_came_from`, `a_send_to_one_slot_reaches_that_port_alone`
 - test `crates/midi-devices/src/midi_services/tests.rs`: `each_packet_names_the_slot_of_the_input_that_it_came_from`, `a_send_to_one_slot_reaches_that_output_alone`
 - `crates/host/src/standalone.rs`: `StandaloneAudio::process`
