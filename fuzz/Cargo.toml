@@ -23,7 +23,7 @@ name = "hapto_fuzz"
 [dependencies]
 libfuzzer-sys = "0.4"
 hapto-ump = { path = "../crates/ump" }
-hapto-ci = { path = "../crates/ci" }
+hapto-ci = { path = "../crates/ci", features = ["pe"] }
 hapto-midi = { path = "../crates/midi" }
 hapto-bridge = { path = "../crates/bridge" }
 hapto-host = { path = "../crates/host", features = ["cabi", "test-host"] }
