@@ -36,10 +36,14 @@ Nothing is released yet. Not built: the CLAP exporter.
   it had no such test until `cargo hapto juce` wrote one.
 - A crate that `cargo hapto init` writes opens its docs with its package's
   `description`, in place of a second copy of that line in `src/lib.rs`.
-- A plugin's MIDI-CI reply that doesn't fit a block's room for replies waits
-  for the next blocks, where it was dropped, and the blocks continue until it
-  has gone out. A message that the engine sends at a tick to one initiator
-  goes to the port that the initiator's last message came in on.
+- A plugin's MIDI-CI reply that doesn't fit a block's room for replies now
+  waits for the next blocks rather than being dropped, and the blocks
+  continue until it has gone out. Every message that the engine sends to one
+  initiator goes to the port that the initiator's last message came in on,
+  and one to an initiator not heard from goes to every port.
+- A plugin that names no MIDI-CI identity, or takes no MIDI, no longer links
+  the engine's MIDI-CI responder, so the gain example's VST3 is 55,808 bytes
+  smaller.
 - The Reply to Discovery of a plugin that names a MIDI-CI identity announces
   Property Exchange, and the dev host's and the conformance suite's
   Discovery announce it too.
@@ -580,11 +584,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   initiator's largest SysEx, and sends a subscriber of ChannelList a notify
   when the list changes. `Initiator::get`, `set`, `subscribe` and
   `end_subscription` send requests, and `Initiator::property_events` hands out
-  each reply, decoded, with zlib inflated up to a cap. Both take the time
-  through `set_time`. The conformance suite checks a device's Property
-  Exchange, its resources against their published schemas among it. The
-  `property` module has `Chunks`, Mcoded7, the status codes, and with `pe`
-  the `Header` and the `Encoding` of a message.
+  each reply, decoded, with zlib inflated up to a cap, as a `PropertyEvent`.
+  Both take the time through `set_time`. The conformance suite checks a
+  device's Property Exchange, and its resources against their published
+  schemas. The `property` module has `Chunks`, Mcoded7, the status codes, and
+  with `pe` the `Header` and the `Encoding` of a message.
 - A plugin that names a MIDI-CI identity serves Property Exchange's
   ResourceList, DeviceInfo from its `PluginInfo`, and ChannelList from its
   profiles, with no code of its own, through the C interface and the

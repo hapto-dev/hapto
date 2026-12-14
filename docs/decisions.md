@@ -188,7 +188,7 @@ comments never cite an id: they state the reason in words, and
 | D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses unless a profile that the plugin offers claims it (D154), before the pool's proxies, so a host that reads the list can send it to the parameter at full resolution. An RPN through the grid still reaches the plugin's MIDI at 14 bits and leaves the parameter. A bank or an index past 127, the null function, MPE's bipolar pressure and third dimension, an empty key, a plugin without MIDI input, a controller declared twice and two controllers on one parameter fail the build, and a key that names no parameter builds no instance. Open: no host has been checked to send a registered controller to a listed parameter. | to confirm |
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
 | D155 | [Which controllers can a plugin keep working beside the user's learned mappings, as a profile requires? (D142, D143, D147)](#d155-controllers-that-learn-shares) | Those that `Plugin::shared_controllers` names, by group and channel, which the engine reads at creation and at each tick, so the list follows a profile as it turns on and off. A shared message moves its target and stays in the block, a remap whose own controller is shared plays from both controllers, and a shared message that plays a remap on another controller is followed by a copy as that remap, so a shared controller taught to a pedal plays both. Learn captures and maps a shared message as it does any other, and the list is empty by default. | to confirm |
-| D157 | [How does a plugin take part in MIDI-CI's Property Exchange, before it declares programs or controllers of its own? (D24, D146, D147, D148)](#d157-property-exchange) | Through `hapto-ci`'s `pe` feature, which hapto-host turns on, so a plugin with a MIDI-CI identity serves ResourceList, DeviceInfo from its `PluginInfo`, and ChannelList from its profiles, with no code of its own, wherever the engine replies in-band. The responder chunks each reply to the initiator's largest SysEx, refuses a Set with status 405, and sends a subscriber of ChannelList a notify when it changes. Time reaches it through `set_time`, and chunks that don't fit a block wait on the main thread. The initiator gets, sets and subscribes, and the suite checks a device from the initiator's side. ProgramList and the controller lists follow from the plugin's declarations. | to confirm |
+| D157 | [How does a plugin take part in MIDI-CI's Property Exchange, before it declares programs or controllers of its own? (D24, D146, D147, D148)](#d157-property-exchange) | Through `hapto-ci`'s `pe` feature, which hapto-host turns on, so a plugin with a MIDI-CI identity serves ResourceList, DeviceInfo from its `PluginInfo`, and ChannelList from its profiles, with no code of its own, wherever the engine replies in-band. The responder chunks each reply to the initiator's largest SysEx, refuses a Set of each of the three with status 405, and sends a subscriber of ChannelList a notify when it changes. Time reaches it through `set_time`, and chunks that don't fit a block wait on the main thread. The initiator gets, sets and subscribes, and the suite checks a device from the initiator's side. ProgramList and the controller lists will come from the plugin's declarations, in a later change. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
@@ -675,18 +675,21 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
     that it came from, and turns the replies on
     (`StandaloneBlock::with_midi_ci`).
   - A message keeps the port of its first packet through the engine's take
-    and inbox. Each reply carries the port of the message that it replies to
-    through the replies' queue, and `StandaloneAudio::process_routed` hands
-    it to the app with that port.
+    and inbox. Each reply carries its destination's port through the replies'
+    queue, and `StandaloneAudio::process_routed` hands it to the app with
+    that port.
   - A message to the broadcast MUID goes to every output that pairs with an
     open input and that the filter passes, because MIDI-CI means it for
     several devices. That covers a
     report of a change that the plugin made itself, whether the responder
     sends it at the tick or ahead of a reply, the Profile Enabled and
     Disabled Reports that follow a Set Profile, and an Invalidate MUID.
-  - A message that the responder sends at a tick to one MUID, such as a
-    Property Exchange notify (D157), goes to the port that the MUID's last
-    message came in on, or to every port when none has come.
+  - Every message that the responder sends to one MUID goes to the port that
+    the MUID's last message came in on, or to every port when none has come.
+    For a reply that is the port of the message that it replies to. A
+    message that isn't a reply, such as a Property Exchange notify (D157),
+    goes to its own destination's port too, whether the responder sends it at
+    a tick or while it replies to another initiator.
   - A reply to an input that pairs with no open output goes nowhere.
   - An input whose paired output the filter refuses is treated as one with
     no open paired output. Its replies go nowhere, even while the outputs'
@@ -736,7 +739,9 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
   dropped whole. The replies leave in the next block, at frame 0, ahead of
   the plugin's own MIDI, in room of their own, and a block returns
   `Status::Continue` until they have, so a host that stops a plugin that
-  sleeps still sends them. An activation keeps the replies and drops the
+  sleeps still sends them. A reply of Property Exchange whose chunks don't
+  fit one block's room waits on the main thread and leaves over the blocks
+  after it (D157). An activation keeps the replies and drops the
   changes that waited for the old processor.
 - **The budget.** A shell may limit the packets of replies that one block
   sends, and the Audio Units exporter sends at most 96 (D122). The C
@@ -820,8 +825,10 @@ To confirm, each chosen by one owner:
   On, though the initiator reads no reply. MIDI-CI requires each input that
   takes part in MIDI-CI to be paired with an output (its section 2.1)
 - a message's port taken from its first packet, and each reply carried with
-  its destination through the engine's queues, rather than routed by the
-  initiator's MUID
+  its destination through the engine's queues
+- each message of the responder's to one MUID sent to the port that the
+  MUID's last message came in on, a reply's included, and to every port for
+  a MUID not heard from (chosen in the implementation)
 - the API: `StandaloneAudio::process_routed` and `Sent` beside an unchanged
   `process`, and `StandaloneBlock`'s public fields `ports` and `midi_ci`
 - a line on the terminal that says where each input's replies go, or why
@@ -9136,8 +9143,11 @@ To confirm, each chosen by one owner:
 - the time through `set_time`, a duration since any fixed start, which
   Property Exchange brought, in place of a clock of the responder's own
   (chosen in the implementation)
-- `pe` without `std`, with `miniz_oxide` 0.9 under MIT, Zlib or Apache-2.0,
-  which `deny.toml` allows (chosen in the implementation)
+- `pe` on `alloc` without `std`, with `serde_json` and `miniz_oxide` 0.9,
+  under MIT, Zlib or Apache-2.0, which `deny.toml` allows, named in
+  `hapto-ci`'s own manifest without their default features, and chunks,
+  Mcoded7 and the status codes in the message layer, without either (chosen
+  in the implementation)
 - a Discovery from the responder's own MUID always read as a collision, and
   the Invalidate MUID that resolves one sent from the new MUID
 - 512 bytes asked of a responder that announces Profile Configuration
@@ -9338,9 +9348,11 @@ to read its details at target 0x00. It runs the conformance suite, and logs
 its messages and the plugin's replies, decoded. The dev host's C interface
 gives the plugin's MIDI out room for the replies. It lists the plugin's
 Property Exchange resources, gets each one and shows its data, and starts and
-ends a subscription, which gets the resource again at each notify. An exchange
-whose reply comes in chunks lasts until its last chunk, for up to 64 blocks
-more. In VST3 the tab shows that the host handles MIDI-CI. Not built yet:
+ends a subscription, which gets the resource again at each notify and which a
+second Discover of the same MUID keeps. An exchange whose reply comes in
+chunks lasts until its last chunk, waiting for each next chunk for four ticks
+in which blocks played, because the plugin sends one chunk a tick. In VST3 the
+tab shows that the host handles MIDI-CI. Not built yet:
 
 - playing the DAW in VST3 from the plugin's declarations through VST3's
   interfaces (D154), and the switch for in-band answering
@@ -9367,7 +9379,8 @@ To confirm, each chosen by one owner:
 To confirm, chosen in the implementation:
 
 - the tab's Property Exchange: a Get of each resource, a subscription that gets
-  the resource again at each notify, and an exchange that lasts for its chunks
+  the resource again at each notify and that a second Discover of the same
+  MUID keeps, and an exchange that lasts for its chunks, counted in ticks
 
 **Alternatives.** An author could test with an outside initiator alone, such
 as JUCE's CapabilityInquiryDemo, which needs a loopback port and shows nothing
@@ -9866,80 +9879,111 @@ turns it on, so a plugin that names a MIDI-CI identity serves three resources
 with no code of its own wherever the engine replies in-band (D24).
 
 - **The protocol.** The responder replies to the capabilities inquiry with 4
-  requests at once and version 0.0, which is the version of the common rules'
-  versions 1.0 to 1.2. It replies to Get, Set and Subscription, follows a
-  Notify, an ACK's Timeout Wait and a NAK that ends a transaction, and cuts
-  each reply into chunks that fit the initiator's largest SysEx (M2-101
-  section 8.3). A Set's chunks are joined until its last, and a chunk out of
-  order gets NAK 0x21. Only a Set in several chunks stays under way, and an
-  initiator may have 4 of those at once. A header is written on one line,
+  requests at once and version 0.0, which MIDI-CI's Table 31 gives the common
+  rules' versions 1.0 and 1.1, and which it lists no other version for. It
+  replies to Get, Set and Subscription, follows a Notify, an ACK's Timeout
+  Wait and a NAK that ends a transaction, and cuts each reply into chunks that
+  fit the initiator's largest SysEx (M2-101 section 8.3). An ACK or a NAK
+  names a Set or one of the responder's own Subscription messages by its
+  Sub-ID#2, so the two don't mix when they have the same request id, and a
+  Notify names a Set. A Set's chunks are followed by their numbers until its
+  last, and their data is dropped, since no resource can be set. A chunk out
+  of order gets NAK 0x21. Only a Set in several chunks stays under way: an
+  initiator may have 4 of those at once, and every initiator 32, of which the
+  responder keeps only the chunks' numbers. A header is written on one line,
   status, resource or command first, every character past 7-bit ASCII as a
-  `\u` escape (M2-103 sections 6.1.1 and 7.1.1).
+  `\u` escape (M2-103 sections 6.1.1 and 7.1.1). A configuration with Property
+  Exchange takes SysEx of at least 512 bytes, as MIDI-CI's Appendix F asks.
 - **The resources.** The responder builds ResourceList, DeviceInfo and
   ChannelList from its `Config` and the device's offers (M2-105).
   - DeviceInfo names the plugin's vendor as the manufacturer, its name as both
     the family and the model, and its version. An empty vendor gives way to
-    the name, and an empty name to "Unnamed", because DeviceInfo has no empty
-    name. Its ids are the Reply to Discovery's, and its serial number is the
-    product instance id, which a plugin has none of.
-  - ChannelList has an entry for each channel at which a profile is on, with a
-    cluster of the channels that the profile plays on from its own channel,
-    whose type is `profile`. A profile at a group or the function block adds
-    none, because it names no channel of its own.
+    the name, an empty name to "Unnamed", and an empty version to "0.0.0",
+    because DeviceInfo has no empty name. Its ids are the Reply to Discovery's,
+    and its serial number is the product instance id, which a plugin has none
+    of.
+  - ChannelList has an entry for each channel at which a profile is on. A
+    profile on several channels has its entry at its first channel, its
+    Manager Channel, and a cluster of the channels after it, whose type is
+    `profile`, because a Manager Channel isn't a member of its cluster (M2-105
+    section 4.4). A profile at a group or the function block adds none,
+    because it names no channel of its own.
   - ResourceList lists DeviceInfo and ChannelList, each in ASCII, Mcoded7 and
     zlib with Mcoded7, and ChannelList as one that can be subscribed to.
 - **Refusals.** A resource that the device doesn't serve gets status 404. A
   Set of one of the three, and a subscription to DeviceInfo or ResourceList,
   get 405, as JUCE refuses a subscription. A header that can't be read gets
-  400, an unknown encoding 415, flow control 406, a fifth Set in chunks or a
-  33rd subscription 343, and a reply too large for 14 bits of chunks 413.
-- **Subscriptions.** A subscription to ChannelList gets an id from `sub1` to
-  `sub99999`. When the list changes, the next tick sends each subscriber a
-  notify, which asks it to get the list again, as many at once as the
-  initiator's capabilities inquiry announced, or one. A notify fits any size
-  of data, and M2-103 contradicts itself on a full update of a list (sections
-  11.1 and 11.3). A subscription ends when its initiator ends it, or when an
-  Invalidate MUID names either side, as do the Sets under way.
+  400, an unknown encoding 415, a Get or a Set that asks for flow control 406,
+  the Set at its first chunk, a fifth Set in chunks from one initiator, a 33rd
+  from all, or a 33rd subscription 343, and a reply too large for 14 bits of
+  chunks 413.
+- **Subscriptions.** A subscription to ChannelList gets an id of `sub` and a
+  number below 100,000 that counts up from 1, wraps to 0 and skips an id in
+  use. When the list changes, the next tick sends each subscriber a notify,
+  which asks it to get the list again, as many at once as the initiator's
+  capabilities inquiry announced, or one. A notify fits any size of data, and
+  M2-103 contradicts itself on a full update of a list (sections 11.1 and
+  11.3). A subscription ends when its initiator ends it, when an Invalidate
+  MUID names either side, as do the Sets under way, or when the initiator
+  refuses a notify or doesn't reply to it in time, after which the responder
+  sends an end of its own (M2-103 sections 11.2 and 11.5). So subscribers that
+  stopped answering don't keep the 32 subscriptions' room.
 - **Time.** The responder and the initiator each read the time through
-  `set_time`, a duration since any fixed start, and end at their tick what has
-  waited three seconds, plus the waits that an ACK or a Notify asked for. A
-  Set that stops gets NAK 0x42. The engine's clock starts when the plugin is
-  made, and a test sets the time it wants.
+  `set_time`, a duration since any fixed start, which ignores a time that goes
+  back, and end at their tick what has waited three seconds, plus the waits
+  that an ACK or a Notify asked for. A Set that stops gets NAK 0x42. The
+  engine's clock starts when the plugin is made, and a test sets the time it
+  wants.
 - **Size and room.** A block sends at most 1,024 packets of replies, and a
   chunk is at most 4,096 bytes, the engine's `MAX_SYSEX`. Chunks that don't fit
-  wait on the main thread in order, up to 1 MiB, and the next ticks push them
-  as blocks drain the queue. A block continues while any wait, and the audio
-  thread allocates nothing. A message that the responder sends at a tick, such
-  as a notify, goes to the port that its destination's last message came in
-  on.
+  wait on the main thread in order, up to 131,072 packets, 768 KiB of SysEx,
+  and the next ticks push them as blocks drain the queue. A reply in several
+  chunks waits whole or is dropped whole. A block continues while any wait,
+  and the audio thread allocates nothing. Every message that the responder
+  sends to one MUID goes to the port that the MUID's last message came in on,
+  and one to a MUID not heard from to every port (D24).
 - **The initiator.** `Initiator::get`, `set`, `subscribe` and
   `end_subscription` send a request and return its id, one at a time until a
-  device's capabilities reply says more. The initiator joins and decodes each
-  reply, refuses to inflate past a cap of 1 MiB that `set_data_cap` changes,
-  replies to a device's Subscription messages, and hands out each reply,
-  update and failure as a `PropertyEvent`. A request without a reply fails
-  after three seconds with a NAK to the device.
+  device's capabilities reply says more, each id the one after the last
+  request's. A Set of data past 7 bits in ASCII is refused and sends nothing.
+  The initiator joins and decodes each reply, refuses data past a cap of 1 MiB
+  once decoded, which `set_data_cap` changes, and hands out each reply, update
+  and failure as a `PropertyEvent`, keeping at most 1,024 until they are
+  taken. It replies to a device's Subscription message with 200, with 400 to
+  one that starts a subscription, names no command or can't be read, and with
+  342 to one that ends early, and follows 8 such messages in several chunks
+  from a device and 32 from all. A request without a reply fails after three
+  seconds with a NAK to the device. Its types are named for Property Exchange
+  at the crate's root, `PropertyRequest` and `PropertyFailure`, and `Encoding`,
+  `Command` and `PropertyReply` are `non_exhaustive`.
 - **The conformance suite.** For a device that announces Property Exchange, it
   checks the capabilities reply, ResourceList, DeviceInfo and ChannelList
   against their published schemas, each reply's header and chunks, the replies
-  to an initiator that takes 512 bytes, a Get of a resource that no device
-  serves, a Set of DeviceInfo and a subscription's start and end. Each rule
-  that M2-101, M2-103 or M2-105 states with "shall" fails, and the status that
-  only the status table suggests, such as 404, warns.
+  to another MUID of its own that takes 512 bytes, which it invalidates
+  afterwards, a Get of a resource that no device serves, a Set of DeviceInfo
+  and a subscription's start and end, to a resource that needs no resId. It
+  keeps no more of a reply than the initiator does, and replies to a device's
+  Subscription message. Each rule that M2-101, M2-103 or M2-105 states with
+  "shall" fails, and the status that only the status table suggests, such as
+  404, an encoding spelt in another case, such as M2-103's own `MCoded7`, and
+  a reply that ends early with a chunk numbered 0 warn.
 - **Formats.** The C interface and the standalone app serve the resources, and
-  so do the JUCE adapter's Audio Units builds, through the C interface. VST3
-  serves none (D24), and the Audio Units exporter serves them once it replies
-  in-band.
+  so would the JUCE adapter's Audio Units builds, through the C interface.
+  VST3 serves none (D24), and the Audio Units exporter serves them once it
+  replies in-band. A plugin without an identity links none of it, because the
+  engine's tick returns first on a constant.
 - **What comes later.** ProgramList (M2-107) and the controller lists (M2-117)
   come from what the plugin declares, through new default methods of
-  `hapto_ci::Device`, which the responder adds to ResourceList after the three,
-  and methods of `Plugin` that the engine's device passes on. ChannelList's
-  entries then gain each channel's program and links. A plugin's own `X-`
-  resources come the same way. None of this changes what is built.
+  `hapto_ci::Device`, which the responder adds to ResourceList after the two
+  that it lists, and methods of `Plugin` that the engine's device passes on.
+  ChannelList's entries then gain each channel's program and links. A plugin's
+  own `X-` resources come the same way. None of this changes what is built.
 
-Built so far: all of the above, through the C interface and the standalone
-app, with the dev host browsing the resources (D148). Not built yet: Set of a
-resource, flow control, pagination, and ProgramList and the controller lists.
+Built so far: all of the above but what comes later, through the C interface
+and the standalone app, with the dev host browsing the resources (D148). The
+JUCE adapter's Audio Units builds haven't been tried with Property Exchange.
+Not built yet: Set of a resource, flow control, pagination, and ProgramList
+and the controller lists.
 
 Open: M2-117 declares `requireId`, which M2-103 doesn't define, beside
 M2-103's `requireResId`, and allows only `a` to `z`, `0` to `9` and `_` in its
@@ -9953,31 +9997,43 @@ schema.
 Open: the protocol has run against JUCE 8.0.12's `juce_midi_ci` in the same
 process, both ways, but not yet over a MIDI port or in a DAW.
 
-To confirm, each chosen in the implementation:
+Open: Mcoded7 writes into anything that extends a byte list, so firmware
+without an allocator has no way to encode or decode into a slice with an
+error for one too short. A slice API can come later.
 
-- `pe` on `alloc` without `std`, with `serde_json` and `miniz_oxide` named in
-  `hapto-ci`'s own manifest without their default features, and chunks,
-  Mcoded7 and the status codes in the message layer, without either
+To confirm, each chosen in the implementation (D146's list holds `pe` without
+`std` and the time through `set_time`):
+
 - hapto-host turning `pe` on for every plugin, so each one with an identity
   serves the three resources
-- the time through `set_time` on the responder and the initiator, checked at
-  each one's tick
 - the three resources built by the responder from `Config` and the offers,
   with DeviceInfo's names from `PluginInfo` as above
-- ChannelList listing each channel profile that is on, from its own channel,
-  and no group or function block profile
+- ChannelList listing each channel profile that is on, at its Manager Channel
+  with a cluster of the channels after it, and no group or function block
+  profile (changed by the audit, which found the Manager Channel inside the
+  cluster)
 - ResourceList offering the three encodings for both resources
 - the status of each refusal above, 405 for a Set of a resource that can only
   be read
-- a Set refused only once its last chunk has come, and NAK 0x42 to one that
-  stops
+- a Set refused only once its last chunk has come, unless it asks for flow
+  control, and NAK 0x42 to one that stops
 - a notify, never a full or partial update, for each change of ChannelList,
-  with no notify sent again when its reply doesn't come
-- 4 requests at once, counting only Sets in several chunks
-- chunks that wait on the main thread for room, up to 1 MiB, and a message
-  sent at a tick routed by its destination's last port
+  and a subscription ended, with an end of the responder's own, when its
+  notify is refused or not replied to (changed by the audit, from sending no
+  notify again)
+- 4 requests at once, counting only Sets in several chunks, and 32 Sets and
+  the requests at once of 32 initiators in all
+- chunks that wait on the main thread for room, up to 131,072 packets, a reply
+  in several chunks dropped whole, and every message routed by its
+  destination's last port (changed by the audit, from a reply routed by the
+  port of the message that it replies to)
 - the initiator's API, its one request at a time before a capabilities reply,
-  its cap of 1 MiB, and its NAK 0x42 to a device that didn't reply
+  its request ids in turn, its cap of 1 MiB of decoded data, its 1,024 events,
+  and its NAK 0x42 to a device that didn't reply
+- the names `PropertyRequest` and `PropertyFailure` (changed by the audit,
+  from `Request` and `Failure`)
+- the status codes as `u16` constants, where a newtype would be the Rust
+  shape that the style guide asks for
 - the suite's checks, which fail and which warn, and none of them for a device
   that doesn't announce Property Exchange
 - ProgramList, the controller lists and `X-` resources through default methods
@@ -9991,7 +10047,9 @@ anyway. The plugin could serve the three resources itself, as JUCE leaves them
 to the developer, but each author would then write the same JSON. Chunks that
 don't fit a block could be dropped, and the initiator would time out.
 ChannelList could list every channel that the plugin takes, which Hapto
-doesn't know, or every profile offered, on or off.
+doesn't know, or every profile offered, on or off. A subscription whose notify
+fails could stay until an Invalidate MUID, as before the audit, but an
+initiator that crashed then holds its room for good.
 
 [History](decision-history.md#d157-property-exchange)
 

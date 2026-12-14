@@ -73,13 +73,15 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   behind the `alloc` feature. Each published profile's ID and the formats of
   its details replies and its Profile Specific Data have a module in
   `profiles/`, beside the reply to details target 0x00 that every profile
-  shares (`profiles.rs`). The crate builds without `std`, depends on nothing,
-  and reads without allocating. Property Exchange's chunks, Mcoded7
-  and status codes are in `property.rs`, and behind the `pe` feature its
-  header and encodings are in `property/`, with the responder's part in
-  `responder/property.rs`, the initiator's in `initiator/property.rs` and the
-  suite's in `conformance/property.rs`. The feature adds `serde_json` and
-  `miniz_oxide`, and needs an allocator but not `std`.
+  shares (`profiles.rs`). The crate builds without `std` and reads without
+  allocating, and without the `pe` feature it depends on nothing. Property
+  Exchange's chunks, Mcoded7 and status codes are in `property.rs` and
+  `property/`, and behind the `pe` feature so are its header, its encodings
+  and the joining of a message's chunks. The responder's part is in
+  `responder/property.rs` and `responder/property/`, the initiator's in
+  `initiator/property.rs` and `initiator/property/`, and the suite's in
+  `conformance/property.rs` and `conformance/property/`. The feature adds
+  `serde_json` and `miniz_oxide`, and needs an allocator but not `std`.
 - `crates/midi`: MIDI in musicians' terms: the values a message carries,
   each its own type (`values.rs`), the messages (`message.rs`), the decoder
   that reads packets into them (`decoder.rs`), a block's MIDI in and out,
@@ -129,8 +131,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   queues between the threads, which carry MIDI-CI's SysEx to the main thread
   and the replies and the profiles' changes back to the audio thread, and the
   main thread's part, which runs the responder at each tick. Replies that
-  don't fit a block's room wait on the main thread
-  (`engine/midi_ci/outbox.rs`).
+  don't fit a block's room wait on the main thread, and each message goes to
+  its destination's port (`engine/midi_ci/outbox.rs`).
   The values that its page shows are the fields of a struct that the plugin
   names (`values.rs`), and `typescript.rs` writes the page's bindings, the
   types of the commands and values, the remaps' keys and the hooks bound to

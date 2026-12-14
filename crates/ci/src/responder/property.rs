@@ -321,8 +321,8 @@ impl Responder {
             .property_exchange
             .as_ref()
             .map_or(1, |pe| pe.requests);
-        // Version 0.0 is the one that the common rules for Property Exchange
-        // up to version 1.2 use (MIDI-CI Table 31).
+        // MIDI-CI's Table 31 gives version 0.0 to the common rules for
+        // Property Exchange 1.0 and 1.1, and lists no other version.
         let ours = PropertyCapabilities {
             requests,
             major: 0,

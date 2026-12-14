@@ -422,7 +422,11 @@ pub trait Plugin: Sized + 'static {
     /// Where the engine replies, it also serves Property Exchange's
     /// `ResourceList`, `DeviceInfo` from the plugin's [`INFO`](Self::INFO),
     /// and `ChannelList` from its [`profiles`](Self::profiles), with no code
-    /// of the plugin's own.
+    /// of the plugin's own. `DeviceInfo` names the vendor as the
+    /// manufacturer, the name as both the family and the model, and the
+    /// version. An empty vendor gives way to the name, an empty name to
+    /// "Unnamed", and an empty version to "0.0.0", because `DeviceInfo` has
+    /// no empty name.
     ///
     /// For a plugin without an identity, the engine replies to no MIDI-CI,
     /// and the processor receives MIDI-CI as any other SysEx.
