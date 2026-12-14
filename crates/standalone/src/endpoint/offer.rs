@@ -146,20 +146,7 @@ impl Offer {
     /// Makes the endpoint with each copy's product instance id until one
     /// isn't taken, or with the author's id alone.
     fn try_copies(&self) -> Result<VirtualEndpoint, EndpointError> {
-        let copies = if self.fixed_id { 1 } else { COPIES };
-        let mut info = self.info.clone();
-        let base = self.info.product_instance_id.clone();
-        let mut made = Err(EndpointError::Taken);
-        for copy in 1..=copies {
-            if copy > 1 {
-                info.product_instance_id = format!("{base}-{copy}");
-            }
-            made = VirtualEndpoint::new(info.clone());
-            if made.as_ref().err() != Some(&EndpointError::Taken) {
-                break;
-            }
-        }
-        made
+        each_copy(&self.info, self.fixed_id, VirtualEndpoint::new)
     }
 
     /// Returns `line` if it differs from the line said last, and keeps it.
@@ -171,10 +158,34 @@ impl Offer {
     }
 }
 
+/// Calls `make` with `info` for each copy's product instance id in turn,
+/// `info`'s own and then with `-2` to `-9` after it, while `make` returns
+/// that the id is taken, and returns what it returned last. With a
+/// `fixed_id`, the author's, it calls `make` once.
+pub(super) fn each_copy<T>(
+    info: &EndpointInfo,
+    fixed_id: bool,
+    mut make: impl FnMut(EndpointInfo) -> Result<T, EndpointError>,
+) -> Result<T, EndpointError> {
+    let copies = if fixed_id { 1 } else { COPIES };
+    let mut tried = info.clone();
+    let mut made = Err(EndpointError::Taken);
+    for copy in 1..=copies {
+        if copy > 1 {
+            tried.product_instance_id = format!("{}-{copy}", info.product_instance_id);
+        }
+        made = make(tried.clone());
+        if made.as_ref().err() != Some(&EndpointError::Taken) {
+            break;
+        }
+    }
+    made
+}
+
 /// Returns whether the endpoint may be made later after it failed for
 /// `why`, as when the MIDI service hasn't started yet, or another copy of
 /// the app ends.
-fn may_pass(why: EndpointError) -> bool {
+pub(super) fn may_pass(why: EndpointError) -> bool {
     use hapto_midi_devices::ApiError;
     match why {
         EndpointError::Api(api) => matches!(api, ApiError::ServiceOff | ApiError::TimedOut),

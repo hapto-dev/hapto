@@ -1,7 +1,10 @@
 //! Tests what the app's own endpoint declares for a plugin, from the
 //! author's choices and the plugin's declarations, the product instance id
-//! that the app makes, and the line that says whether the endpoint was made
-//! on the system that runs the tests.
+//! that the app makes and tries for each copy, which failures it tries again
+//! after, and the line that says whether the endpoint was made on the system
+//! that runs the tests. On Windows MIDI Services, MIDI-CI through the
+//! endpoint reaches the plugin's responder, and the app makes the endpoint
+//! again after the service restarts.
 
 use hapto_host::ci::Identity;
 use hapto_host::layout::StereoOut;
@@ -165,6 +168,83 @@ fn the_product_instance_id_keeps_what_every_system_takes_and_leaves_room_for_a_c
     assert_eq!(product_instance_id("caf\u{e9} au lait"), "caf--au-lait");
     assert_eq!(product_instance_id(&"x".repeat(50)).len(), 38);
     assert_eq!(product_instance_id(""), "hapto");
+}
+
+#[cfg(hapto_app)]
+#[test]
+fn each_copys_id_is_tried_while_one_is_taken_and_the_authors_alone() {
+    use hapto_midi_devices::EndpointError;
+
+    use super::offer::each_copy;
+
+    let info = Endpoint::new().info::<Replying>("Probe");
+    // The first two copies' ids are taken, so the third copy's is made.
+    let mut tried = Vec::new();
+    let made = each_copy(&info, false, |info| {
+        tried.push(info.product_instance_id.clone());
+        if tried.len() < 3 {
+            Err(EndpointError::Taken)
+        } else {
+            Ok(info.product_instance_id)
+        }
+    });
+    assert_eq!(made.as_deref(), Ok("dev-hapto-endpoint-test-3"));
+    assert_eq!(
+        tried,
+        [
+            "dev-hapto-endpoint-test",
+            "dev-hapto-endpoint-test-2",
+            "dev-hapto-endpoint-test-3"
+        ]
+    );
+    // Another failure ends the tries, and the author's id is tried alone.
+    let mut count = 0;
+    let refused = each_copy(&info, false, |_| -> Result<(), _> {
+        count += 1;
+        Err(EndpointError::Refused)
+    });
+    assert_eq!((refused, count), (Err(EndpointError::Refused), 1));
+    let mut count = 0;
+    let taken = each_copy(&info, true, |_| -> Result<(), _> {
+        count += 1;
+        Err(EndpointError::Taken)
+    });
+    assert_eq!((taken, count), (Err(EndpointError::Taken), 1));
+    // Every copy's id is taken, up to the ninth.
+    let mut last = String::new();
+    let all = each_copy(&info, false, |info| -> Result<(), _> {
+        last = info.product_instance_id;
+        Err(EndpointError::Taken)
+    });
+    assert_eq!(all, Err(EndpointError::Taken));
+    assert_eq!(last, "dev-hapto-endpoint-test-9");
+}
+
+#[cfg(hapto_app)]
+#[test]
+fn a_failure_that_may_pass_is_tried_again_and_one_that_cant_is_not() {
+    use hapto_midi_devices::{ApiError, EndpointError};
+
+    use super::offer::may_pass;
+
+    for why in [
+        EndpointError::Taken,
+        EndpointError::Refused,
+        EndpointError::Api(ApiError::ServiceOff),
+        EndpointError::Api(ApiError::TimedOut),
+    ] {
+        assert!(may_pass(why), "{why:?}");
+    }
+    for why in [
+        EndpointError::NotOnThisSystem,
+        EndpointError::OldMacOs,
+        EndpointError::Api(ApiError::OldWindows),
+        EndpointError::Api(ApiError::NoApi),
+        EndpointError::Name,
+        EndpointError::Blocks,
+    ] {
+        assert!(!may_pass(why), "{why:?}");
+    }
 }
 
 #[cfg(hapto_app)]
@@ -358,6 +438,61 @@ mod services {
             Muid::BROADCAST,
             Body::Discovery(initiator),
         )
+    }
+
+    #[test]
+    #[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test, and an administrator, because it restarts the MIDI service"]
+    fn after_the_service_restarts_the_app_makes_its_endpoint_again_and_opens_it_at_once() {
+        let Rig {
+            mut midi,
+            app,
+            mut player,
+            ..
+        } = Rig::new();
+        // Every line so far, with when it came.
+        let mut seen: Vec<(std::time::Instant, String)> = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        // Ticks the app, about 60 times a second, until a line after the
+        // first `from` lines holds `text`, and returns its place.
+        let mut tick_until = |text: &str, from: usize| loop {
+            if let Some(at) = seen
+                .iter()
+                .skip(from)
+                .position(|(_, line)| line.contains(text))
+            {
+                return from + at;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no line holds {text:?} after 30 seconds"
+            );
+            let mut buffer = vec![0.0_f32; 256 * 2];
+            player.play(&mut buffer);
+            app.tick();
+            midi.tick(std::time::Instant::now());
+            for line in midi.take_lines() {
+                println!("{line}");
+                seen.push((std::time::Instant::now(), line));
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        };
+        let restarted = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", "Restart-Service midisrv -Force"])
+            .status()
+            .expect("PowerShell runs");
+        assert!(restarted.success(), "the MIDI service restarts");
+        let went = tick_until("went, because the system's MIDI service removed it", 0);
+        let made = tick_until("offers the MIDI 2.0 endpoint", went);
+        // Its input opens again with the endpoint, not after the wait that
+        // keeps a device that left from opening.
+        let opened = tick_until("MIDI in from Hapto Endpoint Piano", made);
+        let (made, opened) = (seen[made].0, seen[opened].0);
+        assert!(
+            opened.duration_since(made) < Duration::from_secs(2),
+            "the input opened {:?} after the endpoint was made",
+            opened.duration_since(made)
+        );
+        midi.stop();
     }
 
     #[test]

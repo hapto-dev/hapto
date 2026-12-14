@@ -13,8 +13,9 @@
 //! - notes sent to the endpoint reach the app's input, with no UMP Stream
 //!   message among them, and what the app sends reaches the other app and
 //!   doesn't come back to the app;
-//! - a second endpoint with a product instance id that one has is refused
-//!   before the service sees it, and the next endpoint is still made;
+//! - a second endpoint with a product instance id that one of the app's own
+//!   or another app's device has is refused before the service sees it, and
+//!   the next endpoint is still made;
 //! - after the service restarts, the endpoint is gone and is made again.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -299,6 +300,32 @@ fn a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused_first() 
         .expect("another id is made");
     client_side("hapto-own-twice-2");
     drop((first, second));
+    // A device that another app made, which only the service's list holds,
+    // stands in for a second copy of the app.
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let config =
+        super::configuration(&info("Hapto Own Other", "hapto-own-other")).expect("a configuration");
+    let device = detected
+        .create_virtual_device(&config)
+        .expect("the service makes the other app's device");
+    let session = detected.session("Hapto's tests").expect("a session");
+    let connection = session
+        .CreateEndpointConnection(&device.DeviceEndpointDeviceId())
+        .expect("a connection to its device side");
+    connection.AddMessageProcessingPlugin(&device);
+    assert!(connection.Open(), "its device side opens");
+    client_side("hapto-own-other");
+    assert_eq!(
+        VirtualEndpoint::new(info("Hapto Own Other", "hapto-own-other")).err(),
+        Some(EndpointError::Taken)
+    );
+    VirtualEndpoint::new(info("Hapto Own Other", "hapto-own-other-2"))
+        .expect("the process still makes endpoints");
+    let id = connection
+        .cast::<IMidiEndpointConnectionSource>()
+        .expect("a connection's source")
+        .ConnectionId();
+    session.DisconnectEndpointConnection(id);
 }
 
 #[test]

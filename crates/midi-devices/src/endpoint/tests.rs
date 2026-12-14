@@ -174,10 +174,14 @@ fn the_description_is_checked_against_the_specifications_limits() {
     assert!(!id(|info| info.product_instance_id.clear()));
     assert!(!id(|info| info.product_instance_id = "x".repeat(43)));
     assert!(!id(|info| info.product_instance_id = "caf\u{e9}".to_owned()));
-    // Windows MIDI Services refuses a dot or a space, which the
+    // Windows MIDI Services refuses a dot and a space, which the
     // specification allows.
     assert_eq!(
-        id(|info| info.product_instance_id = "com.example synth".to_owned()),
+        id(|info| info.product_instance_id = "com.example".to_owned()),
+        !cfg!(windows)
+    );
+    assert_eq!(
+        id(|info| info.product_instance_id = "my synth".to_owned()),
         !cfg!(windows)
     );
     assert_eq!(

@@ -18,8 +18,8 @@
 # - the Visual C++ runtime, which Microsoft's DLL needs;
 # - an SSH server, whose shell may be cmd or PowerShell;
 # - Windows MIDI Services in its default or Hybrid mode, with its service on;
-# - an SSH user who is an administrator, because two tests restart the MIDI
-#   service.
+# - an SSH user who is an administrator, because three tests restart the
+#   MIDI service.
 #
 #   HAPTO_MIDI_SERVICES_HOST=user@pc scripts/run-midi-services-tests.sh
 set -euo pipefail
@@ -109,6 +109,7 @@ run own api a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused
 run app api midi_ci_sent_to_the_endpoint_gets_the_plugins_replies_on_the_endpoint
 # Last, because they restart the MIDI service.
 run own api after_the_service_restarts_the_endpoint_is_gone_and_is_made_again
+run app api after_the_service_restarts_the_app_makes_its_endpoint_again_and_opens_it_at_once
 run api an_input_opens_and_reads_again_after_the_service_restarts
 run no-api without_the_api_a_list_reads_through_winmm
 if ((failed > 0)); then
