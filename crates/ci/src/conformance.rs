@@ -1,5 +1,6 @@
-//! A conformance suite, which checks a MIDI-CI device's management and Profile
-//! Configuration against MIDI-CI's rules, from an initiator's side.
+//! A conformance suite, which checks a MIDI-CI device's management, Profile
+//! Configuration and, with the `pe` feature, Property Exchange against
+//! MIDI-CI's rules, from an initiator's side.
 //!
 //! [`run`] sends a device the messages that MIDI-CI's rules cover through a
 //! [`Port`], and returns [`Results`] with a [`Check`] for each rule. A rule
@@ -263,8 +264,14 @@ const NOBODY_S: ProfileId = ProfileId([0x7D, 0x00, 0x00, 0x7F, 0x7F]);
 ///    no device offers, and each profile turned off and on again, or on and
 ///    off. Afterwards the suite restores any profile that the device changed
 ///    on its own.
-/// 4. An Invalidate MUID for the device's MUID, and a Discovery after it.
-/// 5. Every message that the device sent, against [`Message::check_rules`].
+/// 4. Property Exchange, with the `pe` feature, when the device announces
+///    it: the capabilities inquiry, Gets of `ResourceList`, `DeviceInfo` and
+///    `ChannelList` checked against their schemas, the first two again from
+///    another MUID that takes 512 bytes, a Get of a resource that no device
+///    serves, a Set of `DeviceInfo`, a subscription started and ended, and
+///    the header and the chunks of every reply.
+/// 5. An Invalidate MUID for the device's MUID, and a Discovery after it.
+/// 6. Every message that the device sent, against [`Message::check_rules`].
 ///
 /// The suite ignores what it sent itself, which a port that echoes brings
 /// back, and what other devices on the port send.

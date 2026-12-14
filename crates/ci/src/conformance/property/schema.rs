@@ -6,6 +6,9 @@
 //! Each schema is a list of the properties that an object may have, with the
 //! type and the range of each, and which ones it must have. A property whose
 //! key starts with `x-` is a manufacturer's own, which every schema allows.
+//! A link may have other properties too, as the published schemas allow.
+//! An encoding's name is read without regard to case, as the common rules'
+//! own examples spell `Mcoded7` as `MCoded7`.
 
 use alloc::format;
 use alloc::string::String;
@@ -32,7 +35,8 @@ enum Kind {
     },
     /// One of these strings.
     Choice(&'static [&'static str]),
-    /// A non-empty array of strings, each one of these if any are given.
+    /// A non-empty array of strings, each one of these, read without
+    /// regard to case, if any are given.
     Strings(&'static [&'static str]),
     /// A JSON Schema with a title.
     Schema,
@@ -60,11 +64,7 @@ const RESOURCE_LIST: Schema = &[
     ("canSubscribe", Kind::Boolean, false),
     ("requireResId", Kind::Boolean, false),
     ("mediaTypes", Kind::Strings(&[]), false),
-    (
-        "encodings",
-        Kind::Strings(&["ASCII", "Mcoded7", "zlib+Mcoded7"]),
-        false,
-    ),
+    ("encodings", Kind::Strings(ENCODINGS), false),
     ("schema", Kind::Schema, false),
     ("canPaginate", Kind::Boolean, false),
     ("columns", Kind::Columns, false),
@@ -150,18 +150,24 @@ const CHANNEL_LIST: Schema = &[
     ("mpeZone", Kind::Choice(&["upper", "lower"]), false),
 ];
 
+/// The encodings that `ResourceList` may name.
+const ENCODINGS: &[&str] = &["ASCII", "Mcoded7", "zlib+Mcoded7"];
+
 const LINK: Schema = &[
     ("resource", Kind::Text { min: 3, max: 36 }, true),
     ("resId", Kind::Text { min: 0, max: 36 }, false),
     ("title", ANY, false),
     ("role", Kind::Text { min: 1, max: 32 }, false),
+    ("selectedProperty", ANY, false),
+    ("actionResource", Kind::Text { min: 3, max: 36 }, false),
+    ("actionResId", Kind::Text { min: 0, max: 36 }, false),
 ];
 
 /// Checks `ResourceList`'s data, an array of distinct resource objects.
 pub(super) fn resource_list(data: &Value) -> Result<(), String> {
     let items = data.as_array().ok_or("the data isn't an array")?;
     for (index, item) in items.iter().enumerate() {
-        object(item, RESOURCE_LIST).map_err(|reason| format!("entry {index}: {reason}"))?;
+        object(item, RESOURCE_LIST, true).map_err(|reason| format!("entry {index}: {reason}"))?;
         if items.iter().take(index).any(|earlier| earlier == item) {
             return Err(format!("entry {index} repeats an earlier one"));
         }
@@ -169,22 +175,36 @@ pub(super) fn resource_list(data: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Returns the first encoding that `ResourceList`'s data names in another
+/// case than the schema does, such as `MCoded7`.
+pub(super) fn miscased(data: &Value) -> Option<String> {
+    let items = data.as_array()?;
+    items
+        .iter()
+        .filter_map(|item| item.get("encodings")?.as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .find(|name| !ENCODINGS.contains(name))
+        .map(String::from)
+}
+
 /// Checks `DeviceInfo`'s data, one object.
 pub(super) fn device_info(data: &Value) -> Result<(), String> {
-    object(data, DEVICE_INFO)
+    object(data, DEVICE_INFO, true)
 }
 
 /// Checks `ChannelList`'s data, an array of channel objects.
 pub(super) fn channel_list(data: &Value) -> Result<(), String> {
     let items = data.as_array().ok_or("the data isn't an array")?;
     for (index, item) in items.iter().enumerate() {
-        object(item, CHANNEL_LIST).map_err(|reason| format!("entry {index}: {reason}"))?;
+        object(item, CHANNEL_LIST, true).map_err(|reason| format!("entry {index}: {reason}"))?;
     }
     Ok(())
 }
 
-/// Checks that `value` is an object that `schema` allows.
-fn object(value: &Value, schema: Schema) -> Result<(), String> {
+/// Checks that `value` is an object that `schema` allows, and that it has
+/// no other properties if `closed` is set.
+fn object(value: &Value, schema: Schema, closed: bool) -> Result<(), String> {
     let fields = value.as_object().ok_or("an entry isn't an object")?;
     for &(key, kind, required) in schema {
         match fields.get(key) {
@@ -193,10 +213,9 @@ fn object(value: &Value, schema: Schema) -> Result<(), String> {
             None => {}
         }
     }
-    if let Some(key) = fields
-        .keys()
-        .find(|key| !key.starts_with("x-") && !schema.iter().any(|&(known, ..)| known == *key))
-    {
+    if let Some(key) = fields.keys().find(|key| {
+        closed && !key.starts_with("x-") && !schema.iter().any(|&(known, ..)| known == *key)
+    }) {
         return Err(format!("{key} isn't a property that the schema allows"));
     }
     Ok(())
@@ -222,8 +241,12 @@ fn field(value: &Value, kind: Kind) -> Result<(), &'static str> {
         Kind::Strings(choices) => value.as_array().is_some_and(|items| {
             !items.is_empty()
                 && items.iter().all(|item| {
-                    item.as_str()
-                        .is_some_and(|text| choices.is_empty() || choices.contains(&text))
+                    item.as_str().is_some_and(|text| {
+                        choices.is_empty()
+                            || choices
+                                .iter()
+                                .any(|choice| choice.eq_ignore_ascii_case(text))
+                    })
                 })
         }),
         Kind::Schema => value
@@ -234,7 +257,7 @@ fn field(value: &Value, kind: Kind) -> Result<(), &'static str> {
             .is_some_and(|items| items.iter().all(column)),
         Kind::Links => value
             .as_array()
-            .is_some_and(|items| items.iter().all(|item| object(item, LINK).is_ok())),
+            .is_some_and(|items| items.iter().all(|item| object(item, LINK, false).is_ok())),
     };
     if fits {
         Ok(())

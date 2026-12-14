@@ -2,13 +2,21 @@
 //! - The responder passes each of them, and its profiles end as they were.
 //! - A device that breaks one rule fails or warns on the check for that rule,
 //!   for the reason that it broke it: a missing reply to the capabilities
-//!   inquiry, a `ResourceList` that lists itself or no `ChannelList`,
-//!   `DeviceInfo` without a model or with another family, a `ChannelList` entry
-//!   at channel 0, replies too large for 512 bytes, a found resource that no
-//!   device serves or another error status for it, a Set of `DeviceInfo` that
-//!   succeeds or gets no reply, a subscription id too long, headers with
-//!   spaces, the status last or a status that isn't defined, another request
-//!   id, and a header in a later chunk.
+//!   inquiry, a `ResourceList` that lists itself or no `ChannelList`, breaks
+//!   its schema, spells an encoding in another case or doesn't come, one
+//!   whose resource to subscribe to needs a resId, `DeviceInfo` without a
+//!   model, with another family or with status 201, a `ChannelList` entry at
+//!   channel 0, a `ChannelList` past the suite's cap or that ends early,
+//!   replies too large for 512 bytes, a found resource that no device serves
+//!   or another error status for it, a Set of `DeviceInfo` that succeeds or
+//!   gets no reply, a subscription's start or end refused or without a
+//!   reply, a subscription id too long, headers with spaces, the status
+//!   last, a key that isn't a name, a value that is an object or a status
+//!   that isn't defined, another request id, and a header in a later chunk.
+//! - Data that differs only in its whitespace at 512 bytes, and a link with
+//!   the properties of an action or another property, pass.
+//! - The suite gets the replies at 512 bytes from another MUID, which it
+//!   invalidates afterwards, and replies to a device's Subscription message.
 //! - A device that doesn't announce Property Exchange gets none of the
 //!   checks.
 
@@ -20,7 +28,7 @@ use common::pe::{pe_config, pe_rig};
 use common::rig::{Rig, TestDevice};
 use hapto_ci::conformance::{self, Loopback, Outcome, Port, Results};
 use hapto_ci::property::{Chunks, Header};
-use hapto_ci::{Body, Message, PropertyChunk};
+use hapto_ci::{Address, Body, Message, Muid, PropertyChunk};
 use serde_json::{Value, json};
 
 /// A rule that a [`Faulty`] port breaks.
@@ -47,23 +55,49 @@ enum Fault {
     HeaderTwice,
     ExtraProperty,
     OtherAtSmall,
+    BadResourceList,
+    MiscasedEncoding,
+    RequiresResId,
+    NoResourceList,
+    Accepted,
+    Huge,
+    EndsEarly,
+    OddKey,
+    ObjectValue,
+    StartRefused,
+    NoStartReply,
+    EndRefused,
+    NoEndReply,
+    SpacedAtSmall,
+    LinkWithAction,
+    /// None, but the device sends the suite a notify after the start of a
+    /// subscription.
+    Notifies,
 }
 
 /// A port to a responder that breaks one rule of Property Exchange.
 struct Faulty {
     rig: Rig,
     fault: Fault,
-    /// The largest SysEx that the suite last announced.
-    max_sysex: u32,
+    /// The MUID and the largest SysEx of each Discovery that the suite sent.
+    discoveries: Vec<(Muid, u32)>,
+    /// The MUIDs that the suite invalidated.
+    invalidated: Vec<Muid>,
+    /// How many Replies to Subscription the suite sent.
+    answered: usize,
     /// The suite's request under way, as its first chunk named it.
     asked: Asked,
 }
 
 /// The suite's request that a reply answers.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Asked {
     resource: String,
     set: bool,
+    subscription: bool,
+    /// The suite's MUID that sent it, and the largest SysEx that it takes.
+    from: Muid,
+    max_sysex: u32,
 }
 
 impl Faulty {
@@ -77,14 +111,24 @@ impl Faulty {
         Faulty {
             rig: Rig::with(config, TestDevice::piano()),
             fault,
-            max_sysex: 4096,
-            asked: Asked::default(),
+            discoveries: Vec::new(),
+            invalidated: Vec::new(),
+            answered: 0,
+            asked: Asked {
+                resource: String::new(),
+                set: false,
+                subscription: false,
+                from: Muid::BROADCAST,
+                max_sysex: 4096,
+            },
         }
     }
 
     /// Changes a reply's header and data as a responder that breaks the
     /// fault's rule would send them.
     fn rewrite(&self, asked: &Asked, header: &mut Header, data: &mut Value) {
+        let small = asked.max_sysex == 512;
+        let get = !asked.set && !asked.subscription;
         match (self.fault, asked.resource.as_str()) {
             (Fault::ListsItself, "ResourceList") => {
                 data.as_array_mut()
@@ -109,12 +153,57 @@ impl Faulty {
             (Fault::NotFoundAs418, "X-NoSuchResource") => header.status = Some(418),
             (Fault::SetsDeviceInfo, "DeviceInfo") if asked.set => *header = Header::reply(200),
             (Fault::ExtraProperty, "DeviceInfo") if !asked.set => data["colour"] = json!(1),
-            (Fault::OtherAtSmall, "DeviceInfo") if !asked.set && self.max_sysex == 512 => {
+            (Fault::OtherAtSmall, "DeviceInfo") if !asked.set && small => {
                 data["model"] = json!("Another");
             }
             (Fault::LongSubscribeId, _) if header.subscribe_id.is_some() => {
                 header.subscribe_id = Some("subscription1".into());
             }
+            _ => self.rewrite_more(asked, header, data, get),
+        }
+    }
+
+    /// Changes a reply as [`Faulty::rewrite`] does, for the later faults.
+    fn rewrite_more(&self, asked: &Asked, header: &mut Header, data: &mut Value, get: bool) {
+        let entries = |data: &mut Value| data.as_array_mut().expect("a list").clone();
+        match (self.fault, asked.resource.as_str()) {
+            (Fault::BadResourceList, "ResourceList") => data[0]["canGet"] = json!(1),
+            (Fault::MiscasedEncoding, "ResourceList") => {
+                for entry in entries(data).iter().enumerate() {
+                    data[entry.0]["encodings"] = json!(["ASCII", "MCoded7"]);
+                }
+            }
+            (Fault::RequiresResId, "ResourceList") => {
+                for (index, entry) in entries(data).iter().enumerate() {
+                    if entry["resource"] == "ChannelList" {
+                        data[index]["requireResId"] = json!(true);
+                    }
+                }
+            }
+            (Fault::NoResourceList, "ResourceList") => {
+                *header = Header::reply(404);
+                *data = Value::Null;
+            }
+            (Fault::Accepted, "DeviceInfo") if get => header.status = Some(201),
+            (Fault::Huge, "ChannelList") if get => {
+                data[0]["x-pad"] = json!("a".repeat((1 << 20) + 1));
+            }
+            (Fault::SpacedAtSmall | Fault::LinkWithAction, "DeviceInfo") if get => {
+                data["links"] = json!([{
+                    "resource": "X-AudioOutList",
+                    "resId": "ch1",
+                    "role": "selectorAction",
+                    "title": "Stereo Main",
+                    "selectedProperty": "output",
+                    "actionResource": "X-Output",
+                    "actionResId": "ch1",
+                    "colour": "red",
+                }]);
+            }
+            (Fault::StartRefused, "ChannelList") if asked.subscription => {
+                *header = Header::reply(400);
+            }
+            (Fault::EndRefused, "") if asked.subscription => *header = Header::reply(404),
             _ => {}
         }
     }
@@ -134,6 +223,13 @@ fn spaced(line: &[u8]) -> Vec<u8> {
         .into_bytes()
 }
 
+/// Returns a header line with `property` added at its end.
+fn with_property(line: &[u8], property: &str) -> Vec<u8> {
+    let line = String::from_utf8_lossy(line);
+    let open = line.strip_suffix('}').expect("an object");
+    format!("{open},{property}}}").into_bytes()
+}
+
 impl Faulty {
     /// Returns the header line and the data of a reply, broken as the
     /// fault says.
@@ -145,15 +241,19 @@ impl Faulty {
             serde_json::from_slice(data).expect("JSON")
         };
         self.rewrite(asked, &mut header, &mut json);
-        let data = if json.is_null() {
-            Vec::new()
-        } else {
-            serde_json::to_vec(&json).expect("JSON")
+        let data = match (json.is_null(), self.fault) {
+            (true, _) => Vec::new(),
+            (false, Fault::SpacedAtSmall) if asked.max_sysex == 512 => {
+                serde_json::to_vec_pretty(&json).expect("JSON")
+            }
+            (false, _) => serde_json::to_vec(&json).expect("JSON"),
         };
         let mut line = Vec::new();
         header.write(&mut line);
         let line = match self.fault {
             Fault::Spaces => spaced(&line),
+            Fault::OddKey => with_property(&line, r#""x_y":1"#),
+            Fault::ObjectValue => with_property(&line, r#""x-detail":{"a":1}"#),
             Fault::StatusLast => {
                 let mut fields: Vec<String> = String::from_utf8_lossy(&line)
                     .trim_matches(|c| c == '{' || c == '}')
@@ -179,14 +279,28 @@ impl Faulty {
         let max_sysex = if self.fault == Fault::IgnoresSmallSysEx {
             4096
         } else {
-            self.max_sysex
+            self.asked.max_sysex
         };
         let request = if self.fault == Fault::OtherRequestId {
             reply.request + 1
         } else {
             reply.request
         };
-        let chunks = Chunks::new(request, line, data, max_sysex).expect("a reply that fits");
+        let mut chunks: Vec<_> = Chunks::new(request, line, data, max_sysex)
+            .expect("a reply that fits")
+            .collect();
+        let get = !self.asked.set && !self.asked.subscription;
+        if self.fault == Fault::EndsEarly && get && self.asked.resource == "ChannelList" {
+            // The data ends after the first chunk, with a chunk numbered 0.
+            chunks.truncate(1);
+            chunks[0].chunks = 2;
+            chunks.push(PropertyChunk {
+                header: b"",
+                chunk: 0,
+                data: b"",
+                ..chunks[0]
+            });
+        }
         for chunk in chunks {
             let chunk = match (self.fault, chunk.chunk) {
                 (Fault::HeaderTwice, 2) => PropertyChunk {
@@ -217,30 +331,83 @@ struct Joined<'a> {
     data: Vec<u8>,
 }
 
-/// Follows what the suite sent in `sysex`: notes the largest SysEx that a
-/// Discovery announces, and keeps what a request's first chunk asks for in
-/// `asked`.
-fn follow(sysex: &[u8], group: u8, max_sysex: &mut u32, asked: &mut Asked) {
-    // Some of the suite's messages break a rule on purpose, so they may not
-    // read.
-    match Message::read(group, sysex).map(|sent| sent.body) {
-        Ok(Body::Discovery(discovery)) => *max_sysex = discovery.max_sysex,
-        // A request's later chunks carry no header.
-        Ok(
-            body
-            @ (Body::PropertyGet(chunk) | Body::PropertySet(chunk) | Body::Subscription(chunk)),
-        ) if !chunk.header.is_empty() => {
-            let header = Header::read(chunk.header).expect("the suite's header");
-            asked.resource = header.resource.unwrap_or_default();
-            asked.set = matches!(body, Body::PropertySet(_));
+impl Faulty {
+    /// Follows what the suite sent in `sysex`: notes each Discovery and
+    /// Invalidate MUID, keeps what a request's first chunk asks for, and
+    /// counts the suite's Replies to Subscription.
+    fn follow(&mut self, group: u8, sysex: &[u8]) {
+        // Some of the suite's messages break a rule on purpose, so they may
+        // not read.
+        let Ok(sent) = Message::read(group, sysex) else {
+            return;
+        };
+        match sent.body {
+            Body::Discovery(discovery) => {
+                self.discoveries.push((sent.source, discovery.max_sysex));
+            }
+            Body::InvalidateMuid { target } => self.invalidated.push(target),
+            Body::SubscriptionReply(_) => self.answered += 1,
+            // A request's later chunks carry no header.
+            body @ (Body::PropertyGet(chunk)
+            | Body::PropertySet(chunk)
+            | Body::Subscription(chunk))
+                if !chunk.header.is_empty() =>
+            {
+                let header = Header::read(chunk.header).expect("the suite's header");
+                let max_sysex = self
+                    .discoveries
+                    .iter()
+                    .rev()
+                    .find(|discovery| discovery.0 == sent.source)
+                    .map_or(4096, |discovery| discovery.1);
+                self.asked = Asked {
+                    resource: header.resource.unwrap_or_default(),
+                    set: matches!(body, Body::PropertySet(_)),
+                    subscription: matches!(body, Body::Subscription(_)),
+                    from: sent.source,
+                    max_sysex,
+                };
+            }
+            _ => {}
         }
-        _ => {}
+    }
+
+    /// Returns whether the fault drops the reply `body`.
+    fn drops(&self, body: &Body<'_>) -> bool {
+        let start = self.asked.subscription && !self.asked.resource.is_empty();
+        let end = self.asked.subscription && self.asked.resource.is_empty();
+        matches!(
+            (self.fault, body),
+            (Fault::NoCapabilities, Body::PropertyCapabilitiesReply(_))
+                | (Fault::NoSetReply, Body::PropertySetReply(_))
+        ) || matches!(body, Body::SubscriptionReply(_))
+            && (self.fault == Fault::NoStartReply && start
+                || self.fault == Fault::NoEndReply && end)
+    }
+
+    /// Returns a notify from the device to the suite.
+    fn notify(&self) -> (u8, Vec<u8>) {
+        let header = br#"{"command":"notify","subscribeId":"sub1"}"#;
+        let chunk = PropertyChunk {
+            request: 0x40,
+            header,
+            chunks: 1,
+            chunk: 1,
+            data: b"",
+        };
+        written(&Message::new(
+            0,
+            Address::FunctionBlock,
+            self.rig.responder.muid(),
+            self.asked.from,
+            Body::Subscription(chunk),
+        ))
     }
 }
 
 impl Port for Faulty {
     fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
-        follow(sysex, group, &mut self.max_sysex, &mut self.asked);
+        self.follow(group, sysex);
         let mut out = Vec::new();
         let mut keep = |group: u8, bytes: &[u8]| out.push((group, bytes.to_vec()));
         self.rig
@@ -250,11 +417,10 @@ impl Port for Faulty {
         let mut reply: Option<Joined<'_>> = None;
         for (group, bytes) in &out {
             let message = Message::read(*group, bytes).expect("the responder's message");
+            if self.drops(&message.body) {
+                continue;
+            }
             let chunk = match message.body {
-                Body::PropertyCapabilitiesReply(_) if self.fault == Fault::NoCapabilities => {
-                    continue;
-                }
-                Body::PropertySetReply(_) if self.fault == Fault::NoSetReply => continue,
                 Body::PropertyGetReply(chunk)
                 | Body::PropertySetReply(chunk)
                 | Body::SubscriptionReply(chunk) => chunk,
@@ -278,6 +444,10 @@ impl Port for Faulty {
         if let Some(reply) = reply {
             let (line, data) = self.break_reply(&self.asked, &reply.header, &reply.data);
             self.send_again(&reply, &line, &data, replies);
+            let start = self.asked.subscription && !self.asked.resource.is_empty();
+            if self.fault == Fault::Notifies && start {
+                replies.push(self.notify());
+            }
         }
     }
 }
@@ -456,6 +626,91 @@ const FAULTS: &[(Fault, Expected)] = &[
             "a header in chunk 2",
         )],
     ),
+    (
+        Fault::BadResourceList,
+        &[("A Get of ResourceList gets sta", "failed", "canGet")],
+    ),
+    (
+        Fault::MiscasedEncoding,
+        &[("A Get of ResourceList gets sta", "warned", "MCoded7")],
+    ),
+    (
+        Fault::RequiresResId,
+        &[("A subscription to a resource t", "skipped", "resId")],
+    ),
+    (
+        Fault::NoResourceList,
+        &[
+            (
+                "A Get of ResourceList gets sta",
+                "failed",
+                "status Some(404)",
+            ),
+            ("The device serves ChannelList,", "skipped", "didn't come"),
+            ("A subscription to a resource t", "skipped", "no resource"),
+        ],
+    ),
+    (
+        Fault::Accepted,
+        &[(
+            "The device serves DeviceInfo, ",
+            "failed",
+            "status Some(201)",
+        )],
+    ),
+    (
+        Fault::Huge,
+        &[("The device serves ChannelList,", "failed", "1 MiB")],
+    ),
+    (
+        Fault::EndsEarly,
+        &[
+            ("The device serves ChannelList,", "failed", "ended early"),
+            ("Each reply carries its request", "warned", "ended early"),
+        ],
+    ),
+    (
+        Fault::OddKey,
+        &[("Each reply's header is one lin", "failed", "the key x_y")],
+    ),
+    (
+        Fault::ObjectValue,
+        &[("Each reply's header is one lin", "failed", "x-detail")],
+    ),
+    (
+        Fault::StartRefused,
+        &[(
+            "A subscription to a resource t",
+            "failed",
+            "Some(400) for the start",
+        )],
+    ),
+    (
+        Fault::NoStartReply,
+        &[(
+            "A subscription to a resource t",
+            "failed",
+            "no reply to the start",
+        )],
+    ),
+    (
+        Fault::EndRefused,
+        &[(
+            "A subscription to a resource t",
+            "failed",
+            "404 for the end",
+        )],
+    ),
+    (
+        Fault::NoEndReply,
+        &[(
+            "A subscription to a resource t",
+            "failed",
+            "no reply to the end",
+        )],
+    ),
+    (Fault::SpacedAtSmall, &[]),
+    (Fault::LinkWithAction, &[]),
 ];
 
 #[test]
@@ -486,4 +741,27 @@ fn a_device_without_property_exchange_gets_none_of_its_checks() {
     );
     assert_eq!(results.checks.len(), 15, "{results}");
     assert!(results.passed());
+}
+
+#[test]
+fn the_check_at_512_bytes_asks_from_another_muid_and_invalidates_it() {
+    let mut port = Faulty::new(Fault::Nothing);
+    let results = conformance::run(&mut port, 0, 0xC0FFEE);
+    assert!(not_passed(&results).is_empty(), "{results}");
+    let suite = port.discoveries[0].0;
+    let (other, _) = *port
+        .discoveries
+        .iter()
+        .find(|discovery| discovery.1 == 512)
+        .expect("a Discovery at 512 bytes");
+    assert_ne!(other, suite);
+    assert!(port.invalidated.contains(&other));
+}
+
+#[test]
+fn the_suite_replies_to_a_device_s_subscription_message() {
+    let mut port = Faulty::new(Fault::Notifies);
+    let results = conformance::run(&mut port, 0, 0xC0FFEE);
+    assert!(not_passed(&results).is_empty(), "{results}");
+    assert_eq!(port.answered, 1);
 }

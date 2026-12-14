@@ -9,6 +9,8 @@ use crate::{Address, Body, Categories, ConfigError, Discovery, Message, Muid, Wr
 mod property;
 
 #[cfg(feature = "pe")]
+pub(crate) use property::{DATA_CAP, wire_cap};
+#[cfg(feature = "pe")]
 pub use property::{PropertyError, PropertyEvent, PropertyFailure, PropertyReply, PropertyRequest};
 
 /// A device that replied to a Discovery, which [`Initiator::discovered`]
