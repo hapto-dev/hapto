@@ -12,8 +12,10 @@
 //!   of status 408 times a request out, and one of 100 gives it three
 //!   seconds more.
 //! - A Set of 8-bit data as ASCII is refused and sends nothing. The cap
-//!   counts data once it is decoded. A request takes the id after the last
-//!   one's, so a late reply to an ended request answers nothing.
+//!   counts data once it is decoded, and a reply whose encoded data fills
+//!   the room that the cap keeps to the byte comes through. A request takes
+//!   the id after the last one's, so a late reply to an ended request
+//!   answers nothing.
 //! - The initiator keeps at most 1,024 events, and the requests at once of
 //!   the last 32 devices that announced them.
 
@@ -375,4 +377,62 @@ fn the_initiator_keeps_1024_events_and_the_requests_at_once_of_32_devices() {
         link.initiator.tick(&mut |_, _: &[u8]| {});
         link.events();
     }
+}
+
+/// Returns a zlib stream that stores `data` in `blocks` blocks of equal
+/// size, the last one taking the rest, without compressing it.
+fn stored_zlib(data: &[u8], blocks: usize) -> Vec<u8> {
+    let mut stream = vec![0x78, 0x01];
+    let size = data.len() / blocks;
+    for index in 0..blocks {
+        let last = index + 1 == blocks;
+        let part = if last {
+            &data[index * size..]
+        } else {
+            &data[index * size..(index + 1) * size]
+        };
+        let len = u16::try_from(part.len()).expect("a stored block's length");
+        stream.push(u8::from(last));
+        stream.extend(len.to_le_bytes());
+        stream.extend((!len).to_le_bytes());
+        stream.extend(part);
+    }
+    let (mut a, mut b) = (1_u32, 0_u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    stream.extend((b << 16 | a).to_be_bytes());
+    stream
+}
+
+#[test]
+fn a_reply_whose_data_fills_the_initiator_s_room_exactly_comes_through() {
+    let mut link = Link::new(pe_rig(TestDevice::piano()), 4096);
+    link.initiator.set_data_cap(4096);
+    let device = link.device();
+    let mut get = Header::request("DeviceInfo");
+    get.mutual_encoding = Some(Encoding::ZlibMcoded7);
+    let request = link
+        .initiator
+        .get(0, device, &get, &mut |_, _: &[u8]| {})
+        .expect("room");
+    // 4,092 bytes stored in three blocks take 4,113 bytes of zlib, whose
+    // Mcoded7 fills the room that a cap of 4,096 bytes keeps, to the byte.
+    let data = vec![b'a'; 4_092];
+    let zlib = stored_zlib(&data, 3);
+    assert_eq!(zlib.len(), 4_113);
+    let mut wire = Vec::new();
+    hapto_ci::property::mcoded7::encode(&zlib, &mut wire);
+    let mut header = Header::reply(status::OK);
+    header.mutual_encoding = Some(Encoding::ZlibMcoded7);
+    let header = line(&header);
+    for chunk in Chunks::new(request, &header, &wire, 4096).expect("chunks") {
+        link.hear(Body::PropertyGetReply(chunk));
+    }
+    let events = link.events();
+    let [PropertyEvent::Reply(reply)] = events.as_slice() else {
+        panic!("not one reply: {events:?}");
+    };
+    assert_eq!(reply.data, data);
 }
