@@ -24,7 +24,8 @@
 //!
 //! The tab browses the plugin's Property Exchange resources
 //! ([`property`]). An exchange whose reply comes in chunks lasts until its
-//! last chunk has come, as long as blocks keep playing.
+//! last chunk has come, as long as each chunk comes within its window of
+//! blocks after the last.
 
 mod property;
 #[cfg(test)]

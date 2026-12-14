@@ -5,10 +5,12 @@
 //!   packet that doesn't fit the inbox, and the port that each message
 //!   keeps, port 0 where the block names none.
 //! - A reply's destination through the replies' queue, every port for a
-//!   message to the broadcast MUID, the port that a message sent at a tick
-//!   last came in on, and a list of destinations that stops at its room.
+//!   message to the broadcast MUID, the port that a message's destination
+//!   last came in on, whether in reply or not, every port for a destination
+//!   not heard from, and a list of destinations that stops at its room.
 //! - Replies that don't fit the queue wait in order, and a block continues
-//!   until they have gone out. Past the outbox's room, a reply is dropped.
+//!   until they have gone out. Past the outbox's room, a reply is dropped,
+//!   and a reply in several chunks is dropped whole.
 //! - The offers that reach the processor: the first at each place, only the
 //!   changes that it acts on, and a change that waits for room.
 //! - A block's status while MIDI-CI waits for the tick or its replies wait
@@ -630,10 +632,17 @@ fn a_taken_message_keeps_its_first_packets_port_across_blocks() {
     assert_eq!(ports, [5, 5, 5], "each packet on its message's port");
 }
 
+/// Has `outbox` hear a message from the MUID `first` 2 3 4 on `port`.
+fn hear(outbox: &mut Outbox, first: u8, port: u8) {
+    let from = [0x7E, 0x7F, 0x0D, 0x34, 0x02, first, 2, 3, 4, 9, 9, 9, 9];
+    outbox.heard(&from, To::Port(port));
+}
+
 #[test]
 fn a_reply_comes_out_of_its_queue_with_its_destination() {
     let queues = queues(true);
     let mut outbox = Outbox::default();
+    hear(&mut outbox, 1, 7);
     outbox.send(&queues, &mut Vec::new(), 0, &REPLY, To::Port(7));
     outbox.send(&queues, &mut Vec::new(), 0, &CI, To::Port(7));
     let mut out = EventList::with_capacity(8);
@@ -681,10 +690,17 @@ fn a_message_to_the_broadcast_muid_goes_to_every_port() {
     // the MUID 1 2 3 4.
     let mut report = vec![0x7E, 0x7F, 0x0D, 0x24, 0x02, 9, 9, 9, 9];
     report.extend([0x7F; 4]);
-    let outbox = Outbox::default();
+    let mut outbox = Outbox::default();
     assert_eq!(outbox.destination(&report, To::Port(3)), To::Every);
     let mut reply = report.clone();
     reply.splice(9..13, [1, 2, 3, 4]);
+    assert_eq!(
+        outbox.destination(&reply, To::Port(3)),
+        To::Every,
+        "not heard from"
+    );
+    let from: Vec<u8> = [0x7E, 0x7F, 0x0D, 0x34, 0x02, 1, 2, 3, 4, 9, 9, 9, 9].into();
+    outbox.heard(&from, To::Port(3));
     assert_eq!(outbox.destination(&reply, To::Port(3)), To::Port(3));
     assert_eq!(
         outbox.destination(&[0x7E], To::Port(3)),
@@ -694,10 +710,10 @@ fn a_message_to_the_broadcast_muid_goes_to_every_port() {
 }
 
 #[test]
-fn a_message_sent_at_a_tick_goes_to_the_port_that_its_destination_last_came_in_on() {
+fn a_message_goes_to_the_port_that_its_destination_last_came_in_on() {
     let mut outbox = Outbox::default();
-    // A notify to MUID 1 2 3 4 at a tick, before and after a message from
-    // that MUID on port 5, then on port 6.
+    // A notify to MUID 1 2 3 4, before and after a message from that MUID
+    // on port 5, then on port 6.
     let notify: Vec<u8> = [0x7E, 0x7F, 0x0D, 0x38, 0x02, 9, 9, 9, 9, 1, 2, 3, 4].into();
     let from = |port: u8| {
         (
@@ -716,8 +732,9 @@ fn a_message_sent_at_a_tick_goes_to_the_port_that_its_destination_last_came_in_o
     let (sysex, port) = from(6);
     outbox.heard(&sysex, port);
     assert_eq!(outbox.destination(&notify, To::Every), To::Port(6));
-    // A reply still goes to the port of the message that it replies to.
-    assert_eq!(outbox.destination(&notify, To::Port(2)), To::Port(2));
+    // A notify sent while the responder replies to a message from port 2,
+    // such as another initiator's Get, still goes to its subscriber's port.
+    assert_eq!(outbox.destination(&notify, To::Port(2)), To::Port(6));
     // Every port heard of none.
     outbox.heard(&sysex, To::Every);
     assert_eq!(outbox.destination(&notify, To::Every), To::Port(6));
@@ -727,15 +744,20 @@ fn a_message_sent_at_a_tick_goes_to_the_port_that_its_destination_last_came_in_o
 fn replies_past_the_queue_s_room_wait_in_order_and_a_block_continues_until_they_go_out() {
     let queues = queues(true);
     let mut outbox = Outbox::default();
-    // Three replies of 400 packets each, of which the queue holds two.
+    // Three replies of 400 packets each, to initiators on ports 1 to 3, of
+    // which the queue holds two.
     let mut big = REPLY.to_vec();
     big.resize(2_400, 0x55);
-    for (index, port) in [1_u8, 2, 3].into_iter().enumerate() {
-        big[13] = u8::try_from(index).expect("a byte");
+    for port in [1_u8, 2, 3] {
+        hear(&mut outbox, port, port);
+        big[9] = port;
         outbox.send(&queues, &mut Vec::new(), 0, &big, To::Port(port));
     }
     // A fourth goes after the third, though it would fit beside it.
-    outbox.send(&queues, &mut Vec::new(), 0, &REPLY, To::Port(4));
+    hear(&mut outbox, 4, 4);
+    let mut fourth = REPLY;
+    fourth[9] = 4;
+    outbox.send(&queues, &mut Vec::new(), 0, &fourth, To::Port(4));
     let mut out = EventList::with_capacity(ROOM);
     let mut to = Vec::with_capacity(ROOM);
     assert_eq!(queues.send_replies(&mut out, &mut to), 800);
@@ -758,11 +780,77 @@ fn a_reply_past_the_outbox_s_room_is_dropped_and_not_waited_for() {
     let mut outbox = Outbox::default();
     let mut big = REPLY.to_vec();
     big.resize(4_096, 0x55);
-    // One reply fills most of the queue, 256 more fill the outbox's 1 MiB,
-    // and the rest are dropped.
+    // One reply fills most of the queue, as many more as fit fill the
+    // outbox's room, and the rest are dropped.
     for _ in 0..300 {
         outbox.send(&queues, &mut Vec::new(), 0, &big, To::Port(1));
     }
-    let each = u32::try_from(big.len().div_ceil(6)).expect("a count");
-    assert_eq!(queues.pushed.load(Ordering::Acquire), each * 257);
+    let each = big.len().div_ceil(6);
+    let kept = 1 + super::outbox::WAITING / each;
+    assert!(kept < 300);
+    let pushed = u32::try_from(each * kept).expect("a count");
+    assert_eq!(queues.pushed.load(Ordering::Acquire), pushed);
+}
+
+/// Returns the bytes of chunk `number` of `count` of a Reply to Get with
+/// request id `request`, of 4,096 bytes, to MUID 1 2 3 4.
+fn chunk(request: u8, count: u16, number: u16) -> Vec<u8> {
+    let header: &[u8] = if number == 1 { b"{}" } else { b"" };
+    let data = vec![b'a'; 4_096 - 24 - header.len()];
+    let chunk = hapto_ci::PropertyChunk {
+        request,
+        header,
+        chunks: count,
+        chunk: number,
+        data: &data,
+    };
+    let message = hapto_ci::Message::new(
+        0,
+        hapto_ci::Address::FunctionBlock,
+        Muid::from_random(9),
+        Muid::from_bytes([1, 2, 3, 4]).expect("a MUID"),
+        hapto_ci::Body::PropertyGetReply(chunk),
+    );
+    let mut bytes = Vec::new();
+    message.write(&mut bytes).expect("a chunk");
+    bytes
+}
+
+#[test]
+fn a_reply_in_chunks_without_room_to_wait_whole_is_dropped_whole() {
+    let queues = queues(true);
+    let mut outbox = Outbox::default();
+    let mut big = REPLY.to_vec();
+    big.resize(chunk(0, 1, 1).len(), 0x55);
+    let each = big.len().div_ceil(6);
+    // The queue takes one message of a chunk's size, and the outbox fills to
+    // two chunks short of its room.
+    for _ in 0..super::outbox::WAITING / each - 1 {
+        outbox.send(&queues, &mut Vec::new(), 0, &big, To::Port(1));
+    }
+    let before = queues.pushed.load(Ordering::Acquire);
+    // A reply of three chunks doesn't fit whole, so none of it goes, though
+    // its first two would fit.
+    for number in 1..=3 {
+        outbox.send(
+            &queues,
+            &mut Vec::new(),
+            0,
+            &chunk(7, 3, number),
+            To::Port(1),
+        );
+    }
+    assert_eq!(queues.pushed.load(Ordering::Acquire), before);
+    // A reply of two chunks fits.
+    for number in 1..=2 {
+        outbox.send(
+            &queues,
+            &mut Vec::new(),
+            0,
+            &chunk(8, 2, number),
+            To::Port(1),
+        );
+    }
+    let two = u32::try_from(2 * each).expect("a count");
+    assert_eq!(queues.pushed.load(Ordering::Acquire), before + two);
 }

@@ -3,7 +3,9 @@
 //! - A Get's reply, in each of its chunks, goes to the port that the Get
 //!   came on, and another initiator's to its own.
 //! - A notify that the responder sends at a tick, after the plugin changed
-//!   its profile itself, goes to the port of its subscriber alone.
+//!   its profile itself, goes to the port of its subscriber alone, and so
+//!   does one that it sends while it replies to another initiator's Get,
+//!   because the Get reads the plugin's offers first.
 
 #![cfg(feature = "standalone")]
 
@@ -249,4 +251,49 @@ fn each_chunk_goes_to_the_asking_port_and_a_notify_to_its_subscriber_s() {
     assert!(sent.iter().any(|(to, message)| *to == ReplyTo::Every
         && matches!(message.body, Body::ProfileDisabled { .. })));
     assert_eq!(app.faults(), 0);
+}
+
+#[test]
+fn a_notify_sent_during_another_initiator_s_get_goes_to_the_subscriber_s_port() {
+    let app = Standalone::<Piano>::new();
+    assert_eq!(app.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    let mut audio = app.audio();
+    let (first, second) = (
+        Muid::new(0x00A1_B2C3).expect("28 bits"),
+        Muid::new(0x00D4_E5F6).expect("28 bits"),
+    );
+    let found = exchange(&app, &mut audio, Some((discovery(first), Port(3))));
+    let piano = found[0].1.source;
+    exchange(&app, &mut audio, Some((discovery(second), Port(1))));
+    // The second initiator subscribes to `ChannelList` from port 1.
+    let start = Body::Subscription(chunk(br#"{"command":"start","resource":"ChannelList"}"#));
+    exchange(
+        &app,
+        &mut audio,
+        Some((
+            Message::new(0, Address::FunctionBlock, second, piano, start),
+            Port(1),
+        )),
+    );
+    // The plugin turns its profile off in the same tick that reads a Get
+    // from the first initiator on port 3.
+    TURN_OFF.set(true);
+    let get = Body::PropertyGet(chunk(br#"{"resource":"ResourceList"}"#));
+    let sent = exchange(
+        &app,
+        &mut audio,
+        Some((
+            Message::new(0, Address::FunctionBlock, first, piano, get),
+            Port(3),
+        )),
+    );
+    let notify = sent
+        .iter()
+        .find(|(_, message)| matches!(message.body, Body::Subscription(_)))
+        .expect("a notify");
+    assert_eq!(
+        (notify.0, notify.1.destination),
+        (ReplyTo::Port(Port(1)), second),
+        "the notify to the subscriber on port 1"
+    );
 }
