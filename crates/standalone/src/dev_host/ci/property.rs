@@ -5,7 +5,9 @@
 //! Each request goes through the tab's queue as any other message, and the
 //! tab's initiator joins and decodes each reply, so a reply in chunks that
 //! span blocks still comes whole. A notify that a subscription brings gets
-//! the resource again, so the tab shows what changed.
+//! the resource again, so the tab shows what changed. A second Discover
+//! that finds the plugin at the same MUID keeps its subscriptions, which the
+//! plugin keeps too.
 
 use hapto_host::ci::property::{Command, Header, status};
 use hapto_host::ci::{Body, Initiator, Muid, PropertyChunk, PropertyEvent, PropertyReply};
@@ -44,6 +46,8 @@ struct Shown {
 pub(super) struct Properties {
     /// Whether the plugin's Reply to Discovery announced Property Exchange.
     pub(super) announced: bool,
+    /// The plugin's MUID, once found.
+    device: Option<Muid>,
     resources: Vec<Resource>,
     shown: Option<Shown>,
     /// Each request under way, by its request id.
@@ -55,15 +59,23 @@ pub(super) struct Properties {
 impl Properties {
     /// Asks the plugin `to` for its capabilities and its `ResourceList`,
     /// once a Reply to Discovery has announced Property Exchange. It forgets
-    /// what it knew of the plugin's resources, whose MUID may be new.
+    /// what it knew of the plugin's resources, and of its subscriptions if
+    /// its MUID is new, since they ended with the old one.
     pub(super) fn found(
         &mut self,
         initiator: &mut Initiator,
         to: Muid,
         out: &mut impl FnMut(u8, &[u8]),
     ) {
+        let subscriptions = if self.device == Some(to) {
+            core::mem::take(&mut self.subscriptions)
+        } else {
+            Vec::new()
+        };
         *self = Properties {
             announced: true,
+            device: Some(to),
+            subscriptions,
             ..Properties::default()
         };
         initiator.inquire_properties(0, to, out);
@@ -140,6 +152,13 @@ impl Properties {
         }
     }
 
+    /// Returns whether a Get of `resource` is under way.
+    fn getting(&self, resource: &str) -> bool {
+        self.asked
+            .iter()
+            .any(|(_, asked)| matches!(asked, Asked::Get(name) if name == resource))
+    }
+
     /// Takes the request with id `request` off the list under way.
     fn take(&mut self, request: u8) -> Option<Asked> {
         let index = self.asked.iter().position(|(id, _)| *id == request)?;
@@ -151,10 +170,7 @@ impl Properties {
         let asked = self.take(reply.request)?;
         let ok = reply.header.status == Some(status::OK);
         match asked {
-            Asked::Get(resource) if resource == "ResourceList" && ok => {
-                self.list(&reply.data);
-                None
-            }
+            Asked::Get(resource) if resource == "ResourceList" && ok => self.list(&reply.data),
             Asked::Get(resource) => {
                 let text = if ok {
                     pretty(&reply.data)
@@ -183,7 +199,8 @@ impl Properties {
     }
 
     /// Follows a subscription's update, and returns the resource to get
-    /// again for a notify, or a note for another command.
+    /// again for a notify, unless a Get of it is under way, which shows the
+    /// change too, or a note for another command.
     fn updated(&mut self, update: &PropertyReply) -> (Option<String>, Option<String>) {
         let id = update.header.subscribe_id.as_deref();
         let Some(resource) = self
@@ -204,27 +221,31 @@ impl Properties {
             }
             // A notify asks for a Get, and the tab gets the whole resource
             // for a full or a partial update too.
-            _ => (None, Some(resource)),
+            _ => (
+                None,
+                Some(resource).filter(|resource| !self.getting(resource)),
+            ),
         }
     }
 
-    /// Keeps the resources that `ResourceList`'s data lists.
-    fn list(&mut self, data: &[u8]) {
+    /// Keeps the resources that `ResourceList`'s data lists, and returns a
+    /// note for data that isn't a list.
+    fn list(&mut self, data: &[u8]) -> Option<String> {
         let list: Json = serde_json::from_slice(data).unwrap_or(Json::Null);
-        self.resources = list
-            .as_array()
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|entry| {
-                        Some(Resource {
-                            name: entry["resource"].as_str()?.to_owned(),
-                            subscribable: entry["canSubscribe"].as_bool() == Some(true),
-                        })
-                    })
-                    .collect()
+        let Some(entries) = list.as_array() else {
+            self.resources.clear();
+            return Some("ResourceList's data isn't a list of resources.".into());
+        };
+        self.resources = entries
+            .iter()
+            .filter_map(|entry| {
+                Some(Resource {
+                    name: entry["resource"].as_str()?.to_owned(),
+                    subscribable: entry["canSubscribe"].as_bool() == Some(true),
+                })
             })
-            .unwrap_or_default();
+            .collect();
+        None
     }
 
     /// Returns what the page shows, as JSON.

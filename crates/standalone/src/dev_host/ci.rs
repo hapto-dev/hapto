@@ -24,8 +24,9 @@
 //!
 //! The tab browses the plugin's Property Exchange resources
 //! ([`property`]). An exchange whose reply comes in chunks lasts until its
-//! last chunk has come, as long as each chunk comes within its window of
-//! blocks after the last.
+//! last chunk has come. The plugin sends a chunk of 4,096 bytes at each of
+//! its ticks, so the exchange waits for each next chunk for a few ticks in
+//! which blocks played, however many blocks play between ticks.
 
 mod property;
 #[cfg(test)]
@@ -61,9 +62,9 @@ const STALL_TICKS: u32 = 120;
 /// replies or stops the suite first.
 const SUITE_WAIT: Duration = Duration::from_secs(10);
 
-/// The blocks past the usual two that an exchange waits for the rest of a
-/// reply in chunks.
-const CHUNK_BLOCKS: u64 = 64;
+/// The ticks in which blocks played that an exchange waits for the next
+/// chunk of a reply.
+const CHUNK_TICKS: u32 = 4;
 
 /// The lines of the tab's log that the page shows.
 const LOG_KEPT: usize = 200;
@@ -200,6 +201,10 @@ struct Exchange {
     /// Whether the last chunk of Property Exchange that came to the asker
     /// has more after it.
     chunks_follow: bool,
+    /// The ticks in which blocks played since that chunk came.
+    quiet_ticks: u32,
+    /// The blocks played at the last read.
+    read_blocks: u64,
     /// Whether its message asks for a reply. The tab's own reply to a
     /// device's Subscription message, and its NAK, ask for none.
     asks: bool,
@@ -594,18 +599,20 @@ impl MidiCi {
                 self.received(group, &data);
             }
         }
+        if let Some(exchange) = &mut self.current {
+            if exchange.chunks_follow && blocks > exchange.read_blocks {
+                exchange.quiet_ticks = exchange.quiet_ticks.saturating_add(1);
+            }
+            exchange.read_blocks = blocks;
+        }
         // A block that ran during the tick may have read the replies' queue
         // before the tick filled it, so the replies may go out only in the
         // block after it.
         let replied = self.current.as_ref().is_some_and(|exchange| {
-            let more = if exchange.chunks_follow {
-                CHUNK_BLOCKS
-            } else {
-                0
-            };
-            exchange
+            let read = exchange
                 .ticked
-                .is_some_and(|ticked| blocks >= ticked.saturating_add(2).saturating_add(more))
+                .is_some_and(|ticked| blocks >= ticked.saturating_add(2));
+            read && (!exchange.chunks_follow || exchange.quiet_ticks > CHUNK_TICKS)
         });
         if replied {
             self.finish();
@@ -668,6 +675,8 @@ impl MidiCi {
             ticked: None,
             replies: Vec::new(),
             chunks_follow: false,
+            quiet_ticks: 0,
+            read_blocks: injection.blocks(),
             asks: !matches!(request.bytes.get(3), Some(0x39 | 0x7D | 0x7F)),
         });
         self.version += 1;
@@ -707,6 +716,7 @@ impl MidiCi {
             exchange.replies.push((group, data.to_vec()));
             if let Some(more) = property::more_follow(&message.body) {
                 exchange.chunks_follow = more;
+                exchange.quiet_ticks = 0;
             }
         }
         let mut sent = Vec::new();
