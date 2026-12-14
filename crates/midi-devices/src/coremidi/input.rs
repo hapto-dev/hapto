@@ -10,6 +10,9 @@
 //!
 //! The block takes a lock that a close also takes, so CoreMIDI's thread may
 //! wait briefly while a close takes the ring back.
+//!
+//! An input on one of the app's own endpoints has no port. The block of the
+//! endpoint's destination reads into its ring, as `own` says.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -19,6 +22,7 @@ use objc2_core_midi::MIDITimeStamp;
 
 use super::client::InputPort;
 use super::endpoint::{Presence, Protocol};
+use super::own::{self, Shared};
 use super::{events, time};
 use crate::error::OpenError;
 use crate::group::on_group_1;
@@ -26,12 +30,20 @@ use crate::id::{Device, Direction};
 use crate::ring::Producer;
 
 /// An input, which reads into its ring while open.
-pub(crate) struct Input {
-    /// The port, which stops reading when it drops.
-    port: InputPort,
-    /// What the port's block reads into, taken back at the close.
-    reading: Arc<Mutex<Option<Reading>>>,
-    presence: Presence,
+pub(crate) struct Input(From);
+
+/// Where an input reads from.
+enum From {
+    /// A device's source, through a port of the app's client.
+    Device {
+        /// The port, which stops reading when it drops.
+        port: InputPort,
+        /// What the port's block reads into, taken back at the close.
+        reading: Arc<Mutex<Option<Reading>>>,
+        presence: Presence,
+    },
+    /// One of the app's own endpoints, whose block reads into the ring.
+    Own(Arc<Shared>),
 }
 
 impl Input {
@@ -42,6 +54,12 @@ impl Input {
         device: &Device,
         producer: Producer,
     ) -> Result<Input, (OpenError, Option<Producer>)> {
+        if let Some(shared) = own::find(device.id()) {
+            return match shared.attach(producer) {
+                Ok(()) => Ok(Input(From::Own(shared))),
+                Err(producer) => Err((OpenError::InUse, Some(producer))),
+            };
+        }
         let Some(presence) = Presence::find(Direction::Input, device.id()) else {
             return Err((OpenError::Gone, Some(producer)));
         };
@@ -64,37 +82,49 @@ impl Input {
             },
         );
         match port {
-            Ok(port) => Ok(Input {
+            Ok(port) => Ok(Input(From::Device {
                 port,
                 reading,
                 presence,
-            }),
+            })),
             Err(why) => Err((why, lock(&reading).take().map(Reading::into_producer))),
         }
     }
 
-    /// Returns whether the device left while open.
+    /// Returns whether the device left while open, or the app's own
+    /// endpoint was dropped.
     pub(crate) fn has_left(&self) -> bool {
-        self.presence.has_left()
+        match &self.0 {
+            From::Device { presence, .. } => presence.has_left(),
+            From::Own(shared) => shared.is_dropped(),
+        }
     }
 
     /// Closes the device and returns its ring's producer.
     pub(crate) fn close(self) -> Option<Producer> {
-        let Input { port, reading, .. } = self;
-        drop(port);
-        // A call of the block after this finds no reading, so it pushes
-        // nothing.
-        let reading = lock(&reading).take();
-        reading.map(Reading::into_producer)
+        match self.0 {
+            From::Device { port, reading, .. } => {
+                drop(port);
+                // A call of the block after this finds no reading, so it
+                // pushes nothing.
+                let reading = lock(&reading).take();
+                reading.map(Reading::into_producer)
+            }
+            From::Own(shared) => shared.detach(),
+        }
     }
 }
 
 impl fmt::Debug for Input {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Input")
-            .field("port", &self.port)
-            .field("presence", &self.presence)
-            .finish_non_exhaustive()
+        match &self.0 {
+            From::Device { port, presence, .. } => f
+                .debug_struct("Input")
+                .field("port", port)
+                .field("presence", presence)
+                .finish_non_exhaustive(),
+            From::Own(_) => f.debug_struct("Input").finish_non_exhaustive(),
+        }
     }
 }
 

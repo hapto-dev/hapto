@@ -16,6 +16,10 @@
 //! A close ends the notes and pedals that the output left on, and nothing
 //! else, because CoreMIDI shares a device among apps, and turning every note
 //! off would also cut off another app's notes.
+//!
+//! An output on one of the app's own endpoints sends on the endpoint's
+//! source instead, MIDI 2.0 as the plugin sent it, each message on its own
+//! group.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +30,7 @@ use objc2_core_midi::MIDITimeStamp;
 use super::client::OutputPort;
 use super::endpoint::{Endpoint, Presence, Protocol};
 use super::events::Outgoing;
+use super::own::{self, Shared};
 use super::signal::Signal;
 use crate::Instant;
 use crate::error::OpenError;
@@ -44,7 +49,9 @@ pub(crate) struct Output {
     worker: Worker<Consumer>,
     /// Set once a send found the destination gone.
     left: Arc<AtomicBool>,
-    presence: Presence,
+    /// The device's destination, or `None` for the app's own endpoint, which
+    /// sets `left` when it is dropped.
+    presence: Option<Presence>,
 }
 
 impl Output {
@@ -59,15 +66,20 @@ impl Output {
         reading: Reading,
         signal: Arc<Signal>,
     ) -> Result<Output, (OpenError, Option<Consumer>)> {
-        let Some(presence) = Presence::find(Direction::Output, device.id()) else {
-            return Err((OpenError::Gone, Some(consumer)));
-        };
-        let port = match OutputPort::new(&format!("out: {}", device.name())) {
-            Ok(port) => port,
-            Err(why) => return Err((why, Some(consumer))),
-        };
         let left = Arc::new(AtomicBool::new(false));
-        let sender = Sender::new(Line::new(port, presence.endpoint()), Arc::clone(&left));
+        let (target, presence) = if let Some(shared) = own::find(device.id()) {
+            (Target::Own(shared), None)
+        } else {
+            let Some(presence) = Presence::find(Direction::Output, device.id()) else {
+                return Err((OpenError::Gone, Some(consumer)));
+            };
+            let port = match OutputPort::new(&format!("out: {}", device.name())) {
+                Ok(port) => port,
+                Err(why) => return Err((why, Some(consumer))),
+            };
+            (Target::Port(port, presence.endpoint()), Some(presence))
+        };
+        let sender = Sender::new(Line::new(target), Arc::clone(&left));
         let stop = Stop::default();
         let thread_stop = stop.clone();
         let wake = Arc::clone(&signal);
@@ -83,9 +95,10 @@ impl Output {
         .ok_or((OpenError::NoMemory, None))
     }
 
-    /// Returns whether the device left while open.
+    /// Returns whether the device left while open, or the app's own
+    /// endpoint was dropped.
     pub(crate) fn has_left(&self) -> bool {
-        self.left.load(Ordering::Acquire) || self.presence.has_left()
+        self.left.load(Ordering::Acquire) || self.presence.as_ref().is_some_and(Presence::has_left)
     }
 
     /// Closes the device, dropping what it hadn't sent, and returns its
@@ -102,7 +115,7 @@ impl Output {
 /// what the device holds down when `stop` is set, and returns the ring's
 /// consumer.
 fn run(mut sender: Sender, mut ring: Consumer, signal: &Signal, stop: &Stop) -> Consumer {
-    let mut feed = Feed::new(Takes::Midi1);
+    let mut feed = Feed::new(sender.line.takes());
     while !stop.is_set() {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => {}
@@ -122,19 +135,29 @@ struct Sender {
 }
 
 impl Sink for Sender {
-    /// Sends the MIDI 1.0 packet `words` on group 1.
+    /// Sends the MIDI 1.0 packet `words` on group 1 to a device, or the
+    /// packet as it is to the app's own endpoint.
     fn packet(&mut self, words: [u32; 4]) -> bool {
-        self.send(|line| line.add(on_group_1(words)))
+        let words = match self.line.takes() {
+            Takes::Midi2 => words,
+            _ => on_group_1(words),
+        };
+        self.send(|line| line.add(words))
     }
 
-    /// Sends the SysEx in 7-bit packets on group 1. A SysEx longer than one
-    /// list goes out across lists, and the first list that CoreMIDI refuses
-    /// drops the rest.
-    fn sysex(&mut self, _group: u8, bytes: &mut Vec<u8>) -> bool {
+    /// Sends the SysEx in 7-bit packets, on group 1 to a device and on its
+    /// own group to the app's own endpoint. A SysEx longer than one list
+    /// goes out across lists, and the first list that CoreMIDI refuses drops
+    /// the rest.
+    fn sysex(&mut self, group: u8, bytes: &mut Vec<u8>) -> bool {
+        let group = match self.line.takes() {
+            Takes::Midi2 => group,
+            _ => 0,
+        };
         let data = bytes.get(1..bytes.len().saturating_sub(1)).unwrap_or(&[]);
         self.send(|line| {
             let mut sent = Ok(());
-            SysEx7::packets(0, data, |packet| {
+            SysEx7::packets(group, data, |packet| {
                 if sent.is_ok() {
                     sent = line.add(packet);
                 }
@@ -161,20 +184,40 @@ impl Sender {
     }
 }
 
-/// The port that an output sends through, its destination, and the list that
-/// it fills for each send.
+/// Where an output sends.
+enum Target {
+    /// A device's destination, through a port of the app's client.
+    Port(OutputPort, Endpoint),
+    /// One of the app's own endpoints, whose source the app sends on.
+    Own(Arc<Shared>),
+}
+
+/// Where an output sends, and the list that it fills for each send.
 struct Line {
-    port: OutputPort,
-    destination: Endpoint,
+    target: Target,
     list: Outgoing,
 }
 
 impl Line {
-    fn new(port: OutputPort, destination: Endpoint) -> Line {
+    /// Returns a line to `target`, with lists of MIDI 1.0 for a device,
+    /// which CoreMIDI upgrades for a MIDI 2.0 one, and of MIDI 2.0 for the
+    /// app's own endpoint.
+    fn new(target: Target) -> Line {
+        let protocol = match target {
+            Target::Port(..) => Protocol::Midi1,
+            Target::Own(_) => Protocol::Midi2,
+        };
         Line {
-            port,
-            destination,
-            list: Outgoing::new(Protocol::Midi1),
+            target,
+            list: Outgoing::new(protocol),
+        }
+    }
+
+    /// Returns the MIDI that the line's lists carry.
+    fn takes(&self) -> Takes {
+        match self.target {
+            Target::Port(..) => Takes::Midi1,
+            Target::Own(_) => Takes::Midi2,
         }
     }
 
@@ -194,7 +237,10 @@ impl Line {
         if self.list.is_empty() {
             return Ok(());
         }
-        let sent = self.port.send(self.destination, &self.list);
+        let sent = match &self.target {
+            Target::Port(port, destination) => port.send(*destination, &self.list),
+            Target::Own(shared) => shared.send(&self.list),
+        };
         self.list.clear();
         sent
     }

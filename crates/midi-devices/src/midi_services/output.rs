@@ -85,7 +85,7 @@ impl Output {
         reading: Reading,
         signal: Arc<Signal>,
     ) -> Result<Output, (OpenError, Option<Consumer>)> {
-        let (Ok(detected), Some(place)) = (detect(), watch::place(device.id())) else {
+        let (Ok(detected), Some(place)) = (detect(), super::place(device.id())) else {
             return Err((OpenError::Gone, Some(consumer)));
         };
         let share = match Share::new(detected, &place) {
@@ -120,10 +120,10 @@ impl Output {
     }
 
     /// Returns whether the device left while open, which it has if a send
-    /// found the connection closed or the list no longer holds the device
-    /// where it opened.
+    /// found the connection closed, or the list or the app's own endpoint no
+    /// longer holds the device where it opened.
     pub(crate) fn has_left(&self) -> bool {
-        self.shared.left.load(Ordering::Acquire) || !watch::holds(&self.device, &self.place)
+        self.shared.left.load(Ordering::Acquire) || !super::holds(&self.device, &self.place)
     }
 
     /// Closes the device, dropping what it hadn't sent, and returns its
@@ -221,7 +221,8 @@ impl Sender {
     }
 
     /// Returns the MIDI that the endpoint takes, or `None` if the list no
-    /// longer holds it.
+    /// longer holds it or never did, as for the app's own endpoint, which
+    /// takes MIDI 2.0.
     fn takes(&self) -> Option<Takes> {
         watch::takes(&self.place.endpoint)
     }

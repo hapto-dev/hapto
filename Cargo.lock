@@ -1386,12 +1386,15 @@ dependencies = [
  "alsa-sys",
  "block2 0.6.2",
  "dispatch2",
+ "hapto-ci",
  "hapto-testkit",
  "hapto-ump",
  "libc",
  "loom",
+ "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-core-midi",
+ "objc2-foundation 0.3.2",
  "windows",
  "windows-collections 0.101.0",
  "windows-core 0.101.0",
@@ -2309,9 +2312,11 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f171af1a0d1762fb4ca116a58a584cf0238f7b02e9cf7af08a10755424c15950"
 dependencies = [
+ "bitflags 2.13.2",
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

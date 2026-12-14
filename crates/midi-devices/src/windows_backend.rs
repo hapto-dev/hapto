@@ -1,6 +1,7 @@
 //! The backend on Windows, which reads the list through one of two APIs, as
 //! [`Devices::new`](crate::Devices::new) describes, and opens each device
-//! through the API whose list gave it, which its id says.
+//! through the API whose list gave it, which its id says. Only Windows MIDI
+//! Services makes the app's own endpoint, and both lists leave it out.
 
 #[allow(
     unsafe_code,
@@ -12,6 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 pub(crate) use signal::{EventHandle, Signal, Timer, raise_priority};
+
+pub(crate) use crate::midi_services::own::Endpoint as OwnEndpoint;
 
 use crate::error::OpenError;
 use crate::id::Device;
@@ -51,11 +54,16 @@ impl Reader {
         }
     }
 
+    /// Returns the list, without the client side of the app's own endpoints,
+    /// which the service lists to every app and makes MIDI 1.0 ports for, so
+    /// that the app never reads back what it sends there.
     pub(crate) fn list(&self) -> Vec<Device> {
-        match self {
+        let mut list = match self {
             Reader::Winmm(reader) => reader.list(),
             Reader::MidiServices(reader) => reader.list(),
-        }
+        };
+        list.retain(|device| !midi_services::own::lists(device));
+        list
     }
 
     pub(crate) fn is_watched(&self) -> bool {

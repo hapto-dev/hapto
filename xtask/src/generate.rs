@@ -74,12 +74,15 @@ const MIDI_SERVICES_TYPES: &[&str] = &[
     "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceInformationAddedEventArgs",
     "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceInformationRemovedEventArgs",
     "Windows.Devices.Midi2.Enumeration.Legacy.MidiLegacyPortDeviceInformationUpdatedEventArgs",
+    "Windows.Devices.Midi2.Enumeration.MidiDeclaredDeviceIdentity",
+    "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDeviceManager",
+    "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDeviceCreationConfig",
+    "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDevice",
 ];
 
 /// The types that only the backend's tests call, to make MIDI 2.0 loopback
-/// pairs and a virtual MIDI 2.0 device with function blocks. They are in the
-/// same bindings, because a second output of windows-bindgen can't refer to
-/// the first's types, which these use.
+/// pairs. They are in the same bindings, because a second output of
+/// windows-bindgen can't refer to the first's types, which these use.
 const MIDI_SERVICES_TEST_TYPES: &[&str] = &[
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackManager",
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackCreationConfig",
@@ -87,9 +90,6 @@ const MIDI_SERVICES_TEST_TYPES: &[&str] = &[
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackEndpointDefinition",
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackRemovalConfig",
     "Windows.Devices.Midi2.Transports.Loopback.MidiLoopbackRemovalResponse",
-    "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDeviceManager",
-    "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDeviceCreationConfig",
-    "Windows.Devices.Midi2.Transports.Virtual.MidiVirtualDevice",
 ];
 
 /// Returns the MIDI device layer's bindings to Windows MIDI Services.

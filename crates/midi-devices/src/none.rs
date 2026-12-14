@@ -5,6 +5,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use crate::endpoint::{EndpointError, EndpointInfo};
 use crate::error::OpenError;
 use crate::id::Device;
 use crate::ring::{Consumer, Producer, Reading};
@@ -69,6 +70,25 @@ impl Signal {
 
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub(crate) fn set(&self) {}
+}
+
+/// An endpoint of the app's own that can't exist, because no backend makes
+/// one here.
+#[derive(Debug)]
+pub(crate) struct OwnEndpoint(Infallible);
+
+impl OwnEndpoint {
+    pub(crate) fn new(_info: &EndpointInfo) -> Result<OwnEndpoint, EndpointError> {
+        Err(EndpointError::NotOnThisSystem)
+    }
+
+    pub(crate) fn is_gone(&self) -> bool {
+        match self.0 {}
+    }
+
+    pub(crate) fn others_devices(&self) -> Vec<Device> {
+        match self.0 {}
+    }
 }
 
 /// An output that can't exist, because no device opens here.

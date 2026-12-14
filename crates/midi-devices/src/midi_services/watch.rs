@@ -61,6 +61,11 @@ pub(super) fn takes(id: &str) -> Option<Takes> {
     found().endpoints.get(id).map(Endpoint::takes)
 }
 
+/// Returns whether the list holds an endpoint whose id `matches` accepts.
+pub(super) fn has_endpoint(matches: impl Fn(&str) -> bool) -> bool {
+    found().endpoints.ids().any(matches)
+}
+
 /// Returns how many times what the list reads has changed, without taking
 /// the list's lock.
 pub(super) fn changes() -> u64 {

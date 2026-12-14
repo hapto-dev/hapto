@@ -31,8 +31,29 @@ use seq::{Address, Caps, Client, PortEntry, Streams, Version};
 pub(crate) use signal::Signal;
 use watch::Watch;
 
+use crate::endpoint::{EndpointError, EndpointInfo};
 use crate::id::{Device, DeviceId, Direction, named};
 use crate::{ApiError, MidiApi};
+
+/// An endpoint of the app's own, which the ALSA backend doesn't make yet,
+/// though the sequencer can make UMP endpoints where the kernel supports
+/// them.
+#[derive(Debug)]
+pub(crate) struct OwnEndpoint(std::convert::Infallible);
+
+impl OwnEndpoint {
+    pub(crate) fn new(_info: &EndpointInfo) -> Result<OwnEndpoint, EndpointError> {
+        Err(EndpointError::NotOnThisSystem)
+    }
+
+    pub(crate) fn is_gone(&self) -> bool {
+        match self.0 {}
+    }
+
+    pub(crate) fn others_devices(&self) -> Vec<Device> {
+        match self.0 {}
+    }
+}
 
 /// The sequencer's list, and the watch that marks it when it may have
 /// changed.

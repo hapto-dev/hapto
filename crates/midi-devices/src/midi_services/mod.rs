@@ -14,7 +14,8 @@
 //! owns the endpoint watcher and the MIDI 1.0 port watcher, which keep what
 //! the list reads. The app's session and the endpoints' connections, which
 //! inputs and outputs open on their own threads, are kept apart from it, in
-//! `connections`.
+//! `connections`. The app's own endpoints, which `own` makes as virtual
+//! devices, open through the same connections.
 
 #[allow(
     dead_code,
@@ -35,6 +36,7 @@ mod detect;
 mod endpoints;
 mod input;
 mod output;
+pub(crate) mod own;
 #[cfg(test)]
 mod tests;
 mod time;
@@ -53,14 +55,49 @@ pub(crate) use input::Input;
 pub(crate) use output::Output;
 
 use crate::ApiError;
-use crate::id::Device;
+use crate::endpoint::own_key;
+use crate::id::{Device, DeviceId};
 use crate::marks::Mark;
+use endpoints::Place;
 
-/// Returns whether a list through Windows MIDI Services gave `device`, which
-/// then opens through it. Its id says so, because every key of the backend
-/// starts with the same prefix.
+/// Returns whether a list through Windows MIDI Services gave `device`, or it
+/// is one of the app's own endpoint's, which then opens through it. Its id
+/// says so, because every key of the backend starts with the same prefix,
+/// and so does every own endpoint's.
 pub(crate) fn gave(device: &Device) -> bool {
-    endpoints::is_key_of(device.id())
+    endpoints::is_key_of(device.id()) || own_key(device.id()).is_some()
+}
+
+/// Returns where the device `id` is in the service, if the list or the app's
+/// own endpoints hold it.
+fn place(id: &DeviceId) -> Option<Place> {
+    own::place(id).or_else(|| watch::place(id))
+}
+
+/// Returns whether the device `id` is still at `place`, as the list or the
+/// app's own endpoint that holds it says.
+fn holds(id: &DeviceId, place: &Place) -> bool {
+    own::holds(place).unwrap_or_else(|| watch::holds(id, place))
+}
+
+/// Starts the backend thread the first time, and waits up to [`LISTING`] for
+/// it to start the service and for the watchers to find the devices, as the
+/// first list and the first own endpoint need.
+///
+/// # Errors
+///
+/// Returns why the backend can't follow the service: it failed, or hasn't
+/// listed the devices by then.
+fn ready(detected: detect::Detected) -> Result<(), ApiError> {
+    if !worker::start(detected) {
+        return Err(ApiError::NoThread);
+    }
+    match worker::listed(LISTING) {
+        ServiceState::Listed => Ok(()),
+        ServiceState::Unavailable => Err(ApiError::ServiceOff),
+        ServiceState::Panicked => Err(ApiError::NoThread),
+        ServiceState::Unknown | ServiceState::Running => Err(ApiError::TimedOut),
+    }
 }
 
 /// Runs a handler's body, and drops a panic in it, because a panic that
@@ -89,18 +126,10 @@ impl Reader {
     /// the devices. It is refused if the service fails, and if it hasn't
     /// listed them by then, so a list can read through WinMM instead.
     pub(crate) fn new(marked: Arc<AtomicBool>) -> Result<Reader, ApiError> {
-        let detected = detect()?;
-        if !worker::start(detected) {
-            return Err(ApiError::NoThread);
-        }
-        match worker::listed(LISTING) {
-            ServiceState::Listed => Ok(Reader {
-                _mark: watch::mark(marked),
-            }),
-            ServiceState::Unavailable => Err(ApiError::ServiceOff),
-            ServiceState::Panicked => Err(ApiError::NoThread),
-            ServiceState::Unknown | ServiceState::Running => Err(ApiError::TimedOut),
-        }
+        ready(detect()?)?;
+        Ok(Reader {
+            _mark: watch::mark(marked),
+        })
     }
 
     /// Returns a reader for a list that names no API, or `None` where the PC

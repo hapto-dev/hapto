@@ -16,6 +16,9 @@
 //! - A device that closes, or a ring that drops messages, leaves no note on,
 //!   because what an input's device held down ends in the next block, and an
 //!   output's thread ends what it turned on.
+//! - [`VirtualEndpoint`] makes the app's own UMP endpoint, which other apps
+//!   list and open as a MIDI 2.0 device, and whose input and output the app
+//!   opens as it opens a device. [`EndpointInfo`] says what it declares.
 //!
 //! A device's messages pass between the system's thread and the audio thread
 //! through a ring that never waits, locks or allocates, either way.
@@ -82,6 +85,7 @@ mod clock;
 )]
 mod coremidi;
 mod devices;
+mod endpoint;
 mod error;
 #[cfg(any(hapto_backend, test))]
 mod group;
@@ -149,6 +153,9 @@ const _: () = {
     send_and_sync::<OpenError>();
     send_and_sync::<InputSlot>();
     send_and_sync::<OutputSlot>();
+    send_and_sync::<EndpointInfo>();
+    send_and_sync::<FunctionBlock>();
+    send_and_sync::<EndpointError>();
 };
 
 /// A marker that keeps a type on the thread that made it, `Send` and `Sync`
@@ -163,6 +170,9 @@ pub use api::{ApiError, MidiApi};
 pub use app_name::{SetAppNameError, set_app_name};
 pub use clock::Instant;
 pub use devices::{Changes, Devices};
+pub use endpoint::{
+    BlockDirection, EndpointError, EndpointInfo, FunctionBlock, Identity, VirtualEndpoint,
+};
 pub use error::OpenError;
 pub use id::{Device, DeviceId, Direction};
 pub use inputs::{Inputs, InputsReader, MAX_INPUTS, inputs};
