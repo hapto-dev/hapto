@@ -15,7 +15,8 @@
 //!   a list of them, with the levels in [`level`].
 //! - [`Acknowledgement`], with the status codes in [`ack`] and [`nak`].
 //! - [`PropertyCapabilities`] and [`PropertyChunk`], Property Exchange's
-//!   fields.
+//!   fields, and the [`property`] module, which cuts a message into chunks
+//!   and holds the status codes and the Mcoded7 encoding of its common rules.
 //! - [`ReportKinds`], with the values in [`report`], Process Inquiry's.
 //!
 //! The [`profiles`] module has a module for each published profile, with its
@@ -42,6 +43,17 @@ part in MIDI-CI:
   requests.
 - [`conformance::run`] checks a MIDI-CI device's management and Profile
   Configuration against MIDI-CI's rules through a [`conformance::Port`].
+"
+)]
+// The items that this paragraph links to exist only with the feature.
+#![cfg_attr(
+    feature = "pe",
+    doc = "With the `pe` feature, the crate also takes part in Property Exchange,
+with JSON and zlib and without `std`. The responder serves the resources
+that a [`PropertyExchange`] configuration and the device's offers give, the
+initiator gets, sets and subscribes to a device's resources and hands out
+each reply as a [`PropertyEvent`], and the conformance suite checks a
+device's Property Exchange.
 "
 )]
 //!
@@ -111,7 +123,7 @@ mod muid;
 mod process;
 mod profile;
 pub mod profiles;
-mod property;
+pub mod property;
 mod read;
 #[cfg(feature = "alloc")]
 mod responder;
@@ -124,11 +136,17 @@ pub use identity::{Categories, Identity};
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 pub use initiator::{Discovered, Initiator};
+#[cfg(feature = "pe")]
+#[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+pub use initiator::{Failure, PropertyError, PropertyEvent, PropertyReply, Request};
 pub use message::{Body, Discovery, Header, Message, ReadError, VERSION, WriteError};
 pub use muid::Muid;
 pub use process::{ReportKinds, report};
 pub use profile::{ProfileId, ProfileIds, ProfileIter, level};
 pub use property::{PropertyCapabilities, PropertyChunk};
+#[cfg(feature = "pe")]
+#[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+pub use responder::PropertyExchange;
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 pub use responder::{Config, ConfigError, Device, Offer, ProfileChange, Responder};

@@ -54,8 +54,15 @@ pub struct Config {
     pub product_instance_id: Option<String>,
     /// The largest message that the device can send, in bytes with its `F0`
     /// and `F7`, or `None` when only each destination's largest SysEx limits
-    /// it. A longer reply goes out as a NAK. `None` by default.
+    /// it. A longer reply goes out as a NAK, but a reply of Property
+    /// Exchange goes out in chunks that fit. `None` by default.
     pub max_reply: Option<u32>,
+    /// What the device's Property Exchange serves, or `None` for a device
+    /// without it, which refuses Property Exchange with a NAK. With it, the
+    /// Reply to Discovery announces Property Exchange. `None` by default.
+    #[cfg(feature = "pe")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    pub property_exchange: Option<super::PropertyExchange>,
 }
 
 impl Config {
@@ -71,6 +78,8 @@ impl Config {
             groups: 1,
             product_instance_id: None,
             max_reply: None,
+            #[cfg(feature = "pe")]
+            property_exchange: None,
         }
     }
 
@@ -91,6 +100,10 @@ impl Config {
         let several = self.function_block.is_none() && self.groups > 1;
         if self.groups == 0 || past || several {
             return Err(ConfigError::Groups);
+        }
+        #[cfg(feature = "pe")]
+        if self.property_exchange.as_ref().is_some_and(|pe| !pe.fits()) {
+            return Err(ConfigError::PropertyExchange);
         }
         match &self.product_instance_id {
             Some(id)
@@ -136,6 +149,9 @@ pub enum ConfigError {
     Groups,
     /// The product instance id isn't 1 to 42 printable ASCII characters.
     ProductInstanceId,
+    /// Property Exchange's configuration names the device with an empty
+    /// name, or announces requests at once outside 1 to 127.
+    PropertyExchange,
 }
 
 impl fmt::Display for ConfigError {
@@ -146,6 +162,9 @@ impl fmt::Display for ConfigError {
             ConfigError::FunctionBlock => "a function block past 31",
             ConfigError::Groups => "groups that MIDI-CI doesn't allow",
             ConfigError::ProductInstanceId => "a product instance id that isn't printable ASCII",
+            ConfigError::PropertyExchange => {
+                "a Property Exchange configuration that MIDI-CI doesn't allow"
+            }
         })
     }
 }

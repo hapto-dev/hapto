@@ -27,6 +27,8 @@ use crate::{
 
 mod management;
 mod profiles;
+#[cfg(feature = "pe")]
+mod property;
 
 /// A connection to the device under test.
 ///
@@ -317,6 +319,13 @@ pub fn run<P: Port + ?Sized>(port: &mut P, group: u8, random: u32) -> Results {
     suite.malformed();
     suite.another_device_s();
     suite.profiles(found.device.categories.contains(Categories::PROFILES));
+    #[cfg(feature = "pe")]
+    suite.properties(
+        found
+            .device
+            .categories
+            .contains(Categories::PROPERTY_EXCHANGE),
+    );
     suite.invalidate();
     suite.rules();
     suite.results
@@ -391,7 +400,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     }
 
     /// Returns what the suite announces.
-    const fn discovery_body(&self) -> Discovery {
+    fn discovery_body(&self) -> Discovery {
         Discovery {
             identity: Identity {
                 manufacturer: [0x7D, 0, 0],
@@ -399,7 +408,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
                 model: 0x7F,
                 revision: [0, 1, 0, 0],
             },
-            categories: Categories::PROFILES,
+            categories: suite_categories(),
             max_sysex: 4096,
             output_path: OUTPUT_PATH,
         }
@@ -443,6 +452,15 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             Outcome::Warned(reason)
         }
     }
+}
+
+/// Returns the categories that the suite announces: those whose checks it
+/// has.
+fn suite_categories() -> Categories {
+    #[cfg(feature = "pe")]
+    return Categories::PROFILES | Categories::PROPERTY_EXCHANGE;
+    #[cfg(not(feature = "pe"))]
+    return Categories::PROFILES;
 }
 
 /// Reads a SysEx that came back, or returns `None` if it isn't a MIDI-CI

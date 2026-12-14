@@ -22,10 +22,21 @@ default = ["alloc"]
 # buffers. Without it the crate reads and writes messages with no allocator,
 # for a device's firmware.
 alloc = []
+# Property Exchange: the responder's resources, the initiator's requests and
+# the suite's checks, with JSON and zlib. It needs an allocator but not `std`.
+pe = ["alloc", "dep:serde_json", "dep:miniz_oxide"]
+
+[dependencies]
+# Without their default features, which need `std`, so the crate builds
+# without it. The workspace's own entries keep those features, so they are
+# named here instead.
+serde_json = { version = "1.0.157", default-features = false, features = ["alloc"], optional = true }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"], optional = true }
 
 [dev-dependencies]
 proptest.workspace = true
 hapto-testkit.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

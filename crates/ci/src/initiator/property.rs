@@ -1,0 +1,580 @@
+//! The initiator's Property Exchange: the capabilities inquiry, Get, Set and
+//! subscriptions, with the replies joined from their chunks, decoded, and
+//! timed out.
+
+use alloc::vec::{Drain, Vec};
+use core::fmt;
+use core::time::Duration;
+
+use super::Initiator;
+use crate::message::sub;
+use crate::property::assembly::Assembly;
+use crate::property::{Chunks, Command, DataError, Header, HeaderError, details, status};
+use crate::{Acknowledgement, Address, Body, Muid, PropertyCapabilities, nak};
+
+/// How long a request waits for its reply or its next chunk (the common
+/// rules for Property Exchange, section 12.2).
+const TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How many Subscription messages a device may have under way to the
+/// initiator at once, which its capabilities inquiry announces.
+const REQUESTS: u8 = 8;
+
+/// The most bytes of data that a reply may carry, and that its data may
+/// inflate to, unless [`Initiator::set_data_cap`] gives another cap.
+pub(super) const DATA_CAP: usize = 1 << 20;
+
+/// What a request asked for.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::Request;
+///
+/// assert_ne!(Request::Get, Request::Set);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Request {
+    /// Inquiry: Get Property Data.
+    Get,
+    /// Inquiry: Set Property Data.
+    Set,
+    /// A Subscription message that starts or ends a subscription.
+    Subscription,
+}
+
+impl Request {
+    /// Returns the Sub-ID#2 of the inquiry.
+    const fn sub_id(self) -> u8 {
+        match self {
+            Request::Get => sub::PROPERTY_GET,
+            Request::Set => sub::PROPERTY_SET,
+            Request::Subscription => sub::SUBSCRIPTION,
+        }
+    }
+}
+
+/// A whole Property Exchange message from a device: a reply to one of the
+/// initiator's requests, or a device's update to a subscription.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::property::{Header, status};
+/// use hapto_ci::{Muid, PropertyReply, Request};
+///
+/// let reply = PropertyReply { device: Muid::from_random(1), request: 0, kind: Request::Get, header: Header::reply(status::OK), data: b"[]".to_vec() };
+/// assert!(reply.succeeded());
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PropertyReply {
+    /// The device's MUID.
+    pub device: Muid,
+    /// The request id that the message carried.
+    pub request: u8,
+    /// What the request asked for, or [`Request::Subscription`] for an
+    /// update.
+    pub kind: Request,
+    /// The message's header.
+    pub header: Header,
+    /// The message's data, decoded as its header's `mutualEncoding` says.
+    pub data: Vec<u8>,
+}
+
+impl PropertyReply {
+    /// Returns whether the header's status is a success, `200` to `299`.
+    #[must_use]
+    pub fn succeeded(&self) -> bool {
+        self.header.status.is_some_and(status::is_success)
+    }
+}
+
+/// Why a request ended without a reply, or a device's message couldn't be
+/// read.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::Failure;
+///
+/// assert_eq!(Failure::Timeout.to_string(), "no reply came in time");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Failure {
+    /// No reply or next chunk came within three seconds and the waits that
+    /// the device asked for.
+    Timeout,
+    /// The device ended the transaction, or an Invalidate MUID named either
+    /// side.
+    Ended,
+    /// The device refused it with a NAK of this status, one of
+    /// [`nak`](crate::nak)'s codes.
+    Nak(u8),
+    /// A chunk came out of order.
+    OutOfSequence,
+    /// The device ended the data early, because it was bad.
+    Incomplete,
+    /// The header can't be read.
+    Header(HeaderError),
+    /// The data can't be decoded, or is larger than the initiator's cap.
+    Data(DataError),
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Failure::Timeout => f.write_str("no reply came in time"),
+            Failure::Ended => f.write_str("the transaction ended"),
+            Failure::Nak(code) => write!(f, "a NAK with status {code:#04X}"),
+            Failure::OutOfSequence => f.write_str("a chunk came out of order"),
+            Failure::Incomplete => f.write_str("the data ended early"),
+            Failure::Header(error) => error.fmt(f),
+            Failure::Data(error) => error.fmt(f),
+        }
+    }
+}
+
+/// What happened in the initiator's Property Exchange, which
+/// [`Initiator::property_events`] hands out in order.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::{Failure, Muid, PropertyEvent, Request};
+///
+/// let event = PropertyEvent::Failed { device: Muid::from_random(1), request: 3, kind: Request::Get, failure: Failure::Timeout };
+/// assert!(matches!(event, PropertyEvent::Failed { request: 3, .. }));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PropertyEvent {
+    /// A device's reply to the capabilities inquiry.
+    Capabilities {
+        /// The device's MUID.
+        device: Muid,
+        /// What it replied.
+        capabilities: PropertyCapabilities,
+    },
+    /// A reply to a request, whole.
+    Reply(PropertyReply),
+    /// A device's Subscription message, such as a notify, which the
+    /// initiator has replied to.
+    Update(PropertyReply),
+    /// A request that ended without a reply, or a device's message that
+    /// can't be read.
+    Failed {
+        /// The device's MUID.
+        device: Muid,
+        /// The request id.
+        request: u8,
+        /// What the request asked for.
+        kind: Request,
+        /// Why.
+        failure: Failure,
+    },
+}
+
+/// Why a request can't be sent.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::{Categories, Discovery, Identity, Initiator, PropertyError};
+/// use hapto_ci::property::Header;
+///
+/// let me = Discovery { identity: Identity::default(), categories: Categories::PROPERTY_EXCHANGE, max_sysex: 4096, output_path: 0 };
+/// let mut initiator = Initiator::new(me, 1)?;
+/// let device = hapto_ci::Muid::from_random(2);
+/// // A device takes one request at a time until it says otherwise.
+/// initiator.get(0, device, &Header::request("DeviceInfo"), &mut |_, _: &[u8]| {})?;
+/// let second = initiator.get(0, device, &Header::request("ChannelList"), &mut |_, _: &[u8]| {});
+/// assert_eq!(second, Err(PropertyError::Busy));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PropertyError {
+    /// The device already has as many of the initiator's requests under way
+    /// as it takes at once.
+    Busy,
+    /// The header doesn't fit the device's largest SysEx, or the data needs
+    /// more chunks than 14 bits count.
+    TooLong,
+}
+
+impl fmt::Display for PropertyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            PropertyError::Busy => "the device takes no more requests now",
+            PropertyError::TooLong => "the request doesn't fit the device's largest SysEx",
+        })
+    }
+}
+
+impl core::error::Error for PropertyError {}
+
+/// A request that waits for its reply.
+#[derive(Debug)]
+struct Pending {
+    device: Muid,
+    request: u8,
+    kind: Request,
+    /// The reply's chunks so far.
+    assembly: Option<Assembly>,
+    deadline: Duration,
+}
+
+/// A device's Subscription message that came in several chunks.
+#[derive(Debug)]
+struct Incoming {
+    device: Muid,
+    request: u8,
+    assembly: Assembly,
+    deadline: Duration,
+}
+
+/// The initiator's Property Exchange between calls.
+#[derive(Debug)]
+pub(super) struct State {
+    now: Duration,
+    cap: usize,
+    pending: Vec<Pending>,
+    incoming: Vec<Incoming>,
+    /// The requests at once that each device announced.
+    theirs: Vec<(Muid, u8)>,
+    events: Vec<PropertyEvent>,
+}
+
+mod receive;
+
+impl Default for State {
+    fn default() -> State {
+        State {
+            now: Duration::ZERO,
+            cap: DATA_CAP,
+            pending: Vec::new(),
+            incoming: Vec::new(),
+            theirs: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+}
+
+impl State {
+    /// Ends every transaction with `device`, as an Invalidate MUID that
+    /// names it does.
+    pub(super) fn forget(&mut self, device: Muid) {
+        let events = &mut self.events;
+        self.pending.retain(|pending| {
+            let keep = pending.device != device;
+            if !keep {
+                events.push(failed(pending, Failure::Ended));
+            }
+            keep
+        });
+        self.incoming.retain(|incoming| incoming.device != device);
+        self.theirs.retain(|&(muid, _)| muid != device);
+    }
+
+    /// Ends every transaction, as a new MUID of the initiator's own does.
+    pub(super) fn forget_all(&mut self) {
+        let events = &mut self.events;
+        events.extend(
+            self.pending
+                .drain(..)
+                .map(|pending| failed(&pending, Failure::Ended)),
+        );
+        self.incoming.clear();
+        self.theirs.clear();
+    }
+}
+
+/// Returns the event of a request that failed.
+fn failed(pending: &Pending, failure: Failure) -> PropertyEvent {
+    PropertyEvent::Failed {
+        device: pending.device,
+        request: pending.request,
+        kind: pending.kind,
+        failure,
+    }
+}
+
+impl Initiator {
+    /// Sends an Inquiry: Property Exchange Capabilities to `device` on
+    /// `group`, which MIDI-CI asks an initiator to send before its first
+    /// request.
+    ///
+    /// Until the device replies, the initiator sends it one request at a
+    /// time. The reply comes as [`PropertyEvent::Capabilities`].
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    pub fn inquire_properties(&mut self, group: u8, device: Muid, out: &mut impl FnMut(u8, &[u8])) {
+        let ours = PropertyCapabilities {
+            requests: REQUESTS,
+            major: 0,
+            minor: 0,
+        };
+        // The inquiry has fields of fixed width, so it can be written.
+        let _ = self.send(
+            group,
+            Address::FunctionBlock,
+            device,
+            Body::PropertyCapabilities(ours),
+            out,
+        );
+    }
+
+    /// Sends a Get with `header` to `device` on `group`, and returns its
+    /// request id.
+    ///
+    /// The reply comes as [`PropertyEvent::Reply`], its data decoded, or
+    /// the failure as [`PropertyEvent::Failed`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_ci::property::Header;
+    /// use hapto_ci::{Categories, Discovery, Identity, Initiator, Message, Muid, Body};
+    ///
+    /// let me = Discovery { identity: Identity::default(), categories: Categories::PROPERTY_EXCHANGE, max_sysex: 4096, output_path: 0 };
+    /// let mut initiator = Initiator::new(me, 1)?;
+    /// let mut sent = Vec::new();
+    /// let request = initiator.get(0, Muid::from_random(2), &Header::request("DeviceInfo"), &mut |_, bytes: &[u8]| sent = bytes.to_vec())?;
+    /// let Body::PropertyGet(chunk) = Message::read(0, &sent)?.body else { return Err("not a Get".into()) };
+    /// assert_eq!((chunk.request, chunk.header), (request, &br#"{"resource":"DeviceInfo"}"#[..]));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`PropertyError::Busy`] when the device has as many requests under
+    /// way as it takes, and [`PropertyError::TooLong`] when the header
+    /// doesn't fit the device's largest SysEx.
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    pub fn get(
+        &mut self,
+        group: u8,
+        device: Muid,
+        header: &Header,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) -> Result<u8, PropertyError> {
+        self.request(group, device, Request::Get, header, &[], out)
+    }
+
+    /// Sends a Set with `header` and `data` to `device` on `group`, in
+    /// chunks that fit the device's largest SysEx, and returns its request
+    /// id.
+    ///
+    /// The data is encoded as the header's `mutualEncoding` says. The reply
+    /// comes as [`PropertyEvent::Reply`].
+    ///
+    /// # Errors
+    ///
+    /// [`PropertyError::Busy`] and [`PropertyError::TooLong`], as
+    /// [`Initiator::get`] returns them.
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    pub fn set(
+        &mut self,
+        group: u8,
+        device: Muid,
+        header: &Header,
+        data: &[u8],
+        out: &mut impl FnMut(u8, &[u8]),
+    ) -> Result<u8, PropertyError> {
+        let encoded = header.mutual_encoding.unwrap_or_default().encode(data);
+        self.request(group, device, Request::Set, header, &encoded, out)
+    }
+
+    /// Starts a subscription to the resource that `header` names on
+    /// `device`, and returns the request id.
+    ///
+    /// The header's command is set to `start`. The reply's header carries
+    /// the subscription's id, and each update comes as
+    /// [`PropertyEvent::Update`], which the initiator has replied to. An
+    /// update whose command is `notify` asks for a Get of the resource.
+    ///
+    /// # Errors
+    ///
+    /// [`PropertyError::Busy`] and [`PropertyError::TooLong`], as
+    /// [`Initiator::get`] returns them.
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    pub fn subscribe(
+        &mut self,
+        group: u8,
+        device: Muid,
+        header: &Header,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) -> Result<u8, PropertyError> {
+        let mut start = header.clone();
+        start.command = Some(Command::Start);
+        self.request(group, device, Request::Subscription, &start, &[], out)
+    }
+
+    /// Ends the subscription `subscribe_id` on `device`, and returns the
+    /// request id.
+    ///
+    /// # Errors
+    ///
+    /// [`PropertyError::Busy`] and [`PropertyError::TooLong`], as
+    /// [`Initiator::get`] returns them.
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    pub fn end_subscription(
+        &mut self,
+        group: u8,
+        device: Muid,
+        subscribe_id: &str,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) -> Result<u8, PropertyError> {
+        let mut end = Header::subscription(Command::End);
+        end.subscribe_id = Some(subscribe_id.into());
+        self.request(group, device, Request::Subscription, &end, &[], out)
+    }
+
+    /// Sets the time, as a duration since any fixed start, which Property
+    /// Exchange's timeouts read, as
+    /// [`Responder::set_time`](crate::Responder::set_time) does for a
+    /// responder.
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    pub fn set_time(&mut self, now: Duration) {
+        self.property.now = self.property.now.max(now);
+    }
+
+    /// Sets the most bytes of data that a reply may carry and inflate to. A
+    /// reply past it fails with [`DataError::TooLarge`]. 1 MiB by default.
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    pub fn set_data_cap(&mut self, bytes: usize) {
+        self.property.cap = bytes;
+    }
+
+    /// Ends each request whose reply hasn't come in time, with a NAK that
+    /// says so to the device, and a [`Failure::Timeout`].
+    ///
+    /// A host calls it once a tick, after [`Initiator::set_time`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::time::Duration;
+    /// use hapto_ci::property::Header;
+    /// use hapto_ci::{Categories, Discovery, Failure, Identity, Initiator, Muid, PropertyEvent};
+    ///
+    /// let me = Discovery { identity: Identity::default(), categories: Categories::PROPERTY_EXCHANGE, max_sysex: 4096, output_path: 0 };
+    /// let mut initiator = Initiator::new(me, 1)?;
+    /// initiator.get(0, Muid::from_random(2), &Header::request("DeviceInfo"), &mut |_, _: &[u8]| {})?;
+    /// initiator.set_time(Duration::from_secs(3));
+    /// let mut sent = 0;
+    /// initiator.tick(&mut |_, _: &[u8]| sent += 1);
+    /// assert_eq!(sent, 1);
+    /// assert!(matches!(initiator.property_events().next(), Some(PropertyEvent::Failed { failure: Failure::Timeout, .. })));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    pub fn tick(&mut self, out: &mut impl FnMut(u8, &[u8])) {
+        let now = self.property.now;
+        let mut expired = Vec::new();
+        let events = &mut self.property.events;
+        self.property.pending.retain(|pending| {
+            let alive = pending.deadline > now;
+            if !alive {
+                events.push(failed(pending, Failure::Timeout));
+                let last = pending
+                    .assembly
+                    .as_ref()
+                    .map_or(0, |assembly| assembly.last);
+                expired.push((pending.device, pending.kind.sub_id(), pending.request, last));
+            }
+            alive
+        });
+        self.property
+            .incoming
+            .retain(|incoming| incoming.deadline > now);
+        let group = self.discovered.first().map_or(0, |device| device.group);
+        for (device, original, request, last) in expired {
+            let group = self
+                .discovered
+                .iter()
+                .find(|known| known.muid == device)
+                .map_or(group, |known| known.group);
+            let timeout = Acknowledgement {
+                original,
+                status: nak::TIMEOUT,
+                details: details(request, last),
+                ..Acknowledgement::default()
+            };
+            // A NAK has fields of fixed width, so it can be written.
+            let _ = self.send(
+                group,
+                Address::FunctionBlock,
+                device,
+                Body::Nak(timeout),
+                out,
+            );
+        }
+    }
+
+    /// Hands out what happened in Property Exchange since the last call, in
+    /// order.
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    pub fn property_events(&mut self) -> Drain<'_, PropertyEvent> {
+        self.property.events.drain(..)
+    }
+
+    /// Sends a request, in chunks, and keeps it until its reply comes.
+    fn request(
+        &mut self,
+        group: u8,
+        device: Muid,
+        kind: Request,
+        header: &Header,
+        data: &[u8],
+        out: &mut impl FnMut(u8, &[u8]),
+    ) -> Result<u8, PropertyError> {
+        let theirs = self
+            .property
+            .theirs
+            .iter()
+            .find(|&&(muid, _)| muid == device)
+            .map_or(1, |&(_, requests)| requests.max(1));
+        let used: Vec<u8> = self
+            .property
+            .pending
+            .iter()
+            .filter(|pending| pending.device == device)
+            .map(|pending| pending.request)
+            .collect();
+        if used.len() >= usize::from(theirs) {
+            return Err(PropertyError::Busy);
+        }
+        let request = (0..=0x7F)
+            .find(|request| !used.contains(request))
+            .ok_or(PropertyError::Busy)?;
+        let mut line = Vec::new();
+        header.write(&mut line);
+        // A device that supports Property Exchange takes at least 512 bytes.
+        let theirs_max = self
+            .discovered
+            .iter()
+            .find(|known| known.muid == device)
+            .map_or(512, |known| known.device.max_sysex);
+        let chunks =
+            Chunks::new(request, &line, data, theirs_max).map_err(|_| PropertyError::TooLong)?;
+        for chunk in chunks {
+            let body = match kind {
+                Request::Get => Body::PropertyGet(chunk),
+                Request::Set => Body::PropertySet(chunk),
+                Request::Subscription => Body::Subscription(chunk),
+            };
+            // A chunk that fits the device's largest SysEx fits the wire.
+            let _ = self.send(group, Address::FunctionBlock, device, body, out);
+        }
+        let deadline = self.property.now.saturating_add(TIMEOUT);
+        self.property.pending.push(Pending {
+            device,
+            request,
+            kind,
+            assembly: None,
+            deadline,
+        });
+        Ok(request)
+    }
+}

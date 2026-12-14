@@ -1,4 +1,40 @@
-//! Property Exchange's messages.
+//! Property Exchange: its messages' fields, the chunks that carry them, and
+//! the status codes and the Mcoded7 encoding of its common rules.
+//!
+//! [`PropertyCapabilities`] and [`PropertyChunk`] are the fields of the
+//! messages, which the crate's root also exports. [`Chunks`] cuts a message
+//! into chunks that fit a receiver's largest SysEx, and [`mcoded7`] carries
+//! 8-bit data in 7-bit bytes. All of these build without an allocator.
+//!
+// The items that this paragraph links to exist only with the feature.
+#![cfg_attr(
+    feature = "pe",
+    doc = "With the `pe` feature, the module also reads and writes a message's
+[`Header`], its JSON line, and encodes and decodes property data as an
+[`Encoding`] says, inflating zlib up to a cap that the caller gives. The
+[`Responder`](crate::Responder) serves a device's resources with them, and
+the [`Initiator`](crate::Initiator) requests them.
+"
+)]
+
+use core::fmt;
+
+pub mod mcoded7;
+pub mod status;
+
+#[cfg(feature = "pe")]
+pub(crate) mod assembly;
+#[cfg(feature = "pe")]
+mod data;
+#[cfg(feature = "pe")]
+pub(crate) mod header;
+
+#[cfg(feature = "pe")]
+#[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+pub use data::{DataError, Encoding};
+#[cfg(feature = "pe")]
+#[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+pub use header::{Command, Header, HeaderError};
 
 /// How many Property Exchange requests a device takes at once, and the
 /// version of Property Exchange that it speaks (MIDI-CI sections 8.5 and
@@ -66,3 +102,177 @@ pub struct PropertyChunk<'a> {
     /// This chunk's share of the property data.
     pub data: &'a [u8],
 }
+
+/// The bytes of a Property Exchange message besides its header and its data,
+/// with the SysEx's `F0` and `F7` (MIDI-CI Tables 33 to 39).
+pub const CHUNK_OVERHEAD: usize = 24;
+
+/// Returns the details of an ACK or a NAK about a Property Exchange chunk:
+/// the request id, then the chunk's number in 14 bits, lowest first
+/// (MIDI-CI section 5.11.3).
+#[cfg(feature = "alloc")]
+pub(crate) const fn details(request: u8, chunk: u16) -> [u8; 5] {
+    [
+        request,
+        (chunk & 0x7F) as u8,
+        (chunk >> 7 & 0x7F) as u8,
+        0,
+        0,
+    ]
+}
+
+/// The most that a 14-bit length or count can hold.
+const MAX_14: usize = 0x3FFF;
+
+/// Why a Property Exchange message can't be cut into chunks.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::property::{ChunkError, Chunks};
+///
+/// // A header must fit the first chunk whole, because only data is split.
+/// let header = [b'x'; 120];
+/// assert_eq!(Chunks::new(1, &header, b"", 128).err(), Some(ChunkError::Header));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ChunkError {
+    /// The header doesn't fit one chunk, or is longer than 14 bits count.
+    Header,
+    /// The data needs more chunks than 14 bits count.
+    Data,
+}
+
+impl fmt::Display for ChunkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ChunkError::Header => "the header doesn't fit one chunk",
+            ChunkError::Data => "the data needs more chunks than 14 bits count",
+        })
+    }
+}
+
+impl core::error::Error for ChunkError {}
+
+/// The chunks of one Property Exchange message, each of which fits a
+/// receiver's largest SysEx (MIDI-CI section 8.3).
+///
+/// The first chunk carries the header and as much data as fits beside it,
+/// and each later chunk carries data alone. A message without data is one
+/// chunk, numbered 1 of 1. The iterator borrows the header and the data and
+/// allocates nothing.
+///
+/// # Examples
+///
+/// A reply of 300 bytes of data to a device that takes 128-byte SysEx:
+///
+/// ```
+/// use hapto_ci::property::{CHUNK_OVERHEAD, Chunks};
+/// use hapto_ci::{Address, Body, Message, Muid};
+///
+/// let header = br#"{"status":200}"#;
+/// let data = [b'a'; 300];
+/// let chunks = Chunks::new(7, header, &data, 128)?;
+/// assert_eq!(chunks.total(), 4);
+/// for chunk in chunks {
+///     let reply = Message::new(0, Address::FunctionBlock, Muid::from_random(1), Muid::from_random(2), Body::PropertyGetReply(chunk));
+///     assert!(reply.wire_len()? + 2 <= 128);
+///     assert_eq!((chunk.request, chunk.chunks), (7, 4));
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct Chunks<'a> {
+    request: u8,
+    header: &'a [u8],
+    data: &'a [u8],
+    /// The data that the first chunk carries, and each later one.
+    first: usize,
+    later: usize,
+    count: u16,
+    next: u16,
+}
+
+impl<'a> Chunks<'a> {
+    /// Returns the chunks of a message with request id `request`, `header`
+    /// and `data`, for a receiver whose largest SysEx is `max_sysex` bytes
+    /// with its `F0` and `F7`.
+    ///
+    /// # Errors
+    ///
+    /// [`ChunkError::Header`] when the header doesn't fit a chunk beside
+    /// [`CHUNK_OVERHEAD`], and [`ChunkError::Data`] when the data needs more
+    /// than `0x3FFF` chunks.
+    pub fn new(
+        request: u8,
+        header: &'a [u8],
+        data: &'a [u8],
+        max_sysex: u32,
+    ) -> Result<Chunks<'a>, ChunkError> {
+        let room = usize::try_from(max_sysex)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(CHUNK_OVERHEAD);
+        if header.len() > MAX_14 || header.len() > room {
+            return Err(ChunkError::Header);
+        }
+        // Each chunk carries at least one byte of data, and no more than a
+        // 14-bit length counts.
+        let later = room.clamp(1, MAX_14);
+        let first = room.saturating_sub(header.len()).min(MAX_14);
+        let rest = data.len().saturating_sub(first);
+        let count = 1_usize.saturating_add(rest.div_ceil(later));
+        let count = u16::try_from(count)
+            .ok()
+            .filter(|&count| usize::from(count) <= MAX_14)
+            .ok_or(ChunkError::Data)?;
+        Ok(Chunks {
+            request,
+            header,
+            data,
+            first,
+            later,
+            count,
+            next: 1,
+        })
+    }
+
+    /// Returns how many chunks the message has.
+    #[must_use]
+    pub const fn total(&self) -> u16 {
+        self.count
+    }
+}
+
+impl<'a> Iterator for Chunks<'a> {
+    type Item = PropertyChunk<'a>;
+
+    fn next(&mut self) -> Option<PropertyChunk<'a>> {
+        if self.next > self.count {
+            return None;
+        }
+        let number = self.next;
+        let (header, room) = if number == 1 {
+            (self.header, self.first)
+        } else {
+            (&[][..], self.later)
+        };
+        let (data, rest) = self.data.split_at(room.min(self.data.len()));
+        self.data = rest;
+        self.next = number.saturating_add(1);
+        Some(PropertyChunk {
+            request: self.request,
+            header,
+            chunks: self.count,
+            chunk: number,
+            data,
+        })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = usize::from(self.count.saturating_add(1).saturating_sub(self.next));
+        (left, Some(left))
+    }
+}
+
+impl ExactSizeIterator for Chunks<'_> {}

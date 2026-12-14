@@ -3,6 +3,8 @@
 
 #![allow(dead_code, reason = "each test binary uses only some of it")]
 
+#[cfg(feature = "pe")]
+pub(crate) mod pe;
 #[cfg(feature = "alloc")]
 pub(crate) mod rig;
 
