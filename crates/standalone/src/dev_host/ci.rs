@@ -21,7 +21,12 @@
 //! The plugin replies in-band only through the C interface, so in VST3 the
 //! tab shows why it sends nothing, as it does for a plugin that names no
 //! identity or takes no MIDI.
+//!
+//! The tab browses the plugin's Property Exchange resources
+//! ([`property`]). An exchange whose reply comes in chunks lasts until its
+//! last chunk has come, as long as blocks keep playing.
 
+mod property;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -30,6 +35,8 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
+
+use property::Properties;
 
 use hapto_host::Plugin;
 use hapto_host::ci::conformance::{self, Outcome, Port, Results};
@@ -52,6 +59,10 @@ const STALL_TICKS: u32 = 120;
 /// than the two seconds of [`STALL_TICKS`], so the main thread sends the
 /// replies or stops the suite first.
 const SUITE_WAIT: Duration = Duration::from_secs(10);
+
+/// The blocks past the usual two that an exchange waits for the rest of a
+/// reply in chunks.
+const CHUNK_BLOCKS: u64 = 64;
 
 /// The lines of the tab's log that the page shows.
 const LOG_KEPT: usize = 200;
@@ -93,6 +104,12 @@ pub(crate) enum CiRequest {
     },
     /// Run the conformance suite against the plugin.
     Suite,
+    /// Get the plugin's `ResourceList` again.
+    Resources,
+    /// Get the plugin's resource `resource`.
+    Get { resource: String },
+    /// Start a subscription to `resource`, or end the one under way.
+    Subscribe { resource: String },
 }
 
 /// A profile as the tab lists it.
@@ -179,6 +196,9 @@ struct Exchange {
     /// The MIDI-CI that the plugin sent to the asker or to every device
     /// meanwhile.
     replies: Replies,
+    /// Whether the last chunk of Property Exchange that came to the asker
+    /// has more after it.
+    chunks_follow: bool,
 }
 
 /// What the suite's thread sends the main thread.
@@ -263,6 +283,9 @@ pub(crate) struct MidiCi {
     idle_ticks: u32,
     /// The reply packets that the ring had no room for, as last read.
     missed: u64,
+    properties: Properties,
+    /// When the tab started, which its initiator's timeouts count from.
+    started: Instant,
     /// Changes whenever what the page shows does.
     version: u64,
 }
@@ -291,7 +314,7 @@ impl MidiCi {
         };
         let me = Discovery {
             identity: TAB_IDENTITY,
-            categories: Categories::PROFILES,
+            categories: Categories::PROFILES | Categories::PROPERTY_EXCHANGE,
             max_sysex: MAX_SYSEX,
             output_path: 0,
         };
@@ -317,6 +340,8 @@ impl MidiCi {
             blocks: 0,
             idle_ticks: 0,
             missed: 0,
+            properties: Properties::default(),
+            started: Instant::now(),
             version: 0,
         }
     }
@@ -395,6 +420,27 @@ impl MidiCi {
                 let _ = self.initiator.send(group, address, to, body, &mut out);
             }
             (CiRequest::Suite, _) => return self.start_suite(),
+            (CiRequest::Resources, Some(to)) => {
+                let initiator = &mut self.initiator;
+                if let Some(text) = self.properties.get(initiator, to, "ResourceList", &mut out) {
+                    return self.note(&text);
+                }
+            }
+            (CiRequest::Get { resource }, Some(to)) => {
+                let initiator = &mut self.initiator;
+                if let Some(text) = self.properties.get(initiator, to, &resource, &mut out) {
+                    return self.note(&text);
+                }
+            }
+            (CiRequest::Subscribe { resource }, Some(to)) => {
+                let initiator = &mut self.initiator;
+                if let Some(text) = self
+                    .properties
+                    .subscribe(initiator, to, &resource, &mut out)
+                {
+                    return self.note(&text);
+                }
+            }
             (_, None) => return self.note("Discover the plugin first."),
         }
         for (group, bytes) in sent {
@@ -464,6 +510,24 @@ impl MidiCi {
         hosted.tick();
         self.after_tick(injection);
         self.read(injection);
+        self.time_out();
+    }
+
+    /// Ends each request of Property Exchange whose reply hasn't come in
+    /// time, and sends the NAK that says so.
+    fn time_out(&mut self) {
+        self.initiator.set_time(self.started.elapsed());
+        let mut sent = Vec::new();
+        self.initiator
+            .tick(&mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())));
+        for (group, bytes) in sent {
+            self.waiting.push_back(Request {
+                origin: Origin::Tab,
+                group,
+                bytes,
+            });
+        }
+        self.follow_properties();
     }
 
     /// Takes what the suite's thread sent, then sends the next message, and
@@ -530,9 +594,14 @@ impl MidiCi {
         // before the tick filled it, so the replies may go out only in the
         // block after it.
         let replied = self.current.as_ref().is_some_and(|exchange| {
+            let more = if exchange.chunks_follow {
+                CHUNK_BLOCKS
+            } else {
+                0
+            };
             exchange
                 .ticked
-                .is_some_and(|ticked| blocks >= ticked.saturating_add(2))
+                .is_some_and(|ticked| blocks >= ticked.saturating_add(2).saturating_add(more))
         });
         if replied {
             self.finish();
@@ -594,6 +663,7 @@ impl MidiCi {
             ready: false,
             ticked: None,
             replies: Vec::new(),
+            chunks_follow: false,
         });
         self.version += 1;
     }
@@ -630,6 +700,9 @@ impl MidiCi {
             })
         {
             exchange.replies.push((group, data.to_vec()));
+            if let Some(more) = property::more_follow(&message.body) {
+                exchange.chunks_follow = more;
+            }
         }
         let mut sent = Vec::new();
         let message = self
@@ -643,6 +716,7 @@ impl MidiCi {
         };
         self.push_line(Some(false), describe(&message));
         self.apply(&message);
+        self.follow_properties();
         for (group, bytes) in sent {
             self.waiting.push_back(Request {
                 origin: Origin::Tab,
@@ -653,12 +727,44 @@ impl MidiCi {
         self.version += 1;
     }
 
+    /// Follows what the initiator's Property Exchange handed out: notes for
+    /// the log, and a Get of each resource that a notify names.
+    fn follow_properties(&mut self) {
+        let events: Vec<_> = self.initiator.property_events().collect();
+        for event in events {
+            let (text, again) = self.properties.follow(event);
+            if let Some(text) = text {
+                self.note(&text);
+            }
+            if let Some(resource) = again {
+                self.ask(CiRequest::Get { resource });
+            }
+            self.version += 1;
+        }
+    }
+
     /// Follows what `message` says of the plugin's profiles.
     fn apply(&mut self, message: &Message<'_>) {
         let (group, address) = (message.group, message.address);
         match message.body {
-            // The tab discovers only to list the profiles next.
-            Body::DiscoveryReply { .. } => self.ask(CiRequest::Inquire),
+            // The tab discovers only to list the profiles and the resources
+            // next.
+            Body::DiscoveryReply { device, .. } => {
+                self.ask(CiRequest::Inquire);
+                if device.categories.contains(Categories::PROPERTY_EXCHANGE) {
+                    let mut sent = Vec::new();
+                    let mut out = |group: u8, bytes: &[u8]| sent.push((group, bytes.to_vec()));
+                    self.properties
+                        .found(&mut self.initiator, message.source, &mut out);
+                    for (group, bytes) in sent {
+                        self.waiting.push_back(Request {
+                            origin: Origin::Tab,
+                            group,
+                            bytes,
+                        });
+                    }
+                }
+            }
             Body::ProfileReply { enabled, disabled } => {
                 let place = (group, address);
                 let before: Vec<Row> = self
@@ -892,6 +998,7 @@ impl MidiCi {
             "profiles": self.profiles.iter().map(row_json).collect::<Vec<_>>(),
             "details": self.details.as_ref().map(details_json),
             "results": self.results.as_ref().map(results_json),
+            "properties": self.properties.json(),
             "log": self.log.iter().map(|line| json!({
                 "number": line.number,
                 "sent": line.sent,
@@ -1121,7 +1228,7 @@ fn describe(message: &Message<'_>) -> String {
         Body::ProfileData { profile, data } => {
             format!("Profile Specific Data: {}, {}", hex(&profile.0), hex(data))
         }
-        other => format!("{other:?}"),
+        other => property::describe_message(other).unwrap_or_else(|| format!("{other:?}")),
     };
     let to = if message.destination.is_broadcast() {
         ", to every device"

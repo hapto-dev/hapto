@@ -76,8 +76,10 @@ impl Message {
     /// `suite` too, `{"kind": "ci", "do": "profile", "group": 0, "address":
     /// 0, "profile": [126, 32, 0, 1, 1], "on": false}` or `{"kind": "ci",
     /// "do": "details", ..., "target": 0}`, which carries the group, the
-    /// address and the profile as the `profile` request does. `None` for
-    /// anything else.
+    /// address and the profile as the `profile` request does, and `{"kind":
+    /// "ci", "do": "resources"}`, `{"kind": "ci", "do": "get", "resource":
+    /// "DeviceInfo"}` or `{"kind": "ci", "do": "subscribe", "resource":
+    /// "ChannelList"}`. `None` for anything else.
     pub(crate) fn read(text: &str) -> Option<Message> {
         let value: Json = serde_json::from_str(text).ok()?;
         match value["kind"].as_str()? {
@@ -141,6 +143,13 @@ fn ci_request(value: &Json) -> Option<CiRequest> {
             address: address()?,
             profile: profile()?,
             target: byte("target").filter(|target| *target < 0x80)?,
+        },
+        "resources" => CiRequest::Resources,
+        "get" => CiRequest::Get {
+            resource: value["resource"].as_str()?.to_owned(),
+        },
+        "subscribe" => CiRequest::Subscribe {
+            resource: value["resource"].as_str()?.to_owned(),
         },
         _ => return None,
     })

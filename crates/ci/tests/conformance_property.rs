@@ -53,6 +53,8 @@ struct Faulty {
     fault: Fault,
     /// The largest SysEx that the suite last announced.
     max_sysex: u32,
+    /// The suite's request under way, as its first chunk named it.
+    asked: Asked,
 }
 
 /// The suite's request that a reply answers.
@@ -74,6 +76,7 @@ impl Faulty {
             rig: Rig::with(config, TestDevice::piano()),
             fault,
             max_sysex: 4096,
+            asked: Asked::default(),
         }
     }
 
@@ -208,30 +211,30 @@ struct Joined<'a> {
     data: Vec<u8>,
 }
 
-/// Returns what the suite asked for in `sysex`, and notes the largest SysEx
-/// that a Discovery announces.
-fn asked(sysex: &[u8], group: u8, max_sysex: &mut u32) -> Asked {
-    let mut asked = Asked::default();
+/// Follows what the suite sent in `sysex`: notes the largest SysEx that a
+/// Discovery announces, and keeps what a request's first chunk asks for in
+/// `asked`.
+fn follow(sysex: &[u8], group: u8, max_sysex: &mut u32, asked: &mut Asked) {
     // Some of the suite's messages break a rule on purpose, so they may not
     // read.
     match Message::read(group, sysex).map(|sent| sent.body) {
         Ok(Body::Discovery(discovery)) => *max_sysex = discovery.max_sysex,
+        // A request's later chunks carry no header.
         Ok(
             body
             @ (Body::PropertyGet(chunk) | Body::PropertySet(chunk) | Body::Subscription(chunk)),
-        ) => {
+        ) if !chunk.header.is_empty() => {
             let header = Header::read(chunk.header).expect("the suite's header");
             asked.resource = header.resource.unwrap_or_default();
             asked.set = matches!(body, Body::PropertySet(_));
         }
         _ => {}
     }
-    asked
 }
 
 impl Port for Faulty {
     fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
-        let asked = asked(sysex, group, &mut self.max_sysex);
+        follow(sysex, group, &mut self.max_sysex, &mut self.asked);
         let mut out = Vec::new();
         let mut keep = |group: u8, bytes: &[u8]| out.push((group, bytes.to_vec()));
         self.rig
@@ -267,7 +270,7 @@ impl Port for Faulty {
             }
         }
         if let Some(reply) = reply {
-            let (line, data) = self.break_reply(&asked, &reply.header, &reply.data);
+            let (line, data) = self.break_reply(&self.asked, &reply.header, &reply.data);
             self.send_again(&reply, &line, &data, replies);
         }
     }

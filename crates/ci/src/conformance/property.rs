@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::{Outcome, Port, Received, Suite, read};
 use crate::property::assembly::{Assembly, Step};
-use crate::property::{Command, Header, status};
+use crate::property::{Chunks, Command, Header, status};
 use crate::{Address, Body, Message, Muid, PropertyCapabilities, PropertyChunk, Request};
 
 mod schema;
@@ -373,21 +373,28 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         watch.next = request.wrapping_add(1) & 0x7F;
         let mut line = Vec::new();
         header.write(&mut line);
-        let chunk = PropertyChunk {
-            request,
-            header: &line,
-            chunks: 1,
-            chunk: 1,
-            data,
-        };
-        let sent = match kind {
+        let body = |chunk| match kind {
             Request::Get => Body::PropertyGet(chunk),
             Request::Set => Body::PropertySet(chunk),
             Request::Subscription => Body::Subscription(chunk),
         };
         // Each reply's Sub-ID#2 follows its inquiry's.
-        let reply_to = sent.sub_id().saturating_add(1);
-        let replies = self.exchange(Address::FunctionBlock, self.them, sent);
+        let reply_to = body(PropertyChunk::default()).sub_id().saturating_add(1);
+        // A request goes in chunks that fit the device's largest SysEx, as a
+        // reply does. A request that can't is cut at 512 bytes, the least
+        // that a device of Property Exchange takes.
+        let theirs = self
+            .results
+            .device
+            .map_or(512, |device| device.device.max_sysex);
+        let chunks = Chunks::new(request, &line, data, theirs)
+            .or_else(|_| Chunks::new(request, &line, data, 512))
+            .map(Iterator::collect)
+            .unwrap_or_else(|_| Vec::new());
+        let mut replies = Vec::new();
+        for chunk in chunks {
+            replies.extend(self.exchange(Address::FunctionBlock, self.them, body(chunk)));
+        }
         let mut asked = Asked::default();
         let mut joining: Option<Assembly> = None;
         for (received, message) in self.chunks_to_me(&replies, reply_to) {

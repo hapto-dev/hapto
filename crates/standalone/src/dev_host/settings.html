@@ -403,6 +403,15 @@
       <h3>Profiles</h3>
       <div id="ci-profiles"></div>
       <div class="facts" id="ci-details" hidden></div>
+      <div class="row">
+        <h3>Property Exchange</h3>
+        <div class="group">
+          <button type="button" class="action small" id="ci-resources" disabled>Resources</button>
+        </div>
+      </div>
+      <div id="ci-resource-list"></div>
+      <div class="facts" id="ci-shown-facts" hidden></div>
+      <pre class="log mono" id="ci-shown" hidden></pre>
       <h3>Conformance</h3>
       <div id="ci-results"></div>
       <h3>Messages</h3>
@@ -938,6 +947,7 @@
     $("ci-discover").addEventListener("click", () => post({ kind: "ci", do: "discover" }));
     $("ci-inquire").addEventListener("click", () => post({ kind: "ci", do: "inquire" }));
     $("ci-suite").addEventListener("click", () => post({ kind: "ci", do: "suite" }));
+    $("ci-resources").addEventListener("click", () => post({ kind: "ci", do: "resources" }));
   }
 
   function showCi(next) {
@@ -947,7 +957,7 @@
     }
     ci = next;
     // A row's button that has the focus keeps it across the redraw.
-    const focused = document.activeElement?.closest("#ci-profiles button")?.dataset.key;
+    const focused = document.activeElement?.closest("#ci-profiles button, #ci-resource-list button")?.dataset.key;
     const why = $("ci-why");
     if (ci.why !== null) {
       why.className = "callout plain";
@@ -968,6 +978,7 @@
       facts.push("Found", `MUID ${ci.found.muid}: ${identity(ci.found.identity)}`);
       facts.push("Largest SysEx", plural(ci.found.maxSysex, "byte", "bytes"));
       facts.push("Profiles", ci.found.profiles ? "announced" : "not announced");
+      facts.push("Property Exchange", ci.properties.announced ? "announced" : "not announced");
     } else if (ci.why === null) {
       facts.push("Found", "nothing yet. Press Discover.");
     }
@@ -975,11 +986,13 @@
       make("span", { class: index % 2 ? "mono" : "", text })));
     showCiProfiles();
     showCiDetails();
+    showCiResources();
     showCiResults();
     showCiLog();
     ciButtons();
     if (focused !== undefined) {
-      document.querySelector(`#ci-profiles button[data-key="${CSS.escape(focused)}"]`)?.focus();
+      document.querySelector(`#ci-profiles button[data-key="${CSS.escape(focused)}"], `
+        + `#ci-resource-list button[data-key="${CSS.escape(focused)}"]`)?.focus();
     }
   }
 
@@ -991,7 +1004,60 @@
     $("ci-discover").disabled = !idle;
     $("ci-inquire").disabled = !idle || ci.found === null;
     $("ci-suite").disabled = !idle;
-    for (const button of document.querySelectorAll("#ci-profiles button")) button.disabled = !idle;
+    $("ci-resources").disabled = !idle || !ci.properties.announced;
+    for (const button of document.querySelectorAll("#ci-profiles button, #ci-resource-list button")) {
+      button.disabled = !idle;
+    }
+  }
+
+  // The resources that the plugin's ResourceList lists, each with a button
+  // to get it and, where it can be subscribed to, one to start or end a
+  // subscription. The last resource that the tab got shows below them.
+  function showCiResources() {
+    const box = $("ci-resource-list");
+    const properties = ci.properties;
+    if (properties.resources.length === 0) {
+      box.className = "empty";
+      box.replaceChildren(properties.announced
+        ? "The plugin lists no resources."
+        : "Discover the plugin to list its Property Exchange resources.");
+    } else {
+      box.className = "params";
+      const head = make("tr", {}, [
+        ...["Resource", "Subscription"].map((text) => make("th", { scope: "col", text })),
+        make("th", { scope: "col" }, [make("span", { class: "sr", text: "Actions" })]),
+      ]);
+      const rows = properties.resources.map((row) => {
+        const get = make("button", {
+          type: "button", class: "action small", text: "Get",
+          "aria-label": `Get ${row.resource}`, "data-key": `get ${row.resource}`,
+          onclick: () => post({ kind: "ci", do: "get", resource: row.resource }),
+        });
+        const buttons = [get];
+        if (row.canSubscribe) {
+          const label = row.subscribed ? "End subscription" : "Subscribe";
+          buttons.push(make("button", {
+            type: "button", class: "action small", text: label,
+            "aria-label": `${label} to ${row.resource}`, "data-key": `subscribe ${row.resource}`,
+            onclick: () => post({ kind: "ci", do: "subscribe", resource: row.resource }),
+          }));
+        }
+        const subscription = row.subscribed ? "under way" : row.canSubscribe ? "none" : "not offered";
+        return make("tr", {}, [
+          make("td", { class: "mono", text: row.resource }),
+          make("td", { text: subscription }),
+          make("td", {}, [make("div", { class: "group" }, buttons)]),
+        ]);
+      });
+      box.replaceChildren(make("table", {}, [make("thead", {}, [head]), make("tbody", {}, rows)]));
+    }
+    const shown = properties.shown;
+    $("ci-shown-facts").hidden = shown === null;
+    $("ci-shown").hidden = shown === null;
+    if (shown === null) return;
+    $("ci-shown-facts").replaceChildren(...["Resource", shown.resource, "Status", String(shown.status ?? "none")]
+      .map((text, index) => make("span", { class: index % 2 ? "mono" : "", text })));
+    $("ci-shown").textContent = shown.text;
   }
 
   function showCiProfiles() {
