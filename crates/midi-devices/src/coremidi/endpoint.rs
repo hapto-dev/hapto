@@ -68,26 +68,41 @@ impl Property {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Endpoint(pub(super) MIDIEndpointRef);
 
+/// An endpoint that the list shows, with what the list reads of it.
+pub(super) struct Shown {
+    pub(super) endpoint: Endpoint,
+    /// The unique id that CoreMIDI gives the endpoint.
+    pub(super) id: i32,
+    /// The endpoint's name as CoreMIDI shows it, or an empty one if CoreMIDI
+    /// returns no name.
+    pub(super) name: String,
+}
+
 impl Endpoint {
-    /// Returns the endpoints of `direction` that the list shows, each with
-    /// its name, in CoreMIDI's order.
+    /// Returns the endpoints of `direction` that the list shows, in
+    /// CoreMIDI's order.
     ///
-    /// An endpoint whose name can't be read is left out. While an app makes
-    /// and disposes of endpoints, a read of CoreMIDI's list can return one
-    /// whose properties are already gone, which would be listed with no name
-    /// and keyed by none.
-    pub(super) fn listed(direction: Direction) -> Vec<(Endpoint, String)> {
+    /// An endpoint whose unique id can't be read is left out, because
+    /// CoreMIDI's list can still hold an endpoint that an app has disposed
+    /// of, whose properties are gone. A live endpoint whose name can't be
+    /// read is listed with an empty name.
+    pub(super) fn listed(direction: Direction) -> Vec<Shown> {
         Endpoint::all(direction)
             .into_iter()
-            .filter(|endpoint| endpoint.is_shown())
-            .filter_map(|endpoint| Some((endpoint, endpoint.name()?)))
+            .filter_map(|endpoint| {
+                // The name is read first, so an endpoint that goes between
+                // the two reads is left out, not listed with no name.
+                let name = endpoint.name().unwrap_or_default();
+                let id = endpoint.shown_id()?;
+                Some(Shown { endpoint, id, name })
+            })
             .collect()
     }
 
-    /// Returns whether the list shows the endpoint now. It reads only the
-    /// endpoint's own properties.
+    /// Returns whether the list shows the endpoint now, by the rule that
+    /// [`listed`](Endpoint::listed) follows.
     fn is_listed(self, direction: Direction) -> bool {
-        Endpoint::all(direction).contains(&self) && self.is_shown()
+        Endpoint::all(direction).contains(&self) && self.shown_id().is_some()
     }
 
     /// Returns every endpoint of `direction` that CoreMIDI holds, in its
@@ -129,30 +144,36 @@ impl Endpoint {
             .collect()
     }
 
-    /// Returns whether the list shows the endpoint, which it does when the
-    /// endpoint is online and not private to the app that made it.
-    fn is_shown(self) -> bool {
-        !self.flag(Property::Private) && !self.flag(Property::Offline)
+    /// Returns the endpoint's unique id if the list shows the endpoint, which
+    /// it does when the endpoint is online, not private to the app that made
+    /// it, and not gone.
+    fn shown_id(self) -> Option<i32> {
+        let hidden = self.flag(Property::Private) || self.flag(Property::Offline);
+        if hidden {
+            return None;
+        }
+        self.integer(Property::UniqueId)
     }
 
     /// Returns the endpoint's name as CoreMIDI shows it, which for a device's
-    /// endpoint includes the device's name, or `None` if neither name can be
-    /// read.
+    /// endpoint includes the device's name. It is `None` if CoreMIDI returns
+    /// neither the endpoint's display name nor its name.
     fn name(self) -> Option<String> {
         self.string(Property::DisplayName)
             .or_else(|| self.string(Property::Name))
     }
 
-    /// Returns the key that identifies the endpoint, whose name is `name`,
-    /// from one read of the list to the next.
+    /// Returns the key that identifies the endpoint from one read of the list
+    /// to the next, given its unique id and its name.
     ///
-    /// A device's endpoint is keyed by the unique id that CoreMIDI gives it.
-    /// A virtual endpoint, which an app makes, belongs to no device and may
-    /// get a new id each time its app runs, so it is keyed by its name.
-    pub(super) fn key(self, name: &str) -> String {
-        match self.integer(Property::UniqueId) {
-            Some(id) if self.entity_ref().is_some() => format!("{:08X}", id.cast_unsigned()),
-            _ => format!("virtual:{name}"),
+    /// A device's endpoint is keyed by `id`. A virtual endpoint, which an app
+    /// makes, belongs to no device and may get a new id each time its app
+    /// runs, so it is keyed by `name`.
+    pub(super) fn key(self, id: i32, name: &str) -> String {
+        if self.entity_ref().is_some() {
+            format!("{:08X}", id.cast_unsigned())
+        } else {
+            format!("virtual:{name}")
         }
     }
 
@@ -225,7 +246,7 @@ fn integer(object: MIDIObjectRef, property: Property) -> Option<i32> {
     (status == 0).then_some(value)
 }
 
-/// Returns how many endpoints of `direction` `entity` holds.
+/// Returns the count of the endpoints of `direction` in `entity`.
 fn count_in_entity(entity: MIDIEntityRef, direction: Direction) -> c_ulong {
     type Count = unsafe extern "C-unwind" fn(MIDIEntityRef) -> c_ulong;
     let count: Count = match direction {

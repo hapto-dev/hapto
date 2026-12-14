@@ -94,12 +94,10 @@ fn devices_of(direction: Direction) -> Vec<(Device, Endpoint)> {
     // ties its notifications to the thread of the process's first call of
     // any kind, not only of its first client's.
     let _ = client::get();
-    let endpoints = Endpoint::listed(direction)
-        .into_iter()
-        .map(|(endpoint, name)| {
-            let key = endpoint.key(&name);
-            (name, key, endpoint)
-        });
+    let endpoints = Endpoint::listed(direction).into_iter().map(|shown| {
+        let key = shown.endpoint.key(shown.id, &shown.name);
+        (shown.name, key, shown.endpoint)
+    });
     named(direction, endpoints)
         .into_iter()
         .map(|(device, endpoint)| (device.with_entity(endpoint.entity(direction)), endpoint))

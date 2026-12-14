@@ -1829,7 +1829,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/coremidi/mod.rs`: module, `list`, `find`, `devices_of`
 - `crates/midi-devices/src/coremidi/client.rs`: module, `get`, `start`, `create`, `check`, `InputPort::connect`, `OutputPort`
 - `crates/midi-devices/src/coremidi/watch.rs`: module, `notified`, `changes_list`, `Watch`
-- `crates/midi-devices/src/coremidi/endpoint.rs`: `Endpoint::listed`, `Endpoint::all`, `Endpoint::read`, `READS`, `Endpoint::key`, `Endpoint::entity`, `in_entity`, `count_in_entity`, `Endpoint::protocol`, `Presence::find`, `Presence::has_left`
+- `crates/midi-devices/src/coremidi/endpoint.rs`: `Endpoint::listed`, `Shown`, `Endpoint::shown_id`, `Endpoint::is_listed`, `Endpoint::all`, `Endpoint::read`, `READS`, `Endpoint::key`, `Endpoint::entity`, `in_entity`, `count_in_entity`, `Endpoint::protocol`, `Presence::find`, `Presence::has_left`
 - `crates/midi-devices/src/coremidi/events.rs`: module, `for_each_packet`, `Outgoing`, `LIST_WORDS`
 - `crates/midi-devices/src/group.rs`: `on_group_1`
 - `crates/midi-devices/src/coremidi/input.rs`: module, `Input`, `Reading::read`, `Reading::into_producer`
@@ -1837,7 +1837,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/coremidi/signal.rs`: `Signal`, `Signal::wait`
 - `crates/midi-devices/src/coremidi/time.rs`: module, `instant`
 - `crates/midi-devices/src/worker.rs`: module, `Worker`, `Stop`
-- test `crates/midi-devices/src/coremidi/tests.rs`: module, `a_list_read_while_endpoints_come_and_go_lists_none_without_its_name`
+- test `crates/midi-devices/src/coremidi/tests.rs`: module, `a_list_read_while_endpoints_come_and_go_lists_none_that_has_gone`, `reads_while_earlier_endpoints_go`, `a_list_read_while_earlier_endpoints_go_holds_every_endpoint_that_stays`, `a_live_endpoint_whose_name_is_gone_is_listed_with_an_empty_name`
 - test `crates/midi-devices/src/backend_tests.rs`: module
 - test `crates/midi-devices/src/coremidi/events.rs`: `messages_at_one_stamp_share_a_packet_and_a_later_stamp_starts_one`, `a_packet_holds_at_most_64_words_and_a_list_at_most_64_kib`
 - test `crates/midi-devices/src/group.rs`: `a_message_of_a_type_with_a_group_moves_to_group_1`
