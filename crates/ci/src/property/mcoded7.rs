@@ -90,6 +90,20 @@ pub fn encode(data: &[u8], out: &mut impl Extend<u8>) {
 ///
 /// A top bit for a byte that a short last group doesn't carry is ignored.
 ///
+/// # Examples
+///
+/// A device reads 8-bit data that came as Mcoded7 into a buffer of its own:
+///
+/// ```
+/// use hapto_ci::property::mcoded7;
+///
+/// let wire = [0b0110_0000, 0x7F, 0x00, 0x05];
+/// let mut data = Vec::with_capacity(3);
+/// mcoded7::decode(&wire, &mut data)?;
+/// assert_eq!(data, [0xFF, 0x80, 0x05]);
+/// # Ok::<(), mcoded7::DecodeError>(())
+/// ```
+///
 /// # Errors
 ///
 /// [`DecodeError::NotSevenBit`] when a byte has its top bit set, and

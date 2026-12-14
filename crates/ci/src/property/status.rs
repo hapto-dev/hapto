@@ -68,12 +68,31 @@ const DEFINED: [u16; 15] = [
 ];
 
 /// Returns whether a reply may carry `status`.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::property::{Header, status};
+///
+/// let reply = Header::read(br#"{"status":299}"#)?;
+/// assert!(!reply.status.is_some_and(status::is_defined));
+/// # Ok::<(), hapto_ci::property::HeaderError>(())
+/// ```
 #[must_use]
 pub fn is_defined(status: u16) -> bool {
     DEFINED.contains(&status)
 }
 
 /// Returns whether `status` is a success, `200` to `299`.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::property::status;
+///
+/// assert!(status::is_success(status::ACCEPTED));
+/// assert!(!status::is_success(status::NOT_ALLOWED));
+/// ```
 #[must_use]
 pub fn is_success(status: u16) -> bool {
     (200..300).contains(&status)
