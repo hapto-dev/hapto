@@ -1770,6 +1770,16 @@ entity, where the rules on `main` paired the renamed source with nothing and
 the first entity's second source with the second entity's destination. The
 program then put the IAC Driver back as it was.
 
+The audit of the change on 2026-12-13 found that a port whose partner was
+missing from the list, above the entity's other ports of that direction,
+paired with another port's partner, because the rule took the highest listed
+port as the entity's last. Each `Device` now also keeps the entity's count of
+endpoints of the other direction, so such a port pairs with nothing. The audit
+also found that a device that the list doesn't hold, such as an open input
+that had left, took the first output of its name, on `main` too. The rule by
+name now pairs it with nothing, a choice that is on the list to confirm. The
+race in the CoreMIDI backend's list read that it found is in D121's history.
+
 ### D117. An instrument's voices
 
 [The decision](decisions.md#d117-an-instruments-voices)
@@ -1892,6 +1902,20 @@ plugin's view moved from the screen's pixels to the child window's own units,
 which are points on macOS, because a VST3 view on macOS gives its size in
 points. The app's build script and `cargo hapto dev` went back to one list of
 systems, because the dev host runs wherever the app does.
+
+### D121. The computer's MIDI devices on macOS
+
+[The decision](decisions.md#d121-the-computers-midi-devices-on-macos)
+
+On 2026-12-13, while pairing by entity was built (D115), a test that made and
+disposed of a virtual source and destination made another test's open fail as
+gone in 3 runs of 10. The list was read by index, with each endpoint's
+properties read between the reads, so an endpoint disposed of during a read
+moved the later ones down a place and one was missed. The audit of that change
+found that reads also listed endpoints with no name, whose properties were
+already gone, on `main` as on the branch. The backend now reads the whole list
+first, and again until two reads agree, and leaves out an endpoint whose name
+it can't read.
 
 ### D122. The Audio Units exporter
 
