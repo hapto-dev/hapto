@@ -26,6 +26,10 @@
 //!   message, the tick that replies to it, and the block that sends the
 //!   reply. The same through the standalone exporter, with each packet's
 //!   port, and each reply read with where it goes.
+//! - Property Exchange through the C interface: the blocks that carry a Get
+//!   and a Subscription, and those that send their replies in chunks. The
+//!   tick between them builds the replies' JSON on the main thread, which
+//!   may allocate.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -428,6 +432,96 @@ fn midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate() {
         },
     );
     assert_eq!(rounds, [warm; 3], "each round sends what the first did");
+    assert_eq!(host.faults(), 0);
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_allocate() {
+    use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid, PropertyChunk};
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+    use hapto_ump::{Event, SysEx7, SysExJoin};
+
+    let host = TestHost::<Profiled>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let daw = Muid::new(0x0A1B2C3).expect("28 bits");
+    let packets = |message: Message<'_>| {
+        let mut bytes = Vec::new();
+        message.write(&mut bytes).expect("a message");
+        let mut packets = Vec::new();
+        SysEx7::packets(0, &bytes, |words| {
+            packets.push(HaptoPacket { frame: 0, words })
+        });
+        packets
+    };
+    // An initiator that takes 128 bytes, so each reply comes in chunks.
+    let discovery = packets(Message::new(
+        0,
+        Address::FunctionBlock,
+        daw,
+        Muid::BROADCAST,
+        Body::Discovery(Discovery {
+            identity: Identity::default(),
+            categories: Categories::PROPERTY_EXCHANGE,
+            max_sysex: 128,
+            output_path: 0,
+        }),
+    ));
+    let mut out = [HaptoPacket::NONE; 1024];
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    let mut block = |midi_in: &[HaptoPacket], out: &mut [HaptoPacket]| {
+        let midi = MidiBlock {
+            midi_in,
+            midi_out: out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi)
+            .1
+    };
+    block(&discovery, &mut out);
+    host.idle();
+    let sent = block(&[], &mut out);
+    let mut join = SysExJoin::with_room(4096);
+    let reply = out[..sent]
+        .iter()
+        .find_map(|packet| {
+            let whole = join.push(&Event::new(0, packet.words)).whole;
+            whole.map(|message| message.data().to_vec())
+        })
+        .expect("a Reply to Discovery");
+    let piano = Message::read(0, &reply).expect("a reply").source;
+    let request = |body| packets(Message::new(0, Address::FunctionBlock, daw, piano, body));
+    let one = |header| PropertyChunk {
+        request: 1,
+        header,
+        chunks: 1,
+        chunk: 1,
+        data: b"",
+    };
+    let round = [
+        request(Body::PropertyGet(one(br#"{"resource":"DeviceInfo"}"#))),
+        request(Body::PropertyGet(one(br#"{"resource":"ResourceList"}"#))),
+        request(Body::Subscription(one(
+            br#"{"command":"start","resource":"ChannelList"}"#,
+        ))),
+    ];
+    for (index, message) in round.iter().enumerate() {
+        let taken = assert_no_allocations("a block that carries Property Exchange", || {
+            block(message, &mut out)
+        });
+        assert_eq!(taken, 0, "message {index} taken out of the block");
+        host.idle();
+        let sent = assert_no_allocations("a block that sends a reply's chunks", || {
+            block(&[], &mut out)
+        });
+        let mut join = SysExJoin::with_room(4096);
+        let chunks = out[..sent]
+            .iter()
+            .filter(|packet| join.push(&Event::new(0, packet.words)).whole.is_some())
+            .count();
+        assert!(index == 2 || chunks > 1, "message {index}: {chunks} chunks");
+    }
     assert_eq!(host.faults(), 0);
 }
 

@@ -5,8 +5,10 @@
 //!   packet that doesn't fit the inbox, and the port that each message
 //!   keeps, port 0 where the block names none.
 //! - A reply's destination through the replies' queue, every port for a
-//!   message to the broadcast MUID, and a list of destinations that stops
-//!   at its room.
+//!   message to the broadcast MUID, the port that a message sent at a tick
+//!   last came in on, and a list of destinations that stops at its room.
+//! - Replies that don't fit the queue wait in order, and a block continues
+//!   until they have gone out. Past the outbox's room, a reply is dropped.
 //! - The offers that reach the processor: the first at each place, only the
 //!   changes that it acts on, and a change that waits for room.
 //! - A block's status while MIDI-CI waits for the tick or its replies wait
@@ -18,6 +20,7 @@
 
 use super::*;
 use hapto_ci::{Body, Categories, Discovery, Identity, Message, ProfileId};
+use hapto_ump::SysEx7;
 
 const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
 const MPE: ProfileId = ProfileId::standard(0x31, 0x00, 0x01, 0x01);
@@ -27,6 +30,10 @@ const DRUMS: ProfileId = hapto_ci::profiles::drum_map::ID;
 const CI: [u8; 14] = [
     0x7E, 0x7F, 0x0D, 0x70, 0x02, 1, 2, 3, 4, 0x7F, 0x7F, 0x7F, 0x7F, 0,
 ];
+
+/// A Reply to Discovery's first 14 bytes, from MUID 9 9 9 9 to MUID 1 2 3
+/// 4, which take three packets.
+const REPLY: [u8; 14] = [0x7E, 0x7F, 0x0D, 0x71, 0x02, 9, 9, 9, 9, 1, 2, 3, 4, 0];
 
 /// A MIDI 2.0 note-on on group 1.
 const NOTE: Event = Event::new(0, [0x4090_3C00, 0xFFFF_0000, 0, 0]);
@@ -391,7 +398,7 @@ fn a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_
     // The tick reads what was taken and pushes a reply.
     let asked = queues.taken.load(Ordering::Acquire);
     let _ = queues.inbox.drain(|_| {});
-    push_reply(&queues, &mut Vec::new(), 0, &CI, To::Port(0));
+    Outbox::default().send(&queues, &mut Vec::new(), 0, &REPLY, To::Port(0));
     queues.answered.store(asked, Ordering::Release);
     assert_eq!(queues.status(Status::Tail), Status::Continue);
     // The next block sends it.
@@ -434,13 +441,14 @@ fn discovery_reply(to: u32) -> Vec<u8> {
     bytes
 }
 
-/// Pushes each of `replies` for port 0 as the tick does, and returns how
-/// many packets they take.
+/// Sends each of `replies` for port 0 through an outbox as the tick does,
+/// and returns how many packets they take.
 fn push_all(queues: &CiQueues, replies: &[&[u8]]) -> usize {
     let mut room = Vec::new();
+    let mut outbox = Outbox::default();
     let before = queues.pushed.load(Ordering::Relaxed);
     for bytes in replies {
-        push_reply(queues, &mut room, 0, bytes, To::Port(0));
+        outbox.send(queues, &mut room, 0, bytes, To::Port(0));
     }
     (queues.pushed.load(Ordering::Relaxed) - before) as usize
 }
@@ -557,8 +565,9 @@ fn a_reply_sent_over_several_blocks_keeps_its_destination_in_each() {
     let length = packets(0, &long).len();
     let queues = replying(Some(96));
     let mut room = Vec::new();
-    push_reply(&queues, &mut room, 0, &long, To::Port(9));
-    push_reply(&queues, &mut room, 0, &discovery_reply(1), To::Every);
+    let mut outbox = Outbox::default();
+    outbox.send(&queues, &mut room, 0, &long, To::Port(9));
+    outbox.send(&queues, &mut room, 0, &discovery_reply(1), To::Every);
     let blocks = send_all_to(&queues);
     let to: Vec<Vec<To>> = blocks.into_iter().map(|(_, to, _)| to).collect();
     let mut rest = vec![To::Port(9); length - 96];
@@ -624,8 +633,9 @@ fn a_taken_message_keeps_its_first_packets_port_across_blocks() {
 #[test]
 fn a_reply_comes_out_of_its_queue_with_its_destination() {
     let queues = queues(true);
-    push_reply(&queues, &mut Vec::new(), 0, &CI, To::Port(7));
-    push_reply(&queues, &mut Vec::new(), 0, &CI, To::Every);
+    let mut outbox = Outbox::default();
+    outbox.send(&queues, &mut Vec::new(), 0, &REPLY, To::Port(7));
+    outbox.send(&queues, &mut Vec::new(), 0, &CI, To::Port(7));
     let mut out = EventList::with_capacity(8);
     let mut to = Vec::with_capacity(8);
     assert_eq!(queues.send_replies(&mut out, &mut to), 6);
@@ -658,7 +668,7 @@ fn a_packet_past_the_ports_is_on_port_0() {
 #[test]
 fn the_destinations_stop_at_their_room() {
     let queues = queues(true);
-    push_reply(&queues, &mut Vec::new(), 0, &CI, To::Port(7));
+    Outbox::default().send(&queues, &mut Vec::new(), 0, &REPLY, To::Port(7));
     let mut out = EventList::with_capacity(8);
     let mut to = Vec::with_capacity(2);
     assert_eq!(queues.send_replies(&mut out, &mut to), 3);
@@ -671,9 +681,88 @@ fn a_message_to_the_broadcast_muid_goes_to_every_port() {
     // the MUID 1 2 3 4.
     let mut report = vec![0x7E, 0x7F, 0x0D, 0x24, 0x02, 9, 9, 9, 9];
     report.extend([0x7F; 4]);
-    assert_eq!(destination(&report, To::Port(3)), To::Every);
+    let outbox = Outbox::default();
+    assert_eq!(outbox.destination(&report, To::Port(3)), To::Every);
     let mut reply = report.clone();
     reply.splice(9..13, [1, 2, 3, 4]);
-    assert_eq!(destination(&reply, To::Port(3)), To::Port(3));
-    assert_eq!(destination(&[0x7E], To::Port(3)), To::Port(3), "too short");
+    assert_eq!(outbox.destination(&reply, To::Port(3)), To::Port(3));
+    assert_eq!(
+        outbox.destination(&[0x7E], To::Port(3)),
+        To::Port(3),
+        "too short"
+    );
+}
+
+#[test]
+fn a_message_sent_at_a_tick_goes_to_the_port_that_its_destination_last_came_in_on() {
+    let mut outbox = Outbox::default();
+    // A notify to MUID 1 2 3 4 at a tick, before and after a message from
+    // that MUID on port 5, then on port 6.
+    let notify: Vec<u8> = [0x7E, 0x7F, 0x0D, 0x38, 0x02, 9, 9, 9, 9, 1, 2, 3, 4].into();
+    let from = |port: u8| {
+        (
+            [0x7E, 0x7F, 0x0D, 0x34, 0x02, 1, 2, 3, 4, 9, 9, 9, 9],
+            To::Port(port),
+        )
+    };
+    assert_eq!(
+        outbox.destination(&notify, To::Every),
+        To::Every,
+        "not heard yet"
+    );
+    let (sysex, port) = from(5);
+    outbox.heard(&sysex, port);
+    assert_eq!(outbox.destination(&notify, To::Every), To::Port(5));
+    let (sysex, port) = from(6);
+    outbox.heard(&sysex, port);
+    assert_eq!(outbox.destination(&notify, To::Every), To::Port(6));
+    // A reply still goes to the port of the message that it replies to.
+    assert_eq!(outbox.destination(&notify, To::Port(2)), To::Port(2));
+    // Every port heard of none.
+    outbox.heard(&sysex, To::Every);
+    assert_eq!(outbox.destination(&notify, To::Every), To::Port(6));
+}
+
+#[test]
+fn replies_past_the_queue_s_room_wait_in_order_and_a_block_continues_until_they_go_out() {
+    let queues = queues(true);
+    let mut outbox = Outbox::default();
+    // Three replies of 400 packets each, of which the queue holds two.
+    let mut big = REPLY.to_vec();
+    big.resize(2_400, 0x55);
+    for (index, port) in [1_u8, 2, 3].into_iter().enumerate() {
+        big[13] = u8::try_from(index).expect("a byte");
+        outbox.send(&queues, &mut Vec::new(), 0, &big, To::Port(port));
+    }
+    // A fourth goes after the third, though it would fit beside it.
+    outbox.send(&queues, &mut Vec::new(), 0, &REPLY, To::Port(4));
+    let mut out = EventList::with_capacity(ROOM);
+    let mut to = Vec::with_capacity(ROOM);
+    assert_eq!(queues.send_replies(&mut out, &mut to), 800);
+    assert_eq!(
+        queues.status(Status::Sleep),
+        Status::Continue,
+        "two replies wait"
+    );
+    outbox.flush(&queues);
+    out.clear();
+    assert_eq!(queues.send_replies(&mut out, &mut to), 403);
+    assert_eq!(to.first(), Some(&To::Port(3)));
+    assert_eq!(to.last(), Some(&To::Port(4)));
+    assert_eq!(queues.status(Status::Sleep), Status::Sleep, "all went out");
+}
+
+#[test]
+fn a_reply_past_the_outbox_s_room_is_dropped_and_not_waited_for() {
+    let queues = queues(true);
+    let mut outbox = Outbox::default();
+    let mut big = REPLY.to_vec();
+    big.resize(4_096, 0x55);
+    // One reply fills most of the queue, 256 more fill the outbox's 1 MiB,
+    // and the rest are dropped.
+    for _ in 0..300 {
+        outbox.send(&queues, &mut Vec::new(), 0, &big, To::Port(1));
+    }
+    let each = u32::try_from(big.len().div_ceil(6)).expect("a count");
+    assert_eq!(queues.pushed.load(Ordering::Acquire), each * 257);
 }

@@ -14,7 +14,8 @@
 //!   [`CiQueues::replies`]. The next block sends them at frame 0, ahead of
 //!   the plugin's own MIDI, in room of their own. Under the shell's budget,
 //!   it sends some of them and the blocks after it send the rest
-//!   ([`CiQueues::send_replies`]).
+//!   ([`CiQueues::send_replies`]). A reply that doesn't fit the queue waits
+//!   on the main thread ([`outbox`]) for a later tick.
 //! - **Changes.** After the responder, the main thread reads the plugin's
 //!   profiles again and pushes each offer that turned on or off, or changed
 //!   its channels, to [`CiQueues::changes`]. The next block passes each to
@@ -23,10 +24,7 @@
 //! A host with several MIDI ports, such as the standalone app with each of
 //! the computer's devices, says the port of each packet ([`Ports`]). A take
 //! gives each message the port of its first packet, and the inbox keeps it.
-//! Each reply goes back to the port of the message that it replies to, and
-//! each message to the broadcast MUID goes to every port ([`To::Every`]).
-//! That includes the reports that the responder sends at the tick or before
-//! a reply, such as a Profile Enabled Report. A host with one port leaves
+//! The [`outbox`] says where each reply goes. A host with one port leaves
 //! every packet on port 0.
 //!
 //! A queue that is full drops what doesn't fit. When a packet doesn't fit
@@ -36,7 +34,9 @@
 //! initiator that gets no reply can send its message again. A change that
 //! doesn't fit waits on the main thread, which sends it again at the next
 //! tick. A reply is never larger than [`MAX_SYSEX`], so one fits the empty
-//! queue, but one that doesn't fit behind the replies that wait is lost.
+//! queue, and a reply of Property Exchange that needs more comes in chunks
+//! of that size. A reply that doesn't fit behind the replies in the queue
+//! waits in the [`outbox`].
 //!
 //! A block that took MIDI-CI, or whose replies haven't all gone out yet,
 //! returns [`Status::Continue`], so a host that stops calling a plugin that
@@ -56,12 +56,19 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Instant;
 
-use hapto_ci::{Address, Config, Device, Muid, Offer, ProfileChange, ProfileId, Responder};
-use hapto_ump::{Event, EventList, SysEx7, SysExJoin};
+use hapto_ci::{
+    Address, Config, Device, Muid, Offer, ProfileChange, ProfileId, PropertyExchange, Responder,
+};
+use hapto_ump::{Event, EventList, SysExJoin};
 
 use crate::boundary::queue::{Queue, Timed};
-use crate::{Plugin, Status};
+use crate::{Plugin, PluginInfo, Status};
+
+mod outbox;
+
+use outbox::Outbox;
 
 /// The packets that each queue of MIDI-CI SysEx holds, 6 bytes each, so
 /// room for a message of [`MAX_SYSEX`] bytes and more. A block's MIDI out
@@ -349,6 +356,10 @@ pub(crate) struct CiMain {
     listed: Vec<Offer>,
     /// The room that each tick reads the offers into.
     fresh: Vec<Offer>,
+    outbox: Outbox,
+    /// When the responder's clock started, for Property Exchange's
+    /// timeouts.
+    started: Instant,
 }
 
 impl std::fmt::Debug for CiMain {
@@ -384,6 +395,7 @@ impl CiMain {
                 config.max_sysex = MAX_SYSEX;
                 config.max_reply = Some(MAX_SYSEX);
                 config.groups = GROUPS;
+                config.property_exchange = Some(property_exchange(&P::INFO));
                 Some(Responder::new(config, random()).unwrap_or_else(|error| {
                     panic!(
                         "{}: MIDI-CI refuses the plugin's identity, {error}: check its `midi-ci` \
@@ -405,6 +417,8 @@ impl CiMain {
             fresh: Vec::with_capacity(offers.len()),
             listed: offers.clone(),
             offers,
+            outbox: Outbox::default(),
+            started: Instant::now(),
         }
     }
 
@@ -426,6 +440,8 @@ impl CiMain {
             offers,
             listed,
             fresh,
+            outbox,
+            started,
         } = self;
         // Before the drain, so the drain holds every packet that it counts.
         let asked = queues.taken.load(Ordering::Acquire);
@@ -437,20 +453,23 @@ impl CiMain {
         if let Some(responder) = responder
             && queues.in_band()
         {
+            outbox.flush(queues);
+            responder.set_time(started.elapsed());
             for packet in drained.iter() {
                 let joined = join.push(&Event::new(0, packet.words));
                 if let Some(message) = joined.whole {
                     // A take gives every packet of a message its port, so
                     // the last packet's is the message's.
                     let to = To::from_offset(packet.offset);
+                    outbox.heard(message.data(), to);
                     let mut send = |group: u8, bytes: &[u8]| {
-                        push_reply(queues, reply, group, bytes, destination(bytes, to));
+                        outbox.send(queues, reply, group, bytes, to);
                     };
                     responder.receive(message.group, message.data(), &mut device, &mut send);
                 }
             }
             let mut send =
-                |group: u8, bytes: &[u8]| push_reply(queues, reply, group, bytes, To::Every);
+                |group: u8, bytes: &[u8]| outbox.send(queues, reply, group, bytes, To::Every);
             responder.tick(&device, &mut send);
         }
         // After the replies' pushes, as `CiQueues::status` reads them.
@@ -512,43 +531,17 @@ fn pass_changes(offers: &[Offer], fresh: &mut Vec<Offer>, changes: &Queue<CHANGE
     }
 }
 
-/// Pushes the reply `bytes` on `group` for `to` to the replies' queue as
-/// SysEx7 packets, whole or not at all, building them in `packets`, and
-/// counts them. Each packet's offset holds `to` and how many of the reply's
-/// packets are left from it, itself included ([`reply_offset`]).
-fn push_reply(queues: &CiQueues, packets: &mut Vec<Timed>, group: u8, bytes: &[u8], to: To) {
-    packets.clear();
-    SysEx7::packets(group, bytes, |words| {
-        packets.push(Timed { offset: 0, words })
-    });
-    let length = u32::try_from(packets.len()).unwrap_or(u32::MAX);
-    for (packet, rest) in packets.iter_mut().zip((1..=length).rev()) {
-        packet.offset = reply_offset(to, rest);
-    }
-    // A reply always fits the empty queue, so it is lost only when the
-    // replies before it, which the blocks may send a budget at a time, leave
-    // too little room, or while no block runs. The initiator can send again.
-    if queues.replies.push_whole(packets) {
-        let count = u32::try_from(packets.len()).unwrap_or(u32::MAX);
-        queues.pushed.fetch_add(count, Ordering::Release);
-    }
-}
-
-/// Returns every port for a message to the broadcast MUID, and `to` for any
-/// other.
-///
-/// MIDI-CI meant such a message for every device. The responder sends one
-/// while it replies to a message from one port, such as the Profile Enabled
-/// Report after a Set Profile On, or a report of the plugin's own change
-/// that was waiting.
-fn destination(bytes: &[u8], to: To) -> To {
-    // `7E`, the Device ID, `0D`, the Sub-ID#2 and the version come first,
-    // then the source MUID and the destination MUID, four bytes each.
-    if bytes.get(9..13) == Some(&[0x7F; 4][..]) {
-        To::Every
-    } else {
-        to
-    }
+/// Returns what a plugin's `DeviceInfo` names: its vendor as the
+/// manufacturer, its name as both the family and the model, and its
+/// version. `DeviceInfo` has no empty name, so an empty vendor gives way to
+/// the name, and an empty name to "Unnamed".
+fn property_exchange(info: &PluginInfo) -> PropertyExchange {
+    let or = |text: &'static str, instead: &'static str| {
+        if text.is_empty() { instead } else { text }
+    };
+    let model = or(info.name, "Unnamed");
+    let version = or(info.version, "0.0.0");
+    PropertyExchange::new(or(info.vendor, model), model, model, version)
 }
 
 /// Returns whether two offers are one profile at one place.

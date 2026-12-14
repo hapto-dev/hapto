@@ -1,11 +1,13 @@
 //! A responder, which replies to MIDI-CI for one device.
 //!
-//! [`Responder::receive`] reads each SysEx that reaches the device, and replies
-//! to management and Profile Configuration, and with the `pe` feature to
-//! Property Exchange. It refuses the rest with a NAK. The [`Device`] lists the
-//! profiles that it offers and turns them on and off, and the responder keeps
-//! the last list that it read, so that [`Responder::tick`] can report what
-//! changed since.
+//! [`Responder::receive`] reads each SysEx that reaches the device, and
+//! replies to management and Profile Configuration. It refuses the rest with
+//! a NAK. The [`Device`] lists the profiles that it offers and turns them on
+//! and off, and the responder keeps the last list that it read, so that
+//! [`Responder::tick`] can report what changed since.
+//!
+//! With the `pe` feature it also replies to Property Exchange, for a device
+//! whose [`Config`] names what it serves.
 
 use alloc::vec::Vec;
 use core::mem;
@@ -75,14 +77,15 @@ struct Scratch {
 /// reply, so that the initiator takes a new MUID too and sends another
 /// Discovery. An Invalidate MUID for its own MUID gives it a new one.
 ///
-/// It refuses what it doesn't support with a NAK, such as Property Exchange for
-/// a device that doesn't serve it, a profile that the device doesn't offer at
-/// that address, a reserved version or a malformed message. It sends no NAK to
-/// a message for every device, because every device would send one, except to a
-/// Discovery that it can't read, which every device replies to anyway. It
-/// ignores a message for every device that MIDI-CI sends only to one, replies,
-/// reports, and messages from its own MUID, which a port that echoes what it
-/// sends brings back.
+/// It refuses what it doesn't support with a NAK, such as Property Exchange
+/// for a device without it,
+/// a profile that the device doesn't offer at that address, a reserved
+/// version or a malformed message. It sends no NAK to a message for every
+/// device, because every device would send one, except to a Discovery that it
+/// can't read, which every device replies to anyway. It ignores a message for
+/// every device that MIDI-CI sends only to one, replies, reports, and
+/// messages from its own MUID, which a port that echoes what it sends brings
+/// back.
 ///
 /// A reply that is larger than the initiator's largest SysEx, or that holds
 /// what the device wrote but can't be written, goes out as a NAK instead.

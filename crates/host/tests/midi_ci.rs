@@ -19,7 +19,8 @@
 //!   burst of them whole.
 //! - A panic in a profile method is a fault, and the host is still told what
 //!   the tick did.
-//! - MIDI-CI past the inbox's room is dropped, and the next message is read.
+//! - MIDI-CI past the inbox's room is dropped, the replies past their
+//!   queue's room go out at the next ticks, and the next message is read.
 //! - A message split across two blocks is read, two offers at one place
 //!   reach the processor as the first, and a reply past 4,096 bytes goes out
 //!   as a NAK.
@@ -665,14 +666,21 @@ fn midi_ci_past_the_inbox_s_room_is_dropped_and_the_next_message_is_read() {
     assert!(flood.len() > 1024);
     play(&host, &flood);
     host.idle();
-    let replies = joined(&play(&host, &[]));
+    let mut replies = joined(&play(&host, &[])).len();
+    // The replies that didn't fit their queue wait for the next ticks, and
+    // the blocks continue until they have gone out.
+    loop {
+        host.idle();
+        let (status, out) = play_status(&host, &[]);
+        replies += joined(&out).len();
+        if status == STATUS_SLEEP {
+            break;
+        }
+    }
     assert!(
-        (1..300).contains(&replies.len()),
-        "the whole Discoveries that fit get replies: {}",
-        replies.len()
+        (1..300).contains(&replies),
+        "the whole Discoveries that fit get replies: {replies}"
     );
-    // The replies that didn't fit their queue are counted out too.
-    assert_eq!(play_status(&host, &[]).0, STATUS_SLEEP);
     play(&host, &packets(&discovery()));
     host.idle();
     assert_eq!(joined(&play(&host, &[])).len(), 1, "the next Discovery");

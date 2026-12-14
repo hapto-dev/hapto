@@ -419,6 +419,11 @@ pub trait Plugin: Sized + 'static {
     /// profiles later, and the announcement can't change while the plugin
     /// runs.
     ///
+    /// Where the engine replies, it also serves Property Exchange's
+    /// `ResourceList`, `DeviceInfo` from the plugin's [`INFO`](Self::INFO),
+    /// and `ChannelList` from its [`profiles`](Self::profiles), with no code
+    /// of the plugin's own.
+    ///
     /// For a plugin without an identity, the engine replies to no MIDI-CI,
     /// and the processor receives MIDI-CI as any other SysEx.
     ///
