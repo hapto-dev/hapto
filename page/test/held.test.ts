@@ -32,6 +32,12 @@ const CASES = 4096;
 const SEED = 20261106;
 const PARAMS = ["a", "b", "c"];
 const MAX_OPS = 200;
+/**
+ * The time limit of the model test below, which runs `CASES` random cases.
+ * They take about five seconds on a slow CI runner, so vitest's default limit
+ * of five seconds failed the test by chance. The limit only bounds a hang.
+ */
+const MODEL_TIME_LIMIT_MS = 60_000;
 
 /** mulberry32: a small seeded generator, uniform on [0, 1). */
 function generator(seed: number): () => number {
@@ -409,7 +415,7 @@ test("held writes and barriers keep their order, gestures, values at each barrie
   // Enough cases stay under the cap for the order across parameters to be
   // checked often.
   expect(modelled).toBeGreaterThan(CASES / 4);
-});
+}, MODEL_TIME_LIMIT_MS);
 
 /** Everything `queue` holds, oldest first. */
 function drain(queue: HeldQueue): PageMessage[] {
