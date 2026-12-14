@@ -117,6 +117,22 @@ pub struct Device {
     id: DeviceId,
     name: String,
     direction: Direction,
+    /// The CoreMIDI entity of the device's endpoint, or `None` for a virtual
+    /// endpoint and on every other system.
+    entity: Option<Entity>,
+}
+
+/// The CoreMIDI entity that a device's endpoint belongs to. An entity holds
+/// the sources and destinations of one part of a device, such as one pair of
+/// sockets on an interface with several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Entity {
+    /// The entity's unique id, which stays the same from one read of the list
+    /// to the next.
+    pub(crate) id: i32,
+    /// The endpoint's index among the entity's endpoints of its direction,
+    /// from 0.
+    pub(crate) index: usize,
 }
 
 impl Device {
@@ -125,7 +141,17 @@ impl Device {
             id,
             name,
             direction,
+            entity: None,
         }
+    }
+
+    /// Returns the device with `entity` as its endpoint's entity.
+    #[cfg_attr(
+        not(any(test, all(target_os = "macos", hapto_backend))),
+        expect(dead_code, reason = "only CoreMIDI's backend reads entities")
+    )]
+    pub(crate) fn with_entity(self, entity: Option<Entity>) -> Device {
+        Device { entity, ..self }
     }
 
     /// Returns a device named `name` that no system lists, for other crates'
@@ -159,8 +185,24 @@ impl Device {
     /// direction, such as a keyboard's output for its input.
     ///
     /// MIDI-CI needs the pair, because a device that sends an inquiry on one
-    /// port reads the reply on the port that pairs with it. The first of
-    /// these rules that finds a device decides:
+    /// port reads the reply on the port that pairs with it.
+    ///
+    /// On macOS, a device's endpoint pairs first within its CoreMIDI entity,
+    /// which holds the sources and destinations of one part of a device:
+    ///
+    /// - A source pairs with the destination at its own index among the
+    ///   entity's destinations, and a destination with the source at its
+    ///   index.
+    /// - A port past the entity's last port of the other direction pairs with
+    ///   that last port, so every source of an entity with one destination
+    ///   pairs with that destination.
+    /// - A port whose entity has a port of the other direction in `devices`
+    ///   pairs with no port outside the entity, so it never takes a port of
+    ///   another device of its name.
+    ///
+    /// A virtual endpoint, which an app makes, belongs to no entity. For a
+    /// device that its entity doesn't pair, and on every other system, the
+    /// first of these rules that finds a device decides:
     ///
     /// 1. The same port in the other direction, which the system lists for a
     ///    device that both sends and takes MIDI. That is the same interface on
@@ -170,20 +212,20 @@ impl Device {
     ///    virtual endpoint of the same name, because each of a device's
     ///    endpoints is keyed by an id of its own.
     /// 2. A device of the other direction with the same name, among the
-    ///    devices that the first rule leaves without a pair: the first for
-    ///    the first device of the name, the second for the second, and so on.
-    ///    That pairs a CoreMIDI device's source and destination, a loopMIDI
-    ///    port and an IAC bus.
+    ///    devices that neither their entity nor the first rule pairs: the
+    ///    first for the first device of the name, the second for the second,
+    ///    and so on. That pairs a loopMIDI port, and on CoreMIDI a device that
+    ///    puts its source and its destination in entities of their own.
     /// 3. WinMM's numbered names, `MIDIOUT2 (Keys)` for `MIDIIN2 (Keys)` and
     ///    back, which a multi-port device without an interface path has.
     ///
-    /// Open: the rules don't read CoreMIDI's entities, which say which
-    /// source and destination belong together. So two CoreMIDI devices of
-    /// one name may pair the wrong way round, and a device whose source and
+    /// Open: on CoreMIDI, a device that puts its source and its destination
+    /// in entities of their own pairs by name, so two such devices of one
+    /// name may pair the wrong way round, and one whose source and
     /// destination have names of their own, such as "Keys Out" and "Keys
     /// In", pairs with nothing. On every system, a device whose two
-    /// directions share neither a port nor a name pairs with nothing, apart
-    /// from WinMM's numbered names.
+    /// directions share neither an entity, a port nor a name pairs with
+    /// nothing, apart from WinMM's numbered names.
     ///
     /// Open: a loopback bus, such as a loopMIDI port, an IAC bus or ALSA's
     /// Midi Through, pairs with itself. With one bus each way between a DAW
@@ -208,6 +250,19 @@ impl Device {
     /// }
     /// ```
     pub fn pair_among<'a>(&self, devices: &'a [Device]) -> Option<&'a Device> {
+        if let Some(entity) = self.entity
+            && let Some((last, last_index)) =
+                self.entity_mates(devices).max_by_key(|&(_, index)| index)
+        {
+            // The port at the same index, or for a port past the other
+            // direction's last, that last port.
+            let same_index = self
+                .entity_mates(devices)
+                .find(|&(_, index)| index == entity.index);
+            return same_index
+                .map(|(mate, _)| mate)
+                .or((last_index < entity.index).then_some(last));
+        }
         let other = self.direction.other();
         let others = || {
             devices
@@ -219,14 +274,15 @@ impl Device {
         {
             return Some(same_port);
         }
-        // Only the devices that the first rule leaves without a pair, in
-        // each direction, so that none takes the other end of another's
+        // Only the devices that neither their entity nor the first rule
+        // pairs, in each direction, so that none takes another device's own
         // port.
-        let ported = |device: &Device| {
+        let paired = |device: &Device| {
             let same_port = device.id.other_direction();
-            same_port.is_some_and(|id| devices.iter().any(|listed| listed.id == id))
+            device.entity_mates(devices).next().is_some()
+                || same_port.is_some_and(|id| devices.iter().any(|listed| listed.id == id))
         };
-        let named_alike = |device: &&Device| device.name == self.name && !ported(device);
+        let named_alike = |device: &&Device| device.name == self.name && !paired(device);
         let place = devices
             .iter()
             .filter(|device| device.direction == self.direction)
@@ -238,6 +294,21 @@ impl Device {
         }
         let numbered = numbered_counterpart(&self.name)?;
         others().find(|device| device.name == numbered)
+    }
+
+    /// Returns the devices of the other direction in `devices` that share
+    /// this device's entity, each with its index in the entity.
+    fn entity_mates<'a>(
+        &self,
+        devices: &'a [Device],
+    ) -> impl Iterator<Item = (&'a Device, usize)> + use<'a> {
+        let (entity, other) = (self.entity, self.direction.other());
+        devices.iter().filter_map(move |device| {
+            let mate = device
+                .entity
+                .filter(|mate| entity.is_some_and(|entity| entity.id == mate.id))?;
+            (device.direction == other).then_some((device, mate.index))
+        })
     }
 }
 
@@ -281,132 +352,4 @@ pub(crate) fn named<T>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Returns a device keyed by `key` at `place`, named `name`.
-    fn device(direction: Direction, name: &str, key: &str, place: usize) -> Device {
-        Device::new(
-            DeviceId::new(direction, key, place),
-            name.to_owned(),
-            direction,
-        )
-    }
-
-    #[test]
-    fn an_input_pairs_with_its_own_port_first_then_a_name_then_winmms_numbers() {
-        use Direction::{Input, Output};
-        let devices = [
-            // One USB interface with two ports, whose second WinMM names
-            // apart in each direction.
-            device(Input, "Keys", "usb-1", 0),
-            device(Input, "MIDIIN2 (Keys)", "usb-1", 1),
-            device(Output, "MIDIOUT2 (Keys)", "usb-1", 1),
-            device(Output, "Keys", "usb-1", 0),
-            // Ports whose two directions have keys of their own, as
-            // CoreMIDI's sources and destinations do, two of one name.
-            device(Input, "Bus", "10", 0),
-            device(Input, "Bus", "11", 0),
-            device(Output, "Bus", "20", 0),
-            device(Output, "Bus", "21", 0),
-            // Numbered names alone, with no key that they share.
-            device(Input, "MIDIIN3 (Pads)", "MIDIIN3 (Pads)", 0),
-            device(Output, "MIDIOUT3 (Pads)", "MIDIOUT3 (Pads)", 0),
-            // An input with no output, and an output with no input.
-            device(Input, "Lonely", "lonely", 0),
-            device(Output, "Synth", "Synth", 0),
-        ];
-        let pairs: Vec<(&str, Option<&str>)> = devices
-            .iter()
-            .filter(|device| device.direction() == Input)
-            .map(|input| {
-                let output = input.pair_among(&devices);
-                (
-                    input.id().as_str(),
-                    output.map(|output| output.id().as_str()),
-                )
-            })
-            .collect();
-        assert_eq!(
-            pairs,
-            [
-                ("in:usb-1#0", Some("out:usb-1#0")),
-                ("in:usb-1#1", Some("out:usb-1#1")),
-                ("in:10#0", Some("out:20#0")),
-                ("in:11#0", Some("out:21#0")),
-                ("in:MIDIIN3 (Pads)#0", Some("out:MIDIOUT3 (Pads)#0")),
-                ("in:lonely#0", None),
-            ]
-        );
-        let output = &devices[2];
-        assert_eq!(output.pair_among(&devices), Some(&devices[1]), "and back");
-        assert_eq!(devices[11].pair_among(&devices), None, "the synth");
-        // A port whose output has a name of its own pairs by its port, not
-        // with another output of the input's name.
-        let named_apart = [
-            device(Input, "Keys", "usb-2", 0),
-            device(Output, "Keys", "other", 0),
-            device(Output, "Keys Out", "usb-2", 0),
-        ];
-        let paired = named_apart[0].pair_among(&named_apart);
-        assert_eq!(paired.map(Device::name), Some("Keys Out"));
-        let other = &named_apart[1];
-        assert_eq!(other.pair_among(&named_apart), None, "its input is taken");
-        // Two inputs of one name, of which only the first has its own port
-        // among the outputs. The second pairs with the output that is left,
-        // and back, in either order of the outputs.
-        let mixed = [
-            device(Input, "Keys", "usb-3", 0),
-            device(Input, "Keys", "apart-in", 0),
-            device(Output, "Keys", "apart-out", 0),
-            device(Output, "Keys", "usb-3", 0),
-        ];
-        assert_eq!(mixed[0].pair_among(&mixed), Some(&mixed[3]));
-        assert_eq!(mixed[1].pair_among(&mixed), Some(&mixed[2]));
-        assert_eq!(mixed[2].pair_among(&mixed), Some(&mixed[1]));
-        assert_eq!(mixed[3].pair_among(&mixed), Some(&mixed[0]));
-        let [first, second, left, ported] = mixed;
-        let turned = [first, second, ported, left];
-        assert_eq!(turned[0].pair_among(&turned), Some(&turned[2]));
-        assert_eq!(turned[1].pair_among(&turned), Some(&turned[3]));
-    }
-
-    #[test]
-    fn only_winmms_pattern_of_a_number_and_a_name_counts_as_numbered() {
-        assert_eq!(
-            numbered_counterpart("MIDIIN2 (Keys)").as_deref(),
-            Some("MIDIOUT2 (Keys)")
-        );
-        assert_eq!(
-            numbered_counterpart("MIDIOUT12 (Pads)").as_deref(),
-            Some("MIDIIN12 (Pads)")
-        );
-        assert_eq!(numbered_counterpart("MIDIIN (Keys)"), None, "no number");
-        assert_eq!(numbered_counterpart("MIDIIN2"), None, "no name");
-        assert_eq!(numbered_counterpart("Keys"), None);
-    }
-
-    #[test]
-    fn devices_that_share_a_key_are_told_apart_by_their_place() {
-        let entries = [
-            ("Keys", "path-a", 1),
-            ("Keys", "path-b", 2),
-            ("Pads", "path-a", 3),
-        ]
-        .map(|(name, key, data)| (name.to_owned(), key.to_owned(), data));
-        let devices = named(Direction::Input, entries);
-        let ids: Vec<(&str, i32)> = devices
-            .iter()
-            .map(|(device, data)| (device.id().as_str(), *data))
-            .collect();
-        assert_eq!(
-            ids,
-            [("in:path-a#0", 1), ("in:path-b#0", 2), ("in:path-a#1", 3)]
-        );
-        let out = named(
-            Direction::Output,
-            [("Synth".to_owned(), "Synth".to_owned(), ())],
-        );
-        assert_eq!(out[0].0.id().as_str(), "out:Synth#0");
-    }
-}
+mod tests;

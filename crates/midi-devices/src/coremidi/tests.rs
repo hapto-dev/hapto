@@ -1,10 +1,13 @@
 //! Tests the backend against CoreMIDI itself, with virtual sources and
 //! destinations that the tests make. The list shows them as it shows a
 //! keyboard or a synth. Besides what each device plays and takes, they
-//! check that each packet names the slot of its input, and that a send to
-//! one slot reaches that destination alone.
+//! check that each packet names the slot of its input, that a send to one
+//! slot reaches that destination alone, and that a virtual endpoint belongs
+//! to no entity, so it pairs by its name.
 //!
-//! They need CoreMIDI's server, which every Mac runs, but no hardware.
+//! They need CoreMIDI's server, which every Mac runs, but no hardware. One
+//! test, ignored, needs a device or an IAC bus, and checks that each
+//! device's source pairs with a destination of its own entity.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -20,11 +23,11 @@ use objc2_core_midi::{
     MIDIReceivedEventList, MIDISourceCreateWithProtocol, MIDITimeStamp,
 };
 
-use super::endpoint::Protocol;
+use super::endpoint::{Endpoint, Protocol};
 use super::events::{self, Outgoing};
 use super::{client, time};
 use crate::backend_tests::{frame, joined, listed, packets, read_slots_until, read_until, sysex};
-use crate::{Devices, Direction, Instant, inputs, outputs};
+use crate::{Device, Devices, Direction, Instant, inputs, outputs};
 
 /// A virtual source of the tests' own, which sends what a test plays, and
 /// leaves when it drops.
@@ -146,9 +149,12 @@ fn stream(events: &[Event]) -> Vec<u32> {
 }
 
 #[test]
-fn a_virtual_endpoint_is_listed_by_its_name_in_its_direction() {
-    let _keys = Keys::new("listed keys", Protocol::Midi1);
-    let _synth = Synth::new("listed synth");
+fn a_virtual_endpoint_is_listed_by_its_name_in_its_direction_and_in_no_entity() {
+    let keys = Keys::new("listed keys", Protocol::Midi1);
+    let synth = Synth::new("listed synth");
+    // A virtual endpoint belongs to no entity, so it pairs by its name.
+    assert_eq!(Endpoint(keys.source).entity(Direction::Input), None);
+    assert_eq!(Endpoint(synth.destination).entity(Direction::Output), None);
     let keys = listed("listed keys", Direction::Input);
     assert_eq!(keys.id().as_str(), "in:virtual:listed keys#0");
     listed("listed synth", Direction::Output);
@@ -409,4 +415,30 @@ fn a_send_to_one_slot_reaches_that_destination_alone() {
     writer.write(Instant::now(), 48_000.0, &[note(0x3E)]);
     assert_eq!(first.heard(|heard| !heard.is_empty()), [0x2090_3E64]);
     assert_eq!(second.heard(|heard| !heard.is_empty()), [0x2090_3E64]);
+}
+
+#[test]
+#[ignore = "by hand: needs a device, or an IAC bus that Audio MIDI Setup turns on"]
+fn each_devices_source_pairs_with_a_destination_of_its_own_entity() {
+    let devices = Devices::new();
+    let entity =
+        |device: &Device| super::find(device.direction(), device.id())?.entity(device.direction());
+    let mut paired = 0;
+    for input in devices.inputs() {
+        let Some(source) = entity(input) else {
+            continue;
+        };
+        let output = input.pair_among(devices.all());
+        let destination = output.and_then(entity);
+        println!(
+            "{} {source:?} pairs with {:?} {destination:?}",
+            input.name(),
+            output.map(Device::name),
+        );
+        if let Some(destination) = destination {
+            assert_eq!(destination.id, source.id, "{}", input.name());
+            paired += 1;
+        }
+    }
+    assert!(paired > 0, "no device's source pairs with a destination");
 }

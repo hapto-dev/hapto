@@ -87,7 +87,8 @@ fn find(direction: Direction, id: &DeviceId) -> Option<Endpoint> {
         .map(|(_, endpoint)| endpoint)
 }
 
-/// Returns the devices of `direction`, each with its endpoint.
+/// Returns the devices of `direction`, each with its entity and its
+/// endpoint.
 fn devices_of(direction: Direction) -> Vec<(Device, Endpoint)> {
     // The app's client is made before the list is read, in case CoreMIDI
     // ties its notifications to the thread of the process's first call of
@@ -97,4 +98,7 @@ fn devices_of(direction: Direction) -> Vec<(Device, Endpoint)> {
         .into_iter()
         .map(|endpoint| (endpoint.name(), endpoint.key(), endpoint));
     named(direction, endpoints)
+        .into_iter()
+        .map(|(device, endpoint)| (device.with_entity(endpoint.entity(direction)), endpoint))
+        .collect()
 }

@@ -7,15 +7,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use objc2_core_foundation::{CFRetained, CFString};
 use objc2_core_midi::{
-    MIDIEndpointGetEntity, MIDIEndpointRef, MIDIEntityRef, MIDIGetDestination,
-    MIDIGetNumberOfDestinations, MIDIGetNumberOfSources, MIDIGetSource,
-    MIDIObjectGetIntegerProperty, MIDIObjectGetStringProperty, MIDIProtocolID,
-    kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyOffline, kMIDIPropertyPrivate,
-    kMIDIPropertyProtocolID, kMIDIPropertyUniqueID,
+    MIDIEndpointGetEntity, MIDIEndpointRef, MIDIEntityGetDestination,
+    MIDIEntityGetNumberOfDestinations, MIDIEntityGetNumberOfSources, MIDIEntityGetSource,
+    MIDIEntityRef, MIDIGetDestination, MIDIGetNumberOfDestinations, MIDIGetNumberOfSources,
+    MIDIGetSource, MIDIObjectGetIntegerProperty, MIDIObjectGetStringProperty, MIDIObjectRef,
+    MIDIProtocolID, kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyOffline,
+    kMIDIPropertyPrivate, kMIDIPropertyProtocolID, kMIDIPropertyUniqueID,
 };
 
 use super::watch;
-use crate::id::{DeviceId, Direction};
+use crate::id::{DeviceId, Direction, Entity};
 
 /// The MIDI version that an endpoint speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,9 +124,20 @@ impl Endpoint {
     /// get a new id each time its app runs, so it is keyed by its name.
     pub(super) fn key(self) -> String {
         match self.integer(Property::UniqueId) {
-            Some(id) if self.has_entity() => format!("{:08X}", id.cast_unsigned()),
+            Some(id) if self.entity_ref().is_some() => format!("{:08X}", id.cast_unsigned()),
             _ => format!("virtual:{}", self.name()),
         }
+    }
+
+    /// Returns the entity that the endpoint belongs to, with the endpoint's
+    /// index among the entity's endpoints of `direction`, or `None` for a
+    /// virtual endpoint, which belongs to none. An entity is named by its
+    /// unique id, so one without an id is `None` too.
+    pub(super) fn entity(self, direction: Direction) -> Option<Entity> {
+        let entity = self.entity_ref()?;
+        let id = integer(entity, Property::UniqueId)?;
+        let index = in_entity(entity, direction).position(|endpoint| endpoint == self)?;
+        Some(Entity { id, index })
     }
 
     /// Returns the MIDI version in the endpoint's protocol property, or MIDI
@@ -138,14 +150,14 @@ impl Endpoint {
         }
     }
 
-    /// Returns whether the endpoint belongs to a device. Only a virtual
-    /// endpoint doesn't.
-    fn has_entity(self) -> bool {
+    /// Returns the entity that the endpoint belongs to, or `None` for a
+    /// virtual endpoint, which belongs to no device.
+    fn entity_ref(self) -> Option<MIDIEntityRef> {
         let mut entity: MIDIEntityRef = 0;
         // SAFETY: `entity` is a place for the result, which lives through
         // the call.
         let status = unsafe { MIDIEndpointGetEntity(self.0, &raw mut entity) };
-        status == 0 && entity != 0
+        (status == 0 && entity != 0).then_some(entity)
     }
 
     /// Returns whether an integer property is set and not 0.
@@ -154,13 +166,7 @@ impl Endpoint {
     }
 
     fn integer(self, property: Property) -> Option<i32> {
-        let mut value = 0;
-        // SAFETY: the key is CoreMIDI's, and `value` is a place for the
-        // result, which lives through the call.
-        let status = unsafe {
-            MIDIObjectGetIntegerProperty(self.0, property.key(), NonNull::from(&mut value))
-        };
-        (status == 0).then_some(value)
+        integer(self.0, property)
     }
 
     fn string(self, property: Property) -> Option<String> {
@@ -176,6 +182,33 @@ impl Endpoint {
         let value = unsafe { CFRetained::from_raw(value) };
         Some(value.to_string())
     }
+}
+
+/// Returns an integer property of `object`, or `None` if it isn't set.
+fn integer(object: MIDIObjectRef, property: Property) -> Option<i32> {
+    let mut value = 0;
+    // SAFETY: the key is CoreMIDI's, and `value` is a place for the result,
+    // which lives through the call.
+    let status =
+        unsafe { MIDIObjectGetIntegerProperty(object, property.key(), NonNull::from(&mut value)) };
+    (status == 0).then_some(value)
+}
+
+/// Returns the endpoints of `direction` that `entity` holds, in its order.
+fn in_entity(entity: MIDIEntityRef, direction: Direction) -> impl Iterator<Item = Endpoint> {
+    type Count = unsafe extern "C-unwind" fn(MIDIEntityRef) -> c_ulong;
+    type Get = unsafe extern "C-unwind" fn(MIDIEntityRef, c_ulong) -> MIDIEndpointRef;
+    let (count, get): (Count, Get) = match direction {
+        Direction::Input => (MIDIEntityGetNumberOfSources, MIDIEntityGetSource),
+        Direction::Output => (MIDIEntityGetNumberOfDestinations, MIDIEntityGetDestination),
+    };
+    // SAFETY: the call takes an entity, and returns 0 for one that is gone.
+    let count = unsafe { count(entity) };
+    (0..count)
+        // SAFETY: the call takes an entity and an index, and returns 0 for an
+        // entity or an endpoint that is gone. An endpoint of 0 is kept, so
+        // each endpoint keeps its index.
+        .map(move |index| Endpoint(unsafe { get(entity, index) }))
 }
 
 /// An open device's endpoint, and whether it has left the list.
