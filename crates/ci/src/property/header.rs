@@ -94,7 +94,10 @@ impl fmt::Display for HeaderError {
             HeaderError::Json => f.write_str("the header isn't JSON"),
             HeaderError::NotObject => f.write_str("the header isn't a JSON object"),
             HeaderError::Field(key) => {
-                write!(f, "the header's {key} has a value of the wrong type or range")
+                write!(
+                    f,
+                    "the header's {key} has a value of the wrong type or range"
+                )
             }
             HeaderError::Encoding => f.write_str("the header names an unknown encoding"),
         }
