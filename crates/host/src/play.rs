@@ -2,6 +2,7 @@
 //! MIDI in each form that a host sends, and rendered into a [`Sound`].
 
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use hapto_midi::Key;
 use hapto_ump::{Attribute, ByteStream, ChannelMessage, ChannelVoice, Origin, scale};
@@ -15,6 +16,10 @@ const BLOCK: usize = 512;
 
 /// The level below which a [`Sound`] is silent: -80 dB.
 const SILENT: f32 = 1e-4;
+
+/// How long [`Play::tick_until`] waits, unless [`Play::with_patience`] sets
+/// it: long enough that a slow CI runner costs time and never a failure.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// A plugin played without a host, so that a test can send it MIDI at
 /// frames from the play's start and render it into a [`Sound`].
@@ -81,6 +86,8 @@ pub struct Play<P: Plugin> {
     bytes: ByteStream,
     /// The host's name for the next note.
     next_note: u32,
+    /// The longest that [`tick_until`](Self::tick_until) waits.
+    patience: Duration,
 }
 
 /// A note that [`Play::note_on`] started and named as a host does, so that a
@@ -135,6 +142,7 @@ impl<P: Plugin> Play<P> {
             played: 0,
             bytes: ByteStream::new(0),
             next_note: 0,
+            patience: PATIENCE,
         };
         play.activate();
         play
@@ -187,6 +195,14 @@ impl<P: Plugin> Play<P> {
         self
     }
 
+    /// Returns the play with `patience` as the longest that
+    /// [`tick_until`](Self::tick_until) waits.
+    #[must_use]
+    pub fn with_patience(mut self, patience: Duration) -> Self {
+        self.patience = patience;
+        self
+    }
+
     fn activate(&mut self) {
         let most = self.blocks.iter().copied().max().unwrap_or(BLOCK);
         self.app.deactivate();
@@ -199,6 +215,89 @@ impl<P: Plugin> Play<P> {
     /// state and tick.
     pub fn app(&self) -> &Standalone<P> {
         &self.app
+    }
+
+    /// Runs `f` with the plugin on its main thread, where a host's call or a
+    /// page's command reaches it, and returns what `f` returns.
+    ///
+    /// What `f` sends the processor, such as a note through a
+    /// [`MidiSender`](crate::MidiSender), plays in the next
+    /// [`render`](Self::render). What Hapto does at a tick, such as keeping a
+    /// controller that learn captured, waits for
+    /// [`tick_until`](Self::tick_until).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../doc/gain.rs")]
+    /// use hapto_host::play::Play;
+    ///
+    /// let mut play = Play::<Gain>::new(48_000.0);
+    /// // The gain written by the plugin's own code, as its editor writes it.
+    /// let written = play.with_plugin(|gain| {
+    ///     gain.parts.ui().write(&gain.params.gain, 6.0)
+    /// });
+    /// assert!(written);
+    /// assert_eq!(play.with_plugin(|gain| gain.params.gain.get()), 6.0);
+    /// ```
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the play's `&mut` borrow and its one thread leave the plugin free"
+    )]
+    pub fn with_plugin<R>(&mut self, f: impl FnOnce(&mut P) -> R) -> R {
+        let Some(answer) = self.app.with_plugin(f) else {
+            panic!("{} is busy in a call of its own", P::INFO.name);
+        };
+        answer
+    }
+
+    /// Ticks the plugin, as an exporter's timer does, until `done` holds of
+    /// it, with a millisecond's sleep between ticks.
+    ///
+    /// It is for work that ends away from the test's thread, such as a file
+    /// that a worker loads, and `what` names that work in the panic's message.
+    ///
+    /// # Panics
+    ///
+    /// When `done` doesn't hold within the play's patience, which is 10
+    /// seconds unless [`with_patience`](Self::with_patience) set it, and when
+    /// the plugin had a fault in a tick, such as a panic, which would have
+    /// been silent in a host.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../doc/gain.rs")]
+    /// use hapto_host::play::Play;
+    ///
+    /// let mut play = Play::<Gain>::new(48_000.0);
+    /// // The gain's next tick drags its gain to +6 dB.
+    /// EDIT.store(true, Ordering::Relaxed);
+    /// play.tick_until("the gain's own drag", |gain| {
+    ///     gain.params.gain.get() == 6.0
+    /// });
+    /// ```
+    pub fn tick_until(&mut self, what: &str, mut done: impl FnMut(&P) -> bool) {
+        let faults = self.app.faults();
+        let start = Instant::now();
+        loop {
+            self.app.tick();
+            assert_eq!(
+                self.app.faults(),
+                faults,
+                "{} had a fault in a tick",
+                P::INFO.name
+            );
+            if self.with_plugin(|plugin| done(plugin)) {
+                return;
+            }
+            assert!(
+                start.elapsed() < self.patience,
+                "still waiting for {what} after {:?}",
+                self.patience
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Sends MIDI 1.0 `bytes` at `frame` on the first group, read as a

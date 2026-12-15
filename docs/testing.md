@@ -223,6 +223,14 @@ What keeps that true:
   sends and at every block size (`examples/synth/tests/synth.rs`). A render
   panics when the plugin did.
 
+  A test reaches the plugin itself through the same `Play`. `with_plugin`
+  runs a closure with the plugin on its main thread, to arm learn or to call
+  what a command calls, and `tick_until` ticks the plugin until its work is
+  done, within the play's patience, and fails the test when a tick had a
+  fault. The engine then runs learn and the plugin's own MIDI in
+  their places, so a test builds no `Driver` and no learn loop of its own
+  (`crates/host/tests/play.rs`).
+
   `Play` is not a host, in three ways:
 
   - Packets at one frame reach the plugin in the order they were sent, where
