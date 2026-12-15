@@ -3975,6 +3975,11 @@ refusal that says so. Every test that makes an endpoint on CoreMIDI moved into
 the test binary, which runs them on the main thread, and the library's tests
 of the endpoint make none.
 
+The run after that showed that macOS 15 makes the endpoint on the main thread
+with no block but still fails to register two blocks there, with no error, so
+the thread wasn't the cause. The test binary now tries variants of the blocks
+and of their registration before any test, and prints how each went.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

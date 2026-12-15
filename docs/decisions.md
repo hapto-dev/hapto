@@ -10189,13 +10189,14 @@ blocks declare none whatever `FunctionBlock::midi_ci_version` says.
 Open: on macOS, the app checks only its own endpoints for a product instance
 id that is taken, so two copies of the app declare the same id there.
 
-Open: on CI's macOS 15 runner, CoreMIDI refused to register the endpoint's
-function blocks on libtest's threads and gave no reason, while macOS 26.3
-takes them on any thread. Whether macOS 15 makes the endpoint on the main
-thread is unverified until CI runs the test binary there. It prints whether
-the endpoint is made on another thread, on the main thread with no block and
-on the main thread with two, with the reason for each refusal, before any
-test.
+Open: on CI's macOS 15 runner, CoreMIDI makes the endpoint on the main
+thread with no block, but the call that registers two blocks fails and gives
+no error, on the main thread as on libtest's threads. macOS 26.3 registers
+them on any thread. Another project reports that macOS 15.8.2 registers the
+blocks although the call says it failed. Before any test, the test binary
+tries variants of the blocks and of how they are registered, and prints what
+each step returned, which blocks the endpoint then holds, and what CoreMIDI's
+manager lists of it.
 
 Open: two copies of the app that start at the same moment on Windows can both
 find an id free. The service then refuses the second, and that process makes

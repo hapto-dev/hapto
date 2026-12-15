@@ -9,7 +9,11 @@
 //! on the main thread, and runs the main thread's run loop while a test
 //! waits. Before any test, it prints whether the endpoint is made off the
 //! main thread, on it with no function block, and on it with two blocks,
-//! with the reason for each refusal.
+//! with the reason for each refusal. Then it tries variants of the blocks
+//! and of how they are registered, each on an endpoint of its own that it
+//! releases before the next, and prints a line for each: what registering
+//! the blocks and turning the endpoint on returned, which blocks the
+//! endpoint then holds, and what CoreMIDI's manager lists of it.
 //!
 //! A CoreMIDI client of the test's own stands in for another app, such as a
 //! DAW, on the endpoint's source and destination. The tests check that:
@@ -97,7 +101,8 @@ mod macos {
     /// Prints whether the endpoint is made off the main thread, on it with
     /// no block, and on it with two blocks, with the reason for each
     /// refusal, before any test, so a refusal shows whichever test fails.
-    /// Returns whether this macOS has UMP endpoints.
+    /// Then prints how each variant of the blocks went. Returns whether this
+    /// macOS has UMP endpoints.
     pub(crate) fn diagnose() -> bool {
         let off = std::thread::spawn(|| {
             let made = VirtualEndpoint::new(info("Hapto Own Off Main", "hapto-own-off-main"));
@@ -117,7 +122,9 @@ mod macos {
         println!("{}", said("on the main thread with two blocks", &full));
         let has_endpoints = !matches!(full, Err(EndpointError::OldMacOs));
         drop(full);
-        if !has_endpoints {
+        if has_endpoints {
+            coremidi::try_variants();
+        } else {
             println!("this macOS has no UMP endpoint, so every test is ignored");
         }
         has_endpoints
@@ -485,6 +492,7 @@ mod coremidi {
     use block2::RcBlock;
     use hapto_midi_devices::{Devices, Direction, VirtualEndpoint};
     use objc2::AllocAnyThread;
+    use objc2::rc::Retained;
     use objc2_core_foundation::{CFRetained, CFRunLoop, CFString, kCFRunLoopDefaultMode};
     use objc2_core_midi::{
         MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel,
@@ -492,10 +500,12 @@ mod coremidi {
         MIDIGetDestination, MIDIGetNumberOfDestinations, MIDIGetNumberOfSources, MIDIGetSource,
         MIDIInputPortCreateWithProtocol, MIDIObjectGetStringProperty, MIDIOutputPortCreate,
         MIDIPortConnectSource, MIDIPortRef, MIDIProtocolID, MIDISendEventList, MIDIUMPEndpoint,
-        MIDIUMPEndpointManager, MIDIUMPMutableEndpoint, kMIDIPropertyDisplayName,
+        MIDIUMPEndpointManager, MIDIUMPFunctionBlockDirection as Way,
+        MIDIUMPFunctionBlockMIDI1Info as Midi1, MIDIUMPFunctionBlockUIHint as Hint,
+        MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock, kMIDIPropertyDisplayName,
         kMIDIPropertyName,
     };
-    use objc2_foundation::NSString;
+    use objc2_foundation::{NSArray, NSError, NSString};
 
     /// How long a test waits for CoreMIDI before it fails.
     const PATIENCE: Duration = Duration::from_secs(10);
@@ -795,40 +805,62 @@ mod coremidi {
         }
     }
 
+    /// Returns the device information that the variants' endpoints
+    /// declare, which the tests' endpoints declare too.
+    fn device() -> Retained<MIDI2DeviceInfo> {
+        // SAFETY: the fields are within their widths.
+        unsafe {
+            MIDI2DeviceInfo::initWithManufacturerID_family_modelNumber_revisionLevel(
+                MIDI2DeviceInfo::alloc(),
+                MIDI2DeviceManufacturer {
+                    sysExIDByte: [0x7D, 0, 0],
+                },
+                0x48,
+                2,
+                MIDI2DeviceRevisionLevel {
+                    revisionLevel: [0, 1, 2, 3],
+                },
+            )
+        }
+    }
+
+    /// Returns a mutable endpoint named `name`, whose product instance id is
+    /// `id`, that declares `protocol` and calls `receive` with what reaches
+    /// it, or `None` if its initializer returns nil.
+    fn mutable_endpoint(
+        name: &str,
+        id: &str,
+        protocol: MIDIProtocolID,
+        receive: &Receive,
+    ) -> Option<Retained<MIDIUMPMutableEndpoint>> {
+        // SAFETY: the strings and the device's information live through the
+        // call, and CoreMIDI keeps its own copy of the block.
+        unsafe {
+            MIDIUMPMutableEndpoint::initWithName_deviceInfo_productInstanceID_MIDIProtocol_destinationCallback(
+                MIDIUMPMutableEndpoint::alloc(),
+                &NSString::from_str(name),
+                &device(),
+                &NSString::from_str(id),
+                protocol,
+                RcBlock::as_ptr(receive),
+            )
+        }
+    }
+
+    /// Returns a block that does nothing with what reaches an endpoint.
+    fn ignore() -> Receive {
+        RcBlock::new(|_: NonNull<MIDIEventList>, _: *mut c_void| {})
+    }
+
     /// Makes an endpoint with no block, turns it on, waits for the manager to
     /// list it, releases it without turning it off, and returns whether the
     /// manager then stops listing it within five seconds. Returns `false` if
     /// it was never made or listed.
     pub(crate) fn released_alone() -> bool {
         let (name, id) = ("Hapto Own Released", "hapto-own-released");
-        let receive: Receive = RcBlock::new(|_: NonNull<MIDIEventList>, _: *mut c_void| {});
-        // SAFETY: the fields are within their widths.
-        let device = unsafe {
-            MIDI2DeviceInfo::initWithManufacturerID_family_modelNumber_revisionLevel(
-                MIDI2DeviceInfo::alloc(),
-                MIDI2DeviceManufacturer {
-                    sysExIDByte: [0x7D, 0, 0],
-                },
-                1,
-                1,
-                MIDI2DeviceRevisionLevel {
-                    revisionLevel: [0, 1, 0, 0],
-                },
-            )
-        };
-        // SAFETY: the strings and the device's information live through the
-        // call, and CoreMIDI keeps its own copy of the block.
-        let endpoint = unsafe {
-            MIDIUMPMutableEndpoint::initWithName_deviceInfo_productInstanceID_MIDIProtocol_destinationCallback(
-                MIDIUMPMutableEndpoint::alloc(),
-                &NSString::from_str(name),
-                &device,
-                &NSString::from_str(id),
-                MIDIProtocolID::Protocol_2_0,
-                RcBlock::as_ptr(&receive),
-            )
-        };
-        let Some(endpoint) = endpoint else {
+        let receive = ignore();
+        let Some(endpoint) = mutable_endpoint(name, id, MIDIProtocolID::Protocol_2_0, &receive)
+        else {
             return false;
         };
         // SAFETY: the endpoint is whole, made on this thread.
@@ -850,5 +882,419 @@ mod coremidi {
         }
         drop(endpoint);
         comes_to(false)
+    }
+
+    /// One function block that a variant registers, as CoreMIDI's
+    /// initializer takes it.
+    #[derive(Clone, Copy)]
+    struct Shape {
+        name: &'static str,
+        direction: Way,
+        /// The first group, counted from 0.
+        first_group: u8,
+        groups: u8,
+        sysex8_streams: u8,
+        midi1: Midi1,
+        hint: Hint,
+        enabled: bool,
+    }
+
+    /// Returns a block named `name` in `direction`, on `groups` groups from
+    /// `first_group`, counted from 0, with the hint that says what the
+    /// direction says, no SysEx8 stream, no MIDI 1.0, and on, as the library
+    /// makes a block.
+    fn shape(name: &'static str, direction: Way, first_group: u8, groups: u8) -> Shape {
+        let hint = if direction == Way::Input {
+            Hint::Receiver
+        } else if direction == Way::Output {
+            Hint::Sender
+        } else {
+            Hint::SenderReceiver
+        };
+        Shape {
+            name,
+            direction,
+            first_group,
+            groups,
+            sysex8_streams: 0,
+            midi1: Midi1::NotMIDI1,
+            hint,
+            enabled: true,
+        }
+    }
+
+    /// How a variant registers its blocks.
+    #[derive(Clone, Copy)]
+    enum Registration {
+        /// Once before the endpoint is on, static if `fixed`, as the library
+        /// registers them when `fixed`.
+        Before { fixed: bool },
+        /// Once before the endpoint is on, static, after the run loop ran for
+        /// half a second.
+        AfterAWait,
+        /// Twice before the endpoint is on, static.
+        Twice,
+        /// Through the setter of the endpoint's `mutableFunctionBlocks`,
+        /// before it is on.
+        Property,
+        /// Once after the endpoint is on, static if `fixed`.
+        After { fixed: bool },
+    }
+
+    /// One way to make an endpoint with function blocks.
+    struct Variant {
+        what: &'static str,
+        protocol: MIDIProtocolID,
+        blocks: Vec<Shape>,
+        registration: Registration,
+    }
+
+    /// Returns a variant of a MIDI 2.0 endpoint.
+    fn variant(what: &'static str, blocks: Vec<Shape>, registration: Registration) -> Variant {
+        Variant {
+            what,
+            protocol: MIDIProtocolID::Protocol_2_0,
+            blocks,
+            registration,
+        }
+    }
+
+    /// Returns the variants to try, the library's own first.
+    fn variants() -> Vec<Variant> {
+        [shapes(), registrations(), fields()]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The block that the library makes for the MIDI probe: both ways on
+    /// group 0.
+    fn synth() -> Shape {
+        shape("Synth", Way::Bidirectional, 0, 1)
+    }
+
+    /// The two blocks that the library's tests register: both ways on group
+    /// 0, and out on group 2.
+    fn ours() -> Vec<Shape> {
+        vec![synth(), shape("Arpeggiator", Way::Output, 2, 1)]
+    }
+
+    /// Returns the variants of which blocks, on which groups, registered as
+    /// static, as the library registers them.
+    fn shapes() -> Vec<Variant> {
+        let fixed = Registration::Before { fixed: true };
+        let mut on_midi_1 = variant(
+            "one block both ways on group 0, on a MIDI 1.0 endpoint",
+            vec![synth()],
+            fixed,
+        );
+        on_midi_1.protocol = MIDIProtocolID::Protocol_1_0;
+        vec![
+            variant(
+                "the library's two blocks, both ways on group 0 and out on group 2, static",
+                ours(),
+                fixed,
+            ),
+            variant(
+                "one block both ways on group 0, static, as the MIDI probe's",
+                vec![synth()],
+                fixed,
+            ),
+            variant(
+                "one block out on group 0",
+                vec![shape("Out", Way::Output, 0, 1)],
+                fixed,
+            ),
+            variant(
+                "one block in on group 0",
+                vec![shape("In", Way::Input, 0, 1)],
+                fixed,
+            ),
+            variant(
+                "two blocks both ways on groups 0 and 1",
+                vec![synth(), shape("Synth 2", Way::Bidirectional, 1, 1)],
+                fixed,
+            ),
+            variant(
+                "one block both ways on all 16 groups",
+                vec![shape("Synth", Way::Bidirectional, 0, 16)],
+                fixed,
+            ),
+            variant(
+                "one block both ways on group 2",
+                vec![shape("Synth", Way::Bidirectional, 2, 1)],
+                fixed,
+            ),
+            variant(
+                "no block, an empty list registered as static",
+                Vec::new(),
+                fixed,
+            ),
+            on_midi_1,
+        ]
+    }
+
+    /// Returns the variants of how the library's two blocks are registered.
+    fn registrations() -> Vec<Variant> {
+        vec![
+            variant(
+                "the library's two blocks, not static",
+                ours(),
+                Registration::Before { fixed: false },
+            ),
+            variant(
+                "the library's two blocks, static, after the run loop ran for half a second",
+                ours(),
+                Registration::AfterAWait,
+            ),
+            variant(
+                "the library's two blocks, static, registered twice",
+                ours(),
+                Registration::Twice,
+            ),
+            variant(
+                "the library's two blocks, set through mutableFunctionBlocks",
+                ours(),
+                Registration::Property,
+            ),
+            variant(
+                "the library's two blocks, static, registered once the endpoint is on",
+                ours(),
+                Registration::After { fixed: true },
+            ),
+            variant(
+                "the library's two blocks, not static, registered once the endpoint is on",
+                ours(),
+                Registration::After { fixed: false },
+            ),
+        ]
+    }
+
+    /// Returns the variants of one block, both ways on group 0, with one
+    /// field changed from what the library gives it.
+    fn fields() -> Vec<Variant> {
+        let changed = |what, change: fn(&mut Shape), fixed| {
+            let mut block = synth();
+            change(&mut block);
+            variant(what, vec![block], Registration::Before { fixed })
+        };
+        vec![
+            changed(
+                "one block with MIDI 1.0 at unrestricted bandwidth",
+                |block| block.midi1 = Midi1::UnrestrictedBandwidth,
+                true,
+            ),
+            changed(
+                "one block with MIDI 1.0 at restricted bandwidth",
+                |block| block.midi1 = Midi1::RestrictedBandwidth,
+                true,
+            ),
+            changed(
+                "one block whose UI hint is unknown",
+                |block| block.hint = Hint::Unknown,
+                true,
+            ),
+            changed(
+                "one block with one SysEx8 stream",
+                |block| block.sysex8_streams = 1,
+                true,
+            ),
+            changed(
+                "one block that is off, static",
+                |block| block.enabled = false,
+                true,
+            ),
+            changed(
+                "one block that is off, not static",
+                |block| block.enabled = false,
+                false,
+            ),
+            changed("one block named S", |block| block.name = "S", true),
+        ]
+    }
+
+    /// Prints a line for each variant, as it goes, so a crash still shows
+    /// the lines before it.
+    pub(crate) fn try_variants() {
+        println!("variants of the function blocks, each on the main thread:");
+        for (number, variant) in (1..).zip(variants()) {
+            println!("{}", tried(number, &variant));
+        }
+    }
+
+    /// Makes an endpoint, numbered `number`, with the blocks that `variant`
+    /// gives, registered as it says, and returns a line that says how each
+    /// step went: registering the blocks, the blocks that the endpoint then
+    /// holds, turning it on, and what CoreMIDI's manager lists of it. It
+    /// turns the endpoint off and releases it before it returns.
+    fn tried(number: u32, variant: &Variant) -> String {
+        let name = format!("Hapto Variant {number}");
+        let id = format!("hapto-variant-{number}");
+        let said = |steps: &[String]| format!("{number}. {}: {}", variant.what, steps.join(", "));
+        let receive = ignore();
+        let Some(endpoint) = mutable_endpoint(&name, &id, variant.protocol, &receive) else {
+            return said(&["the endpoint's initializer returned nil".to_owned()]);
+        };
+        let mut blocks = Vec::new();
+        for shape in &variant.blocks {
+            let Some(block) = function_block(shape) else {
+                let nil = format!("the initializer of block {} returned nil", shape.name);
+                return said(&[nil]);
+            };
+            blocks.push(block);
+        }
+        let list = NSArray::from_retained_slice(&blocks);
+        let register = |fixed: bool| {
+            // SAFETY: the endpoint and its blocks are whole, made on this
+            // thread.
+            match unsafe { endpoint.registerFunctionBlocks_markAsStatic_error(&list, fixed) } {
+                Ok(()) => "registered".to_owned(),
+                Err(error) => format!("not registered, {}", reason(&error)),
+            }
+        };
+        let turn_on = || {
+            // SAFETY: the endpoint is whole, made on this thread.
+            match unsafe { endpoint.setEnabled_error(true) } {
+                Ok(()) => "turned on".to_owned(),
+                Err(error) => format!("not turned on, {}", reason(&error)),
+            }
+        };
+        let mut steps = Vec::new();
+        match variant.registration {
+            Registration::Before { fixed } => steps.push(register(fixed)),
+            Registration::AfterAWait => {
+                run_loop(Duration::from_millis(500));
+                steps.push(register(true));
+            }
+            Registration::Twice => {
+                steps.push(register(true));
+                steps.push(format!("then {}", register(true)));
+            }
+            Registration::Property => {
+                // SAFETY: as for registering.
+                unsafe { endpoint.setMutableFunctionBlocks(&list) };
+                steps.push("set".to_owned());
+            }
+            Registration::After { .. } => steps.push(turn_on()),
+        }
+        if let Registration::After { fixed } = variant.registration {
+            steps.push(register(fixed));
+            steps.push(held(&endpoint, blocks.len()));
+        } else {
+            steps.push(held(&endpoint, blocks.len()));
+            steps.push(turn_on());
+        }
+        // SAFETY: as for registering.
+        if unsafe { endpoint.isEnabled() } {
+            steps.push(manager_lists(&name, &id));
+            // SAFETY: as for registering.
+            let _ = unsafe { endpoint.setEnabled_error(false) };
+        }
+        drop(endpoint);
+        said(&steps)
+    }
+
+    /// Returns CoreMIDI's block that `shape` describes, or `None` if its
+    /// initializer returns nil.
+    fn function_block(shape: &Shape) -> Option<Retained<MIDIUMPMutableFunctionBlock>> {
+        // SAFETY: the name lives through the call, and the groups are within
+        // 16.
+        unsafe {
+            MIDIUMPMutableFunctionBlock::initWithName_direction_firstGroup_totalGroupsSpanned_maxSysEx8Streams_MIDI1Info_UIHint_isEnabled(
+                MIDIUMPMutableFunctionBlock::alloc(),
+                &NSString::from_str(shape.name),
+                shape.direction,
+                shape.first_group,
+                shape.groups,
+                shape.sysex8_streams,
+                shape.midi1,
+                shape.hint,
+                shape.enabled,
+            )
+        }
+    }
+
+    /// Returns what `error` says: its code, domain and description, or that
+    /// there was none, when objc2 made it because CoreMIDI gave none.
+    fn reason(error: &NSError) -> String {
+        if error.domain().to_string() == "__objc2.missingError" {
+            "with no error".to_owned()
+        } else {
+            format!(
+                "error {} in {}: {}",
+                error.code(),
+                error.domain(),
+                error.localizedDescription()
+            )
+        }
+    }
+
+    /// Returns which blocks `endpoint` holds, of the `registered` that were
+    /// registered: each one's name, its id, and whether it names the
+    /// endpoint as its own, and whether the endpoint's blocks are static.
+    fn held(endpoint: &MIDIUMPMutableEndpoint, registered: usize) -> String {
+        // SAFETY: each call reads a property of an endpoint or a block that
+        // is whole, on the thread that made it.
+        unsafe {
+            let blocks: Vec<String> = endpoint
+                .mutableFunctionBlocks()
+                .to_vec()
+                .iter()
+                .map(|block| {
+                    let own = block
+                        .UMPEndpoint()
+                        .is_some_and(|its| ptr::eq(&*its, endpoint));
+                    let own = if own { "its own" } else { "not its own" };
+                    format!("{} (id {}, {own})", block.name(), block.functionBlockID())
+                })
+                .collect();
+            let fixed = if endpoint.hasStaticFunctionBlocks() {
+                "static"
+            } else {
+                "not static"
+            };
+            format!(
+                "holds {} of {registered} blocks [{}] and {} in functionBlocks, {fixed}",
+                blocks.len(),
+                blocks.join(", "),
+                endpoint.functionBlocks().len()
+            )
+        }
+    }
+
+    /// Returns what CoreMIDI's manager lists for the endpoint named `name`
+    /// whose product instance id is `id`, once it lists it, or that it
+    /// doesn't within two seconds.
+    fn manager_lists(name: &str, id: &str) -> String {
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(listed) = listed(name, id) {
+                let blocks: Vec<String> = listed
+                    .blocks
+                    .iter()
+                    .map(|block| {
+                        let on = if block.enabled { "on" } else { "off" };
+                        format!(
+                            "{} (direction {}, group {}, {} groups, {on})",
+                            block.name, block.direction, block.first_group, block.groups
+                        )
+                    })
+                    .collect();
+                let fixed = if listed.static_blocks {
+                    "static"
+                } else {
+                    "not static"
+                };
+                return format!(
+                    "the manager lists it with {} blocks [{}], {fixed}",
+                    blocks.len(),
+                    blocks.join(", ")
+                );
+            }
+            if start.elapsed() > Duration::from_secs(2) {
+                return "the manager doesn't list it within two seconds".to_owned();
+            }
+            run_loop(Duration::from_millis(10));
+        }
     }
 }
