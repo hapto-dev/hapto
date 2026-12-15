@@ -100,6 +100,11 @@ jobs:
       - name: Clippy (the Audio Units exporter alone)
         if: runner.os == 'macOS'
         run: cargo clippy -p hapto-host --no-default-features --features au --all-targets --locked -- -D warnings
+      # `cargo hapto dev` builds the app with its keyboard and without the
+      # dev host, which no other step builds.
+      - name: Clippy (the app with its keyboard alone)
+        if: env.EVERY_STEP == 'true'
+        run: cargo clippy -p hapto-standalone --features keyboard --all-targets --locked -- -D warnings
       # Release builds drop debug assertions, so the code and the lints that
       # see it differ from the debug build's.
       - name: Clippy (release)

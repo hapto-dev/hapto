@@ -146,7 +146,7 @@ impl Session {
     }
 
     /// Returns the path of `name` in the session's folder.
-    #[cfg(hapto_dev_host)]
+    #[cfg(hapto_keyboard)]
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }

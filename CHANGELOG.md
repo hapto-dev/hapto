@@ -380,6 +380,14 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `cargo hapto dev` opens a keyboard for a plugin that takes MIDI, in a
+  window of its own below the plugin's, in the app and in the dev host. The
+  mouse plays it, and so do the computer's keys `A` to `K` with the row above
+  for the black keys, and `Z` and `X` move it an octave. It lights the keys
+  that a MIDI device plays too. An instrument made no sound on a computer
+  with no MIDI device. `hapto-standalone` has it behind a `keyboard` feature,
+  which the command turns on and `dev-host` includes, so an app run without
+  the command has none.
 - `hapto_host::KeySet` holds which of MIDI's 128 keys are down. It is `Copy`,
   so a processor writes one to a `LiveValue` from the notes that its tracker
   holds, and the page reads the list of key numbers. A plugin wrote this type

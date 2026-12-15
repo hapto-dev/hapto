@@ -4234,10 +4234,41 @@ Open: with cpal 0.18.2 each look leaks the default's id, about 140 bytes, since
 cpal does not free the string the system hands it; cpal has fixed that and not
 yet released it, and the release that has it ends the leak.
 
+**The keyboard.** Under `cargo hapto dev`, a plugin that takes MIDI gets a
+keyboard in a window of its own, in the app and in the dev host, so an
+instrument sounds on a computer with no MIDI device. It is a page that
+`hapto-webview` shows, behind the `keyboard` feature, which `cargo hapto dev`
+turns on and the `dev-host` feature includes, so a shipped app links no WebView
+for it. The command turns it on for every plugin, because it can't tell which
+take MIDI before it builds one, so the dev build of a plugin with no page links
+the WebView too. The page posts each key that goes down or up, under the mouse
+or a key of the computer's. The main thread makes it a MIDI 2.0 note on the
+first group's first channel, at a fixed velocity, and puts it in a wait-free
+ring, and the next block takes it first, at frame 0, ahead of the devices' MIDI.
+A note-off that finds the ring full is sent again at each tick until it fits,
+ahead of any new press of its key, so no note is left sounding. In the dev host
+the note then passes through the format under test, as a device's does. A note
+waits while a device's SysEx on the first group is under way, which it would
+cut, and a new stream starts with none waiting. The audio thread tells the main
+thread of each note that a device plays, through a second ring, so the keyboard
+lights a device's keys with its own. It lights the keys that are down, from
+note-ons and note-offs alone, so a key that a pedal holds goes dark at its
+note-off. A close hides the window and ends its notes. Under `cargo hapto dev`
+it then stays closed until the command runs again, so a restart after a rebuild
+doesn't open it again. Open: a device's SysEx that starts and never ends, as
+after an unplug, keeps the keyboard's notes waiting until a message on the first
+group that isn't real-time, or a new stream.
+
 **Alternatives.** The alternatives were the JUCE adapter's standalone app,
 which needs CMake and JUCE in a `cargo` loop; and a plugin hosted in a real
 host, which keeps the module loaded until it exits, so a change to Rust means
-quitting it.
+quitting it. For the keyboard:
+
+- A strip of keys docked under the plugin's page, in the one window. It changes
+  the layout of both windows, and a narrow editor leaves it under two octaves.
+- The computer's keys alone, with nothing drawn. Nobody finds them without a
+  line in the terminal, and the plugin's page takes the keyboard when it is
+  clicked.
 
 [History](decision-history.md#d110-the-standalone-exporter-and-app)
 

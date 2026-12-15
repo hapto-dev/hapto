@@ -40,6 +40,7 @@ mod saved;
 mod windows;
 
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
@@ -55,6 +56,7 @@ use crate::app::{
     EditorShown, KEEP, TICK, Wake, quit_when_stdin_closes, silence_note, tick_from_a_thread,
 };
 use crate::device::{AudioSystem, LOOK};
+use crate::keyboard::{Keyboard, Link};
 use crate::options::Options;
 use crate::routing::Filters;
 use crate::session::{RELAUNCH, Session};
@@ -117,7 +119,10 @@ pub(crate) fn run<P: Plugin>(
         .map(|text| MidiSettings::read(&text))
         .unwrap_or_default();
     let (takes, sends) = (P::INFO.midi_input, P::INFO.midi_output);
-    let midi = DevMidi::new(P::INFO.name, takes, sends, filters, api, &kept_midi)?;
+    let dev = options.dev.is_some();
+    let keys = Keyboard::wanted(takes, dev, &session).then(Link::new);
+    let midi =
+        DevMidi::new(P::INFO.name, takes, sends, filters, api, &kept_midi)?.with_keys(keys.clone());
     let kept = session.audio();
     let mut audio = Audio::open(
         AudioSystem::new(options.audio.as_deref(), P::INFO.name, P::INFO.id)?,
@@ -140,6 +145,8 @@ pub(crate) fn run<P: Plugin>(
     activity.note(first_load.note(), now);
     let mut app = DevHost {
         audio,
+        keys,
+        keyboard: None,
         settings: None,
         view: None,
         editor: EditorShown::None,
@@ -155,7 +162,7 @@ pub(crate) fn run<P: Plugin>(
             midi_in: P::INFO.midi_input,
             midi_out: P::INFO.midi_output,
         },
-        dev: options.dev.is_some(),
+        dev,
         next_tick: now,
         next_show: now,
         next_look: now + LOOK,
@@ -235,10 +242,14 @@ struct Told {
 }
 
 /// The dev host's state while its windows are open. A teardown goes in the
-/// order of the fields: the device first, then the settings window, the
-/// view, the window it is in, the bar, and the main window.
+/// order of the fields: the device first, then the keyboard, the settings
+/// window, the view, the window it is in, the bar, and the main window.
 struct DevHost {
     audio: Audio,
+    /// The keyboard's link, for a plugin that takes MIDI.
+    keys: Option<Arc<Link>>,
+    /// The keyboard's window, once it opened.
+    keyboard: Option<Keyboard>,
     settings: Option<SettingsWindow>,
     view: Option<TestView>,
     /// What the window shows of the editor: whether a view that was made
@@ -302,6 +313,9 @@ impl DevHost {
         // counts the blocks until its replies are in.
         let injection = self.audio.midi().injection().clone();
         self.ci.tick(&*self.hosted, &injection);
+        if let Some(keyboard) = &mut self.keyboard {
+            keyboard.tick();
+        }
         let now = Instant::now();
         // MIDI goes first, because most of it played before this tick. A
         // message stamped after the tick's time moves the calls logged with
@@ -515,6 +529,7 @@ impl DevHost {
             eprintln!("the format: {error:#}");
         }
         self.audio.silence();
+        drop(self.keyboard.take());
         drop(self.settings.take());
         if let Some(view) = self.view.take() {
             let _removed = view.remove();
@@ -539,6 +554,10 @@ impl ApplicationHandler<Wake> for DevHost {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.is_settings(id) {
             self.settings_event(event);
+            return;
+        }
+        if let Some(keyboard) = self.keyboard.as_mut().filter(|keyboard| keyboard.is(id)) {
+            keyboard.event(&event);
             return;
         }
         match event {

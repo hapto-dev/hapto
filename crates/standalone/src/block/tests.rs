@@ -256,6 +256,32 @@ fn the_apps_midi_inputs_reach_the_plugin_in_its_blocks() {
     assert_eq!(blocks[1], (64, Vec::new()), "each packet once");
 }
 
+#[cfg(hapto_keyboard)]
+#[test]
+fn the_keyboard_s_notes_reach_the_plugin_ahead_of_the_inputs_midi() {
+    use crate::keyboard::{Link, Note};
+    use hapto_host::midi::Key;
+
+    let listener = Listener::default();
+    let plan = Plan::new(Blocks::Fixed, Signal::Silence);
+    let (mut inputs, reader) = inputs(16);
+    let link = Link::new();
+    let mut player = Player::new(listener.clone(), Width::STEREO, 2, 48_000.0, 64, plan)
+        .with_midi(Some(reader))
+        .with_keys(Some(&link));
+    assert!(inputs.push(0, Instant::from_nanos(0), [0x2090_3E7F, 0, 0, 0]));
+    assert!(link.play(Note::On(Key::C4)));
+    let mut buffer = vec![0.0_f32; 128 * 2];
+    player.play_at(&mut buffer, Instant::from_nanos(1_000_000_000));
+    let blocks = listener.blocks.lock().expect("not poisoned").clone();
+    assert_eq!(blocks[0], (64, vec![(0, 0x4090_3C00), (0, 0x4090_3E00)]));
+    assert_eq!(blocks[1], (64, Vec::new()), "each note once");
+    // The key that the device played is one for the keyboard to light.
+    let mut heard = Vec::new();
+    link.heard(|note| heard.push(note));
+    assert_eq!(heard, [Note::On(Key::new(62).expect("a key"))]);
+}
+
 #[test]
 fn a_plugin_with_no_channels_is_given_each_blocks_frames_and_its_midi() {
     let listener = Listener::default();

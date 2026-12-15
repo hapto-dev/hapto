@@ -20,6 +20,8 @@ use hapto_host::standalone::{
 use hapto_host::{Event, EventList, MAX_EVENTS, Plugin};
 use hapto_midi_devices::{InputsReader, Instant, OutputsWriter};
 
+#[cfg(hapto_keyboard)]
+use crate::keyboard::{KeysIn, Link};
 use crate::routes::{self, Routes};
 use crate::settings::Blocks;
 use crate::signal::{Generator, Signal};
@@ -310,6 +312,9 @@ pub(crate) struct Player<R> {
     queued: usize,
     /// The app's MIDI inputs, read into each block, if any.
     midi: Option<MidiIn>,
+    /// The keyboard's notes, put ahead of each block's MIDI, if it is shown.
+    #[cfg(hapto_keyboard)]
+    keys: Option<KeysIn>,
     /// The app's MIDI outputs, which each block's MIDI goes to, if any.
     midi_out: Option<OutputsWriter>,
     /// Which outputs the plugin's MIDI and MIDI-CI's replies go to, or every
@@ -361,6 +366,8 @@ impl<R: Render> Player<R> {
             queue: channels(layout.outputs, PART.max(max) + max + 1),
             queued: 0,
             midi: None,
+            #[cfg(hapto_keyboard)]
+            keys: None,
             midi_out: None,
             routes: None,
             dropped: Arc::default(),
@@ -396,6 +403,16 @@ impl<R: Render> Player<R> {
             block: EventList::with_capacity(MAX_EVENTS),
             ports: Vec::with_capacity(MAX_EVENTS),
         });
+        self
+    }
+
+    /// Plays the notes of the keyboard that `link` is the app's side of
+    /// into each block, ahead of the inputs' MIDI.
+    ///
+    /// Without a link, no keyboard plays.
+    #[cfg(hapto_keyboard)]
+    pub(crate) fn with_keys(mut self, link: Option<&Arc<Link>>) -> Self {
+        self.keys = link.map(KeysIn::new);
         self
     }
 
@@ -500,6 +517,11 @@ impl<R: Render> Player<R> {
                 (block.as_slice(), ports.as_slice())
             }
             None => (&[][..], &[][..]),
+        };
+        #[cfg(hapto_keyboard)]
+        let (midi, ports) = match &mut self.keys {
+            Some(keys) => keys.join(midi, ports),
+            None => (midi, ports),
         };
         let rate = self.sample_rate;
         let (midi_out, routes) = (&mut self.midi_out, self.routes.as_deref());

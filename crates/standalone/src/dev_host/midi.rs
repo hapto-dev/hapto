@@ -23,7 +23,6 @@
 //! each reply to the output paired with its input, as the app does, so no
 //! reply goes to a port that didn't ask.
 
-mod ring;
 #[cfg(test)]
 mod tests;
 
@@ -40,9 +39,10 @@ use hapto_midi_devices::{Device, Direction, Instant, MidiApi};
 
 use super::hosted::Hosted;
 use crate::block::{Player, Render};
+use crate::keyboard::{Link, first_group_sysex};
 use crate::midi::{Listed, Midi};
+use crate::ring::{Entry, Ring};
 use crate::routing::{Filter, Filters};
-use ring::{Entry, Ring};
 
 /// The packets of MIDI-CI's replies that a block of the C interface writes
 /// beside the plugin's own.
@@ -236,22 +236,6 @@ struct Logged {
     rate: f64,
     /// When the next block starts.
     start: Instant,
-}
-
-/// Returns whether a SysEx on the first group is under way after `events`,
-/// starting from `open`. Any other message on the group but a real-time one
-/// ends one, as UMP's rules for SysEx say.
-fn first_group_sysex(open: bool, events: &[Event]) -> bool {
-    events.iter().fold(open, |open, event| {
-        if event.group() != 0 || !event.message_type().has_group() {
-            return open;
-        }
-        match event.sysex7() {
-            Some(packet) if packet.form.begins() => !packet.form.ends(),
-            Some(packet) => open && !packet.form.ends(),
-            None => open && event.is_real_time(),
-        }
-    })
 }
 
 impl Render for Logged {
@@ -479,6 +463,8 @@ pub(crate) struct DevMidi {
     picks: Picks,
     log: MidiLog,
     injection: Injection,
+    /// The keyboard's link, which each stream plays, if the run shows one.
+    keys: Option<Arc<Link>>,
     /// A moment on the MIDI devices' clock and the same moment on the
     /// system's, to turn the log's times into the system's.
     clocks: (Instant, std::time::Instant),
@@ -528,6 +514,7 @@ impl DevMidi {
             picks: Picks::default(),
             log: MidiLog::new(),
             injection: Injection::new(),
+            keys: None,
             clocks: (Instant::now(), std::time::Instant::now()),
             said: Said::default(),
             shown: Vec::new(),
@@ -570,9 +557,16 @@ impl DevMidi {
         &self.injection
     }
 
-    /// Returns `player` with the devices that the filters pass. They open
-    /// again for each new stream, as the app's do.
+    /// Plays the keyboard that `keys` links into each stream's blocks.
+    pub(crate) fn with_keys(mut self, keys: Option<Arc<Link>>) -> DevMidi {
+        self.keys = keys;
+        self
+    }
+
+    /// Returns `player` with the keyboard, and with the devices that the
+    /// filters pass. They open again for each new stream, as the app's do.
     pub(crate) fn wire(&mut self, player: Player<Box<dyn Render>>) -> Player<Box<dyn Render>> {
+        let player = player.with_keys(self.keys.as_ref());
         let Some(devices) = self.devices.as_mut() else {
             return player;
         };

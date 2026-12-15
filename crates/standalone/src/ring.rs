@@ -2,25 +2,26 @@
 //! with one producer and one consumer.
 //!
 //! Its slots are atomics, so neither side waits, locks or allocates, and no
-//! `unsafe` is needed. The log's ring runs from the audio thread to the main
-//! thread, and the MIDI-CI tab's from the main thread to the audio thread.
-//! Two audio threads never use one ring at once, because the dev host drops a
-//! stream before it starts the next.
+//! `unsafe` is needed. The dev host's log runs from the audio thread to the
+//! main thread, and its MIDI-CI tab's ring from the main thread to the audio
+//! thread. The keyboard has one each way. Two audio threads never use one
+//! ring at once, because the app drops a stream before it starts the next.
 
 #[cfg(test)]
 mod tests;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-/// One logged message: when its block started on the MIDI devices' clock,
-/// in nanoseconds, its frame in the block, whether it went into the plugin,
-/// and its packet.
+/// One message: when its block started on the MIDI devices' clock, in
+/// nanoseconds, its frame in the block, whether it went into the plugin, and
+/// its packet. The dev host's log fills each field, and a ring that carries
+/// packets alone reads only `words`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Entry {
-    pub(super) at: u64,
-    pub(super) frame: u32,
-    pub(super) incoming: bool,
-    pub(super) words: [u32; 4],
+pub(crate) struct Entry {
+    pub(crate) at: u64,
+    pub(crate) frame: u32,
+    pub(crate) incoming: bool,
+    pub(crate) words: [u32; 4],
 }
 
 /// One slot of the ring, which holds an [`Entry`].
@@ -34,7 +35,7 @@ struct Slot {
 
 /// The ring.
 #[derive(Debug)]
-pub(super) struct Ring {
+pub(crate) struct Ring {
     slots: Box<[Slot]>,
     /// The slot count minus one. The count is a power of two.
     mask: usize,
@@ -46,7 +47,7 @@ pub(super) struct Ring {
 
 impl Ring {
     /// Makes a ring that holds at least `room` entries. Allocates.
-    pub(super) fn with_room(room: usize) -> Ring {
+    pub(crate) fn with_room(room: usize) -> Ring {
         let count = room.max(1).next_power_of_two();
         Ring {
             slots: (0..count).map(|_| Slot::default()).collect(),
@@ -59,7 +60,7 @@ impl Ring {
     /// Adds `entry`, or returns `false` if the ring is full.
     ///
     /// Thread: the producer's. Allocates nothing.
-    pub(super) fn push(&self, entry: Entry) -> bool {
+    pub(crate) fn push(&self, entry: Entry) -> bool {
         self.push_whole(&[entry])
     }
 
@@ -68,7 +69,7 @@ impl Ring {
     /// never finds only part of them in the ring.
     ///
     /// Thread: the producer's. Allocates nothing.
-    pub(super) fn push_whole(&self, entries: &[Entry]) -> bool {
+    pub(crate) fn push_whole(&self, entries: &[Entry]) -> bool {
         let head = self.head.load(Ordering::Relaxed);
         // The consumer's store of `tail` follows its last read of a slot, so
         // a slot that it freed is never written while it is read.
@@ -97,7 +98,7 @@ impl Ring {
     /// Returns how many entries wait for the consumer.
     ///
     /// Thread: any. Allocates nothing.
-    pub(super) fn waiting(&self) -> usize {
+    pub(crate) fn waiting(&self) -> usize {
         let tail = self.tail.load(Ordering::Acquire);
         let head = self.head.load(Ordering::Acquire);
         head.wrapping_sub(tail)
@@ -106,7 +107,7 @@ impl Ring {
     /// Takes the oldest entry, or returns `None` if the ring is empty.
     ///
     /// Thread: the consumer's. Allocates nothing.
-    pub(super) fn pop(&self) -> Option<Entry> {
+    pub(crate) fn pop(&self) -> Option<Entry> {
         let tail = self.tail.load(Ordering::Relaxed);
         let head = self.head.load(Ordering::Acquire);
         if tail == head {

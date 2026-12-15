@@ -1058,6 +1058,15 @@ inputs hear silence unless you ask for a test signal: `--signal sine`, a 440
 Hz sine at -24 dBFS, or `--signal noise`, white noise at the same level.
 `--release` runs the optimised build, to listen to the DSP.
 
+A plugin that takes MIDI also gets a keyboard, in a window below its own, so
+an instrument sounds on a computer with no MIDI device. The mouse plays it.
+So do the computer's keys while its window has the focus: `A` to `K` are the
+white keys of one octave, the row above has the black keys, and `Z` and `X`
+move it an octave down and up. It lights the keys that a MIDI device plays
+too. Closing it ends its notes, and it stays closed until the command runs
+again. The gain gets one because it takes MIDI for learn, though it does
+nothing with a note.
+
 `--host` alone runs the same binary through the dev host instead: the gain
 goes through a plugin format, as a host meets it, in process. In VST3 it is
 the exporter's own COM interfaces, ticked by the exporter's timer, with its

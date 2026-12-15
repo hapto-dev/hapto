@@ -1563,6 +1563,15 @@ saved block when winit's event loop ends, instead of after `run_app` returns,
 because on macOS the app menu's Quit ends the process before `run_app` returns
 (D120).
 
+On 2026-12-14 the keyboard came, so that an instrument sounds on a computer with
+no MIDI device. One owner chose a window of its own that is a page, under `cargo
+hapto dev` alone, over a strip docked in the plugin's window. The implementer's
+choices, to confirm: one mechanism in the app's player serves the app and the
+dev host. The keyboard lights keys from note-ons and note-offs, with no pedal
+rules. A close is a mark in the dev session that the command removes at each
+run. The command turns the feature on for every plugin. A plugin that takes MIDI
+for learn alone, as the example gain does, gets the keyboard too.
+
 ### D111. The dev host
 
 [The decision](decisions.md#d111-the-dev-host)
