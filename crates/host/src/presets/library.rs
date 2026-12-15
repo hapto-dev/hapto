@@ -127,10 +127,11 @@ impl Participant for Marked {
         self.saved.marks().get().section()
     }
 
-    fn apply(&mut self, section: Option<&Section>) -> Result<(), ApplyError> {
-        // A load set the marks already, from the same section. Set again,
-        // because a restore that a host makes holds no other copy.
-        self.saved.marks().set(Mark::read(section));
+    /// Takes a new baseline at the next tick. The load that stored the
+    /// section set the marks from it already, and a save of the user's
+    /// preset since may have set them again, which the capture after this
+    /// apply keeps.
+    fn apply(&mut self, _section: Option<&Section>) -> Result<(), ApplyError> {
         self.rebase.set(true);
         Ok(())
     }

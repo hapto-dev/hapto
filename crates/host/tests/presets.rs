@@ -3,7 +3,8 @@
 //! loads through the plugin's migration, a preset keeps the bypass, MIDI
 //! learn and the keys the plugin names, a change marks the current preset
 //! modified, the current preset saves with the block and comes back with a
-//! host's load, and the user's presets save, list, load, rename and delete in
+//! host's load, a save right after a load stays current, and the user's
+//! presets save, list, load, rename and delete in
 //! a folder of their own. `check_presets` passes good presets and names a bad
 //! one, and a plugin without presets refuses every request.
 
@@ -414,6 +415,21 @@ fn a_user_preset_saves_lists_loads_renames_and_deletes() {
     assert_eq!(rig.library.user(), ["LEAD"]);
     let gone = rig.library.load(&user("another"));
     assert!(matches!(gone, Err(PresetError::NotFound(_))), "{gone:?}");
+}
+
+#[test]
+fn a_save_right_after_a_load_stays_current_once_the_load_applies() {
+    let rig = Rig::new();
+    rig.library.load(&factory("Bright")).expect("loaded");
+    rig.library.save("Mine").expect("saved");
+    rig.driver.tick();
+    rig.driver.tick();
+    let current = rig.current().expect("current");
+    assert_eq!((current.preset, current.modified), (user("Mine"), false));
+    assert_eq!(
+        rig.saved()["extra"]["haptoPreset"]["preset"],
+        json!({"user": "Mine"})
+    );
 }
 
 #[test]
