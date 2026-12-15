@@ -10149,6 +10149,9 @@ was, so the example gain has no new code.
   there is never released, and an endpoint that something still holds stays
   in other apps' lists. The app makes the endpoint, reads which blocks it
   holds, turns it off and releases it inside pools of its own.
+- **Dropping it on macOS.** When the endpoint drops, the app turns it off,
+  disposes its source and destination with `MIDIEndpointDispose`, and then
+  releases it. macOS 26.3 removes the endpoint on the release alone.
 - **Elsewhere.** On Linux, on Windows without Windows MIDI Services and on
   macOS before 15, `VirtualEndpoint::new` returns an `EndpointError`. The app
   says why in a line and runs without the endpoint.
@@ -10194,7 +10197,10 @@ failed without an error, while the endpoint holds the blocks, and CoreMIDI's
 manager lists them once the endpoint is on. With that registration counted
 as done, the endpoint is made there, and the tests of discovery, the stream
 configuration, notes both ways, the taken id, the second input and an output
-that closes after the endpoint drops pass. The MIDI probe offers one.
+that closes after the endpoint drops pass. With autorelease pools too, the
+two tests that wait for a dropped endpoint to go found it still listed there,
+as a source and a destination and in the manager, though turning it off
+returned no error. The MIDI probe offers one.
 
 Open: the plugin's Reply to Discovery names no function block (D24), though
 the endpoint declares one. MIDI-CI asks a device with function blocks to name
@@ -10211,16 +10217,16 @@ while macOS 26.3 lists the declared one, so a DAW that reads the manager on
 macOS 15 sees no direction. The app's own replies to a Function Block
 Discovery still declare the right direction to an app that asks over UMP.
 
-Open: on CI's macOS 15 runner, the endpoint stayed in other apps' lists and
-in CoreMIDI's manager after the app turned it off and released it, while
-macOS 26.3 removes it. There the app had read which blocks the endpoint
-holds, which only macOS 15's registration needs, with no autorelease pool on
-the main thread. A block's `UMPEndpoint` may return the endpoint
-autoreleased, which would keep it alive. Whether the pools remove it on
-macOS 15 is unverified until CI runs the tests there. A test that waits in
-vain for it to go says what turning it off returned, whether its source and
-destination are still CoreMIDI's objects and listed, and whether the manager
-still lists it and says it is on.
+Open: on macOS 15, a dropped endpoint can stay listed, as a source and a
+destination of CoreMIDI's and in its manager, until the app quits, which
+removes its client's objects. Whether disposing its source and destination
+removes it there is unverified until CI runs the tests. This matters only
+within one process, because on macOS the app never makes its endpoint again,
+since `is_gone` is always false there, and each copy of the app is a process
+of its own. A test that waits in vain for a dropped endpoint to go says what
+turning it off and disposing its source and destination returned, whether
+they are still CoreMIDI's objects and listed, and whether the manager still
+lists it.
 
 Open: two copies of the app that start at the same moment on Windows can both
 find an id free. The service then refuses the second, and that process makes
@@ -10287,9 +10293,17 @@ To confirm, the choices made in the implementation beyond the owners':
   CoreMIDI's function blocks on such a system, while the app's replies over
   UMP still declare them
 - the endpoint made, checked, turned off and released inside autorelease
-  pools. The alternative was disposing its source and destination with
-  `MIDIEndpointDispose`, which Apple documents for an app's own virtual
-  source or destination but not for a UMP endpoint's
+  pools, though they didn't change what macOS 15 keeps. The alternative was
+  no pools, which leaves what CoreMIDI autoreleases on such a main thread
+  unreleased
+- the endpoint's source and destination disposed with `MIDIEndpointDispose`
+  after it is turned off, on every version of macOS. Apple documents that
+  call for an app's own virtual source or destination, not for a UMP
+  endpoint's. The alternative was leaving them to the endpoint's release,
+  which removes them on macOS 26.3
+- on macOS 15 alone, the tests that wait for a dropped endpoint to go accept
+  that it stays, with a line that says what is left of it. The alternative
+  was failing them
 - the tests that make an endpoint on CoreMIDI in a test binary of their own,
   which runs them on the main thread through `libtest-mimic`, as hapto-host's
   Audio Units view tests run, while the tests that make none stay in the

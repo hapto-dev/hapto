@@ -334,7 +334,10 @@ impl Error for EndpointError {}
 ///
 /// The endpoint goes when this drops, when the app ends, and when the
 /// system's MIDI service restarts. [`is_gone`](Self::is_gone) says when the
-/// service removed it, and then a new one can be made in its place.
+/// service removed it, and then a new one can be made in its place. On macOS
+/// 15, CoreMIDI may keep listing a dropped endpoint until the app quits,
+/// which matters only within one process, because on macOS the app never
+/// makes its endpoint again and each copy of the app is a process of its own.
 ///
 /// Thread: main. It stays on the thread that made it.
 ///
@@ -457,12 +460,12 @@ impl VirtualEndpoint {
         self.endpoint.holds_blocks(blocks)
     }
 
-    /// Turns the endpoint off and releases it, as dropping it does, and
-    /// returns why CoreMIDI refused to turn it off if it did, so that a test
-    /// can say why an endpoint stays in other apps' lists.
+    /// Drops the endpoint, and returns what turning it off and disposing
+    /// its source and destination returned, so that a test can say why an
+    /// endpoint stays in other apps' lists.
     #[doc(hidden)]
     #[cfg(all(target_os = "macos", hapto_backend))]
-    pub fn drop_for_tests(self) -> Result<(), String> {
+    pub fn drop_for_tests(self) -> String {
         self.endpoint.drop_saying()
     }
 }

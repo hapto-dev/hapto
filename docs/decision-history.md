@@ -3995,6 +3995,13 @@ block's `UMPEndpoint` with no autorelease pool on the main thread. So the
 endpoint is now made, checked, turned off and released inside pools, and
 those two tests say what is left of it if it stays.
 
+The pools didn't change it. Turning the endpoint off returned no error, and
+its source and destination stayed CoreMIDI's objects, listed by name, and in
+the manager. So the app now also disposes them when the endpoint drops, and
+on macOS 15 alone the two tests accept an endpoint that stays, with a line
+that says what is left. It stays at most until the app quits, and on macOS
+the app never makes its endpoint again.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

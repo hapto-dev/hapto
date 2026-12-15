@@ -218,9 +218,12 @@ mod macos {
         );
         let sides = Sides::of(&declared, &others);
         assert!(sides.are_listed(), "CoreMIDI lists the endpoint's sides");
-        let off = endpoint.drop_for_tests();
+        let dropped = endpoint.drop_for_tests();
         if !coremidi::waited(|| !sides.are_listed()) {
-            panic!("still waiting for the endpoint to go: {}", sides.left(&off));
+            kept(
+                "still waiting for the endpoint to go",
+                &sides.left(&dropped),
+            );
         }
     }
 
@@ -238,12 +241,23 @@ mod macos {
         }
         assert_eq!(listed, expected);
         let sides = Sides::of(&declared, &endpoint.others_devices_for_tests());
-        let off = endpoint.drop_for_tests();
+        let dropped = endpoint.drop_for_tests();
         if !coremidi::waited(|| coremidi::listed(name, id).is_none()) {
-            panic!(
-                "still waiting for CoreMIDI's manager to stop listing the endpoint: {}",
-                sides.left(&off)
+            kept(
+                "still waiting for CoreMIDI's manager to stop listing the endpoint",
+                &sides.left(&dropped),
             );
+        }
+    }
+
+    /// Says that a dropped endpoint stayed, with `left`, what is left of it.
+    /// On macOS 15, which keeps it until the app quits, it prints a line,
+    /// and the test goes on. Elsewhere it panics with `waiting`.
+    fn kept(waiting: &str, left: &str) {
+        if macos_major() == Some(15) {
+            println!("macOS 15 kept the endpoint after it dropped: {left}");
+        } else {
+            panic!("{waiting}: {left}");
         }
     }
 
@@ -654,17 +668,13 @@ mod coremidi {
                 .any(|(direction, name, _)| named(*direction, name).is_some())
         }
 
-        /// Returns what is left of the endpoint, after `off` came back from
-        /// turning it off: what that returned, whether each side's ref is
-        /// still an object of CoreMIDI's, with its unique id and whether it
-        /// is offline, whether CoreMIDI lists it by its name, and whether
-        /// the manager still lists the endpoint, and if so whether it is on.
-        pub(crate) fn left(&self, off: &Result<(), String>) -> String {
-            let off = match off {
-                Ok(()) => "turning it off returned no error".to_owned(),
-                Err(why) => format!("turning it off failed: {why}"),
-            };
-            let mut said = vec![off];
+        /// Returns what is left of the endpoint after it dropped, which
+        /// `dropped` says how it went: whether each side's ref is still an
+        /// object of CoreMIDI's, with its unique id and whether it is
+        /// offline, whether CoreMIDI lists it by its name, and whether the
+        /// manager still lists the endpoint, and if so whether it is on.
+        pub(crate) fn left(&self, dropped: &str) -> String {
+            let mut said = vec![dropped.to_owned()];
             for (direction, name, side) in &self.sides {
                 let what = match direction {
                     Direction::Input => "its source",

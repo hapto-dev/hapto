@@ -25,6 +25,11 @@
 //! and an endpoint that something still holds stays in other apps' lists. So
 //! the endpoint is made, checked, turned off and released inside pools of
 //! its own.
+//!
+//! macOS 15 kept the endpoint's source and destination, and its place in the
+//! manager's list, after the endpoint was turned off and released, until
+//! the app quit. So when the endpoint drops, the app also disposes its
+//! source and destination after it turns it off.
 
 #[cfg(test)]
 mod tests;
@@ -40,10 +45,10 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyClass;
 use objc2::{AllocAnyThread, MainThreadMarker, msg_send};
 use objc2_core_midi::{
-    MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel, MIDIEventList,
-    MIDIProtocolID, MIDIReceivedEventList, MIDITimeStamp, MIDIUMPFunctionBlockDirection,
-    MIDIUMPFunctionBlockMIDI1Info, MIDIUMPFunctionBlockUIHint, MIDIUMPMutableEndpoint,
-    MIDIUMPMutableFunctionBlock,
+    MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel, MIDIEndpointDispose,
+    MIDIEventList, MIDIProtocolID, MIDIReceivedEventList, MIDITimeStamp,
+    MIDIUMPFunctionBlockDirection, MIDIUMPFunctionBlockMIDI1Info, MIDIUMPFunctionBlockUIHint,
+    MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock,
 };
 use objc2_foundation::{NSArray, NSError, NSString};
 
@@ -299,23 +304,40 @@ impl Endpoint {
 
 impl Endpoint {
     /// Turns the endpoint off, which takes it from CoreMIDI's list of UMP
-    /// endpoints, once, and returns why CoreMIDI refused if it did.
-    fn turn_off(&self) -> Result<(), String> {
+    /// endpoints, then disposes its source and destination, once, and
+    /// returns what each step returned.
+    fn take_down(&self) -> String {
         if self.shared.dropped.swap(true, Ordering::AcqRel) {
-            return Ok(());
+            return "the endpoint was taken down before".to_owned();
         }
         autoreleasepool(|_| {
             // SAFETY: the endpoint is the app's own, made on this thread.
-            unsafe { self.endpoint.setEnabled_error(false) }.map_err(|error| {
-                format!("CoreMIDI didn't turn the endpoint off{}", why(Some(&error)))
-            })
+            let off = match unsafe { self.endpoint.setEnabled_error(false) } {
+                Ok(()) => "turning it off returned no error".to_owned(),
+                Err(error) => format!("CoreMIDI didn't turn the endpoint off{}", why(Some(&error))),
+            };
+            let source = self.shared.source.load(Ordering::Acquire);
+            let destination = self.shared.destination.load(Ordering::Acquire);
+            // SAFETY: each ref is the endpoint's own, and CoreMIDI returns an
+            // error for one that it has disposed of already, or that isn't
+            // the app's to dispose of.
+            let (source, destination) = unsafe {
+                (
+                    MIDIEndpointDispose(source),
+                    MIDIEndpointDispose(destination),
+                )
+            };
+            format!(
+                "{off}, disposing its source returned {source}, and disposing its destination \
+                 returned {destination}"
+            )
         })
     }
 
-    /// Turns the endpoint off and releases it, as dropping it does, and
-    /// returns why CoreMIDI refused to turn it off if it did.
-    pub(crate) fn drop_saying(self) -> Result<(), String> {
-        let said = self.turn_off();
+    /// Takes the endpoint down and releases it, as dropping it does, and
+    /// returns what each step of taking it down returned.
+    pub(crate) fn drop_saying(self) -> String {
+        let said = self.take_down();
         drop(self);
         said
     }
@@ -323,7 +345,7 @@ impl Endpoint {
 
 impl Drop for Endpoint {
     fn drop(&mut self) {
-        let _ = self.turn_off();
+        self.take_down();
         autoreleasepool(|_| {
             // SAFETY: nothing reads the field after this, which drops it.
             unsafe { ManuallyDrop::drop(&mut self.endpoint) };
