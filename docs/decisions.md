@@ -6505,8 +6505,9 @@ or with nothing when that one isn't listed. Miri can't call into CoreMIDI, so
 macOS has no backend under Miri.
 
 The app's own UMP endpoint (D158) is a `MIDIUMPMutableEndpoint` on macOS 15
-and later. The list leaves out its source and destination, and an output on
-it sends MIDI 2.0 as the plugin sent it, each message on its group.
+and later, made on the main thread alone, as Apple asks. The list leaves out
+its source and destination, and an output on it sends MIDI 2.0 as the plugin
+sent it, each message on its group.
 
 Open: MIDI 2.0 out, as on Linux. A MIDI 2.0 device takes the writer's MIDI 1.0,
 which CoreMIDI upgrades by its own rules.
@@ -10130,7 +10131,13 @@ was, so the example gain has no new code.
   that Apple publishes says that CoreMIDI replies to UMP Stream messages for an
   app's endpoint, so the app replies to each one that reaches the endpoint's
   destination. What the app sends goes out on the endpoint's source, MIDI 2.0
-  as the plugin sent it, each message on its group.
+  as the plugin sent it, each message on its group. Apple asks for every call
+  to the endpoint to be made on the main thread, and macOS 15 refuses the
+  endpoint's function blocks on another thread, so `VirtualEndpoint::new`
+  refuses to make it on another thread and says why. The standalone app makes
+  it, and makes it again, on the main thread, where its event loop runs. The
+  app turns the endpoint off before it releases it, though on macOS 26.3 the
+  release alone removes it from other apps' lists too.
 - **Elsewhere.** On Linux, on Windows without Windows MIDI Services and on
   macOS before 15, `VirtualEndpoint::new` returns an `EndpointError`. The app
   says why in a line and runs without the endpoint.
@@ -10166,28 +10173,29 @@ was, so the example gain has no new code.
 Built so far: the endpoint on Windows MIDI Services, which the test guest runs
 through `scripts/run-midi-services-tests.sh`, a MIDI-CI Discovery and a
 Profile Inquiry through it to a plugin's responder among them, and on CoreMIDI,
-whose tests pass on a Mac with macOS 26.3. The MIDI probe offers one.
+whose tests pass on a Mac with macOS 26.3. There, another app hears one reply
+to each discovery, so CoreMIDI sends none of its own, and the endpoint's
+source and destination go when it drops. The tests that make an endpoint on
+CoreMIDI run on the main thread, in a test binary without libtest's harness.
+The MIDI probe offers one.
 
 Open: the plugin's Reply to Discovery names no function block (D24), though
 the endpoint declares one. MIDI-CI asks a device with function blocks to name
 the one that replies.
 
 Open: on macOS, CoreMIDI's function block takes no MIDI-CI version, so the
-blocks declare none whatever `FunctionBlock::midi_ci_version` says. Whether
-CoreMIDI replies to UMP Stream messages itself, and whether releasing the
-endpoint removes its source and destination at once, is unverified. CI's test
-fails if another app hears two replies to one discovery.
+blocks declare none whatever `FunctionBlock::midi_ci_version` says.
 
 Open: on macOS, the app checks only its own endpoints for a product instance
 id that is taken, so two copies of the app declare the same id there.
 
-Open: on CI's macOS 15 runner, CoreMIDI refused the endpoint in every unit
-test, while on macOS 26.3 it makes it on any thread. The error now carries
-CoreMIDI's reason, which a run on macOS 15 has yet to show.
-
-Open: whether releasing an endpoint that is on removes it from other apps'
-lists without the call that turns it off first. The test binary without
-libtest's harness prints what it finds.
+Open: on CI's macOS 15 runner, CoreMIDI refused to register the endpoint's
+function blocks on libtest's threads and gave no reason, while macOS 26.3
+takes them on any thread. Whether macOS 15 makes the endpoint on the main
+thread is unverified until CI runs the test binary there. It prints whether
+the endpoint is made on another thread, on the main thread with no block and
+on the main thread with two, with the reason for each refusal, before any
+test.
 
 Open: two copies of the app that start at the same moment on Windows can both
 find an id free. The service then refuses the second, and that process makes
@@ -10240,9 +10248,19 @@ To confirm, the choices made in the implementation beyond the owners':
   kernel 6.5 and alsa-lib 1.2.10 on
 - `EndpointError::Refused` carrying a sentence that names the step that the
   system refused and its reason, such as an `NSError`'s description, code and
-  domain, which the app prints in its line. The alternatives were a struct
-  with the step and the system's code apart, which a program could match on,
-  and an enum of the steps, which differ from one system to another
+  domain, which the app prints in its line, or that the system gave no reason.
+  The alternatives were a struct with the step and the system's code apart,
+  which a program could match on, and an enum of the steps, which differ from
+  one system to another
+- on macOS, the endpoint made on the main thread alone, with a refusal that
+  says so on another thread. The alternative was sending the calls to the main
+  thread's queue and waiting for them, which never returns while the main
+  thread waits on the caller, as libtest's does, or doesn't run its run loop
+- the tests that make an endpoint on CoreMIDI in a test binary of their own,
+  which runs them on the main thread through `libtest-mimic`, as hapto-host's
+  Audio Units view tests run, while the tests that make none stay in the
+  library. The alternative was one test thread that hands each call to the
+  main thread, which libtest's main thread doesn't serve
 
 **Alternatives.** The endpoint could have been an API apart from `Inputs` and
 `Outputs`, with its own reader and writer, but then the app's routes, slots

@@ -3965,6 +3965,16 @@ error now names the step and carries CoreMIDI's reason, a choice to confirm,
 and a test binary without libtest's harness makes the endpoint on the main
 thread, as Apple asks, to tell whether libtest's threads are the cause.
 
+On a Mac with macOS 26.3 every test passed, on libtest's threads too, and
+releasing an endpoint that was on removed it from other apps' lists without
+the call that turns it off, which the app still makes. CI's next run on macOS
+15 gave the reason: CoreMIDI refused to register the function blocks on a
+test's thread and gave no error with it. So on macOS the endpoint is made on
+the main thread alone, as Apple asks, and a call on another thread returns a
+refusal that says so. Every test that makes an endpoint on CoreMIDI moved into
+the test binary, which runs them on the main thread, and the library's tests
+of the endpoint make none.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

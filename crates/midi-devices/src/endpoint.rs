@@ -379,13 +379,21 @@ impl VirtualEndpoint {
     /// Makes the endpoint that `info` declares, which other apps can open once
     /// this returns.
     ///
+    /// On macOS it must be called on the process's main thread, because
+    /// Apple asks for every call to CoreMIDI's UMP endpoint to be made there,
+    /// and macOS 15 refuses the endpoint's function blocks on another thread.
+    /// A test that makes an endpoint runs without libtest's harness, which
+    /// runs each test on a thread of its own.
+    ///
     /// Thread: main.
     ///
     /// # Errors
     ///
     /// Returns why the endpoint wasn't made, such as
     /// [`EndpointError::Taken`] when another endpoint has the product
-    /// instance id, as a second copy of the app would.
+    /// instance id, as a second copy of the app would. On macOS, a call on
+    /// any thread but the main one returns [`EndpointError::Refused`], with a
+    /// reason that says so.
     pub fn new(info: EndpointInfo) -> Result<VirtualEndpoint, EndpointError> {
         info.check()?;
         let endpoint = backend::OwnEndpoint::new(&info)?;

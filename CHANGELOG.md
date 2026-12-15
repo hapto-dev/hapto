@@ -481,7 +481,9 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto-midi-devices`' `VirtualEndpoint` makes the app's own UMP endpoint
   from an `EndpointInfo`, with its `FunctionBlock`s, and returns an
   `EndpointError` where it can't. Its input and output open as a device's do,
-  it replies to UMP Stream messages, and every list leaves it out.
+  it replies to UMP Stream messages, and every list leaves it out. On macOS it
+  is made on the main thread alone, and a call on another thread returns an
+  error that says so.
 - `hapto_midi::Poly::tracker` lends the `NoteTracker` that follows the voices'
   notes, to read. `Poly::notes` lists a note through its release, so a page's
   keyboard lit from it kept a key lit after it came up. A plugin now reads

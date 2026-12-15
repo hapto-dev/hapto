@@ -201,8 +201,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   in `endpoint.rs`, which hands its input and output to the inputs and
   outputs, and its replies to UMP Stream messages are built once in
   `endpoint/stream.rs`. Windows MIDI Services makes it as a virtual device
-  (`midi_services/own.rs`), and CoreMIDI as a UMP endpoint
-  (`coremidi/own.rs`).
+  (`midi_services/own.rs`), and CoreMIDI as a UMP endpoint, on the main
+  thread alone (`coremidi/own.rs`).
 - `crates/standalone`: `hapto-standalone`, the plugin as an app of its own, on
   Windows, Linux and macOS: the standalone exporter's instance, its editor in a
   winit window, and a test signal through it to the system's audio output

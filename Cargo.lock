@@ -1390,6 +1390,7 @@ dependencies = [
  "hapto-testkit",
  "hapto-ump",
  "libc",
+ "libtest-mimic",
  "loom",
  "objc2 0.6.5",
  "objc2-core-foundation",

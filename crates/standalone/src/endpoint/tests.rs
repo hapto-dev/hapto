@@ -257,8 +257,9 @@ fn the_offer_says_whether_this_system_made_the_endpoint() {
 
     let info = Endpoint::new().info::<Replying>("Hapto Endpoint Test");
     let (offer, line) = Offer::new("Test", info, false);
-    // CI's macOS runner may make it, and Windows without Windows MIDI
-    // Services and Linux can't, which the line says.
+    // A test runs on a thread of its own, where macOS refuses the endpoint,
+    // and Windows without Windows MIDI Services and Linux can't make it,
+    // which the line says.
     if offer.devices().is_empty() {
         assert!(
             line.starts_with("Test: offers no MIDI 2.0 endpoint, because "),

@@ -1,29 +1,50 @@
-//! Makes the app's own UMP endpoint on the main thread, where Apple asks for
-//! every call to CoreMIDI's `MIDIUMPMutableEndpoint` to be made, as the
-//! standalone app makes it. It runs on macOS 15 and later, which CI's runner
-//! has, and does nothing elsewhere.
+//! Tests the app's own UMP endpoint against CoreMIDI, on macOS 15 and later,
+//! which CI's runner has. On an older macOS every test is ignored, and
+//! elsewhere there is none.
 //!
-//! It is a binary of its own without libtest's harness, because libtest runs
-//! each test on a thread of its own, and because CoreMIDI's list of UMP
-//! endpoints may follow changes through the main thread's run loop, which it
-//! runs while it waits. It checks that:
-//! - the endpoint is made on the main thread, and it prints whether it is made
-//!   on another thread and with no function block, with CoreMIDI's reason for
-//!   each refusal;
+//! Apple asks for every call to CoreMIDI's `MIDIUMPMutableEndpoint` to be
+//! made on the main thread, and macOS 15 refuses the endpoint's function
+//! blocks on another thread. libtest runs each test on a thread of its own,
+//! so the file runs its tests itself, through `libtest-mimic`, one at a time
+//! on the main thread, and runs the main thread's run loop while a test
+//! waits. Before any test, it prints whether the endpoint is made off the
+//! main thread, on it with no function block, and on it with two blocks,
+//! with the reason for each refusal.
+//!
+//! A CoreMIDI client of the test's own stands in for another app, such as a
+//! DAW, on the endpoint's source and destination. The tests check that:
+//! - the endpoint is refused off the main thread, with a reason that says so;
+//! - the app's list leaves the endpoint out, another app's list holds it, and
+//!   it goes when it drops;
 //! - CoreMIDI's `MIDIUMPEndpointManager`, which a DAW on macOS reads, lists
-//!   the endpoint's name, product instance id, device identity, protocol and
-//!   static function blocks, each with its name, direction and groups, as the
-//!   `EndpointInfo` declares them;
-//! - notes go both ways between the endpoint and another app's ports, through
-//!   the crate's public API;
-//! - the manager no longer lists the endpoint once it drops.
+//!   its name, product instance id, identity, protocol and static blocks,
+//!   each with its name, direction and groups, as the `EndpointInfo`
+//!   declares them, and stops listing it when it drops;
+//! - another app discovers its name, product instance id, identity and
+//!   blocks, once each, so a reply of CoreMIDI's own would show as a second
+//!   one;
+//! - a Stream Configuration Request gets one notification;
+//! - notes sent to the endpoint reach the app's input, with no UMP Stream
+//!   message among them, and what the app sends reaches the other app as
+//!   MIDI 2.0 on its group;
+//! - notes go both ways between the endpoint and another app's ports that
+//!   the crate opens;
+//! - a second endpoint with a product instance id that one has is refused;
+//! - a second input on the endpoint is refused, and the first still reads;
+//! - once the endpoint drops, an output open on it closes at its tick, and
+//!   its devices don't open.
 //!
-//! Last, it prints whether releasing a mutable endpoint without turning it
-//! off removes it from the manager's list too.
+//! An ignored test prints whether releasing an endpoint that is on removes
+//! it from the manager's list without the call that turns it off.
 
-fn main() {
+fn main() -> std::process::ExitCode {
+    let mut arguments = libtest_mimic::Arguments::from_args();
+    arguments.test_threads = Some(1);
     #[cfg(target_os = "macos")]
-    macos::run();
+    let trials = macos::trials(arguments.list || macos::diagnose());
+    #[cfg(not(target_os = "macos"))]
+    let trials = Vec::new();
+    libtest_mimic::run(&arguments, trials).exit_code()
 }
 
 #[cfg(target_os = "macos")]
@@ -31,24 +52,100 @@ mod macos {
     use std::time::Duration;
 
     use hapto_midi_devices::{
-        BlockDirection, Device, Direction, EndpointError, EndpointInfo, Event, EventList,
-        FunctionBlock, Identity, InputsReader, Instant, VirtualEndpoint, inputs, outputs,
+        BlockDirection, Device, Devices, Direction, EndpointError, EndpointInfo, Event, EventList,
+        FunctionBlock, Identity, InputsReader, Instant, OpenError, VirtualEndpoint, inputs,
+        outputs,
     };
+    use libtest_mimic::Trial;
 
-    use super::listed::{self, Listed};
+    use super::coremidi::{self, Block, Listed, Peer};
 
-    /// Returns an endpoint named `name` whose product instance id is `id`,
-    /// with a block on group 1 and, if `blocks`, one that sends on group 3.
-    fn info(name: &str, id: &str, blocks: bool) -> EndpointInfo {
-        let identity = Identity {
+    /// Each test, by its name.
+    macro_rules! trial {
+        ($test:ident) => {
+            Trial::test(stringify!($test), || {
+                $test();
+                Ok(())
+            })
+        };
+    }
+
+    /// Returns every test, in the order they run, each ignored unless
+    /// `runs`.
+    pub(crate) fn trials(runs: bool) -> Vec<Trial> {
+        let trials = vec![
+            trial!(the_endpoint_is_refused_off_the_main_thread_with_a_reason_that_says_so),
+            trial!(the_list_leaves_the_endpoint_out_and_another_apps_holds_it_until_it_drops),
+            trial!(coremidis_manager_lists_the_endpoint_as_it_declares_itself_until_it_drops),
+            trial!(another_app_discovers_the_endpoint_as_it_declares_itself_once),
+            trial!(a_stream_configuration_request_gets_one_notification),
+            trial!(notes_reach_the_apps_input_and_what_the_app_sends_reaches_the_other_app),
+            trial!(notes_go_both_ways_with_another_apps_ports_that_the_crate_opens),
+            trial!(a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused),
+            trial!(a_second_input_on_the_endpoint_is_refused_and_the_first_still_reads),
+            trial!(once_the_endpoint_drops_an_output_on_it_closes_and_its_devices_dont_open),
+        ];
+        let probe = trial!(releasing_an_endpoint_that_is_on_removes_it_from_the_managers_list)
+            .with_ignored_flag(true);
+        trials
+            .into_iter()
+            .map(|trial| trial.with_ignored_flag(!runs))
+            .chain([probe])
+            .collect()
+    }
+
+    /// Prints whether the endpoint is made off the main thread, on it with
+    /// no block, and on it with two blocks, with the reason for each
+    /// refusal, before any test, so a refusal shows whichever test fails.
+    /// Returns whether this macOS has UMP endpoints.
+    pub(crate) fn diagnose() -> bool {
+        let off = std::thread::spawn(|| {
+            let made = VirtualEndpoint::new(info("Hapto Own Off Main", "hapto-own-off-main"));
+            said("off the main thread", &made)
+        })
+        .join()
+        .expect("the thread ends");
+        println!("{off}");
+        let bare = VirtualEndpoint::new(EndpointInfo::new(
+            "Hapto Own Bare",
+            "hapto-own-bare",
+            identity(),
+        ));
+        println!("{}", said("on the main thread with no block", &bare));
+        drop(bare);
+        let full = VirtualEndpoint::new(info("Hapto Own Full", "hapto-own-full"));
+        println!("{}", said("on the main thread with two blocks", &full));
+        let has_endpoints = !matches!(full, Err(EndpointError::OldMacOs));
+        drop(full);
+        if !has_endpoints {
+            println!("this macOS has no UMP endpoint, so every test is ignored");
+        }
+        has_endpoints
+    }
+
+    /// Returns a line that says whether `made` made the endpoint, or why not.
+    fn said(how: &str, made: &Result<VirtualEndpoint, EndpointError>) -> String {
+        match made {
+            Ok(_) => format!("{how}: made"),
+            Err(why) => format!("{how}: not made, because {why}"),
+        }
+    }
+
+    /// The identity that the tests' endpoints declare.
+    fn identity() -> Identity {
+        Identity {
             manufacturer: [0x7D, 0, 0],
             family: 0x48,
             model: 2,
             revision: [0, 1, 2, 3],
-        };
-        let info = EndpointInfo::new(name, id, identity);
-        if blocks {
-            info.with_block(FunctionBlock::new(
+        }
+    }
+
+    /// Returns an endpoint named `name` whose product instance id is `id`,
+    /// with a block on group 1 and one that sends on group 3.
+    fn info(name: &str, id: &str) -> EndpointInfo {
+        EndpointInfo::new(name, id, identity())
+            .with_block(FunctionBlock::new(
                 "Synth",
                 0,
                 1,
@@ -60,17 +157,72 @@ mod macos {
                 1,
                 BlockDirection::Output,
             ))
-        } else {
-            info
+    }
+
+    /// Makes the endpoint that `info` declares, and panics with the whole
+    /// reason if it is refused.
+    fn made(info: EndpointInfo) -> VirtualEndpoint {
+        VirtualEndpoint::new(info)
+            .unwrap_or_else(|why| panic!("macOS 15 makes the endpoint on the main thread: {why}"))
+    }
+
+    /// Returns the MIDI read into blocks of 512 frames, once `done` accepts
+    /// it, running the main thread's run loop meanwhile.
+    fn read_until(reader: &mut InputsReader, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
+        let mut read = Vec::new();
+        coremidi::pump_until("the input to read it", || {
+            let mut block = EventList::with_capacity(1024);
+            reader.read(Instant::now(), 512, &mut block);
+            read.extend_from_slice(block.as_slice());
+            done(&read)
+        });
+        read
+    }
+
+    fn the_endpoint_is_refused_off_the_main_thread_with_a_reason_that_says_so() {
+        let made = std::thread::spawn(|| {
+            VirtualEndpoint::new(info("Hapto Own Off Main", "hapto-own-off-main")).err()
+        })
+        .join()
+        .expect("the thread ends");
+        match made {
+            Some(EndpointError::Refused(why)) => assert!(why.contains("main thread"), "{why}"),
+            other => panic!("the endpoint is refused off the main thread: {other:?}"),
         }
     }
 
-    /// Returns a line that says whether `made` made the endpoint, or why not.
-    fn said(how: &str, made: &Result<VirtualEndpoint, EndpointError>) -> String {
-        match made {
-            Ok(_) => format!("{how}: made"),
-            Err(why) => format!("{how}: not made, because {why}"),
-        }
+    fn the_list_leaves_the_endpoint_out_and_another_apps_holds_it_until_it_drops() {
+        let endpoint = made(info("Hapto Own Listed", "hapto-own-listed"));
+        let others = endpoint.others_devices_for_tests();
+        let directions: Vec<Direction> = others.iter().map(Device::direction).collect();
+        assert_eq!(directions, [Direction::Input, Direction::Output]);
+        assert!(
+            Devices::new()
+                .all()
+                .iter()
+                .all(|device| !others.contains(device)),
+            "the app's own list"
+        );
+        drop(endpoint);
+        coremidi::pump_until("the endpoint to go", || {
+            others
+                .iter()
+                .all(|device| coremidi::named(device.direction(), device.name()).is_none())
+        });
+    }
+
+    fn coremidis_manager_lists_the_endpoint_as_it_declares_itself_until_it_drops() {
+        let declared = info("Hapto Own Manager", "hapto-own-manager");
+        let endpoint = made(declared.clone());
+        let (name, id) = (&declared.name, &declared.product_instance_id);
+        coremidi::pump_until("CoreMIDI's manager to list the endpoint", || {
+            coremidi::listed(name, id).is_some()
+        });
+        assert_eq!(coremidi::listed(name, id), Some(expected(&declared)));
+        drop(endpoint);
+        coremidi::pump_until("CoreMIDI's manager to stop listing the endpoint", || {
+            coremidi::listed(name, id).is_none()
+        });
     }
 
     /// Returns what CoreMIDI's manager should list for the endpoint that
@@ -89,13 +241,9 @@ mod macos {
             blocks: info
                 .blocks
                 .iter()
-                .map(|block| listed::Block {
+                .map(|block| Block {
                     name: block.name.clone(),
-                    direction: match block.direction {
-                        BlockDirection::Input => 1,
-                        BlockDirection::Output => 2,
-                        BlockDirection::Bidirectional => 3,
-                    },
+                    direction: direction(block.direction),
                     first_group: block.first_group,
                     groups: block.groups,
                     enabled: true,
@@ -104,83 +252,148 @@ mod macos {
         }
     }
 
-    /// Runs the main thread's run loop until `done` accepts, for at most
-    /// `limit`, and returns whether it accepted.
-    fn pump_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
-        let start = std::time::Instant::now();
-        while !done() {
-            if start.elapsed() > limit {
-                return false;
-            }
-            listed::run_loop(Duration::from_millis(20));
+    /// Returns the number that UMP and CoreMIDI give `direction`: 1 for
+    /// input, 2 for output and 3 for both.
+    fn direction(direction: BlockDirection) -> u8 {
+        match direction {
+            BlockDirection::Input => 1,
+            BlockDirection::Output => 2,
+            BlockDirection::Bidirectional => 3,
         }
-        true
     }
 
-    /// Returns the MIDI read into blocks of 512 frames, once `done` accepts
-    /// it, running the main thread's run loop meanwhile.
-    fn read_until(reader: &mut InputsReader, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
-        let mut read = Vec::new();
-        let came = pump_until(Duration::from_secs(10), || {
-            let mut block = EventList::with_capacity(1024);
-            reader.read(Instant::now(), 512, &mut block);
-            read.extend_from_slice(block.as_slice());
-            done(&read)
-        });
-        assert!(came, "the input read nothing that it waited for: {read:?}");
-        read
+    fn another_app_discovers_the_endpoint_as_it_declares_itself_once() {
+        let declared = info("Hapto Own Discovery", "hapto-own-discovery");
+        let endpoint = made(declared.clone());
+        let peer = Peer::new(&endpoint);
+        // An Endpoint Discovery that asks for every notification.
+        peer.send(&[0xF000_0101, 0x1F, 0, 0]);
+        let expected = endpoint_notifications(&declared);
+        assert_eq!(peer.heard(|heard| heard.len() >= expected.len()), expected);
+        // A Function Block Discovery that asks for each block's info and name.
+        peer.send(&[0xF010_FF03, 0, 0, 0]);
+        let expected = block_notifications(&declared);
+        assert_eq!(peer.heard(|heard| heard.len() >= expected.len()), expected);
+        coremidi::run_loop(Duration::from_millis(500));
+        assert_eq!(peer.taken(), Vec::<u32>::new(), "one reply each");
     }
 
-    pub(crate) fn run() {
-        let worker = std::thread::spawn(|| {
-            let made = VirtualEndpoint::new(info("Hapto Own Worker", "hapto-own-worker", true));
-            said("on another thread", &made)
-        })
-        .join()
-        .expect("the thread ends");
-        println!("{worker}");
-        let bare = VirtualEndpoint::new(info("Hapto Own Bare", "hapto-own-bare", false));
-        println!("{}", said("on the main thread with no block", &bare));
-        drop(bare);
-        let declared = info("Hapto Own Main", "hapto-own-main", true);
-        let made = VirtualEndpoint::new(declared.clone());
-        println!("{}", said("on the main thread", &made));
-        let endpoint = made
-            .unwrap_or_else(|why| panic!("macOS 15 makes the endpoint on the main thread: {why}"));
-        let (name, id) = (&declared.name, &declared.product_instance_id);
-        let listed = pump_until(Duration::from_secs(10), || listed::find(name, id).is_some());
-        assert!(listed, "CoreMIDI's manager lists the endpoint");
-        assert_eq!(listed::find(name, id), Some(expected(&declared)));
-        println!("CoreMIDI's manager lists the endpoint as it declares itself");
-        plays_both_ways(&endpoint);
-        drop(endpoint);
-        let gone = pump_until(Duration::from_secs(10), || listed::find(name, id).is_none());
-        assert!(
-            gone,
-            "CoreMIDI's manager still lists the endpoint after it dropped"
-        );
-        println!("the endpoint left CoreMIDI's manager when it dropped");
-        let released = listed::released_alone(
-            || {
-                pump_until(Duration::from_secs(5), || {
-                    listed::find("Hapto Own Released", "hapto-own-released").is_some()
-                })
-            },
-            || {
-                pump_until(Duration::from_secs(5), || {
-                    listed::find("Hapto Own Released", "hapto-own-released").is_none()
-                })
-            },
-        );
-        println!("releasing an endpoint that is on removes it from the manager's list: {released}");
+    /// Returns the words of the notifications that an Endpoint Discovery of
+    /// every kind gets from the endpoint that `info` declares, as the UMP
+    /// specification lays them out: its info, its identity, its name, its
+    /// product instance id and its stream configuration.
+    fn endpoint_notifications(info: &EndpointInfo) -> Vec<u32> {
+        let blocks = u32::try_from(info.blocks.len()).expect("32 blocks at most");
+        let [m1, m2, m3] = info.identity.manufacturer;
+        let low = |value: u16| (value & 0x7F) as u8;
+        let high = |value: u16| (value >> 7 & 0x7F) as u8;
+        let (family, model) = (info.identity.family, info.identity.model);
+        // UMP 1.1, static blocks, their count, and MIDI 2.0 alone.
+        let mut words = vec![0xF001_0101, 1 << 31 | blocks << 24 | 1 << 9, 0, 0];
+        words.extend([
+            0xF002_0000,
+            u32::from_be_bytes([0, m1, m2, m3]),
+            u32::from_be_bytes([low(family), high(family), low(model), high(model)]),
+            u32::from_be_bytes(info.identity.revision),
+        ]);
+        words.extend(text(0x003, None, &info.name));
+        words.extend(text(0x004, None, &info.product_instance_id));
+        words.extend([0xF006_0200, 0, 0, 0]);
+        words
     }
 
-    /// Checks that notes go both ways between `endpoint` and another app's
-    /// ports, which the test opens through the same crate.
-    fn plays_both_ways(endpoint: &VirtualEndpoint) {
+    /// Returns the words of the notifications that a Function Block
+    /// Discovery of each block's info and name gets from the endpoint that
+    /// `info` declares.
+    fn block_notifications(info: &EndpointInfo) -> Vec<u32> {
+        let mut words = Vec::new();
+        for (number, block) in (0_u8..).zip(&info.blocks) {
+            // Active, with a hint that says what the direction says.
+            let way = u32::from(direction(block.direction));
+            words.extend([
+                0xF011_8000 | u32::from(number) << 8 | way << 4 | way,
+                u32::from_be_bytes([block.first_group, block.groups, block.midi_ci_version, 0]),
+                0,
+                0,
+            ]);
+            words.extend(text(0x012, Some(number), &block.name));
+        }
+        words
+    }
+
+    /// Returns the words of the stream message of `status` that carries
+    /// `text`, after the byte `fixed` if it has one, in as many packets as it
+    /// takes: one whole, or a start, continues and an end.
+    fn text(status: u32, fixed: Option<u8>, text: &str) -> Vec<u32> {
+        let room = if fixed.is_some() { 13 } else { 14 };
+        let chunks: Vec<&[u8]> = text.as_bytes().chunks(room).collect();
+        let last = chunks.len() - 1;
+        let mut words = Vec::new();
+        for (index, chunk) in chunks.into_iter().enumerate() {
+            let form: u32 = match index {
+                0 if last == 0 => 0,
+                0 => 1,
+                index if index == last => 3,
+                _ => 2,
+            };
+            let mut bytes = [0_u8; 16];
+            bytes[..4].copy_from_slice(&(0xF000_0000 | form << 26 | status << 16).to_be_bytes());
+            if let Some(byte) = fixed {
+                bytes[2] = byte;
+            }
+            let start = 16 - room;
+            bytes[start..start + chunk.len()].copy_from_slice(chunk);
+            words.extend(
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|word| u32::from_be_bytes(*word)),
+            );
+        }
+        words
+    }
+
+    fn a_stream_configuration_request_gets_one_notification() {
+        let endpoint = made(info("Hapto Own Configuration", "hapto-own-config"));
+        let peer = Peer::new(&endpoint);
+        // MIDI 1.0 asked for, and MIDI 2.0 kept, with no timestamps.
+        peer.send(&[0xF005_0100, 0, 0, 0]);
+        assert_eq!(peer.heard(|heard| heard.len() >= 4), [0xF006_0200, 0, 0, 0]);
+        coremidi::run_loop(Duration::from_millis(500));
+        assert_eq!(peer.taken(), Vec::<u32>::new(), "one notification");
+    }
+
+    fn notes_reach_the_apps_input_and_what_the_app_sends_reaches_the_other_app() {
+        let endpoint = made(info("Hapto Own Notes", "hapto-own-notes"));
+        let (mut ins, mut reader) = inputs(1024);
+        let (mut outs, mut writer) = outputs(1024);
+        ins.open(endpoint.input()).expect("the input opens");
+        outs.open(endpoint.output()).expect("the output opens");
+        let peer = Peer::new(&endpoint);
+        // A request between two notes on group 3: the app reads the notes
+        // alone.
+        let note = [0x4290_3C00, 0xC800_0000];
+        let other = [0x4290_3E00, 0xC800_0000];
+        peer.send(&[note[0], note[1], 0xF005_0200, 0, 0, 0, other[0], other[1]]);
+        let read = read_until(&mut reader, |read| read.len() >= 2);
+        let words: Vec<[u32; 2]> = read
+            .iter()
+            .map(|event| [event.words[0], event.words[1]])
+            .collect();
+        assert_eq!(words, [note, other]);
+        assert_eq!(peer.heard(|heard| heard.len() >= 4), [0xF006_0200, 0, 0, 0]);
+        // What the app sends goes out as it is, MIDI 2.0 on its group.
+        let sent = [0x4190_4000, 0x8000_0000, 0, 0];
+        writer.write(Instant::now(), 48_000.0, &[Event::new(0, sent)]);
+        assert_eq!(peer.heard(|heard| heard.len() >= 2), sent[..2]);
+        assert!(ins.close(endpoint.input().id()));
+        assert!(outs.close(endpoint.output().id()));
+    }
+
+    fn notes_go_both_ways_with_another_apps_ports_that_the_crate_opens() {
+        let endpoint = made(info("Hapto Own Both Ways", "hapto-own-both-ways"));
         let others = endpoint.others_devices_for_tests();
-        let directions: Vec<Direction> = others.iter().map(Device::direction).collect();
-        assert_eq!(directions, [Direction::Input, Direction::Output]);
         let other = |direction| {
             others
                 .iter()
@@ -212,29 +425,303 @@ mod macos {
         their_writer.write(Instant::now(), 48_000.0, &[Event::new(0, note)]);
         let read = read_until(&mut reader, |read| !read.is_empty());
         assert_eq!(read[0].words[0], 0x4090_3C00, "{read:?}");
-        println!("the endpoint made on the main thread plays both ways");
+    }
+
+    fn a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused() {
+        let _first = made(info("Hapto Own Twice", "hapto-own-twice"));
+        assert_eq!(
+            VirtualEndpoint::new(info("Hapto Own Twice", "hapto-own-twice")).err(),
+            Some(EndpointError::Taken)
+        );
+        let _second = made(info("Hapto Own Twice", "hapto-own-twice-2"));
+    }
+
+    fn a_second_input_on_the_endpoint_is_refused_and_the_first_still_reads() {
+        let endpoint = made(info("Hapto Own One Input", "hapto-own-one-input"));
+        let (mut first, mut reader) = inputs(1024);
+        first.open(endpoint.input()).expect("the first input opens");
+        let (mut second, _other) = inputs(1024);
+        assert_eq!(second.open(endpoint.input()), Err(OpenError::InUse));
+        let peer = Peer::new(&endpoint);
+        let note = [0x4090_3C00, 0xC800_0000];
+        peer.send(&note);
+        let read = read_until(&mut reader, |read| !read.is_empty());
+        assert_eq!(read[0].words[..2], note, "{read:?}");
+    }
+
+    fn once_the_endpoint_drops_an_output_on_it_closes_and_its_devices_dont_open() {
+        let endpoint = made(info("Hapto Own Dropped", "hapto-own-dropped"));
+        let (input, output) = (endpoint.input().clone(), endpoint.output().clone());
+        let (mut outs, _writer) = outputs(1024);
+        outs.open(&output).expect("the output opens");
+        drop(endpoint);
+        coremidi::pump_until("the output to close", || outs.tick() == [output.clone()]);
+        let (mut ins, _reader) = inputs(1024);
+        assert_eq!(ins.open(&input), Err(OpenError::Gone));
+        assert_eq!(outs.open(&output), Err(OpenError::Gone));
+    }
+
+    fn releasing_an_endpoint_that_is_on_removes_it_from_the_managers_list() {
+        println!(
+            "releasing an endpoint that is on removes it from the manager's list: {}",
+            coremidi::released_alone()
+        );
     }
 }
 
-/// What CoreMIDI lists to other apps, read through its Objective-C classes.
+/// CoreMIDI's own API, for what another app does with the endpoint, and for
+/// what CoreMIDI lists of it.
 #[cfg(target_os = "macos")]
 #[allow(
     unsafe_code,
-    reason = "CoreMIDI's Objective-C classes, which every call into is unsafe"
+    reason = "CoreMIDI's C functions and Objective-C classes, which every call into is unsafe"
 )]
-mod listed {
+mod coremidi {
     use std::ffi::c_void;
-    use std::ptr::NonNull;
+    use std::ptr::{self, NonNull};
+    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
     use std::time::Duration;
 
     use block2::RcBlock;
+    use hapto_midi_devices::{Devices, Direction, VirtualEndpoint};
     use objc2::AllocAnyThread;
-    use objc2_core_foundation::{CFRunLoop, kCFRunLoopDefaultMode};
+    use objc2_core_foundation::{CFRetained, CFRunLoop, CFString, kCFRunLoopDefaultMode};
     use objc2_core_midi::{
-        MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel, MIDIEventList,
-        MIDIProtocolID, MIDIUMPEndpoint, MIDIUMPEndpointManager, MIDIUMPMutableEndpoint,
+        MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel,
+        MIDIClientCreateWithBlock, MIDIClientRef, MIDIEndpointRef, MIDIEventList, MIDIEventPacket,
+        MIDIGetDestination, MIDIGetNumberOfDestinations, MIDIGetNumberOfSources, MIDIGetSource,
+        MIDIInputPortCreateWithProtocol, MIDIObjectGetStringProperty, MIDIOutputPortCreate,
+        MIDIPortConnectSource, MIDIPortRef, MIDIProtocolID, MIDISendEventList, MIDIUMPEndpoint,
+        MIDIUMPEndpointManager, MIDIUMPMutableEndpoint, kMIDIPropertyDisplayName,
+        kMIDIPropertyName,
     };
     use objc2_foundation::NSString;
+
+    /// How long a test waits for CoreMIDI before it fails.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// Runs the calling thread's run loop for `time`.
+    pub(crate) fn run_loop(time: Duration) {
+        // SAFETY: the mode is CoreFoundation's constant, which never changes.
+        let mode = unsafe { kCFRunLoopDefaultMode };
+        CFRunLoop::run_in_mode(mode, time.as_secs_f64(), false);
+    }
+
+    /// Runs the main thread's run loop until `done` accepts, and panics with
+    /// `what` if it doesn't within ten seconds.
+    pub(crate) fn pump_until(what: &str, mut done: impl FnMut() -> bool) {
+        let start = std::time::Instant::now();
+        while !done() {
+            assert!(start.elapsed() < PATIENCE, "still waiting for {what}");
+            run_loop(Duration::from_millis(10));
+        }
+    }
+
+    /// Returns the source, for [`Direction::Input`], or the destination
+    /// named `name`, if CoreMIDI lists one.
+    pub(crate) fn named(direction: Direction, name: &str) -> Option<MIDIEndpointRef> {
+        let is_named = |endpoint: &MIDIEndpointRef| {
+            *endpoint != 0 && names(*endpoint).iter().any(|named| named == name)
+        };
+        match direction {
+            Direction::Input => {
+                // SAFETY: the call takes nothing.
+                let count = unsafe { MIDIGetNumberOfSources() };
+                (0..count)
+                    // SAFETY: the call takes an index, and one whose source
+                    // went since the count returns 0.
+                    .map(|index| unsafe { MIDIGetSource(index) })
+                    .find(is_named)
+            }
+            Direction::Output => {
+                // SAFETY: the call takes nothing.
+                let count = unsafe { MIDIGetNumberOfDestinations() };
+                (0..count)
+                    // SAFETY: as for a source.
+                    .map(|index| unsafe { MIDIGetDestination(index) })
+                    .find(is_named)
+            }
+        }
+    }
+
+    /// Returns the display name and the name of `endpoint`, as far as
+    /// CoreMIDI has them.
+    fn names(endpoint: MIDIEndpointRef) -> Vec<String> {
+        // SAFETY: CoreMIDI defines both keys, which never change.
+        let keys = unsafe { [kMIDIPropertyDisplayName, kMIDIPropertyName] };
+        keys.into_iter()
+            .filter_map(|key| {
+                let mut value: *const CFString = ptr::null();
+                // SAFETY: the key is CoreMIDI's, and `value` is a place for
+                // the result, which lives through the call.
+                let status = unsafe {
+                    MIDIObjectGetStringProperty(endpoint, key, NonNull::from(&mut value))
+                };
+                let value = NonNull::new(value.cast_mut()).filter(|_| status == 0)?;
+                // SAFETY: CoreMIDI returns a string that the caller owns,
+                // which `CFRetained` releases when it drops.
+                Some(unsafe { CFRetained::from_raw(value) }.to_string())
+            })
+            .collect()
+    }
+
+    /// Returns the test's own CoreMIDI client, made once the crate's own
+    /// exists, so CoreMIDI's notifications keep going to the crate's thread.
+    fn client() -> MIDIClientRef {
+        static CLIENT: OnceLock<MIDIClientRef> = OnceLock::new();
+        *CLIENT.get_or_init(|| {
+            drop(Devices::new());
+            let mut client: MIDIClientRef = 0;
+            // SAFETY: the name lives through the call, no block is given,
+            // and `client` is a place for the result.
+            let status = unsafe {
+                MIDIClientCreateWithBlock(
+                    &CFString::from_str("Hapto endpoint tests"),
+                    NonNull::from(&mut client),
+                    ptr::null_mut(),
+                )
+            };
+            assert_eq!(status, 0, "a CoreMIDI client");
+            client
+        })
+    }
+
+    /// The block that CoreMIDI calls with what a port reads.
+    type Receive = RcBlock<dyn Fn(NonNull<MIDIEventList>, *mut c_void)>;
+
+    /// Another app on the endpoint: a port of the test's client that reads
+    /// its source as MIDI 2.0, and one that sends to its destination.
+    pub(crate) struct Peer {
+        sending: MIDIPortRef,
+        destination: MIDIEndpointRef,
+        heard: Arc<Mutex<Vec<u32>>>,
+        /// The block that the reading port calls. The port stays connected
+        /// to the source for the life of the process.
+        _receive: Receive,
+    }
+
+    impl Peer {
+        /// Connects to `endpoint`'s source and destination, which it finds
+        /// by the names that another app's list gives them.
+        pub(crate) fn new(endpoint: &VirtualEndpoint) -> Peer {
+            let others = endpoint.others_devices_for_tests();
+            let side = |direction| {
+                let device = others
+                    .iter()
+                    .find(|device| device.direction() == direction)
+                    .expect("another app's list holds the endpoint");
+                named(direction, device.name()).expect("CoreMIDI lists the endpoint")
+            };
+            let (source, destination) = (side(Direction::Input), side(Direction::Output));
+            let heard = Arc::<Mutex<Vec<u32>>>::default();
+            let hearing = Arc::clone(&heard);
+            let receive: Receive =
+                RcBlock::new(move |list: NonNull<MIDIEventList>, _: *mut c_void| {
+                    let mut heard = hearing.lock().unwrap_or_else(PoisonError::into_inner);
+                    // SAFETY: CoreMIDI hands the block a whole list that lives
+                    // through the call.
+                    unsafe { for_each_packet(list, |words| heard.extend_from_slice(words)) };
+                });
+            let mut reading: MIDIPortRef = 0;
+            // SAFETY: the name and the block live through the call, CoreMIDI
+            // keeps its own copy of the block, and `reading` is a place for
+            // the result.
+            let status = unsafe {
+                MIDIInputPortCreateWithProtocol(
+                    client(),
+                    &CFString::from_str("in"),
+                    MIDIProtocolID::Protocol_2_0,
+                    NonNull::from(&mut reading),
+                    RcBlock::as_ptr(&receive),
+                )
+            };
+            assert_eq!(status, 0, "a port reads");
+            // SAFETY: the port is the test's own, and no context is given.
+            let status = unsafe { MIDIPortConnectSource(reading, source, ptr::null_mut()) };
+            assert_eq!(status, 0, "the port reads the endpoint's source");
+            let mut sending: MIDIPortRef = 0;
+            // SAFETY: the name lives through the call, and `sending` is a
+            // place for the result.
+            let status = unsafe {
+                MIDIOutputPortCreate(
+                    client(),
+                    &CFString::from_str("out"),
+                    NonNull::from(&mut sending),
+                )
+            };
+            assert_eq!(status, 0, "a port sends");
+            Peer {
+                sending,
+                destination,
+                heard,
+                _receive: receive,
+            }
+        }
+
+        /// Sends `words`, whole MIDI 2.0 messages, now, in one packet.
+        pub(crate) fn send(&self, words: &[u32]) {
+            // The list's protocol and its one packet, whose stamp of two
+            // words is 0, which is now, and its count of words.
+            let mut list = vec![
+                MIDIProtocolID::Protocol_2_0.0.cast_unsigned(),
+                1,
+                0,
+                0,
+                u32::try_from(words.len()).expect("a short packet"),
+            ];
+            list.extend_from_slice(words);
+            // SAFETY: the list is whole, laid out as CoreMIDI's packed list
+            // of four-byte words, and lives through the call, which reads it
+            // and keeps no pointer to it.
+            let status = unsafe {
+                MIDISendEventList(
+                    self.sending,
+                    self.destination,
+                    NonNull::from(&mut list[0]).cast(),
+                )
+            };
+            assert_eq!(status, 0, "CoreMIDI sends it");
+        }
+
+        /// Returns the words heard since the last call, once `done` accepts
+        /// them.
+        pub(crate) fn heard(&self, done: impl Fn(&[u32]) -> bool) -> Vec<u32> {
+            let mut words = Vec::new();
+            pump_until("the other app to hear it", || {
+                words.extend(self.taken());
+                done(&words)
+            });
+            words
+        }
+
+        /// Returns the words heard since the last call.
+        pub(crate) fn taken(&self) -> Vec<u32> {
+            std::mem::take(&mut *self.heard.lock().unwrap_or_else(PoisonError::into_inner))
+        }
+    }
+
+    /// Calls `each` with the words of every packet in `list`.
+    ///
+    /// # Safety
+    ///
+    /// `list` points at a whole event list that lives through the call.
+    unsafe fn for_each_packet(list: NonNull<MIDIEventList>, mut each: impl FnMut(&[u32])) {
+        let list = list.as_ptr();
+        // SAFETY: the caller's list holds `numPackets` packets, one after
+        // another, each with its count of words, so every read stays inside
+        // it. A packet is packed to four bytes, so its count is read
+        // unaligned, and its words are four bytes aligned.
+        unsafe {
+            let count = (&raw const (*list).numPackets).read_unaligned();
+            let mut packet = (&raw const (*list).packet).cast::<MIDIEventPacket>();
+            for _ in 0..count {
+                let length = (&raw const (*packet).wordCount).read_unaligned() as usize;
+                let words = (&raw const (*packet).words).cast::<u32>();
+                each(std::slice::from_raw_parts(words, length));
+                packet = words.add(length).cast();
+            }
+        }
+    }
 
     /// What CoreMIDI's UMP endpoint manager, which a DAW on macOS reads,
     /// holds for one endpoint.
@@ -258,7 +745,7 @@ mod listed {
         pub(crate) name: String,
         /// CoreMIDI's number for the direction: 1 for input, 2 for output and
         /// 3 for both.
-        pub(crate) direction: i32,
+        pub(crate) direction: u8,
         pub(crate) first_group: u8,
         pub(crate) groups: u8,
         pub(crate) enabled: bool,
@@ -266,7 +753,7 @@ mod listed {
 
     /// Returns what the manager lists for the endpoint named `name` whose
     /// product instance id is `id`, if it lists one.
-    pub(crate) fn find(name: &str, id: &str) -> Option<Listed> {
+    pub(crate) fn listed(name: &str, id: &str) -> Option<Listed> {
         // SAFETY: the manager is CoreMIDI's singleton, and its list is a copy
         // that the call returns.
         let endpoints = unsafe { MIDIUMPEndpointManager::sharedInstance().UMPEndpoints() };
@@ -298,7 +785,7 @@ mod listed {
                     .iter()
                     .map(|block| Block {
                         name: block.name().to_string(),
-                        direction: block.direction().0,
+                        direction: u8::try_from(block.direction().0).unwrap_or(u8::MAX),
                         first_group: block.firstGroup(),
                         groups: block.totalGroupsSpanned(),
                         enabled: block.isEnabled(),
@@ -308,24 +795,13 @@ mod listed {
         }
     }
 
-    /// Runs the calling thread's run loop for `time`.
-    pub(crate) fn run_loop(time: Duration) {
-        // SAFETY: the mode is CoreFoundation's constant, which never changes.
-        let mode = unsafe { kCFRunLoopDefaultMode };
-        CFRunLoop::run_in_mode(mode, time.as_secs_f64(), false);
-    }
-
-    /// Makes an endpoint named "Hapto Own Released" with no block, turns it
-    /// on, waits with `listed` for the manager to list it, then releases it
-    /// without turning it off, and returns what `gone` says: whether the
-    /// manager then stops listing it. Returns `false` if it was never made
-    /// or listed.
-    pub(crate) fn released_alone(
-        listed: impl FnOnce() -> bool,
-        gone: impl FnOnce() -> bool,
-    ) -> bool {
-        let receive: RcBlock<dyn Fn(NonNull<MIDIEventList>, *mut c_void)> =
-            RcBlock::new(|_: NonNull<MIDIEventList>, _: *mut c_void| {});
+    /// Makes an endpoint with no block, turns it on, waits for the manager to
+    /// list it, releases it without turning it off, and returns whether the
+    /// manager then stops listing it within five seconds. Returns `false` if
+    /// it was never made or listed.
+    pub(crate) fn released_alone() -> bool {
+        let (name, id) = ("Hapto Own Released", "hapto-own-released");
+        let receive: Receive = RcBlock::new(|_: NonNull<MIDIEventList>, _: *mut c_void| {});
         // SAFETY: the fields are within their widths.
         let device = unsafe {
             MIDI2DeviceInfo::initWithManufacturerID_family_modelNumber_revisionLevel(
@@ -345,9 +821,9 @@ mod listed {
         let endpoint = unsafe {
             MIDIUMPMutableEndpoint::initWithName_deviceInfo_productInstanceID_MIDIProtocol_destinationCallback(
                 MIDIUMPMutableEndpoint::alloc(),
-                &NSString::from_str("Hapto Own Released"),
+                &NSString::from_str(name),
                 &device,
-                &NSString::from_str("hapto-own-released"),
+                &NSString::from_str(id),
                 MIDIProtocolID::Protocol_2_0,
                 RcBlock::as_ptr(&receive),
             )
@@ -356,10 +832,23 @@ mod listed {
             return false;
         };
         // SAFETY: the endpoint is whole, made on this thread.
-        if unsafe { endpoint.setEnabled_error(true) }.is_err() || !listed() {
+        if unsafe { endpoint.setEnabled_error(true) }.is_err() {
+            return false;
+        }
+        let comes_to = |shown: bool| {
+            let start = std::time::Instant::now();
+            while listed(name, id).is_some() != shown {
+                if start.elapsed() > Duration::from_secs(5) {
+                    return false;
+                }
+                run_loop(Duration::from_millis(10));
+            }
+            true
+        };
+        if !comes_to(true) {
             return false;
         }
         drop(endpoint);
-        gone()
+        comes_to(false)
     }
 }

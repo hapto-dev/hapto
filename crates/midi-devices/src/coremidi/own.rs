@@ -10,6 +10,11 @@
 //!
 //! The backend's own list leaves out each endpoint's source and destination,
 //! so the app never reads back what it sends there.
+//!
+//! Apple asks for every call to the endpoint to be made on the main thread.
+//! macOS 15 refuses to register an endpoint's function blocks on another
+//! thread, where macOS 26 takes them, so an endpoint is made on the main
+//! thread alone.
 
 #[cfg(test)]
 mod tests;
@@ -41,6 +46,10 @@ use crate::endpoint::{BlockDirection, EndpointError, EndpointInfo, own_key};
 use crate::error::OpenError;
 use crate::id::DeviceId;
 use crate::ring::Producer;
+
+/// Why an endpoint isn't made off the main thread.
+pub(super) const OFF_MAIN_THREAD: &str = "on macOS the endpoint must be made on the main thread, \
+    as Apple asks for CoreMIDI's UMP endpoints, and this call came from another thread";
 
 /// The app's own endpoints that are made, for the life of the process.
 static OWN: Mutex<Vec<Arc<Shared>>> = Mutex::new(Vec::new());
@@ -198,6 +207,9 @@ impl Endpoint {
         if AnyClass::get(c"MIDIUMPMutableEndpoint").is_none() {
             return Err(EndpointError::OldMacOs);
         }
+        if MainThreadMarker::new().is_none() {
+            return Err(EndpointError::Refused(OFF_MAIN_THREAD.to_owned()));
+        }
         // The app's client comes first, as for a list, so CoreMIDI's
         // notifications reach its thread.
         client::get()
@@ -328,24 +340,31 @@ fn made(
 }
 
 /// Returns the refusal of CoreMIDI's step `what`, with `error`'s
-/// description, domain and code when CoreMIDI gave one, and a note when the
-/// step ran off the main thread, where Apple asks for every call to the
-/// endpoint to be made.
+/// description, code and domain when CoreMIDI gave one.
+///
+/// A call that fails without setting its error gets one of objc2's own, in
+/// the domain [`NO_ERROR`], which says nothing to a reader, so the refusal
+/// says that CoreMIDI gave no reason.
 fn refused(what: &str, error: Option<&NSError>) -> EndpointError {
-    let mut why = format!("CoreMIDI {what}");
-    if let Some(error) = error {
-        why.push_str(&format!(
-            " ({}, error {} in {})",
-            error.localizedDescription(),
-            error.code(),
-            error.domain()
-        ));
-    }
-    if MainThreadMarker::new().is_none() {
-        why.push_str(", off the main thread, where Apple asks for it to be made");
-    }
-    EndpointError::Refused(why)
+    let reason = error
+        .filter(|error| error.domain().to_string() != NO_ERROR)
+        .map_or_else(
+            || " and gave no reason".to_owned(),
+            |error| {
+                format!(
+                    " ({}, error {} in {})",
+                    error.localizedDescription(),
+                    error.code(),
+                    error.domain()
+                )
+            },
+        );
+    EndpointError::Refused(format!("CoreMIDI {what}{reason}"))
 }
+
+/// The domain of the error that objc2 makes when a call fails and sets no
+/// error of its own.
+const NO_ERROR: &str = "__objc2.missingError";
 
 /// Returns CoreMIDI's function block for `block`, on, with no SysEx8 stream,
 /// or `None` if CoreMIDI refuses it.
