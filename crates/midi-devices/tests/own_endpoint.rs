@@ -39,7 +39,11 @@
 //!   its devices don't open;
 //! - another app's port named as the endpoint, before it and after it, opens
 //!   as itself, and never as the endpoint's own side;
-//! - what the app sends on its endpoint carries the host's time.
+//! - what the app sends on its endpoint carries the host's time;
+//! - an id that another app's endpoint has is taken;
+//! - another app's endpoint's devices are found by its product instance id,
+//!   as the app finds its other copies' endpoints;
+//! - an endpoint with no block is listed with static blocks.
 //!
 //! CoreMIDI's manager numbers blocks from 1, which the manager's test
 //! checks, where the app's replies number them from 0.
@@ -71,8 +75,8 @@ mod macos {
 
     use hapto_midi_devices::{
         BlockDirection, Device, Devices, Direction, EndpointError, EndpointInfo, Event, EventList,
-        FunctionBlock, Identity, InputsReader, Instant, OpenError, VirtualEndpoint, inputs,
-        outputs,
+        FunctionBlock, Identity, InputsReader, Instant, OpenError, VirtualEndpoint,
+        endpoint_devices, inputs, outputs,
     };
     use libtest_mimic::Trial;
 
@@ -105,6 +109,9 @@ mod macos {
             trial!(once_the_endpoint_drops_an_output_on_it_closes_and_its_devices_dont_open),
             trial!(a_port_named_as_the_endpoint_opens_as_itself_and_not_as_the_endpoint),
             trial!(what_the_app_sends_on_its_endpoint_carries_the_hosts_time),
+            trial!(an_id_that_another_apps_endpoint_has_is_taken),
+            trial!(another_apps_endpoint_is_found_by_its_product_instance_id),
+            trial!(an_endpoint_with_no_block_is_listed_with_static_blocks),
         ];
         let probes = [
             trial!(releasing_an_endpoint_that_is_on_removes_it_from_the_managers_list),
@@ -576,6 +583,48 @@ mod macos {
         assert_eq!(outs.open(&output), Err(OpenError::Gone));
     }
 
+    fn an_id_that_another_apps_endpoint_has_is_taken() {
+        let _theirs = coremidi::OtherEndpoint::new("Hapto Own Theirs", "hapto-own-theirs");
+        assert_eq!(
+            VirtualEndpoint::new(info("Hapto Own Mine", "hapto-own-theirs")).err(),
+            Some(EndpointError::Taken)
+        );
+        let _mine = made(info("Hapto Own Mine", "hapto-own-mine"));
+    }
+
+    fn another_apps_endpoint_is_found_by_its_product_instance_id() {
+        let _theirs = coremidi::OtherEndpoint::new("Hapto Own Copy", "hapto-own-copy-2");
+        let devices = Devices::new();
+        let copies = ["hapto-own-copy".to_owned(), "hapto-own-copy-2".to_owned()];
+        let found = endpoint_devices(devices.all(), &copies);
+        let mut names: Vec<(&str, Direction)> = found
+            .iter()
+            .map(|device| (device.name(), device.direction()))
+            .collect();
+        names.sort_by_key(|(_, direction)| *direction == Direction::Output);
+        assert_eq!(
+            names,
+            [
+                ("Hapto Own Copy", Direction::Input),
+                ("Hapto Own Copy", Direction::Output)
+            ]
+        );
+        let none = endpoint_devices(devices.all(), &["hapto-own-copy-3".to_owned()]);
+        assert!(none.is_empty(), "{none:?}");
+    }
+
+    fn an_endpoint_with_no_block_is_listed_with_static_blocks() {
+        let declared = EndpointInfo::new("Hapto Own No Block", "hapto-own-no-block", identity());
+        let _endpoint = made(declared.clone());
+        let (name, id) = (&declared.name, &declared.product_instance_id);
+        coremidi::pump_until("CoreMIDI's manager to list the endpoint", || {
+            coremidi::listed(name, id).is_some()
+        });
+        let listed = coremidi::listed(name, id).expect("listed");
+        assert!(listed.static_blocks, "{listed:?}");
+        assert_eq!(listed.blocks, Some(Vec::new()));
+    }
+
     fn releasing_an_endpoint_that_is_on_removes_it_from_the_managers_list() {
         println!(
             "releasing an endpoint that is on removes it from the manager's list: {}",
@@ -787,15 +836,16 @@ mod coremidi {
     use objc2_core_midi::{
         MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel,
         MIDIClientCreateWithBlock, MIDIClientRef, MIDIDestinationCreateWithProtocol,
-        MIDIEndpointGetEntity, MIDIEndpointRef, MIDIEventList, MIDIEventPacket, MIDIGetDestination,
-        MIDIGetNumberOfDestinations, MIDIGetNumberOfSources, MIDIGetSource,
-        MIDIInputPortCreateWithProtocol, MIDIObjectGetIntegerProperty, MIDIObjectGetStringProperty,
-        MIDIOutputPortCreate, MIDIPortConnectSource, MIDIPortRef, MIDIProtocolID,
-        MIDIReceivedEventList, MIDISendEventList, MIDISourceCreateWithProtocol, MIDIUMPEndpoint,
-        MIDIUMPEndpointManager, MIDIUMPFunctionBlock, MIDIUMPFunctionBlockDirection as Way,
-        MIDIUMPFunctionBlockMIDI1Info as Midi1, MIDIUMPFunctionBlockUIHint as Hint,
-        MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock, kMIDIPropertyDisplayName,
-        kMIDIPropertyName, kMIDIPropertyOffline, kMIDIPropertyPrivate, kMIDIPropertyUniqueID,
+        MIDIEndpointDispose, MIDIEndpointGetEntity, MIDIEndpointRef, MIDIEventList,
+        MIDIEventPacket, MIDIGetDestination, MIDIGetNumberOfDestinations, MIDIGetNumberOfSources,
+        MIDIGetSource, MIDIInputPortCreateWithProtocol, MIDIObjectGetIntegerProperty,
+        MIDIObjectGetStringProperty, MIDIOutputPortCreate, MIDIPortConnectSource, MIDIPortRef,
+        MIDIProtocolID, MIDIReceivedEventList, MIDISendEventList, MIDISourceCreateWithProtocol,
+        MIDIUMPEndpoint, MIDIUMPEndpointManager, MIDIUMPFunctionBlock,
+        MIDIUMPFunctionBlockDirection as Way, MIDIUMPFunctionBlockMIDI1Info as Midi1,
+        MIDIUMPFunctionBlockUIHint as Hint, MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock,
+        kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyOffline, kMIDIPropertyPrivate,
+        kMIDIPropertyUniqueID,
     };
     use objc2_foundation::{NSArray, NSError, NSString};
 
@@ -1546,6 +1596,47 @@ mod coremidi {
                 protocol,
                 RcBlock::as_ptr(receive),
             )
+        }
+    }
+
+    /// Another app's UMP endpoint, with no block, on and listed by CoreMIDI's
+    /// manager, which turns it off and disposes its sides when it drops.
+    pub(crate) struct OtherEndpoint {
+        endpoint: Retained<MIDIUMPMutableEndpoint>,
+        _receive: Receive,
+    }
+
+    impl OtherEndpoint {
+        /// Makes the endpoint named `name` whose product instance id is
+        /// `id`, turns it on, and waits for the manager to list it.
+        pub(crate) fn new(name: &str, id: &str) -> OtherEndpoint {
+            let receive = ignore();
+            let endpoint = mutable_endpoint(name, id, MIDIProtocolID::Protocol_2_0, &receive)
+                .expect("another app's endpoint");
+            // SAFETY: the endpoint is whole, made on this thread.
+            autoreleasepool(|_| unsafe { endpoint.setEnabled_error(true) })
+                .expect("another app's endpoint turns on");
+            pump_until("CoreMIDI's manager to list another app's endpoint", || {
+                listed(name, id).is_some()
+            });
+            OtherEndpoint {
+                endpoint,
+                _receive: receive,
+            }
+        }
+    }
+
+    impl Drop for OtherEndpoint {
+        fn drop(&mut self) {
+            autoreleasepool(|_| {
+                // SAFETY: the endpoint is whole, made on this thread, and its
+                // sides are its own.
+                unsafe {
+                    let _ = self.endpoint.setEnabled_error(false);
+                    MIDIEndpointDispose(self.endpoint.MIDISource());
+                    MIDIEndpointDispose(self.endpoint.MIDIDestination());
+                }
+            });
         }
     }
 
