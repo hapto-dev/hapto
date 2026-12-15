@@ -377,6 +377,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_host::play::Play::with_plugin` runs a closure with the plugin on its
+  main thread, and `Play::tick_until` ticks the plugin until its work is done,
+  for up to 10 seconds unless `Play::with_patience` sets another limit. A test
+  that arms learn, or calls what a command calls, plays through the engine as
+  its other tests do, where it built a `Driver` and ran learn's audio side by
+  hand.
 - `hapto_midi::Poly::tracker` lends the `NoteTracker` that follows the voices'
   notes, to read. `Poly::notes` lists a note through its release, so a page's
   keyboard lit from it kept a key lit after it came up. A plugin now reads

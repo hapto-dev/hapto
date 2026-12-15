@@ -351,6 +351,13 @@ impl<P: Plugin> Standalone<P> {
     pub fn faults(&self) -> u64 {
         self.engine.faults()
     }
+
+    /// Runs `f` with the plugin, for [`Play`](crate::play::Play). `None`,
+    /// counted as a fault, when the plugin is busy in a call of its own.
+    #[cfg(feature = "test-host")]
+    pub(crate) fn with_plugin<R>(&self, f: impl FnOnce(&mut P) -> R) -> Option<R> {
+        self.engine.with_plugin(f)
+    }
 }
 
 impl<P: Plugin> Drop for Standalone<P> {

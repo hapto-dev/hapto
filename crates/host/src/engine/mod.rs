@@ -792,6 +792,20 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             .ok()
     }
 
+    /// Runs `f` with the plugin, for a test that plays it. `None`, counted
+    /// as a fault, for a call that the threading rule refuses or that finds
+    /// the plugin busy in a call of its own. A panic in `f` unwinds to the
+    /// caller, which fails the test.
+    #[cfg(feature = "test-host")]
+    pub(crate) fn with_plugin<R>(&self, f: impl FnOnce(&mut P) -> R) -> Option<R> {
+        let main = self.main()?;
+        let Ok(mut plugin) = main.plugin.try_borrow_mut() else {
+            self.faults.record(Fault::Reentered);
+            return None;
+        };
+        Some(f(&mut plugin))
+    }
+
     /// Returns the articulations that the plugin played on `channel` of
     /// `group`, as read at creation or at the last tick that had a host to
     /// tell. Returns `None` for a call that the threading rule refuses, or

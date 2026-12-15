@@ -517,8 +517,17 @@ fn learn_gain(driver: &Driver) {
 
 It runs a controller through learn's audio
 side and then the processor, ticks the driver, and saves and reloads to check
-the mapping survives. Run the example's
-tests, this guide's check among them, with:
+the mapping survives.
+
+A plugin that keeps its `Parts` needs no driver in its tests.
+`hapto_host::play::Play` runs it on the engine that every exporter drives.
+`with_plugin` runs a closure with the plugin on its main thread, which calls
+what the plugin makes public: a method that arms learn on those `Parts`, or
+the method that a command calls. `midi1` and `render` then play a block, in
+which the engine runs learn's audio side where a host's block has it, and
+`tick_until` ticks the plugin until its work is done. The gain drops its
+`Parts` in `new`, so its learn test keeps the driver.
+Run the example's tests, this guide's check among them, with:
 
 ```sh
 cargo test -p hapto-example-gain

@@ -5180,6 +5180,15 @@ VST3 exporter makes of a host's. `Play` is not a host: it keeps the packets at
 one frame in the order they were sent, where the VST3 exporter hands over a
 frame's controllers first, and it never cuts a block into pieces.
 
+A test reaches the plugin itself through `Play` too. `with_plugin` runs a
+closure with the plugin on its main thread, and `tick_until` ticks the plugin
+until its work is done or the play's patience runs out, which is 10 seconds
+unless `with_patience` sets it. A test of learn, or of the MIDI that a command
+sends the processor, then has the engine run learn and that MIDI in their
+places. `with_plugin` takes the play by `&mut`, so the closure can't reach the
+play again. `tick_until` fails the test when a tick had a fault, as a render
+does for a block.
+
 **Open.** A voice written for any layout, `impl<L: Layout> Voice<L>`, needs
 its layout named to call its methods in a test of its own. `Poly::play` does
 not read the block's count of lost messages, so a note-off among them leaves
@@ -5218,6 +5227,9 @@ asks that such a note move without one.
 - The balanced pan law, the default of JUCE's panner, which keeps both sides
   at full level at the centre, so a note there is 3 dB louder than one panned
   hard and swells as it passes the middle.
+- A test that builds a `Driver` and runs learn's audio side itself, to arm
+  learn or to call a command. It repeats the engine's order by hand and proves
+  that order, where a test through `Play::with_plugin` proves the engine's.
 
 [History](decision-history.md#d117-an-instruments-voices)
 
