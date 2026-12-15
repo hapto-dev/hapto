@@ -1,5 +1,6 @@
 //! A plugin played without a host for its tests, at any block sizes, with
-//! MIDI in each form that a host sends, and rendered into a [`Sound`].
+//! MIDI in each form that a host sends and audio through an effect, and
+//! rendered into a [`Sound`].
 
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -8,7 +9,7 @@ use hapto_midi::Key;
 use hapto_ump::{Attribute, ByteStream, ChannelMessage, ChannelVoice, Origin, scale};
 
 use crate::layout::Width;
-use crate::standalone::{Standalone, StandaloneAudio, StandaloneBlock};
+use crate::standalone::{Standalone, StandaloneAudio, StandaloneBlock, partly_overlapping};
 use crate::{Event, Plugin, widths};
 
 /// A [`Play`]'s block size, unless [`Play::with_blocks`] sets the sizes.
@@ -22,7 +23,8 @@ const SILENT: f32 = 1e-4;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// A plugin played without a host, so that a test can send it MIDI at
-/// frames from the play's start and render it into a [`Sound`].
+/// frames from the play's start, play audio through it, and render it into a
+/// [`Sound`].
 ///
 /// It plays the plugin through the engine that every exporter drives, so
 /// MIDI 1.0 is upgraded to MIDI 2.0 as a host's is, and the notes it names
@@ -51,8 +53,9 @@ const PATIENCE: Duration = Duration::from_secs(10);
 ///
 /// # Panics
 ///
-/// [`render`](Self::render) panics if the plugin panicked in a block, which
-/// would have been silent in a host.
+/// [`render`](Self::render) and [`render_through`](Self::render_through)
+/// panic if the plugin panicked in a block, which would have been silent in a
+/// host.
 ///
 /// # Examples
 ///
@@ -455,10 +458,73 @@ impl<P: Plugin> Play<P> {
     ///
     /// When the plugin panicked in a block.
     pub fn render(&mut self, frames: usize) -> Sound {
+        let silence = vec![0.0_f32; frames];
+        let input = vec![&silence[..]; self.layout.inputs];
+        self.play_blocks(frames, &input)
+    }
+
+    /// Plays `input` through the plugin in blocks, with the MIDI sent for
+    /// its frames, and returns the output, for an effect's test.
+    ///
+    /// `input` holds a slice for each input channel of the play's layout, all
+    /// of one length, which is the number of frames played. Two channels are
+    /// one slice or share nothing.
+    ///
+    /// # Panics
+    ///
+    /// When the plugin has no input in the play's layout, since
+    /// [`render`](Self::render) plays it. When `input` has another number of
+    /// channels than the layout's inputs, when the channels differ in length,
+    /// and when two share part of one buffer, which the engine plays as
+    /// silence. When the plugin panicked in a block.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../doc/gain.rs")]
+    /// use hapto_host::play::Play;
+    ///
+    /// let mut play = Play::<Gain>::new(48_000.0);
+    /// play.with_plugin(|gain| gain.parts.ui().write(&gain.params.gain, -6.0));
+    /// let (left, right) = ([0.5_f32; 480], [0.25_f32; 480]);
+    /// let sound = play.render_through(&[&left, &right]);
+    /// // -6 dB is a factor of 0.501.
+    /// assert!((sound.channels()[0][479] - 0.2506).abs() < 1e-4);
+    /// assert!((sound.channels()[1][0] - 0.1253).abs() < 1e-4);
+    /// ```
+    pub fn render_through(&mut self, input: &[&[f32]]) -> Sound {
+        assert!(
+            self.layout.inputs > 0,
+            "{} has no input in this layout, so play it with render",
+            P::INFO.name
+        );
+        assert!(
+            input.len() == self.layout.inputs,
+            "{} takes {} input channels in this layout, and got {}",
+            P::INFO.name,
+            self.layout.inputs,
+            input.len()
+        );
+        let frames = input[0].len();
+        assert!(
+            input.iter().all(|channel| channel.len() == frames),
+            "the input's channels differ in length: {:?}",
+            input
+                .iter()
+                .map(|channel| channel.len())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            !partly_overlapping(input, frames),
+            "two of the input's channels share part of one buffer, which plays as silence"
+        );
+        self.play_blocks(frames, input)
+    }
+
+    /// Plays the next `frames` frames of `input`, a slice of at least
+    /// `frames` for each input channel, in blocks.
+    fn play_blocks(&mut self, frames: usize, input: &[&[f32]]) -> Sound {
         let mut channels = vec![vec![0.0_f32; frames]; self.layout.outputs];
-        let largest = self.blocks.iter().copied().max().unwrap_or(BLOCK);
-        let silence = vec![0.0_f32; largest];
-        let inputs: Vec<&[f32]> = (0..self.layout.inputs).map(|_| &silence[..]).collect();
         let faults = self.app.faults();
         let mut sent = Vec::new();
         let mut at = 0;
@@ -472,7 +538,10 @@ impl<P: Plugin> Play<P> {
                 .iter_mut()
                 .map(|channel| &mut channel[at..at + length])
                 .collect();
-            let inputs: Vec<&[f32]> = inputs.iter().map(|input| &input[..length]).collect();
+            let inputs: Vec<&[f32]> = input
+                .iter()
+                .map(|channel| &channel[at..at + length])
+                .collect();
             let block = StandaloneBlock::new(&inputs, &mut outputs).with_midi(length, &midi);
             self.audio.process(block, |out| {
                 sent.extend(out.iter().map(|event| Event {
@@ -557,7 +626,7 @@ impl Sound {
     }
 
     /// Returns the largest absolute sample in any channel over `frames`,
-    /// clamped to the render's length.
+    /// clamped to the render's length. It skips a NaN sample.
     pub fn peak(&self, frames: Range<usize>) -> f32 {
         self.channels
             .iter()
@@ -566,6 +635,52 @@ impl Sound {
                 channel.get(frames.start.min(end)..end).unwrap_or_default()
             })
             .fold(0.0, |peak, sample| peak.max(sample.abs()))
+    }
+
+    /// Returns the RMS level over `frames`, clamped to the render's length,
+    /// of the channel where it is highest, and 0 for no frames.
+    ///
+    /// It tells a sound's level where one loud sample would decide its
+    /// [`peak`](Self::peak), an echo's level under a click say. A NaN in any
+    /// channel over `frames` makes the level NaN, which is neither below nor
+    /// above any level, so a plugin whose output blew up never reads as quiet
+    /// by it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../doc/gain.rs")]
+    /// use hapto_host::play::Play;
+    ///
+    /// let mut play = Play::<Gain>::new(48_000.0);
+    /// // A click on the left, and a steady quarter on the right.
+    /// let (mut left, right) = ([0.0_f32; 100], [0.25_f32; 100]);
+    /// left[0] = 1.0;
+    /// let sound = play.render_through(&[&left, &right]);
+    /// assert_eq!(sound.peak(0..100), 1.0);
+    /// assert_eq!(sound.rms(0..100), 0.25);
+    /// ```
+    pub fn rms(&self, frames: Range<usize>) -> f32 {
+        self.channels
+            .iter()
+            .map(|channel| {
+                let end = frames.end.min(channel.len());
+                let window = channel.get(frames.start.min(end)..end).unwrap_or_default();
+                if window.is_empty() {
+                    return 0.0;
+                }
+                // In `f64`, because an `f32` sum drifts over seconds of frames.
+                let squares: f64 = window.iter().map(|&s| f64::from(s).powi(2)).sum();
+                (squares / window.len() as f64).sqrt() as f32
+            })
+            // `f32::max` drops a NaN, which would read as silence.
+            .fold(0.0, |level, channel: f32| {
+                if level.is_nan() || channel.is_nan() {
+                    f32::NAN
+                } else {
+                    level.max(channel)
+                }
+            })
     }
 
     /// Returns whether every sample over `frames` is below -80 dB.

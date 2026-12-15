@@ -527,6 +527,27 @@ the method that a command calls. `midi1` and `render` then play a block, in
 which the engine runs learn's audio side where a host's block has it, and
 `tick_until` ticks the plugin until its work is done. The gain drops its
 `Parts` in `new`, so its learn test keeps the driver.
+
+An effect plays audio through the same `Play`. `render_through` takes a slice
+for each input channel and returns the output as a `Sound`, whose `peak` and
+`rms` give its level over any frames:
+
+```rust
+#[test]
+fn the_gain_applies_to_audio_played_through_it() {
+    let mut play = Play::<Gain>::new(48_000.0);
+    let params = play.app().params();
+    let gain = params.id(GAIN).expect("declared");
+    // +6 dB, as a host's automation writes it, in the host's 0 to 1.
+    let plus_six = params.decl(gain).kind.normalize(6.0);
+    params.audio().host_write(gain, plus_six);
+    let (left, right) = ([0.5_f32; 64], [-0.25_f32; 64]);
+    let sound = play.render_through(&[&left, &right]);
+    let factor = 10.0_f32.powf(6.0 / 20.0);
+    assert!((sound.rms(0..64) - 0.5 * factor).abs() < 1e-6);
+}
+```
+
 Run the example's tests, this guide's check among them, with:
 
 ```sh
