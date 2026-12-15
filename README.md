@@ -94,6 +94,6 @@ runs, and [CONTRIBUTING.md](CONTRIBUTING.md) says how a change reaches `main`.
 
 ## Licence
 
-MIT ([LICENSE](LICENSE)). [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES) holds the
-notices of what else a build carries, by system, and `scripts/check-notices.py`
-compares the file with the crates of each build.
+MIT ([LICENSE](LICENSE)). [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES) holds
+notices of what else a build carries, by system, not yet all of them, and
+`scripts/check-notices.py` compares the file with the crates of each build.

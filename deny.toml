@@ -8,8 +8,8 @@ all-features = true
 
 [licenses]
 # Exactly the licences the tree has today. A new one fails the check until
-# someone reads it and adds it here; THIRD-PARTY-NOTICES carries the texts the
-# licences below require a distribution to keep.
+# someone reads it and adds it here. THIRD-PARTY-NOTICES holds the notices that
+# `scripts/check-notices.py` asks for.
 allow = [
     "Apache-2.0",
     "BSD-1-Clause",

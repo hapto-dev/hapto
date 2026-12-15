@@ -14,7 +14,7 @@ cargo test --workspace --all-features --release --test alloc_gate   # pull reque
 cargo test --workspace --all-features --release                      # full run: everything, optimised, doc tests included
 cargo clippy --workspace --all-targets --all-features --release -- -D warnings   # full run: with debug assertions off
 python3 scripts/check-core-deps.py   # pull request; `python` on Windows, where python3 is the Store stub
-python3 scripts/check-notices.py     # pull request: THIRD-PARTY-NOTICES names the crates that each shipped build carries
+python3 scripts/check-notices.py     # pull request: THIRD-PARTY-NOTICES names each shipped build's crates under one licence, and every crate an entry names
 cargo test -p xtask --no-default-features   # pull request: the Rust reader the next two checks use
 python3 scripts/check-comment-tags.py                                # pull request
 python scripts/check-example-coverage.py   # full run; needs a nightly compiler (NIGHTLY names it)
@@ -793,7 +793,10 @@ fails on.
   crate at that version. It also fails when a part names a version that no build
   that the part covers carries, and when a title names neither crates nor a
   work that the script lists. A crate offered under a choice of licences, such
-  as MIT or Apache 2.0, needs no entry until an entry names it.
+  as MIT or Apache 2.0, needs no entry until an entry names it. Open: whether
+  a release also keeps the notices of the crates that offer a choice. MIT and
+  Apache 2.0 each ask that a copy keep a notice, so the file is not yet
+  everything that a distribution must keep.
 - **The Rust reader** (`xtask/src/scan.rs`, tested in `xtask/tests/scan.rs`).
   The two checks below do not tokenise Rust. `cargo xtask scan` lexes it with
   proc-macro2, so a string over several lines, a raw, byte or C string with any
