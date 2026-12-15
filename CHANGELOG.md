@@ -370,6 +370,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   control 1.
 - The MIDI probe turns the modulation, a note's own or its channel's, into
   vibrato, and declares it as a per-note controller.
+- THIRD-PARTY-NOTICES names `tokio`, `ts-rs` and `zmij`, which every plugin
+  carries, the objc2 crates that the VST3 and Audio Units exporters and a page
+  bring on macOS, and the crates of the page's helper on Linux that it left out.
+  It also gives the second copyright line of `javascriptcore-rs`'s licence.
 
 ### Added
 

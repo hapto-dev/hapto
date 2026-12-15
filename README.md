@@ -94,8 +94,6 @@ runs, and [CONTRIBUTING.md](CONTRIBUTING.md) says how a change reaches `main`.
 
 ## Licence
 
-MIT ([LICENSE](LICENSE)). [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES) holds the
-notices of what else a build carries: a plugin's VST3 SDK and `triple_buffer`;
-with a page, wry's WebView2 bindings, Microsoft's WebView2 loader, `bytes` and
-`dpi`; and the app's `cpal`, `winit`, `tracing`, `audio_thread_priority` and
-the Windows MIDI Services bindings generated from Microsoft's metadata.
+MIT ([LICENSE](LICENSE)). [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES) holds
+notices of what else a build carries, by system, not yet all of them, and
+`scripts/check-notices.py` compares the file with the crates of each build.

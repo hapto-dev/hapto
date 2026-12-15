@@ -14,6 +14,7 @@ cargo test --workspace --all-features --release --test alloc_gate   # pull reque
 cargo test --workspace --all-features --release                      # full run: everything, optimised, doc tests included
 cargo clippy --workspace --all-targets --all-features --release -- -D warnings   # full run: with debug assertions off
 python3 scripts/check-core-deps.py   # pull request; `python` on Windows, where python3 is the Store stub
+python3 scripts/check-notices.py     # pull request: THIRD-PARTY-NOTICES names each shipped build's crates under one licence, and every crate an entry names
 cargo test -p xtask --no-default-features   # pull request: the Rust reader the next two checks use
 python3 scripts/check-comment-tags.py                                # pull request
 python scripts/check-example-coverage.py   # full run; needs a nightly compiler (NIGHTLY names it)
@@ -113,7 +114,7 @@ real-time sanitizer, which needs Linux.
 | `linux` | The code is formatted. Every crate builds with its default features, which build the examples as VST3 modules, and passes clippy, its tests, gates and matrix on Linux. The VST3 view's tests run in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The example gain's page bindings match the gain's code, as `cargo hapto check` finds through the gain's standalone app. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). The gain's and the MIDI probe's standalone apps build and pass clippy with hapto-standalone's `dev-host` and `pipewire` features on. The app runs in Xvfb's X server, plays a block to ALSA's null device, and quits keeping its saved block once its stdin closes, and so does its dev host, whose bar and settings window each open in a helper of their own (`crates/standalone/tests/app.rs`). Against a PipeWire of its own, with a null sink as its audio output and WirePlumber to link the app's node to it, the app's PipeWire client starts, plays and stops its node three times, once directly and once under valgrind, and the app and its dev host play a block through PipeWire (`scripts/run-audio-server-tests.sh`). |
 | `hapto.h` | The header compiles as C11 and C++11 for x86_64 and aarch64, so its size and offset assertions hold for both. |
 | `cross check` (aarch64 Linux, aarch64 Android) | The core, the bridge and the C interface type-check for those targets. On Android, where the app doesn't run, `hapto-standalone` builds with no warning, its stub `main` and tests included. Nothing is linked or run. |
-| `cargo deny` | Every dependency of the workspace has a licence `deny.toml` lists, no advisory applies (three are named there: two in the benchmark harness, and one in the GTK bindings' macros), no source is outside crates.io. It does not read `fuzz/`, which is outside the workspace and whose libFuzzer is under NCSA. |
+| `cargo deny` | Every dependency of the workspace has a licence `deny.toml` lists, no advisory applies to any crate in the tree, unsound code included (four are named there: two in the benchmark harness, one in the GTK bindings' macros, and one in GLib's bindings, whose unsound iterator nothing in the tree makes), no source is outside crates.io. It does not read `fuzz/`, which is outside the workspace and whose libFuzzer is under NCSA. |
 | `coverage` | Line coverage of the code Linux builds is at least 92 % (see [Coverage](#coverage)), the ALSA backend's sequencer tests counted from the VM they run in, and the page's tests from Xvfb, as in `linux`. |
 | `plugin validators` (Windows, Linux, macOS): pluginval | pluginval 1.0.4, pinned by hash, passes the example EQ's VST3 bundle and the MIDI probe's at strictness level 5 without a GUI, run in the validator's own process, through `cargo hapto validate`, which lays each bundle out as an author's is. The probe takes and sends MIDI, so its controller proxies, note expressions and event buses are checked too. It does not show what a real host does with them. |
 | `plugin validators` (macOS): auval | `auval -strict`, which macOS ships, passes the example EQ's Audio Units component as an `aufx` and the MIDI probe's as an `aumu`, each loaded in `auval`'s own process and then out of process (`-oop`), as macOS loads some components for a host. It runs through `cargo hapto validate`, which installs each component for the runner's user and has macOS read its components again first. |
@@ -121,6 +122,7 @@ real-time sanitizer, which needs Linux.
 | `cargo hapto init` (Windows, Linux, macOS) | Each crate that `cargo hapto init` writes, an effect and an instrument, each with its page and without it, builds with this checkout's crates and passes its own tests, and a page's map matches its declarations, so a change to the crates cannot break the template unseen. |
 | `benchmarks` | On a pull request, no benchmark's instruction count grew more than 2 % against the base (see [Benchmarks](#benchmarks)). |
 | `core builds alone`: No window, WebView or host dependency | No core crate or `hapto-bridge` links a window, WebView, UI toolkit or plugin-format crate, and no crate depends on one of its own layer or above (see [Repository checks](#repository-checks)). |
+| `core builds alone`: The notices name what each build carries | THIRD-PARTY-NOTICES names each crate that a plugin, a plugin for the JUCE adapter, the page's helper or the app carries under a licence that offers no choice, and each crate that one of its entries names, at the version that the build carries and in a part that covers the build. It names no version that those builds don't carry (see [Repository checks](#repository-checks)). |
 | `core builds alone`: The Rust reader's tests | `cargo xtask scan`, `defs` and `wrap` read comments, string literals, `fn` names and item definitions as the language does (see [Repository checks](#repository-checks)). |
 | `core builds alone`: Comments wrap at 80 columns | No `///`, `//!` or `//` prose line of `crates/`, `examples/` or `xtask/` passes 80 columns (see [Repository checks](#repository-checks)). |
 | `core builds alone`: Docs wrap at 80 columns | No prose line of README.md, ARCHITECTURE.md, CHANGELOG.md, `bench/README.md`, `page/README.md` or `docs/*.md` passes 80 columns (see [Repository checks](#repository-checks)). |
@@ -745,6 +747,9 @@ not in the format they parse:
   Rust file;
 - `check-core-deps.py` fails on a workspace crate it has no layer for, and on a
   table entry that is no crate;
+- `check-notices.py` fails when no entry names a crate, when a part that it
+  checks is missing from the file, when `cargo` fails, and when `cargo tree`
+  lists nothing for a build;
 - `check-shape-append-only.py` fails on a shape file with no version line, in
   either revision;
 - the drift gate fails when `cargo xtask gen` writes no file, and the allocation
@@ -772,6 +777,26 @@ fails on.
   metadata`: a workspace crate missing from it, or an entry that is no workspace
   crate, fails. A crate under `examples/` is a plugin and needs no entry. Undo
   and session never depend on each other.
+- **Third-party notices** (`scripts/check-notices.py`). For each shipped build
+  (a plugin with a page, a plugin for the JUCE adapter, the page's helper on
+  Linux, and the app on each system, with and without PipeWire on Linux), `cargo
+  tree` lists the crates that the build carries, without build scripts and
+  procedural macros. It lists them on the targets that CI builds for, and for
+  the JUCE adapter's build on Windows on ARM, iOS and Android too. The plugin's
+  part of THIRD-PARTY-NOTICES covers every build. The app's part covers each
+  app, and the parts for Linux, for PipeWire and for macOS cover the apps that
+  their titles name. An entry for crates names them and their versions in its
+  title. An entry for a work that is not a crate, such as the gtk-rs bindings,
+  names each crate that its text gives in backticks followed by a version. The
+  check fails when a build carries a crate whose licence offers no choice, or a
+  crate that some entry names, and no part that covers the build names that
+  crate at that version. It also fails when a part names a version that no build
+  that the part covers carries, and when a title names neither crates nor a
+  work that the script lists. A crate offered under a choice of licences, such
+  as MIT or Apache 2.0, needs no entry until an entry names it. Open: whether
+  a release also keeps the notices of the crates that offer a choice. MIT and
+  Apache 2.0 each ask that a copy keep a notice, so the file is not yet
+  everything that a distribution must keep.
 - **The Rust reader** (`xtask/src/scan.rs`, tested in `xtask/tests/scan.rs`).
   The two checks below do not tokenise Rust. `cargo xtask scan` lexes it with
   proc-macro2, so a string over several lines, a raw, byte or C string with any
@@ -829,6 +854,11 @@ fails on.
     index check;
   - a method report that lists the methods without an example;
   - a protocol-shape line overwritten or removed;
+  - in the notices, a crate under one licence that no part names, a crate that
+    only another crate's entry mentions, a second version of a named crate, a
+    version that no build of its part carries, a licence that adds a second
+    licence to a choice, a title that names neither crates nor a known work, and
+    the check's reading of cargo's output and its exit status;
   - a benchmark run that fails with the base checked out.
 - **Protocol shape history** (`scripts/check-shape-append-only.py`, on pull
   requests). `crates/bridge/protocol-shape.txt` only gains lines against the

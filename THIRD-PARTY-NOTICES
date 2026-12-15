@@ -51,6 +51,98 @@ licence its `LICENSE` file carries:
   file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 -------------------------------------------------------------------------------
+tokio (Tokio Contributors), version 1.54.1
+-------------------------------------------------------------------------------
+
+Every plugin carries `tokio`, the runtime that runs a plugin's async commands.
+Its notice, as its `LICENSE` file gives it:
+
+MIT License
+
+Copyright (c) Tokio Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+ts-rs (Aleph Alpha GmbH), version 12.0.1
+-------------------------------------------------------------------------------
+
+Every plugin carries `ts-rs`, which writes the TypeScript of a plugin's
+commands. Its package has no licence file, and its manifest names the MIT
+licence. Its notice, as `LICENSE` in its repository gives it at commit
+7182ad82, which the 12.0.1 package was made from:
+
+MIT License
+
+Copyright (c) 2020 Aleph Alpha GmbH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+zmij (David Tolnay), version 1.0.23
+-------------------------------------------------------------------------------
+
+Every plugin carries `zmij`, which `serde_json` writes numbers with. Its
+`LICENSE-MIT` file names no copyright holder. Its notice, as that file gives
+it:
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+-------------------------------------------------------------------------------
 webview2-com and webview2-com-sys (Bill Avery), version 0.39.1
 -------------------------------------------------------------------------------
 
@@ -84,8 +176,9 @@ SOFTWARE.
 bytes (Carl Lerche), version 1.12.1
 -------------------------------------------------------------------------------
 
-The same plugin carries `bytes`, through wry's `http`. Its notice, as its
-`LICENSE` file gives it:
+The same plugin carries `bytes`, through wry's `http`, in its module on Windows
+and macOS and in its page's helper on Linux. Its notice, as its `LICENSE` file
+gives it:
 
 Copyright (c) 2018 Carl Lerche
 
@@ -154,10 +247,12 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 dpi (the winit project), version 0.1.2
 -------------------------------------------------------------------------------
 
-The same plugin carries `dpi`, through wry, built with its `std` feature. So
-built, the crate says, its licence is the Apache License 2.0 alone, and the
-part its `LICENSE-LIBM-MIT` covers is left out. The licence, as the crate's
-`LICENSE` file gives it:
+The same plugin carries `dpi`, through wry, in its module on Windows and macOS
+and in its page's helper on Linux, and an app carries it through winit whether
+or not its plugin has a page. Both build it with its `std` feature. So built,
+the crate says, its licence is the Apache License 2.0 alone, and the part its
+`LICENSE-LIBM-MIT` covers is left out. The licence, as the crate's `LICENSE`
+file gives it:
 
 Apache License
                            Version 2.0, January 2004
@@ -362,19 +457,25 @@ Apache License
    limitations under the License.
 
 -------------------------------------------------------------------------------
-The gtk-rs bindings (the gtk-rs project), gtk 0.18.2
+The gtk-rs bindings (the gtk-rs project)
 -------------------------------------------------------------------------------
 
 On Linux, a plugin whose editor is a page shows the page from a helper program,
-`hapto-webview-helper`, which ships in the plugin's bundle. The helper
-carries the gtk-rs project's bindings to GTK 3 and the libraries
-below it, through wry: `atk`, `cairo-rs`, `gdk`, `gdk-pixbuf`, `gio`, `glib`,
-`gtk`, `javascriptcore-rs`, `pango` and `soup3`, and the `-sys` crate of each.
-The plugin's module carries none of them. Each crate's `LICENSE` file gives the
-notice below. The `LICENSE` files of `javascriptcore-rs` and `soup3` add the
-title "The MIT License (MIT)" and the line "Copyright (c) 2013-2021, The Gtk-rs
-Project Developers." above it, and `soup3`'s says 2017. The notice, as `gtk`'s
-`LICENSE` file gives it:
+`hapto-webview-helper`, which ships in the plugin's bundle. The helper carries
+the gtk-rs project's bindings to GTK 3 and the libraries below it, through wry.
+They are `atk` 0.18.2, `cairo-rs` 0.18.5, `gdk` 0.18.2, `gdk-pixbuf` 0.18.5,
+`gio` 0.18.4, `glib` 0.18.5, `gtk` 0.18.2, `javascriptcore-rs` 1.1.2, `pango`
+0.18.3 and `soup3` 0.5.0, the `-sys` crate of each (`atk-sys` 0.18.2,
+`cairo-sys-rs` 0.18.2, `gdk-sys` 0.18.2, `gdk-pixbuf-sys` 0.18.0, `gio-sys`
+0.18.1, `glib-sys` 0.18.1, `gtk-sys` 0.18.2, `javascriptcore-rs-sys` 1.1.1,
+`pango-sys` 0.18.0 and `soup3-sys` 0.5.0), and `gobject-sys` 0.18.0. The
+plugin's module carries none of them. Each crate's `LICENSE` file gives the
+notice below. The `LICENSE` files of `javascriptcore-rs`,
+`javascriptcore-rs-sys`, `soup3` and `soup3-sys` add the title "The MIT License
+(MIT)" and the line "Copyright (c) 2013-2017, The Gtk-rs Project Developers."
+above it. In `javascriptcore-rs`'s file that line says 2013-2021, and the line
+"Copyright (c) 2021, Tauri Programme within The Commons Conservancy." follows
+it. The notice, as `gtk`'s `LICENSE` file gives it:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -460,15 +561,51 @@ word but for the brackets around the placeholders of its appendix. It has no
 `NOTICE` file.
 
 -------------------------------------------------------------------------------
+slab (Carl Lerche), version 0.4.12
+-------------------------------------------------------------------------------
+
+The same helper carries `slab`, which `glib` reaches through `futures-util`,
+and an app on Linux carries it through `calloop`. Its notice, as its `LICENSE`
+file gives it:
+
+Copyright (c) 2019 Carl Lerche
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+-------------------------------------------------------------------------------
 objc2, objc2-encode, objc2-foundation and block2 (Mads Marquart), versions
 0.6.5, 4.1.0, 0.3.2 and 0.6.2
 -------------------------------------------------------------------------------
 
-A plugin whose editor is a page carries these crates on macOS, through wry,
-for its calls into Objective-C, its blocks and its Foundation types. At these
-versions the crates' `LICENSE.md` names the MIT licence without a copyright
-line, so the notice below is the one in the repository's later
-`LICENSE-MIT.txt`:
+On macOS a plugin that builds the VST3 or the Audio Units exporter carries
+`objc2`, `objc2-encode` and `objc2-foundation`, through which the exporters
+call Objective-C and use Foundation's types. A plugin whose editor is a page
+carries them through wry too, and `block2` besides, for its blocks. The crates
+hold no licence file. At these releases the repository's `LICENSE.md` names the
+MIT licence without a copyright line, so the notice below is the one in the
+repository's later `LICENSE-MIT.txt`:
 
 Copyright 2026 Mads Marquart
 
@@ -497,16 +634,36 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 -------------------------------------------------------------------------------
+objc2-app-kit, objc2-core-foundation, objc2-audio-toolbox,
+objc2-core-audio-types, objc2-web-kit and objc2-exception-helper (Mads
+Marquart), versions 0.3.2, 0.3.2, 0.3.2, 0.3.2, 0.3.2 and 0.1.1
+-------------------------------------------------------------------------------
+
+On macOS the VST3 and Audio Units exporters call AppKit through
+`objc2-app-kit`, and `objc2-foundation` brings `objc2-core-foundation` with it,
+so a plugin that builds either exporter carries those two. A plugin whose
+editor is a page carries them through `hapto-webview` and wry too, and an app
+always carries them through `hapto-host`'s `standalone` feature. The Audio
+Units exporter also calls CoreFoundation, AudioToolbox and CoreAudio's types
+through `objc2-core-foundation`, `objc2-audio-toolbox` and
+`objc2-core-audio-types`, so a plugin that builds it carries the last two too.
+A plugin whose editor is a page carries `objc2-web-kit` and
+`objc2-exception-helper` besides, through wry. Each crate is offered under the
+Zlib, Apache 2.0 or MIT licence, and Hapto uses them under MIT. None of them
+holds a licence file, so their notice is the one quoted for `objc2`, above.
+
+-------------------------------------------------------------------------------
 ICU4X (the ICU4X project, Unicode, Inc.), version 2.4.0, and its crates
 -------------------------------------------------------------------------------
 
-On macOS the same plugin carries ICU4X's normalization and its data, which wry
-reaches through `url` and `idna` to read web addresses. The crates are
-`icu_collections`, `icu_locale_core`, `icu_normalizer`, `icu_normalizer_data`,
-`icu_properties`, `icu_properties_data` and `icu_provider`, version 2.4.0, with
-`litemap` 0.8.3, `potential_utf` 0.1.6, `tinystr` 0.8.5, `writeable` 0.6.4,
-`yoke` 0.8.4, `zerofrom` 0.1.8, `zerotrie` 0.2.5 and `zerovec` 0.11.9. Each
-crate's `LICENSE` is the same. The notice, as it gives it:
+On macOS a plugin whose editor is a page carries ICU4X's normalization and its
+data, which wry reaches through `url` and `idna` to read web addresses. The
+crates are `icu_collections` 2.4.0, `icu_locale_core` 2.4.0, `icu_normalizer`
+2.4.0, `icu_normalizer_data` 2.4.0, `icu_properties` 2.4.0,
+`icu_properties_data` 2.4.0 and `icu_provider` 2.4.0, with `litemap` 0.8.3,
+`potential_utf` 0.1.6, `tinystr` 0.8.5, `writeable` 0.6.4, `yoke` 0.8.4,
+`zerofrom` 0.1.8, `zerotrie` 0.2.5 and `zerovec` 0.11.9. Each crate's `LICENSE`
+is the same. The notice, as it gives it:
 
 UNICODE LICENSE V3
 
@@ -746,34 +903,8 @@ THE SOFTWARE.
 slab (Carl Lerche), version 0.4.12
 -------------------------------------------------------------------------------
 
-The app carries `slab`, through `calloop`. Its notice, as its `LICENSE` file
-gives it:
-
-Copyright (c) 2019 Carl Lerche
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
+The app carries `slab` through `calloop`. Its notice is the one quoted for the
+page's helper, above.
 
 -------------------------------------------------------------------------------
 x11-dl (the x11-rs project), version 2.21.0
@@ -968,9 +1099,8 @@ objc2, objc2-encode, objc2-foundation and block2 (Mads Marquart), versions
 0.6.5, 4.1.0, 0.3.2 and 0.6.2
 -------------------------------------------------------------------------------
 
-`cpal` calls CoreAudio through these crates, so an app carries them on macOS
-whether or not its plugin has a page. Their notice is the one quoted for a
-plugin's page, above.
+`cpal` calls CoreAudio through these crates, so an app on macOS carries them
+whatever its plugin builds. Their notice is the one quoted for a plugin, above.
 
 -------------------------------------------------------------------------------
 objc2-core-midi, objc2-core-foundation, objc2-core-audio,
@@ -982,7 +1112,7 @@ The app reaches MIDI devices through CoreMIDI with `objc2-core-midi`,
 `objc2-core-foundation` and `dispatch2`, and `cpal` calls CoreAudio through
 the last five. Each crate is offered under the Zlib, Apache 2.0 or MIT
 licence, and Hapto uses them under MIT. None of them holds a licence file, so
-their notice is the one quoted for a plugin's page, above.
+their notice is the one quoted for `objc2` in a plugin's part, above.
 
 -------------------------------------------------------------------------------
 objc2, objc-sys, objc2-foundation, objc2-app-kit and block2 (Steven Sheldon,
@@ -990,8 +1120,8 @@ Mads Marquart), versions 0.5.3, 0.3.5, 0.2.2, 0.2.2 and 0.5.1
 -------------------------------------------------------------------------------
 
 winit uses earlier releases of objc2, objc2-foundation and block2, which a
-plugin's page uses on macOS (above), and objc2-app-kit 0.2.2 and objc-sys 0.3.5
-with them. Their notice, as the repository's `LICENSE.txt` gives it at these
+plugin uses on macOS (above), and objc2-app-kit 0.2.2 and objc-sys 0.3.5 with
+them. Their notice, as the repository's `LICENSE.txt` gives it at these
 releases:
 
 MIT License

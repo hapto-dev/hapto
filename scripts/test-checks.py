@@ -26,6 +26,7 @@ def load(name: str):
 tags = load("check-comment-tags")
 index = load("check-decision-index")
 deps = load("check-core-deps")
+notices = load("check-notices")
 coverage = load("check-example-coverage")
 loom = load("run-loom")
 shape = load("check-shape-append-only")
@@ -270,6 +271,291 @@ class CoreDeps(unittest.TestCase):
                      "wayland-client"]:
             self.assertTrue(deps.forbidden(name), name)
         self.assertFalse(deps.forbidden("serde"))
+
+
+class Notices(unittest.TestCase):
+    ENTRY_RULE = "-" * 79
+    PART_RULE = "=" * 79
+    MIT = "MIT"
+    CHOICE = "MIT OR Apache-2.0"
+    TOKIO = "tokio (Tokio Contributors), version 1.54.1"
+    GTK = "The gtk-rs bindings (the gtk-rs project)"
+
+    def entry(self, title: str, text: str = "Text.") -> str:
+        return f"{self.ENTRY_RULE}\n{title}\n{self.ENTRY_RULE}\n\n{text}\n\n"
+
+    def text(self, plugin: str = "", app_linux: str = "", app_macos: str = "") -> str:
+        """A file with every part, the plugin's and the apps' on Linux and macOS
+        as given."""
+        bodies = {notices.APP: "", notices.APP_LINUX: app_linux, notices.APP_PIPEWIRE: "",
+                  notices.APP_MACOS: app_macos}
+        out = "Third-party notices\n\n" + plugin
+        for title, body in bodies.items():
+            out += f"{self.PART_RULE}\n{title}\n{self.PART_RULE}\n\n{body}"
+        return out
+
+    def trees(self, plugin=(), app_linux=(), app_macos=()):
+        """Every build carries `plugin`, the apps on Linux `app_linux` too, and
+        the app on macOS `app_macos`."""
+        trees = {}
+        for label, covering, _, _ in notices.BUILDS:
+            trees[label] = {("libc", "0.2.191", self.CHOICE), *plugin}
+            if notices.APP_LINUX in covering:
+                trees[label] |= set(app_linux)
+            if notices.APP_MACOS in covering:
+                trees[label] |= set(app_macos)
+        return trees
+
+    def test_a_crate_with_one_licence_that_no_part_names_fails(self):
+        found = notices.problems(
+            self.text(plugin=self.entry(self.TOKIO)),
+            self.trees(plugin=[("tokio", "1.54.1", self.MIT), ("ts-rs", "12.0.1", self.MIT)]),
+        )
+        self.assertEqual(len(found), 1)
+        self.assertIn("ts-rs 12.0.1", found[0])
+
+    def test_a_crate_offered_under_a_choice_needs_no_entry(self):
+        found = notices.problems(
+            self.text(plugin=self.entry(self.TOKIO)),
+            self.trees(plugin=[("tokio", "1.54.1", self.MIT), ("serde", "1.0.230", self.CHOICE)]),
+        )
+        self.assertEqual(found, [])
+
+    def test_a_crate_that_names_no_licence_needs_an_entry(self):
+        found = notices.problems(
+            self.text(plugin=self.entry(self.TOKIO)),
+            self.trees(plugin=[("tokio", "1.54.1", self.MIT), ("unnamed", "1.0.0", "")]),
+        )
+        self.assertEqual(len(found), 1)
+        self.assertIn("unnamed 1.0.0 (no licence named)", found[0])
+
+    def test_a_licence_offers_a_choice_only_through_an_or_outside_brackets(self):
+        for licence in ["MIT OR Apache-2.0", "MIT/Apache-2.0", "(MIT OR Apache-2.0)",
+                        "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"]:
+            self.assertFalse(notices.no_choice(licence), licence)
+        for licence in ["MIT", "Apache-2.0 AND MIT", "(MIT OR Apache-2.0) AND Unicode-3.0", ""]:
+            self.assertTrue(notices.no_choice(licence), licence)
+        found = notices.problems(
+            self.text(plugin=self.entry(self.TOKIO)),
+            self.trees(plugin=[("tokio", "1.54.1", self.MIT),
+                               ("unicode-ident", "1.0.24", "(MIT OR Apache-2.0) AND Unicode-3.0")]),
+        )
+        self.assertEqual(len(found), 1)
+        self.assertIn("unicode-ident 1.0.24", found[0])
+
+    def test_a_crate_in_backticks_in_another_crate_s_entry_is_not_named(self):
+        text = self.text(plugin=self.entry(self.TOKIO, "Through `slab` and `slab` 0.4.12."))
+        found = notices.problems(
+            text, self.trees(plugin=[("tokio", "1.54.1", self.MIT), ("slab", "0.4.12", self.MIT)]),
+        )
+        self.assertEqual(len(found), 1)
+        self.assertIn("slab 0.4.12", found[0])
+
+    def test_a_work_names_the_crates_that_its_text_gives_with_a_version(self):
+        text = "Through `wry`, it carries `glib` 0.18.5 and\n`gtk` 0.18.2, but not `atk`."
+        self.assertEqual(notices.entry_crates(self.GTK, text), [("glib", "0.18.5"), ("gtk", "0.18.2")])
+        found = notices.problems(
+            self.text(plugin=self.entry(self.GTK, text)),
+            self.trees(plugin=[("glib", "0.18.5", self.MIT), ("gtk", "0.18.2", self.MIT),
+                               ("atk", "0.18.2", self.MIT)]),
+        )
+        self.assertEqual(len(found), 1)
+        self.assertIn("atk 0.18.2", found[0])
+
+    def test_each_version_of_a_named_crate_needs_naming(self):
+        foundation = "objc2-core-foundation (Mads Marquart), version 0.3.2"
+        text = self.text(plugin=self.entry(self.TOKIO) + self.entry(foundation))
+        found = notices.problems(text, self.trees(plugin=[
+            ("tokio", "1.54.1", self.MIT),
+            ("tokio", "0.2.25", self.MIT),
+            ("objc2-core-foundation", "0.3.2", "Zlib OR Apache-2.0 OR MIT"),
+            ("objc2-core-foundation", "0.2.2", "Zlib OR Apache-2.0 OR MIT"),
+        ]))
+        self.assertEqual(len(found), 2)
+        self.assertIn("objc2-core-foundation 0.2.2", found[0])
+        self.assertIn("tokio 0.2.25", found[1])
+
+    def test_a_crate_that_the_app_s_part_names_must_be_named_for_a_plugin_that_carries_it(self):
+        foundation = ("objc2-core-foundation", "0.3.2", "Zlib OR Apache-2.0 OR MIT")
+        text = self.text(
+            plugin=self.entry(self.TOKIO),
+            app_macos=self.entry("objc2-core-foundation (Mads Marquart), version 0.3.2"),
+        )
+        tokio = ("tokio", "1.54.1", self.MIT)
+        self.assertEqual(notices.problems(text, self.trees(plugin=[tokio], app_macos=[foundation])), [])
+        found = notices.problems(text, self.trees(plugin=[tokio, foundation]))
+        self.assertEqual(len(found), 1)
+        self.assertIn("objc2-core-foundation 0.3.2", found[0])
+
+    def test_a_title_at_a_version_that_no_build_carries_fails(self):
+        found = notices.problems(
+            self.text(plugin=self.entry(self.TOKIO)),
+            self.trees(plugin=[("tokio", "1.55.0", self.MIT)]),
+        )
+        self.assertEqual(found[-1], "the plugin's part names tokio 1.54.1, which no build that it covers carries")
+
+    def test_a_version_that_only_builds_outside_the_part_carry_fails(self):
+        objc2 = ("objc2", "0.5.3", self.MIT)
+        tokio = ("tokio", "1.54.1", self.MIT)
+        text = self.text(plugin=self.entry(self.TOKIO),
+                         app_linux=self.entry("objc2 (Steven Sheldon), version 0.5.3"))
+        self.assertEqual(notices.problems(text, self.trees(plugin=[tokio], app_linux=[objc2])), [])
+        found = notices.problems(text, self.trees(plugin=[tokio], app_macos=[objc2]))
+        self.assertIn(
+            "the part 'A standalone app on Linux' names objc2 0.5.3, which no build that it covers carries", found,
+        )
+
+    def test_a_title_pairs_its_crates_with_their_versions(self):
+        title = "objc2, objc-sys and block2 (Steven Sheldon, Mads Marquart), versions 0.5.3, 0.3.5 and 0.5.1"
+        self.assertEqual(notices.entry_crates(title, ""),
+                         [("objc2", "0.5.3"), ("objc-sys", "0.3.5"), ("block2", "0.5.1")])
+        title = "pipewire and libspa (the pipewire-rs project), version 0.10.1"
+        self.assertEqual(notices.entry_crates(title, ""), [("pipewire", "0.10.1"), ("libspa", "0.10.1")])
+        title = "wasi (the 2.0.0 team), version 0.11.1+wasi-snapshot-preview1"
+        self.assertEqual(notices.entry_crates(title, ""), [("wasi", "0.11.1+wasi-snapshot-preview1")])
+        self.assertEqual(notices.entry_crates(self.GTK, "With `zerovec` 0.11.9. And `yoke` 0.8.0-rc.1."),
+                         [("zerovec", "0.11.9"), ("yoke", "0.8.0-rc.1")])
+        self.assertEqual(notices.entry_crates("VST 3 SDK (Steinberg Media Technologies GmbH), version 3.8.1", ""),
+                         [])
+        with self.assertRaises(notices.CheckError):
+            notices.entry_crates("tokio and slab (Tokio Contributors), versions 1.54.1, 0.4.12 and 1.0.0", "")
+
+    def test_a_title_that_names_neither_crates_nor_a_known_work_fails(self):
+        for title in ["Tokio (Tokio Contributors), version 1.54.1",
+                      "tracing, and tracing-core (Tokio Contributors), versions 0.1.44 and 0.1.36",
+                      "objc2-web-kit & objc2-exception-helper (Mads Marquart), version 0.3.2"]:
+            with self.assertRaises(notices.CheckError, msg=title):
+                notices.entry_crates(title, "")
+
+    def test_a_title_with_no_author_fails(self):
+        text = self.text(plugin=self.entry(self.TOKIO) + self.entry("slab, version 0.4.12"))
+        with self.assertRaises(notices.CheckError) as raised:
+            notices.problems(text, self.trees(plugin=[("tokio", "1.54.1", self.MIT)]))
+        self.assertIn("names no author", str(raised.exception))
+
+    def test_a_part_that_appears_twice_fails(self):
+        text = self.text(plugin=self.entry(self.TOKIO))
+        text += f"{self.PART_RULE}\n{notices.APP_LINUX}\n{self.PART_RULE}\n\n"
+        with self.assertRaises(notices.CheckError):
+            notices.problems(text, self.trees(plugin=[("tokio", "1.54.1", self.MIT)]))
+
+    def test_a_file_that_names_no_crate_fails(self):
+        with self.assertRaises(notices.CheckError):
+            notices.problems(self.text(), self.trees())
+
+    def test_a_missing_part_fails(self):
+        text = self.text(plugin=self.entry(self.TOKIO)).replace(notices.APP_MACOS, "Another title")
+        with self.assertRaises(notices.CheckError):
+            notices.problems(text, self.trees(plugin=[("tokio", "1.54.1", self.MIT)]))
+
+    def test_a_build_that_cargo_lists_nothing_for_fails(self):
+        trees = self.trees(plugin=[("tokio", "1.54.1", self.MIT)])
+        trees[notices.BUILDS[0][0]] = set()
+        with self.assertRaises(notices.CheckError):
+            notices.problems(self.text(plugin=self.entry(self.TOKIO)), trees)
+
+    def tree_with(self, run):
+        """Calls `tree` for two targets with `subprocess.run` replaced by `run`."""
+        was, notices.subprocess.run = notices.subprocess.run, run
+        try:
+            return notices.tree(["x86_64-pc-windows-msvc", "aarch64-apple-darwin"], ["-p", "a"], {"hapto-host"})
+        finally:
+            notices.subprocess.run = was
+
+    def test_tree_reads_the_crates_from_cargo_s_output(self):
+        out = "\n".join([
+            "tokio v1.54.1|MIT",
+            "tokio v1.54.1|MIT (*)",
+            "",
+            "hapto-host v0.1.0 (C:\\repo\\crates\\host)|MIT",
+            "winapi v0.3.9|MIT/Apache-2.0",
+            "unnamed v1.0.0|",
+            "hapto-vst3 v0.4.0 (https://github.com/hapto-dev/hapto-vst3-rs?rev=0c1e#0c1e)|MIT OR Apache-2.0",
+        ])
+        commands = []
+
+        def run(command, **kwargs):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout=out, stderr="")
+
+        self.assertEqual(self.tree_with(run), {
+            ("tokio", "1.54.1", "MIT"),
+            ("winapi", "0.3.9", "MIT/Apache-2.0"),
+            ("unnamed", "1.0.0", ""),
+            ("hapto-vst3", "0.4.0", "MIT OR Apache-2.0"),
+        })
+        command = commands[0]
+        self.assertEqual(command[:3], ["cargo", "tree", "--locked"])
+        self.assertEqual(command[command.index("--edges") + 1], "normal,no-proc-macro")
+        targets = [command[index + 1] for index, word in enumerate(command) if word == "--target"]
+        self.assertEqual(targets, ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"])
+
+    def test_a_cargo_command_that_fails_raises_cargo_s_errors(self):
+        def run(command, **kwargs):
+            raise subprocess.CalledProcessError(101, command, output="", stderr="error: package `a` not found\n")
+
+        with self.assertRaises(notices.CheckError) as raised:
+            self.tree_with(run)
+        self.assertIn("error: package `a` not found", str(raised.exception))
+
+    def test_the_builds_cover_each_system_with_its_parts(self):
+        def systems(targets):
+            names = {"windows": "Windows", "android": "Android", "linux": "Linux", "darwin": "macOS", "ios": "iOS"}
+            return {next(name for key, name in names.items() if key in target) for target in targets}
+
+        builds = {label: (covering, targets, arguments) for label, covering, targets, arguments in notices.BUILDS}
+        plugin, juce, helper = builds["a plugin"], builds["a plugin for the JUCE adapter"], builds["the page's helper"]
+        self.assertEqual(systems(plugin[1]), {"Windows", "Linux", "macOS"})
+        self.assertNotIn("--no-default-features", plugin[2])
+        self.assertEqual(systems(juce[1]), {"Windows", "Linux", "macOS", "iOS", "Android"})
+        self.assertIn("aarch64-pc-windows-msvc", juce[1])
+        self.assertEqual(juce[2][-3:], ["--no-default-features", "--features", "cabi"])
+        self.assertEqual(systems(helper[1]), {"Linux"})
+        self.assertEqual(helper[2][-2:], ["--features", "helper"])
+        for covering, _, _ in (plugin, juce, helper):
+            self.assertEqual(covering, [notices.PLUGIN])
+        for label, system, own in [
+            ("an app on Windows", "Windows", []),
+            ("an app on Linux", "Linux", [notices.APP_LINUX]),
+            ("an app on Linux with PipeWire", "Linux", [notices.APP_LINUX, notices.APP_PIPEWIRE]),
+            ("an app on macOS", "macOS", [notices.APP_MACOS]),
+        ]:
+            covering, targets, arguments = builds[label]
+            self.assertEqual(covering, [notices.PLUGIN, notices.APP, *own], label)
+            self.assertEqual(systems(targets), {system}, label)
+            self.assertIn("standalone", arguments[-1], label)
+        self.assertEqual(set(notices.LINUX), {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"})
+        self.assertEqual(set(notices.MACOS), {"aarch64-apple-darwin", "x86_64-apple-darwin"})
+
+    def run_main(self, crates=(), error=None):
+        """Runs `main` on a file that names tokio, with every build carrying
+        `crates`, or with `error` raised for the first build."""
+        def tree(targets, arguments, own):
+            if error:
+                raise notices.CheckError(error)
+            return set(crates)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "THIRD-PARTY-NOTICES"
+            path.write_text(self.text(plugin=self.entry(self.TOKIO)), encoding="utf-8")
+            was = notices.NOTICES, notices.workspace_crates, notices.tree
+            notices.NOTICES, notices.workspace_crates, notices.tree = path, set, tree
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                    status = notices.main()
+            finally:
+                notices.NOTICES, notices.workspace_crates, notices.tree = was
+        return status, err.getvalue()
+
+    def test_main_fails_on_a_problem_and_on_an_error(self):
+        tokio = ("tokio", "1.54.1", self.MIT)
+        self.assertEqual(self.run_main([tokio]), (0, ""))
+        status, err = self.run_main([tokio, ("ts-rs", "12.0.1", self.MIT)])
+        self.assertEqual(status, 1)
+        self.assertIn("ts-rs 12.0.1", err)
+        status, err = self.run_main(error="cargo tree failed")
+        self.assertEqual(status, 1)
+        self.assertIn("cargo tree failed", err)
 
 
 class ExampleCoverage(unittest.TestCase):
