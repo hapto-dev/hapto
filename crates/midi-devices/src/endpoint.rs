@@ -335,7 +335,8 @@ impl Error for EndpointError {}
 /// The endpoint goes when this drops, when the app ends, and when the
 /// system's MIDI service restarts. [`is_gone`](Self::is_gone) says when the
 /// service removed it, and then a new one can be made in its place. On macOS
-/// 15, CoreMIDI may keep listing a dropped endpoint until the app quits,
+/// 15, CoreMIDI's list of UMP endpoints may keep a dropped endpoint until the
+/// app quits, with no source or destination left for another app to open,
 /// which matters only within one process, because on macOS the app never
 /// makes its endpoint again and each copy of the app is a process of its own.
 ///

@@ -30,6 +30,13 @@
 //! manager's list, after the endpoint was turned off and released, until
 //! the app quit. So when the endpoint drops, the app also disposes its
 //! source and destination after it turns it off.
+//!
+//! CoreMIDI sometimes refuses to register an endpoint's blocks or to turn it
+//! on with `kMIDINotPermitted`, as on macOS 15 just after another endpoint
+//! dropped, and takes the same call a moment later. So each of those calls
+//! is tried again after such a refusal, after waits that double from 10 ms
+//! up to 200 ms, for 2 s at most ([`retry_waits`]). The waits run in
+//! [`Endpoint::new`], on the main thread, never on the audio thread.
 
 #[cfg(test)]
 mod tests;
@@ -39,6 +46,7 @@ use std::mem::ManuallyDrop;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
@@ -48,7 +56,7 @@ use objc2_core_midi::{
     MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel, MIDIEndpointDispose,
     MIDIEventList, MIDIProtocolID, MIDIReceivedEventList, MIDITimeStamp,
     MIDIUMPFunctionBlockDirection, MIDIUMPFunctionBlockMIDI1Info, MIDIUMPFunctionBlockUIHint,
-    MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock,
+    MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock, kMIDINotPermitted,
 };
 use objc2_foundation::{NSArray, NSError, NSString};
 
@@ -401,27 +409,100 @@ fn made(
     }
     if !blocks.is_empty() {
         let blocks = NSArray::from_retained_slice(&blocks);
-        // SAFETY: the endpoint isn't on yet, as registering asks.
-        let registered =
-            unsafe { endpoint.registerFunctionBlocks_markAsStatic_error(&blocks, true) };
+        let (registered, again) = retried(
+            // SAFETY: the endpoint isn't on yet, as registering asks.
+            || unsafe { endpoint.registerFunctionBlocks_markAsStatic_error(&blocks, true) },
+            |error| is_not_permitted(&error.domain().to_string(), error.code()),
+            std::thread::sleep,
+        );
         if let Err(error) = registered {
             if !is_unreported(&error) {
-                return Err(refused("didn't register the function blocks", Some(&error)));
+                let what = format!("didn't register the function blocks{}", tries(again));
+                return Err(refused(&what, Some(&error)));
             }
             // macOS 15 registers the blocks and then fails without an error.
             if !Held::of(&endpoint).is(&info.blocks) {
-                return Err(EndpointError::Refused(
-                    "CoreMIDI didn't register the function blocks and gave no reason, and the \
-                     endpoint doesn't hold them as registered"
-                        .to_owned(),
-                ));
+                return Err(EndpointError::Refused(format!(
+                    "CoreMIDI didn't register the function blocks{} and gave no reason, and the \
+                     endpoint doesn't hold them as registered",
+                    tries(again)
+                )));
             }
         }
     }
-    // SAFETY: the endpoint and its blocks are whole.
-    unsafe { endpoint.setEnabled_error(true) }
-        .map_err(|error| refused("didn't turn the endpoint on", Some(&error)))?;
+    let (on, again) = retried(
+        // SAFETY: the endpoint and its blocks are whole.
+        || unsafe { endpoint.setEnabled_error(true) },
+        |error| is_not_permitted(&error.domain().to_string(), error.code()),
+        std::thread::sleep,
+    );
+    on.map_err(|error| {
+        let what = format!("didn't turn the endpoint on{}", tries(again));
+        refused(&what, Some(&error))
+    })?;
     Ok(endpoint)
+}
+
+/// The wait before the first new try of a call that CoreMIDI refused for
+/// now.
+const FIRST_WAIT: Duration = Duration::from_millis(10);
+
+/// The longest wait between two tries.
+const LONGEST_WAIT: Duration = Duration::from_millis(200);
+
+/// The most that the waits between tries of one call add up to.
+const MOST_WAITING: Duration = Duration::from_secs(2);
+
+/// Returns the waits before each new try of a call that CoreMIDI refused
+/// for now: 10 ms, then twice the wait before, up to 200 ms, while they add
+/// up to 2 s at most.
+pub(super) fn retry_waits() -> impl Iterator<Item = Duration> {
+    let mut waited = Duration::ZERO;
+    std::iter::successors(Some(FIRST_WAIT), |wait| Some((*wait * 2).min(LONGEST_WAIT))).take_while(
+        move |wait| {
+            waited += *wait;
+            waited <= MOST_WAITING
+        },
+    )
+}
+
+/// Calls `call`, and calls it again after each of [`retry_waits`], which
+/// `sleep` waits, while it fails with an error that `is_for_now` accepts.
+/// Returns its last result, and how many times it was called again.
+pub(super) fn retried<T, E>(
+    mut call: impl FnMut() -> Result<T, E>,
+    is_for_now: impl Fn(&E) -> bool,
+    mut sleep: impl FnMut(Duration),
+) -> (Result<T, E>, usize) {
+    let mut result = call();
+    let mut again = 0;
+    for wait in retry_waits() {
+        match &result {
+            Err(error) if is_for_now(error) => {}
+            _ => break,
+        }
+        sleep(wait);
+        result = call();
+        again += 1;
+    }
+    (result, again)
+}
+
+/// Returns whether an error in `domain` with `code` is CoreMIDI's
+/// `kMIDINotPermitted`, which it returns for a while, such as just after
+/// another endpoint dropped, and then takes the same call.
+pub(super) fn is_not_permitted(domain: &str, code: isize) -> bool {
+    domain == "NSOSStatusErrorDomain" && code == kMIDINotPermitted as isize
+}
+
+/// Returns the words that say how many times a call was tried, after
+/// `again` new tries: none for one try.
+fn tries(again: usize) -> String {
+    if again == 0 {
+        String::new()
+    } else {
+        format!(" in {} tries", again + 1)
+    }
 }
 
 /// Returns the refusal of CoreMIDI's step `what`, with `error`'s

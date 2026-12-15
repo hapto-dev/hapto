@@ -11,12 +11,19 @@
 //! - a registration of the blocks that fails without an error counts as done
 //!   only when the endpoint holds exactly the registered blocks, as many, in
 //!   their order, each registered to it, with its name and groups, no two
-//!   with one id, and static.
+//!   with one id, and static;
+//! - a call that CoreMIDI refuses for now with `kMIDINotPermitted` is tried
+//!   again, after waits that double from 10 ms up to 200 ms, for 2 s at
+//!   most, and no other refusal is.
 
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use super::{Held, HeldBlock, OFF_MAIN_THREAD, Shared, find, holds, own};
+use super::{
+    Held, HeldBlock, OFF_MAIN_THREAD, Shared, find, holds, is_not_permitted, own, retried,
+    retry_waits,
+};
 use crate::coremidi::endpoint::{Endpoint as Side, Protocol};
 use crate::coremidi::events::Outgoing;
 use crate::endpoint::stream::Replies;
@@ -195,4 +202,63 @@ fn a_registration_without_an_error_counts_only_when_the_endpoint_holds_exactly_i
     for (what, held) in wrong {
         assert!(!held.is(&declared.blocks), "{what}: {held:?}");
     }
+}
+
+#[test]
+fn the_waits_between_tries_double_from_10_ms_up_to_200_ms_for_2_s_at_most() {
+    let waits: Vec<u128> = retry_waits().map(|wait| wait.as_millis()).collect();
+    assert_eq!(
+        waits,
+        [10, 20, 40, 80, 160, 200, 200, 200, 200, 200, 200, 200, 200]
+    );
+}
+
+/// Calls `retried` with `results` in turn, the last one for every later
+/// call, and returns what it returned and the waits that it slept.
+fn retried_through(
+    results: &[Result<u8, &'static str>],
+) -> (Result<u8, &'static str>, usize, Vec<Duration>) {
+    let mut calls = 0;
+    let mut slept = Vec::new();
+    let (result, again) = retried(
+        || {
+            let result = results[calls.min(results.len() - 1)];
+            calls += 1;
+            result
+        },
+        |error| *error == "not permitted",
+        |wait| slept.push(wait),
+    );
+    assert_eq!(calls, again + 1, "one call, then one for each new try");
+    (result, again, slept)
+}
+
+#[test]
+fn a_call_is_tried_again_only_while_coremidi_refuses_it_for_now() {
+    let ms = Duration::from_millis;
+    let refused = Err("not permitted");
+    assert_eq!(retried_through(&[Ok(1)]), (Ok(1), 0, vec![]));
+    assert_eq!(
+        retried_through(&[refused, refused, Ok(2)]),
+        (Ok(2), 2, vec![ms(10), ms(20)])
+    );
+    assert_eq!(
+        retried_through(&[Err("refused")]),
+        (Err("refused"), 0, vec![])
+    );
+    assert_eq!(
+        retried_through(&[refused, Err("refused")]),
+        (Err("refused"), 1, vec![ms(10)])
+    );
+    let (result, again, slept) = retried_through(&[refused]);
+    assert_eq!((result, again), (refused, 13));
+    assert_eq!(slept, retry_waits().collect::<Vec<_>>());
+    assert!(slept.iter().sum::<Duration>() <= Duration::from_secs(2));
+}
+
+#[test]
+fn only_kmidinotpermitted_is_tried_again() {
+    assert!(is_not_permitted("NSOSStatusErrorDomain", -10844));
+    assert!(!is_not_permitted("NSOSStatusErrorDomain", -10830));
+    assert!(!is_not_permitted("__objc2.missingError", -10844));
 }

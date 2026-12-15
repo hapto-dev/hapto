@@ -4002,6 +4002,13 @@ on macOS 15 alone the two tests accept an endpoint that stays, with a line
 that says what is left. It stays at most until the app quits, and on macOS
 the app never makes its endpoint again.
 
+The dispose removed the source and destination on macOS 15, and only the
+manager's list kept the endpoint. In the same run, CoreMIDI refused to
+register the blocks of the next test's endpoint with `kMIDINotPermitted`,
+just after the one before had dropped. So the registration and the call that
+turns the endpoint on are now tried again after that refusal alone, for 2 s
+at most.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

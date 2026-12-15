@@ -10152,6 +10152,14 @@ was, so the example gain has no new code.
 - **Dropping it on macOS.** When the endpoint drops, the app turns it off,
   disposes its source and destination with `MIDIEndpointDispose`, and then
   releases it. macOS 26.3 removes the endpoint on the release alone.
+- **A refusal for now.** CoreMIDI sometimes refuses to register the blocks or
+  to turn the endpoint on with `kMIDINotPermitted` (-10844), as on macOS 15
+  just after another endpoint dropped. The app then tries the same call
+  again after waits that start at 10 ms and double up to 200 ms, for 2 s at
+  most in all, and no other refusal is tried again. A registration that then
+  fails without an error still counts as done when the endpoint holds its
+  blocks, and a refusal after the last try says how many tries it took. The
+  waits run in `VirtualEndpoint::new`, on the main thread.
 - **Elsewhere.** On Linux, on Windows without Windows MIDI Services and on
   macOS before 15, `VirtualEndpoint::new` returns an `EndpointError`. The app
   says why in a line and runs without the endpoint.
@@ -10200,7 +10208,8 @@ configuration, notes both ways, the taken id, the second input and an output
 that closes after the endpoint drops pass. With autorelease pools too, the
 two tests that wait for a dropped endpoint to go found it still listed there,
 as a source and a destination and in the manager, though turning it off
-returned no error. The MIDI probe offers one.
+returned no error. Disposing its source and destination removes them there,
+and only the manager's list keeps the endpoint. The MIDI probe offers one.
 
 Open: the plugin's Reply to Discovery names no function block (D24), though
 the endpoint declares one. MIDI-CI asks a device with function blocks to name
@@ -10217,13 +10226,12 @@ while macOS 26.3 lists the declared one, so a DAW that reads the manager on
 macOS 15 sees no direction. The app's own replies to a Function Block
 Discovery still declare the right direction to an app that asks over UMP.
 
-Open: on macOS 15, a dropped endpoint can stay listed, as a source and a
-destination of CoreMIDI's and in its manager, until the app quits, which
-removes its client's objects. Whether disposing its source and destination
-removes it there is unverified until CI runs the tests. This matters only
-within one process, because on macOS the app never makes its endpoint again,
-since `is_gone` is always false there, and each copy of the app is a process
-of its own. A test that waits in vain for a dropped endpoint to go says what
+Open: on macOS 15, CoreMIDI's manager keeps a dropped endpoint in its list
+until the app quits, which removes its client's objects, though no source or
+destination is left for another app to open. This matters only within one
+process, because on macOS the app never makes its endpoint again, since
+`is_gone` is always false there, and each copy of the app is a process of
+its own. A test that waits in vain for a dropped endpoint to go says what
 turning it off and disposing its source and destination returned, whether
 they are still CoreMIDI's objects and listed, and whether the manager still
 lists it.
@@ -10304,6 +10312,11 @@ To confirm, the choices made in the implementation beyond the owners':
 - on macOS 15 alone, the tests that wait for a dropped endpoint to go accept
   that it stays, with a line that says what is left of it. The alternative
   was failing them
+- the registration and the call that turns the endpoint on tried again
+  after `kMIDINotPermitted` alone, with waits from 10 ms that double up to
+  200 ms, for 2 s at most, on the main thread. The alternatives were no new
+  try, which refuses an endpoint that CoreMIDI takes a moment later, and
+  trying again after any refusal
 - the tests that make an endpoint on CoreMIDI in a test binary of their own,
   which runs them on the main thread through `libtest-mimic`, as hapto-host's
   Audio Units view tests run, while the tests that make none stay in the
