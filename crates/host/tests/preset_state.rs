@@ -1,7 +1,8 @@
 //! What a preset's load and save read: the state as it is at the call, not
 //! as the last tick captured it. A value, a section or a learned mapping set
 //! just before a load is kept, and one set just before a save is in the
-//! file. A host's save right after the user's names the user's preset, a
+//! file. A host's save right after the user's names the user's preset, and
+//! one right after a host's load writes the preset as the load read it. A
 //! registration that ends leaves the preset unmodified, and a host's load
 //! and a preset's in one tick each win as their order says.
 
@@ -209,4 +210,26 @@ fn an_instance_that_loads_no_preset_saves_no_section() {
     ticks(&rig);
     let bytes = String::from_utf8(rig.synth.parts.saved().save()).expect("UTF-8");
     assert!(!bytes.contains("haptoPreset"), "{bytes}");
+}
+
+/// The block's section names no preset, so the load reads none current, and
+/// a save before the tick that applies it writes no section, though the
+/// session still holds the block's.
+#[test]
+fn a_hosts_save_right_after_its_load_writes_the_preset_as_the_load_read_it() {
+    let rig = Rig::new();
+    let block = br#"{"haptoStateVersion":1,"parameters":{"cutoff":300.0},"extra":{"haptoPreset":{"modified":true}}}"#;
+    rig.synth.parts.saved().load(block).expect("loaded");
+    assert_eq!(rig.current(), None);
+    assert!(
+        rig.saved()["extra"].get("haptoPreset").is_none(),
+        "{}",
+        rig.saved()
+    );
+    ticks(&rig);
+    assert!(
+        rig.saved()["extra"].get("haptoPreset").is_none(),
+        "{}",
+        rig.saved()
+    );
 }

@@ -191,7 +191,7 @@ fn shortest(value: &mut Json) {
 /// Returns the name in `names` that `name` names: the one of exactly that
 /// name, or else the first one in another case, as a folder where case
 /// matters may hold both.
-fn named<'a>(names: &'a [String], name: &str) -> Option<&'a str> {
+pub(super) fn named<'a>(names: &'a [String], name: &str) -> Option<&'a str> {
     names
         .iter()
         .find(|found| *found == name)

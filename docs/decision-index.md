@@ -2523,7 +2523,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/au/tests/presets.rs`: module
 - test `crates/session/tests/changed.rs`: `the_count_of_changes_leaves_out_the_keys_named_and_outlives_a_registration`, `held_up_participants_are_captured_without_an_apply_pass`
 - test `crates/bridge/tests/presets.rs`: module
-- test `crates/webview/src/native.rs`: `the_page_lists_loads_and_saves_the_plugin_s_presets`, `a_preset_saved_right_after_a_value_is_set_holds_the_value`
+- test `crates/webview/src/native.rs`: `the_page_lists_loads_and_saves_the_plugin_s_presets`, `a_preset_saved_right_after_a_value_is_set_holds_the_value`, `a_refused_preset_request_tells_the_page_why`
 - test `page/test/usePresets.test.ts`: module
 - test `examples/synth/tests/presets.rs`: module
 

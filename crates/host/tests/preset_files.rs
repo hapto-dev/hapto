@@ -1,6 +1,7 @@
 //! The user's presets on disk, where file systems differ: a rename never
 //! replaces a file that the list doesn't show or that the file system holds
-//! the same as the new name, every name that Windows reserves is refused, a
+//! the same as the new name, a save that fails leaves no temporary file,
+//! every name that Windows reserves is refused, a
 //! name that the check passes saves on every system, two instances that save
 //! one name at once each write a whole file, a crash in a rename leaves the
 //! preset where the next rename can't replace it, a request names the
@@ -67,9 +68,27 @@ fn a_rename_onto_an_unlisted_file_of_the_same_name_keeps_that_file() {
     rig.library.refresh().expect("read");
     assert!(rig.library.user().is_empty());
     rig.library.save("Other").expect("saved");
+    // Where case doesn't matter, `Bass.json` is the same file.
+    let one_file = rig.folder.0.join("Bass.json").exists();
     let renamed = rig.library.rename("Other", "Bass");
-    assert!(held(&rig.folder.0, "123.0"), "{renamed:?}");
+    if one_file {
+        assert!(matches!(renamed, Err(PresetError::Taken(_))), "{renamed:?}");
+    } else {
+        renamed.expect("renamed");
+    }
+    assert!(held(&rig.folder.0, "123.0"));
     assert!(held(&rig.folder.0, "1000.0"), "the renamed preset too");
+}
+
+/// A directory has the preset's file's name, so the rename at the end of a
+/// save fails.
+#[test]
+fn a_save_that_fails_leaves_no_temporary_file() {
+    let rig = Rig::new();
+    std::fs::create_dir_all(rig.folder.0.join("Pad.json")).expect("made");
+    let saved = rig.library.save("Pad");
+    assert!(matches!(saved, Err(PresetError::Io(_))), "{saved:?}");
+    assert_eq!(on_disk(&rig.folder.0), ["Pad.json"]);
 }
 
 /// APFS and HFS+ hold a name's NFC and NFD forms as one, NTFS and ext4 as

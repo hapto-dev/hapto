@@ -3,7 +3,8 @@
 //! newer build added, and the rules for a user preset's file name. A host's
 //! load on another thread that lands inside a tick isn't marked modified.
 //! The compile-time check of declared presets names each mistake that a
-//! plugin's source can make, in a list of any length.
+//! plugin's source can make, in a list of any length. A request names the
+//! user's preset of exactly its name first.
 
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use hapto_params::{Declarer, Float, FloatDecl, Params};
 use serde_json::json;
 
 use super::files::{checked, same_name};
-use super::{Mark, Preset, PresetLibrary, PresetRef, Presets, check_declared};
+use super::{Mark, Preset, PresetLibrary, PresetRef, Presets, check_declared, named};
 use crate::layout::StereoOut;
 use crate::{
     AuCodes, Block, Category, Driver, Parts, Plugin, PluginInfo, ProcessSetup, Processor,
@@ -270,4 +271,19 @@ fn the_declared_check_finds_a_repeat_anywhere_in_a_long_list() {
     let mut longer = many(5000).to_vec();
     longer.push(Preset::new("17", "{}"));
     assert_eq!(declared(Presets::new(longer.leak()), true), None);
+}
+
+/// A folder where case matters may hold both names.
+#[test]
+fn a_request_names_the_preset_of_exactly_its_name_first() {
+    let names = ["Pad".to_owned(), "pad".to_owned(), "Lead".to_owned()];
+    assert_eq!(named(&names, "pad"), Some("pad"));
+    assert_eq!(named(&names, "Pad"), Some("Pad"));
+    assert_eq!(
+        named(&names, "PAD"),
+        Some("Pad"),
+        "the first in another case"
+    );
+    assert_eq!(named(&names, "lead"), Some("Lead"));
+    assert_eq!(named(&names, "Bass"), None);
 }

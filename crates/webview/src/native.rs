@@ -1450,6 +1450,53 @@ mod tests {
         assert_eq!(messages[3]["result"]["status"], "ok");
     }
 
+    /// Each refusal reaches the page with its reason, and its message holds
+    /// the whole chain of causes.
+    #[test]
+    fn a_refused_preset_request_tells_the_page_why() {
+        let (_params, parts) = Parts::for_plugin::<Presetted>().expect("declared");
+        let editor_parts = EditorParts::of(&parts);
+        let driver = Driver::of(&parts);
+        let folder =
+            std::env::temp_dir().join(format!("hapto-webview-reasons-{}", std::process::id()));
+        parts.presets().set_folder(folder.clone());
+        std::fs::create_dir_all(&folder).expect("made");
+        std::fs::write(folder.join("Broken.json"), "not JSON").expect("written");
+        let posted = Posted::default();
+        let native = native(editor_parts, posted.clone(), Rc::new(NoPopups));
+        native.deliver(READY);
+        native.deliver(r#"{"type":"savePreset","call":1,"name":"A"}"#);
+        native.deliver(r#"{"type":"savePreset","call":2,"name":"B"}"#);
+        native.deliver(r#"{"type":"renamePreset","call":3,"name":"B","to":"a"}"#);
+        native.deliver(r#"{"type":"savePreset","call":4,"name":"a/b"}"#);
+        native.deliver(r#"{"type":"deletePreset","call":5,"name":"Gone"}"#);
+        native
+            .deliver(r#"{"type":"loadPreset","call":6,"preset":{"kind":"user","name":"Broken"}}"#);
+        driver.tick();
+        native.tick();
+        let _ = std::fs::remove_dir_all(&folder);
+        let replies: Vec<Json> = posted
+            .0
+            .borrow_mut()
+            .drain(..)
+            .map(|text| serde_json::from_str::<Json>(&text).expect("JSON"))
+            .filter(|message| message["type"] == "reply")
+            .map(|message| message["result"].clone())
+            .collect();
+        let reasons: Vec<&str> = replies
+            .iter()
+            .map(|result| result["reason"].as_str().unwrap_or("none"))
+            .collect();
+        assert_eq!(
+            reasons,
+            ["none", "none", "taken", "badName", "notFound", "load"]
+        );
+        assert_eq!(
+            replies[5]["message"],
+            "the preset \"Broken\" didn't load: the saved block is not one JSON value"
+        );
+    }
+
     /// One handler of the page sets a value and saves a preset, as
     /// `useValue`'s write and `saveAs` do, before any tick.
     #[test]

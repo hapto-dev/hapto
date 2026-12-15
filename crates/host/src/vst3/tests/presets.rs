@@ -332,7 +332,7 @@ fn the_first_program_after_a_hosts_load_loads_nothing() {
 }
 
 #[test]
-fn a_preset_that_the_page_loads_tells_the_host_its_project_changed() {
+fn a_preset_that_the_page_loads_or_saves_tells_the_host_its_project_changed() {
     let host = TestHost::<Three>::new();
     host.tick();
     let _ = host.calls();
@@ -343,6 +343,16 @@ fn a_preset_that_the_page_loads_tells_the_host_its_project_changed() {
     let calls = host.calls();
     assert!(calls.contains(&HostCall::Dirty(true)), "{calls:?}");
     assert!(calls.contains(&HostCall::Restart(RESTART_VALUES)));
+
+    // A save of the user's preset names another preset.
+    let folder = folder("tells");
+    library().set_folder(folder.clone());
+    let _ = host.calls();
+    library().save("Mine").expect("saved");
+    let _ = std::fs::remove_dir_all(&folder);
+    host.tick();
+    let calls = host.calls();
+    assert!(calls.contains(&HostCall::Dirty(true)), "{calls:?}");
 
     // The host's own choice is no news to it.
     let _ = host.calls();

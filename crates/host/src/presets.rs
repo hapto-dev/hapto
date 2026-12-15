@@ -31,6 +31,8 @@ pub use check::check_presets;
 pub(crate) use declared::check_declared;
 pub(crate) use library::Pending;
 pub use library::PresetLibrary;
+#[cfg(test)]
+use library::named;
 pub(crate) use mark::{Mark, Marks, SECTION};
 
 /// One factory preset: a name and a saved block.
