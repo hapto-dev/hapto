@@ -167,3 +167,17 @@ fn tick_until_fails_a_test_whose_plugin_panics_in_a_tick() {
     play.with_plugin(|taught| taught.breaks = true);
     play.tick_until("a tick that panics", |_| false);
 }
+
+#[test]
+fn a_packet_that_the_plugin_sends_is_at_its_frame_of_its_own_render() {
+    let mut play = Play::<Taught>::new(48_000.0).with_blocks(&[64]);
+    // Frame 150 of the play, which is frame 30 of the second render.
+    play.midi1(150, &[0xB0, 21, 64]);
+    let first = play.render(120);
+    let second = play.render(80);
+    assert!(first.sent().is_empty());
+    let read = sent(second.sent());
+    let [(30, ChannelMessage::ControlChange { controller: 21, .. })] = read[..] else {
+        panic!("{read:?}");
+    };
+}

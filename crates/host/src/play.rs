@@ -476,7 +476,7 @@ impl<P: Plugin> Play<P> {
             let block = StandaloneBlock::new(&inputs, &mut outputs).with_midi(length, &midi);
             self.audio.process(block, |out| {
                 sent.extend(out.iter().map(|event| Event {
-                    offset: event.offset + u32::try_from(start).unwrap_or(u32::MAX),
+                    offset: event.offset + u32::try_from(at).unwrap_or(u32::MAX),
                     ..*event
                 }));
             });
