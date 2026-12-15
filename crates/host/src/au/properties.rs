@@ -14,19 +14,19 @@ use objc2_audio_toolbox::{
     kAudioUnitErr_InvalidPropertyValue, kAudioUnitErr_PropertyNotWritable,
     kAudioUnitProperty_AudioUnitMIDIProtocol, kAudioUnitProperty_BypassEffect,
     kAudioUnitProperty_ClassInfo, kAudioUnitProperty_CocoaUI, kAudioUnitProperty_ElementCount,
-    kAudioUnitProperty_HostCallbacks, kAudioUnitProperty_HostMIDIProtocol,
-    kAudioUnitProperty_LastRenderError, kAudioUnitProperty_Latency,
-    kAudioUnitProperty_MIDIOutputBufferSizeHint, kAudioUnitProperty_MIDIOutputCallback,
-    kAudioUnitProperty_MIDIOutputCallbackInfo, kAudioUnitProperty_MIDIOutputEventListCallback,
-    kAudioUnitProperty_MakeConnection, kAudioUnitProperty_MaximumFramesPerSlice,
-    kAudioUnitProperty_OfflineRender, kAudioUnitProperty_ParameterInfo,
-    kAudioUnitProperty_ParameterList, kAudioUnitProperty_ParameterStringFromValue,
-    kAudioUnitProperty_ParameterValueFromString, kAudioUnitProperty_ParameterValueStrings,
-    kAudioUnitProperty_PresentPreset, kAudioUnitProperty_SampleRate,
-    kAudioUnitProperty_SetRenderCallback, kAudioUnitProperty_ShouldAllocateBuffer,
-    kAudioUnitProperty_StreamFormat, kAudioUnitProperty_SupportedNumChannels,
-    kAudioUnitProperty_TailTime, kAudioUnitScope_Global, kAudioUnitScope_Input,
-    kMusicDeviceProperty_InstrumentCount,
+    kAudioUnitProperty_FactoryPresets, kAudioUnitProperty_HostCallbacks,
+    kAudioUnitProperty_HostMIDIProtocol, kAudioUnitProperty_LastRenderError,
+    kAudioUnitProperty_Latency, kAudioUnitProperty_MIDIOutputBufferSizeHint,
+    kAudioUnitProperty_MIDIOutputCallback, kAudioUnitProperty_MIDIOutputCallbackInfo,
+    kAudioUnitProperty_MIDIOutputEventListCallback, kAudioUnitProperty_MakeConnection,
+    kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitProperty_OfflineRender,
+    kAudioUnitProperty_ParameterInfo, kAudioUnitProperty_ParameterList,
+    kAudioUnitProperty_ParameterStringFromValue, kAudioUnitProperty_ParameterValueFromString,
+    kAudioUnitProperty_ParameterValueStrings, kAudioUnitProperty_PresentPreset,
+    kAudioUnitProperty_SampleRate, kAudioUnitProperty_SetRenderCallback,
+    kAudioUnitProperty_ShouldAllocateBuffer, kAudioUnitProperty_StreamFormat,
+    kAudioUnitProperty_SupportedNumChannels, kAudioUnitProperty_TailTime, kAudioUnitScope_Global,
+    kAudioUnitScope_Input, kMusicDeviceProperty_InstrumentCount,
 };
 use objc2_core_audio_types::AudioStreamBasicDescription;
 use objc2_core_foundation::{CFString, CFType};
@@ -37,6 +37,7 @@ use super::host::Host;
 use super::instance::{Bus, Instance, OK, State, UNTITLED};
 use super::midi_out::{self, PacketCallback, sends_midi};
 use super::params::{self, StringFromValue, ValueFromString};
+use super::presets::{self, has_factory_presets};
 use super::protocol::ProtocolSet;
 use super::view::{self, OWNER, Owner};
 use super::{is_instrument, state, takes_midi};
@@ -101,6 +102,7 @@ properties! {
     CocoaUi = kAudioUnitProperty_CocoaUI,
     ParameterStringFromValue = kAudioUnitProperty_ParameterStringFromValue,
     PresentPreset = kAudioUnitProperty_PresentPreset,
+    FactoryPresets = kAudioUnitProperty_FactoryPresets,
     OfflineRender = kAudioUnitProperty_OfflineRender,
     ParameterValueFromString = kAudioUnitProperty_ParameterValueFromString,
     ShouldAllocateBuffer = kAudioUnitProperty_ShouldAllocateBuffer,
@@ -209,6 +211,9 @@ impl<P: Plugin> Instance<P> {
             }
             Property::HostCallbacks => shape(Place::Global, size_of::<HostCallbackInfo>(), Always),
             Property::PresentPreset => shape(Place::Global, size_of::<AUPreset>(), Always),
+            Property::FactoryPresets if has_factory_presets::<P>() => {
+                shape(Place::Global, pointer, Never)
+            }
             Property::OfflineRender => shape(Place::Global, size_of::<u32>(), Always),
             Property::MidiProtocol if takes_midi::<P>() => {
                 shape(Place::Global, size_of::<i32>(), Never)
@@ -241,7 +246,8 @@ impl<P: Plugin> Instance<P> {
             | Property::MidiOutputEventListCallback
             | Property::MidiOutputBufferSizeHint
             | Property::InstrumentCount
-            | Property::CocoaUi => return None,
+            | Property::CocoaUi
+            | Property::FactoryPresets => return None,
         })
     }
 
@@ -296,7 +302,7 @@ impl<P: Plugin> Instance<P> {
         let rate = || self.state().output.format.rate;
         match property {
             Property::ClassInfo => {
-                let preset = self.state().preset.clone();
+                let (_, preset) = presets::present(engine, &self.state());
                 out.write(handed(state::save::<P>(engine, &preset)));
             }
             Property::SampleRate => out.write(self.state().bus(Scope::of(scope)?).format.rate),
@@ -341,11 +347,15 @@ impl<P: Plugin> Instance<P> {
             Property::BypassEffect => out.write(u32::from(self.bypassed(set))),
             Property::HostCallbacks => out.write(self.state().host_callbacks),
             Property::PresentPreset => {
-                let name = CFString::from_str(&self.state().preset);
+                let (number, name) = presets::present(engine, &self.state());
                 out.write(AUPreset {
-                    presetNumber: -1,
-                    presetName: handed(name),
+                    presetNumber: number,
+                    presetName: handed(CFString::from_str(&name)),
                 });
+            }
+            Property::FactoryPresets => {
+                let list = presets::factory_presets::<P>();
+                out.write(handed(list.ok_or(kAudioUnitErr_InvalidPropertyValue)?));
             }
             Property::OfflineRender => out.write(u32::from(self.state().offline)),
             Property::MidiProtocol => out.write(self.midi_protocol().id()),
@@ -391,7 +401,10 @@ impl<P: Plugin> Instance<P> {
                 // SAFETY: the header's contract: the host passes a property
                 // list, or null.
                 let name = unsafe { state::restore::<P>(engine, info) }?;
-                self.state().preset = name.unwrap_or_else(|| UNTITLED.to_owned());
+                let mut state = self.state();
+                state.preset = name.unwrap_or_else(|| UNTITLED.to_owned());
+                state.preset_number = -1;
+                state.named_at = engine.preset_loads();
                 // The host restored the state itself, so its listeners are
                 // notified of the preset alone, as Apple's base classes
                 // notify them.
@@ -441,7 +454,16 @@ impl<P: Plugin> Instance<P> {
                 None
             }
             Property::PresentPreset => {
-                self.state().preset = preset_name(data.read()?)?;
+                let preset: AUPreset = data.read()?;
+                let name = if preset.presetNumber >= 0 {
+                    self.load_factory(engine, preset.presetNumber)?
+                } else {
+                    user_preset_name(preset)?
+                };
+                let mut state = self.state();
+                state.preset = name;
+                state.preset_number = preset.presetNumber.max(-1);
+                state.named_at = engine.preset_loads();
                 Some(property)
             }
             Property::OfflineRender => {
@@ -476,12 +498,25 @@ impl<P: Plugin> Instance<P> {
     }
 }
 
-/// Returns the name of the preset that a host sets, which must be one of the
-/// user's own, because the component has no factory presets.
-fn preset_name(preset: AUPreset) -> Result<String, i32> {
-    if preset.presetNumber >= 0 {
-        return Err(kAudioUnitErr_InvalidPropertyValue);
+impl<P: Plugin> Instance<P> {
+    /// Loads the factory preset `number`, which a host's set of the present
+    /// preset chose, and returns its name.
+    fn load_factory(&self, engine: &Engine<P, Host>, number: i32) -> Result<String, i32> {
+        let place = usize::try_from(number)
+            .ok()
+            .filter(|&place| place < P::PRESETS.factory().len())
+            .ok_or(kAudioUnitErr_InvalidPropertyValue)?;
+        if engine.load_factory(place) {
+            Ok(P::PRESETS.factory()[place].name().to_owned())
+        } else {
+            Err(kAudioUnitErr_InvalidPropertyValue)
+        }
     }
+}
+
+/// Returns the name of a preset of the user's own that a host sets, whose
+/// number is below 0.
+fn user_preset_name(preset: AUPreset) -> Result<String, i32> {
     // SAFETY: the header's contract: the host passes a string, or null.
     unsafe { text_of(preset.presetName) }.ok_or(kAudioUnitErr_InvalidPropertyValue)
 }

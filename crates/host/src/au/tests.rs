@@ -8,6 +8,7 @@
 mod listeners;
 mod midi;
 mod params;
+mod presets;
 mod properties;
 mod record;
 mod render;

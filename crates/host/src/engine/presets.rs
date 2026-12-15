@@ -27,9 +27,23 @@ impl Default for Requested {
 impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Returns the place of the factory preset that the host's program list
     /// shows. Any thread but audio.
-    #[cfg(hapto_native_format)]
+    #[cfg(feature = "vst3")]
     pub(crate) fn program(&self) -> u32 {
         self.saved.marks().get().program
+    }
+
+    /// Returns the instance's current preset, modified or not. Any thread
+    /// but audio.
+    #[cfg(hapto_au)]
+    pub(crate) fn current_preset(&self) -> Option<PresetRef> {
+        self.saved.marks().get().current
+    }
+
+    /// Returns how many presets have loaded, from any source. Any thread but
+    /// audio.
+    #[cfg(hapto_au)]
+    pub(crate) fn preset_loads(&self) -> u64 {
+        self.saved.marks().loads()
     }
 
     /// Loads the factory preset at `index` when it isn't the one that the
@@ -37,7 +51,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// returns whether `index` is a factory preset's place. A preset that
     /// doesn't load writes its reason once, as a refused load of the host's
     /// does. Any thread but audio.
-    #[cfg(hapto_native_format)]
+    #[cfg(feature = "vst3")]
     pub(crate) fn select_program(&self, index: u32) -> bool {
         let Ok(place) = usize::try_from(index) else {
             return false;
