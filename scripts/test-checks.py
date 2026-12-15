@@ -623,6 +623,15 @@ class ExampleCoverage(unittest.TestCase):
         }}
         self.assertEqual(coverage.Walk(data).run(), [("Section", True), ("WriteFn", False)])
 
+    def test_a_block_that_compiles_counts_and_one_that_does_not_is_refused(self):
+        def docs(fence):
+            return {"docs": "Text." + chr(10) + fence + chr(10) + "let a = 1;" + chr(10) + "```"}
+
+        for fence in ("```", "```no_run", "```no_run,standalone_crate", "```standalone_crate"):
+            self.assertTrue(coverage.has_example(docs(fence)), fence)
+        for fence in ("```ignore", "```text", "```compile_fail,E0080", "```standalone_crate,ignore"):
+            self.assertFalse(coverage.has_example(docs(fence)), fence)
+
     def test_only_doc_hidden_hides(self):
         self.assertTrue(coverage.is_hidden({"attrs": [{"other": "#[doc(hidden)]"}]}))
         self.assertFalse(coverage.is_hidden({"attrs": [{"other": '#[doc(alias = "hidden")]'}]}))

@@ -22,7 +22,7 @@
 //! A test binary installs the allocation gate once, then proves its audio
 //! code allocates nothing after a worker thread meets it at a latch:
 //!
-//! ```
+//! ```standalone_crate
 //! use hapto_testkit::alloc::assert_no_allocations;
 //! use hapto_testkit::sync::Latch;
 //!

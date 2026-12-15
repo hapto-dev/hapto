@@ -33,7 +33,7 @@
 /// hapto_host::export_cabi!(Layered);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// struct Layered(Gain);
 ///
@@ -83,7 +83,7 @@ struct NoGroup;
 /// hapto_host::export_vst3!(Layered);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// struct Layered(Gain);
 ///
@@ -133,7 +133,7 @@ struct SeventeenGroups;
 /// hapto_host::export_au!(Layered);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// struct Layered(Gain);
 ///

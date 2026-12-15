@@ -1,0 +1,35 @@
+name: An audio output for the app's test
+description: >-
+  Installs BlackHole, a virtual output, on a hosted Mac, so that the app's
+  test has a default output to play to.
+
+# A hosted Mac's own Null Audio Device is not always there, so BlackHole is
+# installed, and CoreAudio's daemon is restarted to load it
+# (actions/runner-images issues 11746 and 13668). ci.yml's rust job and
+# nightly.yml's release tests both run this before the app's test.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BLACKHOLE_VERSION: 0.7.1
+        BLACKHOLE_SHA256: 57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf
+      run: |
+        pkg="$RUNNER_TEMP/blackhole.pkg"
+        curl -fsSL -o "$pkg" "https://existential.audio/downloads/BlackHole2ch-${BLACKHOLE_VERSION}.pkg"
+        echo "${BLACKHOLE_SHA256}  $pkg" | shasum -a 256 -c -
+        sudo installer -pkg "$pkg" -target /
+        # The daemon may be starting again already, so a failed kill is
+        # passed over, and the wait below decides.
+        sudo killall coreaudiod || true
+        for _ in $(seq 30); do
+          # grep reads to the end, unlike grep -q, so system_profiler never
+          # writes to a closed pipe, which this shell's pipefail would count
+          # as a failure.
+          if system_profiler SPAudioDataType | grep "Default Output Device: Yes" > /dev/null; then
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "::error::No default audio output appeared after BlackHole was installed."
+        exit 1

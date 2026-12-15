@@ -39,7 +39,8 @@ COMMAND = [
 ]
 # Directories that hold no source of the repository's own.
 SKIPPED_DIRECTORIES = {"target", "node_modules", ".git"}
-# The longest the run may take, build included, in seconds. Each model ends in
+# The longest the run may take, build included, in seconds. The slowest model
+# took 4 to 8 minutes on the runners in December 2026, and the others end in
 # seconds, so a run past this has a model that explores too many
 # interleavings, and stopping it says so rather than leaving it running.
 TIME_LIMIT = 20 * 60

@@ -63,7 +63,9 @@ def library_crates():
     return crates
 
 # Fence attributes that leave a block compiled and run, or at least compiled.
-RUNS = {"", "rust", "no_run", "should_panic", "edition2021", "edition2024"}
+# `standalone_crate` builds the block as a crate of its own, outside the
+# merged doc tests.
+RUNS = {"", "rust", "no_run", "should_panic", "edition2021", "edition2024", "standalone_crate"}
 
 
 def rustdoc_json(crate, features):

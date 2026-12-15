@@ -11,7 +11,7 @@ the pull request's are started by hand.
 ```sh
 cargo test --workspace --all-features                                # pull request: everything, debug
 cargo test --workspace --all-features --release --test alloc_gate   # pull request: allocation gates, optimised
-cargo test --workspace --all-features --release                      # full run: everything, optimised, doc tests included
+cargo test --workspace --all-features --release                      # full run: everything, optimised, doc tests included; nightly workflow: the same with the release profile as it ships, on Windows, macOS and Linux
 cargo clippy --workspace --all-targets --all-features --release -- -D warnings   # full run: with debug assertions off
 python3 scripts/check-core-deps.py   # pull request; `python` on Windows, where python3 is the Store stub
 python3 scripts/check-notices.py     # pull request: THIRD-PARTY-NOTICES names each shipped build's crates under one licence, and every crate an entry names
@@ -73,13 +73,14 @@ and `app-…`, are safe to delete.
 
 `.github/workflows/ci.yml` runs in two sizes.
 
-**A pull request** takes a thin gate, in about three minutes: what a developer's
-own Windows machine cannot show, and the checks that cost seconds. Those are
-`linux`, the macOS leg of `rust` (six steps: Clippy with all features, Clippy of
-the MIDI devices for Windows, Clippy of the Audio Units exporter alone, an audio
-output for the app's test, Test, and the page in a real web engine), `core
-builds alone`, `loom models`, `benchmarks`, `page`, `hapto.h` and `protocol
-shape history`. It runs once the pull request is ready for review. A draft runs
+**A pull request** takes a thin gate: what a developer's own Windows machine
+cannot show, and the checks that cost seconds. In December 2026 it took a
+median of 11 minutes, most of it the `linux` lane. Its lanes are `linux`, the
+macOS leg of `rust` (six steps: Clippy with all features, Clippy of the MIDI
+devices for Windows, Clippy of the Audio Units exporter alone, an audio output
+for the app's test, Test, and the page in a real web engine), `core builds
+alone`, `loom models`, `benchmarks`, `page`, `hapto.h` and `protocol shape
+history`. It runs once the pull request is ready for review. A draft runs
 nothing, and `main` is not tested again after a merge: the squash of a branch
 rebased onto `main` is the tree its pull request tested. So before a pull
 request, the commands above marked for it are run on the developer's machine,
@@ -95,7 +96,22 @@ The JUCE adapter's workflow (`juce-adapter.yml`) and the long lanes
 (`nightly.yml`, `weekly.yml`) are started by hand too, and have no schedule
 yet, so the runner minutes go to the pull request gate. Each long lane's
 command is in the list above and runs on a developer's machine, except the
-real-time sanitizer, which needs Linux.
+real-time sanitizer, which needs Linux. `nightly.yml`'s `lane` input runs one
+of its lanes alone, such as `gh workflow run nightly.yml --ref <branch> -f
+lane=release-tests`.
+
+The `rust`, `linux` and `loom models` lanes build their tests on optimised code
+without the release profile's fat LTO and single codegen unit, but with its
+optimisation level and without debug assertions. [CI's test
+builds](decisions.md#d159-cis-test-builds) says why those tests still check
+what a host runs, and why every debug build in `ci.yml` can keep only line
+tables. The nightly workflow's `release-tests` lane runs those tests with the
+release profile as it ships, so the build that ships is still tested before a
+release. To build a command above the same way as `ci.yml`, set
+`CARGO_PROFILE_RELEASE_LTO=false` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`,
+or `CARGO_PROFILE_DEV_DEBUG=line-tables-only` for a debug build. Each step that
+installs packages with apt-get stops after five minutes, because an install
+takes a minute or two and one hung for 23 minutes.
 
 | Lane | What it proves |
 | --- | --- |
@@ -106,8 +122,7 @@ real-time sanitizer, which needs Linux.
 | `rust` (Windows): The system's menu | The Win32 menu returns the item chosen in a submenu, numbers an item after a submenu past the submenu's items, and chooses nothing when it closes without a choice. A default run ignores these tests, because the menu takes the focus from the app in front. A runner has nobody at its desktop, so this step runs them, one at a time, and fails unless all three pass. |
 | `rust` (macOS): The page in a real web engine | The page tests that run by hand on Windows pass in WKWebView, through the VST3 exporter, in windows that are never shown. The page also refuses a host's view that is in no window, and the hand-back makes the host's view the window's first responder again. The tests' own runner, `tests/hidden_window/main.rs`, runs them one at a time on the main thread, and says why. |
 | `rust`: Clippy (release) | No warning with debug assertions off, where the code under `cfg(debug_assertions)` drops out. |
-| `rust`: Test (release) | Every test and doc test passes in optimised code with no debug assertions, which is what a host runs: the audio-thread mark's release half and the doc examples that read it included. |
-| `rust`: Allocation gates (release) | The audio path still does not allocate in optimised code, which is what a host runs. |
+| `rust`: Test (release) | Every test and doc test passes in optimised code with no debug assertions, which is what a host runs: the audio-thread mark's release half and the doc examples that read it included. The allocation gates among them show that the audio path still does not allocate there. |
 | `rust`: Gate matrix (release) | The example EQ through the VST3 exporter and the C interface allocates nothing and equals the processor driven directly, across block sizes, sample rates and layouts (section 2). |
 | `rust`: Docs | Every doc builds with no warning, broken link included. |
 | `doc examples` (Windows, pinned nightly) | Every struct, enum, trait, function and macro a user can reach has a Rust example, in every library crate under `crates/` (see [Doc examples](#doc-examples)). |
@@ -141,6 +156,7 @@ real-time sanitizer, which needs Linux.
 | Nightly: `miri` | `hapto-host`'s tests, on Linux and on Windows, the core crates' unit tests and some integration tests find no undefined behaviour under Stacked Borrows and Tree Borrows (see [Miri](#miri)). |
 | Nightly: `rtsan` (Linux) | A canary that allocates inside a marked call aborts, and the allocation gates and the gate matrix pass under RealtimeSanitizer. See [Real-time sanitizer](#real-time-sanitizer). |
 | Nightly: `fuzz` | Each of seven `cargo-fuzz` targets ran ten minutes with no crash, no panic and no broken fixpoint (see [Fuzzing](#fuzzing)). |
+| Nightly: `release-tests` (Windows, macOS, Linux) | The tests on optimised code pass when built with the release profile as it ships, with fat LTO and one codegen unit: the `rust` job's Test (release) on Windows and macOS, and the `linux` job's Test on Linux, but for the ALSA sequencer's tests, which need a VM. The setup that they need is shared with `ci.yml` through `.github/actions/macos-audio-output` and `.github/actions/linux-lane`. |
 | Nightly: `soak` (Linux, Windows) | The matrix's conditions, drawn at random for 30 minutes, with random parameter moves, produced no allocation, fault, NaN, denormal or drift from the processor driven directly. |
 | Weekly: `soak` | The same for 3 hours. |
 
@@ -624,9 +640,11 @@ Two tools cover what real threads cannot make happen on demand:
 
 The `loom models` lane runs `RUSTFLAGS="--cfg loom" cargo test -p hapto-params
 -p hapto-learn -p hapto-host -p hapto-midi-devices --release --locked --lib
-loom_`. Each model ends in seconds, because a model with more threads or
-operations can explore interleavings for hours, so `scripts/run-loom.py` stops
-a run that takes more than 20 minutes and fails it.
+loom_`. Most models end in seconds, but the model of the host's MIDI queue
+(`loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order`)
+took 4 to 8 minutes on the runners in December 2026. A model with more threads
+or operations can explore interleavings for hours, so `scripts/run-loom.py`
+stops a run that takes more than 20 minutes and fails it.
 The host's models need no feature, since its core builds without one. The cfg
 swaps the modelled atomics for loom's, which work only inside a model, so the
 lane runs the models alone (the `loom_` prefix). `loom` is pulled in only under
@@ -890,6 +908,17 @@ can reach has a Rust code block that is not marked `ignore`, `text` or
 in `rust`: Test, as doc tests. The Audio Units exporter builds on macOS alone,
 so the script, which runs on Windows, doesn't reach `hapto_host::au`. Its
 examples run as doc tests in the macOS leg of `rust`.
+
+Rustdoc merges a crate's examples into one test binary. If that binary fails
+to compile, rustdoc builds and links every example as a program of its own,
+which took `hapto-host`'s 162 examples about five minutes on optimised code.
+Two examples that define the same symbol make the merged binary fail, so an
+example that expands `export_vst3!`, `export_cabi!` or `export_au!`, or that
+installs the allocation gate with `install_alloc_gate!`, is marked
+`standalone_crate` and builds alone, and the coverage script counts it.
+`cargo test -p hapto-host --doc --all-features` then prints two results, the
+merged examples' and the rest's, the `compile_fail` ones among them. A single
+result that holds every example means that the merge failed.
 
 The same script also reports, and does not gate, how many public methods each
 crate has with an example and without. A method is a public function in an

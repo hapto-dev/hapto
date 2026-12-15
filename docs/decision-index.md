@@ -1751,7 +1751,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/standalone/src/device/pipewire/tests.rs`: `the_socket_is_looked_for_in_the_runtime_folder_and_then_in_the_system_s`, `an_absolute_remote_is_the_socket_and_an_empty_variable_is_unset`, `a_forced_rate_comes_before_the_graph_s_own_and_the_default_comes_last`, `a_value_that_isn_t_a_rate_clears_it_and_other_keys_are_ignored`, `only_the_frames_that_pipewire_requests_are_played`, `a_buffer_that_isn_t_aligned_for_floats_gets_nothing`, `the_node_starts_once_it_is_paused_or_streaming_or_fails_to`, `after_the_start_an_error_plays_on_and_a_disconnect_reopens`, `the_app_s_node_plays_and_stops_again_and_again`
 - `crates/cli/src/dev.rs`: `Line`, `App::of`, `FEATURED_AUDIO`
 - test `crates/cli/src/dev/tests.rs`: `the_app_that_plays_through_pipewire_is_built_with_its_feature`, `the_names_that_this_command_copies_are_the_ones_the_app_s_crates_hold`
-- `.github/workflows/ci.yml`: `hapto-standalone/pipewire`
+- `.github/actions/linux-lane/action.yml`: `hapto-standalone/pipewire`
 - `crates/host/src/data_folder.rs`: `user_data`
 - `crates/webview/Cargo.toml`: `helper`, `hapto-webview-helper`
 - `crates/webview/src/bin/hapto-webview-helper.rs`: module, `main`
@@ -1766,11 +1766,11 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/vst3/test_host.rs`: `TestHost::fire_run_loop_timers`
 - test `crates/host/src/vst3/tests.rs`: `firing_the_host_s_run_loop_ticks_the_plugin_only_on_linux`
 - `crates/standalone/src/dev_host/hosted.rs`: `Vst3::tick`
-- `.github/workflows/ci.yml`: `hapto-example-gain/standalone`
+- `.github/actions/linux-lane/action.yml`: `hapto-example-gain/standalone`
 - `crates/webview/src/wire.rs`: module, `HELPER`, `PROTOCOL`, `Frame`, `Frame::decode`, `Setup`, `Start`, `PageId`, `Request`, `Request::page`, `Open`, `Place`, `FromHelper`, `read_on_a_thread`, `write_frame`, `read_frame`
 - `crates/webview/src/platform.rs`: `WebEngine::poll`, `Load`, `Load::new`
 - `crates/webview/src/editor.rs`: `PageEditor::load`
-- `.github/workflows/ci.yml`: `hapto-webview/helper`
+- `.github/actions/linux-lane/action.yml`: `hapto-webview/helper`
 - test `crates/webview/tests/hidden_window/page.rs`: `exporter`, `a_page_in_a_mapped_window_draws_its_pixels`
 - test `crates/webview/src/platform/linux.rs`: `this_code_s_module_is_the_running_test`, `a_frame_to_a_helper_that_has_gone_is_an_error_and_ends_the_connection`
 - test `crates/webview/src/wire.rs`: `every_frame_reads_back_as_it_was_written`, `the_reader_passes_on_each_frame_wakes_after_each_and_then_disconnects`, `a_frame_cut_short_out_of_turn_or_of_another_version_is_an_error`, `a_length_longer_than_what_arrives_is_an_error`, `a_signal_while_a_frame_is_awaited_does_not_end_the_read`
@@ -1803,6 +1803,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/standalone/tests/app.rs`: `on_macos`, `plays_and_keeps_its_block`, `Quit`, `send_quit_event`, `runs`, `Home`, `command`, `close_stdin`, `watch`, `Seen::check`
 - `crates/standalone/Cargo.toml`: `[target.'cfg(target_os = "macos")'.dev-dependencies]`
 - `.github/workflows/ci.yml`: `An audio output for the app's test`, `template:`, `The app's crate where the app doesn't run`
+- `.github/actions/macos-audio-output/action.yml`: module
 - `THIRD-PARTY-NOTICES`: `A standalone app on macOS`
 - `crates/cli/src/bundle/mach_o.rs`: module, `Universal`, `Universal::build`, `Universal::write_info_and_sign`
 - test `crates/cli/src/workspace/tests.rs`: `the_plugin_s_id_and_version_are_read_from_the_metadata`
@@ -2243,6 +2244,27 @@ move its line here; when a decision gains code, add one.
 - test `page/test/devHostMidiCi.test.ts`: module
 - test `crates/host/tests/midi_ci.rs`: `a_processor_sends_no_more_than_its_own_room_beside_the_replies`, `a_sysex_that_passes_the_processor_s_own_room_goes_out_whole_or_not_at_all`
 - test `crates/host/src/engine/process/tests.rs`: `the_room_s_cut_leaves_out_a_sysex_that_it_would_open_and_never_a_reply`
+
+### D159. CI's test builds
+
+[Record section](decisions.md#d159-cis-test-builds)
+
+- `.github/workflows/ci.yml`: `CARGO_PROFILE_DEV_DEBUG`, `CARGO_PROFILE_RELEASE_LTO`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`, `rust:`, `linux:`, `loom:`, `Test (release)`
+- `.github/workflows/nightly.yml`: `release-tests:`, `lane:`
+- `.github/actions/macos-audio-output/action.yml`: module
+- `.github/actions/linux-lane/action.yml`: module
+- `Cargo.toml`: `[profile.release]`
+- `crates/host/src/lib.rs`: module
+- `crates/host/src/vst3/mod.rs`: `export_vst3`
+- `crates/host/src/cabi/mod.rs`: `export_cabi`
+- `crates/host/src/au_export.rs`: `export_au`
+- `crates/host/src/info/group_refusals.rs`: module
+- `crates/host/src/info/note_refusals.rs`: module
+- `crates/testkit/src/lib.rs`: module
+- `crates/testkit/src/alloc.rs`: `install_alloc_gate`, `allocations_in`, `assert_no_allocations`
+- `scripts/check-example-coverage.py`: `RUNS`
+- test `scripts/test-checks.py`: `test_a_block_that_compiles_counts_and_one_that_does_not_is_refused`
+- test `examples/eq/tests/parity_golden.rs`: `the_examples_ranges_snaps_writes_coefficients_and_audio_match_the_golden_file`
 
 ## Parameters
 

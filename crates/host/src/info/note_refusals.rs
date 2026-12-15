@@ -38,7 +38,7 @@
 /// hapto_host::export_cabi!(Bowed);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::NoteController;
 /// struct Bowed(Gain);
@@ -94,7 +94,7 @@ struct Twice;
 /// hapto_host::export_vst3!(Bowed);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::NoteController;
 /// struct Bowed(Gain);
@@ -147,7 +147,7 @@ struct WithoutMidi;
 /// hapto_host::export_au!(Bowed);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::NoteController;
 /// struct Bowed(Gain);
