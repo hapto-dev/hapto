@@ -300,7 +300,7 @@ impl FunctionBlock {
     }
 }
 
-/// Which way a function block's MIDI flows, as the endpoint sees it.
+/// Which way a function block's MIDI flows, from the endpoint's side.
 ///
 /// # Examples
 ///

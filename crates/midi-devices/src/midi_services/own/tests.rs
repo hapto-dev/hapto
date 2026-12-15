@@ -14,7 +14,7 @@
 //!   message among them, and what the app sends reaches the other app and
 //!   doesn't come back to the app;
 //! - a second endpoint with a product instance id that one of the app's own
-//!   or another app's device has is refused before the service sees it, and
+//!   or another app's device has is refused before the service gets it, and
 //!   the next endpoint is still made;
 //! - an endpoint whose product instance id the service cuts to 32
 //!   characters is left out of the app's lists through either API, and

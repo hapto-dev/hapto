@@ -188,7 +188,7 @@ impl<E: Made> Offer<E> {
             let (first, then) = AFTER_GONE;
             self.retry = Some((now + first, then));
             let line = format!(
-                "{}: the MIDI 2.0 endpoint {} went, because the system's MIDI service removed it, \
+                "{}: the MIDI 2.0 endpoint {} went, because Windows MIDI Services removed it, \
                  so the app makes it again",
                 self.name, self.info.name
             );

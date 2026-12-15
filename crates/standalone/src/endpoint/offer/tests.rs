@@ -166,7 +166,9 @@ fn an_endpoint_that_the_system_removed_is_made_again_a_second_later_keeping_its_
     let gone = start + Duration::from_secs(5);
     let (line, went) = offer.tick(gone);
     assert!(went && offer.devices().is_empty(), "{line:?}");
-    assert!(line.is_some_and(|line| line.contains("went, because the system's MIDI service")));
+    assert!(
+        line.is_some_and(|line| line.contains("went, because Windows MIDI Services removed it"))
+    );
     let soon = offer.tick(gone + Duration::from_millis(900));
     assert_eq!(soon, (None, false), "not yet");
     let (line, came) = offer.tick(gone + Duration::from_secs(1));

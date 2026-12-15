@@ -804,6 +804,11 @@ Open: on the app's own endpoint (D158), the Reply to Discovery names no
 function block, though the endpoint declares one, because the responder is
 configured from the plugin before the app makes its endpoint.
 
+Open: on the app's own endpoint (D158), an Inquiry: Endpoint Information
+gets a NAK, because the engine never sets the responder's product instance
+id. MIDI-CI asks a device to reply with it, and the id must go into the
+replies on the endpoint's route alone.
+
 Open: an Invalidate MUID that names the plugin gives it a new MUID, and the
 responder sends no message about it. An initiator on another port keeps the
 old MUID until it discovers the plugin again.
@@ -6506,8 +6511,8 @@ macOS has no backend under Miri.
 
 The app's own UMP endpoint (D158) is a `MIDIUMPMutableEndpoint` on macOS 15
 and later, made on the main thread alone, as Apple asks. The list leaves out
-its source and destination, and an output on it sends MIDI 2.0 as the plugin
-sent it, each message on its group.
+its source and destination, and an output on it sends MIDI 2.0 alone, each
+message on its group and stamped with the host's time.
 
 Open: MIDI 2.0 out, as on Linux. A MIDI 2.0 device takes the writer's MIDI 1.0,
 which CoreMIDI upgrades by its own rules.
@@ -6819,11 +6824,8 @@ and runs them over SSH, once with the DLL beside them and once without it.
 GitHub's Windows runners run Windows Server, which the API doesn't support, so
 CI builds the backend and checks its bindings but runs none of those tests.
 
-The app's own UMP endpoint (D158) is a virtual device of the service. Its input
-and output share the connection to its device side, which holds the device,
-and both of Windows' lists leave out its client side and the MIDI 1.0 ports
-that the service makes for it. The virtual device's types are among the
-bindings' main types, where only the tests had them.
+The app's own UMP endpoint is a virtual device of the service, which D158
+describes.
 
 Open: a watcher that stops isn't started again, so a list on the backend keeps
 what it last held, and only a later list reads through WinMM.
@@ -10092,58 +10094,113 @@ was, so the example gain has no new code.
 
 - **What it declares.** `EndpointInfo` holds the name, the product instance
   id, the device identity, which is `hapto_ci::Identity`, and up to 32
-  function blocks, each a `FunctionBlock`. The endpoint declares the MIDI 2.0
-  Protocol alone, no jitter-reduction timestamps, and blocks that never
-  change. `VirtualEndpoint::new` checks each field against the UMP
-  specification's limits first.
+  function blocks, each a `FunctionBlock` with a name, its groups, a
+  direction, a UI hint that can only narrow the direction, and a MIDI-CI
+  version. The endpoint declares the MIDI 2.0 Protocol alone, no
+  jitter-reduction timestamps, and blocks that never change.
+  `EndpointInfo::check`, which `VirtualEndpoint::new` calls first, checks
+  each field against the UMP and MIDI-CI specifications' limits: a name of 1
+  to 98 bytes and a block's of 1 to 91, with no NUL, which would end a name
+  early in its packets, and a MIDI-CI version of 15 at most, because MIDI-CI
+  keeps the bits above its minor version.
 - **What the plugin fills in.** `Endpoint` takes what the author leaves out
   from the plugin. The name is the app's MIDI name, which `with_midi_name`
   sets, or else the plugin's. The identity is the plugin's MIDI-CI identity,
   or else the manufacturer ID that MIDI reserves for research and
-  development, `0x7D`, with zeros. One block spans the plugin's groups from
-  group 1. It takes MIDI if the plugin does, sends MIDI if the plugin sends
-  MIDI or replies to MIDI-CI, and declares MIDI-CI 1.2 if the plugin replies
-  to it.
+  development, `0x7D`, with zeros, which MIDI keeps off products that ship,
+  so a line says so. One block, named as the endpoint is, cut to the 91 bytes
+  that a block's name holds, spans the plugin's groups from group 1. It takes
+  MIDI if the plugin does, and sends MIDI if the plugin sends MIDI or replies
+  to MIDI-CI. A UI shows it as a receiver when it sends nothing but MIDI-CI's
+  replies. The block that holds group 1, where the plugin's responder
+  replies, declares MIDI-CI 1.2 if the plugin replies to MIDI-CI, and no
+  other block may declare MIDI-CI.
+- **The author's mistakes.** What the author gives that the endpoint can't
+  declare panics as the app starts, with what to change, as the style guide
+  asks of a mistake in the source: a name, an id, an identity or a block
+  past its limits, an identity other than the plugin's MIDI-CI identity,
+  which MIDI-CI's Reply to Discovery declares, a block off group 1 that
+  declares MIDI-CI, no block on group 1 for a plugin that replies to
+  MIDI-CI, and `with_endpoint` for a plugin that takes and sends no MIDI.
 - **The product instance id.** The app makes it from the plugin's id, each
   character other than an ASCII letter, a digit, `-` and `_` made a `-`, cut to
-  38 characters. A second copy of the app that runs at once takes `-2`, a third
-  `-3`, and so on to `-9`. Windows MIDI Services puts the id in the device's
-  own id, takes no other character, and refuses a second device with an id
-  that one has. After such a refusal every virtual device that the process
-  makes fails, as the test guest showed, so the device layer checks the
-  service's list for the id before it asks. An id that the author gives holds
-  for every copy, so a second copy offers no endpoint.
+  30 characters, or `hapto` for an id with no character left. A second copy
+  of the app that runs at once takes `-2`, a third `-3`, and so on to `-9`.
+  Windows MIDI Services keeps the first 32 characters of an id, in lower
+  case, in the virtual device's ids, takes no other character, and refuses a
+  second device whose id it keeps the same as one's. After such a refusal
+  every virtual device that the process makes fails, as the test guest
+  showed, so the device layer checks the id as the service keeps it against
+  the service's list and the app's own endpoints first, and returns `Taken`.
+  The cut to 30 leaves each copy's id to `-9` its own there. On macOS an id
+  that another app's endpoint has is `Taken` too. An id that the author gives
+  holds for every copy, so a second copy offers no endpoint.
+- **The app's other copies.** The app leaves the endpoints of its other
+  copies, whose ids are its own with `-2` to `-9`, out of what it follows, so
+  two copies never read each other's MIDI. `endpoint_devices` finds them: on
+  Windows by the id that the service puts in a device's own id, for Windows
+  MIDI Services' devices and WinMM's ports alike, and on macOS by the tag on
+  their sides, below, or else by CoreMIDI's list of UMP endpoints. The app
+  reads its list again each second while it offers an endpoint, and whenever
+  a device's name changes, so a renamed device's name reaches the filters,
+  the lines and the dev host.
 - **Windows.** The endpoint is a virtual device of Windows MIDI Services,
   whether the app's devices are read through Windows MIDI Services or WinMM.
   The service makes a device side, which only the app opens, a client side,
   which other apps list and open, and MIDI 1.0 ports for the client side,
-  which apps on WinMM open. The device lasts while the app's connection to its
-  device side is open. Its input and output share that connection, which
-  closes once the endpoint and every input and output on it have gone.
-  Microsoft's API replies for the device, from the configuration that made it,
-  to an Endpoint Discovery and to a Function Block Discovery for a block that
-  the device has, and keeps both from the connection. Every other message
-  reaches the connection's handler, where the app replies to a Stream
+  which apps on WinMM open. The backend finds the client side through the
+  device's association id, and tells a gone endpoint's client side from
+  another app's later one with the same id by the arrival in the list that it
+  first saw. The device lasts while the app's connection to its device side
+  is open. Its input and output share that connection, which closes once the
+  endpoint and every input and output on it have gone. A device whose device
+  side never opened keeps its id in the service while the process lives, so
+  the id stays `Taken` for the next try. Microsoft's API replies for the
+  device, from the configuration that made it, which declares the count of
+  blocks, to an Endpoint Discovery and to a Function Block Discovery for a
+  block that the device has, and keeps both from the connection. Every other
+  message reaches the connection's handler, where the app replies to a Stream
   Configuration Request itself, as the test guest showed. The API's own
-  MIDI-CI responder for a virtual device stays off.
+  MIDI-CI responder for a virtual device stays off. The endpoint is refused
+  when the service has no transport for virtual devices.
 - **macOS.** The endpoint is a `MIDIUMPMutableEndpoint` of CoreMIDI, on macOS
   15 and later, with a `MIDIUMPMutableFunctionBlock` for each block. Nothing
   that Apple publishes says that CoreMIDI replies to UMP Stream messages for an
   app's endpoint, so the app replies to each one that reaches the endpoint's
-  destination. What the app sends goes out on the endpoint's source, MIDI 2.0
-  as the plugin sent it, each message on its group. Apple asks for every call
-  to the endpoint to be made on the main thread, so `VirtualEndpoint::new`
-  refuses to make it on another thread and says why. The standalone app makes
-  it, and makes it again, on the main thread, where its event loop runs. The
-  app turns the endpoint off before it releases it, though on macOS 26.3 the
-  release alone removes it from other apps' lists too.
+  destination, from as soon as the initializer makes the source. What the
+  app sends goes out on the endpoint's source with the host's time, because
+  a virtual source reads a timestamp of 0 as 0, not as now. Apple asks for
+  every call to the endpoint to be made on the main thread, so
+  `VirtualEndpoint::new` refuses to make it on another thread and says why.
+  The standalone app makes it on the main thread, where its event loop
+  runs. An endpoint with no block registers its empty list, so CoreMIDI says
+  that its blocks are static, as its Endpoint Info Notification does. A
+  device's id numbers it among the devices of its key in the app's list,
+  which leaves the endpoint's own sides out, so another copy's port named
+  as the endpoint opens as itself.
+- **Tags on macOS.** The endpoint tags its source and destination with its
+  product instance id, in a CoreMIDI property of hapto's own,
+  `dev.hapto.productInstanceID`, which another process reads as soon as the
+  endpoint is made. CoreMIDI's manager of UMP endpoints listed another
+  process's endpoint about a quarter of a second later on macOS 26.3, which a
+  second copy, as it starts, doesn't wait for.
 - **macOS 15's registration.** macOS 15 registers the endpoint's function
   blocks and then says that the call failed, without an error. Such a failure
   counts as done when the endpoint then holds exactly the registered blocks:
   as many, in their order, each registered to the endpoint, with its name and
   groups, no two with one id, and static. The app then turns the endpoint on.
-  Any other failure refuses the endpoint, with its reason, and nothing is
-  tried again.
+  The backend reads CoreMIDI's error through a pointer of its own, so such a
+  failure is told apart without objc2's stand-in error.
+- **A refusal for now.** CoreMIDI sometimes refuses to register the blocks or
+  to turn the endpoint on with `kMIDINotPermitted` (-10844), as on macOS 15
+  just after another endpoint dropped. The app then tries the same call
+  again after waits that start at 10 ms and double up to 200 ms, which add up
+  to 2 s at most for the endpoint's two calls, and no other refusal is tried
+  again. A refusal after the last try says how many tries it took. The waits
+  run in `VirtualEndpoint::new`, on the main thread.
+- **A refused endpoint.** Any other failure after the initializer refuses the
+  endpoint, with its reason, and disposes its source and destination, so a
+  refused endpoint leaves neither in other apps' lists.
 - **Autorelease pools.** The main thread of an app that doesn't run AppKit's
   event loop has no autorelease pool, so an object that CoreMIDI autoreleases
   there is never released, and an endpoint that something still holds stays
@@ -10152,14 +10209,6 @@ was, so the example gain has no new code.
 - **Dropping it on macOS.** When the endpoint drops, the app turns it off,
   disposes its source and destination with `MIDIEndpointDispose`, and then
   releases it. macOS 26.3 removes the endpoint on the release alone.
-- **A refusal for now.** CoreMIDI sometimes refuses to register the blocks or
-  to turn the endpoint on with `kMIDINotPermitted` (-10844), as on macOS 15
-  just after another endpoint dropped. The app then tries the same call
-  again after waits that start at 10 ms and double up to 200 ms, for 2 s at
-  most in all, and no other refusal is tried again. A registration that then
-  fails without an error still counts as done when the endpoint holds its
-  blocks, and a refusal after the last try says how many tries it took. The
-  waits run in `VirtualEndpoint::new`, on the main thread.
 - **Elsewhere.** On Linux, on Windows without Windows MIDI Services and on
   macOS before 15, `VirtualEndpoint::new` returns an `EndpointError`. The app
   says why in a line and runs without the endpoint.
@@ -10169,7 +10218,12 @@ was, so the example gain has no new code.
   discovery of a block that the endpoint lacks gets no reply. No UMP Stream
   message that reaches the endpoint passes to its input, so none reaches the
   plugin as MIDI. MIDI 1.0 channel voice packets that a DAW sends reach the
-  plugin upgraded to MIDI 2.0, as a device's do (D114).
+  plugin upgraded to MIDI 2.0, as a device's do (D114), on Windows, and as
+  CoreMIDI translates them on macOS.
+- **What goes out.** The output on the endpoint sends MIDI 2.0 alone, as the
+  endpoint declares: it upgrades the plugin's MIDI 1.0 channel voice
+  messages, and drops and counts utility messages, JR Timestamps among them,
+  and UMP Stream messages, which the endpoint replies to itself.
 - **The app's devices.** The endpoint's input and output are devices that
   `Inputs` and `Outputs` open as they open the computer's, each in a slot of
   its own. They pair with each other (D24), so MIDI-CI's replies to what came
@@ -10180,46 +10234,61 @@ was, so the example gain has no new code.
   too. The app's own lists leave the endpoint out, through either of Windows'
   APIs and on CoreMIDI, so the app never reads back what it sends there.
 - **Lifetime.** The endpoint goes when the app ends or crashes, because the
-  service and CoreMIDI drop it with the app's connection or client. When
-  Windows MIDI Services restarts, it removes the endpoint. The app notes that
-  at its next tick, closes the endpoint's input and output, and makes it again
-  a second later, then after waits that double up to a minute while the
-  service refuses it. On the test guest the service refused the first try
-  after a restart and took the next.
+  service and CoreMIDI drop it with the app's connection or client, and when
+  it drops. On Windows the service keeps it until its input and output close
+  at their next tick. When Windows MIDI Services restarts, it removes the
+  endpoint. The app notes that at its next tick, closes the endpoint's input
+  and output, which stay the app's own, and makes it again a second later.
+  Its devices open at once, with no wait for a device that left. A failure
+  that may pass is tried again after waits that double from 2 s up to a
+  minute: `Taken`, as while another copy runs, and a service that hasn't
+  started. A refusal is tried three times in a row at most, so a refusal
+  that lasts never freezes the window again and again, and then a line says
+  that the app tries no more. On the test guest the service refused the
+  first try after a restart and took the next. On macOS the app never makes
+  its endpoint again, because CoreMIDI never removes it while the app runs.
 - **The dev host.** It offers no endpoint, and a line on the terminal says so,
   because it sends none of the plugin's MIDI-CI to the devices yet (D148).
 - **Lines.** A line says that the app offers the endpoint, with its name and
-  product instance id, or why it doesn't, and another that it went and is made
-  again.
+  product instance id, or why it doesn't, another that it went and is made
+  again, one that it tries no more, and one for the manufacturer ID `0x7D`.
 
 Built so far: the endpoint on Windows MIDI Services, which the test guest runs
-through `scripts/run-midi-services-tests.sh`, a MIDI-CI Discovery and a
-Profile Inquiry through it to a plugin's responder among them, and on CoreMIDI,
-whose tests pass on a Mac with macOS 26.3. There, another app hears one reply
-to each discovery, so CoreMIDI sends none of its own, and the endpoint's
-source and destination go when it drops. The tests that make an endpoint on
-CoreMIDI run on the main thread, in a test binary without libtest's harness.
-On CI's macOS 15 runner, an ignored test of that binary showed that CoreMIDI
+through `scripts/run-midi-services-tests.sh`, 31 tests in all, a MIDI-CI
+Discovery and a Profile Inquiry through it to a plugin's responder among
+them, and on CoreMIDI, whose test binary runs its tests on the main thread
+without libtest's harness. All of them pass on a Mac with macOS 26.3, one
+that runs the binary again as another process among them, and so do two
+copies of the MIDI probe by hand, each of which offers and opens its own
+endpoint alone. On CI's macOS 15 runner, an ignored test showed that CoreMIDI
 registers the blocks of every static variant that it tries but says the call
-failed without an error, while the endpoint holds the blocks, and CoreMIDI's
-manager lists them once the endpoint is on. With that registration counted
-as done, the endpoint is made there, and the tests of discovery, the stream
-configuration, notes both ways, the taken id, the second input and an output
-that closes after the endpoint drops pass. With autorelease pools too, the
-two tests that wait for a dropped endpoint to go found it still listed there,
-as a source and a destination and in the manager, though turning it off
-returned no error. Disposing its source and destination removes them there,
-and only the manager's list keeps the endpoint. The MIDI probe offers one.
+failed without an error, while the endpoint holds the blocks, and with that
+counted as done every test passes there. Disposing a dropped endpoint's
+source and destination removes them on macOS 15, and only the manager's
+list keeps the endpoint. An audit of the pull request found the issues that
+the history lists, and the tests of their fixes were caught by deliberate
+bugs on both systems. The MIDI probe offers an endpoint.
 
 Open: the plugin's Reply to Discovery names no function block (D24), though
 the endpoint declares one. MIDI-CI asks a device with function blocks to name
 the one that replies.
 
-Open: on macOS, CoreMIDI's function block takes no MIDI-CI version, so the
-blocks declare none whatever `FunctionBlock::midi_ci_version` says.
+Open: no Function Block Info Notification follows a change of the
+responder's MUID, which MIDI-CI asks of a block that declares MIDI-CI,
+because nothing watches the MUID.
 
-Open: on macOS, the app checks only its own endpoints for a product instance
-id that is taken, so two copies of the app declare the same id there.
+Open: on macOS, CoreMIDI's function block takes no MIDI-CI version, so the
+blocks that CoreMIDI's manager lists declare none, though the app's own
+Function Block Info replies carry it.
+
+Open: on macOS, CoreMIDI translates the MIDI 1.0 that a DAW sends to the
+endpoint by its own rules, not D114's upgrade. On macOS 26.3 a bank select
+and a program change came as one program change, and an RPN's two data
+entry bytes as two messages, one for each byte.
+
+Open: CoreMIDI's manager numbers an endpoint's blocks from 1 on macOS 15 and
+26.3, where the UMP specification and the app's replies number them from 0.
+The manager's test checks the manager's ids.
 
 Open: on macOS 15, CoreMIDI's manager lists every block's direction as 0,
 while macOS 26.3 lists the declared one, so a DAW that reads the manager on
@@ -10236,6 +10305,16 @@ turning it off and disposing its source and destination returned, whether
 they are still CoreMIDI's objects and listed, and whether the manager still
 lists it.
 
+Open: on macOS, an endpoint that another app made without hapto's tag is
+found through CoreMIDI's manager alone, which lists another process's
+endpoint late, so the app's other copies are left out at once and such an
+endpoint only after a moment.
+
+Open: two tests can't make the failures that they would check. Nothing
+refuses an endpoint on purpose after its initializer, so the disposal of a
+refused endpoint's sides is untested, and a failure that leaves CoreMIDI's
+error pointer empty happens on macOS 15 alone.
+
 Open: two copies of the app that start at the same moment on Windows can both
 find an id free. The service then refuses the second, and that process makes
 no virtual device until it restarts.
@@ -10244,19 +10323,50 @@ To confirm, the choices made in the implementation beyond the owners':
 
 - the API: `App::with_endpoint(Endpoint)`, with `Endpoint`'s `with_name`,
   `with_product_instance_id`, `with_identity` and `with_block`, and in the
-  device layer `EndpointInfo`, `FunctionBlock`, `BlockDirection`,
-  `VirtualEndpoint` and `EndpointError`, with `hapto_ci::Identity` as the
-  identity. The alternatives were the plan's
+  device layer `EndpointInfo`, with a public `check`, `FunctionBlock`,
+  `BlockDirection`, `VirtualEndpoint`, `EndpointError` and
+  `endpoint_devices`, with `hapto_ci::Identity` as the identity, and
+  `hapto-standalone` re-exporting `BlockDirection` and `FunctionBlock`. The
+  alternatives were the plan's
   `Endpoint::new("Name").function_block("Name", Group::FIRST, 1)`, which takes
   a name that the plugin can give and `hapto-midi`'s group, which the device
   layer doesn't depend on, and an identity type of the device layer's own
-- what the plugin fills in, as above. The alternatives were a name of the
-  endpoint's own, such as the plugin's name with "MIDI 2.0" after it, a block
-  for each group, and an identity that the author must give
-- the product instance id from the plugin's id, with `-2` to `-9` for later
-  copies. The alternatives were a new random id for each run, which a DAW
-  can't recognise again, the process's id, and an id kept in the app's data
-  folder
+- a block's UI hint as a `BlockDirection` that can only narrow the block's
+  direction, its direction by default. The alternatives were a type of its
+  own with the specification's four values, and no hint, which shows a
+  receiver that replies to MIDI-CI as both
+- what the plugin fills in, as above, the block named as the endpoint, cut
+  to 91 bytes, and the copies' endpoints named as the first's. The
+  alternatives were a name of the endpoint's own, such as the plugin's name
+  with "MIDI 2.0" after it, a block for each group, a copy's number in its
+  endpoint's name, and an identity that the author must give
+- the block that holds group 1 declaring MIDI-CI, set by the app, and no
+  other block. The alternatives were the author setting it, which a mistake
+  leaves on a block where no responder replies, and every block, which would
+  share one MUID
+- an identity of the author's that differs from the plugin's MIDI-CI
+  identity refused. The alternative was saying in the docs that the two
+  differ
+- a line for the manufacturer ID `0x7D`, which D25 leaves to the plugin's
+  author. The alternatives were no line, and refusing `0x7D`, which would
+  keep an endpoint from a plugin under development
+- the author's mistakes panicking as the app starts. The alternative was a
+  line and no endpoint, which the style guide keeps for failures that
+  depend on data
+- the product instance id from the plugin's id, cut to 30 characters, or
+  `hapto`, with `-2` to `-9` for later copies. The alternatives were a new
+  random id for each run, which a DAW can't recognise again, the process's
+  id, an id kept in the app's data folder, and a cut to 32 on Windows alone,
+  where copies' ids collide
+- the app's other copies' endpoints left out, matched by their ids, with
+  the list read again each second while the app offers an endpoint. The
+  alternatives were matching by name, which another app's device of that
+  name would match, and listing them, which loops two copies' notes
+- the tag of hapto's own on the sides on macOS. The alternative was
+  CoreMIDI's manager alone, which lists another process's endpoint late
+- a list read again when a device's name changes. The alternative was
+  reading it again only when a device comes or goes, which keeps a renamed
+  device's old name
 - the endpoint opened whatever the filters say, with no filter called for it,
   and the plugin's own MIDI sent out on it. The alternatives were passing the
   endpoint's devices to the filters as the computer's are, and keeping the
@@ -10266,21 +10376,43 @@ To confirm, the choices made in the implementation beyond the owners':
   protocols, with the output downgrading after a request for MIDI 1.0, which
   Windows' feed can do but Microsoft's notification after a discovery
   wouldn't follow
+- the output on the endpoint upgrading the plugin's MIDI 1.0 and dropping
+  utility and UMP Stream messages, counted with the outputs' drops. The
+  alternatives were sending them as they came, which breaks what the
+  endpoint declares, and keeping MIDI 1.0 from the endpoint
+- names with a NUL, empty block names and MIDI-CI versions past 15 refused.
+  The alternative was sending them as they are
 - the app's own replies, through the connection's handler, to what
   Microsoft's API doesn't reply to. The alternative was the API's
   `StreamConfigRequestReceived` event, which needs more bindings and covers
   the request alone
-- MIDI 1.0 ports for the endpoint on Windows. The alternative was UMP
-  endpoints alone, which keeps the endpoint from apps on WinMM, most DAWs
-  among them
+- MIDI 1.0 ports for the endpoint on Windows, and the virtual device's types
+  among the bindings' main types. The alternative was UMP endpoints alone,
+  which keeps the endpoint from apps on WinMM, most DAWs among them
+- the client side found through the device's association id, and a gone
+  endpoint told apart by its arrival in the list. The alternatives were the
+  id as the service keeps it alone, and forgetting a gone endpoint once a
+  look finds it unlisted, which needs a look at the right moment
+- a device whose device side never opened keeping its id `Taken` while the
+  process lives. The alternative was trying the same id again, which the
+  service refuses, and which stops the process making devices
+- a new endpoint on Windows waiting up to 2 s, on the main thread, for the
+  list to hold its client side. The alternative was no wait, which leaves
+  the endpoint unable to tell that the service removed it until the list
+  held it
 - the endpoint left out of the app's own lists. The alternative was listing
   it, which the default filter of inputs would open, so the app would read
   back what it sends
 - UMP Stream messages kept from the endpoint's input alone, while another
   device's still reach the plugin, as before. The alternative was keeping them
   from every input
-- the endpoint made again after the service restarts, with waits that
+- the endpoint made again after the service restarts, with its old devices
+  still the app's own and no wait for a device that left, and waits that
   double. The alternative was a line and no endpoint until the app restarts
+- `Taken` and a service that hasn't started tried again for as long as the
+  app runs, and a refusal three times in a row. The alternatives were trying
+  every failure that may pass for ever, which froze the window at each try
+  of a refusal that lasted, and stopping at the first refusal
 - no endpoint in the dev host. The alternative was one in the dev host's C
   interface, which needs the dev host to send replies to devices first
 - no endpoint on Linux yet, where ALSA's sequencer makes UMP endpoints from
@@ -10297,9 +10429,17 @@ To confirm, the choices made in the implementation beyond the owners':
   thread waits on the caller, as libtest's does, or doesn't run its run loop
 - on macOS, a registration of the blocks that fails without an error
   counted as done when the endpoint holds exactly the registered blocks, as
-  above, with no second try. The alternative was making the endpoint without
-  CoreMIDI's function blocks on such a system, while the app's replies over
-  UMP still declare them
+  above, read through an error pointer of the backend's own. The
+  alternatives were making the endpoint without CoreMIDI's function blocks on
+  such a system, while the app's replies over UMP still declare them, and
+  objc2's stand-in error, whose domain is objc2's private one
+- an empty list of blocks registered, so CoreMIDI says the blocks are
+  static. The alternative was registering none, which CoreMIDI lists as not
+  static
+- what the endpoint sends stamped with the host's time. The alternative was
+  0, which a virtual source reads as 0
+- a refused endpoint's source and destination disposed. The alternative was
+  leaving them to the endpoint's release, which macOS 15 may not remove
 - the endpoint made, checked, turned off and released inside autorelease
   pools, though they didn't change what macOS 15 keeps. The alternative was
   no pools, which leaves what CoreMIDI autoreleases on such a main thread
@@ -10309,19 +10449,22 @@ To confirm, the choices made in the implementation beyond the owners':
   call for an app's own virtual source or destination, not for a UMP
   endpoint's. The alternative was leaving them to the endpoint's release,
   which removes them on macOS 26.3
-- on macOS 15 alone, the tests that wait for a dropped endpoint to go accept
-  that it stays, with a line that says what is left of it. The alternative
-  was failing them
+- on macOS 15 alone, the manager's test accepts a dropped endpoint that the
+  manager keeps, with a line that says what is left of it, while the test of
+  the sides is strict there too. The alternative was failing it
 - the registration and the call that turns the endpoint on tried again
   after `kMIDINotPermitted` alone, with waits from 10 ms that double up to
-  200 ms, for 2 s at most, on the main thread. The alternatives were no new
-  try, which refuses an endpoint that CoreMIDI takes a moment later, and
-  trying again after any refusal
+  200 ms, for 2 s at most for both calls, on the main thread. The
+  alternatives were no new try, which refuses an endpoint that CoreMIDI
+  takes a moment later, 2 s for each call, and trying again after any
+  refusal
 - the tests that make an endpoint on CoreMIDI in a test binary of their own,
   which runs them on the main thread through `libtest-mimic`, as hapto-host's
   Audio Units view tests run, while the tests that make none stay in the
-  library. The alternative was one test thread that hands each call to the
-  main thread, which libtest's main thread doesn't serve
+  library, and CI setting `HAPTO_UMP_ENDPOINTS` on macOS, so a runner
+  without UMP endpoints fails the binary. The alternatives were one test
+  thread that hands each call to the main thread, which libtest's main
+  thread doesn't serve, and a binary that skips its tests there
 
 **Alternatives.** The endpoint could have been an API apart from `Inputs` and
 `Outputs`, with its own reader and writer, but then the app's routes, slots

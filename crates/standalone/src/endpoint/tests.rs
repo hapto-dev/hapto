@@ -595,7 +595,7 @@ mod services {
             .status()
             .expect("PowerShell runs");
         assert!(restarted.success(), "the MIDI service restarts");
-        let went = tick_until("went, because the system's MIDI service removed it", 0);
+        let went = tick_until("went, because Windows MIDI Services removed it", 0);
         let made = tick_until("offers the MIDI 2.0 endpoint", went);
         // Its input opens again with the endpoint, not after the wait that
         // keeps a device that left from opening.

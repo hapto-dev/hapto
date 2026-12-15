@@ -884,12 +884,12 @@ mod macos {
         println!("{}", coremidi::sides_before_on_and_after_release());
     }
 
-    /// Another app sends MIDI 1.0, as most DAWs do, to the
-    /// endpoint's MIDI 2.0 destination: a bank select (controllers 0 and 32),
-    /// a program change, and an RPN whose data entry high and low bytes come
-    /// together. Prints what the app's input reads, to compare with D114's
-    /// upgrade, which passes controllers 0 and 32 on and joins the data
-    /// entry bytes into one RPN.
+    /// Another app sends MIDI 1.0, as most DAWs do, to the endpoint's MIDI
+    /// 2.0 destination: a bank select (controllers 0 and 32), a program
+    /// change, and an RPN whose data entry high and low bytes come together.
+    /// Prints what the app's input reads, to compare with the crate's own
+    /// upgrade of a device's MIDI 1.0, which passes controllers 0 and 32 on
+    /// and joins the data entry bytes into one RPN.
     fn midi_1_sent_to_the_endpoint_reaches_the_app_as_coremidi_translates_it() {
         let endpoint = made(info("Hapto Own Midi 1", "hapto-own-midi-1"));
         let (mut ins, mut reader) = inputs(1024);

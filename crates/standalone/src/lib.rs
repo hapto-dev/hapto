@@ -476,7 +476,7 @@ impl<P: Plugin> App<P> {
     /// a filter with it. The app's own list leaves the endpoint out, so the
     /// app never reads back what it sends there.
     ///
-    /// The endpoint goes when the app ends. When the system's MIDI service
+    /// The endpoint goes when the app ends. When Windows MIDI Services
     /// restarts and removes it, the app makes it again. Where it can't be
     /// made, a line says why and the app runs without it:
     ///
@@ -489,6 +489,12 @@ impl<P: Plugin> App<P> {
     /// - Linux has none yet.
     ///
     /// The dev host, `--host`, offers no endpoint.
+    ///
+    /// # Panics
+    ///
+    /// [`run`](Self::run) panics, with what to change, for a plugin that
+    /// takes and sends no MIDI, and when what `endpoint` gives can't be
+    /// declared, as [`Endpoint`] lists.
     ///
     /// # Examples
     ///

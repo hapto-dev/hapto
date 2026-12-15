@@ -4009,6 +4009,57 @@ just after the one before had dropped. So the registration and the call that
 turns the endpoint on are now tried again after that refusal alone, for 2 s
 at most.
 
+An audit of the pull request by four reviewers, on the specifications,
+Windows, macOS, and the app and its docs, found these, each fixed unless it
+says otherwise:
+
+- The specifications. A name with a NUL put a zero in a Start packet, an
+  empty block name gave different replies on the two systems, and a MIDI-CI
+  version with reserved bits passed the check. An endpoint name of 92 to 98
+  bytes left the app's default block's name too long, so no endpoint was
+  made. The output on the endpoint passed the plugin's MIDI 1.0, JR
+  Timestamps and UMP Stream messages as they came, against what the
+  endpoint declares. A block's hint copied its direction, so a receiver that
+  replies to MIDI-CI showed as both. An author's block could declare MIDI-CI
+  where no responder replies, and an identity of the author's differed from
+  the one that MIDI-CI's Reply to Discovery declares. Windows declared no
+  block count, so a discovery of every block before any endpoint discovery
+  got none. The record said that the blocks on macOS declare no MIDI-CI
+  version, where only the manager's do. Two findings are Open: no Function
+  Block notification follows a new MUID, and an Inquiry: Endpoint
+  Information gets a NAK (D24).
+- Windows, on the test guest. The service keeps the first 32 characters of a
+  product instance id, in lower case, where the backend matched the whole id,
+  so an id over 32 characters left the endpoint in the app's own lists and
+  never gone after a restart. Copies' ids collided after the cut, so the
+  service refused one and the process made no more devices. A gone
+  endpoint's id hid another app's later endpoint with that id. A device
+  whose device side never opened kept its id while the app tried it again,
+  and its replies held the connection. A refused device side said that it
+  wasn't there.
+- macOS, on the Mac. A device was found by numbering CoreMIDI's whole list,
+  where the app's list leaves its own sides out, so a second copy's port
+  named as the endpoint opened as the endpoint's own side. What the endpoint
+  sent carried a timestamp of 0. A refused endpoint left its sides, the
+  replies waited for the endpoint to be on, a refusal for now could cost 4 s
+  in one `new`, an endpoint with no block wasn't static in CoreMIDI, and
+  objc2's private error domain told a failure without an error. Two findings
+  are Open: CoreMIDI's translation of MIDI 1.0, and the manager's block ids
+  from 1, which the manager's test now checks.
+- The app. Two copies read each other's endpoints, so notes looped between
+  them. A renamed device's name never reached the filters until a device
+  came or went. Every refusal was tried for ever, freezing the window at
+  each try of one that lasted. An author's mistakes printed a line where the
+  style guide asks for a panic. The offer's waits, lines and stops had no
+  test that a change to them failed.
+
+The first fix for two copies on macOS read CoreMIDI's manager of UMP
+endpoints, which passed in one process. On the Mac a second copy still took
+the first's id and opened its endpoint, because the manager listed the other
+process's endpoint about a quarter of a second late. So the endpoint tags
+its sides with its id, in a property of hapto's own that another process
+reads at once, and a test runs the test binary again as that other process.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

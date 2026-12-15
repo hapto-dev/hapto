@@ -202,7 +202,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   outputs, and its replies to UMP Stream messages are built once in
   `endpoint/stream.rs`. Windows MIDI Services makes it as a virtual device
   (`midi_services/own.rs`), and CoreMIDI as a UMP endpoint, on the main
-  thread alone (`coremidi/own.rs`).
+  thread alone, whose sides carry its product instance id in a tag that
+  another process reads at once (`coremidi/own.rs`). An output on it sends
+  MIDI 2.0 alone (`outputs/feed.rs`).
 - `crates/standalone`: `hapto-standalone`, the plugin as an app of its own, on
   Windows, Linux and macOS: the standalone exporter's instance, its editor in a
   winit window, and a test signal through it to the system's audio output
@@ -218,7 +220,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   When the author asks, the app offers a MIDI 2.0 endpoint of its own, which
   the plugin fills in and the app makes again when the system removes it
   (`endpoint.rs`, `endpoint/offer.rs`), and whose input and output it opens
-  as one more device.
+  as one more device. It leaves its other copies' endpoints out of what it
+  follows (`midi.rs`).
   The app keeps its saved block between runs (`session.rs`). With
   `--page-bindings <folder>` it writes the page's bindings, `hapto.ts`, into
   the folder and exits, for `cargo hapto` (`page_bindings.rs`). A plugin
