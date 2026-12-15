@@ -40,8 +40,9 @@ jobs:
   rust:
     name: rust (${{ matrix.os }})
     if: ${{ !github.event.pull_request.draft }}
-    # The full run's Windows leg has taken up to 30 minutes, most of it
-    # compiling the release tests, so the limit leaves room above that.
+    # Measured in December 2026, while the release tests were built with fat
+    # LTO, the full run's Windows leg took a median of 32 minutes, and one run
+    # reached this limit.
     timeout-minutes: 45
     strategy:
       fail-fast: false

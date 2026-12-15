@@ -73,13 +73,14 @@ and `app-…`, are safe to delete.
 
 `.github/workflows/ci.yml` runs in two sizes.
 
-**A pull request** takes a thin gate, in about three minutes: what a developer's
-own Windows machine cannot show, and the checks that cost seconds. Those are
-`linux`, the macOS leg of `rust` (six steps: Clippy with all features, Clippy of
-the MIDI devices for Windows, Clippy of the Audio Units exporter alone, an audio
-output for the app's test, Test, and the page in a real web engine), `core
-builds alone`, `loom models`, `benchmarks`, `page`, `hapto.h` and `protocol
-shape history`. It runs once the pull request is ready for review. A draft runs
+**A pull request** takes a thin gate: what a developer's own Windows machine
+cannot show, and the checks that cost seconds. In December 2026 it took a
+median of 11 minutes, most of it the `linux` lane. Its lanes are `linux`, the
+macOS leg of `rust` (six steps: Clippy with all features, Clippy of the MIDI
+devices for Windows, Clippy of the Audio Units exporter alone, an audio output
+for the app's test, Test, and the page in a real web engine), `core builds
+alone`, `loom models`, `benchmarks`, `page`, `hapto.h` and `protocol shape
+history`. It runs once the pull request is ready for review. A draft runs
 nothing, and `main` is not tested again after a merge: the squash of a branch
 rebased onto `main` is the tree its pull request tested. So before a pull
 request, the commands above marked for it are run on the developer's machine,
@@ -634,9 +635,11 @@ Two tools cover what real threads cannot make happen on demand:
 
 The `loom models` lane runs `RUSTFLAGS="--cfg loom" cargo test -p hapto-params
 -p hapto-learn -p hapto-host -p hapto-midi-devices --release --locked --lib
-loom_`. Each model ends in seconds, because a model with more threads or
-operations can explore interleavings for hours, so `scripts/run-loom.py` stops
-a run that takes more than 20 minutes and fails it.
+loom_`. Most models end in seconds, but the model of the host's MIDI queue
+(`loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order`)
+took 4 to 8 minutes on the runners in December 2026. A model with more threads
+or operations can explore interleavings for hours, so `scripts/run-loom.py`
+stops a run that takes more than 20 minutes and fails it.
 The host's models need no feature, since its core builds without one. The cfg
 swaps the modelled atomics for loom's, which work only inside a model, so the
 lane runs the models alone (the `loom_` prefix). `loom` is pulled in only under
