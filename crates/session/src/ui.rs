@@ -97,6 +97,9 @@ struct UiState {
     entries: RefCell<Vec<Rc<Entry>>>,
     passing: Cell<bool>,
     covered: Cell<u64>,
+    /// The key of the first apply that failed or panicked since
+    /// [`SessionUi::take_failed_apply`] took the last.
+    failed: RefCell<Option<String>>,
 }
 
 impl Drop for UiState {
@@ -173,6 +176,12 @@ impl UiState {
         };
         let applying = section.as_ref().map(|kept| &*kept.section);
         let applied = self.run_apply(&participant, applying)?;
+        if applied != Applied::Succeeded {
+            let mut failed = self.failed.borrow_mut();
+            if failed.is_none() {
+                *failed = Some(entry.key.clone());
+            }
+        }
         let capture = if applied == Applied::Succeeded && entry.live() {
             participant.try_borrow().ok().and_then(|participant| {
                 catch_unwind(AssertUnwindSafe(|| participant.capture())).ok()
@@ -363,6 +372,7 @@ impl SessionUi {
                 entries: RefCell::new(Vec::new()),
                 passing: Cell::new(false),
                 covered: Cell::new(0),
+                failed: RefCell::new(None),
             }),
         }
     }
@@ -543,6 +553,18 @@ impl SessionUi {
                 let _ = catch_unwind(AssertUnwindSafe(|| ui.capture(entry)));
             }
         }
+    }
+
+    /// Takes the key of the first participant whose apply failed or panicked
+    /// since the last call, or `None` when every apply succeeded.
+    ///
+    /// Plumbing for the check of a plugin's factory presets, which loads
+    /// each with no host and names one whose section doesn't apply.
+    ///
+    /// Thread: UI.
+    #[doc(hidden)]
+    pub fn take_failed_apply(&self) -> Option<String> {
+        self.state.failed.borrow_mut().take()
     }
 
     /// Returns the restore clock's stored count when the last finished pass

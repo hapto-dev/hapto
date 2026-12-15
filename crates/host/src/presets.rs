@@ -6,9 +6,11 @@
 //! A preset is a saved block, the JSON object that a host's save writes, and
 //! it loads as a host's block does, through the plugin's migration. It keeps
 //! the bypass, MIDI learn and the keys that the plugin names with
-//! [`Presets::keeping`], which the load takes from the instance's own state.
+//! [`Presets::with_kept`], which the load takes from the instance's own
+//! state.
 
 mod check;
+mod declared;
 mod files;
 mod library;
 mod mark;
@@ -26,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::{LoadError, SavedState};
 
 pub use check::check_presets;
+pub(crate) use declared::check_declared;
 pub(crate) use library::Pending;
 pub use library::PresetLibrary;
 pub(crate) use mark::{Mark, Marks, SECTION};
@@ -174,6 +177,12 @@ impl MidiProgram {
 /// through [`PresetLibrary`]. [`Presets::NONE`], the default, is for a plugin
 /// with no presets at all.
 ///
+/// An exported plugin's presets are checked at compile time, as its
+/// [`PluginInfo`](crate::PluginInfo) is: an empty name, two presets with one
+/// name or one MIDI program, and Program Change turned on without MIDI
+/// input fail the build. [`check_presets`] checks the same and more in the
+/// plugin's tests.
+///
 /// # Examples
 ///
 /// ```
@@ -184,7 +193,7 @@ impl MidiProgram {
 ///     Preset::new("Pluck", r#"{"haptoStateVersion":1,"parameters":{"decay":0.2}}"#),
 /// ])
 /// // The output level stays where the user set it.
-/// .keeping(&["output"])
+/// .with_kept(&["output"])
 /// .with_program_change();
 ///
 /// assert_eq!(PRESETS.factory().len(), 2);
@@ -209,8 +218,8 @@ impl Presets {
     };
 
     /// Returns presets whose factory presets are `factory`, in the order
-    /// that a host's list and the page show them. An empty list leaves the
-    /// user's own presets alone.
+    /// that a host's list and the page show them. With an empty list, the
+    /// plugin has the user's own presets alone.
     pub const fn new(factory: &'static [Preset]) -> Presets {
         Presets {
             factory,
@@ -220,14 +229,15 @@ impl Presets {
         }
     }
 
-    /// Returns these presets keeping `keys` as they are when a preset loads,
-    /// besides the bypass and MIDI learn, which every preset keeps.
+    /// Returns these presets with `keys` kept as they are when a preset
+    /// loads, besides the bypass and MIDI learn, which every preset keeps.
     ///
     /// Each key names a listed parameter, a parameter made at run time by its
     /// path, or a session section, such as a window's size or a tuning table
-    /// that belongs to the user rather than to a sound.
+    /// that belongs to the user rather than to a sound. One key keeps each of
+    /// the three that it names.
     #[must_use]
-    pub const fn keeping(self, keys: &'static [&'static str]) -> Presets {
+    pub const fn with_kept(self, keys: &'static [&'static str]) -> Presets {
         Presets {
             keeps: keys,
             ..self
@@ -236,7 +246,12 @@ impl Presets {
 
     /// Returns these presets loaded by MIDI Program Change, each by its
     /// [`program`](Self::program). Without it, Program Change reaches only the
-    /// processor.
+    /// processor. It needs MIDI input
+    /// ([`PluginInfo::midi_input`](crate::PluginInfo::midi_input)). A VST3
+    /// host routes Program Change through the program list too, which
+    /// needs two or more presets, each at its program's place in bank 0;
+    /// otherwise Program Change reaches a VST3 plugin on its event inputs
+    /// alone.
     #[must_use]
     pub const fn with_program_change(self) -> Presets {
         Presets {
@@ -245,10 +260,10 @@ impl Presets {
         }
     }
 
-    /// Returns whether the plugin has presets, which only [`Presets::NONE`]
-    /// doesn't.
-    pub const fn is_on(&self) -> bool {
-        self.on
+    /// Returns whether these are [`Presets::NONE`]: no factory presets and
+    /// no user presets.
+    pub const fn is_none(&self) -> bool {
+        !self.on
     }
 
     /// Returns the factory presets.
@@ -387,6 +402,13 @@ impl fmt::Display for CurrentPreset {
 ///
 /// let error = PresetError::BadName("a/b".into());
 /// assert_eq!(error.to_string(), "\"a/b\" can't be a preset's name");
+///
+/// // The cause is the error's source, not part of its text.
+/// let io = std::io::Error::other("the disk is full");
+/// let error = PresetError::Io(io);
+/// assert_eq!(error.to_string(), "the user's presets couldn't be read or written");
+/// let source = std::error::Error::source(&error).map(ToString::to_string);
+/// assert_eq!(source.as_deref(), Some("the disk is full"));
 /// ```
 #[derive(Debug)]
 #[non_exhaustive]
@@ -403,16 +425,21 @@ pub enum PresetError {
     /// The user's data folder is unknown, because the variable that names it
     /// is unset, and no folder was set for the user's presets.
     NoFolder,
-    /// The user's preset folder or file couldn't be read or written.
+    /// The user's preset folder or file couldn't be read or written, for
+    /// the reason that it holds, which is also its
+    /// [`source`](Error::source).
     Io(io::Error),
-    /// The preset's block didn't load, for the reason that it holds.
+    /// The preset's block didn't load, for the reason that it holds, which
+    /// is also its [`source`](Error::source).
     Load {
         /// The preset.
         preset: PresetRef,
         /// Why.
         error: LoadError,
     },
-    /// Two factory presets share this name, or one has an empty one.
+    /// A factory preset has an empty name.
+    EmptyName,
+    /// Two factory presets share this name.
     RepeatedName(String),
     /// Two factory presets share a MIDI program.
     RepeatedProgram {
@@ -421,6 +448,38 @@ pub enum PresetError {
         /// The second, whose program the first has already.
         second: &'static str,
     },
+    /// Program Change loads the presets, but the plugin takes no MIDI input.
+    NoMidiInput,
+    /// A factory preset's `parameters`, after the plugin's migration, hold a
+    /// key that the plugin doesn't declare, which a load would keep and
+    /// every later save would write back.
+    UnknownKey {
+        /// The preset.
+        preset: &'static str,
+        /// The key.
+        key: String,
+    },
+    /// A factory preset's `pluginStateVersion` is newer than the plugin's
+    /// [`SCHEMA_VERSION`](crate::Plugin::SCHEMA_VERSION), which every later
+    /// save would write.
+    NewerSchema {
+        /// The preset.
+        preset: &'static str,
+        /// The version that it carries.
+        version: u64,
+    },
+    /// A factory preset's section didn't apply: the apply of the participant
+    /// registered under `key` failed or panicked.
+    SectionRefused {
+        /// The preset.
+        preset: &'static str,
+        /// The section's key.
+        key: String,
+    },
+    /// A key that [`Presets::with_kept`] names, which no declared
+    /// parameter, nothing that a new instance saves, and nothing in a
+    /// factory preset has.
+    UnknownKept(&'static str),
 }
 
 impl fmt::Display for PresetError {
@@ -431,19 +490,38 @@ impl fmt::Display for PresetError {
             PresetError::BadName(name) => write!(f, "{name:?} can't be a preset's name"),
             PresetError::Taken(name) => write!(f, "a preset is named {name:?} already"),
             PresetError::NoFolder => f.write_str("the folder of the user's presets is unknown"),
-            PresetError::Io(error) => write!(f, "the user's presets: {error}"),
-            PresetError::Load { preset, error } => {
-                write!(f, "the preset {:?} didn't load: {error}", preset.name())
+            PresetError::Io(_) => f.write_str("the user's presets couldn't be read or written"),
+            PresetError::Load { preset, .. } => {
+                write!(f, "the preset {:?} didn't load", preset.name())
             }
-            PresetError::RepeatedName(name) if name.is_empty() => {
-                f.write_str("a factory preset has no name")
-            }
+            PresetError::EmptyName => f.write_str("a factory preset has an empty name"),
             PresetError::RepeatedName(name) => {
                 write!(f, "two factory presets are named {name:?}")
             }
             PresetError::RepeatedProgram { first, second } => write!(
                 f,
                 "the factory presets {first:?} and {second:?} have the same MIDI program"
+            ),
+            PresetError::NoMidiInput => {
+                f.write_str("Program Change loads the presets, but the plugin takes no MIDI input")
+            }
+            PresetError::UnknownKey { preset, key } => write!(
+                f,
+                "the factory preset {preset:?} holds the parameter {key:?}, which the plugin \
+                 doesn't declare"
+            ),
+            PresetError::NewerSchema { preset, version } => write!(
+                f,
+                "the factory preset {preset:?} is of the plugin's state version {version}, \
+                 newer than the plugin's own"
+            ),
+            PresetError::SectionRefused { preset, key } => write!(
+                f,
+                "the section {key:?} of the factory preset {preset:?} didn't apply"
+            ),
+            PresetError::UnknownKept(key) => write!(
+                f,
+                "the kept key {key:?} names nothing that the plugin declares or saves"
             ),
         }
     }

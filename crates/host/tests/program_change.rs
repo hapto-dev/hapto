@@ -123,7 +123,7 @@ instrument!(Unswitched, Presets::new(FACTORY));
 instrument!(
     Keeping,
     Presets::new(FACTORY)
-        .keeping(&["window"])
+        .with_kept(&["window"])
         .with_program_change()
 );
 

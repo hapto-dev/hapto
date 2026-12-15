@@ -668,6 +668,15 @@ impl SavedState {
     }
 
     /// Returns the block in `bytes` as a JSON object, upgraded by the
+    /// plugin's migration when its plugin version is older, and the plugin
+    /// version that the block carries, for the check of a plugin's factory
+    /// presets.
+    pub(crate) fn upgraded(&self, bytes: &[u8]) -> Result<(Map<String, Json>, u64), LoadError> {
+        let (root, versions) = self.read(trimmed(bytes)?)?;
+        Ok((root, versions.plugin))
+    }
+
+    /// Returns the block in `bytes` as a JSON object, upgraded by the
     /// plugin's migration when its plugin version is older, and its
     /// versions.
     fn read(&self, bytes: &[u8]) -> Result<(Map<String, Json>, Versions), LoadError> {

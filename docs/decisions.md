@@ -10639,12 +10639,12 @@ block, so a plugin's migration upgrades an old one.
     parameter made at run time, because a user's controller setup belongs to
     the user and not to a sound
   - each parameter key, run-time path and section key that the plugin names
-    with `Presets::keeping`, such as a window size or a tuning table
+    with `Presets::with_kept`, such as a window size or a tuning table
 - **The declaration.** `Plugin::PRESETS` is a `Presets`, `Presets::NONE` by
   default, as `COMMANDS` and `VALUES` are. A plugin lists its factory presets
   with `Presets::new`, each a `Preset::new(name, block)`, whose block is
   usually `include_str!` of a file in the crate's `presets` folder. A preset
-  may name a category and an author. `Presets::keeping` names the kept keys,
+  may name a category and an author. `Presets::with_kept` names the kept keys,
   and `Presets::with_program_change` turns on MIDI Program Change.
 - **The check.** `check_presets::<P>()` loads each factory preset into a fresh
   instance of the plugin, through the plugin's migration, and returns the

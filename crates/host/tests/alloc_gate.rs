@@ -246,7 +246,7 @@ impl Plugin for Presetted {
         "Half",
         r#"{"haptoStateVersion":1,"parameters":{"gain":0.5}}"#,
     )])
-    .keeping(&["window"]);
+    .with_kept(&["window"]);
     type Params = Gain;
     type Processor = Silent;
 

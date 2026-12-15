@@ -4,15 +4,15 @@
 //! learn and the keys the plugin names, a change marks the current preset
 //! modified, the current preset saves with the block and comes back with a
 //! host's load, a save right after a load stays current, and the user's
-//! presets save, list, load, rename and delete in a folder of their own. `check_presets` passes good presets and names a bad
-//! one, and a plugin without presets refuses every request.
+//! presets save, list, load, rename and delete in a folder of their own. A
+//! plugin without presets refuses every request.
 
 mod preset_rig;
 
 use hapto_host::midi::Program;
 use hapto_host::{
     CurrentPreset, LoadError, MidiProgram, Parts, Plugin, PluginInfo, Preset, PresetError, Presets,
-    ProcessSetup, check_presets,
+    ProcessSetup,
 };
 use hapto_learn::{Control, Mapping, SESSION_KEY, Source};
 use preset_rig::{Folder, Rig, Silent, Synth, factory, user};
@@ -322,12 +322,7 @@ fn a_name_that_cannot_be_a_file_name_on_every_system_is_refused() {
     rig.library.save("Café · 2").expect("any other character");
 }
 
-#[test]
-fn the_check_passes_good_presets() {
-    check_presets::<Synth>().expect("every preset loads");
-}
-
-/// A synth whose presets break the check in the way that `$presets` says.
+/// A synth with `$presets` and no parameters.
 macro_rules! checked {
     ($name:ident, $presets:expr) => {
         struct $name;
@@ -350,48 +345,6 @@ macro_rules! checked {
 }
 
 const GOOD: &str = r#"{"haptoStateVersion":1,"parameters":{}}"#;
-
-checked!(
-    Broken,
-    &[
-        Preset::new("Fine", GOOD),
-        Preset::new("Broken", r#"{"parameters":{}}"#)
-    ]
-);
-checked!(Twice, &[Preset::new("Pad", GOOD), Preset::new("Pad", GOOD)]);
-checked!(Unnamed, &[Preset::new("", GOOD)]);
-checked!(
-    SameProgram,
-    &[
-        Preset::new("A", GOOD),
-        Preset::new("B", GOOD).with_program(0, Program::number(1)),
-    ]
-);
-
-#[test]
-fn the_check_names_a_preset_that_does_not_load_or_repeats_a_name_or_a_program() {
-    let broken = check_presets::<Broken>().expect_err("refused");
-    assert_eq!(
-        broken.to_string(),
-        "the preset \"Broken\" didn't load: the saved block's haptoStateVersion is missing or \
-         not a whole number from 1"
-    );
-    assert!(matches!(
-        check_presets::<Twice>(),
-        Err(PresetError::RepeatedName(name)) if name == "Pad"
-    ));
-    assert!(matches!(
-        check_presets::<Unnamed>(),
-        Err(PresetError::RepeatedName(name)) if name.is_empty()
-    ));
-    assert!(matches!(
-        check_presets::<SameProgram>(),
-        Err(PresetError::RepeatedProgram {
-            first: "A",
-            second: "B"
-        })
-    ));
-}
 
 #[test]
 fn each_factory_preset_has_a_program_by_its_place_unless_it_sets_one() {

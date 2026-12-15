@@ -36,7 +36,7 @@ pub(crate) trait Pending {
 ///   [`refresh`](Self::refresh) reads the folder again, as the page does when
 ///   it starts. The library reads it again after each change that it makes.
 /// - **Loading.** A preset loads as a host's block does, through the plugin's
-///   migration, and keeps the state that [`Presets::keeping`] says. The
+///   migration, and keeps the state that [`Presets::with_kept`] says. The
 ///   parameters change at once, and the sections at the next tick. A load
 ///   or a save first takes what changed since the last tick, as the tick
 ///   would, so it keeps or saves a value set just before it.
@@ -179,7 +179,7 @@ impl PresetLibrary {
         pending: Weak<dyn Pending>,
     ) -> PresetLibrary {
         let rebase = Rc::new(Cell::new(false));
-        let registration = presets.is_on().then(|| {
+        let registration = (!presets.is_none()).then(|| {
             saved.marks().turn_on();
             let marked = Rc::new(RefCell::new(Marked {
                 saved: Arc::clone(saved),
@@ -543,7 +543,7 @@ impl PresetLibrary {
 
     /// Returns `Ok` for a plugin with presets.
     fn require(&self) -> Result<(), PresetError> {
-        if self.inner.presets.is_on() {
+        if !self.inner.presets.is_none() {
             Ok(())
         } else {
             Err(PresetError::NoPresets)

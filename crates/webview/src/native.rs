@@ -11,7 +11,7 @@ use hapto_bridge::{
     Outbox, PresetAccess, PresetEntry, PresetKind, PresetsState, RemapState,
 };
 use hapto_host::ipc::Reply;
-use hapto_host::{EditorParts, PresetLibrary, PresetRef};
+use hapto_host::{EditorParts, PresetError, PresetLibrary, PresetRef};
 use hapto_learn::{Control, Learn, Remap, Takes, TargetId};
 use hapto_params::ParamId;
 use serde_json::Value as Json;
@@ -261,6 +261,19 @@ impl Learning for PartsLearning {
 /// whatever thread a load arrives on.
 struct PartsPresets(PresetLibrary);
 
+/// Returns the text of `error` and of each of its sources, joined by `: `,
+/// which the page's promise rejects with.
+fn chain(error: &PresetError) -> String {
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
 /// Returns the bridge's reference to `preset`.
 fn page_ref(preset: &PresetRef) -> hapto_bridge::PresetRef {
     let kind = if preset.is_user() {
@@ -281,7 +294,7 @@ impl PresetAccess for PartsPresets {
 
     fn state(&mut self) -> Option<PresetsState> {
         let presets = self.0.presets();
-        if !presets.is_on() {
+        if presets.is_none() {
             return None;
         }
         let factory = presets.factory().iter().map(|preset| PresetEntry {
@@ -313,19 +326,19 @@ impl PresetAccess for PartsPresets {
             PresetKind::Factory => PresetRef::Factory(preset.name.clone()),
             PresetKind::User => PresetRef::User(preset.name.clone()),
         };
-        self.0.load(&preset).map_err(|error| error.to_string())
+        self.0.load(&preset).map_err(|error| chain(&error))
     }
 
     fn save(&mut self, name: &str) -> Result<(), String> {
-        self.0.save(name).map_err(|error| error.to_string())
+        self.0.save(name).map_err(|error| chain(&error))
     }
 
     fn rename(&mut self, name: &str, to: &str) -> Result<(), String> {
-        self.0.rename(name, to).map_err(|error| error.to_string())
+        self.0.rename(name, to).map_err(|error| chain(&error))
     }
 
     fn delete(&mut self, name: &str) -> Result<(), String> {
-        self.0.delete(name).map_err(|error| error.to_string())
+        self.0.delete(name).map_err(|error| chain(&error))
     }
 }
 

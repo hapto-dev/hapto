@@ -472,7 +472,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   `hapto_host::Preset` whose block is a saved block, usually a file in the
   crate's `presets` folder. A preset loads as a host's block does, so the
   plugin's `migrate` upgrades an old one, and the load keeps the bypass, MIDI
-  learn and the keys that `Presets::keeping` names. `PresetLibrary`, from
+  learn and the keys that `Presets::with_kept` names. `PresetLibrary`, from
   `Parts::presets` and `EditorParts::presets`, lists the factory presets and
   the user's own, which it saves, renames and deletes as JSON files in
   `presets` in the plugin's data folder, and records the preset loaded last,

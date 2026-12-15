@@ -109,7 +109,7 @@ impl Plugin for Synth {
         midi_groups: 1,
         note_controllers: &[],
     };
-    const PRESETS: Presets = Presets::new(FACTORY).keeping(&["level", "window", "tuning"]);
+    const PRESETS: Presets = Presets::new(FACTORY).with_kept(&["level", "window", "tuning"]);
     const SCHEMA_VERSION: u64 = 1;
     type Params = SynthParams;
     type Processor = Silent;

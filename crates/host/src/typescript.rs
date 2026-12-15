@@ -159,7 +159,7 @@ pub fn page_bindings<P: Plugin>(param_map: &str) -> String {
             keys.join(" | ")
         );
     }
-    out.push_str(&hooks(remaps, P::PRESETS.is_on()));
+    out.push_str(&hooks(remaps, !P::PRESETS.is_none()));
     out
 }
 

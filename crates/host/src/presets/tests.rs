@@ -2,6 +2,8 @@
 //! written only when it has something to say, and keeping the fields that a
 //! newer build added, and the rules for a user preset's file name. A host's
 //! load on another thread that lands inside a tick isn't marked modified.
+//! The compile-time check of declared presets names each mistake that a
+//! plugin's source can make, in a list of any length.
 
 use std::sync::Arc;
 
@@ -9,7 +11,7 @@ use hapto_params::{Declarer, Float, FloatDecl, Params};
 use serde_json::json;
 
 use super::files::{checked, same_name};
-use super::{Mark, Preset, PresetLibrary, PresetRef, Presets};
+use super::{Mark, Preset, PresetLibrary, PresetRef, Presets, check_declared};
 use crate::layout::StereoOut;
 use crate::{
     AuCodes, Block, Category, Driver, Parts, Plugin, PluginInfo, ProcessSetup, Processor,
@@ -202,4 +204,70 @@ fn a_hosts_load_that_lands_after_the_sessions_pass_is_not_marked_modified() {
     saved.set().program().load().restore(cutoff, 500.0);
     driver.tick();
     assert!(library.current().expect("current").modified);
+}
+
+/// Runs the check at run time and returns its panic's message, if any.
+fn declared(presets: Presets, midi_input: bool) -> Option<String> {
+    std::panic::catch_unwind(|| check_declared(presets, midi_input))
+        .err()
+        .map(|panic| {
+            panic
+                .downcast_ref::<&str>()
+                .map(ToString::to_string)
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_default()
+        })
+}
+
+/// `count` presets, named "0" up, with programs by their places.
+fn many(count: usize) -> &'static [Preset] {
+    let presets: Vec<Preset> = (0..count)
+        .map(|index| Preset::new(String::leak(index.to_string()), "{}"))
+        .collect();
+    presets.leak()
+}
+
+// A good list passes at compile time.
+const _: () = check_declared(
+    Presets::new(&[Preset::new("Init", "{}"), Preset::new("Pad", "{}")]).with_program_change(),
+    true,
+);
+
+#[test]
+fn the_declared_check_names_each_mistake_in_the_source() {
+    let good = [Preset::new("Init", "{}"), Preset::new("Pad", "{}")];
+    let good: &'static [Preset] = Box::leak(Box::new(good));
+    assert_eq!(declared(Presets::new(good), false), None);
+    let message = declared(Presets::new(good).with_program_change(), false);
+    assert!(message.is_some_and(|message| message.contains("midi_input")));
+
+    let empty: &'static [Preset] = Box::leak(Box::new([Preset::new("", "{}")]));
+    let message = declared(Presets::new(empty), true);
+    assert!(message.is_some_and(|message| message.contains("empty name")));
+
+    let twice = [Preset::new("Pad", "{}"), Preset::new("Pad", "{}")];
+    let message = declared(Presets::new(Box::leak(Box::new(twice))), true);
+    assert!(message.is_some_and(|message| message.contains("one name")));
+
+    let program = crate::midi::Program::number(1);
+    let same = [
+        Preset::new("A", "{}"),
+        Preset::new("B", "{}").with_program(0, program),
+    ];
+    let message = declared(Presets::new(Box::leak(Box::new(same))), true);
+    assert!(message.is_some_and(|message| message.contains("one MIDI program")));
+}
+
+#[test]
+fn the_declared_check_finds_a_repeat_anywhere_in_a_long_list() {
+    assert_eq!(declared(Presets::new(many(4096)), true), None);
+    let mut long = many(3000).to_vec();
+    long.push(Preset::new("1234", "{}"));
+    let message = declared(Presets::new(long.leak()), true);
+    assert!(message.is_some_and(|message| message.contains("one name")));
+
+    // Past the table, only an empty name is checked here.
+    let mut longer = many(5000).to_vec();
+    longer.push(Preset::new("17", "{}"));
+    assert_eq!(declared(Presets::new(longer.leak()), true), None);
 }

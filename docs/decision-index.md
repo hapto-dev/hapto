@@ -2477,21 +2477,25 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d160-factory-presets-and-the-hosts-program-list)
 
 - `crates/host/src/plugin.rs`: `Plugin::PRESETS`, `Plugin`
-- `crates/host/src/presets.rs`: module, `Preset`, `MidiProgram`, `MidiProgram::bank_select`, `Presets`, `Presets::keeping`, `Presets::with_program_change`, `Presets::program`, `Presets::by_program`, `PresetRef`, `CurrentPreset`, `PresetError`, `load_factory`
+- `crates/host/src/presets.rs`: module, `Preset`, `MidiProgram`, `MidiProgram::bank_select`, `Presets`, `Presets::with_kept`, `Presets::with_program_change`, `Presets::is_none`, `Presets::program`, `Presets::by_program`, `PresetRef`, `CurrentPreset`, `PresetError`, `load_factory`
 - `crates/host/src/presets/check.rs`: `check_presets`
-- `crates/host/src/presets/library.rs`: `PresetLibrary`, `PresetLibrary::load`, `PresetLibrary::save`, `PresetLibrary::rename`, `PresetLibrary::delete`, `PresetLibrary::refresh`, `PresetLibrary::folder`, `PresetLibrary::set_folder`, `PresetLibrary::tick`, `PresetLibrary::moved`, `PresetLibrary::take_baseline`, `PresetLibrary::file`, `Marked`, `Baseline`
+- `crates/host/src/presets/declared.rs`: `check_declared`
+- `crates/host/src/info.rs`: `check_info`
+- `crates/host/src/presets/library.rs`: `PresetLibrary`, `PresetLibrary::load`, `PresetLibrary::save`, `PresetLibrary::rename`, `PresetLibrary::delete`, `PresetLibrary::refresh`, `PresetLibrary::folder`, `PresetLibrary::set_folder`, `PresetLibrary::load_at`, `PresetLibrary::tick`, `PresetLibrary::moved`, `PresetLibrary::take_baseline`, `PresetLibrary::capture_pending`, `PresetLibrary::file`, `PresetLibrary::find`, `Pending`, `Marked`, `Baseline`
 - `crates/host/src/presets/files.rs`: `checked`, `same_name`, `list`, `write`, `rename`, `delete`
-- `crates/host/src/presets/mark.rs`: `SECTION`, `Mark`, `Mark::read`, `Mark::section`, `Marks`, `Marks::set_loaded`
+- `crates/host/src/presets/mark.rs`: `SECTION`, `Mark`, `Mark::read`, `Mark::section`, `Marks`, `Marks::assign`, `Marks::name`, `Marks::modify`
 - `crates/host/src/state/preset.rs`: `SavedState::load_preset`, `keep`, `keep_learned`, `set_entry`
-- `crates/host/src/state.rs`: `SavedState::read`, `SavedState::assign`, `SavedState::write`
-- `crates/host/src/parts.rs`: `Parts::presets`, `Ticked::tick`
+- `crates/host/src/state.rs`: `SavedState::read`, `SavedState::upgraded`, `SavedState::assign`, `SavedState::write`, `put_preset_section`
+- `crates/host/src/parts.rs`: `Parts::presets`, `Ticked::tick`, `Ticked::capture_pending`, `Driver::presets`
 - `crates/host/src/editor.rs`: `EditorParts::presets`
-- `crates/session/src/session.rs`: `Session::changes_except`, `Claim::changes`
-- `crates/host/src/engine/presets.rs`: module, `Engine::select_program`, `Engine::load_factory`, `Engine::request_programs`, `Engine::load_requested`, `Engine::take_preset_loaded`, `Engine::current_preset`, `Engine::preset_loads`
+- `crates/session/src/session.rs`: `Session::changes_except`, `Claim::changes`, `State::end`
+- `crates/session/src/ui.rs`: `SessionUi::capture_held_up`, `SessionUi::take_failed_apply`
+- `crates/host/src/engine/presets.rs`: module, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::select_program`, `Engine::load_factory`, `Engine::request_programs`, `Engine::load_requested`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
 - `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::tell_host`, `Engine::tick`
 - `crates/host/src/engine/process.rs`: `Engine::play`
 - `crates/host/src/faults.rs`: `Faults::report_refused_preset`
-- `crates/host/src/vst3/component/program.rs`: module, `PROGRAM`, `programs`, `fill_program`, `Component::getUnitByBus`, `Component::getProgramListInfo`
+- `crates/host/src/vst3/component/program.rs`: module, `PROGRAM`, `programs`, `routes_program_change`, `fill_program`, `Component::getUnitByBus`, `Component::getProgramListInfo`
+- `crates/host/src/vst3/component.rs`: `Component::setState`
 - `crates/host/src/vst3/component/controller.rs`: `Component::setParamNormalized`, `Component::getParamNormalized`, `Component::getParameterInfo`
 - `crates/host/src/vst3/test_host.rs`: `TestHost::programs`, `TestHost::program`, `TestHost::select_program`, `ParamInfo::is_program_change`
 - `crates/host/src/au/presets.rs`: module, `factory_presets`, `present`, `Listed`
@@ -2507,15 +2511,18 @@ move its line here; when a decision gains code, add one.
 - `page/src/client.ts`: `bindPresets`, `BoundPresets`
 - `page/src/mocks.ts`: `answerPreset`
 - `examples/synth/src/lib.rs`: `Synth`, `SynthParams`
-- test `crates/host/tests/presets.rs`: module, `a_factory_preset_loads_its_parameters_and_sections_and_becomes_current`, `a_preset_from_an_older_schema_loads_through_the_migration`, `a_preset_keeps_the_bypass_learn_and_the_keys_the_plugin_names`, `a_change_after_the_load_marks_the_preset_modified_and_a_kept_one_does_not`, `the_current_preset_comes_back_with_a_hosts_load_of_the_saved_block`, `a_user_preset_saves_lists_loads_renames_and_deletes`, `a_save_right_after_a_load_stays_current_once_the_load_applies`, `a_user_preset_from_an_older_schema_loads_through_the_migration`, `a_name_that_cannot_be_a_file_name_on_every_system_is_refused`, `the_check_names_a_preset_that_does_not_load_or_repeats_a_name_or_a_program`, `a_plugin_without_presets_refuses_every_request_and_saves_no_section`
+- test `crates/host/tests/presets.rs`: module, `a_factory_preset_loads_its_parameters_and_sections_and_becomes_current`, `a_preset_from_an_older_schema_loads_through_the_migration`, `a_preset_keeps_the_bypass_learn_and_the_keys_the_plugin_names`, `a_change_after_the_load_marks_the_preset_modified_and_a_kept_one_does_not`, `the_current_preset_comes_back_with_a_hosts_load_of_the_saved_block`, `a_user_preset_saves_lists_loads_renames_and_deletes`, `a_save_right_after_a_load_stays_current_once_the_load_applies`, `a_user_preset_from_an_older_schema_loads_through_the_migration`, `a_name_that_cannot_be_a_file_name_on_every_system_is_refused`, `a_plugin_without_presets_refuses_every_request_and_saves_no_section`
+- test `crates/host/tests/preset_check.rs`: module
+- test `crates/host/tests/preset_state.rs`: module
+- test `crates/host/tests/preset_keeps.rs`: module
 - test `crates/host/src/presets/tests.rs`: module
 - test `crates/host/tests/program_change.rs`: module
 - test `crates/host/tests/alloc_gate.rs`: `a_block_with_a_program_change_does_not_allocate`, `an_idle_tick_with_a_preset_loaded_does_not_allocate`
 - test `crates/host/src/vst3/tests/presets.rs`: module
 - test `crates/host/src/au/tests/presets.rs`: module
-- test `crates/session/tests/changed.rs`: `the_count_of_changes_leaves_out_the_keys_named_and_ends_with_a_registration`
+- test `crates/session/tests/changed.rs`: `the_count_of_changes_leaves_out_the_keys_named_and_outlives_a_registration`, `held_up_participants_are_captured_without_an_apply_pass`
 - test `crates/bridge/tests/presets.rs`: module
-- test `crates/webview/src/native.rs`: `the_page_lists_loads_and_saves_the_plugin_s_presets`
+- test `crates/webview/src/native.rs`: `the_page_lists_loads_and_saves_the_plugin_s_presets`, `a_preset_saved_right_after_a_value_is_set_holds_the_value`
 - test `page/test/usePresets.test.ts`: module
 - test `examples/synth/tests/presets.rs`: module
 
