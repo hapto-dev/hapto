@@ -2510,7 +2510,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/presets.rs`: module, `a_factory_preset_loads_its_parameters_and_sections_and_becomes_current`, `a_preset_from_an_older_schema_loads_through_the_migration`, `a_preset_keeps_the_bypass_learn_and_the_keys_the_plugin_names`, `a_change_after_the_load_marks_the_preset_modified_and_a_kept_one_does_not`, `the_current_preset_comes_back_with_a_hosts_load_of_the_saved_block`, `a_user_preset_saves_lists_loads_renames_and_deletes`, `a_save_right_after_a_load_stays_current_once_the_load_applies`, `a_user_preset_from_an_older_schema_loads_through_the_migration`, `a_name_that_cannot_be_a_file_name_on_every_system_is_refused`, `the_check_names_a_preset_that_does_not_load_or_repeats_a_name_or_a_program`, `a_plugin_without_presets_refuses_every_request_and_saves_no_section`
 - test `crates/host/src/presets/tests.rs`: module
 - test `crates/host/tests/program_change.rs`: module
-- test `crates/host/tests/alloc_gate.rs`: `a_block_with_a_program_change_does_not_allocate`
+- test `crates/host/tests/alloc_gate.rs`: `a_block_with_a_program_change_does_not_allocate`, `an_idle_tick_with_a_preset_loaded_does_not_allocate`
 - test `crates/host/src/vst3/tests/presets.rs`: module
 - test `crates/host/src/au/tests/presets.rs`: module
 - test `crates/session/tests/changed.rs`: `the_count_of_changes_leaves_out_the_keys_named_and_ends_with_a_registration`

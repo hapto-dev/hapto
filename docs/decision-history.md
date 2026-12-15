@@ -4105,7 +4105,12 @@ apply now only asks for a new baseline. The Audio Units exporter first planned
 to make the factory presets when each instance opens, and to report the
 current factory preset as the present one. Both changed, as the record says,
 because a host may keep the array after closing the instance, and may name a
-preset of its own after a factory one loaded.
+preset of its own after a factory one loaded. The allocation gate found that
+the tick which compares the state with the current preset allocated, and it
+no longer does. Deliberate bugs in the new code found seven that no test
+caught, and the tests now catch all but one, a save over a name in another
+case that keeps the old file, which only a file system that tells case apart
+shows, as Linux's does in CI.
 
 ## Rules
 
