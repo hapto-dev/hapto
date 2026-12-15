@@ -101,6 +101,10 @@ struct Library {
     rebase: Rc<Cell<bool>>,
     /// What the current preset's load left, which a tick compares with.
     baseline: RefCell<Option<Baseline>>,
+    /// The sections that a preset keeps, Hapto's own among them, whose
+    /// changes don't make it modified. Made once, so a tick allocates
+    /// nothing.
+    kept_sections: Vec<&'static str>,
     /// The marks' counts that a tick saw last.
     seen_loads: Cell<u64>,
     seen_revision: Cell<u64>,
@@ -180,6 +184,10 @@ impl PresetLibrary {
                 registration,
                 rebase,
                 baseline: RefCell::new(None),
+                kept_sections: [LEARN, SECTION]
+                    .into_iter()
+                    .chain(presets.keeps().iter().copied())
+                    .collect(),
                 seen_loads: Cell::new(0),
                 seen_revision: Cell::new(0),
                 changes: Cell::new(0),
@@ -443,9 +451,8 @@ impl PresetLibrary {
     /// Returns the session's count of changes to the sections that a preset
     /// doesn't keep.
     fn section_changes(&self) -> u64 {
-        let mut kept = vec![LEARN, SECTION];
-        kept.extend_from_slice(self.inner.presets.keeps());
-        self.inner.saved.session().changes_except(&kept)
+        let kept = &self.inner.kept_sections;
+        self.inner.saved.session().changes_except(kept)
     }
 
     /// Makes `preset` current, not modified, keeping the program.

@@ -1,5 +1,6 @@
 //! The synth's three factory presets: each loads, a VST3 host lists them as
-//! its program list, and MIDI Program Change plays the one that it names.
+//! its program list, and MIDI Program Change plays the one that it names. The
+//! guide quotes the first test.
 
 use hapto_example_synth::Synth;
 use hapto_host::play::Play;
@@ -8,6 +9,10 @@ use hapto_host::{Plugin, Preset, check_presets};
 #[test]
 fn every_factory_preset_loads() {
     check_presets::<Synth>().expect("each preset loads");
+}
+
+#[test]
+fn the_synth_ships_three_presets() {
     let names: Vec<_> = Synth::PRESETS.factory().iter().map(Preset::name).collect();
     assert_eq!(names, ["Init", "Warm pad", "Pluck"]);
 }

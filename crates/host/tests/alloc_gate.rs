@@ -20,8 +20,8 @@
 //!   spreads over two renders.
 //! - A processor's take of a value that the plugin handed it.
 //! - A plugin's idle tick when nothing changed, which every instance runs
-//!   about 60 times a second, and the quiet ticks of a burst that the host
-//!   hears.
+//!   about 60 times a second, with a preset loaded too, and the quiet ticks of
+//!   a burst that the host hears.
 //! - MIDI-CI through the C interface: the block that carries an initiator's
 //!   message, the tick that replies to it, and the block that sends the
 //!   reply. The same through the standalone exporter, with each packet's
@@ -228,6 +228,53 @@ fn an_idle_tick_of_a_plugin_s_parts_does_not_allocate() {
     let _audio = driver.learn_audio();
     driver.tick();
     assert_no_allocations("idle ticks of parts with undo, learn and a handoff", || {
+        for _ in 0..64 {
+            driver.tick();
+        }
+    });
+}
+
+/// A plugin with a factory preset, whose load a tick then compares with.
+struct Presetted;
+
+impl Plugin for Presetted {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.presetted",
+        ..Listening::INFO
+    };
+    const PRESETS: hapto_host::Presets = hapto_host::Presets::new(&[hapto_host::Preset::new(
+        "Half",
+        r#"{"haptoStateVersion":1,"parameters":{"gain":0.5}}"#,
+    )])
+    .keeping(&["window"]);
+    type Params = Gain;
+    type Processor = Silent;
+
+    fn new(_: Gain, _: Parts) -> Self {
+        Presetted
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
+#[test]
+fn an_idle_tick_with_a_preset_loaded_does_not_allocate() {
+    let (_params, mut parts) = Parts::for_plugin::<Presetted>().expect("valid declarations");
+    parts.midi_learn(Config::default());
+    let driver = Driver::of(&parts);
+    let preset = hapto_host::PresetRef::Factory("Half".into());
+    parts.presets().load(&preset).expect("loaded");
+    driver.tick();
+    driver.tick();
+    assert!(
+        parts
+            .presets()
+            .current()
+            .is_some_and(|current| !current.modified)
+    );
+    assert_no_allocations("idle ticks that compare the state with a preset's", || {
         for _ in 0..64 {
             driver.tick();
         }
