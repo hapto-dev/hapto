@@ -2481,8 +2481,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/presets/check.rs`: `check_presets`
 - `crates/host/src/presets/declared.rs`: `check_declared`
 - `crates/host/src/info.rs`: `check_info`
-- `crates/host/src/presets/library.rs`: `PresetLibrary`, `PresetLibrary::load`, `PresetLibrary::save`, `PresetLibrary::rename`, `PresetLibrary::delete`, `PresetLibrary::refresh`, `PresetLibrary::folder`, `PresetLibrary::set_folder`, `PresetLibrary::load_at`, `PresetLibrary::tick`, `PresetLibrary::moved`, `PresetLibrary::take_baseline`, `PresetLibrary::capture_pending`, `PresetLibrary::file`, `PresetLibrary::find`, `Pending`, `Marked`, `Baseline`
-- `crates/host/src/presets/files.rs`: `checked`, `same_name`, `list`, `write`, `rename`, `delete`
+- `crates/host/src/presets/library.rs`: `PresetLibrary`, `PresetLibrary::load`, `PresetLibrary::save`, `PresetLibrary::rename`, `PresetLibrary::delete`, `PresetLibrary::refresh`, `PresetLibrary::folder`, `PresetLibrary::set_folder`, `PresetLibrary::load_at`, `PresetLibrary::tick`, `PresetLibrary::moved`, `PresetLibrary::take_baseline`, `PresetLibrary::capture_pending`, `PresetLibrary::file`, `PresetLibrary::find`, `PresetLibrary::keep_names`, `named`, `Pending`, `Marked`, `Baseline`
+- `crates/host/src/presets/files.rs`: `checked`, `same_name`, `list`, `temporary`, `write`, `rename`, `delete`
 - `crates/host/src/presets/mark.rs`: `SECTION`, `Mark`, `Mark::read`, `Mark::section`, `Marks`, `Marks::assign`, `Marks::name`, `Marks::modify`
 - `crates/host/src/state/preset.rs`: `SavedState::load_preset`, `keep`, `keep_learned`, `set_entry`
 - `crates/host/src/state.rs`: `SavedState::read`, `SavedState::upgraded`, `SavedState::assign`, `SavedState::write`, `put_preset_section`
@@ -2515,6 +2515,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/preset_check.rs`: module
 - test `crates/host/tests/preset_state.rs`: module
 - test `crates/host/tests/preset_keeps.rs`: module
+- test `crates/host/tests/preset_files.rs`: module
 - test `crates/host/src/presets/tests.rs`: module
 - test `crates/host/tests/program_change.rs`: module
 - test `crates/host/tests/alloc_gate.rs`: `a_block_with_a_program_change_does_not_allocate`, `an_idle_tick_with_a_preset_loaded_does_not_allocate`

@@ -52,7 +52,16 @@ pub(crate) trait Pending {
 ///
 /// The user's presets are in `presets` in the plugin's data folder unless
 /// [`set_folder`](Self::set_folder) names another, one `<name>.json` each,
-/// which holds the saved block without Hapto's own section.
+/// which holds the saved block without Hapto's own section. A save writes a
+/// temporary file of its own and renames it, so a crash or another instance
+/// saving at once never leaves half a preset.
+///
+/// A name can be a file's name on every system: at most 100 characters and
+/// 200 bytes of UTF-8, with no control character and none of
+/// `\ / : * ? " < > |`, not starting or ending with a space or a dot, and
+/// not a name that Windows keeps for a device, such as `CON`, `COM1` or
+/// `LPT¹`, with or without an extension. Names that differ only in case are
+/// one preset's, and a request takes the one of exactly its name first.
 ///
 /// Thread: main.
 ///
@@ -155,6 +164,17 @@ impl Participant for Marked {
         self.rebase.set(true);
         Ok(())
     }
+}
+
+/// Returns the name in `names` that `name` names: the one of exactly that
+/// name, or else the first one in another case, as a folder where case
+/// matters may hold both.
+fn named<'a>(names: &'a [String], name: &str) -> Option<&'a str> {
+    names
+        .iter()
+        .find(|found| *found == name)
+        .or_else(|| names.iter().find(|found| same_name(found, name)))
+        .map(String::as_str)
 }
 
 impl std::fmt::Debug for PresetLibrary {
@@ -280,12 +300,18 @@ impl PresetLibrary {
             Ok(names) => (names, Ok(())),
             Err(error) => (Vec::new(), Err(error)),
         };
+        self.keep_names(names);
+        result
+    }
+
+    /// Keeps `names` as the user's presets, and counts a change when they
+    /// differ from the ones kept before.
+    fn keep_names(&self, names: Vec<String>) {
         let changed = *self.inner.user.borrow() != names;
         if changed {
             *self.inner.user.borrow_mut() = names;
             self.bump();
         }
-        result
     }
 
     /// Loads `preset`, as the user chooses it.
@@ -295,7 +321,8 @@ impl PresetLibrary {
     ///
     /// # Errors
     ///
-    /// [`PresetError::NotFound`] for a preset of no such name,
+    /// [`PresetError::NotFound`] for a preset of no such name, after which
+    /// the list is read again, since another instance may have deleted it,
     /// [`PresetError::Io`] for a user's preset that can't be read, and
     /// [`PresetError::Load`] for a block that doesn't load, which then
     /// changes nothing. [`PresetError::NoPresets`] for a plugin without
@@ -352,7 +379,9 @@ impl PresetLibrary {
     }
 
     /// Saves the state as the user's preset `name`, replacing one of the same
-    /// name, whatever its case. It becomes the current preset, not modified.
+    /// name, the one of exactly that name first, or else one in another
+    /// case, which takes the new spelling. It becomes the current preset,
+    /// not modified.
     ///
     /// # Errors
     ///
@@ -365,8 +394,8 @@ impl PresetLibrary {
         self.capture_pending();
         let folder = self.folder()?;
         let names = files::list(&folder)?;
-        let old = names.iter().find(|old| same_name(old, name));
-        files::write(&folder, name, old.map(String::as_str), &self.file())?;
+        let old = named(&names, name);
+        files::write(&folder, name, old, &self.file())?;
         self.set_current(Some(PresetRef::User(name.to_owned())));
         self.take_baseline();
         self.refresh()
@@ -377,8 +406,9 @@ impl PresetLibrary {
     ///
     /// # Errors
     ///
-    /// [`PresetError::Taken`] when another preset has the name `to`, and
-    /// otherwise as [`save`](Self::save) and [`load`](Self::load).
+    /// [`PresetError::Taken`] when another preset has the name `to`, or a
+    /// file that the list doesn't show has its file's name, and otherwise
+    /// as [`save`](Self::save) and [`load`](Self::load).
     pub fn rename(&self, name: &str, to: &str) -> Result<(), PresetError> {
         self.require()?;
         let to = files::checked(to)?;
@@ -392,7 +422,10 @@ impl PresetLibrary {
             return Err(PresetError::Taken(to.to_owned()));
         }
         if from != to {
-            files::rename(&folder, &from, to)?;
+            files::rename(&folder, &from, to).map_err(|error| match error.kind() {
+                std::io::ErrorKind::AlreadyExists => PresetError::Taken(to.to_owned()),
+                _ => PresetError::Io(error),
+            })?;
         }
         let current = self.inner.saved.marks().get().current;
         if current == Some(PresetRef::User(from)) {
@@ -533,12 +566,14 @@ impl PresetLibrary {
     }
 
     /// Returns the name of the user's preset in `folder` that `name` names,
-    /// whatever its case.
+    /// as [`named`] finds it. When none has it, the list is kept as read.
     fn find(&self, folder: &Path, name: &str) -> Result<String, PresetError> {
-        files::list(folder)?
-            .into_iter()
-            .find(|found| same_name(found, name))
-            .ok_or_else(|| PresetError::NotFound(PresetRef::User(name.to_owned())))
+        let names = files::list(folder)?;
+        if let Some(found) = named(&names, name) {
+            return Ok(found.to_owned());
+        }
+        self.keep_names(names);
+        Err(PresetError::NotFound(PresetRef::User(name.to_owned())))
     }
 
     /// Returns `Ok` for a plugin with presets.
