@@ -1,15 +1,23 @@
 name: Nightly
 
 # The long lanes: miri over the core and the host crate, the fuzz targets, the
-# real-time sanitizer over the allocation gates and the gate matrix, and a
-# 30-minute soak of the example EQ through both exporters.
+# real-time sanitizer over the allocation gates and the gate matrix, a
+# 30-minute soak of the example EQ through both exporters, and the tests on
+# optimised code built with the release profile as it ships.
 #
 # Started by hand, from any branch. It has no schedule yet: a nightly run
 # costs more runner minutes than the pull request gate has to spare, and
-# docs/testing.md says how to run each lane on your own machine.
+# docs/testing.md says how to run each lane on your own machine. The lane
+# input runs one lane alone, such as
+# `gh workflow run nightly.yml --ref <branch> -f lane=release-tests`.
 on:
   workflow_dispatch:
     inputs:
+      lane:
+        description: The lane to run, or all of them
+        type: choice
+        default: all
+        options: [all, miri, fuzz, rtsan, soak, release-tests]
       fuzz_seconds:
         description: Seconds each fuzz target runs
         default: "600"
@@ -29,6 +37,7 @@ env:
 jobs:
   miri:
     name: miri (${{ matrix.borrows }})
+    if: inputs.lane == 'all' || inputs.lane == 'miri'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -81,6 +90,7 @@ jobs:
   # there.
   miri-windows:
     name: miri windows (${{ matrix.borrows }})
+    if: inputs.lane == 'all' || inputs.lane == 'miri'
     runs-on: windows-2025
     timeout-minutes: 40
     strategy:
@@ -103,6 +113,7 @@ jobs:
 
   fuzz:
     name: fuzz (${{ matrix.target }})
+    if: inputs.lane == 'all' || inputs.lane == 'fuzz'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -152,6 +163,7 @@ jobs:
   # the lane cannot pass while checking nothing.
   rtsan:
     name: realtime sanitizer
+    if: inputs.lane == 'all' || inputs.lane == 'rtsan'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -187,6 +199,7 @@ jobs:
 
   soak:
     name: soak (${{ matrix.os }})
+    if: inputs.lane == 'all' || inputs.lane == 'soak'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -205,3 +218,51 @@ jobs:
         run: cargo test -p hapto-example-eq --no-default-features --features cabi --release --test matrix --locked -- --ignored soak --nocapture
         env:
           HAPTO_SOAK_SECONDS: ${{ inputs.soak_seconds || '1800' }}
+
+  # The tests that ci.yml runs on optimised code, built with the release
+  # profile as it ships, with fat LTO and one codegen unit, which ci.yml's
+  # lanes build without (docs/testing.md). Codegen differs by target, and
+  # plugins ship for all three systems. Windows and macOS run the rust job's
+  # Test (release), and Linux runs the linux job's Test, with the same setup.
+  release-tests:
+    name: release tests (${{ matrix.os }})
+    if: inputs.lane == 'all' || inputs.lane == 'release-tests'
+    runs-on: ${{ matrix.os }}
+    # Fat LTO took most of the rust job's 32 minutes when ci.yml used it.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, ubuntu-24.04]
+    env:
+      PROPTEST_CASES: "4096"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: An audio output for the app's test
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/macos-audio-output
+      - name: The packages and features of everything on Linux
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        uses: ./.github/actions/linux-lane
+      - name: Test (release)
+        if: runner.os != 'Linux'
+        run: cargo test --workspace --all-features --release --locked
+      # The ALSA backend's sequencer tests need a VM, which the linux lane
+      # runs them in, in debug.
+      - name: Test (release)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a cargo test $PACKAGES $FEATURES --release --locked -- --skip alsa::tests
+      # A failing property test writes the case it found next to its test.
+      - name: Keep the property tests' failing cases
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proptest-regressions-release-${{ matrix.os }}
+          path: "**/*.proptest-regressions"
+          if-no-files-found: ignore

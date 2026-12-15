@@ -11,7 +11,7 @@ the pull request's are started by hand.
 ```sh
 cargo test --workspace --all-features                                # pull request: everything, debug
 cargo test --workspace --all-features --release --test alloc_gate   # pull request: allocation gates, optimised
-cargo test --workspace --all-features --release                      # full run: everything, optimised, doc tests included
+cargo test --workspace --all-features --release                      # full run: everything, optimised, doc tests included; nightly workflow: the same with the release profile as it ships, on Windows, macOS and Linux
 cargo clippy --workspace --all-targets --all-features --release -- -D warnings   # full run: with debug assertions off
 python3 scripts/check-core-deps.py   # pull request; `python` on Windows, where python3 is the Store stub
 python3 scripts/check-notices.py     # pull request: THIRD-PARTY-NOTICES names each shipped build's crates under one licence, and every crate an entry names
@@ -96,14 +96,18 @@ The JUCE adapter's workflow (`juce-adapter.yml`) and the long lanes
 (`nightly.yml`, `weekly.yml`) are started by hand too, and have no schedule
 yet, so the runner minutes go to the pull request gate. Each long lane's
 command is in the list above and runs on a developer's machine, except the
-real-time sanitizer, which needs Linux.
+real-time sanitizer, which needs Linux. `nightly.yml`'s `lane` input runs one
+of its lanes alone, such as `gh workflow run nightly.yml --ref <branch> -f
+lane=release-tests`.
 
 The `rust`, `linux` and `loom models` lanes build their tests on optimised code
 without the release profile's fat LTO and single codegen unit, but with its
 optimisation level and without debug assertions. [CI's test
 builds](decisions.md#d159-cis-test-builds) says why those tests still check
 what a host runs, and why every debug build in `ci.yml` can keep only line
-tables. To build a command above the same way, set
+tables. The nightly workflow's `release-tests` lane runs those tests with the
+release profile as it ships, so the build that ships is still tested before a
+release. To build a command above the same way as `ci.yml`, set
 `CARGO_PROFILE_RELEASE_LTO=false` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`,
 or `CARGO_PROFILE_DEV_DEBUG=line-tables-only` for a debug build. Each step that
 installs packages with apt-get stops after five minutes, because an install
@@ -152,6 +156,7 @@ takes a minute or two and one hung for 23 minutes.
 | Nightly: `miri` | `hapto-host`'s tests, on Linux and on Windows, the core crates' unit tests and some integration tests find no undefined behaviour under Stacked Borrows and Tree Borrows (see [Miri](#miri)). |
 | Nightly: `rtsan` (Linux) | A canary that allocates inside a marked call aborts, and the allocation gates and the gate matrix pass under RealtimeSanitizer. See [Real-time sanitizer](#real-time-sanitizer). |
 | Nightly: `fuzz` | Each of seven `cargo-fuzz` targets ran ten minutes with no crash, no panic and no broken fixpoint (see [Fuzzing](#fuzzing)). |
+| Nightly: `release-tests` (Windows, macOS, Linux) | The tests on optimised code pass when built with the release profile as it ships, with fat LTO and one codegen unit: the `rust` job's Test (release) on Windows and macOS, and the `linux` job's Test on Linux, but for the ALSA sequencer's tests, which need a VM. The setup that they need is shared with `ci.yml` through `.github/actions/macos-audio-output` and `.github/actions/linux-lane`. |
 | Nightly: `soak` (Linux, Windows) | The matrix's conditions, drawn at random for 30 minutes, with random parameter moves, produced no allocation, fault, NaN, denormal or drift from the processor driven directly. |
 | Weekly: `soak` | The same for 3 hours. |
 

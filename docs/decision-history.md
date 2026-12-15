@@ -3275,6 +3275,12 @@ own, which took about five minutes of each leg with fat LTO. One `linux` job
 waited 23 minutes on apt-get. Every choice on the decision's To confirm list
 is the implementer's choice.
 
+Two full runs on 2026-12-15 passed every job, and the second, with its cache,
+took 13.1 minutes. The owner then asked for a lane that tests the build that
+ships, because with this change no lane did. The nightly workflow's
+`release-tests` lane, its `lane` input and the two composite actions that
+share the setup are the implementer's choices, and to confirm.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

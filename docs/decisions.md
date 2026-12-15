@@ -185,7 +185,7 @@ comments never cite an id: they state the reason in words, and
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the responder, the initiator and the conformance suite are built for management and Profile Configuration, and the profile modules, Property Exchange and Process Inquiry are not. | to confirm |
 | D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives a change through `Processor::profile`, before `process` in the block after the tick that read the change, and writes a MIDI Message Report through `Processor::report`. Built through the C interface, apart from the report, the details that a profile sends as notifications and a format's own signal to its host. | to confirm |
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
-| D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. | to confirm |
+| D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -8849,7 +8849,8 @@ which is Cargo's own default release profile. So their tests on optimised code
 build without the fat LTO and single codegen unit of the workspace's release
 profile. Every job of `ci.yml` sets `CARGO_PROFILE_DEV_DEBUG=line-tables-only`,
 so its debug builds keep only line tables. The release profile in `Cargo.toml`
-is unchanged, and it builds everything that ships.
+is unchanged, and it builds everything that ships. The nightly workflow's
+`release-tests` lane runs the same tests with that profile.
 
 - **Why.** In December 2026 a full run took a median of 35 minutes, and the
   Windows and macOS legs of `rust` took most of it. Two thirds of each leg was
@@ -8899,6 +8900,17 @@ is unchanged, and it builds everything that ships.
 - **The doc examples.** An example that expands an export macro or installs
   the allocation gate builds as a crate of its own, so that the others merge
   into one test binary ([Doc examples](testing.md#doc-examples)).
+- **The build that ships.** With this change no lane of `ci.yml` tests code
+  built with the release profile as it ships, so `nightly.yml`'s
+  `release-tests` lane does, before a release. It runs on Windows, macOS and
+  Linux, because codegen differs by target and plugins ship for all three.
+  Windows and macOS run the `rust` job's Test (release), and Linux runs the
+  `linux` job's Test with `--release`, which leaves out the ALSA sequencer's
+  tests, because they need a VM. Two composite actions hold the setup that
+  those tests need, `.github/actions/macos-audio-output` for the app's test on
+  macOS and `.github/actions/linux-lane` for the Linux packages and the
+  cargo arguments of the `linux` job. Both workflows use them, so the lanes
+  stay in step. The workflow's `lane` input runs this lane alone.
 - **One step fewer.** The `rust` job's Test (release) step runs every crate's
   `tests/alloc_gate.rs` with the profile and features that the job's
   Allocation gates (release) step used, so that step is gone.
@@ -8922,6 +8934,14 @@ To confirm, the choices made beyond the owners':
 - a five-minute limit on each step that runs apt-get, in `nightly.yml` too, and
   the benchmarks' install of the iai-callgrind runner in a step of its own, so
   that the limit covers apt-get alone
+- the nightly workflow's `release-tests` lane on all three systems, with
+  4,096 property-test cases and 60 minutes
+- the setup shared through two composite actions, the `linux` job's package
+  list and cargo arguments among it, not through a reusable workflow or copied
+  steps
+- the lane on Linux running the `linux` job's Test, without the ALSA
+  sequencer's tests in their VM
+- a `lane` input on `nightly.yml` that runs one lane or all of them
 
 **Alternatives.** A named profile, `[profile.ci-release]` with `inherits =
 "release"`, would show in `Cargo.toml`, and a developer could name it. But
@@ -8932,7 +8952,11 @@ environment keeps each command as a developer runs it, and the `bench` profile
 keeps the release profile because the benchmark job doesn't set it. Thin LTO
 would still run LTO over the whole crate graph for each test binary, so it
 saves less. The full run could keep fat LTO and split each `rust` leg into
-jobs that run at the same time, which a later change can still do. Running the
+jobs that run at the same time, which a later change can still do. A
+reusable workflow holds whole jobs, but the `rust` job's release tests are one
+step among others that share its build, so sharing them that way would split
+the job. Copying the setup steps into `nightly.yml` would let them drift from
+`ci.yml`'s. Running the
 tests on optimised code on one system alone, fewer property-test cases, or a
 bound on the loom models would also save time, but each checks less, so the
 owners would choose it.
