@@ -2,14 +2,26 @@
 //! unit and a program parameter that the host can't automate, a host's choice
 //! that loads a preset and asks the host to read the values again, a block's
 //! program change that loads nothing, a host's load that restores the program
-//! that it names, a preset that the page loads moving the program, and Program
-//! Change routed to the list only for a plugin that turned it on.
+//! that it names, a preset that the page loads moving the program and
+//! telling the host its project changed, and Program Change routed to the
+//! list only for a plugin that turned it on and whose programs are their
+//! places.
+//!
+//! The program shows the factory preset in effect by its name, so a newer
+//! list shows it at its new place. While none is in effect, on a fresh
+//! instance or with a user's preset, any choice loads. The first program
+//! that a host sets after it loads the state loads nothing.
 
 use std::cell::RefCell;
 
-use super::super::{HostCall, RESTART_VALUES, TestHost};
+use ::vst3::Steinberg::kResultFalse;
+
+use super::super::{BusEvent, HostCall, RESTART_VALUES, TestHost};
 use super::{Probe, ShapedProcessor, Table};
-use crate::{Parts, Plugin, PluginInfo, Preset, PresetLibrary, PresetRef, Presets, ProcessSetup};
+use crate::midi::Program;
+use crate::{
+    MidiProgram, Parts, Plugin, PluginInfo, Preset, PresetLibrary, PresetRef, Presets, ProcessSetup,
+};
 
 /// A block of the test plugins' state, with `gain` in dB.
 macro_rules! gain {
@@ -39,15 +51,19 @@ fn library() -> PresetLibrary {
 }
 
 /// Declares a test plugin with `$presets`, which keeps its library for the
-/// test.
+/// test, and `$groups` MIDI groups, one by default.
 macro_rules! presets_plugin {
     ($name:ident, $presets:expr) => {
+        presets_plugin!($name, $presets, 1);
+    };
+    ($name:ident, $presets:expr, $groups:expr) => {
         struct $name;
 
         impl Plugin for $name {
             // MIDI in, which a host routes Program Change through.
             const INFO: PluginInfo = PluginInfo {
                 midi_input: true,
+                midi_groups: $groups,
                 ..Probe::INFO
             };
             const PRESETS: Presets = $presets;
@@ -70,6 +86,44 @@ presets_plugin!(Three, Presets::new(FACTORY));
 presets_plugin!(Changed, Presets::new(FACTORY).with_program_change());
 presets_plugin!(One, Presets::new(&[Preset::new("Init", gain!("0.0"))]));
 presets_plugin!(Plain, Presets::NONE);
+
+/// A list whose first preset isn't the plugin's default state.
+const LOUD_FIRST: &[Preset] = &[
+    Preset::new("Loud", gain!("12.0")),
+    Preset::new("Quiet", gain!("-12.0")),
+];
+presets_plugin!(LoudFirst, Presets::new(LOUD_FIRST));
+
+/// `FACTORY` with a preset inserted before "Quiet", as a later version of a
+/// plugin may ship it.
+const INSERTED: &[Preset] = &[
+    Preset::new("Init", gain!("0.0")),
+    Preset::new("Loud", gain!("12.0")),
+    Preset::new("New", gain!("6.0")),
+    Preset::new("Quiet", gain!("-12.0")),
+];
+presets_plugin!(Inserted, Presets::new(INSERTED));
+
+/// Presets whose MIDI programs aren't their places.
+const NUMBERED: &[Preset] = &[
+    Preset::new("Init", gain!("0.0")).with_program(0, Program::number(1)),
+    Preset::new("Loud", gain!("12.0")).with_program(0, Program::number(3)),
+    Preset::new("Quiet", gain!("-12.0")).with_program(0, Program::number(2)),
+];
+presets_plugin!(Numbered, Presets::new(NUMBERED).with_program_change());
+presets_plugin!(Grouped, Presets::new(FACTORY).with_program_change(), 3);
+
+/// A list with a preset that doesn't load.
+const BROKEN: &[Preset] = &[
+    Preset::new("Init", gain!("0.0")),
+    Preset::new("Broken", "{"),
+];
+presets_plugin!(Broken, Presets::new(BROKEN));
+
+/// A folder of its own for the user's presets of the test `test`.
+fn folder(test: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("hapto-vst3-{test}-{}", std::process::id()))
+}
 
 /// Returns the gain's value in dB, as the host reads it.
 fn gain<P: Plugin>(host: &TestHost<P>) -> f64 {
@@ -172,7 +226,7 @@ fn a_preset_that_the_page_loads_moves_the_program_and_a_users_keeps_it() {
     host.tick();
     assert!(host.calls().contains(&HostCall::Restart(RESTART_VALUES)));
 
-    let folder = std::env::temp_dir().join(format!("hapto-vst3-presets-{}", std::process::id()));
+    let folder = folder("moves");
     library.set_folder(folder.clone());
     library.save("Mine").expect("saved");
     library
@@ -186,10 +240,195 @@ fn a_preset_that_the_page_loads_moves_the_program_and_a_users_keeps_it() {
     assert_eq!(gain(&host), -12.0);
 }
 
+/// The host shows the first preset while the defaults play, and choosing
+/// it loads it.
 #[test]
-fn only_a_plugin_with_program_change_on_routes_program_change_to_its_list() {
-    assert_eq!(TestHost::<Three>::new().unit_of_event_input(), None);
-    assert_eq!(TestHost::<Changed>::new().unit_of_event_input(), Some(0));
+fn a_fresh_instance_loads_the_first_program_that_the_host_chooses() {
+    let host = TestHost::<LoudFirst>::new();
+    assert_eq!(host.program(), Some(0));
+    assert_eq!(gain(&host), 0.0, "the defaults");
+    host.select_program(0).expect("chosen");
+    assert_eq!(gain(&host), 12.0);
+    let current = library().current().expect("current");
+    assert_eq!(current.preset, PresetRef::Factory("Loud".into()));
+}
+
+/// While a user's preset is current, the host still shows the factory
+/// preset loaded last, and choosing it loads it.
+#[test]
+fn after_a_users_preset_the_program_that_the_host_shows_loads() {
+    let host = TestHost::<Three>::new();
+    let library = library();
+    host.select_program(2).expect("chosen");
+    let folder = folder("after-user");
+    library.set_folder(folder.clone());
+    let id = host.parameter(0).expect("listed").id;
+    host.set_normalized(id, 0.75).expect("set");
+    library.save("Mine").expect("saved");
+    library
+        .load(&PresetRef::User("Mine".into()))
+        .expect("loaded");
+    let _ = std::fs::remove_dir_all(&folder);
+    assert_eq!(host.program(), Some(2), "the host still shows Quiet");
+    let mine = gain(&host);
+    assert_ne!(mine, -12.0);
+
+    host.select_program(2).expect("chosen");
+    assert_eq!(gain(&host), -12.0);
+    let current = library.current().expect("current");
+    assert_eq!(current.preset, PresetRef::Factory("Quiet".into()));
+}
+
+/// A newer build inserted "New" before "Quiet". The host sends back the
+/// place that it stored, which loads nothing, and a later choice of that
+/// place loads the preset there now.
+#[test]
+fn a_block_from_an_older_list_shows_the_preset_that_it_names_at_its_new_place() {
+    let host = TestHost::<Three>::new();
+    host.select_program(2).expect("chosen");
+    let saved = host.save().expect("saved");
+
+    let newer = TestHost::<Inserted>::new();
+    newer.load(&saved).expect("loaded");
+    let current = library().current().expect("current");
+    assert_eq!(current.preset, PresetRef::Factory("Quiet".into()));
+    assert_eq!(newer.program(), Some(3), "Quiet, at its new place");
+
+    newer.select_program(2).expect("adopted");
+    assert_eq!(gain(&newer), -12.0, "the restored state stands");
+    assert_eq!(newer.program(), Some(3));
+    newer.select_program(2).expect("chosen");
+    assert_eq!(gain(&newer), 6.0, "the user chose New");
+}
+
+/// A host that sends back its stored program after it restores a project
+/// with a user's preset current replaces nothing. The user's next choice
+/// loads.
+#[test]
+fn the_first_program_after_a_hosts_load_loads_nothing() {
+    let host = TestHost::<Three>::new();
+    let first = library();
+    host.select_program(1).expect("chosen");
+    let id = host.parameter(0).expect("listed").id;
+    host.set_normalized(id, 0.75).expect("set");
+    let folder = folder("adopt");
+    first.set_folder(folder.clone());
+    first.save("Mine").expect("saved");
+    let _ = std::fs::remove_dir_all(&folder);
+    host.tick();
+    let saved = host.save().expect("saved");
+    let mine = gain(&host);
+
+    let other = TestHost::<Three>::new();
+    other.load(&saved).expect("loaded");
+    assert_eq!(other.program(), Some(1), "the place that it stored");
+    other.select_program(1).expect("adopted");
+    assert_eq!(gain(&other), mine, "the restored state stands");
+    let current = library().current().expect("current");
+    assert_eq!(current.preset, PresetRef::User("Mine".into()));
+
+    other.select_program(1).expect("chosen");
+    assert_eq!(gain(&other), 12.0, "the user chose Loud");
+}
+
+#[test]
+fn a_preset_that_the_page_loads_tells_the_host_its_project_changed() {
+    let host = TestHost::<Three>::new();
+    host.tick();
+    let _ = host.calls();
+    library()
+        .load(&PresetRef::Factory("Quiet".into()))
+        .expect("loaded");
+    host.tick();
+    let calls = host.calls();
+    assert!(calls.contains(&HostCall::Dirty(true)), "{calls:?}");
+    assert!(calls.contains(&HostCall::Restart(RESTART_VALUES)));
+
+    // The host's own choice is no news to it.
+    let _ = host.calls();
+    host.select_program(1).expect("chosen");
+    host.tick();
+    let calls = host.calls();
+    assert!(!calls.contains(&HostCall::Dirty(true)), "{calls:?}");
+    assert!(calls.contains(&HostCall::Restart(RESTART_VALUES)));
+}
+
+#[test]
+fn a_program_whose_preset_does_not_load_is_refused() {
+    let host = TestHost::<Broken>::new();
+    host.select_program(0).expect("chosen");
+    let refused = host.select_program(1).expect_err("refused");
+    assert_eq!(refused.0, kResultFalse);
+    let current = library().current().expect("current");
+    assert_eq!(current.preset, PresetRef::Factory("Init".into()));
+    assert_eq!(host.program(), Some(0));
+}
+
+/// A host built on JUCE sends a Program Change as a legacy controller
+/// event, which the engine loads at the next tick.
+#[test]
+fn a_program_change_event_loads_its_preset_and_moves_the_program() {
+    let mut host = TestHost::<Changed>::new();
+    host.setup(48_000.0, 4).expect("set up");
+    host.activate().expect("active");
+    host.start().expect("started");
+    let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
+    let block = &mut [&mut left[..], &mut right[..]];
+    // Program 3, 2 on the wire: Quiet, by its place.
+    let change = BusEvent::Controller {
+        offset: 0,
+        channel: 0,
+        controller: 130,
+        value: 2,
+        value2: 0,
+    };
+    host.process_events(block, 4, &[change], &[])
+        .expect("played");
+    assert_eq!(gain(&host), 0.0, "not before the tick");
+    host.tick();
+    assert_eq!(gain(&host), -12.0);
+    assert_eq!(host.program(), Some(2));
+    let calls = host.calls();
+    assert!(calls.contains(&HostCall::Restart(RESTART_VALUES)));
+    assert!(!calls.contains(&HostCall::Dirty(true)), "{calls:?}");
+}
+
+#[test]
+fn only_a_plugin_whose_programs_are_their_places_routes_program_change_to_its_list() {
+    assert_eq!(TestHost::<Three>::new().unit_of_event_input(0), None);
+    assert_eq!(TestHost::<Changed>::new().unit_of_event_input(0), Some(0));
+    assert_eq!(TestHost::<Changed>::new().unit_of_event_input(1), None);
+    let grouped = TestHost::<Grouped>::new();
+    for bus in 0..3 {
+        assert_eq!(grouped.unit_of_event_input(bus), Some(0), "bus {bus}");
+    }
+    assert_eq!(grouped.unit_of_event_input(3), None);
+
+    // Program Change 2, 1 on the wire, is Quiet's program, which a host
+    // routing it to the list would load as Loud, at place 1.
+    let wanted = MidiProgram {
+        bank: 0,
+        program: Program::from_wire(1),
+    };
+    assert_eq!(Numbered::PRESETS.by_program(wanted), Some(2));
+    let mut host = TestHost::<Numbered>::new();
+    assert_eq!(host.unit_of_event_input(0), None);
+    host.setup(48_000.0, 4).expect("set up");
+    host.activate().expect("active");
+    host.start().expect("started");
+    let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
+    let block = &mut [&mut left[..], &mut right[..]];
+    let change = BusEvent::Controller {
+        offset: 0,
+        channel: 0,
+        controller: 130,
+        value: 1,
+        value2: 0,
+    };
+    host.process_events(block, 4, &[change], &[])
+        .expect("played");
+    host.tick();
+    assert_eq!(gain(&host), -12.0, "Quiet, by its program");
 }
 
 #[test]

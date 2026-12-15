@@ -658,11 +658,11 @@ impl<P: Plugin> TestHost<P> {
             .map(|info| (info.id, info.step_count))
     }
 
-    /// Returns the unit that `getUnitByBus` gives the first event input,
+    /// Returns the unit that `getUnitByBus` gives the event input `bus`,
     /// which a host routes MIDI Program Change through, or `None` when it
     /// gives none.
     #[cfg(test)]
-    pub(crate) fn unit_of_event_input(&self) -> Option<i32> {
+    pub(crate) fn unit_of_event_input(&self, bus: i32) -> Option<i32> {
         let units = self.controller.cast::<IUnitInfo>()?;
         let mut unit = -1;
         // SAFETY: the component is alive while this host holds its
@@ -672,7 +672,7 @@ impl<P: Plugin> TestHost<P> {
             units.getUnitByBus(
                 MediaTypes_::kEvent as MediaType,
                 BusDirections_::kInput as BusDirection,
-                0,
+                bus,
                 0,
                 &mut unit,
             )

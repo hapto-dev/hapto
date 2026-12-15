@@ -1,14 +1,17 @@
 //! The factory presets as an Audio Units host sees them: the factory presets
-//! property, a present preset from 0 that loads one, a preset that the page
-//! loads becoming the present one, and a component without factory presets
-//! that has no such property.
+//! property, which outlives the instances that listed it, a present preset
+//! from 0 that loads one, a preset that the page loads or saves becoming the
+//! present one and telling the host the state changed, MIDI Program Change
+//! naming its preset present, and a component without factory presets that
+//! has no such property.
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
 
 use objc2_audio_toolbox::{
     AUPreset, kAudioUnitErr_InvalidProperty, kAudioUnitErr_InvalidPropertyValue,
-    kAudioUnitProperty_FactoryPresets, kAudioUnitProperty_PresentPreset,
+    kAudioUnitProperty_ClassInfo, kAudioUnitProperty_FactoryPresets,
+    kAudioUnitProperty_PresentPreset,
 };
 use objc2_core_foundation::{CFArray, CFRetained, CFString};
 
@@ -64,6 +67,48 @@ impl Plugin for Presetted {
     fn activate(&mut self, setup: &ProcessSetup) -> Player {
         Player::new(&self.parts, setup)
     }
+}
+
+/// An instrument with the three presets, which MIDI Program Change loads.
+struct Changed {
+    parts: Parts,
+}
+
+impl Plugin for Changed {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Changed",
+        id: "dev.hapto.au.changed",
+        au_codes: AuCodes {
+            subtype: *b"prch",
+            manufacturer: *b"Hapt",
+        },
+        category: crate::Category::Instrument,
+        layouts: &[crate::layout::Width::STEREO_OUT],
+        midi_input: true,
+        ..Effect::INFO
+    };
+    const PRESETS: Presets = Presets::new(FACTORY).with_program_change();
+    type Params = Table;
+    type Processor = Player;
+
+    fn new(_: Table, parts: Parts) -> Self {
+        LIBRARY.set(Some(parts.presets().clone()));
+        Changed { parts }
+    }
+
+    fn activate(&mut self, setup: &ProcessSetup) -> Player {
+        Player::new(&self.parts, setup)
+    }
+}
+
+/// Returns the library of the plugin that the test made last.
+fn library() -> PresetLibrary {
+    LIBRARY.with_borrow(|library| library.clone().expect("made"))
+}
+
+/// Returns a folder of its own for the user's presets of the test `test`.
+fn folder(test: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("hapto-au-{test}-{}", std::process::id()))
 }
 
 /// Returns the present preset's number and name.
@@ -164,7 +209,7 @@ fn a_present_preset_from_0_loads_that_factory_preset_and_names_it() {
 #[test]
 fn a_preset_that_the_page_loads_is_the_present_one_and_the_host_hears_of_it() {
     let unit = TestHost::<Presetted>::new();
-    let library = LIBRARY.with_borrow(|library| library.clone().expect("made"));
+    let library = library();
     library
         .load(&PresetRef::Factory("Quiet".into()))
         .expect("loaded");
@@ -195,4 +240,114 @@ fn a_restored_class_info_names_the_present_preset_as_the_host_saved_it() {
     assert_eq!(other.restore(&info), Ok(()));
     assert_eq!(other.parameter(GAIN), Ok(-12.0));
     assert_eq!(present(&other), (-1, "Quiet".to_owned()));
+}
+
+#[test]
+fn a_preset_that_the_page_saves_is_the_present_one() {
+    let unit = TestHost::<Presetted>::new();
+    let library = library();
+    let folder = folder("save");
+    library.set_folder(folder.clone());
+    library.save("Mine").expect("saved");
+    assert_eq!(present(&unit), (-1, "Mine".to_owned()));
+    library.rename("Mine", "Ours").expect("renamed");
+    let _ = std::fs::remove_dir_all(&folder);
+    assert_eq!(present(&unit), (-1, "Ours".to_owned()));
+}
+
+/// After a project's class info, a save from the page is the present
+/// preset, which the next save of the project writes.
+#[test]
+fn after_a_restore_a_preset_that_the_page_saves_is_the_present_one() {
+    let unit = TestHost::<Presetted>::new();
+    assert_eq!(set_present(&unit, 2, "Quiet"), Ok(()));
+    let info = unit.class_info().expect("state");
+    let other = TestHost::<Presetted>::new();
+    assert_eq!(other.restore(&info), Ok(()));
+    let library = library();
+    let folder = folder("restore");
+    library.set_folder(folder.clone());
+    library.save("Mine").expect("saved");
+    let _ = std::fs::remove_dir_all(&folder);
+    assert_eq!(present(&other), (-1, "Mine".to_owned()));
+}
+
+#[test]
+fn a_preset_that_the_page_loads_tells_the_host_the_state_changed_and_one_it_sets_does_not() {
+    let unit = TestHost::<Presetted>::new();
+    unit.tick();
+    let _ = unit.told();
+    library()
+        .load(&PresetRef::Factory("Quiet".into()))
+        .expect("loaded");
+    unit.tick();
+    let told = unit.told();
+    assert!(
+        told.contains(&Told::Property(kAudioUnitProperty_ClassInfo)),
+        "{told:?}"
+    );
+
+    assert_eq!(set_present(&unit, 1, "Loud"), Ok(()));
+    let _ = unit.told();
+    unit.tick();
+    let told = unit.told();
+    assert!(
+        !told.contains(&Told::Property(kAudioUnitProperty_ClassInfo)),
+        "{told:?}"
+    );
+}
+
+/// An array that a host keeps after it closes the instance still points at
+/// live presets with live names.
+#[test]
+fn the_factory_presets_outlive_the_instance_that_listed_them() {
+    let unit = TestHost::<Presetted>::new();
+    let array: *const CFArray = unit
+        .get(kAudioUnitProperty_FactoryPresets, GLOBAL, 0)
+        .expect("the presets");
+    drop(unit);
+    // A later instance reads the same storage, which nothing freed.
+    let again = TestHost::<Presetted>::new();
+    let second: *const CFArray = again
+        .get(kAudioUnitProperty_FactoryPresets, GLOBAL, 0)
+        .expect("the presets");
+    drop(again);
+    for array in [array, second] {
+        let array = NonNull::new(array.cast_mut()).expect("an array");
+        // SAFETY: the property's copy rule hands the caller a reference,
+        // which this takes and releases.
+        let array = unsafe { CFRetained::from_raw(array) };
+        let names: Vec<String> = (0..array.count())
+            .map(|index| {
+                // SAFETY: each value is a pointer to an `AUPreset` in storage
+                // that lives for the process, after the instance closed.
+                let preset = unsafe { &*array.value_at_index(index).cast::<AUPreset>() };
+                // SAFETY: as above, for the preset's name.
+                unsafe { &*preset.presetName }.to_string()
+            })
+            .collect();
+        assert_eq!(names, ["Init", "Loud", "Quiet"]);
+    }
+}
+
+/// A Program Change that the host sends loads its preset at the next tick,
+/// which names it present and tells the host, but not that the state
+/// changed, since the host sent it.
+#[test]
+fn a_program_change_loads_its_preset_and_names_it_present() {
+    let unit = TestHost::<Changed>::new();
+    assert_eq!(unit.initialize(), Ok(()));
+    // Program 3, 2 on the wire: Quiet, by its place.
+    assert_eq!(unit.midi([0xC0, 2, 0], 0), Ok(()));
+    assert!(unit.render(64, 2).is_ok());
+    let _ = unit.told();
+    unit.tick();
+    assert_eq!(unit.parameter(GAIN), Ok(-12.0));
+    assert_eq!(present(&unit), (2, "Quiet".to_owned()));
+    let told = unit.told();
+    assert!(told.contains(&Told::Property(kAudioUnitProperty_PresentPreset)));
+    assert!(
+        !told.contains(&Told::Property(kAudioUnitProperty_ClassInfo)),
+        "{told:?}"
+    );
 }

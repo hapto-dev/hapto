@@ -6,6 +6,16 @@
 //! as JUCE's, iPlug2's and DPF's wrappers ignore it, because a host may send
 //! the parameter's old value with a block while the plugin's own change is on
 //! its way to the host.
+//!
+//! The parameter shows the factory preset in effect, which is the current
+//! preset, modified or not, when that is a factory preset, found by its name
+//! so a newer list shows it at its new place. Choosing it loads nothing, as
+//! in JUCE. While none is in effect, a user's preset or the defaults, the
+//! parameter shows the place of the factory preset loaded last, and any
+//! choice loads. The first program that a host sets after it loads the
+//! state loads nothing, because a host may send back the value that it
+//! stored with the project, which would replace the state it just restored.
+//! clap-wrapper does the same.
 
 use ::vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, CString, IUnitInfoTrait, MediaType, MediaTypes_, ParamID,
@@ -38,6 +48,23 @@ pub(super) const fn programs<P: Plugin>() -> usize {
 /// Returns whether the plugin has the program parameter.
 pub(super) const fn has_program<P: Plugin>() -> bool {
     programs::<P>() > 0
+}
+
+/// Returns whether a host may route MIDI Program Change through the program
+/// list: the plugin turned Program Change on, takes MIDI, and each factory
+/// preset's program is its place in bank 0. The host then sets the program
+/// parameter to the place, which loads the same preset that the engine's
+/// own Program Change would. Otherwise Program Change reaches the plugin
+/// only on its event inputs, which honours each preset's program and bank.
+fn routes_program_change<P: Plugin>() -> bool {
+    has_program::<P>()
+        && P::PRESETS.has_program_change()
+        && P::INFO.midi_input
+        && (0..programs::<P>()).all(|place| {
+            P::PRESETS.program(place).is_some_and(|program| {
+                program.bank == 0 && usize::from(program.program.wire()) == place
+            })
+        })
 }
 
 /// Returns the program at the 0..1 value `normalized`, as VST3 steps a list.
@@ -181,9 +208,9 @@ impl<P: Plugin> IUnitInfoTrait for Component<P> {
         }
     }
 
-    /// The root unit for the first event input, which a host routes MIDI
-    /// Program Change through to the program parameter, but only for a
-    /// plugin that turned Program Change on.
+    /// The root unit for each event input, which a host routes MIDI Program
+    /// Change through to the program parameter, but only for a plugin whose
+    /// presets [`routes_program_change`] allows.
     unsafe fn getUnitByBus(
         &self,
         media: MediaType,
@@ -197,12 +224,10 @@ impl<P: Plugin> IUnitInfoTrait for Component<P> {
         let Some(unit) = (unsafe { unit.as_mut() }) else {
             return kInvalidArgument;
         };
-        let routed = has_program::<P>()
-            && P::PRESETS.has_program_change()
-            && P::INFO.midi_input
-            && media == MediaTypes_::kEvent as MediaType
+        let routed = media == MediaTypes_::kEvent as MediaType
             && direction == BusDirections_::kInput as BusDirection
-            && bus == 0;
+            && (0..int32::from(P::INFO.midi_groups)).contains(&bus)
+            && routes_program_change::<P>();
         if routed {
             *unit = kRootUnitId;
             kResultTrue

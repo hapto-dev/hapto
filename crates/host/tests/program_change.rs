@@ -2,7 +2,9 @@
 //! of its program, with the bank that bank select chose, at the next tick,
 //! for a plugin that turned Program Change on, and the processor still reads
 //! it. It loads nothing for another plugin, or for a program that no preset
-//! has. The load keeps a value that the plugin set since the last tick.
+//! has. A Program Change without a bank stays in the bank that its channel
+//! selected last. The load keeps a value that the plugin set since the last
+//! tick.
 
 #![cfg(feature = "test-host")]
 
@@ -17,6 +19,7 @@ use hapto_host::{
     Processor, Status,
 };
 use hapto_params::{Declarer, Float, FloatDecl, Params, Value};
+use hapto_ump::{Bank, ChannelMessage};
 
 #[derive(Clone)]
 struct Level(Float);
@@ -188,4 +191,71 @@ fn a_program_change_keeps_a_value_that_the_plugin_set_since_the_last_tick() {
     play.tick_until("the preset's load", |plugin| plugin.level.0.get() == 1.0);
     play.tick_until("the apply", |_| true);
     assert_eq!(play.with_plugin(|plugin| plugin.window.get()), 4);
+}
+
+fn current(play: &mut Play<Switched>) -> Option<PresetRef> {
+    play.with_plugin(|plugin| plugin.parts.presets().current())
+        .map(|current| current.preset)
+}
+
+#[test]
+fn bank_select_in_one_block_holds_for_a_program_change_in_a_later_one() {
+    let mut play = Play::<Switched>::new(48_000.0);
+    play.midi1(0, &[0xB0, 0, 1, 0xB0, 32, 2]);
+    play.render(64);
+    play.tick_until("nothing", |_| true);
+    play.midi1(64, &[0xC0, 0]);
+    play.render(64);
+    play.tick_until("the banked preset's load", |plugin| {
+        plugin.level.0.get() == 0.0
+    });
+    assert_eq!(
+        current(&mut play),
+        Some(PresetRef::Factory("Banked".into()))
+    );
+}
+
+#[test]
+fn bank_select_on_one_channel_does_not_reach_another() {
+    let mut play = Play::<Switched>::new(48_000.0);
+    // Bank 130 on channel 1, then program 1 on channel 2: bank 0 there.
+    play.midi1(0, &[0xB0, 0, 1, 0xB0, 32, 2, 0xC1, 0]);
+    play.render(64);
+    play.tick_until("the unbanked preset's load", |plugin| {
+        plugin.level.0.get() == 0.25
+    });
+    assert_eq!(current(&mut play), Some(PresetRef::Factory("Low".into())));
+}
+
+/// MIDI 2.0's Program Change with the bank valid bit clear changes the
+/// program within the current bank, as the UMP specification says.
+#[test]
+fn a_midi2_program_change_without_a_bank_stays_in_the_bank_selected_before() {
+    let mut play = Play::<Switched>::new(48_000.0);
+    play.midi2(
+        0,
+        ChannelMessage::ProgramChange {
+            program: 1,
+            bank: Some(Bank { msb: 1, lsb: 2 }),
+        },
+    );
+    play.render(64);
+    // Program 2 of bank 130 is no preset, so nothing loads.
+    play.tick_until("nothing", |_| true);
+    assert_eq!(current(&mut play), None);
+    play.midi2(
+        64,
+        ChannelMessage::ProgramChange {
+            program: 0,
+            bank: None,
+        },
+    );
+    play.render(64);
+    play.tick_until("the banked preset's load", |plugin| {
+        plugin.level.0.get() == 0.0
+    });
+    assert_eq!(
+        current(&mut play),
+        Some(PresetRef::Factory("Banked".into()))
+    );
 }

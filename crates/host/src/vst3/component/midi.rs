@@ -27,9 +27,9 @@
 //! own group.
 //!
 //! A legacy controller event on the input list comes in as the MIDI 1.0 it
-//! carries, which is how a host built on JUCE sends a program change. Open: a
-//! host that sends a program change through a program parameter
-//! (`kIsProgramChange`) reaches no plugin, since the component lists none.
+//! carries, which is how a host built on JUCE sends a program change. A host
+//! that routes Program Change through the program list sets the program
+//! parameter instead, which `program.rs` handles.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives

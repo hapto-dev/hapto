@@ -849,6 +849,8 @@ impl<P: Plugin> IComponentTrait for Component<P> {
                 return kResultFalse;
             };
             if engine.load_saved(&bytes).is_ok() {
+                // A host may set the program it stored with the project next.
+                engine.adopt_program();
                 kResultOk
             } else {
                 kResultFalse

@@ -21,7 +21,7 @@ use super::program::{
 };
 use super::{Component, Handler, midi, view};
 use crate::Plugin;
-use crate::engine::Engine;
+use crate::engine::{Chosen, Engine};
 use crate::vst3::text::{copy_utf16, read_utf16};
 
 /// The view a host asks for to show the plugin's editor (`ViewType::kEditor`).
@@ -226,8 +226,9 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
 
     /// For a proxy, accepts the write and keeps nothing, because its
     /// controller goes only through `process`. For the program parameter,
-    /// loads the factory preset that it names when the list shows another,
-    /// whether the host is processing or not.
+    /// loads the factory preset that it names, whether the host is
+    /// processing or not, as the program module says, and refuses a preset
+    /// that doesn't load.
     unsafe fn setParamNormalized(&self, id: ParamID, normalized: ParamValue) -> tresult {
         self.guard(kInternalError, || {
             if Proxy::of::<P>(id).is_some() {
@@ -237,8 +238,10 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
                 let Some(engine) = self.engine() else {
                     return kNotInitialized;
                 };
-                engine.select_program(program_at::<P>(normalized));
-                return kResultOk;
+                return match engine.select_program(program_at::<P>(normalized)) {
+                    Chosen::Loaded | Chosen::Kept => kResultOk,
+                    Chosen::Refused => kResultFalse,
+                };
             }
             let (Some(engine), Some((param, _))) = (self.engine(), self.param(id)) else {
                 return kInvalidArgument;
