@@ -17,7 +17,10 @@
 //! macOS 15 registers an endpoint's function blocks and then says that the
 //! call failed, without an error. So a registration that fails without an
 //! error counts as done when the endpoint holds exactly the blocks that it
-//! registered ([`Held::is`]). Any other failure refuses the endpoint.
+//! registered ([`Held::is`]). A refusal for now is tried again, as below,
+//! and any other failure refuses the endpoint, after its source and
+//! destination are disposed, so a refused endpoint leaves neither in other
+//! apps' lists.
 //!
 //! The main thread of an app that doesn't run AppKit's event loop has no
 //! autorelease pool, so an object that CoreMIDI autoreleases there is never
@@ -35,8 +38,12 @@
 //! on with `kMIDINotPermitted`, as on macOS 15 just after another endpoint
 //! dropped, and takes the same call a moment later. So each of those calls
 //! is tried again after such a refusal, after waits that double from 10 ms
-//! up to 200 ms, for 2 s at most ([`retry_waits`]). The waits run in
-//! [`Endpoint::new`], on the main thread, never on the audio thread.
+//! up to 200 ms ([`retry_waits`]), which add up to 2 s at most for the two
+//! calls of one endpoint. The waits run in [`Endpoint::new`], on the main
+//! thread, never on the audio thread.
+//!
+//! What the endpoint sends on its source carries the host's time, because a
+//! virtual source reads a timestamp of 0 as 0, not as now.
 
 #[cfg(test)]
 mod tests;
@@ -133,9 +140,10 @@ impl Shared {
     fn answer(&self, words: [u32; 4]) {
         let mut list = lock(&self.answer);
         list.clear();
+        let now = time::host_now();
         self.replies.answer(words, |packet| {
             if list.has_room(4) {
-                list.push(0, &packet);
+                list.push(now, &packet);
             }
         });
         if !list.is_empty() {
@@ -151,9 +159,10 @@ impl Shared {
         if source == 0 || self.dropped.load(Ordering::Acquire) {
             return Err(OpenError::Gone);
         }
-        // SAFETY: the source is the endpoint's own, which lives while the
-        // endpoint isn't dropped, and the list is whole and lives through the
-        // call, which reads it and keeps no pointer to it.
+        // SAFETY: the list is whole and lives through the call, which reads
+        // it and keeps no pointer to it. The source may be disposed while
+        // this runs, as the endpoint drops, and CoreMIDI looks a ref up and
+        // returns an error for one that is gone.
         let status = unsafe { MIDIReceivedEventList(source, list.as_list()) };
         if status == 0 {
             Ok(())
@@ -310,6 +319,13 @@ impl Endpoint {
             replies: Replies::new(info),
             answer: Mutex::new(Outgoing::new(Protocol::Midi2)),
         });
+        // In the table before the sides are made, so the list leaves them out
+        // as soon as CoreMIDI lists them.
+        {
+            let mut table = own();
+            table.retain(|kept| !kept.is_dropped());
+            table.push(Arc::clone(&shared));
+        }
         let receiving = Arc::clone(&shared);
         let receive: RcBlock<dyn Fn(NonNull<MIDIEventList>, *mut c_void)> =
             RcBlock::new(move |list: NonNull<MIDIEventList>, _: *mut c_void| {
@@ -319,17 +335,14 @@ impl Endpoint {
                     events::for_each_packet(list, |stamp, words| receiving.receive(stamp, words));
                 }
             });
-        let endpoint = autoreleasepool(|_| made(info, &receive))?;
-        // SAFETY: the endpoint is made, and its source and destination live
-        // with it.
-        let (source, destination) = unsafe { (endpoint.MIDISource(), endpoint.MIDIDestination()) };
-        shared.source.store(source, Ordering::Release);
-        shared.destination.store(destination, Ordering::Release);
-        {
-            let mut table = own();
-            table.retain(|kept| !kept.is_dropped());
-            table.push(Arc::clone(&shared));
-        }
+        let endpoint = match autoreleasepool(|_| made(info, &receive, &shared)) {
+            Ok(endpoint) => endpoint,
+            Err(why) => {
+                shared.dropped.store(true, Ordering::Release);
+                own().retain(|kept| !Arc::ptr_eq(kept, &shared));
+                return Err(why);
+            }
+        };
         Ok(Endpoint {
             shared,
             endpoint: ManuallyDrop::new(endpoint),
@@ -374,10 +387,12 @@ impl Endpoint {
             return "the endpoint was taken down before".to_owned();
         }
         autoreleasepool(|_| {
-            // SAFETY: the endpoint is the app's own, made on this thread.
-            let off = match unsafe { self.endpoint.setEnabled_error(false) } {
+            let off = match set_enabled(&self.endpoint, false) {
                 Ok(()) => "turning it off returned no error".to_owned(),
-                Err(error) => format!("CoreMIDI didn't turn the endpoint off{}", why(Some(&error))),
+                Err(error) => format!(
+                    "CoreMIDI didn't turn the endpoint off{}",
+                    why(error.as_deref())
+                ),
             };
             let source = self.shared.source.load(Ordering::Acquire);
             let destination = self.shared.destination.load(Ordering::Acquire);
@@ -416,11 +431,36 @@ impl Drop for Endpoint {
     }
 }
 
+/// An endpoint's source and destination, which a refused endpoint
+/// disposes when this drops, so neither stays in other apps' lists.
+struct Sides {
+    source: u32,
+    destination: u32,
+    /// Whether the endpoint was made, which keeps them.
+    made: bool,
+}
+
+impl Drop for Sides {
+    fn drop(&mut self) {
+        if !self.made {
+            // SAFETY: each ref is the refused endpoint's own, and CoreMIDI
+            // returns an error for one that it has disposed of already.
+            unsafe {
+                MIDIEndpointDispose(self.source);
+                MIDIEndpointDispose(self.destination);
+            }
+        }
+    }
+}
+
 /// Makes the endpoint that `info` declares, its destination calling
-/// `receive`, and turns it on.
+/// `receive`, and turns it on. `shared` gets the source and destination as
+/// soon as they are made, so the replies go out while the blocks are
+/// registered and the endpoint is turned on.
 fn made(
     info: &EndpointInfo,
     receive: &RcBlock<dyn Fn(NonNull<MIDIEventList>, *mut c_void)>,
+    shared: &Shared,
 ) -> Result<Retained<MIDIUMPMutableEndpoint>, EndpointError> {
     let identity = &info.identity;
     // SAFETY: each field is within its width, which `EndpointInfo::check`
@@ -451,6 +491,16 @@ fn made(
         )
     }
     .ok_or_else(|| refused("made no UMP endpoint: its initializer returned nil", None))?;
+    // SAFETY: the endpoint is made, and its source and destination live with
+    // it.
+    let (source, destination) = unsafe { (endpoint.MIDISource(), endpoint.MIDIDestination()) };
+    shared.source.store(source, Ordering::Release);
+    shared.destination.store(destination, Ordering::Release);
+    let mut sides = Sides {
+        source,
+        destination,
+        made: false,
+    };
     let mut blocks = Vec::with_capacity(info.blocks.len());
     for (number, block) in info.blocks.iter().enumerate() {
         let made = function_block(block).ok_or_else(|| {
@@ -462,40 +512,94 @@ fn made(
         })?;
         blocks.push(made);
     }
-    if !blocks.is_empty() {
-        let blocks = NSArray::from_retained_slice(&blocks);
-        let (registered, again) = retried(
-            // SAFETY: the endpoint isn't on yet, as registering asks.
-            || unsafe { endpoint.registerFunctionBlocks_markAsStatic_error(&blocks, true) },
-            |error| is_not_permitted(&error.domain().to_string(), error.code()),
-            std::thread::sleep,
-        );
-        if let Err(error) = registered {
-            if !is_unreported(&error) {
-                let what = format!("didn't register the function blocks{}", tries(again));
-                return Err(refused(&what, Some(&error)));
-            }
-            // macOS 15 registers the blocks and then fails without an error.
-            if !Held::of(&endpoint).is(&info.blocks) {
-                return Err(EndpointError::Refused(format!(
-                    "CoreMIDI didn't register the function blocks{} and gave no reason, and the \
-                     endpoint doesn't hold them as registered",
-                    tries(again)
-                )));
-            }
+    // Even an empty list is registered, so that CoreMIDI says the blocks
+    // are static, as the endpoint's Endpoint Info Notification does.
+    let blocks = NSArray::from_retained_slice(&blocks);
+    let mut waited = Duration::ZERO;
+    let (registered, again) = retried(
+        || register(&endpoint, &blocks),
+        is_for_now,
+        std::thread::sleep,
+        &mut waited,
+    );
+    match registered {
+        Ok(()) => {}
+        // macOS 15 registers the blocks and then fails without an error.
+        Err(None) if Held::of(&endpoint).is(&info.blocks) => {}
+        Err(None) => {
+            return Err(EndpointError::Refused(format!(
+                "CoreMIDI didn't register the function blocks{} and gave no reason, and the \
+                 endpoint doesn't hold them as registered",
+                tries(again)
+            )));
+        }
+        Err(Some(error)) => {
+            let what = format!("didn't register the function blocks{}", tries(again));
+            return Err(refused(&what, Some(&error)));
         }
     }
     let (on, again) = retried(
-        // SAFETY: the endpoint and its blocks are whole.
-        || unsafe { endpoint.setEnabled_error(true) },
-        |error| is_not_permitted(&error.domain().to_string(), error.code()),
+        || set_enabled(&endpoint, true),
+        is_for_now,
         std::thread::sleep,
+        &mut waited,
     );
     on.map_err(|error| {
         let what = format!("didn't turn the endpoint on{}", tries(again));
-        refused(&what, Some(&error))
+        refused(&what, error.as_deref())
     })?;
+    sides.made = true;
     Ok(endpoint)
+}
+
+/// Registers `blocks` on `endpoint`, static, and returns CoreMIDI's error
+/// if it says that the call failed, or `None` in it if it gave none.
+///
+/// It reads the error through a pointer of its own, so a failure without
+/// one is told apart without objc2's stand-in error.
+fn register(
+    endpoint: &MIDIUMPMutableEndpoint,
+    blocks: &NSArray<MIDIUMPMutableFunctionBlock>,
+) -> Result<(), Option<Retained<NSError>>> {
+    let mut error: *mut NSError = ptr::null_mut();
+    // SAFETY: the endpoint isn't on yet, as registering asks, its blocks are
+    // whole, and `error` is a place for CoreMIDI's error, which lives
+    // through the call.
+    let done: bool = unsafe {
+        msg_send![endpoint, registerFunctionBlocks: blocks, markAsStatic: true, error: &mut error]
+    };
+    outcome(done, error)
+}
+
+/// Turns `endpoint` on or off, as `on` says, and returns CoreMIDI's error
+/// if it says that the call failed, or `None` in it if it gave none.
+fn set_enabled(
+    endpoint: &MIDIUMPMutableEndpoint,
+    on: bool,
+) -> Result<(), Option<Retained<NSError>>> {
+    let mut error: *mut NSError = ptr::null_mut();
+    // SAFETY: the endpoint is whole, made on this thread, and `error` is a
+    // place for CoreMIDI's error, which lives through the call.
+    let done: bool = unsafe { msg_send![endpoint, setEnabled: on, error: &mut error] };
+    outcome(done, error)
+}
+
+/// Returns what a call that returned `done`, with `error` set or not, did.
+fn outcome(done: bool, error: *mut NSError) -> Result<(), Option<Retained<NSError>>> {
+    if done {
+        Ok(())
+    } else {
+        // SAFETY: a failed call sets `error` to an error that lives at least
+        // to the pool's end, or leaves it null.
+        Err(unsafe { Retained::retain(error) })
+    }
+}
+
+/// Returns whether `error` is CoreMIDI's refusal for now.
+fn is_for_now(error: &Option<Retained<NSError>>) -> bool {
+    error
+        .as_ref()
+        .is_some_and(|error| is_not_permitted(&error.domain().to_string(), error.code()))
 }
 
 /// The wait before the first new try of a call that CoreMIDI refused for
@@ -505,7 +609,7 @@ const FIRST_WAIT: Duration = Duration::from_millis(10);
 /// The longest wait between two tries.
 const LONGEST_WAIT: Duration = Duration::from_millis(200);
 
-/// The most that the waits between tries of one call add up to.
+/// The most that the waits between tries of one endpoint's calls add up to.
 const MOST_WAITING: Duration = Duration::from_secs(2);
 
 /// Returns the waits before each new try of a call that CoreMIDI refused
@@ -522,12 +626,14 @@ pub(super) fn retry_waits() -> impl Iterator<Item = Duration> {
 }
 
 /// Calls `call`, and calls it again after each of [`retry_waits`], which
-/// `sleep` waits, while it fails with an error that `is_for_now` accepts.
+/// `sleep` waits, while it fails with an error that `is_for_now` accepts and
+/// `waited`, what the endpoint's calls waited so far, stays within 2 s.
 /// Returns its last result, and how many times it was called again.
 pub(super) fn retried<T, E>(
     mut call: impl FnMut() -> Result<T, E>,
     is_for_now: impl Fn(&E) -> bool,
     mut sleep: impl FnMut(Duration),
+    waited: &mut Duration,
 ) -> (Result<T, E>, usize) {
     let mut result = call();
     let mut again = 0;
@@ -536,6 +642,10 @@ pub(super) fn retried<T, E>(
             Err(error) if is_for_now(error) => {}
             _ => break,
         }
+        if *waited + wait > MOST_WAITING {
+            break;
+        }
+        *waited += wait;
         sleep(wait);
         result = call();
         again += 1;
@@ -561,11 +671,8 @@ fn tries(again: usize) -> String {
 }
 
 /// Returns the refusal of CoreMIDI's step `what`, with `error`'s
-/// description, code and domain when CoreMIDI gave one.
-///
-/// A call that fails without setting its error gets one of objc2's own, in
-/// the domain [`NO_ERROR`], which says nothing to a reader, so the refusal
-/// says that CoreMIDI gave no reason.
+/// description, code and domain when CoreMIDI gave one, or that it gave no
+/// reason.
 fn refused(what: &str, error: Option<&NSError>) -> EndpointError {
     EndpointError::Refused(format!("CoreMIDI {what}{}", why(error)))
 }
@@ -574,7 +681,7 @@ fn refused(what: &str, error: Option<&NSError>) -> EndpointError {
 /// code and domain in brackets when CoreMIDI gave one, or that it gave no
 /// reason.
 fn why(error: Option<&NSError>) -> String {
-    error.filter(|error| !is_unreported(error)).map_or_else(
+    error.map_or_else(
         || " and gave no reason".to_owned(),
         |error| {
             format!(
@@ -585,16 +692,6 @@ fn why(error: Option<&NSError>) -> String {
             )
         },
     )
-}
-
-/// The domain of the error that objc2 makes when a call fails and sets no
-/// error of its own.
-const NO_ERROR: &str = "__objc2.missingError";
-
-/// Returns whether `error` is objc2's, for a call that failed without an
-/// error of CoreMIDI's.
-fn is_unreported(error: &NSError) -> bool {
-    error.domain().to_string() == NO_ERROR
 }
 
 /// What an endpoint holds of its function blocks.

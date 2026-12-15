@@ -14,7 +14,7 @@
 //!   with one id, and static;
 //! - a call that CoreMIDI refuses for now with `kMIDINotPermitted` is tried
 //!   again, after waits that double from 10 ms up to 200 ms, for 2 s at
-//!   most, and no other refusal is.
+//!   most in all for one endpoint's two calls, and no other refusal is.
 
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex};
@@ -218,6 +218,16 @@ fn the_waits_between_tries_double_from_10_ms_up_to_200_ms_for_2_s_at_most() {
 fn retried_through(
     results: &[Result<u8, &'static str>],
 ) -> (Result<u8, &'static str>, usize, Vec<Duration>) {
+    let mut waited = Duration::ZERO;
+    retried_after(results, &mut waited)
+}
+
+/// Calls `retried` as [`retried_through`] does, after `waited` that the
+/// endpoint's calls waited before.
+fn retried_after(
+    results: &[Result<u8, &'static str>],
+    waited: &mut Duration,
+) -> (Result<u8, &'static str>, usize, Vec<Duration>) {
     let mut calls = 0;
     let mut slept = Vec::new();
     let (result, again) = retried(
@@ -228,6 +238,7 @@ fn retried_through(
         },
         |error| *error == "not permitted",
         |wait| slept.push(wait),
+        waited,
     );
     assert_eq!(calls, again + 1, "one call, then one for each new try");
     (result, again, slept)
@@ -254,6 +265,27 @@ fn a_call_is_tried_again_only_while_coremidi_refuses_it_for_now() {
     assert_eq!((result, again), (refused, 13));
     assert_eq!(slept, retry_waits().collect::<Vec<_>>());
     assert!(slept.iter().sum::<Duration>() <= Duration::from_secs(2));
+}
+
+#[test]
+fn the_waits_of_one_endpoints_two_calls_add_up_to_2_s_at_most() {
+    let refused = Err("not permitted");
+    let mut waited = Duration::ZERO;
+    let (_, first, _) = retried_after(&[refused], &mut waited);
+    let (_, second, slept) = retried_after(&[refused], &mut waited);
+    // The first call waits 1.91 s, and the second the 10, 20 and 40 ms that
+    // fit in what is left.
+    assert_eq!((first, second), (13, 3));
+    assert_eq!(slept.iter().sum::<Duration>(), Duration::from_millis(70));
+    assert_eq!(waited, Duration::from_millis(1_980));
+    // A call that waited part of it leaves the rest to the next.
+    let mut waited = Duration::from_millis(1_500);
+    let (_, again, slept) = retried_after(&[refused], &mut waited);
+    assert_eq!(
+        again, 5,
+        "10, 20, 40, 80 and 160 ms fit in the half second left"
+    );
+    assert_eq!(slept.iter().sum::<Duration>(), Duration::from_millis(310));
 }
 
 #[test]

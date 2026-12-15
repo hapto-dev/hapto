@@ -32,6 +32,7 @@ use super::endpoint::{Endpoint, Presence, Protocol};
 use super::events::Outgoing;
 use super::own::{self, Shared};
 use super::signal::Signal;
+use super::time;
 use crate::Instant;
 use crate::error::OpenError;
 use crate::group::on_group_1;
@@ -242,7 +243,14 @@ impl Line {
         if !self.list.has_room(length) {
             self.flush()?;
         }
-        self.list.push(NOW, &words[..length]);
+        // A port's destination reads 0 as now. A virtual source, as the
+        // app's own endpoint's is, reads it as 0, so the source stamps
+        // what it sends with the host's time.
+        let stamp = match self.target {
+            Target::Port(..) => NOW,
+            Target::Own(_) => time::host_now(),
+        };
+        self.list.push(stamp, &words[..length]);
         Ok(())
     }
 

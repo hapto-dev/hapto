@@ -85,14 +85,22 @@ pub(crate) fn list() -> Vec<Device> {
         .collect()
 }
 
-/// Returns the endpoint that `id` names in `direction` now, own endpoints'
-/// sources and destinations included, which only a test opens as another
-/// app would.
+/// Returns the endpoint that `id` names in `direction` now, as the app's
+/// list numbers its devices, without the app's own endpoints, or else as
+/// another app's list numbers them, own endpoints' sources and destinations
+/// included, which only a test opens as another app would.
+///
+/// The app's list comes first, because a device's id numbers it among the
+/// devices of its key, and the app's own endpoint may have the key of
+/// another app's device, as a second copy of the app's does.
 fn find(direction: Direction, id: &DeviceId) -> Option<Endpoint> {
-    listed_with(direction, |_| true)
-        .into_iter()
-        .find(|(device, _)| device.id() == id)
-        .map(|(_, endpoint)| endpoint)
+    let numbered = |devices: Vec<(Device, Endpoint)>| {
+        devices
+            .into_iter()
+            .find(|(device, _)| device.id() == id)
+            .map(|(_, endpoint)| endpoint)
+    };
+    numbered(devices_of(direction)).or_else(|| numbered(listed_with(direction, |_| true)))
 }
 
 /// Returns the devices of `direction`, each with its entity and its
@@ -122,11 +130,13 @@ fn listed_with(direction: Direction, keeps: impl Fn(Endpoint) -> bool) -> Vec<(D
 }
 
 /// Returns the devices, in both directions, of the endpoints that `is`
-/// accepts, as another app's list holds them, own endpoints included.
+/// accepts, as another app's list holds and numbers them, own endpoints
+/// included.
 fn others_devices(is: impl Fn(Endpoint) -> bool) -> Vec<Device> {
     [Direction::Input, Direction::Output]
         .into_iter()
-        .flat_map(|direction| listed_with(direction, &is))
+        .flat_map(|direction| listed_with(direction, |_| true))
+        .filter(|(_, endpoint)| is(*endpoint))
         .map(|(device, _)| device)
         .collect()
 }
