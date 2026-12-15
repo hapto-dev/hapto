@@ -11,6 +11,7 @@ import type {
   NativeMessage,
   PageMessage,
   ParamState,
+  PresetsState,
   RemapState,
 } from "./generated/protocol";
 import { PROTOCOL_VERSION } from "./generated/protocol";
@@ -63,6 +64,13 @@ export interface MockOptions {
       menu. An item is enabled and not checked unless it says otherwise.
       With no `listMenu`, it gives none. */
   listMenu?: (param: string) => MenuItem[];
+  /** The plugin's presets in the snapshot. The fake keeps them, and does
+      what a plugin does with each request about a preset: it loads one of
+      the list, saves, renames and deletes the user's own, sends the new
+      state, and replies. A request about a preset that the list lacks is
+      refused, as is every request when `presets` is left out, for a plugin
+      without presets. */
+  presets?: PresetsState;
 }
 
 /** The fake's end, which a test drives in place of the plugin. It is the
@@ -79,6 +87,10 @@ export interface MockWebView extends NativeEnd {
   /** Sends the page the state of the remap `key`, as the plugin does when the
       remap changes. */
   remap(key: string, state: MockRemap): void;
+  /** Sends the page the presets' `state`, as the plugin does when a preset
+      loads from the host or the list changes, and keeps it for the fake's
+      next replies. */
+  presets(state: PresetsState): void;
 }
 
 /**
@@ -133,8 +145,15 @@ export function mockWebView(options: MockOptions = {}): MockWebView {
   page.listen((message) => {
     if (scope.ipc === ipc) scope.__hapto?.receive(JSON.stringify(message));
   });
+  // The presets as the fake keeps them.
+  let presets = options.presets;
+  const sendPresets = (state: PresetsState) => {
+    presets = state;
+    native.send({ type: "presets", state });
+  };
   native.listen((message) => {
-    if (message.type === "ready") native.send(snapshot(options));
+    if (message.type === "ready") native.send(snapshot(options, presets));
+    if (presetRequest(message)) answerPreset(native, message, presets, sendPresets);
     if (message.type === "invoke") reply(native, message, options.invoke);
     if (message.type === "menu") choose(native, message, options.menu);
     if (message.type === "listMenu") {
@@ -148,7 +167,66 @@ export function mockWebView(options: MockOptions = {}): MockWebView {
     param: (id, state) => native.send({ type: "param", state: paramState(id, state) }),
     value: (key, value) => native.send({ type: "value", state: { key, value } }),
     remap: (key, state) => native.send({ type: "remap", state: remapState(key, state) }),
+    presets: sendPresets,
   };
+}
+
+/** A request about a preset. */
+type PresetRequest = Extract<PageMessage, { type: "loadPreset" | "savePreset" | "renamePreset" | "deletePreset" }>;
+
+/** Whether `message` is a request about a preset. */
+function presetRequest(message: PageMessage): message is PresetRequest {
+  return ["loadPreset", "savePreset", "renamePreset", "deletePreset"].includes(message.type);
+}
+
+/** Does what a plugin does with `request` to `presets`: sends the new state
+    through `send`, then replies, or replies with why it refused. */
+function answerPreset(
+  native: NativeEnd,
+  request: PresetRequest,
+  presets: PresetsState | undefined,
+  send: (state: PresetsState) => void,
+): void {
+  const refuse = (message: string) =>
+    native.send({ type: "reply", call: request.call, result: { status: "err", message } });
+  if (!presets) {
+    refuse("the plugin has no presets");
+    return;
+  }
+  const user = (name: string) => presets.presets.find((entry) => entry.kind === "user" && entry.name === name);
+  const missing = (name: string) => `no preset is named ${JSON.stringify(name)}`;
+  let next: PresetsState;
+  switch (request.type) {
+    case "loadPreset": {
+      const { kind, name } = request.preset;
+      if (!presets.presets.some((entry) => entry.kind === kind && entry.name === name)) return refuse(missing(name));
+      next = { ...presets, current: { kind, name }, modified: false };
+      break;
+    }
+    case "savePreset": {
+      const listed = user(request.name) ? presets.presets : [...presets.presets, { kind: "user" as const, name: request.name }];
+      next = { presets: listed, current: { kind: "user", name: request.name }, modified: false };
+      break;
+    }
+    case "renamePreset": {
+      if (!user(request.name)) return refuse(missing(request.name));
+      const renamed = (entry: PresetsState["presets"][number]) =>
+        entry.kind === "user" && entry.name === request.name ? { ...entry, name: request.to } : entry;
+      next = { ...presets, presets: presets.presets.map(renamed) };
+      if (presets.current?.kind === "user" && presets.current.name === request.name) {
+        next.current = { kind: "user", name: request.to };
+      }
+      break;
+    }
+    case "deletePreset": {
+      if (!user(request.name)) return refuse(missing(request.name));
+      const kept = presets.presets.filter((entry) => !(entry.kind === "user" && entry.name === request.name));
+      next = { ...presets, presets: kept };
+      break;
+    }
+  }
+  send(next);
+  native.send({ type: "reply", call: request.call, result: { status: "ok", value: null } });
 }
 
 /**
@@ -163,8 +241,9 @@ export function clearMocks(): void {
   delete scope.ipc;
 }
 
-/** The snapshot of `options`' parameters, values and remaps. */
-function snapshot(options: MockOptions): NativeMessage {
+/** The snapshot of `options`' parameters, values and remaps, and of
+    `presets`. */
+function snapshot(options: MockOptions, presets: PresetsState | undefined): NativeMessage {
   return {
     type: "snapshot",
     protocol: PROTOCOL_VERSION,
@@ -173,6 +252,7 @@ function snapshot(options: MockOptions): NativeMessage {
       .filter(([, value]) => value !== undefined)
       .map(([key, value]) => ({ key, value })),
     remaps: Object.entries(options.remaps ?? {}).map(([key, state]) => remapState(key, state)),
+    ...(presets ? { presets } : {}),
   };
 }
 

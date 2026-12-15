@@ -5,6 +5,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 #[cfg(feature = "typescript")]
 use ts_rs::TS;
 
+mod presets;
+
+pub use presets::{PresetEntry, PresetKind, PresetRef, PresetsState};
+
 /// The protocol's version. It changes whenever a message changes shape, and
 /// whenever text that decoded before decodes otherwise or is refused. The page
 /// sends the version it was built against in [`PageMessage::Ready`].
@@ -13,7 +17,7 @@ use ts_rs::TS;
 /// [crate overview](crate) describes the handshake. A test fails when the
 /// message shapes change and this does not (`tests/protocol_version.rs`); a
 /// change to what decodes has no such test, so it is raised by hand.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// A message from the page.
 ///
@@ -36,8 +40,8 @@ pub const PROTOCOL_VERSION: u32 = 8;
 ///
 /// // Except in a `ready`, so a newer page can always say which version it
 /// // speaks, and be told this side's.
-/// let ready = PageMessage::decode(r#"{"type":"ready","protocol":8,"features":[]}"#)?;
-/// assert_eq!(ready, PageMessage::Ready { protocol: 8 });
+/// let ready = PageMessage::decode(r#"{"type":"ready","protocol":9,"features":[]}"#)?;
+/// assert_eq!(ready, PageMessage::Ready { protocol: 9 });
 /// # Ok(())
 /// # }
 /// ```
@@ -213,6 +217,41 @@ pub enum PageMessage {
         /// The item's `id`, as the list gave it.
         item: String,
     },
+    /// Loads a preset. The native side answers with a
+    /// [`NativeMessage::Reply`] carrying the same `call`, after the presets'
+    /// new state, and `null` when it loaded.
+    LoadPreset {
+        /// Chosen by the page, unique among its calls still waiting, as an
+        /// `invoke`'s is.
+        call: u32,
+        /// The preset.
+        preset: PresetRef,
+    },
+    /// Saves the state as the user's preset `name`, replacing one of that
+    /// name. Answered as a `loadPreset` is.
+    SavePreset {
+        /// As a `loadPreset`'s.
+        call: u32,
+        /// The preset's name.
+        name: String,
+    },
+    /// Renames the user's preset `name` to `to`. Answered as a `loadPreset`
+    /// is.
+    RenamePreset {
+        /// As a `loadPreset`'s.
+        call: u32,
+        /// The preset's name.
+        name: String,
+        /// Its new name.
+        to: String,
+    },
+    /// Deletes the user's preset `name`. Answered as a `loadPreset` is.
+    DeletePreset {
+        /// As a `loadPreset`'s.
+        call: u32,
+        /// The preset's name.
+        name: String,
+    },
 }
 
 /// A message to the page.
@@ -258,6 +297,10 @@ pub enum NativeMessage {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(feature = "typescript", ts(optional = nullable))]
         remaps: Vec<RemapState>,
+        /// The plugin's presets. Absent for a plugin without presets.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        presets: Option<PresetsState>,
     },
     /// The answer to a [`PageMessage::Ready`] of a version the native side
     /// cannot serve. The page fails: it stops sending and rejects its calls.
@@ -343,6 +386,13 @@ pub enum NativeMessage {
         param: String,
         /// The items, in the menu's order.
         items: Vec<MenuItem>,
+    },
+    /// The presets' state, after the list, the current preset or whether
+    /// it is modified changed, by any origin: the page, a host's program
+    /// list, MIDI or the plugin's own code.
+    Presets {
+        /// Its new state.
+        state: PresetsState,
     },
 }
 

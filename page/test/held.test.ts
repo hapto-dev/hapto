@@ -53,12 +53,20 @@ function generator(seed: number): () => number {
 
 type Op = ParamWrite | ValueWrite | ComputedWrite | LearnMenuWrite | RemapWrite | { type: "invoke"; args: number };
 
-/** Whether a message or an op is a barrier: a call, a step, a reset, an
-    enter, or a request about learn, a menu or a remap. */
+/** The types of the requests about presets, which wait as calls. */
+type PresetType = "loadPreset" | "savePreset" | "renamePreset" | "deletePreset";
+
+/** Whether a message or an op is a barrier: a call, a request about a
+    preset, a step, a reset, an enter, or a request about learn, a menu or a
+    remap. */
 const isBarrier = <M extends PageMessage | Op>(
   message: M,
-): message is Extract<M, { type: "invoke" | "step" | "reset" | "enter" | LearnType }> =>
+): message is Extract<M, { type: "invoke" | PresetType | "step" | "reset" | "enter" | LearnType }> =>
   message.type === "invoke" ||
+  message.type === "loadPreset" ||
+  message.type === "savePreset" ||
+  message.type === "renamePreset" ||
+  message.type === "deletePreset" ||
   message.type === "step" ||
   message.type === "reset" ||
   message.type === "enter" ||

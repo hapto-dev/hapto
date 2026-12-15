@@ -17,7 +17,7 @@ use crate::Plugin;
 /// declaration would clash with theirs. The bindings import `@hapto/page`'s
 /// types under names of their own, as tauri-specta imports Tauri's, so a type
 /// of the plugin's may be named `Channel` or `Empty`.
-const RESERVED: [&str; 13] = [
+const RESERVED: [&str; 14] = [
     "Params",
     "Remaps",
     "Commands",
@@ -27,28 +27,40 @@ const RESERVED: [&str; 13] = [
     "useRemap",
     "useValue",
     "useCommand",
+    "usePresets",
     "webviewHooks",
     "HAPTO_CHANNEL",
     "HAPTO_EMPTY",
     "Array",
 ];
 
-/// The bindings' last statement, which binds the page's hooks to the
-/// plugin's parameters, commands and values.
-const HOOKS: &str = concat!(
-    "\n/** The page's hooks, typed by the plugin's parameters, commands and values. Their\n",
-    "    client on the WebView is made when a hook first runs. */\n",
-    "export const { useParam, useValue, useCommand } = ",
-    "webviewHooks<Params, HAPTO_EMPTY, Commands, Values>(PARAMS);\n",
-);
-
-/// [`HOOKS`] for a plugin with remaps.
-const HOOKS_WITH_REMAPS: &str = concat!(
-    "\n/** The page's hooks, typed by the plugin's parameters, remaps, commands and values.\n",
-    "    Their client on the WebView is made when a hook first runs. */\n",
-    "export const { useParam, useRemap, useValue, useCommand } = ",
-    "webviewHooks<Params, HAPTO_EMPTY, Commands, Values, Remaps>(PARAMS);\n",
-);
+/// Returns the bindings' last statement, which binds the page's hooks to the
+/// plugin's parameters, commands and values, with `useRemap` for a plugin
+/// with remaps and `usePresets` for one with presets.
+fn hooks(remaps: bool, presets: bool) -> String {
+    let (typed, first) = if remaps {
+        (
+            "parameters, remaps, commands and values.\n    Their client",
+            "useParam, useRemap",
+        )
+    } else {
+        (
+            "parameters, commands and values. Their\n    client",
+            "useParam",
+        )
+    };
+    let last = if presets {
+        "useCommand, usePresets"
+    } else {
+        "useCommand"
+    };
+    let remaps = if remaps { ", Remaps" } else { "" };
+    format!(
+        "\n/** The page's hooks, typed by the plugin's {typed} on the WebView is made when a \
+         hook first runs. */\nexport const {{ {first}, useValue, {last} }} = \
+         webviewHooks<Params, HAPTO_EMPTY, Commands, Values{remaps}>(PARAMS);\n"
+    )
+}
 
 /// Returns the TypeScript bindings that `cargo hapto` writes to the page's
 /// `src/generated/hapto.ts`, for a plugin `P` whose parameter map is
@@ -61,7 +73,8 @@ const HOOKS_WITH_REMAPS: &str = concat!(
 /// the page's hooks, `useParam`, `useValue` and `useCommand`, which
 /// `webviewHooks` from `@hapto/page` binds to a client on the WebView when a
 /// hook first runs. For a plugin with [remaps](Plugin::REMAPS), they also hold
-/// a type `Remaps` of their keys, and the hook `useRemap`. They have no
+/// a type `Remaps` of their keys, and the hook `useRemap`, and for a plugin
+/// with [presets](Plugin::PRESETS) the hook `usePresets`. They have no
 /// header, so the program that writes them to a file adds one that says where
 /// the file comes from and how to write it again.
 ///
@@ -136,18 +149,17 @@ pub fn page_bindings<P: Plugin>(param_map: &str) -> String {
     for declaration in types.declarations() {
         let _ = write!(out, "\n{declaration}\n");
     }
-    if P::REMAPS.is_empty() {
-        out.push_str(HOOKS);
-        return out;
+    let remaps = !P::REMAPS.is_empty();
+    if remaps {
+        let keys: Vec<String> = P::REMAPS.iter().map(|remap| string(remap.key())).collect();
+        let _ = write!(
+            out,
+            "\n/** The keys of the plugin's remaps, which `useRemap` takes. */\n\
+             export type Remaps = {};\n",
+            keys.join(" | ")
+        );
     }
-    let keys: Vec<String> = P::REMAPS.iter().map(|remap| string(remap.key())).collect();
-    let _ = write!(
-        out,
-        "\n/** The keys of the plugin's remaps, which `useRemap` takes. */\n\
-         export type Remaps = {};\n",
-        keys.join(" | ")
-    );
-    out.push_str(HOOKS_WITH_REMAPS);
+    out.push_str(&hooks(remaps, P::PRESETS.is_on()));
     out
 }
 
@@ -342,13 +354,31 @@ mod tests {
     fn a_type_with_a_name_that_the_bindings_use_is_refused() {
         let refusals = refusals!(
             Params Remaps Commands Values PARAMS useParam useRemap useValue useCommand
-            webviewHooks HAPTO_CHANNEL HAPTO_EMPTY Array
+            usePresets webviewHooks HAPTO_CHANNEL HAPTO_EMPTY Array
         );
         assert_eq!(refusals.len(), RESERVED.len());
         for (name, refusal) in RESERVED.iter().zip(refusals) {
             let called = format!("is called {name} in TypeScript");
             assert!(refusal.contains(&called), "{refusal}");
         }
+    }
+
+    #[test]
+    fn the_hooks_name_use_remap_and_use_presets_only_where_the_plugin_has_them() {
+        let plain = super::hooks(false, false);
+        assert!(plain.contains(
+            "typed by the plugin's parameters, commands and values. Their\n    client on"
+        ));
+        assert!(plain.contains(
+            "export const { useParam, useValue, useCommand } = \
+             webviewHooks<Params, HAPTO_EMPTY, Commands, Values>(PARAMS);"
+        ));
+        let both = super::hooks(true, true);
+        assert!(both.contains("remaps, commands and values.\n    Their client on"));
+        assert!(both.contains(
+            "export const { useParam, useRemap, useValue, useCommand, usePresets } = \
+             webviewHooks<Params, HAPTO_EMPTY, Commands, Values, Remaps>(PARAMS);"
+        ));
     }
 
     #[test]

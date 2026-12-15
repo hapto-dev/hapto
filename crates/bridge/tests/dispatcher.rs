@@ -1225,6 +1225,7 @@ fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
                     NativeMessage::Event { .. } => "event",
                     NativeMessage::MenuChosen { .. } => "menuChosen",
                     NativeMessage::MenuItems { .. } => "menuItems",
+                    NativeMessage::Presets { .. } => "presets",
                 })
                 .collect();
             (name.as_str(), kinds)
@@ -1259,6 +1260,12 @@ fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
             ("forget remap", vec![]),
             ("cancel learn on a remap", vec![]),
             ("reverse remap", vec![]),
+            // The plugin has no presets, so each request is refused.
+            ("load a factory preset", vec!["reply"]),
+            ("load a user preset", vec!["reply"]),
+            ("save a preset", vec!["reply"]),
+            ("rename a preset", vec!["reply"]),
+            ("delete a preset", vec!["reply"]),
         ]
     );
     let refused = Refusals {

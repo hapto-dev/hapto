@@ -75,7 +75,7 @@
 //! let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
 //!
 //! // The page is listening, then sets the mix.
-//! native.receive(r#"{"type":"ready","protocol":8}"#);
+//! native.receive(r#"{"type":"ready","protocol":9}"#);
 //! native.receive(r#"{"type":"set","param":"mix","normalized":0.5}"#);
 //!
 //! // The native side answered the ready with a snapshot, and the set with the
@@ -109,12 +109,12 @@ pub mod typescript;
 
 pub use dispatcher::{
     Answer, BoundValues, Call, Channels, Dispatcher, LearnReading, Learning, MenuCall, MenuChoice,
-    MenuList, Refusals,
+    MenuList, PresetAccess, Refusals,
 };
 pub use param_map::param_map;
 pub use protocol::{
     CallResult, DecodeError, LearnState, MenuItem, PROTOCOL_VERSION, ParamState, Position,
-    RemapState, ValueState,
+    PresetEntry, PresetKind, PresetRef, PresetsState, RemapState, ValueState,
 };
 #[doc(inline)]
 pub use protocol::{NativeMessage, PageMessage};

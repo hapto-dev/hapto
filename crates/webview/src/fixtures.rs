@@ -48,7 +48,7 @@ pub(crate) const PAGE: &[Asset] = &[Asset {
 }];
 
 /// The page's first message, which asks for a snapshot.
-pub(crate) const READY: &str = r#"{"type":"ready","protocol":8}"#;
+pub(crate) const READY: &str = r#"{"type":"ready","protocol":9}"#;
 
 /// A plugin with one parameter, `bypass`, whose editor is a page.
 pub(crate) struct Panel;

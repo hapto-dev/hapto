@@ -1,6 +1,6 @@
 export { Channel } from "./channel";
 export { createClient } from "./client";
-export type { BoundParam, BoundRemap, BoundValue, Client } from "./client";
+export type { BoundParam, BoundPresets, BoundRemap, BoundValue, Client } from "./client";
 export { useControl } from "./control";
 export type { ControlOptions, ControlProps } from "./control";
 export { useFalling } from "./falling";
@@ -21,6 +21,7 @@ export type {
   UseLiveValueResult,
   UseParamBase,
   UseParamResult,
+  UsePresetsResult,
   UseRemapResult,
   UseValueResult,
 } from "./hooks";
@@ -32,6 +33,10 @@ export type {
   NativeMessage,
   PageMessage,
   ParamState,
+  PresetEntry,
+  PresetKind,
+  PresetRef,
+  PresetsState,
   RemapState,
   ValueState,
 } from "./generated/protocol";

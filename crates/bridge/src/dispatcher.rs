@@ -12,7 +12,9 @@
 //! open, the store may hold a host write every surface is holding back. A
 //! value has no host whose writes are held back, so a `setValue` is
 //! answered from the value itself. A page's `invoke` goes to the plugin's
-//! side as a [`Call`], whose [`Answer`] the tick posts.
+//! side as a [`Call`], whose [`Answer`] the tick posts. A preset request goes
+//! to [`PresetAccess`] at once, and the tick posts its answer after the
+//! presets' new state.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,6 +29,11 @@ use crate::{
     CallResult, LearnState, MenuItem, NativeMessage, Outbox, PROTOCOL_VERSION, PageMessage,
     ParamState, Position, RemapState, ValueState,
 };
+
+mod presets;
+
+use presets::NoPresets;
+pub use presets::PresetAccess;
 
 /// A page's call of one of the plugin's commands, as a [`Dispatcher`] hands
 /// it to the plugin's side ([`Dispatcher::with_calls`]): the command's name,
@@ -51,7 +58,7 @@ use crate::{
 /// let into = Rc::clone(&kept);
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_calls(move |call: Call| into.borrow_mut().push(call));
-/// native.receive(r#"{"type":"ready","protocol":8}"#);
+/// native.receive(r#"{"type":"ready","protocol":9}"#);
 /// native.receive(r#"{"type":"invoke","call":1,"command":"rename","args":{"name":"Lead"}}"#);
 ///
 /// let call = kept.borrow_mut().remove(0);
@@ -115,7 +122,7 @@ struct Outgoing {
 /// # let ui = set.take_ui().expect("the first UI handle");
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_calls(|call: Call| call.answer.send(Err("learn is armed already".into())));
-/// native.receive(r#"{"type":"ready","protocol":8}"#);
+/// native.receive(r#"{"type":"ready","protocol":9}"#);
 /// native.receive(r#"{"type":"invoke","call":3,"command":"learn"}"#);
 /// native.tick();
 /// let posted = native.outbox_mut().last().expect("the reply");
@@ -184,7 +191,7 @@ impl Answer {
 ///         call.channels.end(7);
 ///     },
 /// );
-/// native.receive(r#"{"type":"ready","protocol":8}"#);
+/// native.receive(r#"{"type":"ready","protocol":9}"#);
 /// native.receive(r#"{"type":"invoke","call":1,"command":"load","args":{"progress":"__CHANNEL__:7"}}"#);
 /// native.outbox_mut().clear();
 /// native.tick();
@@ -319,7 +326,7 @@ pub struct LearnReading {
 /// let armed = Armed::default();
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
 ///     .with_learning(armed.clone());
-/// native.receive(r#"{"type":"ready","protocol":8}"#);
+/// native.receive(r#"{"type":"ready","protocol":9}"#);
 /// native.receive(r#"{"type":"learn","param":"gain"}"#);
 /// assert!(armed.0.get().is_some());
 /// let posted = native.outbox_mut().last().cloned().unwrap_or_default();
@@ -431,7 +438,7 @@ impl Learning for NoLearning {
 ///         MenuCall::List { list, .. } => list.send(Vec::new()),
 ///         MenuCall::Choose { .. } => {}
 ///     });
-/// native.receive(r#"{"type":"ready","protocol":8}"#);
+/// native.receive(r#"{"type":"ready","protocol":9}"#);
 /// native.receive(
 ///     r#"{"type":"menu","param":"gain","x":1.5,"y":2.5,"items":[{"kind":"item","id":"copy","text":"Copy"}]}"#,
 /// );
@@ -709,7 +716,7 @@ where
 /// let values = BoundValues::new().value("label", &label);
 /// let mut native = Dispatcher::new(ui, values, Vec::<String>::new());
 ///
-/// native.receive(r#"{"type":"ready","protocol":8}"#);
+/// native.receive(r#"{"type":"ready","protocol":9}"#);
 /// native.receive(r#"{"type":"setValue","key":"label","value":"Lead"}"#);
 /// assert_eq!(label.get(), "Lead");
 ///
@@ -948,7 +955,7 @@ struct Shown {
 ///         .collect::<Result<Vec<_>, _>>()
 /// };
 ///
-/// native.receive(r#"{"type":"ready","protocol":8}"#);
+/// native.receive(r#"{"type":"ready","protocol":9}"#);
 /// assert!(matches!(answers(&mut native)?[..], [NativeMessage::Snapshot { .. }]));
 ///
 /// // A drag: its set is answered with the snapped value, as text in its unit.
@@ -997,6 +1004,10 @@ pub struct Dispatcher<O> {
     /// parameter's again, and the remaps.
     unread: bool,
     menus: Box<dyn FnMut(MenuCall)>,
+    presets: Box<dyn PresetAccess>,
+    /// What `presets` said its changes were when their state was last
+    /// posted.
+    presets_seen: u64,
 }
 
 impl<O: Outbox> Dispatcher<O> {
@@ -1049,6 +1060,8 @@ impl<O: Outbox> Dispatcher<O> {
             learned: 0,
             unread: false,
             menus: Box::new(|_| {}),
+            presets: Box::new(NoPresets),
+            presets_seen: 0,
         }
     }
 
@@ -1068,7 +1081,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
     ///     .with_calls(|call: Call| call.answer.send(Ok(serde_json::json!("1.0.0"))));
-    /// native.receive(r#"{"type":"ready","protocol":8}"#);
+    /// native.receive(r#"{"type":"ready","protocol":9}"#);
     /// native.receive(r#"{"type":"invoke","call":1,"command":"version"}"#);
     /// native.tick();
     /// assert_eq!(
@@ -1096,6 +1109,16 @@ impl<O: Outbox> Dispatcher<O> {
     /// and a list holds no items.
     pub fn with_menus(mut self, menus: impl FnMut(MenuCall) + 'static) -> Self {
         self.menus = Box::new(menus);
+        self
+    }
+
+    /// Reaches the plugin's presets through `presets`, so the snapshot and
+    /// each tick carry their state, and the page's requests to load, save,
+    /// rename and delete one reach them. Until it is given, the plugin has
+    /// no presets, and each request is answered with an error.
+    /// [`PresetAccess`] shows one.
+    pub fn with_presets(mut self, presets: impl PresetAccess + 'static) -> Self {
+        self.presets = Box::new(presets);
         self
     }
 
@@ -1203,6 +1226,10 @@ impl<O: Outbox> Dispatcher<O> {
                     (self.menus)(MenuCall::Choose { param, item });
                 }
             }
+            PageMessage::LoadPreset { .. }
+            | PageMessage::SavePreset { .. }
+            | PageMessage::RenamePreset { .. }
+            | PageMessage::DeletePreset { .. } => self.request_preset(message),
         }
     }
 
@@ -1252,6 +1279,12 @@ impl<O: Outbox> Dispatcher<O> {
                 self.post_value(index);
             }
         }
+        let presets = self.presets.changes();
+        if std::mem::replace(&mut self.presets_seen, presets) != presets
+            && let Some(state) = self.presets.state()
+        {
+            self.post(&NativeMessage::Presets { state });
+        }
         for Answered { session, message } in answered {
             if session == self.session {
                 self.post(&message);
@@ -1277,7 +1310,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert!(native.outbox_mut().is_empty(), "no page yet");
     ///
-    /// native.receive(r#"{"type":"ready","protocol":8}"#);
+    /// native.receive(r#"{"type":"ready","protocol":9}"#);
     /// native.event("learned", serde_json::json!({ "controller": 74 }));
     /// assert_eq!(
     ///     native.outbox_mut().last().map(String::as_str),
@@ -1314,7 +1347,7 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let gain = set.id("gain").expect("declared");
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui.clone(), BoundValues::new(), Vec::<String>::new());
-    /// native.receive(r#"{"type":"ready","protocol":8}"#);
+    /// native.receive(r#"{"type":"ready","protocol":9}"#);
     /// native.receive(r#"{"type":"gestureBegin","param":"gain"}"#);
     /// assert!(ui.is_open(gain));
     ///
@@ -1376,6 +1409,9 @@ impl<O: Outbox> Dispatcher<O> {
         }
         self.learned = self.learning.changes();
         self.read_remaps();
+        self.presets.refresh();
+        self.presets_seen = self.presets.changes();
+        let presets = self.presets.state();
         self.set_live(true);
         let params = (0..self.params.len())
             .map(|index| self.state(index))
@@ -1388,7 +1424,32 @@ impl<O: Outbox> Dispatcher<O> {
             params,
             values,
             remaps: self.remaps.clone(),
+            presets,
         });
+    }
+
+    /// Runs the page's request `message` about a preset, and answers it at
+    /// the next tick.
+    fn request_preset(&mut self, message: PageMessage) {
+        let (call, result) = match message {
+            PageMessage::LoadPreset { call, preset } => (call, self.presets.load(&preset)),
+            PageMessage::SavePreset { call, name } => (call, self.presets.save(&name)),
+            PageMessage::RenamePreset { call, name, to } => (call, self.presets.rename(&name, &to)),
+            PageMessage::DeletePreset { call, name } => (call, self.presets.delete(&name)),
+            _ => return,
+        };
+        self.reply(call, result);
+    }
+
+    /// Answers the page's preset request `call` with `result` at the next
+    /// tick, after the presets' new state, as a command's answer is posted.
+    fn reply(&mut self, call: u32, result: Result<(), String>) {
+        let result = match result {
+            Ok(()) => CallResult::Ok { value: Json::Null },
+            Err(message) => CallResult::Err { message },
+        };
+        let reply = NativeMessage::Reply { call, result };
+        queue(&Rc::downgrade(&self.outgoing), self.session, reply);
     }
 
     /// The index of the listed parameter `key` names, or `None`, counted, for
