@@ -1144,9 +1144,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   folder, so only one of the helper's tests saw the error.
 - On Linux, with `$XDG_RUNTIME_DIR` unset, a helper that keeps its pages'
   data in a temporary folder, as when two hosts show the same plugin's page,
-  no longer waits on a FIFO that another user made in `/tmp` with a temporary
-  folder's name, which kept the pages from opening. It no longer follows a
-  symlink there either.
+  no longer waits on a FIFO that another user made as the lock file of a
+  folder in `/tmp` with a temporary folder's name, which kept the pages from
+  opening. It no longer follows a symlink there either.
 - On Linux, with the user's data folder unknown, a helper no longer removes
-  the data folder of a plugin whose id starts with `hapto-webview-`, which
-  it did even while that plugin's page was open.
+  the data folder of a plugin whose id only starts like a temporary folder's
+  name, such as `hapto-webview-demo`, which it did even while that plugin's
+  page was open.

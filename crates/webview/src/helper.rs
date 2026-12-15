@@ -375,10 +375,12 @@ enum LeftBehind {
 ///
 /// The lock's file is opened without being made, because a file made in a
 /// folder that its owner is removing would make that removal fail. The open
-/// doesn't follow a symlink or wait for a FIFO's writer, so a file that isn't
+/// doesn't follow a symlink or wait for a FIFO's reader, so a file that isn't
 /// a helper's lock can't hold the helper up or lead it elsewhere.
 fn left_behind(folder: &Path) -> Option<LeftBehind> {
-    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    // For writing, as `lock` opens it: on NFS, Linux locks a file for one
+    // process alone only when that process has it open for writing.
+    let flags = OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let file = match rustix::fs::open(folder.join(LOCK), flags, Mode::empty()) {
         Ok(file) => File::from(file),
         Err(Errno::NOENT) => return Some(LeftBehind::NoLockFile),

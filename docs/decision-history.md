@@ -1228,6 +1228,12 @@ that no test raced a real removal against the check, so the earlier tests
 passed with the old check, and that no test covered a lock file that can't be
 opened. It added a test of each.
 
+A review on 2026-12-14 found that the check opened the lock file for reading,
+where its helper opens it for writing. On NFS, Linux locks a file for one
+process alone only when that process has it open for writing, so there a
+killed helper's folder would never have been removed. The check now opens the
+file for writing.
+
 ### D104. The WebView's messages and what it takes
 
 [The decision](decisions.md#d104-the-webviews-messages-and-what-it-takes)

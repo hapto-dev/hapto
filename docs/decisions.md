@@ -3519,24 +3519,26 @@ name counts, because when the user's data folder is unknown, a plugin's own
 data folder is in the runtime folder too, named after the plugin's id. Below
 the shared temporary folder, another user can make an entry with that name,
 so only a folder that this user owns counts, and a symlink never does. The
-check opens the lock file without following a symlink or waiting for a FIFO's
-writer, and only a regular file counts as a lock.
+check opens the lock file for writing, as its helper does, because on NFS,
+Linux locks a file for one process alone only when that process has it open
+for writing. The open doesn't follow a symlink or wait for a FIFO's reader,
+and only a regular file counts as a lock.
 
-To confirm, the choices made beyond the owner's:
+To confirm, the choices made beyond the owners':
 
 - a temporary folder without a lock file removed, rather than skipped. A
   skipped folder whose removal stopped partway would stay until the system
   clears the folder that holds it, as at logout or a restart
-- an entry counted only when it has a temporary folder's whole name, as the
-  audit chose. The alternative was refusing a plugin id that starts with
-  `hapto-webview-`. With the name match, a plugin whose id is a whole
-  temporary name, such as `hapto-webview-1-2-3`, would still lose its data
-  folder below the runtime folder
+- an entry counted only when it has a temporary folder's whole name. The
+  alternative was refusing a plugin id that starts with `hapto-webview-`.
+  With the name match, a plugin whose id is a whole temporary name, such as
+  `hapto-webview-1-2-3`, would still lose its data folder below the runtime
+  folder
 - only a folder that this user owns, and not a symlink, counted, and its lock
   file opened without following a symlink or waiting, and taken as a lock
-  only when it is a regular file, as the audit chose. The alternative was to
-  lock the folder itself, opened as a folder without following a symlink,
-  which would leave no folder without a lock
+  only when it is a regular file. The alternative was to lock the folder
+  itself, opened as a folder without following a symlink, which would leave
+  no folder without a lock
 
 **Alternatives.** The alternatives were a folder per instance, which starts a
 browser per instance, and one folder for every Hapto plugin, which ties their
