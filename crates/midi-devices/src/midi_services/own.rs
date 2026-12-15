@@ -3,9 +3,12 @@
 //!
 //! The service makes two endpoints for a virtual device. Only the app that
 //! made the device opens the device side, and other apps list and open the
-//! client side, whose id holds the product instance id after
-//! `midiu_apppub_`. The device lasts while the app's connection to the device
-//! side is open, and its inputs and outputs share that connection.
+//! client side, whose id holds the first 32 characters of the product
+//! instance id, in lower case, after `midiu_apppub_`. The backend finds the
+//! client side through the device's association id, which the service
+//! gives the client side too. The device lasts while the app's connection
+//! to the device side is open, and its inputs and outputs share that
+//! connection.
 //!
 //! Microsoft's API replies for the device, on its device side, to an
 //! Endpoint Discovery and to a Function Block Discovery for a block that the
@@ -65,8 +68,11 @@ const LISTED: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The app's own endpoints, made or gone, for the life of the process.
 ///
-/// A gone endpoint stays, so the lists leave out its client side until the
-/// service has removed it.
+/// A gone endpoint stays while the list holds its client side, so the lists
+/// leave that out until the service has removed it. An endpoint whose
+/// device was made but whose device side never opened stays for good,
+/// because the service keeps that device, and its id, while the process
+/// lives.
 static OWN: Mutex<Vec<Arc<Own>>> = Mutex::new(Vec::new());
 
 /// What the backend keeps of one of the app's own endpoints.
@@ -74,38 +80,62 @@ static OWN: Mutex<Vec<Arc<Own>>> = Mutex::new(Vec::new());
 struct Own {
     /// The endpoint's product instance id.
     key: String,
-    /// What the client side's id holds, in lower case.
-    client: String,
+    /// The id of the client side, in lower case, once the service gave it.
+    client: Mutex<Option<String>>,
+    /// What the client side's id holds before the service gives it: the id
+    /// as the service keeps it, between `midiu_apppub_` and `#`.
+    pattern: String,
     /// Where the endpoint's devices are in the service.
     place: Place,
-    /// Whether the list has held the client side.
-    seen: AtomicBool,
+    /// The arrival of the client side in the list, once the list held it,
+    /// which tells it apart from another app's later endpoint with its id.
+    arrival: Mutex<Option<u64>>,
     /// Whether the endpoint was dropped.
     dropped: AtomicBool,
+    /// Whether the service keeps the device, and its id, for the rest of the
+    /// process, because its device side never opened.
+    orphaned: AtomicBool,
 }
 
 impl Own {
     /// Returns whether the endpoint is still there: not dropped, and not
     /// gone from the list once the list held it.
     fn is_there(&self) -> bool {
-        !self.dropped.load(Ordering::Acquire)
-            && (self.is_listed() || !self.seen.load(Ordering::Acquire))
+        !self.dropped.load(Ordering::Acquire) && (self.is_listed() || lock(&self.arrival).is_none())
     }
 
-    /// Returns whether the list holds the client side now, and notes it if
-    /// so.
+    /// Returns whether the list holds the client side now, as it first held
+    /// it, and notes its arrival the first time.
     fn is_listed(&self) -> bool {
-        let listed = watch::has_endpoint(|id| self.names(id));
-        if listed {
-            self.seen.store(true, Ordering::Release);
-        }
-        listed
+        let Some(arrival) = watch::arrival_where(|id| self.names(id)) else {
+            return false;
+        };
+        *lock(&self.arrival).get_or_insert(arrival) == arrival
     }
 
     /// Returns whether `id`, an endpoint's id or a WinMM device's key, is
     /// the client side's.
     fn names(&self, id: &str) -> bool {
-        id.to_ascii_lowercase().contains(&self.client)
+        let id = id.to_ascii_lowercase();
+        match &*lock(&self.client) {
+            Some(client) => id.contains(client.as_str()),
+            None => id.contains(&self.pattern),
+        }
+    }
+
+    /// Notes that the service keeps the device, and its id, while the
+    /// process lives, because its device side never opened.
+    fn orphan(&self) {
+        self.dropped.store(true, Ordering::Release);
+        self.orphaned.store(true, Ordering::Release);
+    }
+
+    /// Returns whether the endpoint still holds its id: it is made, its
+    /// device was orphaned, or the list still holds its client side.
+    fn holds_id(&self) -> bool {
+        !self.dropped.load(Ordering::Acquire)
+            || self.orphaned.load(Ordering::Acquire)
+            || self.is_listed()
     }
 }
 
@@ -113,10 +143,29 @@ fn own() -> MutexGuard<'static, Vec<Arc<Own>>> {
     OWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Returns the app's own endpoints, outside the table's lock, so that what
+/// reads the list next never holds both locks.
+fn owns() -> Vec<Arc<Own>> {
+    own().clone()
+}
+
+/// Returns the pattern that the client side's id holds for the product
+/// instance id `key`, as the service keeps it.
+fn pattern(key: &str) -> String {
+    format!("{CLIENT_SIDE}{}#", kept_id(key))
+}
+
 /// Returns whether `device`, in a list through either API, is the client
-/// side of one of the app's own endpoints, which the app leaves out.
+/// side of one of the app's own endpoints, which the app leaves out. A gone
+/// endpoint's client side is left out only while the list holds it, so
+/// another app's later endpoint with the same id is listed.
 pub(crate) fn lists(device: &Device) -> bool {
-    own().iter().any(|own| own.names(device.id().as_str()))
+    let id = device.id().as_str();
+    owns().iter().any(|own| own.names(id) && own.holds_id())
 }
 
 /// Returns where the app's own endpoint's device `id` is in the service, if
@@ -169,15 +218,22 @@ impl Endpoint {
     pub(crate) fn new(info: &EndpointInfo) -> Result<Endpoint, EndpointError> {
         let detected = detect().map_err(EndpointError::Api)?;
         ready(detected).map_err(EndpointError::Api)?;
+        if !detected.makes_virtual_devices() {
+            return Err(EndpointError::Refused(
+                "Windows MIDI Services has no transport for virtual devices".to_owned(),
+            ));
+        }
         let key = info.product_instance_id.clone();
-        let client = format!("midiu_apppub_{}#", key.to_ascii_lowercase());
-        // A second device with an id that one has is refused, and every
-        // device that the process makes after that refusal fails too, so the
-        // id is checked first.
-        let made = own()
+        let pattern = pattern(&key);
+        // A second device whose id the service keeps the same as one's is
+        // refused, and every device that the process makes after that
+        // refusal fails too, so the id is checked first, as the service
+        // keeps it.
+        let kept = kept_id(&key);
+        let made = owns()
             .iter()
-            .any(|own| own.key == key && !own.dropped.load(Ordering::Acquire));
-        if made || watch::has_endpoint(|id| id.to_ascii_lowercase().contains(&client)) {
+            .any(|own| kept_id(&own.key) == kept && own.holds_id());
+        if made || watch::has_endpoint(|id| id.to_ascii_lowercase().contains(&pattern)) {
             return Err(EndpointError::Taken);
         }
         let config = configuration(info).map_err(|step| {
@@ -193,14 +249,16 @@ impl Endpoint {
         static ARRIVALS: AtomicU64 = AtomicU64::new(1 << 63);
         let own = Arc::new(Own {
             key,
-            client,
+            client: Mutex::new(None),
+            pattern,
             place: Place {
                 endpoint: device.DeviceEndpointDeviceId(),
                 route: Route::Own,
                 arrival: ARRIVALS.fetch_add(1, Ordering::Relaxed),
             },
-            seen: AtomicBool::new(false),
+            arrival: Mutex::new(None),
             dropped: AtomicBool::new(false),
+            orphaned: AtomicBool::new(false),
         });
         // In the table before the device side opens, so no list ever holds
         // the client side.
@@ -209,9 +267,12 @@ impl Endpoint {
         let share = match connections::host(detected, &own.place, &device, Arc::clone(&answers)) {
             Ok(share) => share,
             Err(why) => {
-                own.dropped.store(true, Ordering::Release);
+                // The service keeps the device, and its id, while the process
+                // lives, so the next try takes another copy's id.
+                own.orphan();
                 return Err(EndpointError::Refused(format!(
-                    "Windows MIDI Services didn't open the virtual device's own side: {why}"
+                    "Windows MIDI Services didn't open the virtual device's own side ({why}), \
+                     and keeps its product instance id while the app runs"
                 )));
             }
         };
@@ -219,7 +280,16 @@ impl Endpoint {
         // side opens. Once the list has held it, its leaving says that the
         // service removed the endpoint.
         let start = std::time::Instant::now();
-        while !own.is_listed() && start.elapsed() < LISTED {
+        loop {
+            if lock(&own.client).is_none() {
+                let client = detected.client_side_of(&device);
+                if !client.is_empty() {
+                    *lock(&own.client) = Some(client.to_ascii_lowercase());
+                }
+            }
+            if own.is_listed() || start.elapsed() >= LISTED {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         Ok(Endpoint {
@@ -257,10 +327,38 @@ impl Drop for Endpoint {
     }
 }
 
-/// Keeps `own` in the table, in place of a gone endpoint with its id.
+/// Notes `device`, whose product instance id is `key`, as a device that the
+/// service keeps while the process lives, because its device side never
+/// opened, for a test that makes one as a failure would leave it.
+#[cfg(test)]
+fn orphan(key: &str, device: &MidiVirtualDevice) {
+    let own = Arc::new(Own {
+        key: key.to_owned(),
+        client: Mutex::new(None),
+        pattern: pattern(key),
+        place: Place {
+            endpoint: device.DeviceEndpointDeviceId(),
+            route: Route::Own,
+            arrival: 0,
+        },
+        arrival: Mutex::new(None),
+        dropped: AtomicBool::new(false),
+        orphaned: AtomicBool::new(false),
+    });
+    own.orphan();
+    own_insert(&own);
+}
+
+/// Keeps `own` in the table, in place of a gone endpoint with its id, and
+/// lets go of the gone endpoints whose client side the list no longer
+/// holds.
 fn own_insert(own: &Arc<Own>) {
+    let gone: Vec<Arc<Own>> = owns()
+        .into_iter()
+        .filter(|kept| kept.key == own.key || !kept.holds_id())
+        .collect();
     let mut table = self::own();
-    table.retain(|kept| kept.key != own.key);
+    table.retain(|kept| !gone.iter().any(|gone| Arc::ptr_eq(gone, kept)));
     table.push(Arc::clone(own));
 }
 
@@ -361,7 +459,7 @@ impl Answers {
     }
 
     /// Lets go of the connection, so nothing more goes out.
-    fn close(&self) {
+    pub(super) fn close(&self) {
         self.lock().take();
     }
 

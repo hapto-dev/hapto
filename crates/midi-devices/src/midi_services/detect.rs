@@ -142,6 +142,18 @@ impl Detected {
         MidiVirtualDeviceManager::CreateVirtualDevice(config)
     }
 
+    /// Returns whether the service has its transport for virtual devices,
+    /// which makes the app's own endpoints.
+    pub(crate) fn makes_virtual_devices(self) -> bool {
+        MidiVirtualDeviceManager::IsTransportAvailable()
+    }
+
+    /// Returns the id of `device`'s client side, which other apps list, or
+    /// an empty string while the service hasn't made it.
+    pub(crate) fn client_side_of(self, device: &MidiVirtualDevice) -> String {
+        MidiVirtualDeviceManager::GetAssociatedClientEndpointDeviceId(device.AssociationId())
+    }
+
     /// Returns whether Windows MIDI Services is set to its Hybrid mode, in
     /// which devices on MIDI 1.0 drivers reach only WinMM.
     pub(crate) fn is_hybrid(self) -> bool {

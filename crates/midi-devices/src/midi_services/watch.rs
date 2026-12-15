@@ -48,6 +48,15 @@ pub(super) fn place(id: &DeviceId) -> Option<Place> {
     found().place(id)
 }
 
+/// Returns the arrival of the first endpoint in the list whose id `matches`
+/// accepts, which tells it apart from an endpoint with the same id that
+/// came before or after it.
+pub(super) fn arrival_where(matches: impl Fn(&str) -> bool) -> Option<u64> {
+    let found = found();
+    let id = found.endpoints.ids().find(|id| matches(id))?.to_owned();
+    found.endpoints.get(&id).map(|endpoint| endpoint.arrival)
+}
+
 /// Returns whether the list still holds the device `id` at `place`. It
 /// doesn't if the device has gone, or if its endpoint went and came back,
 /// which ended the connection that `place` was open on.

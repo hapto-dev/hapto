@@ -67,8 +67,10 @@ struct Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        // This waits for a handler that is running to return, and the
-        // handler takes only the readings' lock, which no caller holds here.
+        // This waits for a handler that is running to return. The handler
+        // takes the readings' lock and, on an own endpoint's device side,
+        // the lock of its replies' connection, and no caller holds either
+        // here.
         self.session.DisconnectEndpointConnection(self.id);
     }
 }
@@ -259,7 +261,12 @@ fn connect(
         *session = None;
         opened = open(session, detected, endpoint, readings, own);
     }
-    opened.ok_or_else(|| refusal(endpoint))
+    opened.ok_or_else(|| match own {
+        // No list holds an own endpoint's device side, so the service
+        // refused it.
+        Own::Endpoint { .. } => OpenError::Refused,
+        Own::No => refusal(endpoint),
+    })
 }
 
 /// Opens a connection to `endpoint` in `session`, which opens first if it
@@ -303,19 +310,28 @@ fn open(
         }
     };
     let handler = Arc::clone(readings);
+    let replies = answers.clone();
     // Nothing removes the handler. Once the connection is disconnected, the
     // API stops the thread that calls it.
-    source
+    let registered = source
         .MessageReceived(move |_, args| {
             guarded(|| {
                 if let Some(args) = args.as_ref() {
-                    deliver(detected, &handler, answers.as_deref(), args);
+                    deliver(detected, &handler, replies.as_deref(), args);
                 }
             });
         })
         .map(EventRevoker::into_token)
-        .ok()?;
-    connection.handle.Open().then_some(connection)
+        .is_ok();
+    if registered && connection.handle.Open() {
+        return Some(connection);
+    }
+    // The replies hold the connection, so they let go of it here, or the
+    // two would hold each other.
+    if let Some(answers) = answers {
+        answers.close();
+    }
+    None
 }
 
 /// Returns why the service refused a connection to `endpoint`: the endpoint

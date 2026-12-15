@@ -422,9 +422,11 @@ impl Error for EndpointError {}
 /// what came in on the input go back out on the output. The endpoint replies
 /// to UMP Stream messages itself, and none of them reaches an input.
 ///
-/// The endpoint goes when this drops, when the app ends, and when the
-/// system's MIDI service restarts. [`is_gone`](Self::is_gone) says when the
-/// service removed it, and then a new one can be made in its place. On macOS
+/// The endpoint goes when this drops, when the app ends, and on Windows when
+/// the MIDI service restarts. On Windows the service keeps it until the
+/// input and output open on it have closed too, which they do at their next
+/// tick after the drop. [`is_gone`](Self::is_gone) says when the service
+/// removed it, and then a new one can be made in its place. On macOS
 /// 15, CoreMIDI's list of UMP endpoints may keep a dropped endpoint until the
 /// app quits, with no source or destination left for another app to open,
 /// which matters only within one process, because on macOS the app never
