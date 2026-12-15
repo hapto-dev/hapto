@@ -228,7 +228,7 @@ fn retune(&mut self) {
     if !self.changes.moved([gain, mode, bypass]) {
         return;
     }
-    self.gain = 10.0_f32.powf(gain.get() / 20.0);
+    self.gain = db_to_gain(gain.get());
     self.mode = mode.get();
     self.bypassed = bypass.get();
 }
@@ -543,7 +543,7 @@ fn the_gain_applies_to_audio_played_through_it() {
     params.audio().host_write(gain, plus_six);
     let (left, right) = ([0.5_f32; 64], [-0.25_f32; 64]);
     let sound = play.render_through(&[&left, &right]);
-    let factor = 10.0_f32.powf(6.0 / 20.0);
+    let factor = db_to_gain(6.0);
     assert!((sound.rms(0..64) - 0.5 * factor).abs() < 1e-6);
 }
 ```

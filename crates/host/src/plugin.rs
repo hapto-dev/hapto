@@ -105,7 +105,7 @@ use crate::values::Values;
 /// use hapto_host::layout::{Stereo, Width};
 /// use hapto_host::{
 ///     Audio, AuCodes, Block, Category, EventList, Midi, MidiOut, Parts, Plugin, PluginInfo,
-///     ProcessSetup, Processor, Status,
+///     ProcessSetup, Processor, Status, db_to_gain,
 /// };
 /// use hapto_params::{Declarer, Float, FloatDecl, Params};
 ///
@@ -130,7 +130,7 @@ use crate::values::Values;
 ///     type Layout = Stereo;
 ///
 ///     fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
-///         block.audio.apply_gain(10.0_f32.powf(self.0.gain.get() / 20.0));
+///         block.audio.apply_gain(db_to_gain(self.0.gain.get()));
 ///         Status::Continue
 ///     }
 /// }

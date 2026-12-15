@@ -16,7 +16,7 @@ use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::midi::MidiList;
 use hapto_host::{
     AuCodes, Audio, Block, Category, Driver, EventList, Maker, MidiOut, Parts, Plugin, PluginInfo,
-    ProcessSetup, Processor, SavedState, Status,
+    ProcessSetup, Processor, SavedState, Status, db_to_gain,
 };
 use hapto_learn::{Config, Control, DEFAULT_MAX_MAPPINGS, Mapping, Source, Takes};
 use hapto_params::{
@@ -89,10 +89,6 @@ impl Group {
     }
 }
 
-fn factor(decibels: f32) -> f32 {
-    10.0_f32.powf(decibels / 20.0)
-}
-
 /// A group's audio half: clones of its parameters, read as listed ones are,
 /// with no lock and no tick between a write and the next block.
 #[derive(Debug)]
@@ -119,7 +115,7 @@ impl GroupAudio {
             self.gain = if muted.get() {
                 0.0
             } else {
-                factor(volume.get())
+                db_to_gain(volume.get())
             };
         }
         self.gain
@@ -515,7 +511,7 @@ impl Processor for MixerProcessor {
     fn process(&mut self, mut block: Block<'_, AnyLayout>) -> Status {
         self.bank.sync();
         if self.changes.moved([&self.params.gain, &self.drive]) {
-            self.gain = factor(self.params.gain.get()) * (1.0 + self.drive.get());
+            self.gain = db_to_gain(self.params.gain.get()) * (1.0 + self.drive.get());
         }
         let level = self
             .bank
@@ -654,12 +650,12 @@ fn instant_a_write_reaches_the_next_block_with_no_tick() {
 
     let first = plugin.group(1).expect("the first group");
     assert!(plugin.parts.ui().write(&first.volume, -6.0));
-    assert!(close(block(&mut processor, &none), factor(-6.0)));
+    assert!(close(block(&mut processor, &none), db_to_gain(-6.0)));
     assert!(plugin.parts.ui().write(&first.muted, true));
     assert_eq!(block(&mut processor, &none), 0.0);
     assert!(plugin.parts.ui().write(&first.muted, false));
     assert!(plugin.parts.ui().write(&plugin.drive, 0.5));
-    assert!(close(block(&mut processor, &none), factor(-6.0) * 1.5));
+    assert!(close(block(&mut processor, &none), db_to_gain(-6.0) * 1.5));
 
     // A new group reaches the audio side at the tick: structure may take
     // one, its knobs may not.
@@ -667,7 +663,7 @@ fn instant_a_write_reaches_the_next_block_with_no_tick() {
     tick(&mut plugin, &driver);
     let second = plugin.group(second).expect("added");
     assert!(plugin.parts.ui().write(&second.volume, -6.0));
-    assert!(close(block(&mut processor, &none), factor(-12.0) * 1.5));
+    assert!(close(block(&mut processor, &none), db_to_gain(-12.0) * 1.5));
     plugin.deactivate(processor);
 }
 
@@ -766,7 +762,7 @@ fn midi_learnable_in_the_block_the_controller_arrives_in() {
 
     // Controller 7 at 0: -60 dB, in its own block.
     let level = run(&mut processor, common::upgraded_cc(7, 0));
-    assert!(close(level, factor(-60.0)), "{level}");
+    assert!(close(level, db_to_gain(-60.0)), "{level}");
     assert_eq!(first.volume.get(), -60.0);
     tick(&mut plugin, &driver);
     assert_eq!(plugin.history.len(), 0, "a learned move is no step");

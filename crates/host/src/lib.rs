@@ -49,6 +49,7 @@
 //! use hapto_host::layout::Stereo;
 //! use hapto_host::{
 //!     AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+//!     db_to_gain,
 //! };
 //! use hapto_params::{Declarer, Float, FloatDecl, Params};
 //!
@@ -73,7 +74,7 @@
 //!     type Layout = Stereo;
 //!
 //!     fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
-//!         let gain = 10.0_f32.powf(self.0.gain.get() / 20.0);
+//!         let gain = db_to_gain(self.0.gain.get());
 //!         for [left, right] in block.audio.frames_mut() {
 //!             *left *= gain;
 //!             *right *= gain;
@@ -218,7 +219,7 @@ pub use typescript::page_bindings;
 pub use values::{ValueFields, Values};
 // Inlined: a block's audio is `hapto_audio`'s, shown here as this crate's.
 #[doc(inline)]
-pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, layout};
+pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, db_to_gain, layout};
 /// MIDI's Capability Inquiry: the identity, the profiles and the messages
 /// that a plugin's [`Plugin::MIDI_CI`] and its profile methods use.
 pub use hapto_ci as ci;

@@ -62,10 +62,12 @@
 mod audio;
 mod buf;
 mod frame;
+mod gain;
 pub mod layout;
 mod status;
 
 pub use audio::Audio;
 pub use buf::AudioBuf;
 pub use frame::{AddSample, Frame};
+pub use gain::db_to_gain;
 pub use status::Status;
