@@ -75,5 +75,11 @@ loom.workspace = true
 [dev-dependencies]
 hapto-testkit.workspace = true
 
+# The app's own endpoint made on the main thread, which CoreMIDI asks for and
+# libtest's threads aren't, so this test runs without the harness.
+[[test]]
+name = "own_endpoint"
+harness = false
+
 [lints]
 workspace = true

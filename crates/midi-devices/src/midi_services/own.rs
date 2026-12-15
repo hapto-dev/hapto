@@ -153,10 +153,16 @@ impl Endpoint {
         if made || watch::has_endpoint(|id| id.to_ascii_lowercase().contains(&client)) {
             return Err(EndpointError::Taken);
         }
-        let config = configuration(info).ok_or(EndpointError::Refused)?;
-        let device = detected
-            .create_virtual_device(&config)
-            .ok_or(EndpointError::Refused)?;
+        let config = configuration(info).map_err(|step| {
+            EndpointError::Refused(format!(
+                "Windows MIDI Services' API refused {step} for the virtual device"
+            ))
+        })?;
+        let device = detected.create_virtual_device(&config).ok_or_else(|| {
+            EndpointError::Refused(
+                "Windows MIDI Services made no virtual device and gave no reason".to_owned(),
+            )
+        })?;
         static ARRIVALS: AtomicU64 = AtomicU64::new(1 << 63);
         let own = Arc::new(Own {
             key,
@@ -175,9 +181,11 @@ impl Endpoint {
         let answers = Arc::new(Answers::new(Replies::new(info), detected));
         let share = match connections::host(detected, &own.place, &device, Arc::clone(&answers)) {
             Ok(share) => share,
-            Err(_) => {
+            Err(why) => {
                 own.dropped.store(true, Ordering::Release);
-                return Err(EndpointError::Refused);
+                return Err(EndpointError::Refused(format!(
+                    "Windows MIDI Services didn't open the virtual device's own side: {why}"
+                )));
             }
         };
         // The client side comes about a fifth of a second after the device
@@ -230,13 +238,13 @@ fn own_insert(own: &Arc<Own>) {
 }
 
 /// Returns the service's configuration of the virtual device that `info`
-/// declares, or `None` if the API can't make one.
+/// declares, or the part of it that the API didn't make.
 ///
 /// The device declares the MIDI 2.0 Protocol alone and no jitter-reduction
 /// timestamps, its blocks are static, and the service makes MIDI 1.0 ports
 /// for it, which apps on WinMM open.
-fn configuration(info: &EndpointInfo) -> Option<MidiVirtualDeviceCreationConfig> {
-    let declared = MidiDeclaredEndpointInfo::new().ok()?;
+fn configuration(info: &EndpointInfo) -> Result<MidiVirtualDeviceCreationConfig, &'static str> {
+    let declared = MidiDeclaredEndpointInfo::new().map_err(|_| "the declared endpoint info")?;
     declared.SetName(&info.name);
     declared.SetProductInstanceId(&info.product_instance_id);
     declared.SetSupportsMidi10Protocol(false);
@@ -246,7 +254,7 @@ fn configuration(info: &EndpointInfo) -> Option<MidiVirtualDeviceCreationConfig>
     declared.SetHasStaticFunctionBlocks(true);
     declared.SetSpecificationVersionMajor(1);
     declared.SetSpecificationVersionMinor(1);
-    let identity = MidiDeclaredDeviceIdentity::new().ok()?;
+    let identity = MidiDeclaredDeviceIdentity::new().map_err(|_| "the device identity")?;
     let [m1, m2, m3] = info.identity.manufacturer;
     identity.SetSystemExclusiveId(m1, m2, m3);
     let seven = |value: u16| ((value & 0x7F) as u8, (value >> 7 & 0x7F) as u8);
@@ -258,12 +266,14 @@ fn configuration(info: &EndpointInfo) -> Option<MidiVirtualDeviceCreationConfig>
     identity.SetSoftwareRevisionLevel(r1, r2, r3, r4);
     let config =
         MidiVirtualDeviceCreationConfig::CreateInstance(&info.name, &info.name, "", &declared)
-            .ok()?;
+            .map_err(|_| "the configuration")?;
     config.SetDeclaredDeviceIdentity(&identity);
     config.SetCreateOnlyUmpEndpoints(false);
-    let blocks = config.FunctionBlocks()?;
+    let blocks = config
+        .FunctionBlocks()
+        .ok_or("the list of function blocks")?;
     for (number, block) in (0_u8..).zip(&info.blocks) {
-        let made = MidiFunctionBlock::new().ok()?;
+        let made = MidiFunctionBlock::new().map_err(|_| "a function block")?;
         made.SetNumber(number);
         made.SetName(&block.name);
         made.SetIsActive(true);
@@ -284,13 +294,14 @@ fn configuration(info: &EndpointInfo) -> Option<MidiVirtualDeviceCreationConfig>
         made.SetDirection(direction);
         made.SetUIHint(hint);
         made.SetRepresentsMidi10Connection(MidiFunctionBlockRepresentsMidi10Connection::Not10);
-        made.SetFirstGroup(&MidiGroup::CreateInstance(block.first_group).ok()?);
+        let group = MidiGroup::CreateInstance(block.first_group).map_err(|_| "a group")?;
+        made.SetFirstGroup(&group);
         made.SetGroupCount(block.groups);
         made.SetMidiCIMessageVersionFormat(block.midi_ci_version);
         made.SetMaxSystemExclusive8Streams(0);
-        blocks.Append(&made).ok()?;
+        blocks.Append(&made).map_err(|_| "a function block")?;
     }
-    Some(config)
+    Ok(config)
 }
 
 /// What the device side's handler replies with, and the connection that it

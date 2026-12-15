@@ -10181,6 +10181,12 @@ fails if another app hears two replies to one discovery.
 Open: on macOS, the app checks only its own endpoints for a product instance
 id that is taken, so two copies of the app declare the same id there.
 
+Open: on CI's macOS 15 runner, CoreMIDI refused the endpoint in every unit
+test, which libtest runs on threads of its own, while Apple asks for every
+call to the endpoint on the main thread. A test binary without libtest's
+harness makes the endpoint on the main thread and on another thread, with
+CoreMIDI's reason for each refusal, to find whether the thread is the cause.
+
 Open: two copies of the app that start at the same moment on Windows can both
 find an id free. The service then refuses the second, and that process makes
 no virtual device until it restarts.
@@ -10230,6 +10236,11 @@ To confirm, the choices made in the implementation beyond the owners':
   interface, which needs the dev host to send replies to devices first
 - no endpoint on Linux yet, where ALSA's sequencer makes UMP endpoints from
   kernel 6.5 and alsa-lib 1.2.10 on
+- `EndpointError::Refused` carrying a sentence that names the step that the
+  system refused and its reason, such as an `NSError`'s description, code and
+  domain, which the app prints in its line. The alternatives were a struct
+  with the step and the system's code apart, which a program could match on,
+  and an enum of the steps, which differ from one system to another
 
 **Alternatives.** The endpoint could have been an API apart from `Inputs` and
 `Outputs`, with its own reader and writer, but then the app's routes, slots

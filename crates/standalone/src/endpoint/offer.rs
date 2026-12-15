@@ -136,7 +136,7 @@ impl Offer {
                 line
             }
             Err(why) => {
-                self.retry = may_pass(why).then(|| (now + wait, (wait * 2).min(LONGEST_WAIT)));
+                self.retry = may_pass(&why).then(|| (now + wait, (wait * 2).min(LONGEST_WAIT)));
                 format!("{}: offers no MIDI 2.0 endpoint, because {why}", self.name)
             }
         };
@@ -185,11 +185,11 @@ pub(super) fn each_copy<T>(
 /// Returns whether the endpoint may be made later after it failed for
 /// `why`, as when the MIDI service hasn't started yet, or another copy of
 /// the app ends.
-pub(super) fn may_pass(why: EndpointError) -> bool {
+pub(super) fn may_pass(why: &EndpointError) -> bool {
     use hapto_midi_devices::ApiError;
     match why {
         EndpointError::Api(api) => matches!(api, ApiError::ServiceOff | ApiError::TimedOut),
-        EndpointError::Taken | EndpointError::Refused => true,
+        EndpointError::Taken | EndpointError::Refused(_) => true,
         _ => false,
     }
 }

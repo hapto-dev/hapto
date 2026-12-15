@@ -201,9 +201,12 @@ fn each_copys_id_is_tried_while_one_is_taken_and_the_authors_alone() {
     let mut count = 0;
     let refused = each_copy(&info, false, |_| -> Result<(), _> {
         count += 1;
-        Err(EndpointError::Refused)
+        Err(EndpointError::Refused("no".to_owned()))
     });
-    assert_eq!((refused, count), (Err(EndpointError::Refused), 1));
+    assert_eq!(
+        (refused, count),
+        (Err(EndpointError::Refused("no".to_owned())), 1)
+    );
     let mut count = 0;
     let taken = each_copy(&info, true, |_| -> Result<(), _> {
         count += 1;
@@ -229,11 +232,11 @@ fn a_failure_that_may_pass_is_tried_again_and_one_that_cant_is_not() {
 
     for why in [
         EndpointError::Taken,
-        EndpointError::Refused,
+        EndpointError::Refused("no".to_owned()),
         EndpointError::Api(ApiError::ServiceOff),
         EndpointError::Api(ApiError::TimedOut),
     ] {
-        assert!(may_pass(why), "{why:?}");
+        assert!(may_pass(&why), "{why:?}");
     }
     for why in [
         EndpointError::NotOnThisSystem,
@@ -243,7 +246,7 @@ fn a_failure_that_may_pass_is_tried_again_and_one_that_cant_is_not() {
         EndpointError::Name,
         EndpointError::Blocks,
     ] {
-        assert!(!may_pass(why), "{why:?}");
+        assert!(!may_pass(&why), "{why:?}");
     }
 }
 

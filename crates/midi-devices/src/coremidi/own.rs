@@ -20,16 +20,16 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use block2::RcBlock;
-use objc2::AllocAnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::AnyClass;
+use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_core_midi::{
     MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel, MIDIEventList,
     MIDIProtocolID, MIDIReceivedEventList, MIDITimeStamp, MIDIUMPFunctionBlockDirection,
     MIDIUMPFunctionBlockMIDI1Info, MIDIUMPFunctionBlockUIHint, MIDIUMPMutableEndpoint,
     MIDIUMPMutableFunctionBlock,
 };
-use objc2_foundation::{NSArray, NSString};
+use objc2_foundation::{NSArray, NSError, NSString};
 
 use hapto_ump::Packets;
 
@@ -191,7 +191,8 @@ impl Endpoint {
         }
         // The app's client comes first, as for a list, so CoreMIDI's
         // notifications reach its thread.
-        client::get().map_err(|_| EndpointError::Refused)?;
+        client::get()
+            .map_err(|why| refused(&format!("made no client for the app: {why}"), None))?;
         let key = info.product_instance_id.clone();
         if own()
             .iter()
@@ -293,22 +294,48 @@ fn made(
             RcBlock::as_ptr(receive),
         )
     }
-    .ok_or(EndpointError::Refused)?;
-    let blocks = info
-        .blocks
-        .iter()
-        .map(function_block)
-        .collect::<Option<Vec<_>>>()
-        .ok_or(EndpointError::Refused)?;
+    .ok_or_else(|| refused("made no UMP endpoint: its initializer returned nil", None))?;
+    let mut blocks = Vec::with_capacity(info.blocks.len());
+    for (number, block) in info.blocks.iter().enumerate() {
+        let made = function_block(block).ok_or_else(|| {
+            let what = format!(
+                "made no function block {number}, {:?}: its initializer returned nil",
+                block.name
+            );
+            refused(&what, None)
+        })?;
+        blocks.push(made);
+    }
     if !blocks.is_empty() {
         let blocks = NSArray::from_retained_slice(&blocks);
         // SAFETY: the endpoint isn't on yet, as registering asks.
         unsafe { endpoint.registerFunctionBlocks_markAsStatic_error(&blocks, true) }
-            .map_err(|_| EndpointError::Refused)?;
+            .map_err(|error| refused("didn't register the function blocks", Some(&error)))?;
     }
     // SAFETY: the endpoint and its blocks are whole.
-    unsafe { endpoint.setEnabled_error(true) }.map_err(|_| EndpointError::Refused)?;
+    unsafe { endpoint.setEnabled_error(true) }
+        .map_err(|error| refused("didn't turn the endpoint on", Some(&error)))?;
     Ok(endpoint)
+}
+
+/// Returns the refusal of CoreMIDI's step `what`, with `error`'s
+/// description, domain and code when CoreMIDI gave one, and a note when the
+/// step ran off the main thread, where Apple asks for every call to the
+/// endpoint to be made.
+fn refused(what: &str, error: Option<&NSError>) -> EndpointError {
+    let mut why = format!("CoreMIDI {what}");
+    if let Some(error) = error {
+        why.push_str(&format!(
+            " ({}, error {} in {})",
+            error.localizedDescription(),
+            error.code(),
+            error.domain()
+        ));
+    }
+    if MainThreadMarker::new().is_none() {
+        why.push_str(", off the main thread, where Apple asks for it to be made");
+    }
+    EndpointError::Refused(why)
 }
 
 /// Returns CoreMIDI's function block for `block`, on, with no SysEx8 stream,

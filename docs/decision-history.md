@@ -3959,6 +3959,12 @@ Building it found that the endpoint couldn't say that the service had removed
 it until the app had seen it listed, so a new endpoint waits up to two seconds
 for the list to hold its client side.
 
+CI's first full run on macOS 15 had CoreMIDI refuse the endpoint in each of
+its five unit tests, and the error didn't say which step refused it. The
+error now names the step and carries CoreMIDI's reason, a choice to confirm,
+and a test binary without libtest's harness makes the endpoint on the main
+thread, as Apple asks, to tell whether libtest's threads are the cause.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

@@ -303,8 +303,8 @@ fn a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused_first() 
     // A device that another app made, which only the service's list holds,
     // stands in for a second copy of the app.
     let detected = detect().expect("this PC can use Windows MIDI Services");
-    let config =
-        super::configuration(&info("Hapto Own Other", "hapto-own-other")).expect("a configuration");
+    let config = super::configuration(&info("Hapto Own Other", "hapto-own-other"))
+        .unwrap_or_else(|part| panic!("the API made no {part}"));
     let device = detected
         .create_virtual_device(&config)
         .expect("the service makes the other app's device");

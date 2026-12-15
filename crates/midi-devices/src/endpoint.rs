@@ -242,8 +242,15 @@ pub enum BlockDirection {
 ///
 /// let info = EndpointInfo::new("", "x", Identity::default());
 /// assert_eq!(VirtualEndpoint::new(info).err(), Some(EndpointError::Name));
+///
+/// // A refusal says which step failed and the system's reason, for a line.
+/// let refused = EndpointError::Refused("CoreMIDI didn't turn the endpoint on".to_owned());
+/// assert_eq!(
+///     refused.to_string(),
+///     "the system refused the MIDI endpoint: CoreMIDI didn't turn the endpoint on"
+/// );
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EndpointError {
     /// The crate makes no endpoint on this system, such as Linux.
@@ -266,8 +273,10 @@ pub enum EndpointError {
     Blocks,
     /// Another endpoint on the computer has the product instance id.
     Taken,
-    /// The system refused the endpoint and gave no reason.
-    Refused,
+    /// The system refused the endpoint. The text says which step it refused
+    /// and the reason it gave, if it gave one, such as an `NSError`'s
+    /// description, domain and code on macOS.
+    Refused(String),
 }
 
 impl fmt::Display for EndpointError {
@@ -300,7 +309,7 @@ impl fmt::Display for EndpointError {
             EndpointError::Taken => {
                 f.write_str("another MIDI endpoint on the computer has the product instance id")
             }
-            EndpointError::Refused => f.write_str("the system refused the MIDI endpoint"),
+            EndpointError::Refused(why) => write!(f, "the system refused the MIDI endpoint: {why}"),
         }
     }
 }

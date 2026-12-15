@@ -56,9 +56,10 @@ fn info(name: &str, id: &str) -> EndpointInfo {
         ))
 }
 
-/// Makes the endpoint that `info` declares, which macOS 15 and later do.
+/// Makes the endpoint that `info` declares, which macOS 15 and later do, and
+/// panics with the whole reason if CoreMIDI refuses it.
 fn made(info: EndpointInfo) -> VirtualEndpoint {
-    VirtualEndpoint::new(info).expect("macOS 15 makes the endpoint")
+    VirtualEndpoint::new(info).unwrap_or_else(|why| panic!("macOS 15 makes the endpoint: {why}"))
 }
 
 /// Another app on the endpoint: a port that reads its source, and one that
