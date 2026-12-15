@@ -68,6 +68,15 @@ pub(super) struct Shared {
     answer: Mutex<Outgoing>,
 }
 
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared")
+            .field("key", &self.key)
+            .field("dropped", &self.is_dropped())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Shared {
     /// Reads one packet of a list that another app sent, `words` stamped
     /// `stamp`: replies to each UMP Stream message, and hands the rest to

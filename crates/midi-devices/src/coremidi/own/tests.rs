@@ -11,7 +11,10 @@
 //! - notes sent to the endpoint reach the app's input, with no UMP Stream
 //!   message among them, and what the app sends reaches the other app as
 //!   MIDI 2.0 on its group;
-//! - a second endpoint with a product instance id that one has is refused.
+//! - a second endpoint with a product instance id that one has is refused;
+//! - a second input on the endpoint is refused, and the first still reads;
+//! - once the endpoint drops, an output open on it closes at its tick, its
+//!   devices don't open, and a send on it finds it gone.
 
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -29,7 +32,7 @@ use crate::backend_tests::read_until;
 use crate::endpoint::stream::Replies;
 use crate::{
     BlockDirection, Direction, EndpointError, EndpointInfo, FunctionBlock, Identity, Instant,
-    VirtualEndpoint, inputs, outputs,
+    OpenError, VirtualEndpoint, inputs, outputs,
 };
 
 /// Returns an endpoint named `name` whose product instance id is `id`, with a
@@ -226,4 +229,36 @@ fn a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused() {
         Some(EndpointError::Taken)
     );
     let _second = made(info("Hapto Own Twice", "hapto-own-twice-2"));
+}
+
+#[test]
+fn a_second_input_on_the_endpoint_is_refused_and_the_first_still_reads() {
+    let endpoint = made(info("Hapto Own One Input", "hapto-own-one-input"));
+    let (mut first, mut reader) = inputs(1024);
+    first.open(endpoint.input()).expect("the first input opens");
+    let (mut second, _other) = inputs(1024);
+    assert_eq!(second.open(endpoint.input()), Err(OpenError::InUse));
+    let peer = Peer::new(&endpoint);
+    let note = [0x4090_3C00, 0xC800_0000];
+    peer.send(&note);
+    let read = read_until(&mut reader, |read| !read.is_empty());
+    assert_eq!(read[0].words[..2], note, "{read:?}");
+}
+
+#[test]
+fn once_the_endpoint_drops_its_devices_dont_open_and_a_send_finds_it_gone() {
+    let endpoint = made(info("Hapto Own Dropped", "hapto-own-dropped"));
+    let (input, output) = (endpoint.input().clone(), endpoint.output().clone());
+    let shared = super::find(output.id()).expect("the endpoint is the app's own");
+    let (mut outs, _writer) = outputs(1024);
+    outs.open(&output).expect("the output opens");
+    drop(endpoint);
+    // An output open on it closes at the next tick.
+    wait_until("the output to close", || outs.tick() == [output.clone()]);
+    let (mut ins, _reader) = inputs(1024);
+    assert_eq!(ins.open(&input), Err(OpenError::Gone));
+    assert_eq!(outs.open(&output), Err(OpenError::Gone));
+    let mut list = Outgoing::new(Protocol::Midi2);
+    list.push(0, &[0x4090_3C00, 0xC800_0000]);
+    assert_eq!(shared.send(&list), Err(OpenError::Gone));
 }

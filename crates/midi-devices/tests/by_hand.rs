@@ -703,14 +703,20 @@ fn another_apps_endpoint_declares_itself_and_lists_its_profiles() {
     let send = |writer: &mut hapto_midi_devices::OutputsWriter, events: &[Event]| {
         writer.write(Instant::now(), 48_000.0, events);
     };
-    // Every notification of an Endpoint Discovery and of every block.
-    send(
-        &mut writer,
-        &[
-            Event::new(0, [0xF000_0101, 0x1F, 0, 0]),
-            Event::new(0, [0xF010_FF03, 0, 0, 0]),
-        ],
-    );
+    // Every notification of an Endpoint Discovery and of every block. The
+    // crate's outputs send MIDI 1.0 on macOS, which carries no UMP Stream
+    // message, so they go out there through a MIDI 2.0 port of the test's
+    // own.
+    let discoveries = [[0xF000_0101, 0x1F, 0, 0], [0xF010_FF03, 0, 0, 0]];
+    #[cfg(target_os = "macos")]
+    {
+        let ump = ump_out::UmpOut::to(&name);
+        for words in discoveries {
+            ump.send(&words);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    send(&mut writer, &discoveries.map(|words| Event::new(0, words)));
     let stream: Vec<String> = read_for(&mut reader, Duration::from_secs(1))
         .into_iter()
         .filter_map(|(_, event)| stream_line(event.words))
@@ -784,4 +790,114 @@ fn another_apps_endpoint_declares_itself_and_lists_its_profiles() {
         }
     }
     assert!(profiles > 0, "{name} lists a profile");
+}
+
+/// A MIDI 2.0 output of the test's own on CoreMIDI, which sends UMP as it
+/// is, UMP Stream messages included.
+#[cfg(target_os = "macos")]
+#[allow(
+    unsafe_code,
+    reason = "CoreMIDI's C API, whose every call is unsafe, for what the crate's outputs don't send on macOS"
+)]
+mod ump_out {
+    use std::ptr::{self, NonNull};
+
+    use objc2_core_foundation::{CFRetained, CFString};
+    use objc2_core_midi::{
+        MIDIClientCreateWithBlock, MIDIClientRef, MIDIEndpointRef, MIDIGetDestination,
+        MIDIGetNumberOfDestinations, MIDIObjectGetStringProperty, MIDIOutputPortCreate,
+        MIDIPortRef, MIDIProtocolID, MIDISendEventList, kMIDIPropertyDisplayName,
+        kMIDIPropertyName,
+    };
+
+    /// A port of a client of the test's own, and the destination that it
+    /// sends to.
+    pub(super) struct UmpOut {
+        port: MIDIPortRef,
+        destination: MIDIEndpointRef,
+    }
+
+    impl UmpOut {
+        /// Returns an output to the destination named `name`. The crate's
+        /// own client must come first, as the test's list makes it.
+        pub(super) fn to(name: &str) -> UmpOut {
+            let mut client: MIDIClientRef = 0;
+            // SAFETY: the name lives through the call, no block is given, and
+            // `client` is a place for the result.
+            let status = unsafe {
+                MIDIClientCreateWithBlock(
+                    &CFString::from_str("Hapto by-hand initiator"),
+                    NonNull::from(&mut client),
+                    ptr::null_mut(),
+                )
+            };
+            assert_eq!(status, 0, "a CoreMIDI client");
+            let mut port: MIDIPortRef = 0;
+            // SAFETY: the client is the test's own, the name lives through
+            // the call, and `port` is a place for the result.
+            let status = unsafe {
+                MIDIOutputPortCreate(
+                    client,
+                    &CFString::from_str("UMP out"),
+                    NonNull::from(&mut port),
+                )
+            };
+            assert_eq!(status, 0, "a CoreMIDI output port");
+            // SAFETY: the call takes nothing.
+            let count = unsafe { MIDIGetNumberOfDestinations() };
+            let destination = (0..count)
+                // SAFETY: the call takes an index, and one whose destination
+                // went since the count returns 0.
+                .map(|index| unsafe { MIDIGetDestination(index) })
+                .find(|&destination| named(destination).iter().any(|named| named == name))
+                .unwrap_or_else(|| panic!("CoreMIDI lists no destination named {name}"));
+            UmpOut { port, destination }
+        }
+
+        /// Sends `words`, one whole message, now, in a MIDI 2.0 list.
+        pub(super) fn send(&self, words: &[u32]) {
+            // The list's protocol and its one packet, whose stamp of two
+            // words is 0, which is now, and its count of words.
+            let mut list = vec![
+                MIDIProtocolID::Protocol_2_0.0.cast_unsigned(),
+                1,
+                0,
+                0,
+                u32::try_from(words.len()).expect("a short message"),
+            ];
+            list.extend_from_slice(words);
+            // SAFETY: the list is whole, laid out as CoreMIDI's packed list
+            // of four-byte words, and lives through the call, which reads it
+            // and keeps no pointer to it.
+            let status = unsafe {
+                MIDISendEventList(
+                    self.port,
+                    self.destination,
+                    NonNull::from(&mut list[0]).cast(),
+                )
+            };
+            assert_eq!(status, 0, "CoreMIDI sends the message");
+        }
+    }
+
+    /// Returns the display name and the name of `endpoint`, as far as
+    /// CoreMIDI has them.
+    fn named(endpoint: MIDIEndpointRef) -> Vec<String> {
+        // SAFETY: CoreMIDI defines both keys, which never change.
+        let keys = unsafe { [kMIDIPropertyDisplayName, kMIDIPropertyName] };
+        keys.into_iter()
+            .filter_map(|key| {
+                let mut value: *const CFString = ptr::null();
+                // SAFETY: the key is CoreMIDI's, and `value` is a place for
+                // the result, which lives through the call.
+                let status = unsafe {
+                    MIDIObjectGetStringProperty(endpoint, key, NonNull::from(&mut value))
+                };
+                let value = NonNull::new(value.cast_mut()).filter(|_| status == 0)?;
+                // SAFETY: CoreMIDI returns a string that the caller owns, which
+                // `CFRetained` releases when it drops.
+                Some(unsafe { CFRetained::from_raw(value) }.to_string())
+            })
+            .collect()
+    }
 }

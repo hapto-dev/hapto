@@ -10166,7 +10166,7 @@ was, so the example gain has no new code.
 Built so far: the endpoint on Windows MIDI Services, which the test guest runs
 through `scripts/run-midi-services-tests.sh`, a MIDI-CI Discovery and a
 Profile Inquiry through it to a plugin's responder among them, and on CoreMIDI,
-which only CI's macOS runner runs. The MIDI probe offers one.
+whose tests pass on a Mac with macOS 26.3. The MIDI probe offers one.
 
 Open: the plugin's Reply to Discovery names no function block (D24), though
 the endpoint declares one. MIDI-CI asks a device with function blocks to name
@@ -10182,10 +10182,12 @@ Open: on macOS, the app checks only its own endpoints for a product instance
 id that is taken, so two copies of the app declare the same id there.
 
 Open: on CI's macOS 15 runner, CoreMIDI refused the endpoint in every unit
-test, which libtest runs on threads of its own, while Apple asks for every
-call to the endpoint on the main thread. A test binary without libtest's
-harness makes the endpoint on the main thread and on another thread, with
-CoreMIDI's reason for each refusal, to find whether the thread is the cause.
+test, while on macOS 26.3 it makes it on any thread. The error now carries
+CoreMIDI's reason, which a run on macOS 15 has yet to show.
+
+Open: whether releasing an endpoint that is on removes it from other apps'
+lists without the call that turns it off first. The test binary without
+libtest's harness prints what it finds.
 
 Open: two copies of the app that start at the same moment on Windows can both
 find an id free. The service then refuses the second, and that process makes

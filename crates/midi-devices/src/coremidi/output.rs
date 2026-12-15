@@ -49,9 +49,17 @@ pub(crate) struct Output {
     worker: Worker<Consumer>,
     /// Set once a send found the destination gone.
     left: Arc<AtomicBool>,
-    /// The device's destination, or `None` for the app's own endpoint, which
-    /// sets `left` when it is dropped.
-    presence: Option<Presence>,
+    /// Where the output sends, which says when it has left.
+    watched: Watched,
+}
+
+/// What says that an output's device has left.
+#[derive(Debug)]
+enum Watched {
+    /// A device's destination, which leaves CoreMIDI's list.
+    Device(Presence),
+    /// One of the app's own endpoints, which is dropped.
+    Own(Arc<Shared>),
 }
 
 impl Output {
@@ -67,8 +75,8 @@ impl Output {
         signal: Arc<Signal>,
     ) -> Result<Output, (OpenError, Option<Consumer>)> {
         let left = Arc::new(AtomicBool::new(false));
-        let (target, presence) = if let Some(shared) = own::find(device.id()) {
-            (Target::Own(shared), None)
+        let (target, watched) = if let Some(shared) = own::find(device.id()) {
+            (Target::Own(Arc::clone(&shared)), Watched::Own(shared))
         } else {
             let Some(presence) = Presence::find(Direction::Output, device.id()) else {
                 return Err((OpenError::Gone, Some(consumer)));
@@ -77,7 +85,10 @@ impl Output {
                 Ok(port) => port,
                 Err(why) => return Err((why, Some(consumer))),
             };
-            (Target::Port(port, presence.endpoint()), Some(presence))
+            (
+                Target::Port(port, presence.endpoint()),
+                Watched::Device(presence),
+            )
         };
         let sender = Sender::new(Line::new(target), Arc::clone(&left));
         let stop = Stop::default();
@@ -90,7 +101,7 @@ impl Output {
         .map(|worker| Output {
             worker,
             left,
-            presence,
+            watched,
         })
         .ok_or((OpenError::NoMemory, None))
     }
@@ -98,7 +109,11 @@ impl Output {
     /// Returns whether the device left while open, or the app's own
     /// endpoint was dropped.
     pub(crate) fn has_left(&self) -> bool {
-        self.left.load(Ordering::Acquire) || self.presence.as_ref().is_some_and(Presence::has_left)
+        self.left.load(Ordering::Acquire)
+            || match &self.watched {
+                Watched::Device(presence) => presence.has_left(),
+                Watched::Own(shared) => shared.is_dropped(),
+            }
     }
 
     /// Closes the device, dropping what it hadn't sent, and returns its

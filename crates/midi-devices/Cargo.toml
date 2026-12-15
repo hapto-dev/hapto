@@ -75,6 +75,12 @@ loom.workspace = true
 [dev-dependencies]
 hapto-testkit.workspace = true
 
+# What CoreMIDI lists to other apps, which the tests of the app's own endpoint
+# read, and the main thread's run loop, which they run while they wait.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-foundation = { workspace = true, features = ["CFDate", "CFRunLoop"] }
+objc2-core-midi = { workspace = true, features = ["MIDIUMPEndpointManager"] }
+
 # The app's own endpoint made on the main thread, which CoreMIDI asks for and
 # libtest's threads aren't, so this test runs without the harness.
 [[test]]
