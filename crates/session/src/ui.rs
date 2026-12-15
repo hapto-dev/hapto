@@ -494,15 +494,7 @@ impl SessionUi {
         if ui.passing.get() {
             return;
         }
-        let held_up = |entry: &Rc<Entry>| entry.status.get() == Status::HeldUp;
-        if ui.entries.borrow().iter().any(held_up) {
-            // Participant code may register or end registrations meanwhile.
-            let entries = ui.entries.borrow().clone();
-            for entry in entries.iter().filter(|entry| held_up(entry)) {
-                // A capture a tick makes is contained.
-                let _ = catch_unwind(AssertUnwindSafe(|| ui.capture(entry)));
-            }
-        }
+        self.capture_held_up();
         let covers = {
             let mut state = ui.shared.lock();
             if !std::mem::take(&mut state.owed) {
@@ -524,6 +516,32 @@ impl SessionUi {
         if finished {
             ui.shared.clock.completed();
             ui.covered.set(covers);
+        }
+    }
+
+    /// Captures each participant that its own code held when a capture came,
+    /// as [`tick`](Self::tick) does before its apply pass, and applies
+    /// nothing. From inside a participant's apply, or the capture that
+    /// follows it, it does nothing.
+    ///
+    /// Plumbing for a preset's load or save, which reads the sections as
+    /// they are now, not as the last tick left them.
+    ///
+    /// Thread: UI.
+    #[doc(hidden)]
+    pub fn capture_held_up(&self) {
+        let ui = &self.state;
+        if ui.passing.get() {
+            return;
+        }
+        let held_up = |entry: &Rc<Entry>| entry.status.get() == Status::HeldUp;
+        if ui.entries.borrow().iter().any(held_up) {
+            // Participant code may register or end registrations meanwhile.
+            let entries = ui.entries.borrow().clone();
+            for entry in entries.iter().filter(|entry| held_up(entry)) {
+                // A capture a tick makes is contained.
+                let _ = catch_unwind(AssertUnwindSafe(|| ui.capture(entry)));
+            }
         }
     }
 

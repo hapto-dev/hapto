@@ -570,7 +570,13 @@ impl SavedState {
         );
         block.push_str(&parameters.join(","));
         block.push('}');
-        let extra = self.session.save();
+        let mut extra = self.session.save();
+        if self.marks.is_on() {
+            // The mark as it is now: a save of the user's preset sets it
+            // before the session's next capture, and a pending restore holds
+            // the mark that its load set.
+            put_preset_section(&mut extra, self.marks.get().section());
+        }
         // What a load would count for `extra`: its text, or the `{` of an
         // empty one.
         let extra_bytes = extra.as_ref().map_or(1, json_bytes);
@@ -658,7 +664,7 @@ impl SavedState {
         let bytes = trimmed(bytes)?;
         let mut last = self.last();
         let (root, versions) = self.read(bytes)?;
-        self.assign(&mut last, root, versions)
+        self.assign(&mut last, root, versions, false)
     }
 
     /// Returns the block in `bytes` as a JSON object, upgraded by the
@@ -684,12 +690,14 @@ impl SavedState {
     /// Loads the block `root`, which [`read`](Self::read) returned with
     /// `versions`, with `last` locked: every declared parameter, the entries
     /// of the parameters made at run time, the session's sections, and the
-    /// preset that the block names.
+    /// preset that the block names. `preset` says that the block is a
+    /// preset's, which the instance names.
     fn assign(
         &self,
         last: &mut LastLoad,
         mut root: Map<String, Json>,
         versions: Versions,
+        preset: bool,
     ) -> Result<(), LoadError> {
         let Some(Json::Object(mut parameters)) = root.remove("parameters") else {
             return Err(LoadError::BadParameters);
@@ -739,8 +747,24 @@ impl SavedState {
         // The sections and their budget under one lock, so no capture is
         // judged against the budget before this one.
         self.session.restore_within(extra, room);
-        self.marks.set(mark);
+        self.marks.assign(mark, preset);
         Ok(())
+    }
+}
+
+/// Puts `section` into the object `extra` as Hapto's own section, or takes
+/// it out for `null`, and leaves no empty object.
+fn put_preset_section(extra: &mut Option<Json>, section: Json) {
+    let Json::Object(object) = extra.get_or_insert_with(|| Json::Object(Map::new())) else {
+        return;
+    };
+    if section.is_null() {
+        object.remove(PRESET_SECTION);
+    } else {
+        object.insert(PRESET_SECTION.to_owned(), section);
+    }
+    if object.is_empty() {
+        *extra = None;
     }
 }
 

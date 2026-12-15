@@ -114,9 +114,10 @@ pub(super) struct State {
     /// carries, and its number, -1 for one of the user's own.
     pub(super) preset: String,
     pub(super) preset_number: i32,
-    /// How many presets had loaded when the host last set the present
-    /// preset. A preset that loads after it, from the page or MIDI, is the
-    /// present one instead.
+    /// How many times the instance had named a preset when the host last
+    /// set the present preset. After a preset that loads from the page or
+    /// MIDI, a save of the user's preset, or a rename of the current one,
+    /// the current preset is the present one instead.
     pub(super) named_at: u64,
     /// Whether the host renders offline, as it does for a bounce.
     pub(super) offline: bool,

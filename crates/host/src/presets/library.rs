@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use hapto_learn::SESSION_KEY as LEARN;
@@ -13,7 +13,15 @@ use serde_json::Value as Json;
 
 use super::files::{self, same_name};
 use super::{CurrentPreset, Mark, PresetError, PresetRef, Presets, SECTION, load_factory};
-use crate::{SavedState, data_folder};
+use crate::{LoadError, SavedState, data_folder};
+
+/// The captures that a tick takes of state that changed since the last one,
+/// which a preset's load or save takes first, so that it reads the state as
+/// it is now.
+pub(crate) trait Pending {
+    /// Captures what changed since the last tick, and applies nothing.
+    fn capture_pending(&self);
+}
 
 /// The presets of one instance of a plugin: its factory presets, the user's
 /// own in a folder, and the preset that it loaded last.
@@ -29,7 +37,9 @@ use crate::{SavedState, data_folder};
 ///   it starts. The library reads it again after each change that it makes.
 /// - **Loading.** A preset loads as a host's block does, through the plugin's
 ///   migration, and keeps the state that [`Presets::keeping`] says. The
-///   parameters change at once, and the sections at the next tick.
+///   parameters change at once, and the sections at the next tick. A load
+///   or a save first takes what changed since the last tick, as the tick
+///   would, so it keeps or saves a value set just before it.
 /// - **The current preset.** The preset loaded last, whether it is modified,
 ///   and the program that a host's list shows go into the saved block, in a
 ///   section of Hapto's own, so a project shows them again when it opens. A
@@ -97,6 +107,9 @@ struct Library {
     /// The registration of Hapto's own section, for a plugin with presets,
     /// and its participant, which the registration holds weakly.
     registration: Option<(Registration, Rc<RefCell<Marked>>)>,
+    /// What the parts' tick would capture, which a load or a save takes
+    /// first.
+    pending: Weak<dyn Pending>,
     /// Set by the section's apply, so the next tick takes a new baseline.
     rebase: Rc<Cell<bool>>,
     /// What the current preset's load left, which a tick compares with.
@@ -118,6 +131,9 @@ struct Baseline {
     values: Vec<(ParamId, f32)>,
     /// The session's count of changes to the sections that it doesn't keep.
     sections: u64,
+    /// The marks' count of loads when it was taken. A load on another
+    /// thread since then makes it stale.
+    loads: u64,
 }
 
 /// Hapto's own section: the marks of the saved state, captured and applied.
@@ -153,15 +169,18 @@ impl std::fmt::Debug for PresetLibrary {
 impl PresetLibrary {
     /// Returns the library of the plugin whose id is `id` and whose presets
     /// are `presets`, over its saved state, and registers Hapto's own section
-    /// with `session` for a plugin with presets.
+    /// with `session` for a plugin with presets. A load or a save runs
+    /// `pending` first.
     pub(crate) fn new(
         presets: Presets,
         id: &'static str,
         saved: &Arc<SavedState>,
         session: &SessionUi,
+        pending: Weak<dyn Pending>,
     ) -> PresetLibrary {
         let rebase = Rc::new(Cell::new(false));
         let registration = presets.is_on().then(|| {
+            saved.marks().turn_on();
             let marked = Rc::new(RefCell::new(Marked {
                 saved: Arc::clone(saved),
                 rebase: Rc::clone(&rebase),
@@ -182,6 +201,7 @@ impl PresetLibrary {
                 folder: RefCell::new(None),
                 user: RefCell::new(Vec::new()),
                 registration,
+                pending,
                 rebase,
                 baseline: RefCell::new(None),
                 kept_sections: [LEARN, SECTION]
@@ -282,6 +302,7 @@ impl PresetLibrary {
     /// presets.
     pub fn load(&self, preset: &PresetRef) -> Result<(), PresetError> {
         self.require()?;
+        self.capture_pending();
         let presets = self.inner.presets;
         let saved = &self.inner.saved;
         let (loaded, preset) = match preset {
@@ -295,10 +316,12 @@ impl PresetLibrary {
                 let found = self.find(&folder, name)?;
                 let bytes = std::fs::read(files::path(&folder, &found))?;
                 let preset = PresetRef::User(found);
+                let now = saved.marks().get();
                 let mark = Mark {
                     current: Some(preset.clone()),
                     modified: false,
-                    program: saved.marks().get().program,
+                    program: now.program,
+                    rest: now.rest,
                 };
                 (
                     Some(saved.load_preset(&bytes, presets.keeps(), mark)),
@@ -316,6 +339,18 @@ impl PresetLibrary {
         }
     }
 
+    /// Loads the factory preset at `index`, as a host's program list or MIDI
+    /// Program Change chooses it, after what changed since the last tick is
+    /// captured. `None` when no preset is at `index`.
+    pub(crate) fn load_at(&self, index: usize) -> Option<Result<(), LoadError>> {
+        self.capture_pending();
+        let loaded = load_factory(&self.inner.saved, self.inner.presets, index);
+        if let Some(Ok(())) = loaded {
+            self.bump();
+        }
+        loaded
+    }
+
     /// Saves the state as the user's preset `name`, replacing one of the same
     /// name, whatever its case. It becomes the current preset, not modified.
     ///
@@ -327,6 +362,7 @@ impl PresetLibrary {
     pub fn save(&self, name: &str) -> Result<(), PresetError> {
         self.require()?;
         let name = files::checked(name)?;
+        self.capture_pending();
         let folder = self.folder()?;
         let names = files::list(&folder)?;
         let old = names.iter().find(|old| same_name(old, name));
@@ -389,7 +425,8 @@ impl PresetLibrary {
         let marks = self.inner.saved.marks();
         let loads = marks.loads();
         if self.inner.seen_loads.replace(loads) != loads {
-            // A preset loaded: its own baseline comes with its apply.
+            // A block loaded, a host's or a preset's: its own baseline comes
+            // with its apply.
             self.inner.baseline.borrow_mut().take();
         }
         let revision = marks.revision();
@@ -400,38 +437,42 @@ impl PresetLibrary {
             self.take_baseline();
             return;
         }
-        if !self.moved() {
+        let Some(loads) = self.moved() else {
             return;
-        }
+        };
         self.inner.baseline.borrow_mut().take();
-        let mut mark = marks.get();
-        mark.modified = true;
-        if marks.set(mark) {
+        // Not when a block loaded on another thread since the baseline,
+        // whose apply takes a new one.
+        if marks.modify(loads) {
             registration.changed();
             self.inner.seen_revision.set(marks.revision());
             self.bump();
         }
     }
 
-    /// Returns whether the state moved from the baseline, which a preset
-    /// that is current and not modified yet has.
-    fn moved(&self) -> bool {
+    /// Returns the marks' count of loads when the baseline was taken, if the
+    /// state moved from it. A preset that is current and not modified yet
+    /// has a baseline.
+    fn moved(&self) -> Option<u64> {
         let baseline = self.inner.baseline.borrow();
-        let Some(baseline) = baseline.as_ref() else {
-            return false;
-        };
+        let baseline = baseline.as_ref()?;
         let set = &self.inner.set;
-        baseline
+        let moved = baseline
             .values
             .iter()
             .any(|&(id, value)| set.value(id).to_bits() != value.to_bits())
-            || self.section_changes() != baseline.sections
+            || self.section_changes() != baseline.sections;
+        moved.then_some(baseline.loads)
     }
 
     /// Takes the state now as the current preset's baseline, if a preset is
     /// current and not modified.
     fn take_baseline(&self) {
-        let mark = self.inner.saved.marks().get();
+        let marks = self.inner.saved.marks();
+        // Counted first, so a load that lands while the values are read
+        // makes the baseline stale.
+        let loads = marks.loads();
+        let mark = marks.get();
         let baseline = (mark.current.is_some() && !mark.modified).then(|| {
             let set = &self.inner.set;
             let keeps = self.inner.presets.keeps();
@@ -443,6 +484,7 @@ impl PresetLibrary {
                     .map(|id| (id, set.value(id)))
                     .collect(),
                 sections: self.section_changes(),
+                loads,
             }
         });
         *self.inner.baseline.borrow_mut() = baseline;
@@ -457,16 +499,19 @@ impl PresetLibrary {
 
     /// Makes `preset` current, not modified, keeping the program.
     fn set_current(&self, preset: Option<PresetRef>) {
-        let marks = self.inner.saved.marks();
-        let mut mark = marks.get();
-        mark.current = preset;
-        mark.modified = false;
-        if marks.set(mark)
+        if self.inner.saved.marks().name(preset)
             && let Some((registration, _)) = &self.inner.registration
         {
             registration.changed();
         }
         self.bump();
+    }
+
+    /// Captures what changed since the last tick, as the tick would.
+    fn capture_pending(&self) {
+        if let Some(pending) = self.inner.pending.upgrade() {
+            pending.capture_pending();
+        }
     }
 
     /// Returns the block that a user's preset file holds: the state as a save

@@ -25,7 +25,7 @@ use crate::handle;
 use crate::handoff::Handoff;
 use crate::mailbox::{Mailbox, Panic, Returned};
 use crate::midi_sender::{MidiInbox, MidiSender};
-use crate::presets::{PresetLibrary, Presets};
+use crate::presets::{Pending, PresetLibrary, Presets};
 use crate::values::Values;
 use crate::{Event, Plugin, PluginInfo, SavedState, async_runtime};
 
@@ -208,15 +208,17 @@ struct Ticked {
 impl Ticked {
     /// Returns what the tick reaches over `session` and `saved`, with undo,
     /// learn and the saved values not yet made, and the library of the
-    /// `presets` of the plugin whose id is `id`.
+    /// `presets` of the plugin whose id is `id`. `this` is the [`Rc`] that
+    /// will hold it, whose pending captures the library takes.
     fn new(
         session: SessionUi,
         saved: Arc<SavedState>,
         presets: Presets,
         id: &'static str,
+        this: Weak<Ticked>,
     ) -> Ticked {
         Ticked {
-            presets: PresetLibrary::new(presets, id, &saved, &session),
+            presets: PresetLibrary::new(presets, id, &saved, &session, this),
             session,
             history: OnceCell::new(),
             learn: OnceCell::new(),
@@ -265,6 +267,22 @@ impl Ticked {
     }
 }
 
+impl Pending for Ticked {
+    /// Captures each participant that its own code held, each saved value
+    /// that moved, and the learned mappings of the parameters made at run
+    /// time, as the tick does. A saved value or learn that is borrowed,
+    /// because the call came from inside its code, waits for the tick.
+    fn capture_pending(&self) {
+        self.session.capture_held_up();
+        if let Ok(mut values) = self.values.try_borrow_mut() {
+            for value in values.iter_mut() {
+                value.sync();
+            }
+        }
+        self.capture_learned();
+    }
+}
+
 impl Parts {
     /// Returns the parameters and the parts of a `P`: its set, declared by
     /// `P::Params`, the session over it, and the saved state, which upgrades
@@ -294,12 +312,15 @@ impl Parts {
             saved: Arc::clone(&saved),
             // Both were made above, so each hands out its first handle.
             params: set.take_ui().expect("a new set's first UI handle"),
-            ticked: Rc::new(Ticked::new(
-                session.take_ui().expect("a new session's first UI handle"),
-                saved,
-                P::PRESETS,
-                P::INFO.id,
-            )),
+            ticked: Rc::new_cyclic(|ticked| {
+                Ticked::new(
+                    session.take_ui().expect("a new session's first UI handle"),
+                    saved,
+                    P::PRESETS,
+                    P::INFO.id,
+                    ticked.clone(),
+                )
+            }),
             set,
             info: P::INFO,
             mailbox: Arc::new(Mailbox::new::<P>()),
@@ -1131,6 +1152,12 @@ impl Driver {
         self.mailbox.handoffs().tick();
     }
 
+    /// Returns the plugin's presets, which the engine loads a host's
+    /// choice from.
+    pub(crate) fn presets(&self) -> &PresetLibrary {
+        &self.ticked.presets
+    }
+
     /// Returns a fresh audio side of learn for one activation, or `None`
     /// while learn is off.
     ///
@@ -1222,7 +1249,9 @@ mod tests {
         let session = session.take_ui().expect("a new session's first UI handle");
         let driver = Driver {
             set,
-            ticked: Rc::new(Ticked::new(session, saved, crate::Presets::NONE, "")),
+            ticked: Rc::new_cyclic(|ticked| {
+                Ticked::new(session, saved, crate::Presets::NONE, "", ticked.clone())
+            }),
             mailbox: Arc::new(Mailbox::new::<u32>()),
             midi_inbox: Arc::default(),
             heard: Rc::default(),

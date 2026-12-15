@@ -220,6 +220,9 @@ pub(crate) struct State {
     next_id: Id,
     /// The most bytes the `extra` object may take ([`Session::set_budget`]).
     budget: usize,
+    /// The changes that registrations that ended had counted, by key, so
+    /// [`Session::changes_except`] still counts them.
+    ended: Vec<(String, u64)>,
 }
 
 impl Default for State {
@@ -233,6 +236,7 @@ impl Default for State {
             owed: false,
             next_id: Id::default(),
             budget: MAX_STATE_BYTES,
+            ended: Vec::new(),
         }
     }
 }
@@ -385,9 +389,16 @@ impl State {
     /// save sees the section exactly once.
     pub(crate) fn end(&mut self, id: Id) {
         let index = self.claims.iter().position(|claim| claim.id == id);
-        if let Some(claim) = index.map(|index| self.claims.remove(index))
-            && let Some(section) = claim.saved.into_section()
-        {
+        let Some(claim) = index.map(|index| self.claims.remove(index)) else {
+            return;
+        };
+        if claim.changes > 0 {
+            match self.ended.iter_mut().find(|(key, _)| *key == claim.key) {
+                Some((_, changes)) => *changes = changes.wrapping_add(claim.changes),
+                None => self.ended.push((claim.key.clone(), claim.changes)),
+            }
+        }
+        if let Some(section) = claim.saved.into_section() {
             self.unclaimed.push((claim.key, section));
         }
     }
@@ -705,8 +716,8 @@ impl Session {
     /// section, as [`take_changed`](Self::take_changed) counts a change, for
     /// every registration whose key isn't in `keys`.
     ///
-    /// The count only goes up while the same registrations last. A
-    /// registration that ends takes its changes with it, so compare two
+    /// The count only goes up, since a registration that ends leaves its
+    /// changes in it, as its section stays saved. It wraps, so compare two
     /// counts for equality, not for order.
     ///
     /// Plumbing for an exporter, whose preset counts as modified once the
@@ -715,12 +726,18 @@ impl Session {
     /// Thread: any but audio.
     #[doc(hidden)]
     pub fn changes_except(&self, keys: &[&str]) -> u64 {
-        self.shared
-            .lock()
+        let state = self.shared.lock();
+        let live = state
             .claims
             .iter()
-            .filter(|claim| !keys.contains(&claim.key.as_str()))
-            .fold(0, |sum, claim| sum.wrapping_add(claim.changes))
+            .map(|claim| (claim.key.as_str(), claim.changes));
+        let ended = state
+            .ended
+            .iter()
+            .map(|(key, changes)| (key.as_str(), *changes));
+        live.chain(ended)
+            .filter(|(key, _)| !keys.contains(key))
+            .fold(0, |sum, (_, changes)| sum.wrapping_add(changes))
     }
 
     /// Sets the most bytes the `extra` object a save returns may take: a

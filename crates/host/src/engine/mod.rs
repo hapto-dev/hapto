@@ -448,8 +448,9 @@ pub(crate) struct Main<P: Plugin, H> {
     /// Inside a tick: a release from one of the host's callbacks then
     /// leaks the engine, since the tick is still using it.
     ticking: Cell<bool>,
-    /// How many presets had loaded when the host was last told of one.
-    preset_loads: Cell<u64>,
+    /// How many times the instance had named a preset when the host was
+    /// last told of one.
+    preset_names: Cell<u64>,
     /// What only the thread the plugin is bound to may hold; `None` for an
     /// engine bound to no thread.
     on_thread: Option<OnThread>,
@@ -743,7 +744,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             active: Cell::new(false),
             upgrade: Cell::new(None),
             ticking: Cell::new(false),
-            preset_loads: Cell::new(0),
+            preset_names: Cell::new(0),
             on_thread: Some(OnThread {
                 driver,
                 #[cfg(hapto_native_format)]
@@ -1398,7 +1399,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // Taken only for a host to tell: with none linked yet, the request
         // waits for the tick after one is.
         let linked = Self::linked(main).is_some();
-        let preset = linked && self.take_preset_loaded(main);
+        let preset = linked && self.take_preset_named(main);
         let mut restart = Restart {
             values: linked && self.set.take_rescan() || preset,
             latency: false,

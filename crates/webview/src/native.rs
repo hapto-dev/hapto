@@ -1424,4 +1424,38 @@ mod tests {
         assert_eq!(messages[2]["result"]["status"], "ok");
         assert_eq!(messages[3]["result"]["status"], "ok");
     }
+
+    /// One handler of the page sets a value and saves a preset, as
+    /// `useValue`'s write and `saveAs` do, before any tick.
+    #[test]
+    fn a_preset_saved_right_after_a_value_is_set_holds_the_value() {
+        let (_params, mut parts) = Parts::for_plugin::<Presetted>().expect("declared");
+        let label = parts.saved_value("label", String::new()).expect("free");
+        let editor_parts = EditorParts::of(&parts);
+        let driver = Driver::of(&parts);
+        let folder =
+            std::env::temp_dir().join(format!("hapto-webview-value-{}", std::process::id()));
+        parts.presets().set_folder(folder.clone());
+        let posted = Posted::default();
+        let native = Native::new(
+            editor_parts,
+            BoundValues::new().value("label", &label),
+            posted.clone(),
+            Rc::new(NoPopups),
+            None,
+        );
+        native.deliver(READY);
+        driver.tick();
+        native.tick();
+        native.deliver(r#"{"type":"setValue","key":"label","value":"Drums"}"#);
+        native.deliver(r#"{"type":"savePreset","call":1,"name":"Mine"}"#);
+        driver.tick();
+        native.tick();
+        let file = std::fs::read_to_string(folder.join("Mine.json")).expect("saved");
+        let _ = std::fs::remove_dir_all(&folder);
+        let saved: Json = serde_json::from_str(&file).expect("JSON");
+        assert_eq!(saved["extra"]["label"], "Drums");
+        let current = parts.presets().current().expect("current");
+        assert!(!current.modified, "the save's own value is no change");
+    }
 }

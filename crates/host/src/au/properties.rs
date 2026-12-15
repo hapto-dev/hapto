@@ -404,7 +404,7 @@ impl<P: Plugin> Instance<P> {
                 let mut state = self.state();
                 state.preset = name.unwrap_or_else(|| UNTITLED.to_owned());
                 state.preset_number = -1;
-                state.named_at = engine.preset_loads();
+                state.named_at = engine.preset_names();
                 // The host restored the state itself, so its listeners are
                 // notified of the preset alone, as Apple's base classes
                 // notify them.
@@ -463,7 +463,7 @@ impl<P: Plugin> Instance<P> {
                 let mut state = self.state();
                 state.preset = name;
                 state.preset_number = preset.presetNumber.max(-1);
-                state.named_at = engine.preset_loads();
+                state.named_at = engine.preset_names();
                 Some(property)
             }
             Property::OfflineRender => {

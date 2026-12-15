@@ -78,13 +78,14 @@ pub(super) fn factory_presets<P: Plugin>() -> Option<CFRetained<CFArray>> {
 /// Returns the number and the name of the present preset.
 ///
 /// It is the one that the host set last, or that the class info it restored
-/// last named, as Apple's base classes keep it. A preset that loaded since,
-/// from the plugin's page or from MIDI, is the present one instead: a factory
-/// preset by its number and name, or one of the user's own by its name, with
-/// the number -1.
+/// last named, as Apple's base classes keep it. After a preset that loaded
+/// since, from the plugin's page or from MIDI, a save of the user's preset,
+/// or a rename of the current one, the current preset is the present one
+/// instead: a factory preset by its number and name, or one of the user's
+/// own by its name, with the number -1.
 pub(super) fn present<P: Plugin>(engine: &Engine<P, Host>, state: &State) -> (i32, String) {
     let named = (state.preset_number, state.preset.clone());
-    if engine.preset_loads() == state.named_at {
+    if engine.preset_names() == state.named_at {
         return named;
     }
     match engine.current_preset() {

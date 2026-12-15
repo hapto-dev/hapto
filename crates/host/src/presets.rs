@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::{LoadError, SavedState};
 
 pub use check::check_presets;
+pub(crate) use library::Pending;
 pub use library::PresetLibrary;
 pub(crate) use mark::{Mark, Marks, SECTION};
 
@@ -305,6 +306,7 @@ pub(crate) fn load_factory(
         current: Some(PresetRef::Factory(preset.name().to_owned())),
         modified: false,
         program: u32::try_from(index).unwrap_or(u32::MAX),
+        rest: saved.marks().get().rest,
     };
     Some(saved.load_preset(preset.block().as_bytes(), presets.keeps(), mark))
 }

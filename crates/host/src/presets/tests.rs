@@ -1,11 +1,20 @@
-//! The section that records the current preset, read from any shape and
-//! written only when it has something to say, and the rules for a user
-//! preset's file name.
+//! The section that records the current preset, read from any shape,
+//! written only when it has something to say, and keeping the fields that a
+//! newer build added, and the rules for a user preset's file name. A host's
+//! load on another thread that lands inside a tick isn't marked modified.
 
+use std::sync::Arc;
+
+use hapto_params::{Declarer, Float, FloatDecl, Params};
 use serde_json::json;
 
 use super::files::{checked, same_name};
-use super::{Mark, PresetRef};
+use super::{Mark, Preset, PresetLibrary, PresetRef, Presets};
+use crate::layout::StereoOut;
+use crate::{
+    AuCodes, Block, Category, Driver, Parts, Plugin, PluginInfo, ProcessSetup, Processor,
+    SavedState, Status,
+};
 
 #[test]
 fn a_mark_writes_no_section_until_it_has_a_preset_or_a_program() {
@@ -18,13 +27,29 @@ fn a_mark_writes_no_section_until_it_has_a_preset_or_a_program() {
     let current = Mark {
         current: Some(PresetRef::User("Pad".into())),
         modified: true,
-        program: 0,
+        ..Mark::default()
     };
     assert_eq!(
         current.section(),
         json!({"preset": {"user": "Pad"}, "modified": true})
     );
     assert_eq!(Mark::read(Some(&current.section())), current);
+}
+
+#[test]
+fn a_mark_writes_back_the_fields_that_a_newer_build_added() {
+    let newer = json!({
+        "preset": {"factory": "Init"},
+        "modified": false,
+        "program": 2,
+        "colour": "red",
+        "tags": ["warm"],
+    });
+    let mark = Mark::read(Some(&newer));
+    assert_eq!(mark.program, 2);
+    assert_eq!(mark.section(), newer);
+    let alone = json!({"colour": "red"});
+    assert_eq!(Mark::read(Some(&alone)).section(), alone);
 }
 
 #[test]
@@ -64,4 +89,117 @@ fn a_name_is_a_file_name_on_every_system_or_refused() {
     assert!(same_name("Pad", "pAD"));
     assert!(same_name("Ärger", "ärger"));
     assert!(!same_name("Pad", "Pads"));
+}
+
+struct Cutoff(Float);
+
+impl Params for Cutoff {
+    fn declare(p: &mut Declarer) -> Self {
+        Cutoff(p.add(FloatDecl::new("cutoff", "Cutoff", 20.0..=20_000.0, 1_000.0)))
+    }
+}
+
+struct Silent;
+
+impl Processor for Silent {
+    type Layout = StereoOut;
+
+    fn process(&mut self, _: Block<'_, StereoOut>) -> Status {
+        Status::Sleep
+    }
+}
+
+struct Synth(Cutoff);
+
+impl Plugin for Synth {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Synth",
+        vendor: "Example",
+        url: "",
+        email: "",
+        description: "",
+        version: "0.1.0",
+        id: "dev.example.preset-race",
+        vst3_class_id: [0; 16],
+        au_codes: AuCodes {
+            subtype: *b"prce",
+            manufacturer: *b"Exmp",
+        },
+        category: Category::Instrument,
+        features: &[],
+        layouts: &[],
+        midi_input: true,
+        midi_output: false,
+        midi_groups: 1,
+        note_controllers: &[],
+    };
+    const PRESETS: Presets = Presets::new(&[
+        Preset::new(
+            "Init",
+            r#"{"haptoStateVersion":1,"parameters":{"cutoff":1000.0}}"#,
+        ),
+        Preset::new(
+            "Bright",
+            r#"{"haptoStateVersion":1,"parameters":{"cutoff":8000.0}}"#,
+        ),
+    ]);
+    type Params = Cutoff;
+    type Processor = Silent;
+
+    fn new(cutoff: Cutoff, _: Parts) -> Self {
+        Synth(cutoff)
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
+/// An instance's driver, library and saved state, with `preset` loaded and
+/// applied.
+fn instance(preset: &str) -> (Driver, PresetLibrary, Arc<SavedState>, Synth) {
+    let (params, parts) = Parts::for_plugin::<Synth>().expect("declared");
+    let driver = Driver::of(&parts);
+    let library = parts.presets().clone();
+    let saved = Arc::clone(parts.saved());
+    let synth = Synth::new(params, parts);
+    driver.tick();
+    library
+        .load(&PresetRef::Factory(preset.into()))
+        .expect("loaded");
+    driver.tick();
+    driver.tick();
+    (driver, library, saved, synth)
+}
+
+/// The tick's session pass has run and found nothing owed. Then a host's
+/// load lands on its own thread, as an Audio Units host's may, before the
+/// library's part of the same tick runs.
+#[test]
+fn a_hosts_load_that_lands_after_the_sessions_pass_is_not_marked_modified() {
+    let block = {
+        let (_driver, _library, saved, _synth) = instance("Bright");
+        saved.save()
+    };
+    let (driver, library, saved, synth) = instance("Init");
+    assert!(!library.current().expect("current").modified);
+
+    let loading = Arc::clone(&saved);
+    std::thread::spawn(move || loading.load(&block))
+        .join()
+        .expect("joined")
+        .expect("loaded");
+    library.tick();
+    driver.tick();
+    driver.tick();
+    let current = library.current().expect("current");
+    assert_eq!(current.preset, PresetRef::Factory("Bright".into()));
+    assert!(!current.modified);
+    assert_eq!(synth.0.0.get(), 8_000.0);
+
+    // A change after that marks it modified, as usual.
+    let cutoff = synth.0.0.id();
+    saved.set().program().load().restore(cutoff, 500.0);
+    driver.tick();
+    assert!(library.current().expect("current").modified);
 }

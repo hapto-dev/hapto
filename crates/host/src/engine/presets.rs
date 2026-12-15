@@ -39,11 +39,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.saved.marks().get().current
     }
 
-    /// Returns how many presets have loaded, from any source. Any thread but
-    /// audio.
+    /// Returns how many times the instance has named a preset: at a load
+    /// from any source, a save of the user's preset, and a rename of the
+    /// current one. Any thread but audio.
     #[cfg(hapto_au)]
-    pub(crate) fn preset_loads(&self) -> u64 {
-        self.saved.marks().loads()
+    pub(crate) fn preset_names(&self) -> u64 {
+        self.saved.marks().named()
     }
 
     /// Loads the factory preset at `index` when it isn't the one that the
@@ -66,9 +67,18 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     }
 
     /// Loads the factory preset at `index`, and writes the reason once when
-    /// it doesn't load. Returns whether it loaded. Any thread but audio.
+    /// it doesn't load. Returns whether it loaded. On the main thread, the
+    /// plugin's library loads it, which first captures what changed since
+    /// the last tick. Any thread but audio.
     pub(crate) fn load_factory(&self, index: usize) -> bool {
-        match load_factory(&self.saved, P::PRESETS, index) {
+        let loaded = match self.main.lend() {
+            Ok(main) => match &main.on_thread {
+                Some(on_thread) => on_thread.driver.presets().load_at(index),
+                None => load_factory(&self.saved, P::PRESETS, index),
+            },
+            Err(_) => load_factory(&self.saved, P::PRESETS, index),
+        };
+        match loaded {
             Some(Ok(())) => true,
             Some(Err(error)) => {
                 let name = P::PRESETS.factory()[index].name();
@@ -119,10 +129,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// Returns whether a preset loaded since the last call, so the host reads
-    /// the parameters and the program again. Thread: main.
-    pub(super) fn take_preset_loaded(&self, main: &Main<P, H>) -> bool {
-        let loads = self.saved.marks().loads();
-        main.preset_loads.replace(loads) != loads
+    /// Returns whether the instance named a preset since the last call, so
+    /// the host reads the parameters and the program again. Thread: main.
+    pub(super) fn take_preset_named(&self, main: &Main<P, H>) -> bool {
+        let named = self.saved.marks().named();
+        main.preset_names.replace(named) != named
     }
 }

@@ -1,6 +1,7 @@
 //! Which preset an instance loaded last, as its saved block's own section
 //! records it, and the copy that any thread reads.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value as Json};
@@ -10,16 +11,23 @@ use super::{CurrentPreset, PresetRef};
 /// The key of Hapto's own section, which a save writes into `extra`.
 pub(crate) const SECTION: &str = "haptoPreset";
 
+/// The fields of the section that this build reads.
+const FIELDS: [&str; 3] = ["preset", "modified", "program"];
+
 /// What the section records: the preset loaded last, whether it changed
-/// since, and the factory preset whose place a host's program list shows.
+/// since, and the place that a host's program list showed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Mark {
     pub(crate) current: Option<PresetRef>,
     pub(crate) modified: bool,
-    /// The place of the factory preset that the host's program list shows.
-    /// It stays at the last factory preset loaded while a user's preset is
-    /// current, because the list has no place for one.
+    /// The place in the host's program list of the factory preset loaded
+    /// last. The list shows it while no factory preset is current, and the
+    /// first program that a VST3 host sets after it restores a block is
+    /// taken as this one sent back.
     pub(crate) program: u32,
+    /// The fields that a newer build wrote and this one doesn't read, which
+    /// a save writes back.
+    pub(crate) rest: Map<String, Json>,
 }
 
 impl Mark {
@@ -42,13 +50,18 @@ impl Mark {
                 .and_then(Json::as_u64)
                 .and_then(|program| u32::try_from(program).ok())
                 .unwrap_or(0),
+            rest: section
+                .iter()
+                .filter(|(key, _)| !FIELDS.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
         }
     }
 
     /// Returns the section that records it, or `null` for the default mark,
     /// which a save then leaves out.
     pub(crate) fn section(&self) -> Json {
-        let mut section = Map::new();
+        let mut section = self.rest.clone();
         if let Some(preset) = &self.current {
             let preset = serde_json::to_value(preset).expect("a preset's name always encodes");
             section.insert("preset".into(), preset);
@@ -78,6 +91,9 @@ impl Mark {
 #[derive(Debug, Default)]
 pub(crate) struct Marks {
     inner: Mutex<Counted>,
+    /// Set for a plugin with presets, whose saves write the mark as it is
+    /// now, not as the session captured it last.
+    on: AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -85,13 +101,27 @@ struct Counted {
     mark: Mark,
     /// Moves at every change of the mark.
     revision: u64,
-    /// Moves at every preset load.
+    /// Moves at every block that loads, a host's or a preset's.
     loads: u64,
+    /// Moves at every preset that loads, at a save of the user's preset, and
+    /// at a rename of the current one: whenever the instance names a preset
+    /// that a host didn't.
+    named: u64,
 }
 
 impl Marks {
     fn lock(&self) -> std::sync::MutexGuard<'_, Counted> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes saves write the mark as it is now, for a plugin with presets.
+    pub(crate) fn turn_on(&self) {
+        self.on.store(true, Ordering::Release);
+    }
+
+    /// Returns whether saves write the mark as it is now.
+    pub(crate) fn is_on(&self) -> bool {
+        self.on.load(Ordering::Acquire)
     }
 
     /// Returns the mark.
@@ -104,27 +134,53 @@ impl Marks {
         self.lock().revision
     }
 
-    /// Returns how many presets have loaded.
+    /// Returns how many blocks have loaded.
     pub(crate) fn loads(&self) -> u64 {
         self.lock().loads
     }
 
-    /// Sets the mark, and returns whether it changed.
-    pub(crate) fn set(&self, mark: Mark) -> bool {
-        let mut counted = self.lock();
-        let changed = counted.mark != mark;
-        if changed {
-            counted.mark = mark;
-            counted.revision = counted.revision.wrapping_add(1);
-        }
-        changed
+    /// Returns how many times the instance has named a preset.
+    pub(crate) fn named(&self) -> u64 {
+        self.lock().named
     }
 
-    /// Sets the mark of a preset that loaded, and counts the load.
-    pub(crate) fn set_loaded(&self, mark: Mark) {
+    /// Sets the mark of a block that loaded, and counts the load. A preset
+    /// that loaded is named too.
+    pub(crate) fn assign(&self, mark: Mark, preset: bool) {
         let mut counted = self.lock();
         counted.mark = mark;
         counted.revision = counted.revision.wrapping_add(1);
         counted.loads = counted.loads.wrapping_add(1);
+        if preset {
+            counted.named = counted.named.wrapping_add(1);
+        }
+    }
+
+    /// Makes `preset` current and not modified, as a save or a rename does,
+    /// and returns whether the mark changed.
+    pub(crate) fn name(&self, preset: Option<PresetRef>) -> bool {
+        let mut counted = self.lock();
+        let changed = counted.mark.current != preset || counted.mark.modified;
+        if changed {
+            counted.mark.current = preset;
+            counted.mark.modified = false;
+            counted.revision = counted.revision.wrapping_add(1);
+        }
+        counted.named = counted.named.wrapping_add(1);
+        changed
+    }
+
+    /// Marks the current preset modified, unless a block loaded since the
+    /// count `loads`, and returns whether the mark changed.
+    pub(crate) fn modify(&self, loads: u64) -> bool {
+        let mut guard = self.lock();
+        let counted = &mut *guard;
+        let mark = &mut counted.mark;
+        if counted.loads != loads || mark.current.is_none() || mark.modified {
+            return false;
+        }
+        mark.modified = true;
+        counted.revision = counted.revision.wrapping_add(1);
+        true
     }
 }

@@ -2,7 +2,7 @@
 //! of its program, with the bank that bank select chose, at the next tick,
 //! for a plugin that turned Program Change on, and the processor still reads
 //! it. It loads nothing for another plugin, or for a program that no preset
-//! has.
+//! has. The load keeps a value that the plugin set since the last tick.
 
 #![cfg(feature = "test-host")]
 
@@ -16,7 +16,7 @@ use hapto_host::{
     AuCodes, Block, Category, Parts, Plugin, PluginInfo, Preset, PresetRef, Presets, ProcessSetup,
     Processor, Status,
 };
-use hapto_params::{Declarer, Float, FloatDecl, Params};
+use hapto_params::{Declarer, Float, FloatDecl, Params, Value};
 
 #[derive(Clone)]
 struct Level(Float);
@@ -59,11 +59,14 @@ const FACTORY: &[Preset] = &[
     .with_program(130, Program::number(1)),
 ];
 
-/// Declares a plugin whose presets are `$presets`.
+/// Declares a plugin whose presets are `$presets`, with a window size saved
+/// in the session.
 macro_rules! instrument {
     ($name:ident, $presets:expr) => {
+        #[allow(dead_code, reason = "each test reads some of the fields")]
         struct $name {
             level: Level,
+            window: Value<u32>,
             parts: Parts,
             heard: Arc<AtomicU32>,
         }
@@ -94,10 +97,12 @@ macro_rules! instrument {
             type Params = Level;
             type Processor = Counting;
 
-            fn new(level: Level, parts: Parts) -> Self {
+            fn new(level: Level, mut parts: Parts) -> Self {
                 let heard = Arc::default();
+                let window = parts.saved_value("window", 1).expect("free");
                 $name {
                     level,
+                    window,
                     parts,
                     heard,
                 }
@@ -112,6 +117,12 @@ macro_rules! instrument {
 
 instrument!(Switched, Presets::new(FACTORY).with_program_change());
 instrument!(Unswitched, Presets::new(FACTORY));
+instrument!(
+    Keeping,
+    Presets::new(FACTORY)
+        .keeping(&["window"])
+        .with_program_change()
+);
 
 #[test]
 fn a_program_change_loads_the_factory_preset_of_its_program_at_the_next_tick() {
@@ -164,4 +175,17 @@ fn a_program_change_loads_nothing_for_a_plugin_that_did_not_turn_it_on_or_of_no_
     assert_eq!(play.with_plugin(|plugin| plugin.level.0.get()), 0.5);
     let current = play.with_plugin(|plugin| plugin.parts.presets().current());
     assert_eq!(current, None);
+}
+
+/// The window reaches the session at the tick, after the engine loads the
+/// preset that Program Change asked for, so the load takes it first.
+#[test]
+fn a_program_change_keeps_a_value_that_the_plugin_set_since_the_last_tick() {
+    let mut play = Play::<Keeping>::new(48_000.0);
+    play.midi1(0, &[0xC0, 1]);
+    play.render(64);
+    play.with_plugin(|plugin| plugin.window.set(4));
+    play.tick_until("the preset's load", |plugin| plugin.level.0.get() == 1.0);
+    play.tick_until("the apply", |_| true);
+    assert_eq!(play.with_plugin(|plugin| plugin.window.get()), 4);
 }

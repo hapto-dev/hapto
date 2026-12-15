@@ -47,9 +47,7 @@ impl SavedState {
         keep(&mut root, &now, "extra", &sections);
         keep_learned(&mut root, &now);
         set_entry(&mut root, "extra", PRESET_SECTION, Some(mark.section()));
-        self.assign(&mut last, root, versions)?;
-        self.marks().set_loaded(mark);
-        Ok(())
+        self.assign(&mut last, root, versions, true)
     }
 }
 

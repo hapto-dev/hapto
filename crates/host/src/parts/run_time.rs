@@ -224,7 +224,11 @@ impl Ticked {
         let Some(learn) = self.learn.get() else {
             return;
         };
-        let learn = learn.borrow();
+        // Held by the plugin's own code, which loads or saves a preset: the
+        // tick captures it.
+        let Ok(learn) = learn.try_borrow() else {
+            return;
+        };
         if self.learned_at.get() == Some(learn.revision()) {
             return;
         }
