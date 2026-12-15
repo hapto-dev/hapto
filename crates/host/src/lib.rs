@@ -45,7 +45,7 @@
 //! static library.
 //! [`Plugin::idle`]'s example adds undo and MIDI learn.
 //!
-//! ```no_run
+//! ```no_run,standalone_crate
 //! use hapto_host::layout::Stereo;
 //! use hapto_host::{
 //!     AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,

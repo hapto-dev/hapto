@@ -208,7 +208,7 @@ impl Message {
 ///
 /// # Examples
 ///
-/// ```no_run
+/// ```no_run,standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 /// hapto_host::export_vst3!(Gain);

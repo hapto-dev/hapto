@@ -24,7 +24,7 @@
 ///
 /// # Examples
 ///
-/// ```no_run
+/// ```no_run,standalone_crate
 #[doc = include_str!("../doc/gain.rs")]
 /// hapto_host::export_au!(Gain);
 /// ```

@@ -151,7 +151,7 @@ const fn table<P: Plugin>(create: Create) -> HaptoPlugin {
 ///
 /// # Examples
 ///
-/// ```no_run
+/// ```no_run,standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// hapto_host::export_cabi!(Gain);
 /// ```

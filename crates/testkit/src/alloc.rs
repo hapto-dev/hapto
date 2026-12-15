@@ -21,7 +21,7 @@ pub use assert_no_alloc::{AllocDisabler, permit_alloc};
 ///
 /// # Examples
 ///
-/// ```
+/// ```standalone_crate
 /// hapto_testkit::install_alloc_gate!();
 ///
 /// fn main() {
@@ -50,7 +50,7 @@ static ARMED: AtomicBool = AtomicBool::new(false);
 ///
 /// # Examples
 ///
-/// ```
+/// ```standalone_crate
 /// use hapto_testkit::alloc::allocations_in;
 ///
 /// hapto_testkit::install_alloc_gate!();
@@ -80,7 +80,7 @@ pub fn allocations_in<T>(f: impl FnOnce() -> T) -> (T, u32) {
 ///
 /// # Examples
 ///
-/// ```
+/// ```standalone_crate
 /// use hapto_testkit::alloc::assert_no_allocations;
 ///
 /// hapto_testkit::install_alloc_gate!();

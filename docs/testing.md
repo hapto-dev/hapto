@@ -891,6 +891,17 @@ in `rust`: Test, as doc tests. The Audio Units exporter builds on macOS alone,
 so the script, which runs on Windows, doesn't reach `hapto_host::au`. Its
 examples run as doc tests in the macOS leg of `rust`.
 
+Rustdoc merges a crate's examples into one test binary. If that binary fails
+to compile, rustdoc builds and links every example as a program of its own,
+which took `hapto-host`'s 162 examples about five minutes on optimised code.
+Two examples that define the same symbol make the merged binary fail, so an
+example that expands `export_vst3!`, `export_cabi!` or `export_au!`, or that
+installs the allocation gate with `install_alloc_gate!`, is marked
+`standalone_crate` and builds alone, and the coverage script counts it.
+`cargo test -p hapto-host --doc --all-features` then prints two results, the
+merged examples' and the rest's, the `compile_fail` ones among them. A single
+result that holds every example means that the merge failed.
+
 The same script also reports, and does not gate, how many public methods each
 crate has with an example and without. A method is a public function in an
 inherent `impl` of a reachable struct, enum or union, or a function of a
