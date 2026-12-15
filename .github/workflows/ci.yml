@@ -123,6 +123,23 @@ jobs:
         # sixteen times as many on a run started by hand.
         env:
           PROPTEST_CASES: ${{ github.event_name == 'workflow_dispatch' && '4096' || '256' }}
+      # Three tests pop the system's menu up over a hidden window, and the
+      # menu takes the focus from the app in front, so a normal run ignores
+      # them. A runner has nobody at its desktop, so the Windows leg runs them
+      # here, one at a time, and the filter keeps every other ignored test
+      # out. The step names the whole workspace with Test's features, so it
+      # reuses Test's build of hapto-host's tests, which `-p hapto-host` would
+      # build again with other features. A filter that matches nothing
+      # passes, so the step checks that the three ran, and a menu that stays
+      # up ends the step at its time limit.
+      - name: The system's menu
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          cargo test --workspace --all-features --lib --locked -- --ignored --test-threads 1 --color never boundary::system_menu:: | tee menu.log
+          grep -q "test result: ok. 3 passed" menu.log
       # The page in WKWebView through the VST3 exporter, in windows that are
       # never shown, on the main thread. A macOS runner has a desktop
       # session, which AppKit needs. On Windows the page tests run by hand.
