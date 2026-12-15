@@ -2244,6 +2244,24 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/midi_ci.rs`: `a_processor_sends_no_more_than_its_own_room_beside_the_replies`, `a_sysex_that_passes_the_processor_s_own_room_goes_out_whole_or_not_at_all`
 - test `crates/host/src/engine/process/tests.rs`: `the_room_s_cut_leaves_out_a_sysex_that_it_would_open_and_never_a_reply`
 
+### D159. CI's test builds
+
+[Record section](decisions.md#d159-cis-test-builds)
+
+- `.github/workflows/ci.yml`: `CARGO_PROFILE_DEV_DEBUG`, `CARGO_PROFILE_RELEASE_LTO`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`, `rust:`, `linux:`, `loom:`, `Test (release)`
+- `Cargo.toml`: `[profile.release]`
+- `crates/host/src/lib.rs`: module
+- `crates/host/src/vst3/mod.rs`: `export_vst3`
+- `crates/host/src/cabi/mod.rs`: `export_cabi`
+- `crates/host/src/au_export.rs`: `export_au`
+- `crates/host/src/info/group_refusals.rs`: module
+- `crates/host/src/info/note_refusals.rs`: module
+- `crates/testkit/src/lib.rs`: module
+- `crates/testkit/src/alloc.rs`: `install_alloc_gate`, `allocations_in`, `assert_no_allocations`
+- `scripts/check-example-coverage.py`: `RUNS`
+- test `scripts/test-checks.py`: `test_a_block_that_compiles_counts_and_one_that_does_not_is_refused`
+- test `examples/eq/tests/parity_golden.rs`: `the_examples_ranges_snaps_writes_coefficients_and_audio_match_the_golden_file`
+
 ## Parameters
 
 ### P1. One store per parameter

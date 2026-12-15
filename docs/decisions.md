@@ -185,6 +185,7 @@ comments never cite an id: they state the reason in words, and
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the responder, the initiator and the conformance suite are built for management and Profile Configuration, and the profile modules, Property Exchange and Process Inquiry are not. | to confirm |
 | D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives a change through `Processor::profile`, before `process` in the block after the tick that read the change, and writes a MIDI Message Report through `Processor::report`. Built through the C interface, apart from the report, the details that a profile sends as notifications and a format's own signal to its host. | to confirm |
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
+| D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -8835,6 +8836,108 @@ the tab's own traffic would reach the devices too, against D24's condition
 that a reply goes to the port that asked.
 
 [History](decision-history.md#d148-the-dev-host-as-a-midi-ci-initiator)
+
+### D159. CI's test builds
+
+**Question and C++ Seam.** How does CI build its tests, so that a full run
+ends well inside its time limit and still tests what a host runs? Not
+applicable.
+
+**Rust.** The `rust`, `linux` and `loom` jobs of `ci.yml` set
+`CARGO_PROFILE_RELEASE_LTO=false` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`,
+which is Cargo's own default release profile. So their tests on optimised code
+build without the fat LTO and single codegen unit of the workspace's release
+profile. Every job of `ci.yml` sets `CARGO_PROFILE_DEV_DEBUG=line-tables-only`,
+so its debug builds keep only line tables. The release profile in `Cargo.toml`
+is unchanged, and it builds everything that ships.
+
+- **Why.** In December 2026 a full run took a median of 35 minutes, and the
+  Windows and macOS legs of `rust` took most of it. Two thirds of each leg was
+  `Test (release)`, most of it building about 150 test binaries with fat LTO.
+  A local build of those tests with four jobs took 488 seconds with the
+  release profile and 226 without fat LTO. Line tables alone cut a debug
+  build of the tests from 85 seconds to 62, and its target folder from 5.2 GB
+  to 2.8 GB.
+- **What the tests still check.** The optimisation level is 3, and debug
+  assertions and overflow checks are off, as in the release profile. So a test
+  that branches on debug assertions takes the same side, and code under
+  `cfg(debug_assertions)` drops out the same way. LTO and codegen units change
+  only how much the optimiser inlines across crates and codegen units.
+- **The allocation gates.** No optimisation adds an allocation. The same
+  gates pass in the debug build, which doesn't optimise, and the code that
+  only a release build compiles allocates nothing. So no gate depends on the
+  optimiser removing an allocation, and LTO can't change what a gate finds.
+- **Floating point.** Rust doesn't let the optimiser reorder or fuse
+  floating-point operations, so inlining leaves each result as it was. It
+  could change one only by folding a call to the C runtime's `sinf`, `cosf` or
+  `tanf` whose argument became a constant. The example EQ already calls
+  `powf` through `black_box`, so the compiler never folds that one. The
+  golden-file test, which compares the EQ's output exactly and runs on Windows
+  alone, passes in debug, which folds nothing, with the release profile and
+  with this one.
+- **Nothing else depends on the profile.** No test reads the LTO setting, the
+  number of codegen units, a binary's size or its symbol names. The `linux`
+  job's check of the VST3 module's entry points reads the dynamic symbols of a
+  debug build.
+- **The loom models.** They build the same way, which about breaks even.
+  Measured locally with four jobs, the loom tests of the lane's four crates
+  built in 21 seconds instead of 38. The slowest model ran 4 % longer alone
+  (264 seconds instead of 254), and the host's nine models 10 % longer
+  together (268 seconds instead of 243).
+- **Debug info.** No job of `ci.yml` reads more than a file and a line.
+  Coverage comes from the compiler's coverage mapping, not from debug info,
+  and valgrind's reports in the `linux` job need only line tables. The loom
+  models, the plugin validators and the benchmarks build optimised, so the
+  setting doesn't reach them.
+- **What keeps the release profile.** The plugin validators build each
+  bundle through `cargo hapto validate`, as an author's is built. The
+  benchmarks build with the `bench` profile, which inherits the release
+  profile, and their instruction counts depend on it. `cargo hapto init`'s job
+  builds its crates as an author would, in debug, and is left as it was, and
+  so are the nightly, weekly and JUCE adapter workflows. The other jobs build
+  no optimised code.
+- **The doc examples.** An example that expands an export macro or installs
+  the allocation gate builds as a crate of its own, so that the others merge
+  into one test binary ([Doc examples](testing.md#doc-examples)).
+- **One step fewer.** The `rust` job's Test (release) step runs every crate's
+  `tests/alloc_gate.rs` with the profile and features that the job's
+  Allocation gates (release) step used, so that step is gone.
+
+To confirm, the choices made beyond the owners':
+
+- the profile set through the jobs' environment, not a named profile in
+  `Cargo.toml`
+- no LTO across crates and 16 codegen units, not thin LTO
+- the `rust`, `linux` and `loom` jobs built that way, and every other job left
+  with the release profile
+- the `loom` job among them, so that every job that runs tests builds them the
+  same way, though its quicker build and slower models about cancel out
+- only line tables in every debug build of `ci.yml`, the coverage job's
+  included
+- the doc examples that expand an export macro or install the allocation gate
+  marked `standalone_crate`, and the example coverage check counting such an
+  example
+- the `rust` job's Allocation gates (release) step removed, because Test
+  (release) runs the same gates
+- a five-minute limit on each step that runs apt-get, in `nightly.yml` too, and
+  the benchmarks' install of the iai-callgrind runner in a step of its own, so
+  that the limit covers apt-get alone
+
+**Alternatives.** A named profile, `[profile.ci-release]` with `inherits =
+"release"`, would show in `Cargo.toml`, and a developer could name it. But
+every optimised command in `ci.yml`, `docs/testing.md` and
+`scripts/run-loom.py` would change from `--release` to `--profile ci-release`,
+and the binaries would move from `target/release` to `target/ci-release`. The
+environment keeps each command as a developer runs it, and the `bench` profile
+keeps the release profile because the benchmark job doesn't set it. Thin LTO
+would still run LTO over the whole crate graph for each test binary, so it
+saves less. The full run could keep fat LTO and split each `rust` leg into
+jobs that run at the same time, which a later change can still do. Running the
+tests on optimised code on one system alone, fewer property-test cases, or a
+bound on the loom models would also save time, but each checks less, so the
+owners would choose it.
+
+[History](decision-history.md#d159-cis-test-builds)
 
 ## How to read this
 

@@ -30,6 +30,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Debug builds keep only line tables, so a backtrace still names each file
+  # and line, which is all that a job here reads. They build in about a
+  # quarter less time and take half the disk. docs/testing.md says why each
+  # job can do without full debug info.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   rust:
@@ -52,6 +57,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       EVERY_STEP: ${{ github.event_name == 'workflow_dispatch' }}
+      # The tests on optimised code build without the release profile's fat
+      # LTO and single codegen unit, because linking about 150 test binaries
+      # with them took most of this job's time. The optimisation level and the
+      # absence of debug assertions are the release profile's, and
+      # docs/testing.md says why the tests still check what a host runs. The
+      # linux and loom jobs build the same way, but a job that builds a
+      # shipped bundle or counts instructions keeps the release profile.
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # rust-toolchain.toml pins the compiler. `rustup show` no longer
@@ -147,7 +161,9 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo test -p hapto-webview --test hidden_window --locked -- --ignored
       # Everything again on optimised code, doc tests included: a test that
-      # branches on debug assertions takes its other side here.
+      # branches on debug assertions takes its other side here. It runs every
+      # crate's tests/alloc_gate.rs too, which checks the audio path on the
+      # code that a host runs, so a new gate needs no step of its own.
       - name: Test (release)
         if: env.EVERY_STEP == 'true'
         run: cargo test --workspace --all-features --release --locked
@@ -162,12 +178,6 @@ jobs:
           name: proptest-regressions-${{ matrix.os }}
           path: "**/*.proptest-regressions"
           if-no-files-found: ignore
-      # The allocation gates again on optimised code, which is what a host
-      # runs. A crate that adds tests/alloc_gate.rs joins this step with no
-      # edit here.
-      - name: Allocation gates (release)
-        if: env.EVERY_STEP == 'true'
-        run: cargo test --workspace --all-features --release --test alloc_gate --locked
       # The example EQ through both exporters across block sizes, rates and
       # layouts, under the allocation gate, on optimised code.
       - name: Gate matrix (release)
@@ -216,6 +226,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The MIDI device layer's ALSA backend builds against alsa-lib.
       - name: alsa-lib
+        timeout-minutes: 5
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       # Fails if a core crate or the bridge would link a window, WebView, UI
       # toolkit or plugin-format crate on any platform, with any features.
@@ -288,6 +299,10 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     timeout-minutes: 15
     runs-on: ubuntu-24.04
+    # Built as the rust job builds its tests on optimised code.
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -297,6 +312,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The MIDI device layer's ALSA backend builds against alsa-lib.
       - name: alsa-lib
+        timeout-minutes: 5
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       # The model checks of the lock-free hand-offs in params, learn, host
       # and midi-devices; docs/testing.md lists what each checks. --cfg loom swaps their
@@ -376,6 +392,9 @@ jobs:
     env:
       PACKAGES: --workspace
       FEATURES: --features hapto-host/cabi,hapto-host/test-host,hapto-example-eq/cabi,hapto-bridge/typescript,xtask/generate,hapto-webview/helper,hapto-example-gain/standalone,hapto-example-midi-probe/standalone,hapto-standalone/dev-host,hapto-standalone/pipewire
+      # Built as the rust job builds its tests on optimised code.
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -393,6 +412,7 @@ jobs:
       # generate the bindings for the app's PipeWire client, and PipeWire,
       # WirePlumber and valgrind for the client's tests.
       - name: alsa-lib, WebKitGTK, PipeWire, Xvfb, and a kernel with the ALSA sequencer
+        timeout-minutes: 5
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev libpipewire-0.3-dev pipewire wireplumber valgrind libxkbcommon-x11-0 xvfb virtme-ng qemu-system-x86 linux-image-virtual-hwe-24.04
@@ -496,6 +516,7 @@ jobs:
       # links nothing, so the runner's alsa-lib serves the ARM target too.
       - name: alsa-lib
         if: matrix.target == 'aarch64-unknown-linux-gnu'
+        timeout-minutes: 5
         run: |
           sudo apt-get update && sudo apt-get install -y libasound2-dev
           echo "PKG_CONFIG_ALLOW_CROSS=1" >> "$GITHUB_ENV"
@@ -558,6 +579,7 @@ jobs:
       # the runner's Azure kernel is built with no sound, so they run in a VM
       # booted with Ubuntu's generic kernel, on the runner's KVM.
       - name: alsa-lib, WebKitGTK, Xvfb, and a kernel with the ALSA sequencer
+        timeout-minutes: 5
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev libxkbcommon-x11-0 xvfb virtme-ng qemu-system-x86 linux-image-virtual-hwe-24.04
@@ -637,6 +659,7 @@ jobs:
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: The libraries that pluginval links
         if: runner.os == 'Linux'
+        timeout-minutes: 5
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2t64 libfontconfig1 libfreetype6
@@ -729,6 +752,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: alsa-lib
         if: runner.os == 'Linux'
+        timeout-minutes: 5
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: New crates build and pass their tests
         run: cargo test -p cargo-hapto -- --ignored
@@ -751,11 +775,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # valgrind, and alsa-lib, which the MIDI device layer's ALSA backend
       # builds against.
-      - name: valgrind, alsa-lib and the iai-callgrind runner
+      - name: valgrind and alsa-lib
+        timeout-minutes: 5
         run: |
           sudo apt-get update
           sudo apt-get install -y valgrind libasound2-dev
-          cargo install iai-callgrind-runner --version 0.16.1 --locked
+      - name: The iai-callgrind runner
+        run: cargo install iai-callgrind-runner --version 0.16.1 --locked
       - name: Benchmarks
         run: scripts/run-benches.sh "${BASE}"
         env:

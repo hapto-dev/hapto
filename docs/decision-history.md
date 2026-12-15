@@ -3261,6 +3261,20 @@ Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
 those that one owner chose for the tab included, and the other has not confirmed
 them.
 
+### D159. CI's test builds
+
+[The decision](decisions.md#d159-cis-test-builds)
+
+Chosen in the implementation on 2026-12-15, and to confirm. An analysis of 21
+full runs and 17 pull request runs from 13 to 15 December found that the
+`rust` job's Windows and macOS legs set the full run's time, and that two
+thirds of each leg built and ran the tests on optimised code. One Windows leg
+reached the job's 45-minute limit. `hapto-host`'s doc examples didn't merge
+into one test binary, so each of its 162 examples built as a program of its
+own, which took about five minutes of each leg with fat LTO. One `linux` job
+waited 23 minutes on apt-get. Every choice on the decision's To confirm list
+is the implementer's choice.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

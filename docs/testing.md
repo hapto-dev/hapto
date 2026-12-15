@@ -97,6 +97,17 @@ yet, so the runner minutes go to the pull request gate. Each long lane's
 command is in the list above and runs on a developer's machine, except the
 real-time sanitizer, which needs Linux.
 
+The `rust`, `linux` and `loom models` lanes build their tests on optimised code
+without the release profile's fat LTO and single codegen unit, but with its
+optimisation level and without debug assertions. [CI's test
+builds](decisions.md#d159-cis-test-builds) says why those tests still check
+what a host runs, and why every debug build in `ci.yml` can keep only line
+tables. To build a command above the same way, set
+`CARGO_PROFILE_RELEASE_LTO=false` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`,
+or `CARGO_PROFILE_DEV_DEBUG=line-tables-only` for a debug build. Each step that
+installs packages with apt-get stops after five minutes, because an install
+takes a minute or two and one hung for 23 minutes.
+
 | Lane | What it proves |
 | --- | --- |
 | `rust` (Windows, macOS): Format | The code is formatted. |
@@ -106,8 +117,7 @@ real-time sanitizer, which needs Linux.
 | `rust` (Windows): The system's menu | The Win32 menu returns the item chosen in a submenu, numbers an item after a submenu past the submenu's items, and chooses nothing when it closes without a choice. A default run ignores these tests, because the menu takes the focus from the app in front. A runner has nobody at its desktop, so this step runs them, one at a time, and fails unless all three pass. |
 | `rust` (macOS): The page in a real web engine | The page tests that run by hand on Windows pass in WKWebView, through the VST3 exporter, in windows that are never shown. The page also refuses a host's view that is in no window, and the hand-back makes the host's view the window's first responder again. The tests' own runner, `tests/hidden_window/main.rs`, runs them one at a time on the main thread, and says why. |
 | `rust`: Clippy (release) | No warning with debug assertions off, where the code under `cfg(debug_assertions)` drops out. |
-| `rust`: Test (release) | Every test and doc test passes in optimised code with no debug assertions, which is what a host runs: the audio-thread mark's release half and the doc examples that read it included. |
-| `rust`: Allocation gates (release) | The audio path still does not allocate in optimised code, which is what a host runs. |
+| `rust`: Test (release) | Every test and doc test passes in optimised code with no debug assertions, which is what a host runs: the audio-thread mark's release half and the doc examples that read it included. The allocation gates among them show that the audio path still does not allocate there. |
 | `rust`: Gate matrix (release) | The example EQ through the VST3 exporter and the C interface allocates nothing and equals the processor driven directly, across block sizes, sample rates and layouts (section 2). |
 | `rust`: Docs | Every doc builds with no warning, broken link included. |
 | `doc examples` (Windows, pinned nightly) | Every struct, enum, trait, function and macro a user can reach has a Rust example, in every library crate under `crates/` (see [Doc examples](#doc-examples)). |
