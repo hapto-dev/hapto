@@ -12,13 +12,17 @@ impl SavedState {
     /// Loads the preset whose block is `bytes`, as [`load`](Self::load)
     /// loads a host's block, and records `mark` as the preset loaded.
     ///
-    /// The block is upgraded by the plugin's migration first. Then the state
-    /// that a preset keeps replaces the preset's own, from the block that a
-    /// save would write now: the bypass parameter, MIDI learn's section, the
-    /// learned mapping of each parameter made at run time, and each
-    /// parameter, run-time path and section named in `keeps`. What the
-    /// instance doesn't hold is taken out of the preset too, so it stays as
-    /// it is. `mark`'s section replaces the preset's own.
+    /// The block is upgraded by the plugin's migration first, and refused as
+    /// a host's load refuses it when its `parameters` isn't an object. Then
+    /// the state that a preset keeps replaces the preset's own, from the
+    /// block that a save would write now: the bypass parameter, MIDI learn's
+    /// section, the learned mapping of each parameter made at run time,
+    /// whether the preset lists its path or not, and each parameter,
+    /// run-time path and section named in `keeps`. What the instance doesn't
+    /// hold is taken out of the preset too, so it stays as it is. An `extra`
+    /// or a `runTime` that isn't an object counts as an empty one, so the
+    /// kept state is kept all the same. `mark`'s section replaces the
+    /// preset's own.
     ///
     /// Thread: any but audio.
     ///
@@ -34,6 +38,14 @@ impl SavedState {
         let bytes = trimmed(bytes)?;
         let mut last = self.last();
         let (mut root, versions) = self.read(bytes)?;
+        if !matches!(root.get("parameters"), Some(Json::Object(_))) {
+            return Err(LoadError::BadParameters);
+        }
+        for field in ["extra", RUN_TIME] {
+            if root.get(field).is_some_and(|value| !value.is_object()) {
+                root.insert(field.to_owned(), Json::Object(Map::new()));
+            }
+        }
         // The instance's own block, under the same lock, so no load lands
         // between it and the preset's.
         let Ok(Json::Object(now)) = serde_json::from_str::<Json>(&self.write(&last)) else {
@@ -61,24 +73,42 @@ fn keep(root: &mut Map<String, Json>, now: &Map<String, Json>, field: &str, keys
 }
 
 /// Gives each entry of `root`'s `runTime` the learned mapping that `now`
-/// holds for its path, or none.
+/// holds for its path, or none, and adds an entry with only the mapping for
+/// each path of `now` with one that `root` lacks, so the parameter takes its
+/// default and keeps its mapping.
 fn keep_learned(root: &mut Map<String, Json>, now: &Map<String, Json>) {
-    let Some(Json::Object(entries)) = root.get_mut(RUN_TIME) else {
-        return;
-    };
-    for (path, entry) in entries.iter_mut() {
-        let Json::Object(entry) = entry else {
-            continue;
-        };
-        let learned = now
-            .get(RUN_TIME)
+    let learned_now = |path: &str| {
+        now.get(RUN_TIME)
             .and_then(|entries| entries.get(path))
             .and_then(|entry| entry.get("learned"))
-            .cloned();
-        match learned {
-            Some(learned) => entry.insert("learned".into(), learned),
-            None => entry.remove("learned"),
+            .cloned()
+    };
+    if let Some(Json::Object(entries)) = root.get_mut(RUN_TIME) {
+        for (path, entry) in entries.iter_mut() {
+            let Json::Object(entry) = entry else {
+                continue;
+            };
+            match learned_now(path) {
+                Some(learned) => entry.insert("learned".into(), learned),
+                None => entry.remove("learned"),
+            };
+        }
+    }
+    let Some(Json::Object(now_entries)) = now.get(RUN_TIME) else {
+        return;
+    };
+    for (path, entry) in now_entries {
+        let Some(learned) = entry.get("learned") else {
+            continue;
         };
+        let lacks = root
+            .get(RUN_TIME)
+            .and_then(|entries| entries.get(path))
+            .is_none();
+        if lacks {
+            let only = Json::Object(Map::from_iter([("learned".to_owned(), learned.clone())]));
+            set_entry(root, RUN_TIME, path, Some(only));
+        }
     }
 }
 
@@ -98,8 +128,8 @@ fn set_entry(root: &mut Map<String, Json>, field: &str, key: &str, value: Option
                 root.remove(field);
             }
         }
-        // A field of another type is the block's own problem, which the load
-        // reports for `parameters` and ignores for the rest.
+        // A field of another type: `load_preset` refuses `parameters` of
+        // another type, and makes the rest objects first.
         (Some(_), _) | (None, None) => {}
         (None, Some(value)) => {
             root.insert(
