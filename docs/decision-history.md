@@ -4112,6 +4112,31 @@ caught, and the tests now catch all but one, a save over a name in another
 case that keeps the old file, which only a file system that tells case apart
 shows, as Linux's does in CI.
 
+The owners' audit of the pull request, by four reviewers, found two problems
+that more than one of them confirmed. A load or a save read the state that
+the last tick captured, so a value set just before it was lost, and the
+host's preset menu could name a preset that choosing then didn't load: on a
+fresh instance, after a user's preset, and after an update that reordered
+the list. The program parameter then showed a saved place, and the guard
+compared a choice with that place. A load or a save now captures what
+changed since the last tick first. The parameter shows the factory preset in
+effect by its name, any choice loads while none is in effect, and the first
+program after a host's `setState` is adopted without a load, as
+clap-wrapper does. The alternatives, Surge's extra slot, JUCE's guard, and
+iPlug2's and DPF's load at every set, are on the To confirm list. The audit
+also found
+a mapping dropped for a run-time path that a preset lacks, a host's load
+marked modified when it landed inside a tick, a bank that a MIDI 2.0 Program
+Change without one reset, a rename that replaced a file that the list didn't
+show, names that Windows reserves, and temporary files that two instances
+shared. `check_presets` passed presets that fail in a host, the page couldn't
+tell why a request failed, and the fake WebView didn't do what the library
+does. Each is fixed, and the record says so. What it recorded rather than
+built is the record's Open list. The record had said that `check_presets`
+loads each preset into a fresh instance, but it uses one, and that VST3 has
+no Program Change event, but a legacy controller event carries one. Both are
+corrected.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

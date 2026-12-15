@@ -142,7 +142,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   loaded last is a section of Hapto's own in the saved block
   (`presets/mark.rs`). A preset loads through the saved state, which keeps the
   bypass, learn and the plugin's kept keys from the instance's own block
-  (`state/preset.rs`). The VST3 exporter offers the factory presets as a
+  (`state/preset.rs`). `check_presets` checks them in a plugin's test
+  (`presets/check.rs`), and `check_info` at compile time
+  (`presets/declared.rs`). The VST3 exporter offers the factory presets as a
   program list (`vst3/component/program.rs`), the Audio Units exporter as
   factory presets (`au/presets.rs`), and `engine/presets.rs` loads one that a
   host chose, or that MIDI Program Change asked for on the audio thread.

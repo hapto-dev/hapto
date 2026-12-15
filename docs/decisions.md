@@ -191,7 +191,7 @@ comments never cite an id: they state the reason in words, and
 | D157 | [How does a plugin take part in MIDI-CI's Property Exchange, before it declares programs or controllers of its own? (D24, D146, D147, D148)](#d157-property-exchange) | Through `hapto-ci`'s `pe` feature, which hapto-host turns on, so a plugin with a MIDI-CI identity serves ResourceList, DeviceInfo from its `PluginInfo`, and ChannelList from its profiles, with no code of its own, wherever the engine replies in-band. The responder chunks each reply to the initiator's largest SysEx, refuses a Set of each of the three with status 405, and sends a subscriber of ChannelList a notify when it changes. Time reaches it through `set_time`, and chunks that don't fit a block wait on the main thread. The initiator gets, sets and subscribes, and the suite checks a device from the initiator's side. ProgramList and the controller lists will come from the plugin's declarations, in a later change. | to confirm |
 | D158 | [How does the standalone app offer itself to a DAW as a MIDI 2.0 device? (D24, D115, D121, D124)](#d158-the-app-as-a-midi-20-endpoint) | Through `App::with_endpoint`, which makes the app's own UMP endpoint with `hapto-midi-devices`' `VirtualEndpoint`: a virtual device of Windows MIDI Services, or a UMP endpoint of CoreMIDI's on macOS 15 and later. It declares a name, a product instance id, a device identity and function blocks, which the plugin fills in, and replies to UMP Stream messages. Its input and output pair with each other, so a DAW plays the plugin and reaches its MIDI-CI responder through it. The app's own lists leave it out, no filter decides it, and the app makes it again after the MIDI service restarts. Not on Linux or in the dev host. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
-| D160 | [How does a plugin ship factory presets, offer them in a host's preset menu, and let its page list, load and save the user's own? (D58, D80, D84, D103, D122, D128)](#d160-factory-presets-and-the-hosts-program-list) | `Plugin::PRESETS` lists factory presets, each a saved block that loads through the saved state and its migration, keeping the bypass, MIDI learn and the keys the plugin names. VST3 offers them as a program list with a program parameter, Audio Units as factory presets, and the page's `usePresets` hook lists, loads and saves the user's own as JSON files in the data folder. MIDI Program Change loads one only in a plugin that turns it on. | to confirm |
+| D160 | [How does a plugin ship factory presets, offer them in a host's preset menu, and let its page list, load and save the user's own? (D58, D80, D84, D103, D122, D128)](#d160-factory-presets-and-the-hosts-program-list) | `Plugin::PRESETS` lists factory presets, each a saved block that loads through the saved state and its migration, keeping the bypass, MIDI learn and the keys the plugin names, checked at compile time and by `check_presets`. VST3 offers them as a program list whose parameter shows the factory preset in effect by its name, Audio Units as factory presets, and the page's `usePresets` hook lists, loads and saves the user's own as JSON files in the data folder, each refusal with a reason. A load or a save reads the state as it is at the call. MIDI Program Change loads one only in a plugin that turns it on. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -3545,11 +3545,11 @@ The user's data folder is:
   that is unset or not absolute.
 
 The WebView keeps its data in its engine's own folder there, `WebView2` on
-Windows and `WebKitGTK` on Linux. The user's presets are files in its
-`presets` folder (D160). On macOS the engine's folder is `WebKit`,
+Windows and `WebKitGTK` on Linux. On macOS the engine's folder is `WebKit`,
 which only names the page's store. A reverse-DNS id, as `cargo hapto init`
 writes, keeps every character. The editor makes the folder before the engine
-starts.
+starts. The user's presets are files in a `presets` folder beside the
+engine's, in the plugin's data folder (D160).
 
 On macOS WebKit writes nothing to the `WebKit` folder. Its path names a
 WebKit data store, through a UUID made from the path, and WebKit keeps the
@@ -10629,45 +10629,70 @@ block, so a plugin's migration upgrades an old one.
   `SavedState::load`'s path. The block is parsed and migrated (D80), every
   declared parameter is assigned, and the sections are restored and applied
   at a later tick (D13). A preset load is one load, so undo clears as it does
-  for any other.
+  for any other. A load or a save first captures what changed since the last
+  tick, as the tick would: a participant that its own code held, a saved
+  value that moved, and the learned mappings of the parameters made at run
+  time. So a value, a section or a mapping set just before a load is kept,
+  and one set just before a save is in the file. A host's save writes the
+  current preset as it is now, not as the session captured it last.
 - **What a preset keeps.** A preset doesn't change three kinds of state. The
   load takes them from the instance's own block, as a save would write it
   now, and puts them into the preset's block after its migration:
   - the bypass parameter, because a preset that bypassed the plugin would
     sound like a fault
   - MIDI learn, its `midiLearn` section and the learned mapping of each
-    parameter made at run time, because a user's controller setup belongs to
-    the user and not to a sound
+    parameter made at run time, whether the preset lists its path or not,
+    because a user's controller setup belongs to the user and not to a sound
   - each parameter key, run-time path and section key that the plugin names
     with `Presets::with_kept`, such as a window size or a tuning table
+
+  An `extra` or a `runTime` that isn't an object counts as an empty one, so
+  the kept state is kept all the same. A block without `parameters` is
+  refused, as a host's load refuses it.
 - **The declaration.** `Plugin::PRESETS` is a `Presets`, `Presets::NONE` by
   default, as `COMMANDS` and `VALUES` are. A plugin lists its factory presets
   with `Presets::new`, each a `Preset::new(name, block)`, whose block is
   usually `include_str!` of a file in the crate's `presets` folder. A preset
   may name a category and an author. `Presets::with_kept` names the kept keys,
-  and `Presets::with_program_change` turns on MIDI Program Change.
-- **The check.** `check_presets::<P>()` loads each factory preset into a fresh
-  instance of the plugin, through the plugin's migration, and returns the
-  first preset that doesn't load, with its name and the `LoadError`. It also
-  refuses an empty or repeated name and two presets with one program number.
-  A plugin's own test calls it, as the example synth's does. A block that
-  reaches a host broken is a failed load: the state stays as it was, and the
-  instance's first refused load writes the reason, as a host's does (D66).
+  and `Presets::with_program_change` turns on MIDI Program Change. An exported
+  plugin's presets are checked at compile time, as its `PluginInfo` is (D133):
+  an empty name, two presets with one name or one MIDI program, and Program
+  Change turned on without MIDI input fail the build. The check looks each
+  name and program up in a table of 8,192 slots, so it takes few steps, which
+  the compiler limits in a constant, and it checks repeats in a list of up to
+  4,096 presets.
+- **The check.** `check_presets::<P>()` checks what the compile-time check
+  checks, then builds one instance of the plugin and loads each factory
+  preset into it in turn, through the plugin's migration, ticking after each.
+  It returns the first problem: a preset that doesn't load, with its name and
+  the `LoadError` as the error's source, a parameter key that the plugin
+  doesn't declare after its migration, a plugin state version newer than the
+  plugin's, a section whose participant's apply fails or panics, and a key
+  that `with_kept` names that no declared parameter has, nor the block of a
+  new instance after its first tick, nor any factory preset. A plugin's own
+  test calls it, as the example synth's does. A block that reaches a host
+  broken fails to load, so the state stays as it was, and the instance's
+  first refused load writes the reason, as a host's does (D66).
 - **The current preset.** Hapto keeps which preset is loaded, whether it was
-  changed since, and the program that the host's list shows, in a section of
-  its own, `haptoPreset`, so a project saved after a preset loaded shows that
-  preset again when it opens. A preset load writes that section into the
-  block that it loads, so every path that loads a preset, the page, a host's
-  program list and MIDI, ends in the same state. The section is absent while
-  no preset is loaded and the program is the first, so a plugin that loads
-  none saves what it saved before.
+  changed since, and the place in the host's program list of the factory
+  preset loaded last, in a section of its own, `haptoPreset`, so a project
+  saved after a preset loaded shows that preset again when it opens. A preset
+  load writes that section into the block that it loads, so every path that
+  loads a preset, the page, a host's program list and MIDI, ends in the same
+  state. The section is absent while no preset is loaded and the place is the
+  first, so a plugin that loads none saves what it saved before. Fields that
+  a newer build adds to the section are saved back.
 - **Modified.** The preset counts as modified once a listed parameter that it
   doesn't keep holds another value than the preset gave it, or a section that
   it doesn't keep reports a change, as D108 counts one. Hapto checks at each
   tick, from the tick that applied the preset's load. The preset stays
   modified until a preset loads or the user saves one, even when the value
-  goes back, because Hapto doesn't compare the sections' content. Open: an
-  edit to a parameter made at run time doesn't count.
+  goes back, because Hapto doesn't compare the sections' content. A host's
+  load on another thread that lands inside a tick isn't counted, because the
+  baseline records how many blocks had loaded and a mark is set only when
+  none loaded since. A registration that ends keeps its count of changes in
+  the session, as its section stays saved. Open: an edit to a parameter made
+  at run time doesn't count.
 - **Program numbers.** Each factory preset has a MIDI program: a bank of 14
   bits and a program from 0 to 127. By default the preset at place `i` of the
   list has program `i % 128` in bank `i / 128`, and `Preset::with_program`
@@ -10677,12 +10702,16 @@ block, so a plugin's migration upgrades an old one.
 - **Program Change.** MIDI Program Change loads a factory preset only in a
   plugin that turns it on with `Presets::with_program_change`, as MIDI-CI is
   opt-in. In the formats whose host passes MIDI, the engine reads each block's
-  Program Change messages on the audio thread, with the bank that the host
-  selected before, or bank 0, and finds the factory preset of that number
-  without allocating. The next tick loads it, and the processor still gets the
-  message. VST3 has no Program Change event, and its host routes Program
-  Change to the program parameter below, but only for a plugin that turned
-  it on.
+  Program Change messages on the audio thread, and finds the factory preset
+  of that number without allocating. A message that names a bank selects it
+  for its group and channel. One that names none, a MIDI 1.0 Program Change
+  without bank select or a MIDI 2.0 one whose bank-valid bit is clear, stays
+  in the bank that its channel selected last, or bank 0, as the UMP
+  specification says. The next tick loads it, and the processor still gets
+  the message. VST3 has no Program Change event of its own, but a legacy
+  controller event (`kCtrlProgramChange`) carries one, which hosts built on
+  JUCE send and which reaches the engine like any MIDI. A VST3 host may also
+  route Program Change to the program parameter below.
 - **VST3.** The component implements `IUnitInfo` with one unit, the root, and
   for a plugin with two or more factory presets one program list, "Factory
   Presets", whose id is the program parameter's. A plugin with one has nothing
@@ -10691,19 +10720,36 @@ block, so a plugin's migration upgrades an old one.
   `kIsProgramChange` and `kIsList`, a step for each preset, and the root unit.
   It can't be automated, as the SDK's example and the parameter page of
   Steinberg's documentation say, and it isn't hidden. Its id, `0x7FFF_FFFF`,
-  is the last of the reserved range (D22), so no parameter's hash takes it. A
-  host's `setParamNormalized` of it loads the factory preset at that place,
-  on the UI thread, when it names another than the one that the parameter
-  shows. The processor ignores its queue in `process`, as JUCE's, iPlug2's and
-  DPF's wrappers do, so nothing runs on the audio thread for it. After a
-  preset load, the next tick calls `restartComponent(kParamValuesChanged)`,
-  so the host reads the parameters and the program again. `getUnitByBus`
-  returns the root unit for the event input, which Cubase needs before it
-  routes Program Change to the program parameter, only for a plugin that
-  turned Program Change on. `getProgramInfo`, `hasProgramPitchNames` and
-  `setUnitProgramData` return `kResultFalse`. Hapto writes and reads no
-  `.vstpreset` file itself: a host makes one from the component's state and
-  loads it through `setState`, and that works already.
+  is the last of the reserved range (D22), so no parameter's hash takes it.
+  The parameter shows the factory preset in effect, which is the current
+  preset, modified or not, when that is a factory preset, found by its name,
+  so a newer list that inserts presets shows it at its new place. While none
+  is in effect, before any preset loads and while a user's preset is current,
+  it shows the place of the factory preset loaded last, as the saved block
+  records it. A host's `setParamNormalized` of it loads the factory preset at
+  that place, on the UI thread, unless it is the one in effect, as JUCE
+  guards, so while none is in effect any choice loads. The first program that
+  a host sets after its `setState` loads nothing, as clap-wrapper adopts it,
+  because a host may send back the value that it stored with the project,
+  which would replace the state that it just restored. A preset that doesn't
+  load answers `kResultFalse`. The processor ignores its queue in `process`,
+  as JUCE's, iPlug2's and DPF's wrappers do, so nothing runs on the audio
+  thread for it. After a preset load, the next tick calls
+  `restartComponent(kParamValuesChanged)`, so the host reads the parameters
+  and the program again, and after one that the host didn't choose, from the
+  page or the plugin's code, or a save or rename of the current user's
+  preset, `setDirty`, so the host counts its project as changed.
+  `getUnitByBus` returns the root unit for every event input, which Cubase
+  needs before it routes Program Change to the program parameter, only for a
+  plugin that turned Program Change on and whose factory presets each have
+  the program of their place in bank 0. A host that routes Program Change
+  then sets the parameter to the place, which loads the preset that the
+  engine's own Program Change would, and a plugin whose programs differ gets
+  Program Change on its event inputs alone. `getProgramInfo`,
+  `hasProgramPitchNames` and `setUnitProgramData` return `kResultFalse`.
+  Hapto writes and reads no `.vstpreset` file itself, because a host makes
+  one from the component's state and loads it through `setState`, which works
+  already.
 - **Audio Units.** The component lists the factory presets in
   `kAudioUnitProperty_FactoryPresets`, as `AUPreset`s numbered by their place.
   The presets are made once for each plugin in the process and never freed,
@@ -10714,13 +10760,15 @@ block, so a plugin's migration upgrades an old one.
   `kAudioUnitProperty_PresentPreset` with a number from 0 loads that preset,
   on the thread that sets it, which may be any but the audio thread, as a
   load. The present preset is the one that the host set last, or that the
-  class info that it restored last named, as Apple's base classes keep it. A
-  preset that loads after it, from the page or MIDI, is the present one
-  instead, a factory preset by its number and name and one of the user's by
-  its name and -1, and the next tick notifies the present preset's
-  listeners. A component without factory presets has no such property. A host
-  saves and loads `.aupreset` files itself through the class info, which works
-  already.
+  class info that it restored last named, as Apple's base classes keep it.
+  After a preset that loads from the page or MIDI, or a save or rename of the
+  current user's preset, the current preset is the present one instead, a
+  factory preset by its number and name and one of the user's by its name and
+  -1, and the next tick notifies the present preset's listeners. After one
+  that the host didn't choose, the tick also notifies the class info's, so
+  the host counts its project as changed. A component without factory
+  presets has no such property. A host saves and loads `.aupreset` files
+  itself through the class info, which works already.
 - **The C interface and the standalone app.** The C interface gets nothing yet.
   The JUCE adapter could later map `getNumPrograms`, `getProgramName` and
   `setCurrentProgram` onto new calls. The standalone app shows the page, so
@@ -10731,19 +10779,30 @@ block, so a plugin's migration upgrades an old one.
   the saved block without Hapto's own section. `PresetLibrary`, which the
   plugin's parts and the editor's parts give, lists them after the factory
   presets, sorted by name without regard to case. It loads, saves, renames and
-  deletes them. A save writes a temporary file in the folder and renames it
-  over the old one, so a crash never leaves half a preset. A save over a name
-  that a preset has already, whatever its case, replaces that preset, and a
-  rename onto another preset's name is refused. A name is refused when it
-  can't be a file name on every system: empty, longer than 100 characters,
-  holding `\ / : * ? " < > |` or a control character, starting or ending with a
-  space or a dot, or a device name that Windows reserves, such as `CON`. A
-  user preset from an older schema loads through the migration, as a factory
-  one does. `PresetLibrary::set_folder` keeps them elsewhere, as a test does,
-  or a plugin that keeps its presets in the user's documents. The library
-  reads the folder when a page asks for the list and after each change that it
-  makes, so a preset that another instance saves shows at the page's next
-  start.
+  deletes them. A save writes a temporary file of a name of its own in the
+  folder, flushes it to the disk and renames it over the old one, so a crash
+  never leaves half a preset, and two instances that save one name at once
+  each write a whole file. A save over a name that a preset has already,
+  whatever its case, replaces that preset, the one of exactly that name first,
+  and takes the new spelling. A request takes the preset of exactly its name
+  first, and else one in another case, as a folder where case matters may
+  hold both. A rename onto another preset's name is refused as taken, and so
+  is one onto a file that the list doesn't show, such as `<name>.JSON`, or
+  that the file system holds the same as the new name though `to_lowercase`
+  doesn't, as NTFS does with final sigma and APFS with another normal form. A
+  name is refused when it can't be a file name on every system: empty,
+  longer than 100 characters or 200 bytes of UTF-8, holding
+  `\ / : * ? " < > |` or a control character, starting or ending with a space
+  or a dot, or a device name that Windows reserves, such as `CON`, `COM0`,
+  `LPT¹` or `CONIN$`. A file holds each parameter's value as the shortest
+  number that loads as the same `f32`, for a person to read. A user preset
+  from an older schema loads through the migration, as a factory one does.
+  `PresetLibrary::set_folder` keeps them elsewhere, as a test does, or a
+  plugin that keeps its presets in the user's documents. The library reads
+  the folder when a page asks for the list, after each change that it makes,
+  and after a request for a preset that isn't there, so a preset that another
+  instance saves shows at the page's next start, and one that it deleted
+  goes at the next request for it.
 - **The page's hook.** `usePresets()` returns the presets, the current one,
   whether it is modified, and `load`, `saveAs`, `rename` and `remove`, each of
   which returns a promise. The snapshot carries the presets' state for a
@@ -10752,10 +10811,14 @@ block, so a plugin's migration upgrades an old one.
   `DeletePreset` carry a call number, as `invoke` does, and the native side
   answers each with a `Reply` at its next tick, after the new state. A request
   runs at once, inside the page's message, because a load runs none of the
-  plugin's code but its migration. The dispatcher reaches the plugin's presets
-  through `PresetAccess`, which `hapto-webview` gives it from the editor's
-  parts. The bridge generates their TypeScript types, the protocol's version
-  is 9, and the bindings export `usePresets` for a plugin with presets.
+  plugin's code but its migration. A refusal's reply carries a reason
+  (`notFound`, `badName`, `taken` and the rest) beside its message, which
+  holds the whole chain of causes, and the page's promise rejects with a
+  `CallError` whose `reason` says it. The dispatcher reaches the plugin's
+  presets through `PresetAccess`, which `hapto-webview` gives it from the
+  editor's parts. The bridge generates their TypeScript types, the protocol's
+  version is 9, and the bindings export `usePresets` for a plugin with
+  presets.
 - **CLAP.** When the CLAP exporter is built, a preset discovery factory's
   provider declares one location of kind `PLUGIN` for the factory presets,
   flagged as factory content, with each preset's name as its load key, and
@@ -10766,12 +10829,22 @@ block, so a plugin's migration upgrades an old one.
 
 What the wider community does, which this design follows or departs from:
 
-- JUCE's VST3 wrapper adds a program parameter with `kIsProgramChange` and an
-  `IUnitInfo` program list named "Factory Presets" when a plugin has more than
-  one program, and since 6.0.8 calls `setCurrentProgram` from the
-  controller's `setParamNormalized`, no longer from `process`. Its AU wrapper
-  lists the programs as factory presets. JUCE has no user presets and no
-  preset files of its own.
+- JUCE's VST3 wrapper offers an `IUnitInfo` program list named "Factory
+  Presets" whenever a plugin has a program, and adds a program parameter with
+  `kIsProgramChange` when it has more than one. That parameter is
+  `kCanAutomate` too. Since 6.0.8 it calls `setCurrentProgram` from the
+  controller's `setParamNormalized`, no longer from `process`, and only when
+  the value names another program than the current one. Its AU wrapper lists
+  the programs as factory presets. JUCE has no user presets and no preset
+  files of its own.
+- Surge, built on JUCE, met the same menu that names a preset that choosing
+  then can't load (its pull request 8640, November 2026), and added a program
+  slot that a host can't send, which the menu shows while no factory preset
+  is in effect.
+- clap-wrapper guards the program parameter as JUCE does, and adopts the
+  first value that a host sets after `setState` as the program in effect
+  without loading it, so a host's stored value can't replace a restored
+  project.
 - iPlug2 keeps factory presets as parameter values or chunks, lists them in an
   AU's factory presets, and offers a VST3 program list only when a plugin
   defines `VST3_PRESET_LIST`. Its processor ignores the program parameter.
@@ -10827,14 +10900,43 @@ To confirm, the choices made beyond the owners':
   queue in `process` ignored. The alternative was a request from `process` to
   the next tick, which would load a stale value that a host sends with every
   block, as clap-wrapper's source says that Cubase does.
-- a program change from the host loaded only when it names another preset
-  than the one that the parameter shows, as JUCE does. So choosing the same
-  preset again from the host's menu doesn't reload it.
+- the program parameter showing the factory preset in effect by its name,
+  modified or not, and while none is, the place of the factory preset loaded
+  last, with any choice loading then and a choice of the preset in effect
+  loading nothing. The alternatives were Surge's extra slot that a host can't
+  send, which shows "no preset" honestly but adds an entry to every host's
+  menu, JUCE's guard against the place shown, which leaves a fresh instance
+  and a user's preset with a menu entry that loads nothing, iPlug2's and
+  DPF's load at every set, which a host that sends the value back replaces a
+  project with, and a modified factory preset that the same choice reloads.
+- the first program that a host sets after its `setState` adopted without a
+  load, as clap-wrapper does, until that set comes. In a host that sends no
+  value back, the user's first choice from the menu after a project opens
+  then loads nothing. The alternatives were adopting only a value equal to
+  the place that the block recorded, which a host that stored the value that
+  it set rather than the one that it read gets wrong, and adopting only until
+  a few ticks have passed, which a host that sends the value later gets
+  wrong.
+- the host told that its project changed (`setDirty` in VST3, the class
+  info's listeners in Audio Units) after a preset that the page or the
+  plugin's code loaded, and after a save or rename of the current user's
+  preset, but not after one that the host chose through its menu, its present
+  preset or MIDI Program Change. The alternatives were JUCE's
+  `performEdit` of the program parameter, which some hosts record as
+  automation, and telling after MIDI Program Change too, which marks a
+  project changed at every playback of a track that sends it.
 - the program parameter not hidden and not automatable, with id `0x7FFF_FFFF`.
   The alternatives were a hidden one, as DPF's is, and JUCE's id, `'prst'`,
   which a parameter's hash could take.
-- `getUnitByBus` answered only for a plugin with Program Change on, so that
-  Cubase routes Program Change to it then and not otherwise.
+- `getUnitByBus` answered for every event input, only for a plugin with
+  Program Change on whose presets each have the program of their place in
+  bank 0, so that a host's routed Program Change and the engine's load the
+  same preset. The alternatives were answering for every plugin with Program
+  Change on, where `with_program` and banks then disagree with what Cubase
+  loads, and never answering, which leaves Program Change to the event path
+  in every host. Open: whether Cubase routes a Program Change to the program
+  parameter through `setParamNormalized` or only through the process queue,
+  which Hapto ignores; docs/testing.md's hand check decides it.
 - `IUnitInfo` offered by every plugin, with no program list for one without
   presets, as JUCE does. The alternative was offering it only to a plugin
   with presets, which the bindings' fixed list of interfaces doesn't allow.
@@ -10871,6 +10973,60 @@ To confirm, the choices made beyond the owners':
   was commands that Hapto adds to the plugin's own, which would put Hapto's
   names among the plugin's.
 - the C interface and the standalone app given no preset menu of their own yet
+- a preset load clearing undo, as any load does. The alternative was a load
+  as one step that undo takes back, which D108's history would need to record
+  a whole block for.
+- VST3's `getProgramInfo` returning no attributes, so a VST3 host sees no
+  preset's category. The alternative was the category as
+  `PresetAttributes::kInstrument` or a style attribute, which hosts read
+  differently.
+- a factory preset that doesn't load reported once for each instance, as a
+  host's refused block is (D66). The alternative was a line for each refusal.
+- a load or a save capturing what changed since the last tick first. The
+  alternative was running the page's requests at the next tick, as a command
+  runs, which reads the state after the tick's captures but answers a tick
+  later.
+- the compile-time check of names and programs, with its table of 8,192
+  slots, for lists of up to 4,096 presets. The alternative was a pairwise
+  check of every list, which takes more steps than the compiler allows a
+  constant for a list of a few hundred presets.
+- `check_presets` refusing a kept key that names nothing that a new instance
+  saves and nothing in a factory preset. A section that a plugin registers
+  only later, and that no factory preset holds, fails it.
+- each refusal of a preset request carrying a reason in `CallResult::Err`.
+  The alternative was a reply message of the presets' own.
+- a user's preset's numbers written as the shortest number that loads as the
+  same `f32`. The alternative was the exact double that a host's save writes.
+- a file that the list doesn't show, such as `<name>.JSON`, left unlisted, and
+  a rename onto it refused. The alternative was listing `.json` files in any
+  case, which on Linux names a file that the library's own path doesn't
+  reach.
+- temporary files that a crash leaves kept in the folder, which the list
+  skips. The alternative was removing old ones at each list, which could
+  remove another instance's file that it is still writing.
+
+Open, recorded rather than built:
+
+- factory presets made at run time. JUCE, iPlug2 and DPF build their lists at
+  run time. Hapto's list is a constant, so the compile-time check, the
+  VST3 and Audio Units lists and a host's scan read it without making an
+  instance. A method that returns the list would need an instance, or a
+  cache filled by the first one.
+- a second, read-only folder of presets that an installer fills, beside the
+  user's own.
+- importing a preset from a path or from bytes, which would keep the bypass
+  and learn as a load does.
+- categories for the user's presets, which only factory presets have.
+- `with_author`, which nothing shows yet: CLAP's preset discovery would.
+- many presets meaning many `include_str!` lines. A macro that reads the
+  `presets` folder while compiling would list them.
+- VST3 needs two or more factory presets for a program list, so
+  `with_program_change` with one preset reaches a VST3 host only through the
+  event path. The `Presets::with_program_change` docs say so.
+- one kept key keeps a parameter, a run-time path and a section of that name
+  together, which a plugin can't tell apart.
+- a preset's load writes the instance's block as text and parses it again to
+  take the kept state from it, which a large block makes slow.
 
 **Alternatives.** Leaving presets to each plugin, as JUCE and nih-plug do, keeps
 the framework small, but every synth then builds the same list, the same
