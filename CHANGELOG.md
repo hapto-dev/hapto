@@ -1134,3 +1134,20 @@ Nothing is released yet. Not built: the CLAP exporter.
   exporters' boundary modules, the core crates build with no window, WebView or
   plugin-format dependency, and fuzz targets cover the UMP reader, the page
   messages, the saved block and the C interface's state.
+
+### Fixed
+
+- On Linux, the page's helper no longer makes a lock file in another
+  helper's temporary data folder as it checks whether that folder was left
+  behind. A helper that was removing its own folder at that moment failed
+  with "Directory not empty", though the checking helper still removed the
+  folder, so only one of the helper's tests saw the error.
+- On Linux, with `$XDG_RUNTIME_DIR` unset, a helper that keeps its pages'
+  data in a temporary folder, as when two hosts show the same plugin's page,
+  no longer waits on a FIFO that another user made as the lock file of a
+  folder in `/tmp` with a temporary folder's name, which kept the pages from
+  opening. It no longer follows a symlink there either.
+- On Linux, with the user's data folder unknown, a helper no longer removes
+  the data folder of a plugin whose id only starts like a temporary folder's
+  name, such as `hapto-webview-demo`, which it did even while that plugin's
+  page was open.

@@ -12,7 +12,7 @@ use std::io::{self, BufReader, Read as _, Write as _};
 use std::num::NonZeroU32;
 use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::os::unix::ffi::OsStringExt as _;
-use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -29,6 +29,8 @@ use gtk::prelude::{
     GtkWindowExt as _, MenuShellExt as _, ObjectExt as _, PlugExt as _, WidgetExt as _,
 };
 use hapto_bridge::MenuItem;
+use rustix::fs::{Mode, OFlags};
+use rustix::io::Errno;
 use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilderExtUnix as _};
 use x11rb::connection::Connection as _;
 use x11rb::cookie::VoidCookie;
@@ -44,8 +46,7 @@ use crate::wry_page;
 /// The file in a data folder that the helper using it locks.
 const LOCK: &str = "hapto-webview.lock";
 
-/// The start of a temporary data folder's name, which the helper's process
-/// id follows.
+/// The start of a temporary data folder's name ([`temporary_name`]).
 const TEMPORARY: &str = "hapto-webview-";
 
 /// The number of temporary folders that this process has made. Each folder's
@@ -185,7 +186,7 @@ fn asset(path: Cow<'static, str>, bytes: Cow<'static, [u8]>) -> Asset {
 /// keeps its pages' data in a temporary folder of its own instead, which it
 /// removes as it exits. WebKitGTK's network process may still write to that
 /// folder after the helper has exited, so the next helper to make a
-/// temporary folder removes those that no process holds.
+/// temporary folder removes those that no running helper uses.
 enum DataFolder {
     Plugin { folder: PathBuf, _lock: File },
     Temporary { folder: PathBuf, _lock: File },
@@ -237,7 +238,9 @@ impl Drop for DataFolder {
 /// Locks `folder` for this process and the processes that it starts. The
 /// lock goes when the last of them exits, however it exits, because each
 /// holds the returned file open. WebKitGTK's network process exits only
-/// after the helper, and writes to the folder as it does.
+/// after the helper, and writes to the folder as it does. The lock's file is
+/// made when the folder has none, so this is for a folder that the helper
+/// uses itself, and [`left_behind`] checks another helper's.
 ///
 /// # Errors
 ///
@@ -282,7 +285,7 @@ fn temporary_folder() -> Result<(PathBuf, File), String> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
     let count = MADE.fetch_add(1, Ordering::Relaxed);
-    let name = format!("{TEMPORARY}{}-{now}-{count}", std::process::id());
+    let name = temporary_name(std::process::id(), now, count);
     // The folder is made and locked under a name that no helper scans for,
     // and then renamed, because a helper that is removing left-behind
     // folders meanwhile would take a new, unlocked one for one of them. The
@@ -304,21 +307,89 @@ fn temporary_folder() -> Result<(PathBuf, File), String> {
     Ok((folder, made?))
 }
 
-/// Removes each temporary folder in `base` whose lock no process holds, as
-/// a helper that was killed leaves its folder. A folder of another user's
-/// stays, because this user can't open its lock.
+/// Returns the name of the temporary folder that the process `process` makes
+/// at the time `now`, in nanoseconds since the Unix epoch, as its folder
+/// number `count`.
+fn temporary_name(process: u32, now: u128, count: u64) -> String {
+    format!("{TEMPORARY}{process}-{now}-{count}")
+}
+
+/// Whether `name` is a whole name that [`temporary_name`] makes. A name that
+/// only starts like one may be a plugin's data folder, which is in the user's
+/// runtime folder too when the user's data folder is unknown.
+fn is_temporary_name(name: &str) -> bool {
+    let Some(numbers) = name.strip_prefix(TEMPORARY) else {
+        return false;
+    };
+    let numbers: Vec<&str> = numbers.split('-').collect();
+    matches!(numbers[..], [process, now, count]
+        if process.parse::<u32>().is_ok()
+            && now.parse::<u128>().is_ok()
+            && count.parse::<u64>().is_ok())
+}
+
+/// Removes each temporary folder in `base` that no running helper uses
+/// ([`left_behind`]), such as the folder of a helper that was killed.
 fn remove_left_behind(base: &Path) {
     let Ok(entries) = std::fs::read_dir(base) else {
         return;
     };
+    let user = rustix::process::geteuid().as_raw();
     for entry in entries.flatten() {
-        let ours = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name.starts_with(TEMPORARY));
-        if ours && let Ok(_held) = lock(&entry.path()) {
+        // When the runtime folder is unknown, `base` is the temporary folder,
+        // which every user can write to. So an entry counts only if it is a
+        // folder of this user's own, and a symlink doesn't, because another
+        // user may make an entry with a temporary folder's name.
+        let ours = entry.file_name().to_str().is_some_and(is_temporary_name)
+            && entry
+                .metadata()
+                .is_ok_and(|metadata| metadata.is_dir() && metadata.uid() == user);
+        // The owner of a folder without a lock file may be removing it at the
+        // same time. Both removals can run at once, because std's
+        // `remove_dir_all` skips an entry that the other removal deleted
+        // first.
+        if ours && let Some(_left) = left_behind(&entry.path()) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
+    }
+}
+
+/// How a temporary folder that no running helper uses was left behind.
+enum LeftBehind {
+    /// No process held the folder's lock, as when its helper was killed.
+    Unlocked {
+        /// The folder's lock, which this process now holds.
+        _lock: File,
+    },
+    /// The folder has no lock file. A helper makes the file before its folder
+    /// gets its name, and deletes it only as it removes the folder. So the
+    /// folder's owner is removing it, or an earlier removal stopped partway,
+    /// as when WebKitGTK's network process wrote to the folder during it.
+    NoLockFile,
+}
+
+/// Returns how the temporary folder `folder` was left behind. It returns
+/// `None` when a process holds the folder's lock, or when its lock's file
+/// can't be opened for a reason other than being missing, isn't a regular
+/// file or can't be locked.
+///
+/// The lock's file is opened without being made, because a file made in a
+/// folder that its owner is removing would make that removal fail. The open
+/// doesn't follow a symlink or wait for a FIFO's reader, so a file that isn't
+/// a helper's lock can't hold the helper up or lead it elsewhere.
+fn left_behind(folder: &Path) -> Option<LeftBehind> {
+    // For writing, as `lock` opens it: on NFS, Linux locks a file for one
+    // process alone only when that process has it open for writing.
+    let flags = OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let file = match rustix::fs::open(folder.join(LOCK), flags, Mode::empty()) {
+        Ok(file) => File::from(file),
+        Err(Errno::NOENT) => return Some(LeftBehind::NoLockFile),
+        Err(_) => return None,
+    };
+    if file.metadata().is_ok_and(|lock| lock.is_file()) && file.try_lock().is_ok() {
+        Some(LeftBehind::Unlocked { _lock: file })
+    } else {
+        None
     }
 }
 
@@ -904,6 +975,14 @@ impl XConnection {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::mpsc;
+
+    use hapto_testkit::sync::PATIENCE;
+    use rustix::fs::{CWD, FileType};
+
     use super::*;
 
     #[test]
@@ -935,16 +1014,227 @@ mod tests {
     #[test]
     fn a_temporary_folder_that_no_helper_holds_is_removed() {
         let (base, _test) = temporary_folder().expect("a folder for the test");
-        let left = base.join(format!("{TEMPORARY}1-1"));
-        let held = base.join(format!("{TEMPORARY}2-2"));
+        let left = base.join(temporary_name(1, 1, 0));
+        let held = base.join(temporary_name(2, 2, 0));
         for folder in [&left, &held] {
             std::fs::create_dir_all(folder.join("storage")).expect("a folder");
         }
+        // A helper that was killed leaves its lock's file, which no process
+        // holds.
+        File::create(left.join(LOCK)).expect("a lock's file");
         let _held = lock(&held).expect("a helper that still runs");
         remove_left_behind(&base);
         assert!(!left.exists(), "a folder that no helper holds goes");
         assert!(held.exists(), "a running helper's folder stays");
         drop(_held);
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn a_temporary_folder_without_a_lock_file_is_removed() {
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        // A removal that stopped partway leaves a folder without its lock's
+        // file.
+        let partway = base.join(temporary_name(1, 1, 0));
+        std::fs::create_dir_all(partway.join("storage")).expect("a folder");
+        remove_left_behind(&base);
+        assert!(!partway.exists(), "a folder without a lock file goes");
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn checking_a_folder_without_a_lock_file_makes_no_lock_file() {
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        let partway = base.join(temporary_name(1, 1, 0));
+        std::fs::create_dir_all(partway.join("storage")).expect("a folder");
+        assert!(matches!(
+            left_behind(&partway),
+            Some(LeftBehind::NoLockFile)
+        ));
+        assert!(!partway.join(LOCK).exists(), "the check made no lock file");
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn a_helper_removes_its_folder_while_another_checks_it() {
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        let owned = base.join(temporary_name(1, 1, 0));
+        std::fs::create_dir(&owned).expect("a folder");
+        let owner = lock(&owned).expect("the owner's lock");
+        // The owner's `remove_dir_all` has deleted the folder's files, the
+        // lock's among them, and is about to remove the folder, when another
+        // helper checks the folder before removing it.
+        std::fs::remove_file(owned.join(LOCK)).expect("the lock's file goes");
+        let left = left_behind(&owned);
+        std::fs::remove_dir(&owned).expect("the owner's removal finishes");
+        drop((left, owner));
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn only_a_whole_temporary_name_counts() {
+        assert!(is_temporary_name(&temporary_name(1, 2, 3)));
+        assert!(is_temporary_name(&temporary_name(
+            u32::MAX,
+            u128::MAX,
+            u64::MAX
+        )));
+        for name in [
+            "hapto-webview-demo",
+            "hapto-webview-1-2",
+            "hapto-webview-1-2-3-4",
+            "hapto-webview-1--3",
+            "hapto-webview-1-2-x",
+            ".hapto-webview-1-2-3",
+        ] {
+            assert!(!is_temporary_name(name), "{name} isn't a temporary name");
+        }
+    }
+
+    #[test]
+    fn a_plugin_s_folder_whose_name_starts_like_a_temporary_one_stays() {
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        // A plugin's data folder below the runtime folder, as when the user's
+        // data folder is unknown, which its running helper locks in the
+        // engine's folder.
+        let engine = base.join(format!("{TEMPORARY}demo")).join("WebKitGTK");
+        std::fs::create_dir_all(&engine).expect("the plugin's folder");
+        let running = lock(&engine).expect("a running helper's lock");
+        remove_left_behind(&base);
+        assert!(engine.exists(), "the plugin's folder stays");
+        drop(running);
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn a_lock_file_that_isn_t_a_regular_file_is_no_lock() {
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        let fifo = base.join(temporary_name(1, 1, 0));
+        std::fs::create_dir(&fifo).expect("a folder");
+        let mode = Mode::RUSR | Mode::WUSR;
+        rustix::fs::mknodat(CWD, fifo.join(LOCK), FileType::Fifo, mode, 0).expect("a FIFO");
+        let folder = base.join(temporary_name(2, 2, 0));
+        std::fs::create_dir_all(folder.join(LOCK)).expect("a folder");
+        let (checked, check) = mpsc::channel();
+        let checking = std::thread::spawn({
+            let (fifo, folder, base) = (fifo.clone(), folder.clone(), base.clone());
+            move || {
+                let no_locks = [&fifo, &folder].map(|checked| left_behind(checked).is_none());
+                remove_left_behind(&base);
+                let _ = checked.send(());
+                no_locks
+            }
+        });
+        let returned = check.recv_timeout(PATIENCE).is_ok();
+        // Opened for reading and writing, the FIFO lets every open of it
+        // return, whichever way it opens, so the thread can be joined.
+        let _release =
+            (!returned).then(|| File::options().read(true).write(true).open(fifo.join(LOCK)));
+        let no_locks = checking.join().expect("the checking thread");
+        assert!(returned, "the checks don't wait on the FIFO");
+        assert_eq!(no_locks, [true, true], "a FIFO and a folder are no locks");
+        assert!(fifo.exists() && folder.exists(), "both folders stay");
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn a_lock_file_that_is_a_symlink_is_no_lock() {
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        // A file that no process locks, which the symlink leads to.
+        let elsewhere = base.join("elsewhere");
+        File::create(&elsewhere).expect("a file");
+        let folder = base.join(temporary_name(1, 1, 0));
+        std::fs::create_dir(&folder).expect("a folder");
+        symlink(&elsewhere, folder.join(LOCK)).expect("a symlink");
+        assert!(left_behind(&folder).is_none(), "a symlink is no lock");
+        remove_left_behind(&base);
+        assert!(folder.exists(), "the folder stays");
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn a_symlink_with_a_temporary_folder_s_name_stays() {
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        // A folder that no helper holds, which the symlink leads to.
+        let elsewhere = base.join("elsewhere");
+        std::fs::create_dir(&elsewhere).expect("a folder");
+        File::create(elsewhere.join(LOCK)).expect("a lock's file");
+        let link = base.join(temporary_name(1, 1, 0));
+        symlink(&elsewhere, &link).expect("a symlink");
+        remove_left_behind(&base);
+        assert!(link.symlink_metadata().is_ok(), "the symlink stays");
+        assert!(elsewhere.join(LOCK).exists(), "its folder stays");
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    #[test]
+    fn helpers_remove_their_folders_while_another_removes_those_left_behind() {
+        const CYCLES: u64 = 1000;
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        let done = AtomicBool::new(false);
+        let failures: Vec<io::Error> = std::thread::scope(|scope| {
+            // Four threads check at once, because with one or two, a check
+            // that made the lock's file met a removal too rarely on ext4.
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        remove_left_behind(&base);
+                    }
+                });
+            }
+            // Nothing here panics, so `done` is set and the scope ends.
+            let failures = (0..CYCLES)
+                .filter_map(|cycle| make_and_remove(&base, cycle).err())
+                .collect();
+            done.store(true, Ordering::Relaxed);
+            failures
+        });
+        assert!(
+            failures.is_empty(),
+            "{} of {CYCLES} removals failed, the first with {:?}",
+            failures.len(),
+            failures.first()
+        );
+        std::fs::remove_dir_all(base).expect("the test's folder goes");
+    }
+
+    /// Makes a temporary folder in `base` as a helper does, with some data,
+    /// and removes it as the helper does as it exits.
+    fn make_and_remove(base: &Path, cycle: u64) -> io::Result<()> {
+        let name = temporary_name(std::process::id(), 0, cycle);
+        let making = base.join(format!(".{name}"));
+        std::fs::create_dir(&making)?;
+        let owner = lock(&making).map_err(io::Error::other)?;
+        // More files make the removal longer, so a check meets it more often.
+        for file in 0..8 {
+            std::fs::write(making.join(format!("data-{file}")), b"data")?;
+        }
+        std::fs::create_dir_all(making.join("storage/deeper"))?;
+        std::fs::write(making.join("storage/deeper/data"), b"data")?;
+        let folder = base.join(name);
+        std::fs::rename(&making, &folder)?;
+        let removed = std::fs::remove_dir_all(&folder);
+        drop(owner);
+        removed
+    }
+
+    #[test]
+    fn a_folder_whose_lock_file_can_t_be_opened_stays() {
+        // The superuser can open any file.
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let (base, _test) = temporary_folder().expect("a folder for the test");
+        let shut = base.join(temporary_name(1, 1, 0));
+        std::fs::create_dir(&shut).expect("a folder");
+        File::create(shut.join(LOCK)).expect("a lock's file");
+        let set_mode = |mode| std::fs::set_permissions(&shut, Permissions::from_mode(mode));
+        set_mode(0o000).expect("a folder that this user can't open");
+        let no_lock = left_behind(&shut).is_none();
+        remove_left_behind(&base);
+        set_mode(0o700).expect("a folder that this user can open");
+        assert!(no_lock, "a lock file that can't be opened is no lock");
+        assert!(shut.join(LOCK).exists(), "the folder stays");
         std::fs::remove_dir_all(base).expect("the test's folder goes");
     }
 }

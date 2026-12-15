@@ -3499,6 +3499,47 @@ of them exits. A helper that can't lock it keeps its pages' data in a
 temporary folder of its own, below `$XDG_RUNTIME_DIR`, or below the temporary
 folder when that is unset, and those pages' storage lasts until they close.
 
+A helper removes its temporary folder as it exits, but WebKitGTK's network
+process may still write to the folder then, and a helper that is killed
+leaves its folder behind. So each helper that makes a temporary folder first
+removes those that no running helper uses, and ignores errors. It removes a
+folder whose lock no process holds, and a folder without a lock file. A helper
+makes its folder's lock file and locks it before the folder gets its name, and
+deletes the file only as it removes the folder. So no running helper's folder
+lacks the file, and a folder without one is a folder that its owner is
+removing, or one whose removal stopped partway. The check opens a folder's
+lock file without making it, because a file made in a folder that its owner is
+removing would make that removal fail. Two removals of one folder can run at
+once, because std's `remove_dir_all` skips an entry that the other removal
+deleted first.
+
+A temporary folder's name is `hapto-webview-` followed by the helper's
+process id, the time in nanoseconds and a count. Only an entry with that whole
+name counts, because when the user's data folder is unknown, a plugin's own
+data folder is in the runtime folder too, named after the plugin's id. Below
+the shared temporary folder, another user can make an entry with that name,
+so only a folder that this user owns counts, and a symlink never does. The
+check opens the lock file for writing, as its helper does, because on NFS,
+Linux locks a file for one process alone only when that process has it open
+for writing. The open doesn't follow a symlink or wait for a FIFO's reader,
+and only a regular file counts as a lock.
+
+To confirm, the choices made beyond the owners':
+
+- a temporary folder without a lock file removed, rather than skipped. A
+  skipped folder whose removal stopped partway would stay until the system
+  clears the folder that holds it, as at logout or a restart
+- an entry counted only when it has a temporary folder's whole name. The
+  alternative was refusing a plugin id that starts with `hapto-webview-`.
+  With the name match, a plugin whose id is a whole temporary name, such as
+  `hapto-webview-1-2-3`, would still lose its data folder below the runtime
+  folder
+- only a folder that this user owns, and not a symlink, counted, and its lock
+  file opened without following a symlink or waiting, and taken as a lock
+  only when it is a regular file. The alternative was to lock the folder
+  itself, opened as a folder without following a symlink, which would leave
+  no folder without a lock
+
 **Alternatives.** The alternatives were a folder per instance, which starts a
 browser per instance, and one folder for every Hapto plugin, which ties their
 browser options together.
