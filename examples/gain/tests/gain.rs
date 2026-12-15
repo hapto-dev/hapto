@@ -1,12 +1,14 @@
 //! The plugin through the VST3 test host where a host can reach it (audio,
-//! parameters, the saved block), and driven directly where only the plugin's
-//! own code can (the label, the level meter, undo, MIDI learn).
+//! parameters, the saved block), played with no host through `Play`, and
+//! driven directly where only the plugin's own code can (the label, the level
+//! meter, undo, MIDI learn).
 
 use std::sync::Arc;
 
 use hapto_example_gain::Gain;
 use hapto_host::layout::Width;
 use hapto_host::midi::MidiList;
+use hapto_host::play::Play;
 use hapto_host::vst3::TestHost;
 use hapto_host::{
     AuCodes, Audio, Block, Category, Driver, EditorParts, EventList, MidiOut, Parts, Plugin,
@@ -138,6 +140,20 @@ fn the_gain_applies_through_the_exporter() {
     let factor = 10.0_f32.powf(6.0 / 20.0);
     assert!((left[7] - 0.5 * factor).abs() < 1e-6, "{}", left[7]);
     assert!((right[0] + 0.25 * factor).abs() < 1e-6, "{}", right[0]);
+}
+
+#[test]
+fn the_gain_applies_to_audio_played_through_it() {
+    let mut play = Play::<Gain>::new(48_000.0);
+    let params = play.app().params();
+    let gain = params.id(GAIN).expect("declared");
+    // +6 dB, as a host's automation writes it, in the host's 0 to 1.
+    let plus_six = params.decl(gain).kind.normalize(6.0);
+    params.audio().host_write(gain, plus_six);
+    let (left, right) = ([0.5_f32; 64], [-0.25_f32; 64]);
+    let sound = play.render_through(&[&left, &right]);
+    let factor = 10.0_f32.powf(6.0 / 20.0);
+    assert!((sound.rms(0..64) - 0.5 * factor).abs() < 1e-6);
 }
 
 #[test]

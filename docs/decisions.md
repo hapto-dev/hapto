@@ -5189,7 +5189,21 @@ places. `with_plugin` takes the play by `&mut`, so the closure can't reach the
 play again. `tick_until` fails the test when a tick had a fault, as a render
 does for a block.
 
-**Open.** A voice written for any layout, `impl<L: Layout> Voice<L>`, needs
+An effect's test plays through `Play` as well. `render_through` takes a slice
+for each input channel of the play's layout and plays them in the play's
+blocks, where `render` plays silence in. `Sound::rms` gives the level of the
+loudest channel over any frames, which one loud sample doesn't decide as it
+decides `peak`, and it is NaN once a channel holds one over those frames, so
+`rms` never reads an output that blew up as quiet. A format's test host, such
+as `vst3::TestHost`, plays an effect through that format, with a parameter by
+its host id and raw channels back.
+
+**Open.** A test writes a parameter through `Play`'s app as a host does, in
+the host's 0 to 1, and `Play` has no write in real units of its own.
+`Sound::peak` and `is_silent` skip a NaN sample, where `rms` keeps it, so a
+render of nothing but NaN is silent by them, and whether a render panics on a
+sample that is not finite is not settled. A voice
+written for any layout, `impl<L: Layout> Voice<L>`, needs
 its layout named to call its methods in a test of its own. `Poly::play` does
 not read the block's count of lost messages, so a note-off among them leaves
 its note sounding until All Notes Off, All Sound Off, a reset or a steal ends

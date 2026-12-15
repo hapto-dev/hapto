@@ -806,7 +806,7 @@ impl<'a, 'c> StandaloneBlock<'a, 'c> {
 /// Whether two of `inputs` share part of their first `frames` floats
 /// without starting at the same one: the engine takes channels that are one
 /// buffer or share nothing.
-fn partly_overlapping(inputs: &[&[f32]], frames: usize) -> bool {
+pub(crate) fn partly_overlapping(inputs: &[&[f32]], frames: usize) -> bool {
     let span = |channel: &&[f32]| {
         let start = channel.as_ptr() as usize;
         (start, start + frames * std::mem::size_of::<f32>())

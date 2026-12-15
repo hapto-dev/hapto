@@ -377,6 +377,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_host::play::Play::render_through` plays an effect's input through
+  the plugin in the play's blocks and returns the output, where `render` plays
+  silence in, and `Sound::rms` gives the level of the loudest channel over any
+  frames. An effect's test went through a format's test host, such as
+  `vst3::TestHost`, which takes a parameter by its host id and hands back raw
+  channels.
 - `hapto_host::play::Play::with_plugin` runs a closure with the plugin on its
   main thread, and `Play::tick_until` ticks the plugin until its work is done,
   for up to 10 seconds unless `Play::with_patience` sets another limit. A test

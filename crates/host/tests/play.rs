@@ -1,11 +1,11 @@
-//! `Play` reaching the plugin itself: a call on its main thread, and ticks
-//! until its work is done.
+//! `Play` reaching the plugin itself, with a call on its main thread and ticks
+//! until its work is done, and playing audio through an effect.
 
 #![cfg(feature = "test-host")]
 
 use std::time::Duration;
 
-use hapto_host::layout::Bus;
+use hapto_host::layout::{Bus, Stereo};
 use hapto_host::midi::{Key, NoteOn};
 use hapto_host::play::Play;
 use hapto_host::{
@@ -180,4 +180,138 @@ fn a_packet_that_the_plugin_sends_is_at_its_frame_of_its_own_render() {
     let [(30, ChannelMessage::ControlChange { controller: 21, .. })] = read[..] else {
         panic!("{read:?}");
     };
+}
+
+/// An effect that scales its two channels by its level and sends on each
+/// message that it reads.
+struct Scaled(Level);
+
+impl Processor for Scaled {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        block.audio.apply_gain(self.0.0.get());
+        block.midi_out.thru(block.midi);
+        Status::Continue
+    }
+}
+
+impl Plugin for Scaled {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Scaled",
+        id: "dev.hapto.test.scaled",
+        category: Category::Effect,
+        ..Taught::INFO
+    };
+    type Params = Level;
+    type Processor = Scaled;
+
+    fn new(level: Level, _: Parts) -> Self {
+        Scaled(level)
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Scaled {
+        Scaled(self.0.clone())
+    }
+}
+
+/// A ramp from `start` that climbs a thousandth each frame.
+fn ramp(start: f32, frames: usize) -> Vec<f32> {
+    (0..frames).map(|n| start + n as f32 / 1_000.0).collect()
+}
+
+#[test]
+fn an_effect_plays_its_input_at_any_block_sizes_from_where_the_play_is() {
+    let (left, right) = (ramp(0.0, 200), ramp(-1.0, 200));
+    let render = |blocks: &[usize]| {
+        let mut play = Play::<Scaled>::new(48_000.0).with_blocks(blocks);
+        // A controller in the second render, at frame 150 of the play.
+        play.midi1(150, &[0xB0, 20, 64]);
+        let first = play.render_through(&[&left[..120], &right[..120]]);
+        let second = play.render_through(&[&left[120..], &right[120..]]);
+        (first, second)
+    };
+    let (first, second) = render(&[1, 7, 64]);
+    // The level is a half.
+    let halved = |ramp: &[f32]| ramp.iter().map(|sample| sample * 0.5).collect::<Vec<_>>();
+    assert_eq!(
+        first.channels(),
+        [halved(&left[..120]), halved(&right[..120])]
+    );
+    assert_eq!(
+        second.channels(),
+        [halved(&left[120..]), halved(&right[120..])]
+    );
+    assert!(first.sent().is_empty());
+    let read = sent(second.sent());
+    assert!(matches!(read[..], [(30, _)]), "{read:?}");
+    assert_eq!(render(&[200]), (first, second));
+}
+
+#[test]
+fn render_plays_an_effect_silence_in_every_block() {
+    let mut play = Play::<Scaled>::new(48_000.0).with_blocks(&[7]);
+    let sound = play.render(64);
+    assert_eq!(sound.channels(), [[0.0; 64], [0.0; 64]]);
+}
+
+#[test]
+fn rms_is_the_level_of_the_loudest_channel_over_the_frames_asked_for() {
+    let mut play = Play::<Scaled>::new(48_000.0);
+    // The level at 1, written as a host's automation writes it, in its 0 to 1.
+    let level = play.app().params().id("level").expect("declared");
+    play.app().params().audio().host_write(level, 1.0);
+    // A steady half on the left, and silence then a square of 1 on the right.
+    let left = [0.5_f32; 8];
+    let right = [0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 1.0, -1.0];
+    let sound = play.render_through(&[&left, &right]);
+    assert_eq!(sound.rms(0..4), 0.5, "the left alone sounds");
+    assert_eq!(sound.rms(4..8), 1.0, "the right is the louder");
+    assert_eq!(sound.rms(4..100), 1.0, "clamped to the render");
+    assert_eq!(sound.rms(8..8), 0.0, "no frames");
+    assert_eq!(sound.rms(20..30), 0.0, "past the render");
+}
+
+#[test]
+fn rms_is_not_a_number_once_a_channel_holds_one() {
+    let mut play = Play::<Scaled>::new(48_000.0);
+    let (mut left, right) = ([0.5_f32; 8], [0.0_f32; 8]);
+    left[3] = f32::NAN;
+    let sound = play.render_through(&[&left, &right]);
+    assert!(sound.rms(0..8).is_nan());
+    assert_eq!(
+        sound.rms(4..8),
+        0.25,
+        "past the sample that is not a number"
+    );
+}
+
+#[test]
+#[should_panic(expected = "Scaled takes 2 input channels in this layout, and got 1")]
+fn render_through_refuses_an_input_with_another_number_of_channels() {
+    let mut play = Play::<Scaled>::new(48_000.0);
+    play.render_through(&[&[0.0; 8]]);
+}
+
+#[test]
+#[should_panic(expected = "Taught has no input in this layout, so play it with render")]
+fn render_through_refuses_a_plugin_with_no_input() {
+    let mut play = Play::<Taught>::new(48_000.0);
+    play.render_through(&[]);
+}
+
+#[test]
+#[should_panic(expected = "the input's channels differ in length: [8, 9]")]
+fn render_through_refuses_channels_of_different_lengths() {
+    let mut play = Play::<Scaled>::new(48_000.0);
+    play.render_through(&[&[0.0; 8], &[0.0; 9]]);
+}
+
+#[test]
+#[should_panic(expected = "share part of one buffer")]
+fn render_through_refuses_channels_that_share_part_of_one_buffer() {
+    let mut play = Play::<Scaled>::new(48_000.0);
+    // The right channel is the left a frame late, cut from one buffer.
+    let both = ramp(0.0, 101);
+    play.render_through(&[&both[..100], &both[1..]]);
 }
