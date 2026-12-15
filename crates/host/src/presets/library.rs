@@ -166,6 +166,28 @@ impl Participant for Marked {
     }
 }
 
+/// Writes `value`, a number that holds an `f32` exactly, as a save writes
+/// one, as the shortest number that loads as the same `f32`. Any other value
+/// stays as it is.
+fn shortest(value: &mut Json) {
+    let Some(wide) = value.as_f64().filter(|_| value.is_f64()) else {
+        return;
+    };
+    let narrow = wide as f32;
+    if f64::from(narrow) != wide {
+        return;
+    }
+    let short = narrow
+        .to_string()
+        .parse::<f64>()
+        .ok()
+        .filter(|short| (*short as f32).to_bits() == narrow.to_bits())
+        .and_then(serde_json::Number::from_f64);
+    if let Some(short) = short {
+        *value = Json::Number(short);
+    }
+}
+
 /// Returns the name in `names` that `name` names: the one of exactly that
 /// name, or else the first one in another case, as a folder where case
 /// matters may hold both.
@@ -548,7 +570,10 @@ impl PresetLibrary {
     }
 
     /// Returns the block that a user's preset file holds: the state as a save
-    /// writes it, without Hapto's own section, written for a person to read.
+    /// writes it, without Hapto's own section, written for a person to read,
+    /// indented, with each parameter's value as the shortest number that
+    /// loads as the same `f32` (0.35 where a host's save writes
+    /// 0.3499999940395355).
     fn file(&self) -> Vec<u8> {
         let Ok(Json::Object(mut block)) = serde_json::from_slice::<Json>(&self.inner.saved.save())
         else {
@@ -558,6 +583,16 @@ impl PresetLibrary {
             extra.remove(SECTION);
             if extra.is_empty() {
                 block.remove("extra");
+            }
+        }
+        if let Some(Json::Object(parameters)) = block.get_mut("parameters") {
+            parameters.values_mut().for_each(shortest);
+        }
+        if let Some(Json::Object(entries)) = block.get_mut("runTime") {
+            for entry in entries.values_mut() {
+                if let Some(value) = entry.get_mut("value") {
+                    shortest(value);
+                }
             }
         }
         let mut bytes = serde_json::to_vec_pretty(&block).expect("a JSON object always encodes");

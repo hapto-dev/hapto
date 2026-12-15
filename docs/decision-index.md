@@ -2481,7 +2481,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/presets/check.rs`: `check_presets`
 - `crates/host/src/presets/declared.rs`: `check_declared`
 - `crates/host/src/info.rs`: `check_info`
-- `crates/host/src/presets/library.rs`: `PresetLibrary`, `PresetLibrary::load`, `PresetLibrary::save`, `PresetLibrary::rename`, `PresetLibrary::delete`, `PresetLibrary::refresh`, `PresetLibrary::folder`, `PresetLibrary::set_folder`, `PresetLibrary::load_at`, `PresetLibrary::tick`, `PresetLibrary::moved`, `PresetLibrary::take_baseline`, `PresetLibrary::capture_pending`, `PresetLibrary::file`, `PresetLibrary::find`, `PresetLibrary::keep_names`, `named`, `Pending`, `Marked`, `Baseline`
+- `crates/host/src/presets/library.rs`: `PresetLibrary`, `PresetLibrary::load`, `PresetLibrary::save`, `PresetLibrary::rename`, `PresetLibrary::delete`, `PresetLibrary::refresh`, `PresetLibrary::folder`, `PresetLibrary::set_folder`, `PresetLibrary::load_at`, `PresetLibrary::tick`, `PresetLibrary::moved`, `PresetLibrary::take_baseline`, `PresetLibrary::capture_pending`, `PresetLibrary::file`, `shortest`, `PresetLibrary::find`, `PresetLibrary::keep_names`, `named`, `Pending`, `Marked`, `Baseline`
 - `crates/host/src/presets/files.rs`: `checked`, `same_name`, `list`, `temporary`, `write`, `rename`, `delete`
 - `crates/host/src/presets/mark.rs`: `SECTION`, `Mark`, `Mark::read`, `Mark::section`, `Marks`, `Marks::assign`, `Marks::name`, `Marks::modify`
 - `crates/host/src/state/preset.rs`: `SavedState::load_preset`, `keep`, `keep_learned`, `set_entry`

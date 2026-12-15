@@ -89,7 +89,10 @@ impl Plugin for Synth {
         midi_output: false,
     };
 
-    /// Each a block that the synth's page saved, copied from the data folder.
+    /// Each a file in the form that a save of the user's preset writes, so
+    /// an author who saves a sound and copies the file into `presets` makes
+    /// one. The synth has no page, so these were written by hand, and a test
+    /// checks that a save of each writes the same file.
     const PRESETS: Presets = Presets::new(&[
         Preset::new("Init", include_str!("../presets/init.json")),
         Preset::new("Warm pad", include_str!("../presets/warm-pad.json")).with_category("Pad"),

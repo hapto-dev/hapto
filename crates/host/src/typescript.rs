@@ -363,6 +363,26 @@ mod tests {
         }
     }
 
+    /// The statement for a plugin without presets is the one from before
+    /// presets, byte for byte, so its page's bindings didn't change.
+    #[test]
+    fn the_hooks_of_a_plugin_without_presets_are_as_they_were() {
+        const HOOKS: &str = concat!(
+            "\n/** The page's hooks, typed by the plugin's parameters, commands and values. Their\n",
+            "    client on the WebView is made when a hook first runs. */\n",
+            "export const { useParam, useValue, useCommand } = ",
+            "webviewHooks<Params, HAPTO_EMPTY, Commands, Values>(PARAMS);\n",
+        );
+        const HOOKS_WITH_REMAPS: &str = concat!(
+            "\n/** The page's hooks, typed by the plugin's parameters, remaps, commands and values.\n",
+            "    Their client on the WebView is made when a hook first runs. */\n",
+            "export const { useParam, useRemap, useValue, useCommand } = ",
+            "webviewHooks<Params, HAPTO_EMPTY, Commands, Values, Remaps>(PARAMS);\n",
+        );
+        assert_eq!(super::hooks(false, false), HOOKS);
+        assert_eq!(super::hooks(true, false), HOOKS_WITH_REMAPS);
+    }
+
     #[test]
     fn the_hooks_name_use_remap_and_use_presets_only_where_the_plugin_has_them() {
         let plain = super::hooks(false, false);
