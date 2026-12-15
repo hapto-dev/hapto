@@ -15,6 +15,7 @@ mod blocks;
 #[cfg(hapto_editor)]
 mod editor;
 mod midi_ci;
+mod presets;
 
 // The C header gives callers the replies' room as `HAPTO_MIDI_CI_EVENTS`, so
 // it must equal the engine's.
@@ -194,6 +195,9 @@ pub(crate) struct Restart {
     /// The note expressions that the plugin lists, after its profiles
     /// changed. Only VST3 has a call for it.
     pub(crate) note_expressions: bool,
+    /// The preset: one loaded, so the host reads which is current. A preset
+    /// load sets `values` too.
+    pub(crate) preset: bool,
 }
 
 impl BitOrAssign for Restart {
@@ -205,12 +209,14 @@ impl BitOrAssign for Restart {
             controllers,
             articulations,
             note_expressions,
+            preset,
         } = other;
         self.values |= values;
         self.latency |= latency;
         self.controllers |= controllers;
         self.articulations |= articulations;
         self.note_expressions |= note_expressions;
+        self.preset |= preset;
     }
 }
 
@@ -442,6 +448,8 @@ pub(crate) struct Main<P: Plugin, H> {
     /// Inside a tick: a release from one of the host's callbacks then
     /// leaks the engine, since the tick is still using it.
     ticking: Cell<bool>,
+    /// How many presets had loaded when the host was last told of one.
+    preset_loads: Cell<u64>,
     /// What only the thread the plugin is bound to may hold; `None` for an
     /// engine bound to no thread.
     on_thread: Option<OnThread>,
@@ -606,6 +614,8 @@ pub(crate) struct Engine<P: Plugin, H> {
     /// The queues of MIDI-CI between the threads, for a plugin with an
     /// identity that takes MIDI. Each activation's audio side holds a clone.
     ci: Option<Arc<CiQueues>>,
+    /// The factory preset that MIDI Program Change asked for last.
+    requested: presets::Requested,
     audio: AudioSlot<Option<Active<P::Processor>>>,
     main: MainThread<Main<P, H>>,
 }
@@ -733,6 +743,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             active: Cell::new(false),
             upgrade: Cell::new(None),
             ticking: Cell::new(false),
+            preset_loads: Cell::new(0),
             on_thread: Some(OnThread {
                 driver,
                 #[cfg(hapto_native_format)]
@@ -765,6 +776,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             mailbox,
             midi_inbox,
             ci,
+            requested: presets::Requested::default(),
             audio: AudioSlot::new(None),
             main: bind(main),
         });
@@ -1117,6 +1129,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         main.ticking.set(true);
         let _ticking = Clear(&main.ticking);
         self.midi_inbox.tick();
+        // Before the parts' tick, which applies the preset's sections.
+        self.load_requested();
         match main.plugin.try_borrow_mut() {
             Ok(mut plugin) => {
                 // First, so that the plugin's code reads what the page shows.
@@ -1384,12 +1398,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // Taken only for a host to tell: with none linked yet, the request
         // waits for the tick after one is.
         let linked = Self::linked(main).is_some();
+        let preset = linked && self.take_preset_loaded(main);
         let mut restart = Restart {
-            values: linked && self.set.take_rescan(),
+            values: linked && self.set.take_rescan() || preset,
             latency: false,
             controllers: linked && self.sync_controllers(main),
             articulations: false,
             note_expressions: false,
+            preset,
         };
         if let Some(latency) = latency
             && latency != main.reported.get()

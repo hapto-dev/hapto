@@ -316,6 +316,9 @@ pub(crate) struct Faults {
     reported: AtomicU16,
     /// Whether a refused load was reported already: only the first is.
     refused_load: AtomicBool,
+    /// Whether a factory preset that the host chose was refused and
+    /// reported.
+    refused_preset: AtomicBool,
 }
 
 impl Faults {
@@ -404,21 +407,36 @@ impl Faults {
     /// nothing is counted. `who` names the instance, only when a line is
     /// written. The caller is not the audio thread.
     pub(crate) fn report_refused_load(&self, who: impl FnOnce() -> String, error: &dyn Error) {
-        if self.refused_load.swap(true, Ordering::Relaxed) {
-            return;
+        if !self.refused_load.swap(true, Ordering::Relaxed) {
+            write_line(&format!(
+                "hapto: {}: the host's saved state was refused: {}.",
+                who(),
+                reason(error)
+            ));
         }
-        let mut reason = error.to_string();
-        let mut source = error.source();
-        while let Some(cause) = source {
-            reason.push_str(": ");
-            reason.push_str(&cause.to_string());
-            source = cause.source();
-        }
-        write_line(&format!(
-            "hapto: {}: the host's saved state was refused: {reason}.",
-            who()
-        ));
     }
+
+    /// Writes one line for the first factory preset that a host or MIDI
+    /// chose and that didn't load, with the reason, as
+    /// [`report_refused_load`](Self::report_refused_load) does for a host's
+    /// block.
+    pub(crate) fn report_refused_preset(&self, who: impl FnOnce() -> String, error: &dyn Error) {
+        if !self.refused_preset.swap(true, Ordering::Relaxed) {
+            write_line(&format!("hapto: {}: {}.", who(), reason(error)));
+        }
+    }
+}
+
+/// Returns `error`'s message, then each source's, joined by colons.
+fn reason(error: &dyn Error) -> String {
+    let mut reason = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        reason.push_str(": ");
+        reason.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    reason
 }
 
 /// Writes one line where the fault lines go, for Hapto's shell crates, which

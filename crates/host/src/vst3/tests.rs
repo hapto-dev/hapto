@@ -48,6 +48,7 @@ mod learn;
 mod midi;
 mod midi_out;
 mod note_controllers;
+mod presets;
 mod profiles;
 mod registered;
 mod run_loop;

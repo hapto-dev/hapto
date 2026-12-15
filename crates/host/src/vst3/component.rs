@@ -36,9 +36,9 @@ use ::vst3::Steinberg::Vst::{
     IComponentHandler2Trait, IComponentHandler3, IComponentHandlerTrait, IComponentTrait,
     IEditController, IMidiLearn2, IMidiMapping, IMidiMapping2, INoteExpressionController,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
-    IProcessContextRequirementsTrait, IoMode, MediaType, MediaTypes_, NoteOnOrchestralArticulation,
-    ParamID, ProcessData, ProcessSetup as VstSetup, RestartFlags_, RoutingInfo, SpeakerArrangement,
-    SymbolicSampleSizes_, kInfiniteTail, kNoTail,
+    IProcessContextRequirementsTrait, IUnitInfo, IoMode, MediaType, MediaTypes_,
+    NoteOnOrchestralArticulation, ParamID, ProcessData, ProcessSetup as VstSetup, RestartFlags_,
+    RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail, kNoTail,
 };
 use ::vst3::Steinberg::{
     FIDString, FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, int32, kInternalError,
@@ -61,6 +61,7 @@ pub(super) mod midi;
 pub(super) mod midi_out;
 mod pool;
 mod profiles;
+mod program;
 
 use super::view;
 
@@ -294,6 +295,7 @@ impl<P: Plugin> Class for Component<P> {
         INoteExpressionController,
         IProcessContextRequirements,
         NoteOnOrchestralArticulation::IInfo,
+        IUnitInfo,
     );
 }
 

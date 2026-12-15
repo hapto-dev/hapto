@@ -968,6 +968,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             // SAFETY: this function's contract.
             let status = unsafe { pieces(audio, &self.midi_inbox, frames, inputs, outputs) };
             self.blocks.played();
+            self.request_programs(audio.midi.midi());
             // `sent` is the exporter's code too. The block has already
             // played, so a panic in it is counted and the block stands.
             let out = audio.out_events.as_slice();
