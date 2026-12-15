@@ -383,6 +383,32 @@ fn an_endpoint_with_the_research_manufacturer_says_so_in_a_line() {
     assert!(!said.iter().any(|line| line.contains("0x7D")), "{said:?}");
 }
 
+#[cfg(hapto_app)]
+#[test]
+fn an_id_that_the_author_gives_holds_for_every_copy() {
+    use std::sync::Arc;
+
+    use crate::midi::Midi;
+    use crate::routing::{Filters, MidiCiOutputs};
+
+    let filters = Filters {
+        inputs: Arc::new(|_| false),
+        outputs: Arc::new(|_| false),
+    };
+    let endpoint = Endpoint::new().with_product_instance_id("serial-1");
+    let midi = Midi::for_plugin::<Listening>(
+        filters,
+        MidiCiOutputs::default(),
+        None,
+        Some(&endpoint),
+        "x",
+    )
+    .expect("the list reads")
+    .expect("the plugin takes MIDI");
+    let offer = midi.endpoint().expect("an endpoint");
+    assert_eq!(offer.copies(), ["serial-1"], "no copy takes another id");
+}
+
 /// The tests that need Windows MIDI Services, which
 /// `scripts/run-midi-services-tests.sh` runs on a PC with Windows 11 25H2 or
 /// later, from a folder with Microsoft's `Windows.Devices.Midi2.dll`.
