@@ -42,7 +42,7 @@
 /// hapto_host::export_cabi!(Spatial);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::RegisteredController;
 /// struct Spatial(Gain);
@@ -95,7 +95,7 @@ struct Twice;
 /// hapto_host::export_vst3!(Spatial);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::RegisteredController;
 /// struct Spatial(Gain);
@@ -152,7 +152,7 @@ struct WithoutMidi;
 /// hapto_host::export_au!(Spatial);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::RegisteredController;
 /// struct Spatial(Gain);
@@ -205,7 +205,7 @@ struct OneParameter;
 /// hapto_host::export_vst3!(Spatial);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::RegisteredController;
 /// struct Spatial(Gain);
@@ -258,7 +258,7 @@ struct PastBank;
 /// hapto_host::export_cabi!(Spatial);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::RegisteredController;
 /// struct Spatial(Gain);
@@ -311,7 +311,7 @@ struct PastIndex;
 /// hapto_host::export_au!(Spatial);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::RegisteredController;
 /// struct Spatial(Gain);
@@ -364,7 +364,7 @@ struct NoKey;
 /// hapto_host::export_vst3!(Spatial);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::RegisteredController;
 /// struct Spatial(Gain);
@@ -418,7 +418,7 @@ struct NullFunction;
 /// hapto_host::export_cabi!(Spatial);
 /// ```
 ///
-/// ```
+/// ```standalone_crate
 #[doc = include_str!("../../doc/gain.rs")]
 /// # use hapto_host::RegisteredController;
 /// struct Spatial(Gain);
