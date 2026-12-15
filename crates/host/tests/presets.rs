@@ -50,17 +50,19 @@ impl Processor for Silent {
     }
 }
 
-/// A preset of the synth's schema 1, whose cutoff is `cutoff`, whose
-/// level and bypass would change if a preset didn't keep them, and whose
-/// sample is `sample`.
+/// A preset of the synth's schema 1, whose cutoff is `cutoff` and whose
+/// sample is `sample`. Its level, bypass, window, tuning and learn would
+/// change the instance's if a preset didn't keep them, and it sets the drive,
+/// a parameter made at run time, with no learned mapping.
 macro_rules! block {
     ($cutoff:literal, $sample:literal) => {
         concat!(
             r#"{"haptoStateVersion":1,"pluginStateVersion":1,"parameters":{"cutoff":"#,
             $cutoff,
-            r#","level":-30.0,"bypass":true},"extra":{"sample":""#,
+            r#","level":-30.0,"bypass":false},"runTime":{"drive":{"value":0.75}},"#,
+            r#""extra":{"sample":""#,
             $sample,
-            r#"","window":9,"midiLearn":{"version":1,"mappings":[]}}}"#,
+            r#"","window":9,"tuning":{"a4":442},"midiLearn":{"version":1,"mappings":[]}}}"#,
         )
     };
 }
@@ -76,11 +78,14 @@ const FACTORY: &[Preset] = &[
 ];
 
 /// A synth with three factory presets, a sample and a window size saved in
-/// the session, MIDI learn, and a schema that renamed `freq` to `cutoff`.
+/// the session, a drive made at run time, MIDI learn, and a schema that
+/// renamed `freq` to `cutoff`. Its presets keep a tuning section, which
+/// nothing registers.
 struct Synth {
     params: SynthParams,
     sample: Value<String>,
     window: Value<u32>,
+    drive: Float,
     parts: Parts,
 }
 
@@ -106,7 +111,7 @@ impl Plugin for Synth {
         midi_groups: 1,
         note_controllers: &[],
     };
-    const PRESETS: Presets = Presets::new(FACTORY).keeping(&["level", "window"]);
+    const PRESETS: Presets = Presets::new(FACTORY).keeping(&["level", "window", "tuning"]);
     const SCHEMA_VERSION: u64 = 1;
     type Params = SynthParams;
     type Processor = Silent;
@@ -115,10 +120,12 @@ impl Plugin for Synth {
         parts.midi_learn(Config::default());
         let sample = parts.saved_value("sample", String::new()).expect("free");
         let window = parts.saved_value("window", 1).expect("free");
+        let drive = parts.add("", FloatDecl::new("drive", "Drive", 0.0..=1.0, 0.0));
         Synth {
             params,
             sample,
             window,
+            drive,
             parts,
         }
     }
@@ -219,6 +226,11 @@ fn a_factory_preset_loads_its_parameters_and_sections_and_becomes_current() {
     assert_eq!(rig.current(), None, "none before the first load");
     rig.library.load(&factory("Bright")).expect("loaded");
     assert_eq!(rig.synth.params.cutoff.get(), 8_000.0, "parameters at once");
+    assert_eq!(
+        rig.saved()["extra"]["haptoPreset"]["preset"],
+        json!({"factory": "Bright"}),
+        "a save before the tick names it"
+    );
     assert_eq!(rig.synth.sample.get(), "", "sections at the next tick");
     rig.driver.tick();
     assert_eq!(rig.synth.sample.get(), "bright.wav");
@@ -254,10 +266,18 @@ fn a_preset_keeps_the_bypass_learn_and_the_keys_the_plugin_names() {
         .learn()
         .map(&params.cutoff, pedal)
         .expect("mapped");
+    let wheel = Mapping::new(Source::any(Control::Cc(1)));
+    rig.synth
+        .parts
+        .learn()
+        .map(&rig.synth.drive, wheel)
+        .expect("mapped");
     rig.driver.tick();
 
-    // The preset's level, bypass, window and learn would all change them.
+    // The preset's level, bypass, window, tuning and learn would all change
+    // them.
     rig.load(factory("Bright"));
+    rig.driver.tick();
     assert_eq!(
         params.cutoff.get(),
         8_000.0,
@@ -270,6 +290,13 @@ fn a_preset_keeps_the_bypass_learn_and_the_keys_the_plugin_names() {
     let learned = rig.synth.parts.learn().mapping(params.cutoff.id()).copied();
     assert_eq!(learned, Some(pedal), "learn");
     assert!(rig.saved()["extra"][SESSION_KEY]["mappings"][0].is_object());
+    assert_eq!(rig.synth.drive.get(), 0.75, "a parameter made at run time");
+    let learned = rig.synth.parts.learn().mapping(&rig.synth.drive).copied();
+    assert_eq!(learned, Some(wheel), "its learned mapping");
+    assert!(
+        rig.saved()["extra"].get("tuning").is_none(),
+        "a kept section that the instance doesn't hold stays out"
+    );
 }
 
 #[test]
@@ -278,9 +305,18 @@ fn a_change_after_the_load_marks_the_preset_modified_and_a_kept_one_does_not() {
     rig.load(factory("Bright"));
     rig.ui.write(&rig.synth.params.level, -12.0);
     rig.synth.window.set(2);
+    let wheel = Mapping::new(Source::any(Control::Cc(1)));
+    rig.synth
+        .parts
+        .learn()
+        .map(&rig.synth.params.cutoff, wheel)
+        .expect("mapped");
     rig.driver.tick();
     rig.driver.tick();
-    assert!(!rig.current().expect("current").modified, "kept state");
+    assert!(
+        !rig.current().expect("current").modified,
+        "kept state, learn included"
+    );
 
     rig.ui.write(&rig.synth.params.cutoff, 500.0);
     rig.driver.tick();
@@ -363,6 +399,9 @@ fn a_preset_that_does_not_load_changes_nothing() {
 #[test]
 fn a_user_preset_saves_lists_loads_renames_and_deletes() {
     let rig = Rig::new();
+    // Current, so the block holds Hapto's own section, which the file leaves
+    // out.
+    rig.load(factory("Init"));
     rig.ui.write(&rig.synth.params.cutoff, 250.0);
     rig.synth.sample.set("mine.wav".into());
     rig.driver.tick();

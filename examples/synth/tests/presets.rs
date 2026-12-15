@@ -26,6 +26,15 @@ fn a_program_change_plays_the_preset_that_it_names() {
     play.tick_until("the pluck's load", |synth| {
         synth.params().release.get() == 0.05
     });
+    play.midi1(64, &[0x90, 69, 127]);
+    play.midi1(4_864, &[0x80, 69, 0]);
+    let sound = play.render(14_400);
+    assert!(sound.peak(0..4_800) > 0.1);
+    // Init's release of 0.2 s would still sound 0.1 s after the release.
+    assert!(
+        sound.is_silent(9_600..14_400),
+        "the pluck faded 0.1 s after the release"
+    );
 }
 
 #[cfg(feature = "vst3")]
