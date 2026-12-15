@@ -253,6 +253,15 @@ What keeps that true:
   their places, so a test builds no `Driver` and no learn loop of its own
   (`crates/host/tests/play.rs`).
 
+  A plugin with factory presets checks them in a test with
+  `hapto_host::check_presets::<P>()`, which loads each one through the plugin's
+  migration, so a preset that no longer loads fails the plugin's tests
+  (`examples/synth/tests/presets.rs`). `vst3::TestHost::programs` reads the
+  program list as a host's preset menu does, and `select_program` chooses one.
+  A test of the user's presets points `PresetLibrary::set_folder` at a folder
+  of its own, so it never writes the user's data folder
+  (`crates/host/tests/presets.rs`).
+
   `Play` is not a host, in three ways:
 
   - Packets at one frame reach the plugin in the order they were sent, where

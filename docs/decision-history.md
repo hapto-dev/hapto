@@ -4098,6 +4098,15 @@ its developer documentation, and Apple's AudioUnitSDK do, read from their
 public sources. Every choice on the decision's To confirm list is the
 implementer's choice.
 
+While it was built, the section's apply first set the current preset from the
+section again, which lost a user's preset saved right after a load and before
+the tick that applied it. Every load sets the current preset itself, so the
+apply now only asks for a new baseline. The Audio Units exporter first planned
+to make the factory presets when each instance opens, and to report the
+current factory preset as the present one. Both changed, as the record says,
+because a host may keep the array after closing the instance, and may name a
+preset of its own after a factory one loaded.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

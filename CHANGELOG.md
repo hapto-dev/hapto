@@ -30,6 +30,15 @@ Nothing is released yet. Not built: the CLAP exporter.
   so it rarely misses one while an app makes and disposes of endpoints, and a
   device's open rarely fails as gone then. It leaves out an endpoint that has
   gone, and lists a live endpoint whose name it can't read with an empty name.
+- The page's protocol is version 9: the snapshot may carry the plugin's
+  presets, and the page sends requests about them. A page built against
+  version 8 is refused, so rebuild it with this `@hapto/page`.
+- Every VST3 plugin offers `IUnitInfo`, with one root unit, which holds the
+  program list of a plugin with two or more factory presets.
+  `vst3::ParamInfo` has `is_program_change`, so a test that builds one names
+  it.
+- The example synth declares its level, release and octave as parameters,
+  whose defaults keep its sound, so a VST3 host lists three parameters for it.
 - `cargo hapto init` writes a test that makes the plugin's instance through
   the C interface, with `hapto_host::cabi_test_host!`. A `Send` plugin that
   the C interface would refuse then fails its own tests from the start, where
@@ -459,6 +468,29 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto_audio::db_to_gain`, also `hapto_host::db_to_gain`, returns the gain
   factor for a value in decibels. The example gain, the templates, the guide
   and `hapto-host`'s docs call it where each wrote `10^(dB / 20)` by hand.
+- `Plugin::PRESETS` lists a plugin's factory presets, each a
+  `hapto_host::Preset` whose block is a saved block, usually a file in the
+  crate's `presets` folder. A preset loads as a host's block does, so the
+  plugin's `migrate` upgrades an old one, and the load keeps the bypass, MIDI
+  learn and the keys that `Presets::keeping` names. `PresetLibrary`, from
+  `Parts::presets` and `EditorParts::presets`, lists the factory presets and
+  the user's own, which it saves, renames and deletes as JSON files in
+  `presets` in the plugin's data folder, and records the preset loaded last,
+  and whether it changed since, in the saved block. `check_presets::<P>()`
+  loads every factory preset in a plugin's test.
+- The VST3 exporter offers a plugin's factory presets as a program list, with
+  a program parameter that a host's preset menu sets, and the Audio Units
+  exporter as `kAudioUnitProperty_FactoryPresets`, which a host's present
+  preset loads. MIDI Program Change loads the factory preset of its program in
+  a plugin that calls `Presets::with_program_change`.
+- The page's `usePresets` hook lists the plugin's presets, shows the current
+  one and whether it is modified, and loads, saves, renames and deletes them.
+  The bindings that `cargo hapto` writes export it for a plugin with presets,
+  and `mockWebView({ presets })` keeps presets as a plugin does.
+- `vst3::TestHost::programs`, `program` and `select_program` read and choose
+  a plugin's program list as a host's preset menu does.
+- The example synth ships three factory presets, Init, Warm pad and Pluck,
+  which MIDI Program Change chooses.
 - `hapto_host::play::Play::render_through` plays an effect's input through
   the plugin in the play's blocks and returns the output, where `render` plays
   silence in, and `Sound::rms` gives the level of the loudest channel over any

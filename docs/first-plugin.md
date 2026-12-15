@@ -428,6 +428,45 @@ The host lists no label, so no edit tells it of a rename. Hapto tells it at
 that tick that the project changed, so the host asks to save a project in
 which only the label moved. A load is not such a change.
 
+### Presets
+
+The gain ships no presets, but a synth usually does. A preset is a saved block,
+the same JSON that a host's save writes, so the label above would be part of
+one. The example synth lists three in
+[`Plugin::PRESETS`](../crates/host/src/plugin.rs), each a file in its `presets`
+folder:
+
+```rust
+const PRESETS: Presets = Presets::new(&[
+    Preset::new("Init", include_str!("../presets/init.json")),
+    Preset::new("Warm pad", include_str!("../presets/warm-pad.json")).with_category("Pad"),
+    Preset::new("Pluck", include_str!("../presets/pluck.json")).with_category("Pluck"),
+])
+.with_program_change();
+```
+
+Hapto offers them to the host, a VST3 host as its program list and an Audio
+Units host as factory presets, and the page's `usePresets` hook lists them with
+the user's own, which it saves as files in the plugin's data folder. A preset
+loads as a host's block does, so `migrate` upgrades one that an older version
+of the plugin saved. The load leaves three things as they are: the bypass, MIDI
+learn's mappings, and the keys that the plugin names with `Presets::keeping`,
+such as a window's size. `with_program_change` lets MIDI Program Change load a
+preset by its program, which by default is its place in the list. Leave it out
+and Program Change reaches only the processor.
+
+To make a factory preset, set the sound in the standalone app, save it from the
+page as a user preset, and copy its file from the data folder's `presets`
+folder into the crate. A test then loads each one, so a preset that no longer
+loads fails the plugin's tests, not a user's host:
+
+```rust
+#[test]
+fn every_factory_preset_loads() {
+    check_presets::<Synth>().expect("each preset loads");
+}
+```
+
 ## 6. MIDI learn
 
 Learn is one more call in `new`:

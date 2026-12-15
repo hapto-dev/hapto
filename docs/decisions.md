@@ -158,7 +158,7 @@ comments never cite an id: they state the reason in words, and
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
 | D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. | to confirm |
 | D121 | [How does the app reach a Mac's MIDI devices? (D114, D115, D118)](#d121-the-computers-midi-devices-on-macos) | Through CoreMIDI. The app has one client, made on a thread of its own that runs its run loop, with an input port for each open source and an output port and a thread for each open destination. An input port receives the source's own MIDI version, so a MIDI 1.0 device goes through D114's `Upgrade` as on Windows and Linux, and a MIDI 2.0 device's packets arrive as they came. Every packet keeps the time that CoreMIDI stamped it with. An output's thread hands CoreMIDI each message once it is due, and an output's close ends only the notes and pedals that it left on. A device's endpoint is keyed by CoreMIDI's unique id and a virtual endpoint by its name, and the list keeps each device endpoint's entity, by which `Device::pair_among` pairs a device's source and destination (D115). | to confirm |
-| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It reports MIDI 2.0 to a host that sets MIDI 2.0 as its own protocol, and MIDI 1.0, which the engine upgrades, to any other. It sends the plugin's MIDI and MIDI-CI's replies through the output callback that the host set, the event list's when it set both, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, and offers the editor as a Cocoa view. Factory presets, the context name, the CPU load and AUv3 are to come. | to confirm |
+| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It reports MIDI 2.0 to a host that sets MIDI 2.0 as its own protocol, and MIDI 1.0, which the engine upgrades, to any other. It sends the plugin's MIDI and MIDI-CI's replies through the output callback that the host set, the event list's when it set both, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, offers the editor as a Cocoa view, and lists the plugin's factory presets (D160). The context name, the CPU load and AUv3 are to come. | to confirm |
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
 | D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it outside Hybrid mode, and through WinMM otherwise, and an app can ask for either. The first list waits for the service to list its devices. The bindings are generated from Microsoft's metadata. One backend thread for the process owns the watchers, and the session and each endpoint's connection open on the thread that opens a device. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole. A MIDI 2.0 endpoint gets the block's MIDI 2.0 as it is, unless it takes MIDI 1.0. Hapto ships no copy of Microsoft's DLL, so an app uses Windows' own copy, which Microsoft plans for 2027, or one that its author puts beside it. | decided |
 | D125 | [How does a page step a parameter, reset it or set it from typed text, and give a control of its own drawing the pointer and the keys? (B2, B3, D83, D107)](#d125-typed-parameters-and-the-control-hook) | Through `useParam`'s result, typed by the parameter's kind from the generated map that `createHooks` now takes, whose `step`, `reset` and `enter` the native side answers by the parameter's own step, default and units, and through `useControl`, which turns a drag, the keys, the wheel and a double-click into those calls for an element that the page draws. The template's page and the example gain's draw their controls on it, and no package of widgets ships. | decided |
@@ -2514,7 +2514,8 @@ newer than anything it derives. A migration that cannot upgrade the block
 returns its reason, and the load fails with it and changes nothing (D85); a
 block of the plugin's version or a newer one loads as it is (H2). It runs inside
 the load, on the loading thread, so it touches only the block, and
-`Plugin::migrate` has no `self`.
+`Plugin::migrate` has no `self`. A preset, a factory one or the user's, loads
+through the same migration (D160).
 
 One hook keyed by the block's version, not one per section; learn's section
 carries its own schema (L9).
@@ -3544,7 +3545,8 @@ The user's data folder is:
   that is unset or not absolute.
 
 The WebView keeps its data in its engine's own folder there, `WebView2` on
-Windows and `WebKitGTK` on Linux. On macOS the engine's folder is `WebKit`,
+Windows and `WebKitGTK` on Linux. The user's presets are files in its
+`presets` folder (D160). On macOS the engine's folder is `WebKit`,
 which only names the page's store. A reverse-DNS id, as `cargo hapto init`
 writes, keeps every character. The editor makes the folder before the engine
 starts.
@@ -6084,8 +6086,9 @@ parameters in the base classes' layout under `data`, and Hapto's saved block
 under `hapto-state`. A restore prefers Hapto's block, then the one that the JUCE
 adapter's component saved under `jucePluginState`, then `data`. It takes version
 0 and version 1, which an AUv3 writes, and refuses another component's state.
-The component has no factory presets, and the preset that a host sets is a name
-that the class info keeps. When state that the host doesn't list changes, the
+The component lists the plugin's factory presets, and a host's present preset
+from 0 loads one (D160). The preset that a host sets below 0 is a name that the
+class info keeps. When state that the host doesn't list changes, the
 listeners of the class info and of the present preset are notified, because
 Logic listens to the preset alone. While a gesture is open, the notification
 waits until the gesture ends, because Logic records none of a gesture's changes
@@ -6181,8 +6184,8 @@ the call now runs there, but whether Logic does so is unchecked. The view is
 unchecked in a real host. A render's error reaches the host when it reads it,
 but no listener is notified of it from the render thread. Automation that a host
 recorded against the JUCE-built component doesn't reach this one's parameters,
-because JUCE names each parameter by a hash of its own. Factory presets, the
-context name, the CPU load and AUv3 are to come.
+because JUCE names each parameter by a hash of its own. The context name, the
+CPU load and AUv3 are to come.
 
 Open: no real host has been checked to set MIDI 2.0 as its protocol, so MIDI
 2.0 in is checked only through the test host and AudioToolbox.
@@ -7415,7 +7418,8 @@ plugin's app writes from the plugin's code and that the page imports.
   means the plugin's binary. They hold the parameter map, an interface
   `Commands`, an interface `Values` with each value's type, one declaration of
   each type of the plugin's own that a command or a value names, and the page's
-  hooks, `useParam`, `useValue` and `useCommand`. So a page imports the hooks
+  hooks, `useParam`, `useValue` and `useCommand`, with `usePresets` for a
+  plugin with presets (D160). So a page imports the hooks
   from its bindings, and a value that its plugin adds is typed in the page at
   once. The bindings make the hooks with `webviewHooks` from `@hapto/page`,
   whose client on `webviewTransport()` is made the first time a hook runs, so
@@ -10680,8 +10684,10 @@ block, so a plugin's migration upgrades an old one.
   Change to the program parameter below, but only for a plugin that turned
   it on.
 - **VST3.** The component implements `IUnitInfo` with one unit, the root, and
-  for a plugin with factory presets one program list, "Factory Presets", whose
-  id is the program parameter's. The program parameter, "Program", has
+  for a plugin with two or more factory presets one program list, "Factory
+  Presets", whose id is the program parameter's. A plugin with one has nothing
+  to choose, so it has neither, as a step count of 0 would read as a
+  continuous parameter. The program parameter, "Program", has
   `kIsProgramChange` and `kIsList`, a step for each preset, and the root unit.
   It can't be automated, as the SDK's example and the parameter page of
   Steinberg's documentation say, and it isn't hidden. Its id, `0x7FFF_FFFF`,
@@ -10699,16 +10705,22 @@ block, so a plugin's migration upgrades an old one.
   `.vstpreset` file itself: a host makes one from the component's state and
   loads it through `setState`, and that works already.
 - **Audio Units.** The component lists the factory presets in
-  `kAudioUnitProperty_FactoryPresets`, as `AUPreset`s numbered by their place,
-  in an array that it makes once, when the instance opens, and returns with
-  a reference that the host releases, as AudioUnitProperties.h asks. A host's
-  set of `kAudioUnitProperty_PresentPreset` with a number from 0 loads that
-  preset, on the thread that sets it, which may be any but the audio thread,
-  as a load. The present preset is then that preset's number and name, while
-  the instance's current preset is that factory preset, and otherwise the name
-  that the host last set, with the number -1, as before. A component without
-  factory presets has no such property. A host saves and loads `.aupreset`
-  files itself through the class info, which works already.
+  `kAudioUnitProperty_FactoryPresets`, as `AUPreset`s numbered by their place.
+  The presets are made once for each plugin in the process and never freed,
+  so an array that a host keeps after it closes the instance still points at
+  live presets. Each read returns a new array, which holds pointers to them
+  and retains nothing, with a reference that the host releases, as
+  AudioUnitProperties.h asks. A host's set of
+  `kAudioUnitProperty_PresentPreset` with a number from 0 loads that preset,
+  on the thread that sets it, which may be any but the audio thread, as a
+  load. The present preset is the one that the host set last, or that the
+  class info that it restored last named, as Apple's base classes keep it. A
+  preset that loads after it, from the page or MIDI, is the present one
+  instead, a factory preset by its number and name and one of the user's by
+  its name and -1, and the next tick notifies the present preset's
+  listeners. A component without factory presets has no such property. A host
+  saves and loads `.aupreset` files itself through the class info, which works
+  already.
 - **The C interface and the standalone app.** The C interface gets nothing yet.
   The JUCE adapter could later map `getNumPrograms`, `getProgramName` and
   `setCurrentProgram` onto new calls. The standalone app shows the page, so
@@ -10738,8 +10750,12 @@ block, so a plugin's migration upgrades an old one.
   plugin that has presets, and `NativeMessage::Presets` carries it again after
   each change. `PageMessage::LoadPreset`, `SavePreset`, `RenamePreset` and
   `DeletePreset` carry a call number, as `invoke` does, and the native side
-  answers each with a `Reply` at its next tick, after the new state. The
-  bridge generates their TypeScript types, and the protocol's version is 9.
+  answers each with a `Reply` at its next tick, after the new state. A request
+  runs at once, inside the page's message, because a load runs none of the
+  plugin's code but its migration. The dispatcher reaches the plugin's presets
+  through `PresetAccess`, which `hapto-webview` gives it from the editor's
+  parts. The bridge generates their TypeScript types, the protocol's version
+  is 9, and the bindings export `usePresets` for a plugin with presets.
 - **CLAP.** When the CLAP exporter is built, a preset discovery factory's
   provider declares one location of kind `PLUGIN` for the factory presets,
   flagged as factory content, with each preset's name as its load key, and
@@ -10825,9 +10841,19 @@ To confirm, the choices made beyond the owners':
 - no `.vstpreset` or `.aupreset` written or read by Hapto. The alternative was
   writing them for the factory presets, as Cubase's browser shows installed
   files, which `cargo hapto` could do when it installs a bundle.
-- Audio Units' factory presets made once when an instance opens, numbered by
-  their place, and a factory preset's number kept as the present preset while
-  the instance's current preset is that one, modified or not
+- a plugin with one factory preset given no program list and no program
+  parameter in VST3, as JUCE gives none a program parameter
+- Audio Units' factory presets made once for each plugin in the process and
+  never freed, numbered by their place. The alternative was storage that each
+  instance frees, which an array that a host kept after closing the instance
+  would point into, as JUCE's and DPF's do.
+- the present preset as the host set it or the class info named it last,
+  unless a preset loaded since from the page or MIDI, as Apple's base classes
+  keep it and JUCE updates it. The alternative was the instance's current
+  preset whenever it is a factory one, which would report the factory preset
+  after the host named a preset of its own.
+- a page's request about a preset run at once inside the page's message. The
+  alternative was waiting for the plugin's tick, as a command does.
 - the user's presets in `presets` in the plugin's data folder, as JSON files
   named after the presets. The alternative was the user's documents folder,
   as FabFilter, u-he on Windows, Surge and Vital keep theirs, which a user
