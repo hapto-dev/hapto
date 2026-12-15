@@ -211,13 +211,14 @@ impl std::fmt::Debug for Values {
 /// assert_eq!(keys::<PanelValues>(), ["title", "held"]);
 /// ```
 ///
-/// What a synth's processor shows its page. A live value's type is `Copy`, so
-/// the keys held down are a bit each, which the page gets as a list of key
-/// numbers. serde writes no array longer than 32, so a spectrum's bins are
-/// written as a list too:
+/// What a synth's processor shows its page. The keys held down are a
+/// [`KeySet`](crate::KeySet), which is `Copy` as a live value's type must be,
+/// and which the page gets as a list of key numbers. A type of the plugin's
+/// own implements `Serialize` and `TS` itself. serde writes no array longer
+/// than 32, so a spectrum's bins are written as a list:
 ///
 /// ```
-/// use hapto_host::ValueFields;
+/// use hapto_host::{KeySet, ValueFields};
 /// use hapto_params::LiveValue;
 /// use serde::{Serialize, Serializer};
 /// use ts_rs::TS;
@@ -225,18 +226,8 @@ impl std::fmt::Debug for Values {
 /// #[derive(ValueFields)]
 /// struct SynthValues {
 ///     /// The keys held down.
-///     keys: LiveValue<Keys>,
+///     keys: LiveValue<KeySet>,
 ///     spectrum: LiveValue<Spectrum>,
-/// }
-///
-/// #[derive(Clone, Copy, PartialEq, TS)]
-/// #[ts(as = "Vec<u8>")]
-/// struct Keys(u128);
-///
-/// impl Serialize for Keys {
-///     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-///         serializer.collect_seq((0..128_u8).filter(|key| self.0 >> key & 1 == 1))
-///     }
 /// }
 ///
 /// #[derive(Clone, Copy, PartialEq, TS)]
@@ -249,8 +240,6 @@ impl std::fmt::Debug for Values {
 ///     }
 /// }
 /// # assert_eq!(hapto_host::Values::fields::<SynthValues>().keys().count(), 2);
-/// # let down = serde_json::to_value(Keys(1 << 60 | 1 << 127));
-/// # assert_eq!(down.ok(), Some(serde_json::json!([60, 127])));
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't derive `ValueFields`",

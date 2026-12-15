@@ -6,7 +6,7 @@ use hapto_host::__private::BindValue;
 use hapto_host::ipc::Channel;
 use hapto_host::layout::Stereo;
 use hapto_host::{
-    AuCodes, Block, Category, Commands, Driver, EditorParts, Parts, Plugin, PluginInfo,
+    AuCodes, Block, Category, Commands, Driver, EditorParts, KeySet, Parts, Plugin, PluginInfo,
     ProcessSetup, Processor, Status, ValueFields, Values, page_bindings,
 };
 use hapto_learn::Remap;
@@ -421,6 +421,36 @@ fn a_type_that_is_copy_reaches_the_page_as_a_list() {
     Driver::of(&parts).tick();
     let keys = serde_json::to_value(values.keys.get()).expect("JSON");
     assert_eq!(keys, serde_json::json!([3, 64, 127]));
+}
+
+/// What a synth's processor shows its page with Hapto's own key set.
+#[derive(ValueFields)]
+struct Keyboard {
+    /// The keys held down.
+    keys: LiveValue<KeySet>,
+}
+
+/// A plugin whose page shows a keyboard.
+struct Synth;
+
+impl Plugin for Synth {
+    const VALUES: Values = Values::fields::<Keyboard>();
+    rest_of_plugin!();
+
+    fn new(_params: (), _parts: Parts) -> Self {
+        Synth
+    }
+}
+
+#[test]
+fn the_bindings_type_a_key_set_as_a_list_of_numbers() {
+    let bindings = page_bindings::<Synth>("");
+    for part in [
+        "/** The keys held down. */\n  readonly keys: KeySet;",
+        "export type KeySet = Array<number>;",
+    ] {
+        assert!(bindings.contains(part), "{part:?} in {bindings}");
+    }
 }
 
 #[test]

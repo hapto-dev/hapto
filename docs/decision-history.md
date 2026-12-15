@@ -2869,6 +2869,13 @@ them at each tick. The first design sent the page the newest value alone, so a
 meter had to keep its own maximum. Before the build, on 2026-12-10, a level
 meter became what the design was for first.
 
+On 2026-12-14 `KeySet` came. A synth that lit a keyboard on its page wrote the
+type itself, with serde and ts-rs among its dependencies. The implementer's
+choices, to confirm: it lives in `hapto-host`, where the page's types are made,
+because `hapto-midi` has neither serde nor ts-rs. So the note tracker has no
+call that returns one, and a processor collects it from the notes that the
+tracker holds. `insert` and `remove` answer whether the set changed.
+
 ### D141. Values that the plugin hands its processor
 
 [The decision](decisions.md#d141-values-that-the-plugin-hands-its-processor)

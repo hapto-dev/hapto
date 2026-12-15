@@ -3089,6 +3089,9 @@ move its line here; when a decision gains code, add one.
 
 - `crates/params/src/live.rs`: module, `LiveValue`, `LiveValue::new`, `LiveValue::writer`, `LiveValue::get`, `LiveValue::changes`, `LiveWriter`, `LiveWriter::write`, `LiveWriter::merge`, `LiveWriter::write_max`, `Ticked::tick`, `LiveValues`, `is_itself`, `finite`
 - `crates/params/src/set.rs`: `ParamSet::tick_live`, `ParamSet::live`
+- `crates/host/src/key_set.rs`: module, `KeySet`
+- test `crates/host/tests/key_set.rs`: module
+- test `crates/host/tests/values.rs`: `the_bindings_type_a_key_set_as_a_list_of_numbers`
 - `crates/audio/src/audio.rs`: `Audio::peaks`, `largest`
 - `crates/audio/src/layout.rs`: `Layout::Peaks`, `Layout::peaks_of`
 - `crates/host/src/engine/blocks.rs`: module, `STOPPED`, `Blocks`
