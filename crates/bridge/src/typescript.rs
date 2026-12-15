@@ -14,11 +14,11 @@ use ts_rs::{Config, TS};
 
 use crate::protocol::{
     CallResult, LearnState, MenuItem, NativeMessage, PROTOCOL_VERSION, PageMessage, ParamState,
-    PresetEntry, PresetKind, PresetRef, PresetsState, RemapState, ValueState,
+    PresetEntry, PresetKind, PresetReason, PresetRef, PresetsState, RemapState, ValueState,
 };
 
 /// The protocol's message types as TypeScript declarations, in a fixed order.
-fn declarations() -> [String; 12] {
+fn declarations() -> [String; 13] {
     let cfg = Config::new();
     [
         PageMessage::decl(&cfg),
@@ -33,6 +33,7 @@ fn declarations() -> [String; 12] {
         PresetEntry::decl(&cfg),
         PresetRef::decl(&cfg),
         PresetKind::decl(&cfg),
+        PresetReason::decl(&cfg),
     ]
 }
 

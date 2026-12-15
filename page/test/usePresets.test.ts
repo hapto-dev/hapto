@@ -1,6 +1,8 @@
 // `usePresets` shows the plugin's presets as it reports them, and loads,
 // saves, renames and deletes them, each request settling with the plugin's
-// reply. The fake WebView keeps presets as a plugin does.
+// reply, a refusal with its reason. The fake WebView keeps presets as the
+// plugin's library does: sorted, by exact name first, and refusing a name
+// that can't be a file's or that another preset has.
 
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
@@ -109,6 +111,30 @@ describe("usePresets", () => {
   });
 });
 
+describe("usePresets' requests on a memory transport", () => {
+  test("settle by their own replies, and the client's failure rejects one still waiting", async () => {
+    const { t, usePresets, snapshot, sent } = setup();
+    const { result } = renderHook(() => usePresets());
+    snapshot(PRESETS);
+    const load = result.current.load({ kind: "user", name: "Mine" });
+    const save = result.current.saveAs("Lead");
+    const rename = result.current.rename("Lead", "Pluck");
+    expect(sent().map((message) => message.type)).toEqual(["loadPreset", "savePreset", "renamePreset"]);
+    const next: PresetsState = { ...PRESETS, current: { kind: "user", name: "Lead" } };
+    act(() => t.native.send({ type: "presets", state: next }));
+    act(() => t.native.send({ type: "reply", call: 2, result: { status: "ok", value: null } }));
+    await expect(save).resolves.toBeUndefined();
+    expect(result.current.current).toEqual({ kind: "user", name: "Lead" });
+    const refused = { status: "err" as const, message: 'no preset is named "Mine"', reason: "notFound" as const };
+    act(() => t.native.send({ type: "reply", call: 1, result: refused }));
+    await expect(load).rejects.toMatchObject({ message: 'no preset is named "Mine"', reason: "notFound" });
+    act(() => t.native.send({ type: "reject", protocol: PROTOCOL_VERSION + 1, message: "newer" }));
+    await expect(rename).rejects.toThrow(/protocol mismatch/);
+    expect(result.current.failure).toBeDefined();
+    await expect(result.current.remove("Pluck")).rejects.toThrow(/protocol mismatch/);
+  });
+});
+
 describe("usePresets on the fake WebView", () => {
   const { usePresets } = webviewHooks({});
 
@@ -121,7 +147,7 @@ describe("usePresets on the fake WebView", () => {
     expect(result.current).toMatchObject({ current: { kind: "factory", name: "Init" }, modified: false });
 
     await act(() => result.current.saveAs("Lead"));
-    expect(result.current.presets.map((preset) => preset.name)).toEqual(["Init", "Warm pad", "Mine", "Lead"]);
+    expect(result.current.presets.map((preset) => preset.name)).toEqual(["Init", "Warm pad", "Lead", "Mine"]);
     expect(result.current.current).toEqual({ kind: "user", name: "Lead" });
 
     await act(() => result.current.rename("Lead", "Pluck"));
@@ -129,13 +155,58 @@ describe("usePresets on the fake WebView", () => {
     await act(() => result.current.remove("Mine"));
     expect(result.current.presets.map((preset) => preset.name)).toEqual(["Init", "Warm pad", "Pluck"]);
 
-    await expect(result.current.load({ kind: "user", name: "Gone" })).rejects.toThrow('no preset is named "Gone"');
+    const gone = result.current.load({ kind: "user", name: "Gone" });
+    await expect(gone).rejects.toThrow('no preset is named "Gone"');
+    await expect(gone).rejects.toMatchObject({ name: "CallError", reason: "notFound" });
+  });
+
+  test("a save takes its place among the user's presets, sorted without regard to case", async () => {
+    mockWebView({ presets: PRESETS });
+    const { result } = renderHook(() => usePresets());
+    await act(() => result.current.saveAs("lead"));
+    await act(() => result.current.saveAs("Zither"));
+    expect(result.current.presets.map((preset) => preset.name)).toEqual(["Init", "Warm pad", "lead", "Mine", "Zither"]);
+  });
+
+  test("a save over a name in another case replaces that preset with the new spelling", async () => {
+    mockWebView({ presets: PRESETS });
+    const { result } = renderHook(() => usePresets());
+    await act(() => result.current.saveAs("MINE"));
+    expect(result.current.presets.map((preset) => preset.name)).toEqual(["Init", "Warm pad", "MINE"]);
+  });
+
+  test("a user's preset loads whatever the case of its name", async () => {
+    mockWebView({ presets: PRESETS });
+    const { result } = renderHook(() => usePresets());
+    await act(() => result.current.load({ kind: "user", name: "mine" }));
+    expect(result.current.current).toEqual({ kind: "user", name: "Mine" });
+  });
+
+  test("a rename onto another preset's name, in any case, is refused as taken", async () => {
+    const withLead: PresetsState = { ...PRESETS, presets: [...PRESETS.presets, { kind: "user", name: "Lead" }] };
+    mockWebView({ presets: withLead });
+    const { result } = renderHook(() => usePresets());
+    const renamed = result.current.rename("Lead", "mine");
+    await expect(renamed).rejects.toThrow("already");
+    await expect(renamed).rejects.toMatchObject({ reason: "taken" });
+    await act(() => result.current.rename("Lead", "LEAD"));
+    expect(result.current.presets.map((preset) => preset.name)).toEqual(["Init", "Warm pad", "LEAD", "Mine"]);
+  });
+
+  test("a name that can't be a file's name on every system is refused", async () => {
+    mockWebView({ presets: PRESETS });
+    const { result } = renderHook(() => usePresets());
+    for (const name of ["a/b", "", " a", "a.", "CON", "com¹.txt", "x".repeat(101), "音".repeat(67)]) {
+      await expect(result.current.saveAs(name)).rejects.toMatchObject({ reason: "badName" });
+    }
+    await act(() => result.current.saveAs("x".repeat(100)));
   });
 
   test("a fake without presets refuses each request", async () => {
     mockWebView();
     const { result } = renderHook(() => usePresets());
     await expect(result.current.saveAs("Lead")).rejects.toThrow("the plugin has no presets");
+    await expect(result.current.saveAs("Lead")).rejects.toMatchObject({ reason: "noPresets" });
   });
 
   test("the plugin's own state reaches the page through the fake's end", () => {

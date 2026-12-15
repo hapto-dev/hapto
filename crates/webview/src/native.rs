@@ -8,7 +8,8 @@ use std::rc::Rc;
 
 use hapto_bridge::{
     Answer, BoundValues, Call, Channels, Dispatcher, LearnReading, LearnState, Learning, MenuCall,
-    Outbox, PresetAccess, PresetEntry, PresetKind, PresetsState, RemapState,
+    Outbox, PresetAccess, PresetEntry, PresetFailure, PresetKind, PresetReason, PresetsState,
+    RemapState,
 };
 use hapto_host::ipc::Reply;
 use hapto_host::{EditorParts, PresetError, PresetLibrary, PresetRef};
@@ -261,17 +262,28 @@ impl Learning for PartsLearning {
 /// whatever thread a load arrives on.
 struct PartsPresets(PresetLibrary);
 
-/// Returns the text of `error` and of each of its sources, joined by `: `,
-/// which the page's promise rejects with.
-fn chain(error: &PresetError) -> String {
-    let mut text = error.to_string();
+/// Returns why `error` happened, for the page, with the text of it and of
+/// each of its sources, joined by `: `, which the page's promise rejects
+/// with.
+fn failure(error: &PresetError) -> PresetFailure {
+    let mut message = error.to_string();
     let mut source = std::error::Error::source(error);
     while let Some(cause) = source {
-        text.push_str(": ");
-        text.push_str(&cause.to_string());
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
         source = cause.source();
     }
-    text
+    let reason = match error {
+        PresetError::NoPresets => PresetReason::NoPresets,
+        PresetError::NotFound(_) => PresetReason::NotFound,
+        PresetError::BadName(_) => PresetReason::BadName,
+        PresetError::Taken(_) => PresetReason::Taken,
+        PresetError::NoFolder => PresetReason::NoFolder,
+        PresetError::Io(_) => PresetReason::Io,
+        // A load, and the check's own errors, which a request never meets.
+        _ => PresetReason::Load,
+    };
+    PresetFailure { reason, message }
 }
 
 /// Returns the bridge's reference to `preset`.
@@ -321,24 +333,24 @@ impl PresetAccess for PartsPresets {
         let _ = self.0.refresh();
     }
 
-    fn load(&mut self, preset: &hapto_bridge::PresetRef) -> Result<(), String> {
+    fn load(&mut self, preset: &hapto_bridge::PresetRef) -> Result<(), PresetFailure> {
         let preset = match preset.kind {
             PresetKind::Factory => PresetRef::Factory(preset.name.clone()),
             PresetKind::User => PresetRef::User(preset.name.clone()),
         };
-        self.0.load(&preset).map_err(|error| chain(&error))
+        self.0.load(&preset).map_err(|error| failure(&error))
     }
 
-    fn save(&mut self, name: &str) -> Result<(), String> {
-        self.0.save(name).map_err(|error| chain(&error))
+    fn save(&mut self, name: &str) -> Result<(), PresetFailure> {
+        self.0.save(name).map_err(|error| failure(&error))
     }
 
-    fn rename(&mut self, name: &str, to: &str) -> Result<(), String> {
-        self.0.rename(name, to).map_err(|error| chain(&error))
+    fn rename(&mut self, name: &str, to: &str) -> Result<(), PresetFailure> {
+        self.0.rename(name, to).map_err(|error| failure(&error))
     }
 
-    fn delete(&mut self, name: &str) -> Result<(), String> {
-        self.0.delete(name).map_err(|error| chain(&error))
+    fn delete(&mut self, name: &str) -> Result<(), PresetFailure> {
+        self.0.delete(name).map_err(|error| failure(&error))
     }
 }
 

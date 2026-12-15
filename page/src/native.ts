@@ -7,7 +7,7 @@
 // of a field left out, which serde reads, and what `JSON.parse` erases before
 // they run, such as a whole number written `1.0` or a key given twice.
 
-import type { NativeMessage } from "./generated/protocol";
+import type { NativeMessage, PresetReason } from "./generated/protocol";
 
 /** Each field a message holds, and the check its value must pass. */
 type Fields = Record<string, (value: unknown) => boolean>;
@@ -93,9 +93,21 @@ const isPresetsState = fits(
   { current: isPresetRef },
 );
 
+const PRESET_REASONS: readonly unknown[] = [
+  "noPresets",
+  "notFound",
+  "badName",
+  "taken",
+  "noFolder",
+  "io",
+  "load",
+] satisfies readonly PresetReason[];
+
+const isPresetReason = (value: unknown): boolean => PRESET_REASONS.includes(value);
+
 const isCallResult = (value: unknown): boolean =>
   fits({ status: (status) => status === "ok", value: anything })(value) ||
-  fits({ status: (status) => status === "err", message: isString })(value);
+  fits({ status: (status) => status === "err", message: isString }, { reason: isPresetReason })(value);
 
 // Keyed by every type, so a new NativeMessage variant fails the typecheck
 // until it is listed.

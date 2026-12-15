@@ -259,15 +259,21 @@ user's own, which Hapto keeps as files in the plugin's data folder.
 
 ```tsx
 const { presets, current, modified, load, saveAs } = usePresets();
+const [problem, setProblem] = useState("");
+// Each request's promise rejects with a CallError, whose reason says why.
+const report = (error: CallError) =>
+  setProblem(error.reason === "taken" ? "That name is taken." : error.message);
 return (
   <>
     <select
       value={current ? `${current.kind}:${current.name}` : ""}
       onChange={(event) => {
         const [kind, ...name] = event.target.value.split(":");
-        void load({ kind: kind as "factory" | "user", name: name.join(":") });
+        load({ kind: kind as PresetKind, name: name.join(":") }).catch(report);
       }}
     >
+      {/* Shown while no preset is current, so choosing the first one loads it. */}
+      {!current && <option value="">No preset</option>}
       {presets.map((preset) => (
         <option key={`${preset.kind}:${preset.name}`} value={`${preset.kind}:${preset.name}`}>
           {preset.name}
@@ -275,23 +281,31 @@ return (
       ))}
     </select>
     {modified && <span>*</span>}
-    <button onClick={() => void saveAs("My sound")}>Save</button>
+    <button onClick={() => saveAs("My sound").catch(report)}>Save</button>
+    {problem && <p role="alert">{problem}</p>}
   </>
 );
 ```
 
+Here `CallError` and `PresetKind` come from `@hapto/page`.
+
 - `presets` lists the factory presets in the plugin's order, then the user's,
-  sorted by name. A factory preset may name its `category`.
+  sorted by name without regard to case. A factory preset may name its
+  `category`.
 - `current` is the preset loaded last, by its `kind` and `name`, whether the
   page, the host's preset menu or MIDI Program Change loaded it, and `modified`
-  says whether its state changed since.
+  says whether its state changed since. It is undefined before any preset
+  loads, so a list shows that no preset is current.
 - `load(preset)`, `saveAs(name)`, `rename(name, to)` and `remove(name)` each
   return a promise. It resolves once the hook shows the new state, and rejects
-  with the plugin's reason, such as a name that can't be a file's name on every
-  system.
+  with a `CallError`. Its `reason` is one of `"noPresets"`, `"notFound"`,
+  `"badName"` (a name that can't be a file's name on every system),
+  `"taken"`, `"noFolder"`, `"io"` and `"load"`, and its message says what
+  went wrong, with every cause, for a developer.
 
 In a test, `mockWebView({ presets })` keeps the presets that it is given and
-does with each request what a plugin does.
+does with each request what the plugin's library does, refusals and their
+reasons included.
 
 ## The Vite plugin
 

@@ -330,7 +330,12 @@ value: unknown, } | { "status": "err",
 /**
  * Why, for a developer.
  */
-message: string, };
+message: string, 
+/**
+ * Why a request about a preset failed, for the page to tell its
+ * user. Absent for a command.
+ */
+reason?: PresetReason, };
 
 export type MenuItem = { "kind": "item", 
 /**
@@ -399,3 +404,5 @@ kind: PresetKind,
 name: string, };
 
 export type PresetKind = "factory" | "user";
+
+export type PresetReason = "noPresets" | "notFound" | "badName" | "taken" | "noFolder" | "io" | "load";

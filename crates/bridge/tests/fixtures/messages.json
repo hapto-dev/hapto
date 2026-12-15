@@ -96,6 +96,7 @@
     { "name": "reply ok", "message": { "type": "reply", "call": 1, "result": { "status": "ok", "value": { "renamed": true } } } },
     { "name": "reply ok with nothing", "message": { "type": "reply", "call": 2, "result": { "status": "ok", "value": null } } },
     { "name": "reply err", "message": { "type": "reply", "call": 3, "result": { "status": "err", "message": "no such command" } } },
+    { "name": "reply err with a preset's reason", "message": { "type": "reply", "call": 4, "result": { "status": "err", "message": "a preset is named \"Pad\" already", "reason": "taken" } } },
     { "name": "channel", "message": { "type": "channel", "channel": 7, "message": { "loaded": 3, "of": 12 } } },
     { "name": "channel with nothing", "message": { "type": "channel", "channel": 8, "message": null } },
     { "name": "channel end", "message": { "type": "channelEnd", "channel": 7 } },
@@ -202,7 +203,9 @@
     { "name": "preset entry without its name", "text": "{\"type\":\"presets\",\"state\":{\"presets\":[{\"kind\":\"user\"}],\"modified\":false}}" },
     { "name": "unknown field in a preset entry", "text": "{\"type\":\"presets\",\"state\":{\"presets\":[{\"kind\":\"user\",\"name\":\"A\",\"x\":0}],\"modified\":false}}" },
     { "name": "current preset that isn't one", "text": "{\"type\":\"presets\",\"state\":{\"presets\":[],\"current\":\"A\",\"modified\":false}}" },
-    { "name": "presets in a snapshot that aren't an object", "text": "{\"type\":\"snapshot\",\"protocol\":9,\"params\":[],\"values\":[],\"presets\":[]}" }
+    { "name": "presets in a snapshot that aren't an object", "text": "{\"type\":\"snapshot\",\"protocol\":9,\"params\":[],\"values\":[],\"presets\":[]}" },
+    { "name": "reply err with an unknown reason", "text": "{\"type\":\"reply\",\"call\":1,\"result\":{\"status\":\"err\",\"message\":\"m\",\"reason\":\"full\"}}" },
+    { "name": "reply ok with a reason", "text": "{\"type\":\"reply\",\"call\":1,\"result\":{\"status\":\"ok\",\"value\":null,\"reason\":\"taken\"}}" }
   ],
   "nativeLimits": [
     { "name": "reply to the largest call", "message": { "type": "reply", "call": 4294967295, "result": { "status": "ok", "value": null } } },

@@ -11,6 +11,8 @@ import type {
   NativeMessage,
   PageMessage,
   ParamState,
+  PresetEntry,
+  PresetReason,
   PresetsState,
   RemapState,
 } from "./generated/protocol";
@@ -67,9 +69,13 @@ export interface MockOptions {
   /** The plugin's presets in the snapshot. The fake keeps them, and does
       what a plugin does with each request about a preset: it loads one of
       the list, saves, renames and deletes the user's own, sends the new
-      state, and replies. A request about a preset that the list lacks is
-      refused, as is every request when `presets` is left out, for a plugin
-      without presets. */
+      state, and replies. As the plugin's library does, it keeps the user's
+      presets sorted by name without regard to case, takes a name of exactly
+      the request's first and else one in another case, replaces one of the
+      same name in another case at a save, and refuses a name that can't be
+      a file's, a rename onto another preset's name, and a preset that the
+      list lacks, each with its reason. It refuses every request when
+      `presets` is left out, for a plugin without presets. */
   presets?: PresetsState;
 }
 
@@ -179,6 +185,39 @@ function presetRequest(message: PageMessage): message is PresetRequest {
   return ["loadPreset", "savePreset", "renamePreset", "deletePreset"].includes(message.type);
 }
 
+/** The names that Windows keeps for devices, as the plugin's library
+    refuses them. */
+const DEVICES = new Set([
+  "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+  ..."0123456789\u00b9\u00b2\u00b3".split("").flatMap((digit) => [`COM${digit}`, `LPT${digit}`]),
+]);
+
+/** Whether `name` can be a user's preset's name, by the plugin's library's
+    rules: a file's name on every system. */
+function goodName(name: string): boolean {
+  const stem = (name.split(".")[0] ?? name).trimEnd();
+  return (
+    name.length > 0 &&
+    [...name].length <= 100 &&
+    new TextEncoder().encode(name).length <= 200 &&
+    !/[\p{Cc}\\/:*?"<>|]/u.test(name) &&
+    !/^[ .]|[ .]$/.test(name) &&
+    !DEVICES.has(stem.toUpperCase())
+  );
+}
+
+/** Returns `entries` with the user's presets sorted by name without regard
+    to case, after the factory presets, as the plugin's library lists them. */
+function listed(entries: readonly PresetEntry[]): PresetEntry[] {
+  const key = (name: string): [string, string] => [name.toLowerCase(), name];
+  const compare = (a: string, b: string): number => {
+    const [one, two] = [key(a), key(b)];
+    return one[0] < two[0] ? -1 : one[0] > two[0] ? 1 : one[1] < two[1] ? -1 : one[1] > two[1] ? 1 : 0;
+  };
+  const user = entries.filter((entry) => entry.kind === "user").sort((a, b) => compare(a.name, b.name));
+  return [...entries.filter((entry) => entry.kind === "factory"), ...user];
+}
+
 /** Does what a plugin does with `request` to `presets`: sends the new state
     through `send`, then replies, or replies with why it refused. */
 function answerPreset(
@@ -187,41 +226,59 @@ function answerPreset(
   presets: PresetsState | undefined,
   send: (state: PresetsState) => void,
 ): void {
-  const refuse = (message: string) =>
-    native.send({ type: "reply", call: request.call, result: { status: "err", message } });
+  const refuse = (reason: PresetReason, message: string) =>
+    native.send({ type: "reply", call: request.call, result: { status: "err", message, reason } });
   if (!presets) {
-    refuse("the plugin has no presets");
+    refuse("noPresets", "the plugin has no presets");
     return;
   }
-  const user = (name: string) => presets.presets.find((entry) => entry.kind === "user" && entry.name === name);
-  const missing = (name: string) => `no preset is named ${JSON.stringify(name)}`;
+  const users = presets.presets.filter((entry) => entry.kind === "user").map((entry) => entry.name);
+  // The one of exactly `name` first, else one in another case.
+  const found = (name: string) =>
+    users.find((user) => user === name) ?? users.find((user) => user.toLowerCase() === name.toLowerCase());
+  const missing = (name: string) => refuse("notFound", `no preset is named ${JSON.stringify(name)}`);
+  const bad = (name: string) => refuse("badName", `${JSON.stringify(name)} can't be a preset's name`);
+  const withUser = (names: readonly string[]): PresetEntry[] =>
+    listed([
+      ...presets.presets.filter((entry) => entry.kind === "factory"),
+      ...names.map((name) => ({ kind: "user" as const, name })),
+    ]);
   let next: PresetsState;
   switch (request.type) {
     case "loadPreset": {
       const { kind, name } = request.preset;
-      if (!presets.presets.some((entry) => entry.kind === kind && entry.name === name)) return refuse(missing(name));
-      next = { ...presets, current: { kind, name }, modified: false };
+      const loaded =
+        kind === "user" ? found(name) : presets.presets.find((entry) => entry.kind === kind && entry.name === name)?.name;
+      if (loaded === undefined) return missing(name);
+      next = { ...presets, current: { kind, name: loaded }, modified: false };
       break;
     }
     case "savePreset": {
-      const listed = user(request.name) ? presets.presets : [...presets.presets, { kind: "user" as const, name: request.name }];
-      next = { presets: listed, current: { kind: "user", name: request.name }, modified: false };
+      const { name } = request;
+      if (!goodName(name)) return bad(name);
+      const old = found(name);
+      const names = [...users.filter((user) => user !== old), name];
+      next = { presets: withUser(names), current: { kind: "user", name }, modified: false };
       break;
     }
     case "renamePreset": {
-      if (!user(request.name)) return refuse(missing(request.name));
-      const renamed = (entry: PresetsState["presets"][number]) =>
-        entry.kind === "user" && entry.name === request.name ? { ...entry, name: request.to } : entry;
-      next = { ...presets, presets: presets.presets.map(renamed) };
-      if (presets.current?.kind === "user" && presets.current.name === request.name) {
-        next.current = { kind: "user", name: request.to };
+      const { to } = request;
+      if (!goodName(to)) return bad(to);
+      const from = found(request.name);
+      if (from === undefined) return missing(request.name);
+      if (users.some((user) => user !== from && user.toLowerCase() === to.toLowerCase())) {
+        return refuse("taken", `a preset is named ${JSON.stringify(to)} already`);
+      }
+      next = { ...presets, presets: withUser(users.map((user) => (user === from ? to : user))) };
+      if (presets.current?.kind === "user" && presets.current.name === from) {
+        next.current = { kind: "user", name: to };
       }
       break;
     }
     case "deletePreset": {
-      if (!user(request.name)) return refuse(missing(request.name));
-      const kept = presets.presets.filter((entry) => !(entry.kind === "user" && entry.name === request.name));
-      next = { ...presets, presets: kept };
+      const gone = found(request.name);
+      if (gone === undefined) return missing(request.name);
+      next = { ...presets, presets: withUser(users.filter((user) => user !== gone)) };
       break;
     }
   }

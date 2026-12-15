@@ -33,7 +33,7 @@ use crate::{
 mod presets;
 
 use presets::NoPresets;
-pub use presets::PresetAccess;
+pub use presets::{PresetAccess, PresetFailure};
 
 /// A page's call of one of the plugin's commands, as a [`Dispatcher`] hands
 /// it to the plugin's side ([`Dispatcher::with_calls`]): the command's name,
@@ -129,7 +129,8 @@ struct Outgoing {
 /// let NativeMessage::Reply { call: 3, result } = serde_json::from_str(posted)? else {
 ///     return Err("a reply to call 3".into());
 /// };
-/// assert_eq!(result, hapto_bridge::CallResult::Err { message: "learn is armed already".into() });
+/// let refused = "learn is armed already".into();
+/// assert_eq!(result, hapto_bridge::CallResult::Err { message: refused, reason: None });
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct Answer {
@@ -153,7 +154,10 @@ impl Answer {
         };
         let result = match result {
             Ok(value) => CallResult::Ok { value },
-            Err(message) => CallResult::Err { message },
+            Err(message) => CallResult::Err {
+                message,
+                reason: None,
+            },
         };
         let reply = NativeMessage::Reply {
             call: self.call,
@@ -1443,10 +1447,13 @@ impl<O: Outbox> Dispatcher<O> {
 
     /// Answers the page's preset request `call` with `result` at the next
     /// tick, after the presets' new state, as a command's answer is posted.
-    fn reply(&mut self, call: u32, result: Result<(), String>) {
+    fn reply(&mut self, call: u32, result: Result<(), PresetFailure>) {
         let result = match result {
             Ok(()) => CallResult::Ok { value: Json::Null },
-            Err(message) => CallResult::Err { message },
+            Err(PresetFailure { reason, message }) => CallResult::Err {
+                message,
+                reason: Some(reason),
+            },
         };
         let reply = NativeMessage::Reply { call, result };
         queue(&Rc::downgrade(&self.outgoing), self.session, reply);

@@ -2502,14 +2502,14 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/au/properties.rs`: `Instance::load_factory`, `user_preset_name`
 - `crates/host/src/au/host.rs`: `Host::restart`
 - `crates/host/src/typescript.rs`: `hooks`
-- `crates/bridge/src/protocol/presets.rs`: `PresetsState`, `PresetEntry`, `PresetRef`, `PresetKind`
-- `crates/bridge/src/protocol.rs`: `PageMessage::LoadPreset`, `PageMessage::SavePreset`, `PageMessage::RenamePreset`, `PageMessage::DeletePreset`, `NativeMessage::Presets`, `PROTOCOL_VERSION`
-- `crates/bridge/src/dispatcher/presets.rs`: `PresetAccess`, `NoPresets`
+- `crates/bridge/src/protocol/presets.rs`: `PresetsState`, `PresetEntry`, `PresetRef`, `PresetKind`, `PresetReason`
+- `crates/bridge/src/protocol.rs`: `PageMessage::LoadPreset`, `PageMessage::SavePreset`, `PageMessage::RenamePreset`, `PageMessage::DeletePreset`, `NativeMessage::Presets`, `CallResult`, `PROTOCOL_VERSION`
+- `crates/bridge/src/dispatcher/presets.rs`: `PresetAccess`, `PresetFailure`, `NoPresets`
 - `crates/bridge/src/dispatcher.rs`: `Dispatcher::with_presets`, `Dispatcher::request_preset`, `Dispatcher::reply`
-- `crates/webview/src/native.rs`: `PartsPresets`
+- `crates/webview/src/native.rs`: `PartsPresets`, `failure`
 - `page/src/hooks.ts`: `usePresets`, `UsePresetsResult`
-- `page/src/client.ts`: `bindPresets`, `BoundPresets`
-- `page/src/mocks.ts`: `answerPreset`
+- `page/src/client.ts`: `bindPresets`, `BoundPresets`, `CallError`
+- `page/src/mocks.ts`: `answerPreset`, `goodName`, `listed`
 - `examples/synth/src/lib.rs`: `Synth`, `SynthParams`
 - test `crates/host/tests/presets.rs`: module, `a_factory_preset_loads_its_parameters_and_sections_and_becomes_current`, `a_preset_from_an_older_schema_loads_through_the_migration`, `a_preset_keeps_the_bypass_learn_and_the_keys_the_plugin_names`, `a_change_after_the_load_marks_the_preset_modified_and_a_kept_one_does_not`, `the_current_preset_comes_back_with_a_hosts_load_of_the_saved_block`, `a_user_preset_saves_lists_loads_renames_and_deletes`, `a_save_right_after_a_load_stays_current_once_the_load_applies`, `a_user_preset_from_an_older_schema_loads_through_the_migration`, `a_name_that_cannot_be_a_file_name_on_every_system_is_refused`, `a_plugin_without_presets_refuses_every_request_and_saves_no_section`
 - test `crates/host/tests/preset_check.rs`: module

@@ -1,5 +1,5 @@
 export { Channel } from "./channel";
-export { createClient } from "./client";
+export { CallError, createClient } from "./client";
 export type { BoundParam, BoundPresets, BoundRemap, BoundValue, Client } from "./client";
 export { useControl } from "./control";
 export type { ControlOptions, ControlProps } from "./control";
@@ -35,6 +35,7 @@ export type {
   ParamState,
   PresetEntry,
   PresetKind,
+  PresetReason,
   PresetRef,
   PresetsState,
   RemapState,

@@ -111,3 +111,38 @@ pub enum PresetKind {
     /// One that the user saved, which the user may rename and delete.
     User,
 }
+
+/// Why a request about a preset failed, which a reply carries beside its
+/// message, so a page can tell its user, such as that a name is taken.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_bridge::{CallResult, PresetReason};
+///
+/// let taken = CallResult::Err {
+///     message: "a preset is named \"Pad\" already".into(),
+///     reason: Some(PresetReason::Taken),
+/// };
+/// assert!(serde_json::to_string(&taken)?.ends_with(r#""reason":"taken"}"#));
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(rename_all = "camelCase")]
+pub enum PresetReason {
+    /// The plugin has no presets.
+    NoPresets,
+    /// No preset has the name, as when another instance deleted it.
+    NotFound,
+    /// The name can't be a file's name on every system.
+    BadName,
+    /// Another preset has the new name already.
+    Taken,
+    /// The folder of the user's presets is unknown.
+    NoFolder,
+    /// The folder or the preset's file couldn't be read or written.
+    Io,
+    /// The preset's block didn't load.
+    Load,
+}

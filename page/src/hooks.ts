@@ -239,16 +239,17 @@ export interface UsePresetsResult {
       true until a preset loads or the user saves one. */
   modified: boolean;
   /** Loads `preset`, one of `presets`. The promise resolves once `presets`,
-      `current` and `modified` show the new state, and rejects with the
-      plugin's reason, such as a preset that isn't there. */
+      `current` and `modified` show the new state. It rejects with a
+      `CallError` whose `reason` says why, such as `"notFound"` for a preset
+      that isn't there, and whose message says what went wrong. */
   load: (preset: PresetRef) => Promise<void>;
   /** Saves the plugin's state as the user's preset `name`, which becomes
       current. A preset of that name, whatever its case, is replaced. It
       rejects a name that can't be a file's name on every system, such as one
-      with a `/` or one that ends with a dot. */
+      with a `/` or one that ends with a dot, with the reason `"badName"`. */
   saveAs: (name: string) => Promise<void>;
   /** Renames the user's preset `name` to `to`. It rejects when another
-      preset has the name `to`. */
+      preset has the name `to`, with the reason `"taken"`. */
   rename: (name: string, to: string) => Promise<void>;
   /** Deletes the user's preset `name`. */
   remove: (name: string) => Promise<void>;

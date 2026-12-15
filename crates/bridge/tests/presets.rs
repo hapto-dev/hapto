@@ -1,15 +1,15 @@
 //! The plugin's presets through the dispatcher: the snapshot carries their
 //! state, a change by any origin is posted once at the next tick, each
 //! request reaches the plugin's side and is answered at the next tick after
-//! the new state, a refused one with its reason, and each `ready` reads the
-//! user's presets again.
+//! the new state, a refused one with its reason and its message, and each
+//! `ready` reads the user's presets again.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use hapto_bridge::{
-    BoundValues, CallResult, Dispatcher, NativeMessage, PresetAccess, PresetEntry, PresetKind,
-    PresetRef, PresetsState,
+    BoundValues, CallResult, Dispatcher, NativeMessage, PresetAccess, PresetEntry, PresetFailure,
+    PresetKind, PresetReason, PresetRef, PresetsState,
 };
 use hapto_params::{Kind, ParamDecl, ParamSet};
 
@@ -61,18 +61,21 @@ impl PresetAccess for Shelf {
         self.0.borrow_mut().refreshes += 1;
     }
 
-    fn load(&mut self, preset: &PresetRef) -> Result<(), String> {
+    fn load(&mut self, preset: &PresetRef) -> Result<(), PresetFailure> {
         let mut kept = self.0.borrow_mut();
         kept.asked.push(format!("load {}", preset.name));
         if preset.name == "Missing" {
-            return Err("no preset is named \"Missing\"".into());
+            return Err(PresetFailure {
+                reason: PresetReason::NotFound,
+                message: "no preset is named \"Missing\"".into(),
+            });
         }
         kept.current = Some(preset.clone());
         kept.changes += 1;
         Ok(())
     }
 
-    fn save(&mut self, name: &str) -> Result<(), String> {
+    fn save(&mut self, name: &str) -> Result<(), PresetFailure> {
         let mut kept = self.0.borrow_mut();
         kept.asked.push(format!("save {name}"));
         kept.user.push(name.to_owned());
@@ -80,7 +83,7 @@ impl PresetAccess for Shelf {
         Ok(())
     }
 
-    fn rename(&mut self, name: &str, to: &str) -> Result<(), String> {
+    fn rename(&mut self, name: &str, to: &str) -> Result<(), PresetFailure> {
         self.0
             .borrow_mut()
             .asked
@@ -88,7 +91,7 @@ impl PresetAccess for Shelf {
         Ok(())
     }
 
-    fn delete(&mut self, name: &str) -> Result<(), String> {
+    fn delete(&mut self, name: &str) -> Result<(), PresetFailure> {
         self.0.borrow_mut().asked.push(format!("delete {name}"));
         Ok(())
     }
@@ -196,7 +199,16 @@ fn a_refused_request_is_answered_with_its_reason() {
         panic!("only the reply, because nothing changed: {posted:?}");
     };
     let message = "no preset is named \"Missing\"".to_owned();
-    assert_eq!(*result, CallResult::Err { message });
+    let reason = Some(PresetReason::NotFound);
+    assert_eq!(*result, CallResult::Err { message, reason });
+    assert!(
+        NativeMessage::Reply {
+            call: 1,
+            result: result.clone()
+        }
+        .encode()
+        .ends_with(r#""reason":"notFound"}}"#)
+    );
 
     let (mut native, _) = page(None);
     native.receive(r#"{"type":"savePreset","call":2,"name":"Mine"}"#);
@@ -205,13 +217,14 @@ fn a_refused_request_is_answered_with_its_reason() {
     let [
         NativeMessage::Reply {
             call: 2,
-            result: CallResult::Err { message },
+            result: CallResult::Err { message, reason },
         },
     ] = &posted[..]
     else {
         panic!("a refusal: {posted:?}");
     };
     assert_eq!(message, "the plugin has no presets");
+    assert_eq!(*reason, Some(PresetReason::NoPresets));
 }
 
 #[test]

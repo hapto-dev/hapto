@@ -109,12 +109,12 @@ pub mod typescript;
 
 pub use dispatcher::{
     Answer, BoundValues, Call, Channels, Dispatcher, LearnReading, Learning, MenuCall, MenuChoice,
-    MenuList, PresetAccess, Refusals,
+    MenuList, PresetAccess, PresetFailure, Refusals,
 };
 pub use param_map::param_map;
 pub use protocol::{
     CallResult, DecodeError, LearnState, MenuItem, PROTOCOL_VERSION, ParamState, Position,
-    PresetEntry, PresetKind, PresetRef, PresetsState, RemapState, ValueState,
+    PresetEntry, PresetKind, PresetReason, PresetRef, PresetsState, RemapState, ValueState,
 };
 #[doc(inline)]
 pub use protocol::{NativeMessage, PageMessage};

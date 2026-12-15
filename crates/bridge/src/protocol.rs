@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 mod presets;
 
-pub use presets::{PresetEntry, PresetKind, PresetRef, PresetsState};
+pub use presets::{PresetEntry, PresetKind, PresetReason, PresetRef, PresetsState};
 
 /// The protocol's version. It changes whenever a message changes shape, and
 /// whenever text that decoded before decodes otherwise or is refused. The page
@@ -607,7 +607,7 @@ pub struct ValueState {
     pub value: serde_json::Value,
 }
 
-/// What a command returned.
+/// What a command or a request about a preset returned.
 ///
 /// # Examples
 ///
@@ -639,6 +639,11 @@ pub enum CallResult {
     Err {
         /// Why, for a developer.
         message: String,
+        /// Why a request about a preset failed, for the page to tell its
+        /// user. Absent for a command.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        reason: Option<PresetReason>,
     },
 }
 
@@ -935,6 +940,7 @@ mod tests {
             call: 7,
             result: CallResult::Err {
                 message: "no such command".into(),
+                reason: None,
             },
         };
         let text = message.encode();

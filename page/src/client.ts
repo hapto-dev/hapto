@@ -7,6 +7,7 @@ import {
   type MenuItem,
   type NativeMessage,
   type ParamState,
+  type PresetReason,
   type PresetRef,
   type PresetsState,
   type RemapState,
@@ -135,6 +136,22 @@ export interface BoundRemap {
     preset that isn't there, or with the failure once the client has failed.
     Until the snapshot arrives a request waits, and goes out after it, as a
     call to a command does. */
+/** Why the native side refused a call: a command's failure, or a request
+    about a preset, whose `reason` says why, such as a name that another
+    preset has. */
+export class CallError extends Error {
+  /** Why a request about a preset failed. Undefined for a command. */
+  readonly reason: PresetReason | undefined;
+
+  constructor(message: string, reason?: PresetReason) {
+    super(message);
+    this.name = "CallError";
+    this.reason = reason;
+  }
+}
+
+/** The plugin's presets, as {@link Client.bindPresets} binds them. Each
+    request rejects with a {@link CallError} whose `reason` says why. */
 export interface BoundPresets {
   /** Loads `preset`, a factory preset or one of the user's own. */
   load(preset: PresetRef): Promise<void>;
@@ -423,7 +440,7 @@ export function openClient(transport: Transport): AbandonableClient {
         if (!call) return;
         pending.delete(message.call);
         if (message.result.status === "ok") call.resolve(message.result.value);
-        else call.reject(new Error(message.result.message));
+        else call.reject(new CallError(message.result.message, message.result.reason));
         return;
       }
       // A channel's message that arrives before the snapshot belongs to the

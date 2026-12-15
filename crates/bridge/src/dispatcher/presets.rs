@@ -1,13 +1,14 @@
 //! How a [`Dispatcher`](super::Dispatcher) reaches the plugin's presets.
 
-use crate::{PresetRef, PresetsState};
+use crate::{PresetReason, PresetRef, PresetsState};
 
 /// How a [`Dispatcher`](crate::Dispatcher) reaches the plugin's presets,
 /// which `hapto-webview` gives it from the editor's parts
 /// ([`Dispatcher::with_presets`](crate::Dispatcher::with_presets)).
 ///
-/// Each request returns the text of what went wrong, which the page's
-/// promise rejects with.
+/// Each request that fails returns a [`PresetFailure`]: why, which the
+/// page's promise rejects with as its error's `reason`, and the text of what
+/// went wrong, as its message.
 ///
 /// Thread: UI, as the dispatcher's.
 ///
@@ -21,7 +22,8 @@ use crate::{PresetRef, PresetsState};
 /// use std::rc::Rc;
 ///
 /// use hapto_bridge::{
-///     BoundValues, Dispatcher, PresetAccess, PresetEntry, PresetKind, PresetRef, PresetsState,
+///     BoundValues, Dispatcher, PresetAccess, PresetEntry, PresetFailure, PresetKind, PresetRef,
+///     PresetsState,
 /// };
 /// use hapto_params::{Kind, ParamDecl, ParamSet};
 ///
@@ -39,7 +41,7 @@ use crate::{PresetRef, PresetsState};
 ///         Some(PresetsState { presets: vec![init], current, modified: false })
 ///     }
 ///
-///     fn load(&mut self, preset: &PresetRef) -> Result<(), String> {
+///     fn load(&mut self, preset: &PresetRef) -> Result<(), PresetFailure> {
 ///         *self.0.borrow_mut() = Some(preset.clone());
 ///         Ok(())
 ///     }
@@ -78,43 +80,69 @@ pub trait PresetAccess {
     ///
     /// # Errors
     ///
-    /// The text of what went wrong, such as a preset that isn't there.
-    fn load(&mut self, preset: &PresetRef) -> Result<(), String>;
+    /// What went wrong, such as a preset that isn't there.
+    fn load(&mut self, preset: &PresetRef) -> Result<(), PresetFailure>;
 
     /// Saves the state as the user's preset `name`, replacing one of that
     /// name. By default it refuses, as for a plugin without user presets.
     ///
     /// # Errors
     ///
-    /// The text of what went wrong, such as a name that can't be a file's.
-    fn save(&mut self, name: &str) -> Result<(), String> {
+    /// What went wrong, such as a name that can't be a file's.
+    fn save(&mut self, name: &str) -> Result<(), PresetFailure> {
         let _ = name;
-        Err(NO_PRESETS.to_owned())
+        Err(PresetFailure::no_presets())
     }
 
     /// Renames the user's preset `name` to `to`. By default it refuses.
     ///
     /// # Errors
     ///
-    /// The text of what went wrong, such as a name that another preset has.
-    fn rename(&mut self, name: &str, to: &str) -> Result<(), String> {
+    /// What went wrong, such as a name that another preset has.
+    fn rename(&mut self, name: &str, to: &str) -> Result<(), PresetFailure> {
         let _ = (name, to);
-        Err(NO_PRESETS.to_owned())
+        Err(PresetFailure::no_presets())
     }
 
     /// Deletes the user's preset `name`. By default it refuses.
     ///
     /// # Errors
     ///
-    /// The text of what went wrong, such as a preset that isn't there.
-    fn delete(&mut self, name: &str) -> Result<(), String> {
+    /// What went wrong, such as a preset that isn't there.
+    fn delete(&mut self, name: &str) -> Result<(), PresetFailure> {
         let _ = name;
-        Err(NO_PRESETS.to_owned())
+        Err(PresetFailure::no_presets())
     }
 }
 
-/// What a request gets from a plugin without presets.
-const NO_PRESETS: &str = "the plugin has no presets";
+/// Why a request about a preset failed, and the text of what went wrong.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_bridge::{PresetFailure, PresetReason};
+///
+/// let failure = PresetFailure::no_presets();
+/// assert_eq!(failure.reason, PresetReason::NoPresets);
+/// assert_eq!(failure.message, "the plugin has no presets");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetFailure {
+    /// Why, for the page to tell its user.
+    pub reason: PresetReason,
+    /// What went wrong, for a developer.
+    pub message: String,
+}
+
+impl PresetFailure {
+    /// Returns what a request gets from a plugin without presets.
+    pub fn no_presets() -> PresetFailure {
+        PresetFailure {
+            reason: PresetReason::NoPresets,
+            message: "the plugin has no presets".to_owned(),
+        }
+    }
+}
 
 /// The [`PresetAccess`] of a dispatcher that was given none: a plugin without
 /// presets.
@@ -130,7 +158,7 @@ impl PresetAccess for NoPresets {
         None
     }
 
-    fn load(&mut self, _preset: &PresetRef) -> Result<(), String> {
-        Err(NO_PRESETS.to_owned())
+    fn load(&mut self, _preset: &PresetRef) -> Result<(), PresetFailure> {
+        Err(PresetFailure::no_presets())
     }
 }
