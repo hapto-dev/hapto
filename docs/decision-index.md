@@ -827,6 +827,11 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d68-audit-items-that-wait-for-their-code)
 
 - `crates/host/src/engine/automation.rs`: module
+- `crates/audio/src/smoother.rs`: `Smoother`, `Smoother::linear`, `Smoother::exponential`, `Smoother::set`, `Smoother::snap`, `Smoother::step`, `Smoother::fill`
+- `crates/audio/src/gain.rs`: `db_to_gain`
+- test `crates/audio/tests/smoother.rs`: module
+- test `crates/audio/tests/alloc_gate.rs`: `a_smoother_allocates_nothing`
+- test `examples/gain/tests/gain.rs`: `a_change_of_gain_moves_in_small_steps_and_a_reset_ends_the_move`
 
 ### D69. Where a continuous range is checked
 

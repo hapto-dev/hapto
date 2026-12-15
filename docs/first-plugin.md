@@ -3,9 +3,8 @@
 This guide walks through [`examples/gain`](../examples/gain/src/lib.rs), a
 stereo gain that uses the parts of Hapto most plugins need: parameters, saved
 state, undo, a value that is not a parameter, MIDI learn, a level meter, and the
-VST3 export.
-It leaves one thing out: nothing smooths its gain. Its editor, a page in the
-host's window, comes last. Read it beside the source,
+VST3 export. Its editor, a page in the host's window, comes last. Read it
+beside the source,
 which fits one sitting. The guide follows the order in which you would write
 the plugin, and links the item that owns each rule rather than repeating it.
 Every block of Rust and TOML below is quoted from the example or its tests,
@@ -202,10 +201,11 @@ fails that build with the reason, in any test.
 events. The processor names its channels as a type, its
 [layout](../crates/audio/src/layout.rs). The gain is `Stereo`, a `Bus` of two
 channels in and two out, so its audio always holds two, and its loop walks
-them with `audio.channels_mut()`, with no index or frame count. In a `Bus` the
-channels are an array, so `let [left, right] = audio.channels_mut()` would name
-each. A plugin that runs at several widths takes `AnyLayout` and lists them in
-its `INFO`:
+the frames with `audio.frames_mut()`, with no index or frame count. In a `Bus`
+each frame is an array of its channels' samples, so `for [left, right] in
+audio.frames_mut()` would name each, and `audio.channels_mut()` gives each
+channel whole. A plugin that runs at several widths takes `AnyLayout` and
+lists them in its `INFO`:
 
 ```rust
 impl Processor for GainProcessor {
@@ -228,7 +228,7 @@ fn retune(&mut self) {
     if !self.changes.moved([gain, mode, bypass]) {
         return;
     }
-    self.gain = db_to_gain(gain.get());
+    self.gain.set(db_to_gain(gain.get()));
     self.mode = mode.get();
     self.bypassed = bypass.get();
 }
@@ -240,8 +240,25 @@ allocates, locks or waits ([the invariants](../ARCHITECTURE.md#invariants)).
 The loop itself is plain DSP. Hapto flushes denormals to zero around every
 `process` call, so a filter or a delay line needs no flush of its own.
 
-Open: Hapto has no smoothing yet. The gain is read once per block, at its
-start, so a change steps there, and a large one can click.
+A gain that jumped to its new value at a block's start would click. So the
+processor keeps the gain's factor in a
+[`Smoother`](../crates/audio/src/smoother.rs), which `activate` makes with the
+host's sample rate. `retune` sets its target, and the loop takes one step for
+each frame, so a change arrives 20 ms later:
+
+```rust
+fn apply(&mut self, audio: &mut Audio<'_, Stereo>) {
+    let mode = self.mode;
+    for frame in audio.frames_mut() {
+        let gain = self.gain.step();
+```
+
+The first target is jumped to, so the gain does not fade in when the host
+activates the plugin. A host that stops and starts processing has the
+processor `reset`, which ends a move with `snap`. A smoother takes the value
+that the DSP uses, so the gain gives it the factor and not the decibels.
+`Smoother::exponential` moves by equal ratios, which suits a factor or a
+frequency, and `Smoother::linear` moves in a straight line.
 
 A processor that changes one of its own parameters, as JUCE's
 `setValueNotifyingHost` does from `processBlock`, writes it with
@@ -263,13 +280,17 @@ uses; `activate` builds a fresh processor each time the host activates it, so
 nothing the audio thread touches is allocated in a block:
 
 ```rust
-fn activate(&mut self, _setup: &ProcessSetup) -> GainProcessor {
-    GainProcessor::new(self.params.clone(), self.values.level.writer())
+fn activate(&mut self, setup: &ProcessSetup) -> GainProcessor {
+    GainProcessor::new(
+        self.params.clone(),
+        self.values.level.writer(),
+        setup.sample_rate,
+    )
 }
 ```
 
-The processor gets a clone of the parameters, and the writer of [the level
-meter](#a-level-meter).
+The processor gets a clone of the parameters, the writer of [the level
+meter](#a-level-meter), and the sample rate that times its smoother.
 
 A plugin that delays its signal returns the delay from `Plugin::latency`, for
 the host to compensate. One that sounds on after its input goes silent, as a
@@ -541,10 +562,12 @@ fn the_gain_applies_to_audio_played_through_it() {
     // +6 dB, as a host's automation writes it, in the host's 0 to 1.
     let plus_six = params.decl(gain).kind.normalize(6.0);
     params.audio().host_write(gain, plus_six);
-    let (left, right) = ([0.5_f32; 64], [-0.25_f32; 64]);
+    let (left, right) = ([0.5_f32; 2048], [-0.25_f32; 2048]);
     let sound = play.render_through(&[&left, &right]);
+    // The gain takes 20 ms to arrive, which is 960 frames at 48 kHz.
     let factor = db_to_gain(6.0);
-    assert!((sound.rms(0..64) - 0.5 * factor).abs() < 1e-6);
+    assert!(sound.rms(0..960) < 0.5 * factor);
+    assert!((sound.rms(960..2048) - 0.5 * factor).abs() < 1e-6);
 }
 ```
 

@@ -104,7 +104,7 @@ comments never cite an id: they state the reason in words, and
 | D65 | [What does a host see of a plugin through JUCE? (D31, D53, D58, C4)](#d65-what-a-host-sees-through-juce) | What JUCE 9 makes of it, as of the JUCE EQ; checked with VST3 on Windows. Parameter ids are JUCE's hash of the key, not D31's, and the one program has the plugin's name. | decided |
 | D66 | [What does a load do with bytes after the block, and is the host told that a load failed? (H2)](#d66-bytes-after-the-block-and-a-failed-load) | Trailing NUL bytes are trimmed and the block loads, and JSON whitespace around the object loads too; any other byte after the object makes the block unrecognised. A load that fails is answered as failed, except through JUCE, whose `setStateInformation` answers nothing, so the adapter cannot tell its host. | decided |
 | D67 | [How are the rules checked that keep locking types off the audio thread? (P6, D39)](#d67-checking-the-audio-thread-locking-rule) | By a debug-build mark, `hapto_params::audio_thread`: a per-thread depth an exporter raises around everything its `process` call runs, and every call that locks asserts the mark is absent. | decided |
-| D68 | [Which of the 2026-11-05 audits' items wait until their code exists?](#d68-audit-items-that-wait-for-their-code) | Those whose code has not started: the CLAP exporter, automation smoothing and splitting, and semver checks. | decided |
+| D68 | [Which of the 2026-11-05 audits' items wait until their code exists?](#d68-audit-items-that-wait-for-their-code) | Those whose code has not started: the CLAP exporter, splitting a block at its automation points, and semver checks. Smoothing is built as a helper that a processor owns. | decided |
 | D69 | [Where is a continuous range checked, and how does a declaration that is a constant build one? (P2, P10, D57)](#d69-where-a-continuous-range-is-checked) | When it is made. `Range::new`, a `const fn`, returns a `RangeError` for an invalid range, and `Kind::continuous`, a public `const fn`, panics on what it refuses. A typed declaration's range is checked by `Range::new` too: by `FloatDecl::checked` while compiling, and when it is added. | decided |
 | D70 | [How does learn read MIDI 1.0's paired controllers and parameter numbers where MIDI 1.0 leaves room? (L2, L3, D30)](#d70-learns-reading-of-midi-10-pairs) | Per group and channel, each NRPN address byte replaces its own and keeps the other, so the two come in either order or one at a time, 127 with 127 selects nothing, and data increment and decrement are never learned. A controller 32 to 63 right after the controller 32 below it learns that one as a 7-bit controller. A learned pair plays at 7 bits: 14-bit controller playback is open, to be built when an exporter delivers MIDI. | decided |
 | D71 | [What does learn route after a restore whose `midiLearn` section it cannot read? (L9, D14, H2)](#d71-learn-after-an-unreadable-midilearn-section) | Nothing from before it. Learn ends the arm, clears every mapping and held entry and publishes the empty table, then closes open bursts (D82) and fails the apply, so the session keeps the section. | decided |
@@ -2033,8 +2033,8 @@ rules compile-time.
 **Question and C++ Seam.** Which of the 2026-11-05 audits' items wait until
 their code exists? Not applicable.
 
-**Rust.** Those whose code has not started: the CLAP exporter, automation
-smoothing and splitting, and semver checks. `hapto-webview` (D16) and the
+**Rust.** Those whose code has not started: the CLAP exporter, splitting a
+block at its automation points, and semver checks. `hapto-webview` (D16) and the
 native side of the page protocol (B1) were on this list until they were
 built. Findings that
 rest on them stay open until then. The core already keeps each automation
@@ -2042,12 +2042,27 @@ point's sample position (D59), so smoothing or splitting can build on it. The
 derive that declares each parameter once was on this list until it was built
 (D93).
 
-The first audit's plan made smoothing the default and splitting opt-in with a
-32-sample floor; the second recommended an opt-in smoothing helper, and
-splitting only once a bench scenario sends several points per queue; which holds
-is decided with the code.
+Smoothing is built as a helper that a processor opts into, which the second
+audit recommended over the first audit's smoothing by default.
+`hapto_audio::Smoother` is a plain struct that the processor owns. `activate`
+makes it with a time and the sample rate, the processor gives it a target once
+a block with `set`, and it gives one value per frame with `step`, or a slice
+of them with `fill`. Its first target is a jump, and so is `snap`, which a
+processor calls from `reset`. `Smoother::linear` moves in a straight line and
+`Smoother::exponential` by equal ratios, and `db_to_gain` gives the factor
+that a gain in decibels is smoothed as. Hapto smooths nothing by itself, so a
+parameter's value is what was written, for the host, the page and the
+processor alike, and a plugin that wants a step still gets one.
+
+For splitting, the first audit's plan made it opt-in with a 32-sample floor,
+and the second recommended it only once a bench scenario sends several points
+per queue. Which holds is decided with the code.
 
 **Alternatives.** The alternative was to build them on the audit branch.
+
+- A smoother that the parameter's declaration carries, read as a smoothed
+  value. The processor then can't say when a move ends, and a value that is
+  no parameter, such as an LFO's depth, has no smoother.
 
 [History](decision-history.md#d68-audit-items-that-wait-for-their-code)
 

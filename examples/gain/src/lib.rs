@@ -19,7 +19,7 @@ hapto_host::export_au!(Gain);
 use hapto_host::layout::Stereo;
 use hapto_host::{
     Audio, Block, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup,
-    Processor, Size, Status, ValueFields, Values, db_to_gain,
+    Processor, Size, Smoother, Status, ValueFields, Values, db_to_gain,
 };
 use hapto_learn::Config;
 use hapto_params::{Bool, Changes, Choice, Choices, Float, LiveValue, LiveWriter, Params, Value};
@@ -139,8 +139,12 @@ impl Plugin for Gain {
         }
     }
 
-    fn activate(&mut self, _setup: &ProcessSetup) -> GainProcessor {
-        GainProcessor::new(self.params.clone(), self.values.level.writer())
+    fn activate(&mut self, setup: &ProcessSetup) -> GainProcessor {
+        GainProcessor::new(
+            self.params.clone(),
+            self.values.level.writer(),
+            setup.sample_rate,
+        )
     }
 
     /// The page: a slider on the gain, whose menu has Learn and Forget, a
@@ -163,13 +167,18 @@ impl Plugin for Gain {
     }
 }
 
+/// How long the gain takes to follow its parameter, in seconds.
+const RAMP: f32 = 0.02;
+
 /// The audio-thread half: a gain and a mode over the first two channels.
 #[derive(Debug)]
 pub struct GainProcessor {
     params: GainParams,
     /// What the fields below were last read from.
     changes: Changes,
-    gain: f32,
+    /// The gain's factor, which takes [`RAMP`] to follow the parameter, so
+    /// that a change does not click.
+    gain: Smoother,
     mode: Mode,
     bypassed: bool,
     /// Shows the output's level on the page's meter.
@@ -177,11 +186,11 @@ pub struct GainProcessor {
 }
 
 impl GainProcessor {
-    fn new(params: GainParams, level: LiveWriter<[f32; 2]>) -> Self {
+    fn new(params: GainParams, level: LiveWriter<[f32; 2]>, sample_rate: f64) -> Self {
         let mut processor = GainProcessor {
             params,
             changes: Changes::new(),
-            gain: 1.0,
+            gain: Smoother::exponential(RAMP, sample_rate),
             mode: Mode::Clean,
             bypassed: false,
             level,
@@ -196,16 +205,17 @@ impl GainProcessor {
         if !self.changes.moved([gain, mode, bypass]) {
             return;
         }
-        self.gain = db_to_gain(gain.get());
+        self.gain.set(db_to_gain(gain.get()));
         self.mode = mode.get();
         self.bypassed = bypass.get();
     }
 
-    /// Plays the gain and the mode.
-    fn apply(&self, audio: &mut Audio<'_, Stereo>) {
-        let (gain, mode) = (self.gain, self.mode);
-        for channel in audio.channels_mut() {
-            for sample in channel {
+    /// Plays the gain and the mode. The gain takes one step each frame.
+    fn apply(&mut self, audio: &mut Audio<'_, Stereo>) {
+        let mode = self.mode;
+        for frame in audio.frames_mut() {
+            let gain = self.gain.step();
+            for sample in frame {
                 *sample = match mode {
                     Mode::Clean => *sample * gain,
                     Mode::Warm => (*sample * gain).tanh(),
@@ -226,5 +236,9 @@ impl Processor for GainProcessor {
         }
         self.level.write_max(block.audio.peaks());
         Status::Continue
+    }
+
+    fn reset(&mut self) {
+        self.gain.snap(db_to_gain(self.params.gain.get()));
     }
 }

@@ -57,6 +57,18 @@ fn running() -> TestHost<Gain> {
     host
 }
 
+/// The frames that the gain takes to arrive at a new value: 20 ms at 48 kHz.
+const MOVE: usize = 960;
+
+/// Plays `host` for as long as the gain's move takes, in its blocks of 64.
+fn play_out_the_move(host: &mut TestHost<Gain>) {
+    for _ in 0..MOVE / 64 {
+        let (mut left, mut right) = ([0.0_f32; 64], [0.0_f32; 64]);
+        let played = host.process_in_place(&mut [&mut left, &mut right], 64, &[]);
+        assert_eq!(played, Ok(()));
+    }
+}
+
 #[test]
 fn a_mapping_that_a_project_saved_drives_the_gain_in_a_host() {
     let (_plugin, driver, saved) = built();
@@ -89,6 +101,12 @@ fn a_mapping_that_a_project_saved_drives_the_gain_in_a_host() {
     let (mut left, mut right) = ([0.5_f32; 8], [0.5_f32; 8]);
     assert_eq!(
         host.process_in_place(&mut [&mut left, &mut right], 8, &[(proxy, 0.0)]),
+        Ok(())
+    );
+    play_out_the_move(&mut host);
+    let (mut left, mut right) = ([0.5_f32; 8], [0.5_f32; 8]);
+    assert_eq!(
+        host.process_in_place(&mut [&mut left, &mut right], 8, &[]),
         Ok(())
     );
     assert!(
@@ -137,6 +155,12 @@ fn the_gain_applies_through_the_exporter() {
         host.process_in_place(&mut [&mut left, &mut right], 8, &[(gain, plus_six)]),
         Ok(())
     );
+    play_out_the_move(&mut host);
+    let (mut left, mut right) = ([0.5_f32; 8], [-0.25_f32; 8]);
+    assert_eq!(
+        host.process_in_place(&mut [&mut left, &mut right], 8, &[]),
+        Ok(())
+    );
     let factor = db_to_gain(6.0);
     assert!((left[7] - 0.5 * factor).abs() < 1e-6, "{}", left[7]);
     assert!((right[0] + 0.25 * factor).abs() < 1e-6, "{}", right[0]);
@@ -150,10 +174,37 @@ fn the_gain_applies_to_audio_played_through_it() {
     // +6 dB, as a host's automation writes it, in the host's 0 to 1.
     let plus_six = params.decl(gain).kind.normalize(6.0);
     params.audio().host_write(gain, plus_six);
-    let (left, right) = ([0.5_f32; 64], [-0.25_f32; 64]);
+    let (left, right) = ([0.5_f32; 2048], [-0.25_f32; 2048]);
     let sound = play.render_through(&[&left, &right]);
+    // The gain takes 20 ms to arrive, which is 960 frames at 48 kHz.
     let factor = db_to_gain(6.0);
-    assert!((sound.rms(0..64) - 0.5 * factor).abs() < 1e-6);
+    assert!(sound.rms(0..960) < 0.5 * factor);
+    assert!((sound.rms(960..2048) - 0.5 * factor).abs() < 1e-6);
+}
+
+#[test]
+fn a_change_of_gain_moves_in_small_steps_and_a_reset_ends_the_move() {
+    let mut host = running();
+    let gain = host_id(GAIN);
+    let plus_six = host.normalize(gain, 6.0);
+    let (mut left, mut right) = ([0.5_f32; 64], [0.5_f32; 64]);
+    let played = host.process_in_place(&mut [&mut left, &mut right], 64, &[(gain, plus_six)]);
+    assert_eq!(played, Ok(()));
+    // 6 dB in one frame would be a step of 0.5. Each of the 960 is far less.
+    let largest = left
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .fold(0.0, f32::max);
+    assert!(left[0] > 0.5 && left[0] < 0.501, "{}", left[0]);
+    assert!(largest > 0.0 && largest < 0.001, "{largest}");
+
+    // A host that stops and starts processing has the processor reset.
+    assert_eq!(host.stop(), Ok(()));
+    assert_eq!(host.start(), Ok(()));
+    let (mut left, mut right) = ([0.5_f32; 64], [0.5_f32; 64]);
+    let played = host.process_in_place(&mut [&mut left, &mut right], 64, &[]);
+    assert_eq!(played, Ok(()));
+    assert_eq!(left, [0.5 * db_to_gain(6.0); 64]);
 }
 
 #[test]
@@ -286,6 +337,11 @@ fn the_meter_shows_the_peak_of_the_output_since_the_last_tick() {
     // The meter shows the output, which the gain has changed.
     let [gain, bypass] = [GAIN, BYPASS].map(|key| ui.set().id(key).expect("declared"));
     assert!(ui.write(gain, 6.0));
+    // The gain takes 20 ms to arrive, which is 240 of these blocks.
+    for _ in 0..240 {
+        play(0.25);
+    }
+    driver.tick();
     play(0.25);
     driver.tick();
     let factor = db_to_gain(6.0);
@@ -345,8 +401,13 @@ fn a_learned_controller_drives_the_gain() {
     driver.tick(); // The tick commits what the block staged.
     assert!(gain_is_learned(&driver));
 
-    // Controller 7 at 0 is the bottom of the range, -60 dB, in its own block.
-    let level = run(&mut processor, cc(7, 0));
+    // Controller 7 at 0 is the bottom of the range, -60 dB, where the gain
+    // arrives 20 ms later, after 120 of these blocks.
+    run(&mut processor, cc(7, 0));
+    for _ in 0..120 {
+        run(&mut processor, EventList::with_capacity(0));
+    }
+    let level = run(&mut processor, EventList::with_capacity(0));
     assert!((level - 0.0005).abs() < 1e-6, "{level}");
 
     // The mapping is saved with the plugin.
