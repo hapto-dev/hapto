@@ -10461,8 +10461,9 @@ To confirm, the choices made in the implementation beyond the owners':
 - the tests that make an endpoint on CoreMIDI in a test binary of their own,
   which runs them on the main thread through `libtest-mimic`, as hapto-host's
   Audio Units view tests run, while the tests that make none stay in the
-  library, and CI setting `HAPTO_UMP_ENDPOINTS` on macOS, so a runner
-  without UMP endpoints fails the binary. The alternatives were one test
+  library, and CI setting `HAPTO_UMP_ENDPOINTS` on macOS, in `ci.yml` and
+  in the nightly release tests, so a runner without UMP endpoints fails
+  the binary. The alternatives were one test
   thread that hands each call to the main thread, which libtest's main
   thread doesn't serve, and a binary that skips its tests there
 
