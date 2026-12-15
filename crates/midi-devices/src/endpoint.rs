@@ -74,14 +74,19 @@ const MAX_BLOCKS: usize = 32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct EndpointInfo {
-    /// The endpoint's name, which other apps show, up to 98 bytes of UTF-8.
+    /// The endpoint's name, which other apps show, 1 to 98 bytes of UTF-8
+    /// with no NUL.
     pub name: String,
     /// The product instance id, 1 to 42 printable ASCII characters, which
     /// tells this endpoint apart from others of the same identity, as a
     /// serial number does.
     ///
-    /// Windows MIDI Services takes only ASCII letters, digits, `-` and `_`,
-    /// and refuses a second endpoint with an id that one already has.
+    /// Windows MIDI Services takes only ASCII letters, digits, `-` and `_`.
+    /// It keeps the first 32 characters, in lower case, and refuses a second
+    /// endpoint whose id it keeps the same as one that it has. So on Windows
+    /// two ids that differ only past the 32nd character, or only in case,
+    /// are one id. A second endpoint with an id that one has is
+    /// [`EndpointError::Taken`] on every system.
     pub product_instance_id: String,
     /// Who the device is, as the endpoint's Device Identity Notification
     /// says.
@@ -113,9 +118,32 @@ impl EndpointInfo {
     }
 
     /// Checks the fields against the UMP specification's limits, and the
-    /// product instance id against the system's.
-    pub(crate) fn check(&self) -> Result<(), EndpointError> {
-        if self.name.is_empty() || self.name.len() > NAME_BYTES {
+    /// product instance id against the system's, as
+    /// [`VirtualEndpoint::new`] does first.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first field that is past its limits: the name
+    /// ([`EndpointError::Name`]), the product instance id
+    /// ([`EndpointError::ProductInstanceId`]), the identity
+    /// ([`EndpointError::Identity`]) or the blocks
+    /// ([`EndpointError::Blocks`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_midi_devices::{
+    ///     BlockDirection, EndpointError, EndpointInfo, FunctionBlock, Identity,
+    /// };
+    ///
+    /// let info = EndpointInfo::new("My Synth", "my-synth", Identity::default());
+    /// assert_eq!(info.check(), Ok(()));
+    /// // A block's name holds at most 91 bytes.
+    /// let long = FunctionBlock::new("x".repeat(92), 0, 1, BlockDirection::Input);
+    /// assert_eq!(info.with_block(long).check(), Err(EndpointError::Blocks));
+    /// ```
+    pub fn check(&self) -> Result<(), EndpointError> {
+        if !text_fits(&self.name, NAME_BYTES) {
             return Err(EndpointError::Name);
         }
         if !product_instance_id_fits(&self.product_instance_id) {
@@ -135,6 +163,12 @@ impl EndpointInfo {
         }
         Ok(())
     }
+}
+
+/// Returns whether `text` is a name of 1 to `bytes` bytes with no NUL,
+/// which would end the name early in the packets that carry it.
+fn text_fits(text: &str, bytes: usize) -> bool {
+    !text.is_empty() && text.len() <= bytes && !text.contains('\0')
 }
 
 /// Returns whether `id` is a product instance id that the system takes.
@@ -168,7 +202,7 @@ fn product_instance_id_fits(id: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FunctionBlock {
-    /// The block's name, up to 91 bytes of UTF-8.
+    /// The block's name, 1 to 91 bytes of UTF-8 with no NUL.
     pub name: String,
     /// The block's first group, from 0 for group 1.
     pub first_group: u8,
@@ -177,15 +211,23 @@ pub struct FunctionBlock {
     pub groups: u8,
     /// Which way the block's MIDI flows.
     pub direction: BlockDirection,
+    /// The way that a UI shows the block, as its main use: a receiver, a
+    /// sender, or both. It is the direction by default, and it can only
+    /// narrow it, as for a synth that sends nothing but MIDI-CI replies,
+    /// whose block is bidirectional and whose hint is
+    /// [`BlockDirection::Input`].
+    pub ui_hint: BlockDirection,
     /// The MIDI-CI message version that the block replies with, 2 for
     /// MIDI-CI 1.2, or 0 for a block that doesn't reply to MIDI-CI. 0 by
-    /// default.
+    /// default. MIDI-CI's format keeps the bits past the low four, so it is
+    /// 15 at most.
     pub midi_ci_version: u8,
 }
 
 impl FunctionBlock {
     /// Returns a block named `name` that uses `groups` groups from
-    /// `first_group`, counted from 0, and doesn't reply to MIDI-CI.
+    /// `first_group`, counted from 0, whose UI hint is its direction, and
+    /// that doesn't reply to MIDI-CI.
     pub fn new(
         name: impl Into<String>,
         first_group: u8,
@@ -197,18 +239,22 @@ impl FunctionBlock {
             first_group,
             groups,
             direction,
+            ui_hint: direction,
             midi_ci_version: 0,
         }
     }
 
-    /// Returns whether the block's name and groups are within the UMP
-    /// specification's limits.
+    /// Returns whether the block's name, groups, hint and MIDI-CI version are
+    /// within the UMP and MIDI-CI specifications' limits.
     fn fits(&self) -> bool {
-        self.name.len() <= BLOCK_NAME_BYTES
+        let hint_fits =
+            self.ui_hint == self.direction || self.direction == BlockDirection::Bidirectional;
+        text_fits(&self.name, BLOCK_NAME_BYTES)
             && self.first_group < 16
             && (1..=16).contains(&self.groups)
             && self.first_group + self.groups <= 16
-            && self.midi_ci_version <= 0x7F
+            && hint_fits
+            && self.midi_ci_version <= 0x0F
     }
 }
 
@@ -260,7 +306,7 @@ pub enum EndpointError {
     Api(ApiError),
     /// CoreMIDI makes an app's own endpoint on macOS 15 and later.
     OldMacOs,
-    /// The name is empty or longer than 98 bytes.
+    /// The name is empty, longer than 98 bytes, or holds a NUL.
     Name,
     /// The product instance id is empty, longer than 42 characters, or holds
     /// a character that the system doesn't take.
@@ -268,8 +314,9 @@ pub enum EndpointError {
     /// The identity's family or model is past 14 bits, or one of its bytes is
     /// past 7.
     Identity,
-    /// There are more than 32 function blocks, or one has a name longer than
-    /// 91 bytes or groups past group 16.
+    /// There are more than 32 function blocks, or one has an empty name, a
+    /// name longer than 91 bytes or with a NUL, groups past group 16, a hint
+    /// wider than its direction, or a MIDI-CI version past 15.
     Blocks,
     /// Another endpoint on the computer has the product instance id.
     Taken,
@@ -290,7 +337,7 @@ impl fmt::Display for EndpointError {
                 f.write_str("CoreMIDI makes an app's own MIDI endpoint on macOS 15 and later")
             }
             EndpointError::Name => {
-                f.write_str("the endpoint's name is empty or longer than 98 bytes")
+                f.write_str("the endpoint's name is empty, longer than 98 bytes, or holds a NUL")
             }
             EndpointError::ProductInstanceId => f.write_str(if cfg!(windows) {
                 "the product instance id is empty, longer than 42 characters, or holds a character \
@@ -303,8 +350,9 @@ impl fmt::Display for EndpointError {
                 "the identity's family or model is past 14 bits, or one of its bytes is past 7",
             ),
             EndpointError::Blocks => f.write_str(
-                "there are more than 32 function blocks, or one has a name longer than 91 bytes \
-                 or groups past group 16",
+                "there are more than 32 function blocks, or one has an empty name, a name longer \
+                 than 91 bytes or with a NUL, groups past group 16, a hint wider than its \
+                 direction, or a MIDI-CI version past 15",
             ),
             EndpointError::Taken => {
                 f.write_str("another MIDI endpoint on the computer has the product instance id")

@@ -154,7 +154,7 @@ impl Sink for Sender {
     /// packet as it is to the app's own endpoint.
     fn packet(&mut self, words: [u32; 4]) -> bool {
         let words = match self.line.takes() {
-            Takes::Midi2 => words,
+            Takes::Midi2 | Takes::Midi2Only => words,
             _ => on_group_1(words),
         };
         self.send(|line| line.add(words))
@@ -166,7 +166,7 @@ impl Sink for Sender {
     /// the rest.
     fn sysex(&mut self, group: u8, bytes: &mut Vec<u8>) -> bool {
         let group = match self.line.takes() {
-            Takes::Midi2 => group,
+            Takes::Midi2 | Takes::Midi2Only => group,
             _ => 0,
         };
         let data = bytes.get(1..bytes.len().saturating_sub(1)).unwrap_or(&[]);
@@ -232,7 +232,7 @@ impl Line {
     fn takes(&self) -> Takes {
         match self.target {
             Target::Port(..) => Takes::Midi1,
-            Target::Own(_) => Takes::Midi2,
+            Target::Own(_) => Takes::Midi2Only,
         }
     }
 

@@ -214,13 +214,14 @@ impl Replies {
 /// Returns the Function Block Info Notification of `block`, numbered
 /// `number`.
 fn block_info(number: u8, block: &FunctionBlock) -> [u32; 4] {
-    // The direction, and a hint that says the same, as the specification
-    // asks that the two never conflict.
-    let (direction, hint) = match block.direction {
-        BlockDirection::Input => (0b01, 0b01),
-        BlockDirection::Output => (0b10, 0b10),
-        BlockDirection::Bidirectional => (0b11, 0b11),
+    // The hint is the block's own, which its check keeps within its
+    // direction, so the two never contradict each other.
+    let bits = |direction: BlockDirection| match direction {
+        BlockDirection::Input => 0b01,
+        BlockDirection::Output => 0b10,
+        BlockDirection::Bidirectional => 0b11,
     };
+    let (direction, hint) = (bits(block.direction), bits(block.ui_hint));
     // Active, never a MIDI 1.0 port, and no SysEx8 stream.
     let first = head(Form::Complete, BLOCK_INFO)
         | 1 << 15

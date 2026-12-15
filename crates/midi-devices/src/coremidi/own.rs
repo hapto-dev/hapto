@@ -631,19 +631,15 @@ impl Held {
 fn function_block(
     block: &crate::endpoint::FunctionBlock,
 ) -> Option<Retained<MIDIUMPMutableFunctionBlock>> {
-    let (direction, hint) = match block.direction {
-        BlockDirection::Input => (
-            MIDIUMPFunctionBlockDirection::Input,
-            MIDIUMPFunctionBlockUIHint::Receiver,
-        ),
-        BlockDirection::Output => (
-            MIDIUMPFunctionBlockDirection::Output,
-            MIDIUMPFunctionBlockUIHint::Sender,
-        ),
-        BlockDirection::Bidirectional => (
-            MIDIUMPFunctionBlockDirection::Bidirectional,
-            MIDIUMPFunctionBlockUIHint::SenderReceiver,
-        ),
+    let direction = match block.direction {
+        BlockDirection::Input => MIDIUMPFunctionBlockDirection::Input,
+        BlockDirection::Output => MIDIUMPFunctionBlockDirection::Output,
+        BlockDirection::Bidirectional => MIDIUMPFunctionBlockDirection::Bidirectional,
+    };
+    let hint = match block.ui_hint {
+        BlockDirection::Input => MIDIUMPFunctionBlockUIHint::Receiver,
+        BlockDirection::Output => MIDIUMPFunctionBlockUIHint::Sender,
+        BlockDirection::Bidirectional => MIDIUMPFunctionBlockUIHint::SenderReceiver,
     };
     // SAFETY: the name lives through the call, and the groups are within
     // 16, which `EndpointInfo::check` checked.

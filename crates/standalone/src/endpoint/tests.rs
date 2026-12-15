@@ -1,7 +1,9 @@
 //! Tests what the app's own endpoint declares for a plugin, from the
 //! author's choices and the plugin's declarations, the product instance id
-//! that the app makes and tries for each copy, which failures it tries again
-//! after, and the line that says whether the endpoint was made on the system
+//! that the app makes and tries for each copy, the block's name cut to fit,
+//! its hint and the block that declares MIDI-CI, the author's mistakes that
+//! panic, which failures it tries again after, and the line that says
+//! whether the endpoint was made on the system
 //! that runs the tests. On Windows MIDI Services, MIDI-CI through the
 //! endpoint reaches the plugin's responder, and the app makes the endpoint
 //! again after the service restarts.
@@ -111,11 +113,88 @@ fn the_block_takes_and_sends_what_the_plugin_does() {
         direction(endpoint.info::<Sending>("x")),
         (BlockDirection::Output, 0)
     );
-    // A plugin that sends no MIDI of its own still sends MIDI-CI's replies.
+    // A plugin that sends no MIDI of its own still sends MIDI-CI's replies,
+    // and a UI shows its block as a receiver.
     assert_eq!(
         direction(endpoint.info::<QuietReplying>("x")),
         (BlockDirection::Bidirectional, 2)
     );
+    let quiet = endpoint.info::<QuietReplying>("x");
+    assert_eq!(quiet.blocks[0].ui_hint, BlockDirection::Input);
+    let replying = endpoint.info::<Replying>("x");
+    assert_eq!(replying.blocks[0].ui_hint, BlockDirection::Bidirectional);
+}
+
+#[test]
+fn a_long_name_cuts_the_filled_in_blocks_name_to_91_bytes() {
+    // 95 bytes, which a name holds and a block's name doesn't, with a
+    // character of two bytes across the cut.
+    let name = format!("{}\u{e9}{}", "x".repeat(90), "y".repeat(3));
+    assert_eq!(name.len(), 95);
+    let info = Endpoint::new()
+        .with_name(name.clone())
+        .info::<Listening>("x");
+    assert_eq!(info.name, name);
+    assert_eq!(info.blocks[0].name, "x".repeat(90), "cut before the e");
+    assert_eq!(info.check(), Ok(()));
+    let info = Endpoint::new().info::<Listening>(&"z".repeat(98));
+    assert_eq!(info.blocks[0].name, "z".repeat(91));
+}
+
+#[test]
+fn only_the_block_that_holds_group_1_declares_midi_ci() {
+    let keys = FunctionBlock::new("Keys", 4, 1, BlockDirection::Output);
+    let synth = FunctionBlock::new("Synth", 0, 2, BlockDirection::Bidirectional);
+    let info = Endpoint::new()
+        .with_block(keys.clone())
+        .with_block(synth.clone())
+        .info::<Replying>("x");
+    let versions: Vec<u8> = info
+        .blocks
+        .iter()
+        .map(|block| block.midi_ci_version)
+        .collect();
+    assert_eq!(versions, [0, 2]);
+    // A plugin that doesn't reply declares MIDI-CI on no block.
+    let info = Endpoint::new().with_block(synth).info::<Listening>("x");
+    assert_eq!(info.blocks[0].midi_ci_version, 0);
+}
+
+#[test]
+#[should_panic(expected = "declares MIDI-CI, which only the block that holds group 1")]
+fn a_block_off_group_1_that_declares_midi_ci_is_the_authors_mistake() {
+    let mut keys = FunctionBlock::new("Keys", 4, 1, BlockDirection::Output);
+    keys.midi_ci_version = 2;
+    let synth = FunctionBlock::new("Synth", 0, 1, BlockDirection::Bidirectional);
+    let _ = Endpoint::new()
+        .with_block(synth)
+        .with_block(keys)
+        .info::<Replying>("x");
+}
+
+#[test]
+#[should_panic(expected = "no block of the endpoint holds group 1")]
+fn a_plugin_that_replies_needs_a_block_that_holds_group_1() {
+    let keys = FunctionBlock::new("Keys", 4, 1, BlockDirection::Output);
+    let _ = Endpoint::new().with_block(keys).info::<Replying>("x");
+}
+
+#[test]
+#[should_panic(expected = "Endpoint::with_identity gives an identity other than the plugin's")]
+fn an_identity_other_than_the_plugins_midi_ci_identity_is_the_authors_mistake() {
+    let other = Identity {
+        manufacturer: [0x00, 0x21, 0x09],
+        ..PROBE
+    };
+    let _ = Endpoint::new().with_identity(other).info::<Replying>("x");
+}
+
+#[test]
+#[should_panic(expected = "give Endpoint::with_name, or App::with_midi_name, a name of 1 to 98")]
+fn a_name_that_the_endpoint_cant_declare_is_the_authors_mistake() {
+    let _ = Endpoint::new()
+        .with_name("x".repeat(99))
+        .info::<Listening>("x");
 }
 
 #[test]
@@ -146,7 +225,8 @@ fn the_authors_choices_replace_the_plugins() {
         .with_product_instance_id("serial-1")
         .with_identity(identity)
         .with_block(keys.clone());
-    let info = endpoint.info::<Replying>("Probe");
+    // An identity of the author's, for a plugin that names none.
+    let info = endpoint.info::<Sending>("Probe");
     assert_eq!(info.name, "Mine");
     assert_eq!(info.product_instance_id, "serial-1");
     assert_eq!(info.identity, identity);
@@ -166,7 +246,10 @@ fn the_product_instance_id_keeps_what_every_system_takes_and_leaves_room_for_a_c
         "com-example-my_synth"
     );
     assert_eq!(product_instance_id("caf\u{e9} au lait"), "caf--au-lait");
-    assert_eq!(product_instance_id(&"x".repeat(50)).len(), 38);
+    // Each copy's id, to -9, within the 32 characters that Windows MIDI
+    // Services keeps.
+    let long = product_instance_id(&"x".repeat(50));
+    assert_eq!(format!("{long}-9").len(), 32);
     assert_eq!(product_instance_id(""), "hapto");
 }
 

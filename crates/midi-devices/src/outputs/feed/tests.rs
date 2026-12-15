@@ -1,5 +1,7 @@
 //! Tests what an output's thread sends from its ring, with a device that
-//! records what it takes, so no system device is needed.
+//! records what it takes, so no system device is needed. The app's own
+//! endpoint gets MIDI 2.0 alone, with MIDI 1.0 upgraded and no utility or UMP
+//! Stream message.
 
 use std::time::Duration;
 
@@ -314,4 +316,26 @@ fn a_feed_set_to_other_midi_sends_the_next_event_and_its_endings_in_it() {
             [0x2380_3C40, 0, 0, 0]
         ]
     );
+}
+
+#[test]
+fn the_apps_own_endpoint_gets_midi_1_upgraded_and_no_utility_or_stream_message() {
+    let (mut producer, mut ring) = ring(8);
+    let (mut feed, mut device) = (Feed::new(Takes::Midi2Only), Packets::default());
+    // A MIDI 1.0 note-on at velocity 100, a JR Timestamp and an Endpoint
+    // Info Notification, as a plugin may send them.
+    producer.push(START, [0x2090_3C64, 0, 0, 0]);
+    producer.push(START, [0x0020_1234, 0, 0, 0]);
+    producer.push(START, [0xF001_0101, 0x8100_0300, 0, 0]);
+    run(&mut feed, &mut ring, START, &mut device);
+    feed.close(&ring, &mut device);
+    // The note goes out as MIDI 2.0's, and the close ends it so.
+    assert_eq!(
+        device.sent,
+        [
+            [0x4090_3C00, 0xC924_0000, 0, 0],
+            [0x4080_3C00, 0x8000_0000, 0, 0]
+        ]
+    );
+    assert_eq!(ring.dropped(), 2, "the utility and the stream message");
 }

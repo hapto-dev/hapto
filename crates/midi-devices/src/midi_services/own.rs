@@ -252,6 +252,10 @@ fn configuration(info: &EndpointInfo) -> Result<MidiVirtualDeviceCreationConfig,
     declared.SetSupportsReceivingJitterReductionTimestamps(false);
     declared.SetSupportsSendingJitterReductionTimestamps(false);
     declared.SetHasStaticFunctionBlocks(true);
+    // Microsoft's API replies to a discovery of every block with as many as
+    // this declares.
+    let count = u8::try_from(info.blocks.len()).map_err(|_| "the count of function blocks")?;
+    declared.SetDeclaredFunctionBlockCount(count);
     declared.SetSpecificationVersionMajor(1);
     declared.SetSpecificationVersionMinor(1);
     let identity = MidiDeclaredDeviceIdentity::new().map_err(|_| "the device identity")?;
@@ -277,22 +281,16 @@ fn configuration(info: &EndpointInfo) -> Result<MidiVirtualDeviceCreationConfig,
         made.SetNumber(number);
         made.SetName(&block.name);
         made.SetIsActive(true);
-        let (direction, hint) = match block.direction {
-            BlockDirection::Input => (
-                MidiFunctionBlockDirection::BlockInput,
-                MidiFunctionBlockUIHint::Receiver,
-            ),
-            BlockDirection::Output => (
-                MidiFunctionBlockDirection::BlockOutput,
-                MidiFunctionBlockUIHint::Sender,
-            ),
-            BlockDirection::Bidirectional => (
-                MidiFunctionBlockDirection::Bidirectional,
-                MidiFunctionBlockUIHint::Bidirectional,
-            ),
-        };
-        made.SetDirection(direction);
-        made.SetUIHint(hint);
+        made.SetDirection(match block.direction {
+            BlockDirection::Input => MidiFunctionBlockDirection::BlockInput,
+            BlockDirection::Output => MidiFunctionBlockDirection::BlockOutput,
+            BlockDirection::Bidirectional => MidiFunctionBlockDirection::Bidirectional,
+        });
+        made.SetUIHint(match block.ui_hint {
+            BlockDirection::Input => MidiFunctionBlockUIHint::Receiver,
+            BlockDirection::Output => MidiFunctionBlockUIHint::Sender,
+            BlockDirection::Bidirectional => MidiFunctionBlockUIHint::Bidirectional,
+        });
         made.SetRepresentsMidi10Connection(MidiFunctionBlockRepresentsMidi10Connection::Not10);
         let group = MidiGroup::CreateInstance(block.first_group).map_err(|_| "a group")?;
         made.SetFirstGroup(&group);

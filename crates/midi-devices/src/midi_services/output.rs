@@ -21,7 +21,7 @@ use hapto_ump::{MessageType, SysEx7};
 use super::bindings::MidiSendMessageResults;
 use super::connections::Share;
 use super::detect::detect;
-use super::endpoints::Place;
+use super::endpoints::{Place, Route};
 use super::watch;
 use crate::Instant;
 use crate::error::OpenError;
@@ -168,7 +168,13 @@ fn send(mut sender: Sender, signal: &Signal, mut ring: Consumer) -> Consumer {
     // The count is read before the protocol, so a change between the two
     // is followed at the first wake.
     let mut changes = watch::changes();
-    let mut feed = Feed::new(sender.takes().unwrap_or(Takes::Midi2));
+    // The app's own endpoint declares the MIDI 2.0 Protocol alone.
+    let own = sender.place.route == Route::Own;
+    let mut feed = Feed::new(if own {
+        Takes::Midi2Only
+    } else {
+        sender.takes().unwrap_or(Takes::Midi2)
+    });
     while !sender.is_stopped() {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => continue,
@@ -180,7 +186,7 @@ fn send(mut sender: Sender, signal: &Signal, mut ring: Consumer) -> Consumer {
         let latest = watch::changes();
         if latest != changes {
             changes = latest;
-            if let Some(takes) = sender.takes() {
+            if let Some(takes) = sender.takes().filter(|_| !own) {
                 feed.set_takes(takes);
             }
         }
