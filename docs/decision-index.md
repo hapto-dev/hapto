@@ -2467,6 +2467,12 @@ move its line here; when a decision gains code, add one.
 - test `scripts/test-checks.py`: `test_a_block_that_compiles_counts_and_one_that_does_not_is_refused`
 - test `examples/eq/tests/parity_golden.rs`: `the_examples_ranges_snaps_writes_coefficients_and_audio_match_the_golden_file`
 
+### D160. Factory presets and the host's program list
+
+[Record section](decisions.md#d160-factory-presets-and-the-hosts-program-list)
+
+- no code site
+
 ## Parameters
 
 ### P1. One store per parameter

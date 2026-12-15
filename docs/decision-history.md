@@ -4086,6 +4086,18 @@ ships, because with this change no lane did. The nightly workflow's
 `release-tests` lane, its `lane` input and the two composite actions that
 share the setup are the implementer's choices, and to confirm.
 
+### D160. Factory presets and the host's program list
+
+[The decision](decisions.md#d160-factory-presets-and-the-hosts-program-list)
+
+Chosen in the implementation on 2026-12-15, and to confirm. The queue's card
+asked for factory presets in a host's preset menu and the plugin's own page,
+and for the user's own presets in the data folder. The design followed what
+JUCE 9.0.7, iPlug2, DPF, nih-plug, CLAP 1.2.11, clap-wrapper, the VST3 SDK and
+its developer documentation, and Apple's AudioUnitSDK do, read from their
+public sources. Every choice on the decision's To confirm list is the
+implementer's choice.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
