@@ -456,6 +456,15 @@ impl VirtualEndpoint {
     pub fn holds_blocks_for_tests(&self, blocks: &[FunctionBlock]) -> Result<(), String> {
         self.endpoint.holds_blocks(blocks)
     }
+
+    /// Turns the endpoint off and releases it, as dropping it does, and
+    /// returns why CoreMIDI refused to turn it off if it did, so that a test
+    /// can say why an endpoint stays in other apps' lists.
+    #[doc(hidden)]
+    #[cfg(all(target_os = "macos", hapto_backend))]
+    pub fn drop_for_tests(self) -> Result<(), String> {
+        self.endpoint.drop_saying()
+    }
 }
 
 /// Returns the product instance id of the app's own endpoint whose device

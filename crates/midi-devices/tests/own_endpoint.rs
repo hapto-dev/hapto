@@ -67,7 +67,7 @@ mod macos {
     };
     use libtest_mimic::Trial;
 
-    use super::coremidi::{self, Block, DeviceInfo, Listed, Peer};
+    use super::coremidi::{self, Block, DeviceInfo, Listed, Peer, Sides};
 
     /// Each test, by its name.
     macro_rules! trial {
@@ -204,7 +204,8 @@ mod macos {
     }
 
     fn the_list_leaves_the_endpoint_out_and_another_apps_holds_it_until_it_drops() {
-        let endpoint = made(info("Hapto Own Listed", "hapto-own-listed"));
+        let declared = info("Hapto Own Listed", "hapto-own-listed");
+        let endpoint = made(declared.clone());
         let others = endpoint.others_devices_for_tests();
         let directions: Vec<Direction> = others.iter().map(Device::direction).collect();
         assert_eq!(directions, [Direction::Input, Direction::Output]);
@@ -215,12 +216,12 @@ mod macos {
                 .all(|device| !others.contains(device)),
             "the app's own list"
         );
-        drop(endpoint);
-        coremidi::pump_until("the endpoint to go", || {
-            others
-                .iter()
-                .all(|device| coremidi::named(device.direction(), device.name()).is_none())
-        });
+        let sides = Sides::of(&declared, &others);
+        assert!(sides.are_listed(), "CoreMIDI lists the endpoint's sides");
+        let off = endpoint.drop_for_tests();
+        if !coremidi::waited(|| !sides.are_listed()) {
+            panic!("still waiting for the endpoint to go: {}", sides.left(&off));
+        }
     }
 
     fn coremidis_manager_lists_the_endpoint_as_it_declares_itself_until_it_drops() {
@@ -236,10 +237,14 @@ mod macos {
             accept_direction_zero(&mut listed, &expected);
         }
         assert_eq!(listed, expected);
-        drop(endpoint);
-        coremidi::pump_until("CoreMIDI's manager to stop listing the endpoint", || {
-            coremidi::listed(name, id).is_none()
-        });
+        let sides = Sides::of(&declared, &endpoint.others_devices_for_tests());
+        let off = endpoint.drop_for_tests();
+        if !coremidi::waited(|| coremidi::listed(name, id).is_none()) {
+            panic!(
+                "still waiting for CoreMIDI's manager to stop listing the endpoint: {}",
+                sides.left(&off)
+            );
+        }
     }
 
     /// Returns the major version of macOS, such as 15, as `sw_vers` says it,
@@ -565,20 +570,21 @@ mod coremidi {
     use std::time::Duration;
 
     use block2::RcBlock;
-    use hapto_midi_devices::{Devices, Direction, VirtualEndpoint};
-    use objc2::rc::Retained;
-    use objc2::{AllocAnyThread, msg_send};
+    use hapto_midi_devices::{Device, Devices, Direction, EndpointInfo, VirtualEndpoint};
+    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::runtime::NSObjectProtocol;
+    use objc2::{AllocAnyThread, msg_send, sel};
     use objc2_core_foundation::{CFRetained, CFRunLoop, CFString, kCFRunLoopDefaultMode};
     use objc2_core_midi::{
         MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel,
         MIDIClientCreateWithBlock, MIDIClientRef, MIDIEndpointRef, MIDIEventList, MIDIEventPacket,
         MIDIGetDestination, MIDIGetNumberOfDestinations, MIDIGetNumberOfSources, MIDIGetSource,
-        MIDIInputPortCreateWithProtocol, MIDIObjectGetStringProperty, MIDIOutputPortCreate,
-        MIDIPortConnectSource, MIDIPortRef, MIDIProtocolID, MIDISendEventList, MIDIUMPEndpoint,
-        MIDIUMPEndpointManager, MIDIUMPFunctionBlock, MIDIUMPFunctionBlockDirection as Way,
-        MIDIUMPFunctionBlockMIDI1Info as Midi1, MIDIUMPFunctionBlockUIHint as Hint,
-        MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock, kMIDIPropertyDisplayName,
-        kMIDIPropertyName,
+        MIDIInputPortCreateWithProtocol, MIDIObjectGetIntegerProperty, MIDIObjectGetStringProperty,
+        MIDIOutputPortCreate, MIDIPortConnectSource, MIDIPortRef, MIDIProtocolID,
+        MIDISendEventList, MIDIUMPEndpoint, MIDIUMPEndpointManager, MIDIUMPFunctionBlock,
+        MIDIUMPFunctionBlockDirection as Way, MIDIUMPFunctionBlockMIDI1Info as Midi1,
+        MIDIUMPFunctionBlockUIHint as Hint, MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock,
+        kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyOffline, kMIDIPropertyUniqueID,
     };
     use objc2_foundation::{NSArray, NSError, NSString};
 
@@ -594,12 +600,110 @@ mod coremidi {
 
     /// Runs the main thread's run loop until `done` accepts, and panics with
     /// `what` if it doesn't within ten seconds.
-    pub(crate) fn pump_until(what: &str, mut done: impl FnMut() -> bool) {
+    pub(crate) fn pump_until(what: &str, done: impl FnMut() -> bool) {
+        assert!(waited(done), "still waiting for {what}");
+    }
+
+    /// Runs the main thread's run loop until `done` accepts, for ten seconds
+    /// at most, and returns whether it accepted.
+    pub(crate) fn waited(mut done: impl FnMut() -> bool) -> bool {
         let start = std::time::Instant::now();
         while !done() {
-            assert!(start.elapsed() < PATIENCE, "still waiting for {what}");
+            if start.elapsed() > PATIENCE {
+                return false;
+            }
             run_loop(Duration::from_millis(10));
         }
+        true
+    }
+
+    /// The source and destination that another app sees of one of the app's
+    /// own endpoints, read while it is made, so that a test can say what is
+    /// left of it once it drops.
+    pub(crate) struct Sides {
+        name: String,
+        id: String,
+        /// Each side's direction, as another app's list names it, its name
+        /// and its ref.
+        sides: Vec<(Direction, String, MIDIEndpointRef)>,
+    }
+
+    impl Sides {
+        /// Reads the sides of the endpoint that `info` declares, whose
+        /// devices for other apps are `others`.
+        pub(crate) fn of(info: &EndpointInfo, others: &[Device]) -> Sides {
+            let sides = others
+                .iter()
+                .filter_map(|device| {
+                    let side = named(device.direction(), device.name())?;
+                    Some((device.direction(), device.name().to_owned(), side))
+                })
+                .collect();
+            Sides {
+                name: info.name.clone(),
+                id: info.product_instance_id.clone(),
+                sides,
+            }
+        }
+
+        /// Returns whether CoreMIDI still lists a source or destination by
+        /// either side's name.
+        pub(crate) fn are_listed(&self) -> bool {
+            self.sides
+                .iter()
+                .any(|(direction, name, _)| named(*direction, name).is_some())
+        }
+
+        /// Returns what is left of the endpoint, after `off` came back from
+        /// turning it off: what that returned, whether each side's ref is
+        /// still an object of CoreMIDI's, with its unique id and whether it
+        /// is offline, whether CoreMIDI lists it by its name, and whether
+        /// the manager still lists the endpoint, and if so whether it is on.
+        pub(crate) fn left(&self, off: &Result<(), String>) -> String {
+            let off = match off {
+                Ok(()) => "turning it off returned no error".to_owned(),
+                Err(why) => format!("turning it off failed: {why}"),
+            };
+            let mut said = vec![off];
+            for (direction, name, side) in &self.sides {
+                let what = match direction {
+                    Direction::Input => "its source",
+                    Direction::Output => "its destination",
+                };
+                let listed = if named(*direction, name).is_some() {
+                    "listed"
+                } else {
+                    "not listed"
+                };
+                // SAFETY: CoreMIDI defines both keys, which never change.
+                let (unique, offline) = unsafe { (kMIDIPropertyUniqueID, kMIDIPropertyOffline) };
+                let state = match (integer(*side, unique), integer(*side, offline)) {
+                    (Ok(id), offline) => {
+                        format!("still an object, unique id {id}, offline {offline:?}")
+                    }
+                    (Err(status), _) => format!("gone, status {status}"),
+                };
+                said.push(format!("{what} {side}, {name}, {listed} by name, {state}"));
+            }
+            let manager = match manager_says_on(&self.name, &self.id) {
+                None => "the manager doesn't list it".to_owned(),
+                Some(Some(on)) => format!("the manager still lists it, on {on}"),
+                Some(None) => "the manager still lists it, with no isEnabled".to_owned(),
+            };
+            said.push(manager);
+            said.join("; ")
+        }
+    }
+
+    /// Returns the integer property `key` of `object`, or CoreMIDI's status
+    /// if it has none, as for an object that has gone.
+    fn integer(object: MIDIEndpointRef, key: &CFString) -> Result<i32, i32> {
+        let mut value = 0;
+        // SAFETY: the key is CoreMIDI's, and `value` is a place for the
+        // result, which lives through the call.
+        let status =
+            unsafe { MIDIObjectGetIntegerProperty(object, key, NonNull::from(&mut value)) };
+        if status == 0 { Ok(value) } else { Err(status) }
     }
 
     /// Returns the source, for [`Direction::Input`], or the destination
@@ -845,7 +949,17 @@ mod coremidi {
 
     /// Returns what the manager lists for the endpoint named `name` whose
     /// product instance id is `id`, if it lists one.
+    ///
+    /// It reads inside a pool, so that nothing that it reads stays
+    /// autoreleased on the main thread, which has no pool of its own, and
+    /// keeps the endpoint alive.
     pub(crate) fn listed(name: &str, id: &str) -> Option<Listed> {
+        autoreleasepool(|_| find_listed(name, id).map(|endpoint| read(&endpoint)))
+    }
+
+    /// Returns the manager's endpoint named `name` whose product instance id
+    /// is `id`, if it lists one.
+    fn find_listed(name: &str, id: &str) -> Option<Retained<MIDIUMPEndpoint>> {
         // SAFETY: the manager is CoreMIDI's singleton.
         let manager = unsafe { MIDIUMPEndpointManager::sharedInstance() };
         // SAFETY: the getter takes nothing and returns a copy of the list, or
@@ -853,14 +967,28 @@ mod coremidi {
         // on.
         let endpoints: Option<Retained<NSArray<MIDIUMPEndpoint>>> =
             unsafe { msg_send![&*manager, UMPEndpoints] };
-        endpoints?
-            .to_vec()
-            .iter()
-            .map(|endpoint| read(endpoint))
-            .find(|listed| {
-                listed.name.as_deref() == Some(name)
-                    && listed.product_instance_id.as_deref() == Some(id)
-            })
+        endpoints?.to_vec().into_iter().find(|endpoint| {
+            // SAFETY: each getter takes nothing and returns a string or nil.
+            let (named, identified): (Option<Retained<NSString>>, Option<Retained<NSString>>) =
+                unsafe { (msg_send![&**endpoint, name], msg_send![&**endpoint, productInstanceID]) };
+            string(named).as_deref() == Some(name) && string(identified).as_deref() == Some(id)
+        })
+    }
+
+    /// Returns `None` if the manager doesn't list the endpoint named `name`
+    /// whose product instance id is `id`, and otherwise whether it is on, if
+    /// the manager's object says.
+    fn manager_says_on(name: &str, id: &str) -> Option<Option<bool>> {
+        autoreleasepool(|_| {
+            let endpoint = find_listed(name, id)?;
+            if !endpoint.respondsToSelector(sel!(isEnabled)) {
+                return Some(None);
+            }
+            // SAFETY: the object answers `isEnabled`, which takes nothing and
+            // returns a boolean.
+            let on: bool = unsafe { msg_send![&*endpoint, isEnabled] };
+            Some(Some(on))
+        })
     }
 
     /// Returns the string that a getter returned, or `None` for nil.
@@ -971,7 +1099,7 @@ mod coremidi {
             return false;
         };
         // SAFETY: the endpoint is whole, made on this thread.
-        if unsafe { endpoint.setEnabled_error(true) }.is_err() {
+        if autoreleasepool(|_| unsafe { endpoint.setEnabled_error(true) }).is_err() {
             return false;
         }
         let comes_to = |shown: bool| {
@@ -987,7 +1115,7 @@ mod coremidi {
         if !comes_to(true) {
             return false;
         }
-        drop(endpoint);
+        autoreleasepool(|_| drop(endpoint));
         comes_to(false)
     }
 
@@ -1243,6 +1371,11 @@ mod coremidi {
     /// holds, turning it on, and what CoreMIDI's manager lists of it. It
     /// turns the endpoint off and releases it before it returns.
     fn tried(number: u32, variant: &Variant) -> String {
+        autoreleasepool(|_| tried_in_a_pool(number, variant))
+    }
+
+    /// Does what [`tried`] says, inside the pool that it makes.
+    fn tried_in_a_pool(number: u32, variant: &Variant) -> String {
         let name = format!("Hapto Variant {number}");
         let id = format!("hapto-variant-{number}");
         let said = |steps: &[String]| format!("{number}. {}: {}", variant.what, steps.join(", "));

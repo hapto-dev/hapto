@@ -3988,6 +3988,13 @@ endpoint holds exactly the registered blocks, a choice to confirm, and the
 manager test accepts direction 0 on macOS 15 alone. The variants moved into
 an ignored test.
 
+With that, macOS 15 made the endpoint and passed every test but the two that
+wait for it to go after it drops: it stayed in other apps' lists and in the
+manager. The check of the held blocks, which only macOS 15 runs, had read a
+block's `UMPEndpoint` with no autorelease pool on the main thread. So the
+endpoint is now made, checked, turned off and released inside pools, and
+those two tests say what is left of it if it stays.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

@@ -18,17 +18,25 @@
 //! call failed, without an error. So a registration that fails without an
 //! error counts as done when the endpoint holds exactly the blocks that it
 //! registered ([`Held::is`]). Any other failure refuses the endpoint.
+//!
+//! The main thread of an app that doesn't run AppKit's event loop has no
+//! autorelease pool, so an object that CoreMIDI autoreleases there is never
+//! released. A block's `UMPEndpoint` may return the endpoint autoreleased,
+//! and an endpoint that something still holds stays in other apps' lists. So
+//! the endpoint is made, checked, turned off and released inside pools of
+//! its own.
 
 #[cfg(test)]
 mod tests;
 
 use std::ffi::c_void;
+use std::mem::ManuallyDrop;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use block2::RcBlock;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyClass;
 use objc2::{AllocAnyThread, MainThreadMarker, msg_send};
 use objc2_core_midi::{
@@ -188,7 +196,8 @@ pub(super) fn holds(endpoint: Source) -> bool {
 /// One of the app's own endpoints, which CoreMIDI removes when this drops.
 pub(crate) struct Endpoint {
     shared: Arc<Shared>,
-    endpoint: Retained<MIDIUMPMutableEndpoint>,
+    /// CoreMIDI's endpoint, which `drop` releases inside a pool.
+    endpoint: ManuallyDrop<Retained<MIDIUMPMutableEndpoint>>,
     /// The block that reads what other apps send, which CoreMIDI calls.
     _receive: RcBlock<dyn Fn(NonNull<MIDIEventList>, *mut c_void)>,
 }
@@ -242,7 +251,7 @@ impl Endpoint {
                     events::for_each_packet(list, |stamp, words| receiving.receive(stamp, words));
                 }
             });
-        let endpoint = made(info, &receive)?;
+        let endpoint = autoreleasepool(|_| made(info, &receive))?;
         // SAFETY: the endpoint is made, and its source and destination live
         // with it.
         let (source, destination) = unsafe { (endpoint.MIDISource(), endpoint.MIDIDestination()) };
@@ -255,7 +264,7 @@ impl Endpoint {
         }
         Ok(Endpoint {
             shared,
-            endpoint,
+            endpoint: ManuallyDrop::new(endpoint),
             _receive: receive,
         })
     }
@@ -288,11 +297,37 @@ impl Endpoint {
     }
 }
 
+impl Endpoint {
+    /// Turns the endpoint off, which takes it from CoreMIDI's list of UMP
+    /// endpoints, once, and returns why CoreMIDI refused if it did.
+    fn turn_off(&self) -> Result<(), String> {
+        if self.shared.dropped.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        autoreleasepool(|_| {
+            // SAFETY: the endpoint is the app's own, made on this thread.
+            unsafe { self.endpoint.setEnabled_error(false) }.map_err(|error| {
+                format!("CoreMIDI didn't turn the endpoint off{}", why(Some(&error)))
+            })
+        })
+    }
+
+    /// Turns the endpoint off and releases it, as dropping it does, and
+    /// returns why CoreMIDI refused to turn it off if it did.
+    pub(crate) fn drop_saying(self) -> Result<(), String> {
+        let said = self.turn_off();
+        drop(self);
+        said
+    }
+}
+
 impl Drop for Endpoint {
     fn drop(&mut self) {
-        self.shared.dropped.store(true, Ordering::Release);
-        // SAFETY: the endpoint is the app's own, made on this thread.
-        let _ = unsafe { self.endpoint.setEnabled_error(false) };
+        let _ = self.turn_off();
+        autoreleasepool(|_| {
+            // SAFETY: nothing reads the field after this, which drops it.
+            unsafe { ManuallyDrop::drop(&mut self.endpoint) };
+        });
     }
 }
 
@@ -374,7 +409,14 @@ fn made(
 /// the domain [`NO_ERROR`], which says nothing to a reader, so the refusal
 /// says that CoreMIDI gave no reason.
 fn refused(what: &str, error: Option<&NSError>) -> EndpointError {
-    let reason = error.filter(|error| !is_unreported(error)).map_or_else(
+    EndpointError::Refused(format!("CoreMIDI {what}{}", why(error)))
+}
+
+/// Returns what follows a failed step's sentence: `error`'s description,
+/// code and domain in brackets when CoreMIDI gave one, or that it gave no
+/// reason.
+fn why(error: Option<&NSError>) -> String {
+    error.filter(|error| !is_unreported(error)).map_or_else(
         || " and gave no reason".to_owned(),
         |error| {
             format!(
@@ -384,8 +426,7 @@ fn refused(what: &str, error: Option<&NSError>) -> EndpointError {
                 error.domain()
             )
         },
-    );
-    EndpointError::Refused(format!("CoreMIDI {what}{reason}"))
+    )
 }
 
 /// The domain of the error that objc2 makes when a call fails and sets no
@@ -426,12 +467,14 @@ impl Held {
     ///
     /// objc2's bindings say that the list and a block's name are never nil,
     /// and panic if one is, but after a refused registration CoreMIDI gives
-    /// a nil list. So both are read through `msg_send!` as optional.
+    /// a nil list. So both are read through `msg_send!` as optional. The
+    /// reads run inside a pool, because a block's `UMPEndpoint` may return
+    /// the endpoint autoreleased.
     fn of(endpoint: &MIDIUMPMutableEndpoint) -> Held {
         // SAFETY: each getter takes nothing and reads a property of the
         // endpoint, or of a block that its list holds, which are whole and
         // on the thread that made them.
-        unsafe {
+        autoreleasepool(|_| unsafe {
             let blocks: Option<Retained<NSArray<MIDIUMPMutableFunctionBlock>>> =
                 msg_send![endpoint, mutableFunctionBlocks];
             let blocks = blocks.map(|blocks| {
@@ -456,7 +499,7 @@ impl Held {
                 blocks,
                 fixed: endpoint.hasStaticFunctionBlocks(),
             }
-        }
+        })
     }
 
     /// Returns whether this is exactly `registered`: the same number of
