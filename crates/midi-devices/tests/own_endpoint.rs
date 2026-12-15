@@ -62,7 +62,7 @@ mod macos {
     };
     use libtest_mimic::Trial;
 
-    use super::coremidi::{self, Block, Listed, Peer};
+    use super::coremidi::{self, Block, DeviceInfo, Listed, Peer};
 
     /// Each test, by its name.
     macro_rules! trial {
@@ -237,25 +237,28 @@ mod macos {
     /// on, with its direction as CoreMIDI numbers it.
     fn expected(info: &EndpointInfo) -> Listed {
         Listed {
-            name: info.name.clone(),
-            product_instance_id: info.product_instance_id.clone(),
-            manufacturer: info.identity.manufacturer,
-            family: info.identity.family,
-            model: info.identity.model,
-            revision: info.identity.revision,
+            name: Some(info.name.clone()),
+            product_instance_id: Some(info.product_instance_id.clone()),
+            device: Some(DeviceInfo {
+                manufacturer: info.identity.manufacturer,
+                family: info.identity.family,
+                model: info.identity.model,
+                revision: info.identity.revision,
+            }),
             protocol: 2,
             static_blocks: true,
-            blocks: info
-                .blocks
-                .iter()
-                .map(|block| Block {
-                    name: block.name.clone(),
-                    direction: direction(block.direction),
-                    first_group: block.first_group,
-                    groups: block.groups,
-                    enabled: true,
-                })
-                .collect(),
+            blocks: Some(
+                info.blocks
+                    .iter()
+                    .map(|block| Block {
+                        name: Some(block.name.clone()),
+                        direction: direction(block.direction),
+                        first_group: block.first_group,
+                        groups: block.groups,
+                        enabled: true,
+                    })
+                    .collect(),
+            ),
         }
     }
 
@@ -485,14 +488,15 @@ mod macos {
 )]
 mod coremidi {
     use std::ffi::c_void;
+    use std::panic::AssertUnwindSafe;
     use std::ptr::{self, NonNull};
     use std::sync::{Arc, Mutex, OnceLock, PoisonError};
     use std::time::Duration;
 
     use block2::RcBlock;
     use hapto_midi_devices::{Devices, Direction, VirtualEndpoint};
-    use objc2::AllocAnyThread;
     use objc2::rc::Retained;
+    use objc2::{AllocAnyThread, msg_send};
     use objc2_core_foundation::{CFRetained, CFRunLoop, CFString, kCFRunLoopDefaultMode};
     use objc2_core_midi::{
         MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel,
@@ -500,7 +504,7 @@ mod coremidi {
         MIDIGetDestination, MIDIGetNumberOfDestinations, MIDIGetNumberOfSources, MIDIGetSource,
         MIDIInputPortCreateWithProtocol, MIDIObjectGetStringProperty, MIDIOutputPortCreate,
         MIDIPortConnectSource, MIDIPortRef, MIDIProtocolID, MIDISendEventList, MIDIUMPEndpoint,
-        MIDIUMPEndpointManager, MIDIUMPFunctionBlockDirection as Way,
+        MIDIUMPEndpointManager, MIDIUMPFunctionBlock, MIDIUMPFunctionBlockDirection as Way,
         MIDIUMPFunctionBlockMIDI1Info as Midi1, MIDIUMPFunctionBlockUIHint as Hint,
         MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock, kMIDIPropertyDisplayName,
         kMIDIPropertyName,
@@ -734,25 +738,32 @@ mod coremidi {
     }
 
     /// What CoreMIDI's UMP endpoint manager, which a DAW on macOS reads,
-    /// holds for one endpoint.
+    /// holds for one endpoint. Each object that the manager may give as nil
+    /// is `None` then.
     #[derive(Debug, PartialEq, Eq)]
     pub(crate) struct Listed {
-        pub(crate) name: String,
-        pub(crate) product_instance_id: String,
+        pub(crate) name: Option<String>,
+        pub(crate) product_instance_id: Option<String>,
+        pub(crate) device: Option<DeviceInfo>,
+        /// The protocol's number, 2 for MIDI 2.0.
+        pub(crate) protocol: i32,
+        pub(crate) static_blocks: bool,
+        pub(crate) blocks: Option<Vec<Block>>,
+    }
+
+    /// The identity of an endpoint's device, as the manager lists it.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(crate) struct DeviceInfo {
         pub(crate) manufacturer: [u8; 3],
         pub(crate) family: u16,
         pub(crate) model: u16,
         pub(crate) revision: [u8; 4],
-        /// The protocol's number, 2 for MIDI 2.0.
-        pub(crate) protocol: i32,
-        pub(crate) static_blocks: bool,
-        pub(crate) blocks: Vec<Block>,
     }
 
     /// One function block as the manager lists it.
     #[derive(Debug, PartialEq, Eq)]
     pub(crate) struct Block {
-        pub(crate) name: String,
+        pub(crate) name: Option<String>,
         /// CoreMIDI's number for the direction: 1 for input, 2 for output and
         /// 3 for both.
         pub(crate) direction: u8,
@@ -764,43 +775,68 @@ mod coremidi {
     /// Returns what the manager lists for the endpoint named `name` whose
     /// product instance id is `id`, if it lists one.
     pub(crate) fn listed(name: &str, id: &str) -> Option<Listed> {
-        // SAFETY: the manager is CoreMIDI's singleton, and its list is a copy
-        // that the call returns.
-        let endpoints = unsafe { MIDIUMPEndpointManager::sharedInstance().UMPEndpoints() };
-        endpoints
+        // SAFETY: the manager is CoreMIDI's singleton.
+        let manager = unsafe { MIDIUMPEndpointManager::sharedInstance() };
+        // SAFETY: the getter takes nothing and returns a copy of the list, or
+        // nil, which objc2's binding, which says it never does, would panic
+        // on.
+        let endpoints: Option<Retained<NSArray<MIDIUMPEndpoint>>> =
+            unsafe { msg_send![&*manager, UMPEndpoints] };
+        endpoints?
             .to_vec()
             .iter()
             .map(|endpoint| read(endpoint))
-            .find(|listed| listed.name == name && listed.product_instance_id == id)
+            .find(|listed| {
+                listed.name.as_deref() == Some(name)
+                    && listed.product_instance_id.as_deref() == Some(id)
+            })
+    }
+
+    /// Returns the string that a getter returned, or `None` for nil.
+    fn string(string: Option<Retained<NSString>>) -> Option<String> {
+        string.map(|string| string.to_string())
     }
 
     /// Returns what the manager lists of `endpoint`.
     fn read(endpoint: &MIDIUMPEndpoint) -> Listed {
-        // SAFETY: each call reads a property of an endpoint that the
-        // manager's list holds while this reads it.
+        // SAFETY: each getter takes nothing, and reads a property of an
+        // endpoint or a block that the manager's list holds while this reads
+        // it. Each that returns an object is read as optional, because
+        // objc2's bindings say that none returns nil and would panic if one
+        // did.
         unsafe {
-            let device = endpoint.deviceInfo();
+            let name: Option<Retained<NSString>> = msg_send![endpoint, name];
+            let id: Option<Retained<NSString>> = msg_send![endpoint, productInstanceID];
+            let device: Option<Retained<MIDI2DeviceInfo>> = msg_send![endpoint, deviceInfo];
+            let blocks: Option<Retained<NSArray<MIDIUMPFunctionBlock>>> =
+                msg_send![endpoint, functionBlocks];
             Listed {
-                name: endpoint.name().to_string(),
-                product_instance_id: endpoint.productInstanceID().to_string(),
-                manufacturer: device.manufacturerID().sysExIDByte,
-                family: device.family(),
-                model: device.modelNumber(),
-                revision: device.revisionLevel().revisionLevel,
+                name: string(name),
+                product_instance_id: string(id),
+                device: device.map(|device| DeviceInfo {
+                    manufacturer: device.manufacturerID().sysExIDByte,
+                    family: device.family(),
+                    model: device.modelNumber(),
+                    revision: device.revisionLevel().revisionLevel,
+                }),
                 protocol: endpoint.MIDIProtocol().0,
                 static_blocks: endpoint.hasStaticFunctionBlocks(),
-                blocks: endpoint
-                    .functionBlocks()
-                    .to_vec()
-                    .iter()
-                    .map(|block| Block {
-                        name: block.name().to_string(),
-                        direction: u8::try_from(block.direction().0).unwrap_or(u8::MAX),
-                        first_group: block.firstGroup(),
-                        groups: block.totalGroupsSpanned(),
-                        enabled: block.isEnabled(),
-                    })
-                    .collect(),
+                blocks: blocks.map(|blocks| {
+                    blocks
+                        .to_vec()
+                        .iter()
+                        .map(|block| {
+                            let name: Option<Retained<NSString>> = msg_send![&**block, name];
+                            Block {
+                                name: string(name),
+                                direction: u8::try_from(block.direction().0).unwrap_or(u8::MAX),
+                                first_group: block.firstGroup(),
+                                groups: block.totalGroupsSpanned(),
+                                enabled: block.isEnabled(),
+                            }
+                        })
+                        .collect()
+                }),
             }
         }
     }
@@ -1114,11 +1150,19 @@ mod coremidi {
     }
 
     /// Prints a line for each variant, as it goes, so a crash still shows
-    /// the lines before it.
+    /// the lines before it. A variant that panics gets a line that says so,
+    /// after the panic's message, and the next one runs.
     pub(crate) fn try_variants() {
         println!("variants of the function blocks, each on the main thread:");
         for (number, variant) in (1..).zip(variants()) {
-            println!("{}", tried(number, &variant));
+            let line = std::panic::catch_unwind(AssertUnwindSafe(|| tried(number, &variant)))
+                .unwrap_or_else(|_| {
+                    format!(
+                        "{number}. {}: panicked, as the message above says",
+                        variant.what
+                    )
+                });
+            println!("{line}");
         }
     }
 
@@ -1231,34 +1275,49 @@ mod coremidi {
 
     /// Returns which blocks `endpoint` holds, of the `registered` that were
     /// registered: each one's name, its id, and whether it names the
-    /// endpoint as its own, and whether the endpoint's blocks are static.
+    /// endpoint as its own, then how many its `functionBlocks` holds, and
+    /// whether its blocks are static. A list that CoreMIDI gives as nil, as
+    /// after a refused registration, reads "none".
     fn held(endpoint: &MIDIUMPMutableEndpoint, registered: usize) -> String {
-        // SAFETY: each call reads a property of an endpoint or a block that
-        // is whole, on the thread that made it.
+        // SAFETY: each getter takes nothing, and reads a property of an
+        // endpoint or a block that is whole, on the thread that made it. Each
+        // that returns an object is read as optional, because objc2's
+        // bindings say that none returns nil and would panic if one did.
         unsafe {
-            let blocks: Vec<String> = endpoint
-                .mutableFunctionBlocks()
-                .to_vec()
-                .iter()
-                .map(|block| {
-                    let own = block
-                        .UMPEndpoint()
-                        .is_some_and(|its| ptr::eq(&*its, endpoint));
-                    let own = if own { "its own" } else { "not its own" };
-                    format!("{} (id {}, {own})", block.name(), block.functionBlockID())
-                })
-                .collect();
+            let mutable: Option<Retained<NSArray<MIDIUMPMutableFunctionBlock>>> =
+                msg_send![endpoint, mutableFunctionBlocks];
+            let all: Option<Retained<NSArray<MIDIUMPFunctionBlock>>> =
+                msg_send![endpoint, functionBlocks];
+            let mutable = mutable.map_or_else(
+                || "none".to_owned(),
+                |blocks| {
+                    let blocks: Vec<String> = blocks
+                        .to_vec()
+                        .iter()
+                        .map(|block| {
+                            let name: Option<Retained<NSString>> = msg_send![&**block, name];
+                            let name = string(name).unwrap_or_else(|| "none".to_owned());
+                            let own = block
+                                .UMPEndpoint()
+                                .is_some_and(|its| ptr::eq(&*its, endpoint));
+                            let own = if own { "its own" } else { "not its own" };
+                            format!("{name} (id {}, {own})", block.functionBlockID())
+                        })
+                        .collect();
+                    format!(
+                        "{} of {registered} blocks [{}]",
+                        blocks.len(),
+                        blocks.join(", ")
+                    )
+                },
+            );
+            let all = all.map_or_else(|| "none".to_owned(), |all| all.len().to_string());
             let fixed = if endpoint.hasStaticFunctionBlocks() {
                 "static"
             } else {
                 "not static"
             };
-            format!(
-                "holds {} of {registered} blocks [{}] and {} in functionBlocks, {fixed}",
-                blocks.len(),
-                blocks.join(", "),
-                endpoint.functionBlocks().len()
-            )
+            format!("holds {mutable} in mutableFunctionBlocks and {all} in functionBlocks, {fixed}")
         }
     }
 
@@ -1269,27 +1328,31 @@ mod coremidi {
         let start = std::time::Instant::now();
         loop {
             if let Some(listed) = listed(name, id) {
-                let blocks: Vec<String> = listed
-                    .blocks
-                    .iter()
-                    .map(|block| {
-                        let on = if block.enabled { "on" } else { "off" };
-                        format!(
-                            "{} (direction {}, group {}, {} groups, {on})",
-                            block.name, block.direction, block.first_group, block.groups
-                        )
-                    })
-                    .collect();
+                let blocks = listed.blocks.map_or_else(
+                    || "none".to_owned(),
+                    |blocks| {
+                        let each: Vec<String> = blocks
+                            .iter()
+                            .map(|block| {
+                                let on = if block.enabled { "on" } else { "off" };
+                                format!(
+                                    "{} (direction {}, group {}, {} groups, {on})",
+                                    block.name.as_deref().unwrap_or("none"),
+                                    block.direction,
+                                    block.first_group,
+                                    block.groups
+                                )
+                            })
+                            .collect();
+                        format!("{} blocks [{}]", each.len(), each.join(", "))
+                    },
+                );
                 let fixed = if listed.static_blocks {
                     "static"
                 } else {
                     "not static"
                 };
-                return format!(
-                    "the manager lists it with {} blocks [{}], {fixed}",
-                    blocks.len(),
-                    blocks.join(", ")
-                );
+                return format!("the manager lists it with {blocks}, {fixed}");
             }
             if start.elapsed() > Duration::from_secs(2) {
                 return "the manager doesn't list it within two seconds".to_owned();
