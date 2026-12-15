@@ -1,6 +1,8 @@
 //! What a session reports as changed: a capture a participant asked for
 //! that was kept and differs from the section it replaced, and never a
 //! registration's first capture, a restore or the capture after its apply.
+//! Also the count of those changes for the keys that a caller doesn't leave
+//! out.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -179,4 +181,42 @@ fn a_refused_capture_is_no_change() {
     registration.changed();
     assert!(!registration.refused());
     assert!(session.take_changed());
+}
+
+#[test]
+fn the_count_of_changes_leaves_out_the_keys_named_and_ends_with_a_registration() {
+    let (session, ui) = rig();
+    let a = held(json!(1));
+    let b = held(json!(1));
+    let first = ui.register("a", &a).expect("free");
+    let second = ui.register("b", &b).expect("free");
+    assert_eq!(
+        session.changes_except(&[]),
+        0,
+        "first captures are no change"
+    );
+
+    a.borrow_mut().section = json!(2);
+    first.changed();
+    b.borrow_mut().section = json!(2);
+    second.changed();
+    second.changed();
+    assert_eq!(
+        session.changes_except(&[]),
+        2,
+        "the same section again counts once"
+    );
+    assert_eq!(session.changes_except(&["b"]), 1);
+
+    // Taking the mark leaves the count as it was.
+    assert!(session.take_changed());
+    assert_eq!(session.changes_except(&[]), 2);
+
+    // A restore and the apply after it count nothing.
+    session.restore(Some(&json!({"a": 5, "b": 6})));
+    ui.tick();
+    assert_eq!(session.changes_except(&[]), 2);
+
+    drop(first);
+    assert_eq!(session.changes_except(&[]), 1, "a's changes went with it");
 }

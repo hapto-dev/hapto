@@ -197,6 +197,9 @@ pub(crate) struct Claim {
     /// The last capture nested too deep or had no room, or a lowered budget
     /// dropped the saved section, and no capture has been taken since.
     pub(crate) refused: bool,
+    /// How many of its captures changed the saved section, as
+    /// [`Session::take_changed`] counts a change.
+    pub(crate) changes: u64,
 }
 
 #[derive(Debug)]
@@ -305,6 +308,7 @@ impl State {
             key: key.to_owned(),
             saved,
             refused,
+            changes: 0,
         });
         Ok(id)
     }
@@ -695,6 +699,28 @@ impl Session {
     #[doc(hidden)]
     pub fn take_changed(&self) -> bool {
         self.shared.changed.swap(false, Ordering::AcqRel)
+    }
+
+    /// Returns how many times a participant's capture has changed a saved
+    /// section, as [`take_changed`](Self::take_changed) counts a change, for
+    /// every registration whose key isn't in `keys`.
+    ///
+    /// The count only goes up while the same registrations last. A
+    /// registration that ends takes its changes with it, so compare two
+    /// counts for equality, not for order.
+    ///
+    /// Plumbing for an exporter, whose preset counts as modified once the
+    /// plugin's own state changes.
+    ///
+    /// Thread: any but audio.
+    #[doc(hidden)]
+    pub fn changes_except(&self, keys: &[&str]) -> u64 {
+        self.shared
+            .lock()
+            .claims
+            .iter()
+            .filter(|claim| !keys.contains(&claim.key.as_str()))
+            .fold(0, |sum, claim| sum.wrapping_add(claim.changes))
     }
 
     /// Sets the most bytes the `extra` object a save returns may take: a

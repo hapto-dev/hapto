@@ -1,0 +1,505 @@
+//! One instance's presets: the factory presets and the user's own, which it
+//! lists, loads and saves, and the preset that it loaded last.
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use hapto_learn::SESSION_KEY as LEARN;
+use hapto_params::{ParamId, ParamSet};
+use hapto_session::{ApplyError, Participant, Registration, Section, SessionUi};
+use serde_json::Value as Json;
+
+use super::files::{self, same_name};
+use super::{CurrentPreset, Mark, PresetError, PresetRef, Presets, SECTION, load_factory};
+use crate::{SavedState, data_folder};
+
+/// The presets of one instance of a plugin: its factory presets, the user's
+/// own in a folder, and the preset that it loaded last.
+///
+/// The plugin's [`Parts`](crate::Parts) and its editor's
+/// [`EditorParts`](crate::EditorParts) give it, and the page's `usePresets`
+/// hook reaches it through them. Clones share it.
+///
+/// - **Listing.** The factory presets come first, in the order that the plugin
+///   declares them, then the user's, sorted by name without regard to case.
+///   [`user`](Self::user) returns the names read last, and
+///   [`refresh`](Self::refresh) reads the folder again, as the page does when
+///   it starts. The library reads it again after each change that it makes.
+/// - **Loading.** A preset loads as a host's block does, through the plugin's
+///   migration, and keeps the state that [`Presets::keeping`] says. The
+///   parameters change at once, and the sections at the next tick.
+/// - **The current preset.** The preset loaded last, whether it is modified,
+///   and the program that a host's list shows go into the saved block, in a
+///   section of Hapto's own, so a project shows them again when it opens. A
+///   preset that a host loads through its program list, or that MIDI Program
+///   Change loads, is current too.
+/// - **Modified.** Once its load has applied, a tick marks the preset
+///   modified when a listed parameter that it doesn't keep holds another
+///   value than the preset gave it, or a section that it doesn't keep reports
+///   a change. It stays modified until a preset loads or the user saves one.
+///
+/// The user's presets are in `presets` in the plugin's data folder unless
+/// [`set_folder`](Self::set_folder) names another, one `<name>.json` each,
+/// which holds the saved block without Hapto's own section.
+///
+/// Thread: main.
+///
+/// # Examples
+///
+/// A synth's user saves the current sound, loads a factory preset, and loads
+/// their own again:
+///
+/// ```
+#[doc = include_str!("../../doc/presets.rs")]
+/// use hapto_host::{Driver, PresetRef};
+///
+/// let (params, parts) = Parts::for_plugin::<Synth>()?;
+/// let driver = Driver::of(&parts);
+/// let (library, ui) = (parts.presets().clone(), parts.ui().clone());
+/// # let name = format!("hapto-library-doc-{}", std::process::id());
+/// # let folder = std::env::temp_dir().join(name);
+/// library.set_folder(folder.clone());
+/// let synth = Synth::new(params, parts);
+///
+/// ui.write(&synth.params.cutoff, 300.0);
+/// library.save("Dark")?;
+/// assert_eq!(library.user(), ["Dark"]);
+///
+/// library.load(&PresetRef::Factory("Bright".into()))?;
+/// driver.tick();
+/// assert_eq!(synth.params.cutoff.get(), 8_000.0);
+/// let current = library.current().map(|current| current.to_string());
+/// assert_eq!(current.as_deref(), Some("Bright"));
+///
+/// library.load(&PresetRef::User("Dark".into()))?;
+/// assert_eq!(synth.params.cutoff.get(), 300.0);
+/// # std::fs::remove_dir_all(folder)?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone)]
+pub struct PresetLibrary {
+    inner: Rc<Library>,
+}
+
+struct Library {
+    presets: Presets,
+    /// The plugin's id, which names its data folder.
+    id: &'static str,
+    saved: Arc<SavedState>,
+    set: Arc<ParamSet>,
+    /// The folder of the user's presets, once it is known: `None` when the
+    /// user's data folder is unknown.
+    folder: RefCell<Option<Option<PathBuf>>>,
+    /// The user's presets' names, as the folder was read last.
+    user: RefCell<Vec<String>>,
+    /// The registration of Hapto's own section, for a plugin with presets,
+    /// and its participant, which the registration holds weakly.
+    registration: Option<(Registration, Rc<RefCell<Marked>>)>,
+    /// Set by the section's apply, so the next tick takes a new baseline.
+    rebase: Rc<Cell<bool>>,
+    /// What the current preset's load left, which a tick compares with.
+    baseline: RefCell<Option<Baseline>>,
+    /// The marks' counts that a tick saw last.
+    seen_loads: Cell<u64>,
+    seen_revision: Cell<u64>,
+    changes: Cell<u64>,
+}
+
+/// The state that a preset's load left, which a change from marks it
+/// modified.
+struct Baseline {
+    /// Each listed parameter that the preset doesn't keep, with its value.
+    values: Vec<(ParamId, f32)>,
+    /// The session's count of changes to the sections that it doesn't keep.
+    sections: u64,
+}
+
+/// Hapto's own section: the marks of the saved state, captured and applied.
+struct Marked {
+    saved: Arc<SavedState>,
+    rebase: Rc<Cell<bool>>,
+}
+
+impl Participant for Marked {
+    fn capture(&self) -> Section {
+        self.saved.marks().get().section()
+    }
+
+    fn apply(&mut self, section: Option<&Section>) -> Result<(), ApplyError> {
+        // A load set the marks already, from the same section. Set again,
+        // because a restore that a host makes holds no other copy.
+        self.saved.marks().set(Mark::read(section));
+        self.rebase.set(true);
+        Ok(())
+    }
+}
+
+impl std::fmt::Debug for PresetLibrary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PresetLibrary")
+            .field("factory", &self.inner.presets.factory().len())
+            .field("user", &self.inner.user.borrow().len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl PresetLibrary {
+    /// Returns the library of the plugin whose id is `id` and whose presets
+    /// are `presets`, over its saved state, and registers Hapto's own section
+    /// with `session` for a plugin with presets.
+    pub(crate) fn new(
+        presets: Presets,
+        id: &'static str,
+        saved: &Arc<SavedState>,
+        session: &SessionUi,
+    ) -> PresetLibrary {
+        let rebase = Rc::new(Cell::new(false));
+        let registration = presets.is_on().then(|| {
+            let marked = Rc::new(RefCell::new(Marked {
+                saved: Arc::clone(saved),
+                rebase: Rc::clone(&rebase),
+            }));
+            // The section is registered before the plugin registers any, so
+            // its key is free.
+            let registration = session
+                .register(SECTION, &marked)
+                .expect("Hapto registers its preset section first");
+            (registration, marked)
+        });
+        PresetLibrary {
+            inner: Rc::new(Library {
+                presets,
+                id,
+                set: Arc::clone(saved.set()),
+                saved: Arc::clone(saved),
+                folder: RefCell::new(None),
+                user: RefCell::new(Vec::new()),
+                registration,
+                rebase,
+                baseline: RefCell::new(None),
+                seen_loads: Cell::new(0),
+                seen_revision: Cell::new(0),
+                changes: Cell::new(0),
+            }),
+        }
+    }
+
+    /// Returns the plugin's presets as it declares them.
+    pub fn presets(&self) -> Presets {
+        self.inner.presets
+    }
+
+    /// Returns the names of the user's presets, as the folder was read last,
+    /// sorted without regard to case.
+    pub fn user(&self) -> Vec<String> {
+        self.inner.user.borrow().clone()
+    }
+
+    /// Returns the preset loaded last, and whether it is modified, or `None`
+    /// before any.
+    pub fn current(&self) -> Option<CurrentPreset> {
+        self.inner.saved.marks().get().current()
+    }
+
+    /// Returns a count that goes up whenever the list, the current preset or
+    /// whether it is modified may have changed, so a page reads them again
+    /// only then.
+    pub fn changes(&self) -> u64 {
+        self.inner.changes.get()
+    }
+
+    /// Returns the folder of the user's presets.
+    ///
+    /// # Errors
+    ///
+    /// [`PresetError::NoFolder`] when the user's data folder is unknown and
+    /// none was set.
+    pub fn folder(&self) -> Result<PathBuf, PresetError> {
+        let mut folder = self.inner.folder.borrow_mut();
+        folder
+            .get_or_insert_with(|| {
+                data_folder(self.inner.id)
+                    .ok()
+                    .map(|folder| folder.join("presets"))
+            })
+            .clone()
+            .ok_or(PresetError::NoFolder)
+    }
+
+    /// Keeps the user's presets in `folder` from now on, and reads it, as a
+    /// test does, or a plugin that keeps them in the user's documents.
+    pub fn set_folder(&self, folder: PathBuf) {
+        *self.inner.folder.borrow_mut() = Some(Some(folder));
+        let _ = self.refresh();
+    }
+
+    /// Reads the folder of the user's presets again.
+    ///
+    /// # Errors
+    ///
+    /// [`PresetError::NoPresets`] for a plugin without presets,
+    /// [`PresetError::NoFolder`] when the folder is unknown, and
+    /// [`PresetError::Io`] when it can't be read. The list is then empty.
+    pub fn refresh(&self) -> Result<(), PresetError> {
+        let names = self.require().and_then(|()| {
+            let folder = self.folder()?;
+            Ok(files::list(&folder)?)
+        });
+        let (names, result) = match names {
+            Ok(names) => (names, Ok(())),
+            Err(error) => (Vec::new(), Err(error)),
+        };
+        let changed = *self.inner.user.borrow() != names;
+        if changed {
+            *self.inner.user.borrow_mut() = names;
+            self.bump();
+        }
+        result
+    }
+
+    /// Loads `preset`, as the user chooses it.
+    ///
+    /// The parameters take the preset's values at once, and its sections
+    /// apply at the next tick. It becomes the current preset, not modified.
+    ///
+    /// # Errors
+    ///
+    /// [`PresetError::NotFound`] for a preset of no such name,
+    /// [`PresetError::Io`] for a user's preset that can't be read, and
+    /// [`PresetError::Load`] for a block that doesn't load, which then
+    /// changes nothing. [`PresetError::NoPresets`] for a plugin without
+    /// presets.
+    pub fn load(&self, preset: &PresetRef) -> Result<(), PresetError> {
+        self.require()?;
+        let presets = self.inner.presets;
+        let saved = &self.inner.saved;
+        let (loaded, preset) = match preset {
+            PresetRef::Factory(name) => {
+                let index = presets.index_of(name);
+                let loaded = index.and_then(|index| load_factory(saved, presets, index));
+                (loaded, preset.clone())
+            }
+            PresetRef::User(name) => {
+                let folder = self.folder()?;
+                let found = self.find(&folder, name)?;
+                let bytes = std::fs::read(files::path(&folder, &found))?;
+                let preset = PresetRef::User(found);
+                let mark = Mark {
+                    current: Some(preset.clone()),
+                    modified: false,
+                    program: saved.marks().get().program,
+                };
+                (
+                    Some(saved.load_preset(&bytes, presets.keeps(), mark)),
+                    preset,
+                )
+            }
+        };
+        match loaded {
+            None => Err(PresetError::NotFound(preset)),
+            Some(Err(error)) => Err(PresetError::Load { preset, error }),
+            Some(Ok(())) => {
+                self.bump();
+                Ok(())
+            }
+        }
+    }
+
+    /// Saves the state as the user's preset `name`, replacing one of the same
+    /// name, whatever its case. It becomes the current preset, not modified.
+    ///
+    /// # Errors
+    ///
+    /// [`PresetError::BadName`] for a name that can't be a file's on every
+    /// system ([`PresetLibrary`] lists the rules), and
+    /// [`PresetError::NoFolder`] and [`PresetError::Io`] as for a load.
+    pub fn save(&self, name: &str) -> Result<(), PresetError> {
+        self.require()?;
+        let name = files::checked(name)?;
+        let folder = self.folder()?;
+        let names = files::list(&folder)?;
+        let old = names.iter().find(|old| same_name(old, name));
+        files::write(&folder, name, old.map(String::as_str), &self.file())?;
+        self.set_current(Some(PresetRef::User(name.to_owned())));
+        self.take_baseline();
+        self.refresh()
+    }
+
+    /// Renames the user's preset `name` to `to`. The current preset follows
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// [`PresetError::Taken`] when another preset has the name `to`, and
+    /// otherwise as [`save`](Self::save) and [`load`](Self::load).
+    pub fn rename(&self, name: &str, to: &str) -> Result<(), PresetError> {
+        self.require()?;
+        let to = files::checked(to)?;
+        let folder = self.folder()?;
+        let from = self.find(&folder, name)?;
+        let names = files::list(&folder)?;
+        if names
+            .iter()
+            .any(|other| same_name(other, to) && *other != from)
+        {
+            return Err(PresetError::Taken(to.to_owned()));
+        }
+        if from != to {
+            files::rename(&folder, &from, to)?;
+        }
+        let current = self.inner.saved.marks().get().current;
+        if current == Some(PresetRef::User(from)) {
+            self.set_current(Some(PresetRef::User(to.to_owned())));
+        }
+        self.refresh()
+    }
+
+    /// Deletes the user's preset `name`. A current preset that it was stays
+    /// current, as a document stays open when its file goes.
+    ///
+    /// # Errors
+    ///
+    /// As [`rename`](Self::rename).
+    pub fn delete(&self, name: &str) -> Result<(), PresetError> {
+        self.require()?;
+        let folder = self.folder()?;
+        let found = self.find(&folder, name)?;
+        files::delete(&folder, &found)?;
+        self.refresh()
+    }
+
+    /// Runs the library's part of the parts' tick, after the session's pass:
+    /// it takes a new baseline after a load applied, and marks the current
+    /// preset modified when its state changed since.
+    pub(crate) fn tick(&self) {
+        let Some((registration, _)) = &self.inner.registration else {
+            return;
+        };
+        let marks = self.inner.saved.marks();
+        let loads = marks.loads();
+        if self.inner.seen_loads.replace(loads) != loads {
+            // A preset loaded: its own baseline comes with its apply.
+            self.inner.baseline.borrow_mut().take();
+        }
+        let revision = marks.revision();
+        if self.inner.seen_revision.replace(revision) != revision {
+            self.bump();
+        }
+        if self.inner.rebase.take() {
+            self.take_baseline();
+            return;
+        }
+        if !self.moved() {
+            return;
+        }
+        self.inner.baseline.borrow_mut().take();
+        let mut mark = marks.get();
+        mark.modified = true;
+        if marks.set(mark) {
+            registration.changed();
+            self.inner.seen_revision.set(marks.revision());
+            self.bump();
+        }
+    }
+
+    /// Returns whether the state moved from the baseline, which a preset
+    /// that is current and not modified yet has.
+    fn moved(&self) -> bool {
+        let baseline = self.inner.baseline.borrow();
+        let Some(baseline) = baseline.as_ref() else {
+            return false;
+        };
+        let set = &self.inner.set;
+        baseline
+            .values
+            .iter()
+            .any(|&(id, value)| set.value(id).to_bits() != value.to_bits())
+            || self.section_changes() != baseline.sections
+    }
+
+    /// Takes the state now as the current preset's baseline, if a preset is
+    /// current and not modified.
+    fn take_baseline(&self) {
+        let mark = self.inner.saved.marks().get();
+        let baseline = (mark.current.is_some() && !mark.modified).then(|| {
+            let set = &self.inner.set;
+            let keeps = self.inner.presets.keeps();
+            let kept = |id: ParamId| set.bypass() == Some(id) || keeps.contains(&set.decl(id).key);
+            Baseline {
+                values: set
+                    .ids()
+                    .filter(|&id| !kept(id))
+                    .map(|id| (id, set.value(id)))
+                    .collect(),
+                sections: self.section_changes(),
+            }
+        });
+        *self.inner.baseline.borrow_mut() = baseline;
+    }
+
+    /// Returns the session's count of changes to the sections that a preset
+    /// doesn't keep.
+    fn section_changes(&self) -> u64 {
+        let mut kept = vec![LEARN, SECTION];
+        kept.extend_from_slice(self.inner.presets.keeps());
+        self.inner.saved.session().changes_except(&kept)
+    }
+
+    /// Makes `preset` current, not modified, keeping the program.
+    fn set_current(&self, preset: Option<PresetRef>) {
+        let marks = self.inner.saved.marks();
+        let mut mark = marks.get();
+        mark.current = preset;
+        mark.modified = false;
+        if marks.set(mark)
+            && let Some((registration, _)) = &self.inner.registration
+        {
+            registration.changed();
+        }
+        self.bump();
+    }
+
+    /// Returns the block that a user's preset file holds: the state as a save
+    /// writes it, without Hapto's own section, written for a person to read.
+    fn file(&self) -> Vec<u8> {
+        let Ok(Json::Object(mut block)) = serde_json::from_slice::<Json>(&self.inner.saved.save())
+        else {
+            unreachable!("a save always writes a JSON object");
+        };
+        if let Some(Json::Object(extra)) = block.get_mut("extra") {
+            extra.remove(SECTION);
+            if extra.is_empty() {
+                block.remove("extra");
+            }
+        }
+        let mut bytes = serde_json::to_vec_pretty(&block).expect("a JSON object always encodes");
+        bytes.push(b'\n');
+        bytes
+    }
+
+    /// Returns the name of the user's preset in `folder` that `name` names,
+    /// whatever its case.
+    fn find(&self, folder: &Path, name: &str) -> Result<String, PresetError> {
+        files::list(folder)?
+            .into_iter()
+            .find(|found| same_name(found, name))
+            .ok_or_else(|| PresetError::NotFound(PresetRef::User(name.to_owned())))
+    }
+
+    /// Returns `Ok` for a plugin with presets.
+    fn require(&self) -> Result<(), PresetError> {
+        if self.inner.presets.is_on() {
+            Ok(())
+        } else {
+            Err(PresetError::NoPresets)
+        }
+    }
+
+    fn bump(&self) {
+        self.inner
+            .changes
+            .set(self.inner.changes.get().wrapping_add(1));
+    }
+}

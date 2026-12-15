@@ -16,6 +16,7 @@ use crate::editor::{Editor, EditorParts};
 use crate::info::PluginInfo;
 use crate::layout::Layout;
 use crate::parts::Parts;
+use crate::presets::Presets;
 use crate::values::Values;
 
 /// A plugin, written once for every format.
@@ -83,8 +84,11 @@ use crate::values::Values;
 ///   plugin writes no pump and no timer for it. That is on Windows, Linux and
 ///   macOS. On other platforms the VST3 exporter offers the host no view, and
 ///   the C interface shows no editor on any.
-/// - **Programs.** A plugin has one program, and the exporters offer the
-///   host none to choose.
+/// - **Presets.** A plugin that declares factory presets in
+///   [`PRESETS`](Self::PRESETS) offers them to the host: the VST3 exporter as
+///   a program list, the Audio Units exporter as factory presets. Its page
+///   lists them with the user's own and loads either. A plugin without
+///   presets offers the host none to choose. The C interface offers none yet.
 /// - **Samples.** 32-bit float only: an exporter refuses a host that asks
 ///   for 64-bit processing.
 /// - **Denormals.** An exporter flushes denormals to zero around every
@@ -1196,6 +1200,45 @@ pub trait Plugin: Sized + 'static {
     #[doc(alias = "sustain")]
     #[doc(alias = "pedal")]
     const REMAPS: &'static [Remap] = &[];
+
+    /// The plugin's presets: the factory presets that it ships, each a saved
+    /// block, and what a preset keeps. [`Presets::NONE`], the default, is for a
+    /// plugin with no presets.
+    ///
+    /// A preset loads as a host's block does, through
+    /// [`migrate`](Self::migrate), so an old preset loads in a newer plugin.
+    /// [`PresetLibrary`](crate::PresetLibrary) says what a load keeps, which
+    /// preset is current and where the user's own presets go, and
+    /// [`check_presets`](crate::check_presets) loads each factory preset in a
+    /// test.
+    ///
+    /// # Examples
+    ///
+    /// A synth whose factory presets are files in its `presets` folder, which
+    /// MIDI Program Change loads:
+    ///
+    /// ```
+    #[doc = include_str!("../doc/commands.rs")]
+    /// use hapto_host::{Plugin, Preset, Presets};
+    ///
+    /// struct Synth;
+    ///
+    /// impl Plugin for Synth {
+    ///     const PRESETS: Presets = Presets::new(&[
+    ///         // include_str!("../presets/init.json") in the plugin's crate.
+    ///         Preset::new("Init", r#"{"haptoStateVersion":1,"parameters":{}}"#),
+    ///         Preset::new("Warm pad", r#"{"haptoStateVersion":1,"parameters":{}}"#)
+    ///             .with_category("Pad"),
+    ///     ])
+    ///     .with_program_change();
+    ///     // ...
+    /// #   rest_of_plugin!(Synth);
+    /// }
+    ///
+    /// assert_eq!(Synth::PRESETS.factory()[1].name(), "Warm pad");
+    /// ```
+    #[doc(alias = "programs")]
+    const PRESETS: Presets = Presets::NONE;
 }
 
 /// How long a plugin's output can outlast its input.

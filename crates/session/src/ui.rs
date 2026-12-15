@@ -304,7 +304,9 @@ impl UiState {
             match index {
                 Some(index) => {
                     let unused = state.keep(index, capture);
-                    if moved && !state.claims[index].refused {
+                    let claim = &mut state.claims[index];
+                    if moved && !claim.refused {
+                        claim.changes = claim.changes.wrapping_add(1);
                         self.shared.mark_changed();
                     }
                     unused

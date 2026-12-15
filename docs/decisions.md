@@ -10660,10 +10660,10 @@ block, so a plugin's migration upgrades an old one.
 - **Modified.** The preset counts as modified once a listed parameter that it
   doesn't keep holds another value than the preset gave it, or a section that
   it doesn't keep reports a change, as D108 counts one. Hapto checks at each
-  tick. A parameter moved back to the preset's value no longer counts, but a
-  section's change counts until the next preset load, because Hapto doesn't
-  compare the sections' content. Open: an edit to a parameter made at run time
-  doesn't count.
+  tick, from the tick that applied the preset's load. The preset stays
+  modified until a preset loads or the user saves one, even when the value
+  goes back, because Hapto doesn't compare the sections' content. Open: an
+  edit to a parameter made at run time doesn't count.
 - **Program numbers.** Each factory preset has a MIDI program: a bank of 14
   bits and a program from 0 to 127. By default the preset at place `i` of the
   list has program `i % 128` in bank `i / 128`, and `Preset::with_program`
@@ -10794,9 +10794,10 @@ To confirm, the choices made beyond the owners':
   which would change the frame (D84), and nothing saved, so a project would
   open with no preset named.
 - modified counted from a listed parameter's value and a section's reported
-  change. The alternatives were counting every write, as most JUCE plugins'
-  listeners do, so moving a value back still counts, or comparing whole saved
-  blocks, which is slow for a large state.
+  change, and kept until the next preset load or save. The alternatives were
+  counting every write, as most JUCE plugins' listeners do, comparing whole
+  saved blocks, which is slow for a large state, and clearing modified when
+  every value goes back, which a section's change can't follow.
 - each preset's program by its place in the list unless it sets one, with
   14-bit banks. The alternative was only the place, which leaves a preset no
   stable number when the list changes.

@@ -10,10 +10,13 @@ use hapto_params::{Kind, ParamDecl, ParamSet};
 use hapto_session::{Restored, Session};
 use serde_json::{Map, Value as Json};
 
+mod preset;
 mod run_time;
 
 pub(crate) use run_time::{Assigned, RunTimeSaved};
 use run_time::{KEY as RUN_TIME, Loaded};
+
+use crate::presets::{Mark, Marks, SECTION as PRESET_SECTION};
 
 /// The version of the block's frame this build of Hapto writes: the shape Hapto
 /// gives `parameters`, `extra` and the keys a load keeps. A plugin's own
@@ -162,6 +165,8 @@ pub struct SavedState {
     /// The parameters made at run time a save writes, and the entries a
     /// load holds for them.
     run_time: RunTimeSaved,
+    /// The preset that the last block loaded named, for any thread to read.
+    marks: Marks,
 }
 
 /// The plugin's schema version and its upgrade of a block of an older one.
@@ -331,6 +336,7 @@ impl SavedState {
             declared_bytes: frame.len() + parameters,
             last: Mutex::default(),
             run_time: RunTimeSaved::default(),
+            marks: Marks::default(),
         };
         state
             .session
@@ -464,6 +470,22 @@ impl SavedState {
         &self.run_time
     }
 
+    /// The preset that the last block loaded named, and the counts of its
+    /// changes.
+    pub(crate) fn marks(&self) -> &Marks {
+        &self.marks
+    }
+
+    /// The session whose sections a save writes.
+    pub(crate) fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// Locks what the last load left, for the length of a save or a load.
+    fn last(&self) -> std::sync::MutexGuard<'_, LastLoad> {
+        self.last.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Takes whether a save writes something else than it did at the last
     /// call, in the session's sections or in the learned mappings of the
     /// parameters made at run time, because the plugin or its user changed
@@ -526,7 +548,12 @@ impl SavedState {
     /// # }
     /// ```
     pub fn save(&self) -> Vec<u8> {
-        let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let last = self.last();
+        self.write(&last).into_bytes()
+    }
+
+    /// Returns the block that a save writes, with `last` locked.
+    fn write(&self, last: &LastLoad) -> String {
         let declared = self.set.ids().map(|id| {
             let decl = self.set.decl(id);
             entry(decl.key, &value_json(decl, self.set.value(id)))
@@ -560,7 +587,7 @@ impl SavedState {
             block.push_str(&entry(key, value));
         }
         block.push('}');
-        block.into_bytes()
+        block
     }
 
     /// Loads a block, or says why it was not recognised.
@@ -628,14 +655,16 @@ impl SavedState {
     /// # }
     /// ```
     pub fn load(&self, bytes: &[u8]) -> Result<(), LoadError> {
-        if bytes.len() > MAX_STATE_BYTES {
-            return Err(LoadError::TooLarge);
-        }
-        let mut bytes = bytes;
-        while let [rest @ .., 0] = bytes {
-            bytes = rest;
-        }
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let bytes = trimmed(bytes)?;
+        let mut last = self.last();
+        let (root, versions) = self.read(bytes)?;
+        self.assign(&mut last, root, versions)
+    }
+
+    /// Returns the block in `bytes` as a JSON object, upgraded by the
+    /// plugin's migration when its plugin version is older, and its
+    /// versions.
+    fn read(&self, bytes: &[u8]) -> Result<(Map<String, Json>, Versions), LoadError> {
         let mut root = match serde_json::from_slice::<Json>(&finite_numbers(bytes)) {
             Ok(Json::Object(root)) => root,
             Ok(_) => return Err(LoadError::NotAnObject),
@@ -649,6 +678,19 @@ impl SavedState {
         {
             (migration.migrate)(versions.plugin, &mut root).map_err(LoadError::MigrationFailed)?;
         }
+        Ok((root, versions))
+    }
+
+    /// Loads the block `root`, which [`read`](Self::read) returned with
+    /// `versions`, with `last` locked: every declared parameter, the entries
+    /// of the parameters made at run time, the session's sections, and the
+    /// preset that the block names.
+    fn assign(
+        &self,
+        last: &mut LastLoad,
+        mut root: Map<String, Json>,
+        versions: Versions,
+    ) -> Result<(), LoadError> {
         let Some(Json::Object(mut parameters)) = root.remove("parameters") else {
             return Err(LoadError::BadParameters);
         };
@@ -661,6 +703,10 @@ impl SavedState {
         root.remove(HAPTO_VERSION);
         root.remove(PLUGIN_VERSION);
         let run_time = Loaded::read(root.remove(RUN_TIME));
+        let mark = Mark::read(
+            root.get("extra")
+                .and_then(|extra| extra.get(PRESET_SECTION)),
+        );
         let extra = Restored::new(root.remove("extra"));
         let unknown = Unknown { parameters, root };
         // The run-time entries are counted as a save writes them back, each
@@ -693,8 +739,22 @@ impl SavedState {
         // The sections and their budget under one lock, so no capture is
         // judged against the budget before this one.
         self.session.restore_within(extra, room);
+        self.marks.set(mark);
         Ok(())
     }
+}
+
+/// Returns `bytes` without the trailing NULs that a host may pad a block
+/// with, or [`LoadError::TooLarge`] for a block past [`MAX_STATE_BYTES`].
+fn trimmed(bytes: &[u8]) -> Result<&[u8], LoadError> {
+    if bytes.len() > MAX_STATE_BYTES {
+        return Err(LoadError::TooLarge);
+    }
+    let mut bytes = bytes;
+    while let [rest @ .., 0] = bytes {
+        bytes = rest;
+    }
+    Ok(bytes)
 }
 
 /// A block's versions: the frame's a whole number from 1 up, and the

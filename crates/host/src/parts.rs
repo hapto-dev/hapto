@@ -25,6 +25,7 @@ use crate::handle;
 use crate::handoff::Handoff;
 use crate::mailbox::{Mailbox, Panic, Returned};
 use crate::midi_sender::{MidiInbox, MidiSender};
+use crate::presets::{PresetLibrary, Presets};
 use crate::values::Values;
 use crate::{Event, Plugin, PluginInfo, SavedState, async_runtime};
 
@@ -200,13 +201,22 @@ struct Ticked {
     /// The room that the plugin's shared controllers are read into, kept
     /// from read to read so a read allocates nothing until the list grows.
     shared: RefCell<SharedControllers>,
+    /// The plugin's presets, whose current preset the tick marks modified.
+    presets: PresetLibrary,
 }
 
 impl Ticked {
     /// Returns what the tick reaches over `session` and `saved`, with undo,
-    /// learn and the saved values not yet made.
-    fn new(session: SessionUi, saved: Arc<SavedState>) -> Ticked {
+    /// learn and the saved values not yet made, and the library of the
+    /// `presets` of the plugin whose id is `id`.
+    fn new(
+        session: SessionUi,
+        saved: Arc<SavedState>,
+        presets: Presets,
+        id: &'static str,
+    ) -> Ticked {
         Ticked {
+            presets: PresetLibrary::new(presets, id, &saved, &session),
             session,
             history: OnceCell::new(),
             learn: OnceCell::new(),
@@ -240,6 +250,7 @@ impl Ticked {
         }
         self.session.tick();
         self.assign_held();
+        self.presets.tick();
         if let Some(history) = self.history.get() {
             history.tick();
         }
@@ -286,6 +297,8 @@ impl Parts {
             ticked: Rc::new(Ticked::new(
                 session.take_ui().expect("a new session's first UI handle"),
                 saved,
+                P::PRESETS,
+                P::INFO.id,
             )),
             set,
             info: P::INFO,
@@ -350,6 +363,13 @@ impl Parts {
     /// test that saves with no host.
     pub fn saved(&self) -> &Arc<SavedState> {
         &self.saved
+    }
+
+    /// Returns the plugin's presets, the factory presets and the user's own,
+    /// which the plugin's own code may load or save, as its page does.
+    /// [`PresetLibrary`] shows one.
+    pub fn presets(&self) -> &PresetLibrary {
+        &self.ticked.presets
     }
 
     /// Turns undo on, with every parameter enrolled, and returns the
@@ -1202,7 +1222,7 @@ mod tests {
         let session = session.take_ui().expect("a new session's first UI handle");
         let driver = Driver {
             set,
-            ticked: Rc::new(Ticked::new(session, saved)),
+            ticked: Rc::new(Ticked::new(session, saved, crate::Presets::NONE, "")),
             mailbox: Arc::new(Mailbox::new::<u32>()),
             midi_inbox: Arc::default(),
             heard: Rc::default(),
