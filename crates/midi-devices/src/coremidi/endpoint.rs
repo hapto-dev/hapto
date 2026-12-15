@@ -11,8 +11,8 @@ use objc2_core_midi::{
     MIDIEntityGetNumberOfDestinations, MIDIEntityGetNumberOfSources, MIDIEntityGetSource,
     MIDIEntityRef, MIDIGetDestination, MIDIGetNumberOfDestinations, MIDIGetNumberOfSources,
     MIDIGetSource, MIDIObjectGetIntegerProperty, MIDIObjectGetStringProperty, MIDIObjectRef,
-    MIDIProtocolID, kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyOffline,
-    kMIDIPropertyPrivate, kMIDIPropertyProtocolID, kMIDIPropertyUniqueID,
+    MIDIObjectSetStringProperty, MIDIProtocolID, kMIDIPropertyDisplayName, kMIDIPropertyName,
+    kMIDIPropertyOffline, kMIDIPropertyPrivate, kMIDIPropertyProtocolID, kMIDIPropertyUniqueID,
 };
 
 use super::watch;
@@ -222,12 +222,15 @@ impl Endpoint {
     }
 
     fn string(self, property: Property) -> Option<String> {
+        self.string_keyed(property.key())
+    }
+
+    /// Returns the string property `key` of the endpoint, if it has one.
+    fn string_keyed(self, key: &CFString) -> Option<String> {
         let mut value: *const CFString = ptr::null();
-        // SAFETY: the key is CoreMIDI's, and `value` is a place for the
-        // result, which lives through the call.
-        let status = unsafe {
-            MIDIObjectGetStringProperty(self.0, property.key(), NonNull::from(&mut value))
-        };
+        // SAFETY: the key lives through the call, and `value` is a place for
+        // the result, which lives through it too.
+        let status = unsafe { MIDIObjectGetStringProperty(self.0, key, NonNull::from(&mut value)) };
         let value = NonNull::new(value.cast_mut()).filter(|_| status == 0)?;
         // SAFETY: CoreMIDI returns a string that the caller owns, and
         // `CFRetained` releases it when it drops.
@@ -274,6 +277,41 @@ fn in_entity(entity: MIDIEntityRef, direction: Direction) -> impl Iterator<Item 
 /// The most reads of CoreMIDI's list that [`Endpoint::all`] makes before it
 /// takes the last, while endpoints come and go.
 const READS: usize = 32;
+
+/// The property of hapto's own that an app's own endpoint's source and
+/// destination carry its product instance id in. Every process reads it as
+/// soon as the endpoint is made, where CoreMIDI's list of UMP endpoints may
+/// list another process's endpoint only later.
+const PRODUCT_INSTANCE_ID: &str = "dev.hapto.productInstanceID";
+
+impl Endpoint {
+    /// Returns the product instance id that an app's own endpoint, made
+    /// with hapto, tags this source or destination with, if it does.
+    pub(super) fn product_instance_id(self) -> Option<String> {
+        self.string_keyed(&CFString::from_str(PRODUCT_INSTANCE_ID))
+    }
+
+    /// Tags this source or destination, the app's own endpoint's, with its
+    /// product instance id `id`, and returns CoreMIDI's status.
+    pub(super) fn tag_product_instance_id(self, id: &str) -> i32 {
+        let (key, value) = (
+            CFString::from_str(PRODUCT_INSTANCE_ID),
+            CFString::from_str(id),
+        );
+        // SAFETY: the endpoint is the app's own, and the key and the value
+        // live through the call, which copies them.
+        unsafe { MIDIObjectSetStringProperty(self.0, &key, &value) }
+    }
+
+    /// Returns whether a source or destination that CoreMIDI holds is tagged
+    /// as an app's own endpoint's whose product instance id is `id`.
+    pub(super) fn is_tagged(id: &str) -> bool {
+        [Direction::Input, Direction::Output]
+            .into_iter()
+            .flat_map(Endpoint::all)
+            .any(|endpoint| endpoint.product_instance_id().as_deref() == Some(id))
+    }
+}
 
 /// An open device's endpoint, and whether it has left the list.
 #[derive(Debug)]

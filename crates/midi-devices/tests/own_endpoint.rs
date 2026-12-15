@@ -43,7 +43,12 @@
 //! - an id that another app's endpoint has is taken;
 //! - another app's endpoint's devices are found by its product instance id,
 //!   as the app finds its other copies' endpoints;
-//! - an endpoint with no block is listed with static blocks.
+//! - an endpoint with no block is listed with static blocks;
+//! - another process's endpoint, which the binary makes as that process, is
+//!   Taken at once by its product instance id, and its devices are found by
+//!   it at once, before this process's run loop turns, as a second copy of
+//!   the app needs as it starts. The test prints the tags of its sides and
+//!   when CoreMIDI's manager lists it.
 //!
 //! CoreMIDI's manager numbers blocks from 1, which the manager's test
 //! checks, where the app's replies number them from 0.
@@ -60,6 +65,12 @@
 //! and what CoreMIDI's manager lists of it.
 
 fn main() -> std::process::ExitCode {
+    // The binary that a test runs as another process, which makes an
+    // endpoint and holds it.
+    #[cfg(target_os = "macos")]
+    if let Some(endpoint) = std::env::var_os(macos::OTHER_PROCESS) {
+        return macos::other_process(&endpoint);
+    }
     let mut arguments = libtest_mimic::Arguments::from_args();
     arguments.test_threads = Some(1);
     #[cfg(target_os = "macos")]
@@ -112,6 +123,7 @@ mod macos {
             trial!(an_id_that_another_apps_endpoint_has_is_taken),
             trial!(another_apps_endpoint_is_found_by_its_product_instance_id),
             trial!(an_endpoint_with_no_block_is_listed_with_static_blocks),
+            trial!(another_process_endpoints_id_is_taken_and_its_devices_found_at_once),
         ];
         let probes = [
             trial!(releasing_an_endpoint_that_is_on_removes_it_from_the_managers_list),
@@ -611,6 +623,97 @@ mod macos {
         );
         let none = endpoint_devices(devices.all(), &["hapto-own-copy-3".to_owned()]);
         assert!(none.is_empty(), "{none:?}");
+    }
+
+    /// The variable that has the binary run as another process, with the
+    /// name and the product instance id of the endpoint that it makes,
+    /// between them a tab.
+    pub(crate) const OTHER_PROCESS: &str = "HAPTO_OWN_ENDPOINT_OTHER_PROCESS";
+
+    /// Runs as another process: makes the endpoint that `endpoint` names, as
+    /// [`OTHER_PROCESS`] says, prints "made" or why not, and holds it,
+    /// running the main thread's run loop, until its input closes or a
+    /// minute passes.
+    pub(crate) fn other_process(endpoint: &std::ffi::OsStr) -> std::process::ExitCode {
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let endpoint = endpoint.to_string_lossy();
+        let (name, id) = endpoint.split_once('\t').expect("a name and an id");
+        let made = VirtualEndpoint::new(info(name, id));
+        match &made {
+            Ok(_) => println!("made"),
+            Err(why) => println!("not made: {why}"),
+        }
+        let _ = std::io::stdout().flush();
+        let closed = Arc::new(AtomicBool::new(false));
+        let closing = Arc::clone(&closed);
+        std::thread::spawn(move || {
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+            closing.store(true, Ordering::Release);
+        });
+        let start = std::time::Instant::now();
+        while !closed.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(60) {
+            coremidi::run_loop(Duration::from_millis(20));
+        }
+        drop(made);
+        std::process::ExitCode::SUCCESS
+    }
+
+    fn another_process_endpoints_id_is_taken_and_its_devices_found_at_once() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+
+        let (name, id) = ("Hapto Own Other Process", "hapto-own-other-process");
+        let mut other = Command::new(std::env::current_exe().expect("the test binary"))
+            .env(OTHER_PROCESS, format!("{name}\t{id}"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("another process");
+        let output = other.stdout.take().expect("its output");
+        let (said, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(output)
+                .lines()
+                .map_while(Result::ok)
+            {
+                if said.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let line = lines
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the other process says whether it made its endpoint");
+        // At once, as a second copy of the app checks as it starts, before
+        // this process's run loop turns.
+        let taken = VirtualEndpoint::new(info(name, id)).err();
+        let found = endpoint_devices(Devices::new().all(), &[id.to_owned()]).len();
+        let tags = coremidi::tags(name);
+        let listed = coremidi::listed(name, id).is_some();
+        println!(
+            "the other process: {line}; at once, taken {taken:?}, its devices found {found}, \
+             the tags of the sides named so {tags:?}, the manager lists it {listed}"
+        );
+        // When the manager lists it, while the run loop turns.
+        let start = std::time::Instant::now();
+        let listed_after = loop {
+            if coremidi::listed(name, id).is_some() {
+                break Some(start.elapsed());
+            }
+            if start.elapsed() > Duration::from_secs(5) {
+                break None;
+            }
+            coremidi::run_loop(Duration::from_millis(10));
+        };
+        println!("the manager lists it after {listed_after:?}");
+        drop(other.stdin.take());
+        let _ = other.wait();
+        assert_eq!(line, "made");
+        assert_eq!(taken, Some(EndpointError::Taken));
+        assert_eq!(found, 2, "its source and its destination");
     }
 
     fn an_endpoint_with_no_block_is_listed_with_static_blocks() {
@@ -1597,6 +1700,46 @@ mod coremidi {
                 RcBlock::as_ptr(receive),
             )
         }
+    }
+
+    /// Returns the product instance id that each source, then each
+    /// destination, named `name` is tagged with, as an app's own endpoint
+    /// made with hapto tags its sides, or `None` for one that isn't.
+    pub(crate) fn tags(name: &str) -> Vec<Option<String>> {
+        let key = CFString::from_str("dev.hapto.productInstanceID");
+        [Direction::Input, Direction::Output]
+            .into_iter()
+            .flat_map(|direction| all_of(direction, name))
+            .map(|side| {
+                let mut value: *const CFString = ptr::null();
+                // SAFETY: the key lives through the call, and `value` is a
+                // place for the result.
+                let status =
+                    unsafe { MIDIObjectGetStringProperty(side, &key, NonNull::from(&mut value)) };
+                let value = NonNull::new(value.cast_mut()).filter(|_| status == 0)?;
+                // SAFETY: CoreMIDI returns a string that the caller owns.
+                Some(unsafe { CFRetained::from_raw(value) }.to_string())
+            })
+            .collect()
+    }
+
+    /// Returns every source, for [`Direction::Input`], or destination named
+    /// `name`, in CoreMIDI's order.
+    fn all_of(direction: Direction, name: &str) -> Vec<MIDIEndpointRef> {
+        // SAFETY: the calls take nothing or an index.
+        let all: Vec<MIDIEndpointRef> = unsafe {
+            match direction {
+                Direction::Input => (0..MIDIGetNumberOfSources())
+                    .map(|index| MIDIGetSource(index))
+                    .collect(),
+                Direction::Output => (0..MIDIGetNumberOfDestinations())
+                    .map(|index| MIDIGetDestination(index))
+                    .collect(),
+            }
+        };
+        all.into_iter()
+            .filter(|side| *side != 0 && names(*side).iter().any(|named| named == name))
+            .collect()
     }
 
     /// Another app's UMP endpoint, with no block, on and listed by CoreMIDI's

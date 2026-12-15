@@ -301,9 +301,12 @@ impl Endpoint {
         let key = info.product_instance_id.clone();
         // Another app's endpoint with the id is in the manager's list, which
         // a DAW reads and joins endpoints in by their ids.
+        // An endpoint of another copy of the app tags its sides at once,
+        // where the manager may list it only later.
         let taken = own()
             .iter()
             .any(|shared| shared.key == key && !shared.is_dropped())
+            || Source::is_tagged(&key)
             || listed_endpoints()
                 .iter()
                 .any(|endpoint| endpoint.product_instance_id == key);
@@ -496,6 +499,11 @@ fn made(
     let (source, destination) = unsafe { (endpoint.MIDISource(), endpoint.MIDIDestination()) };
     shared.source.store(source, Ordering::Release);
     shared.destination.store(destination, Ordering::Release);
+    // Another process reads the tags at once. If CoreMIDI refuses them,
+    // another process finds the endpoint through the manager alone.
+    for side in [source, destination] {
+        let _ = Source(side).tag_product_instance_id(&info.product_instance_id);
+    }
     let mut sides = Sides {
         source,
         destination,

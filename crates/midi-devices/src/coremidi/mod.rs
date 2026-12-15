@@ -142,18 +142,21 @@ fn others_devices(is: impl Fn(Endpoint) -> bool) -> Vec<Device> {
 }
 
 /// Returns, for each of `devices`, the product instance id of the UMP
-/// endpoint whose source or destination it is, as CoreMIDI's list of UMP
-/// endpoints says.
+/// endpoint whose source or destination it is: the tag that an app's own
+/// endpoint made with hapto puts on its sides, which another process reads
+/// at once, or else what CoreMIDI's list of UMP endpoints says.
 pub(crate) fn endpoint_ids(devices: &[Device]) -> Vec<Option<String>> {
     let listed = own::listed_endpoints();
     devices
         .iter()
         .map(|device| {
             let side = find(device.direction(), device.id())?;
-            listed
-                .iter()
-                .find(|endpoint| endpoint.source == side.0 || endpoint.destination == side.0)
-                .map(|endpoint| endpoint.product_instance_id.clone())
+            side.product_instance_id().or_else(|| {
+                listed
+                    .iter()
+                    .find(|endpoint| endpoint.source == side.0 || endpoint.destination == side.0)
+                    .map(|endpoint| endpoint.product_instance_id.clone())
+            })
         })
         .collect()
 }
