@@ -1301,6 +1301,7 @@ name = "hapto-example-synth"
 version = "0.1.0"
 dependencies = [
  "hapto-host",
+ "hapto-params",
  "hapto-standalone",
  "hapto-testkit",
  "hapto-ump",
