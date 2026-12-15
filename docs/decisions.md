@@ -10132,12 +10132,18 @@ was, so the example gain has no new code.
   app's endpoint, so the app replies to each one that reaches the endpoint's
   destination. What the app sends goes out on the endpoint's source, MIDI 2.0
   as the plugin sent it, each message on its group. Apple asks for every call
-  to the endpoint to be made on the main thread, and macOS 15 refuses the
-  endpoint's function blocks on another thread, so `VirtualEndpoint::new`
+  to the endpoint to be made on the main thread, so `VirtualEndpoint::new`
   refuses to make it on another thread and says why. The standalone app makes
   it, and makes it again, on the main thread, where its event loop runs. The
   app turns the endpoint off before it releases it, though on macOS 26.3 the
   release alone removes it from other apps' lists too.
+- **macOS 15's registration.** macOS 15 registers the endpoint's function
+  blocks and then says that the call failed, without an error. Such a failure
+  counts as done when the endpoint then holds exactly the registered blocks:
+  as many, in their order, each registered to the endpoint, with its name and
+  groups, no two with one id, and static. The app then turns the endpoint on.
+  Any other failure refuses the endpoint, with its reason, and nothing is
+  tried again.
 - **Elsewhere.** On Linux, on Windows without Windows MIDI Services and on
   macOS before 15, `VirtualEndpoint::new` returns an `EndpointError`. The app
   says why in a line and runs without the endpoint.
@@ -10177,7 +10183,10 @@ whose tests pass on a Mac with macOS 26.3. There, another app hears one reply
 to each discovery, so CoreMIDI sends none of its own, and the endpoint's
 source and destination go when it drops. The tests that make an endpoint on
 CoreMIDI run on the main thread, in a test binary without libtest's harness.
-The MIDI probe offers one.
+On CI's macOS 15 runner, an ignored test of that binary showed that CoreMIDI
+registers the blocks of every static variant that it tries but says the call
+failed without an error, while the endpoint holds the blocks, and CoreMIDI's
+manager lists them once the endpoint is on. The MIDI probe offers one.
 
 Open: the plugin's Reply to Discovery names no function block (D24), though
 the endpoint declares one. MIDI-CI asks a device with function blocks to name
@@ -10189,14 +10198,13 @@ blocks declare none whatever `FunctionBlock::midi_ci_version` says.
 Open: on macOS, the app checks only its own endpoints for a product instance
 id that is taken, so two copies of the app declare the same id there.
 
-Open: on CI's macOS 15 runner, CoreMIDI makes the endpoint on the main
-thread with no block, but the call that registers two blocks fails and gives
-no error, on the main thread as on libtest's threads. macOS 26.3 registers
-them on any thread. Another project reports that macOS 15.8.2 registers the
-blocks although the call says it failed. Before any test, the test binary
-tries variants of the blocks and of how they are registered, and prints what
-each step returned, which blocks the endpoint then holds, and what CoreMIDI's
-manager lists of it.
+Open: on macOS 15, CoreMIDI's manager lists every block's direction as 0,
+while macOS 26.3 lists the declared one, so a DAW that reads the manager on
+macOS 15 sees no direction. The app's own replies to a Function Block
+Discovery still declare the right direction to an app that asks over UMP.
+
+Open: whether macOS 15 makes the endpoint once its registration without an
+error counts as done is unverified until CI runs the tests there.
 
 Open: two copies of the app that start at the same moment on Windows can both
 find an id free. The service then refuses the second, and that process makes
@@ -10257,6 +10265,11 @@ To confirm, the choices made in the implementation beyond the owners':
   says so on another thread. The alternative was sending the calls to the main
   thread's queue and waiting for them, which never returns while the main
   thread waits on the caller, as libtest's does, or doesn't run its run loop
+- on macOS, a registration of the blocks that fails without an error
+  counted as done when the endpoint holds exactly the registered blocks, as
+  above, with no second try. The alternative was making the endpoint without
+  CoreMIDI's function blocks on such a system, while the app's replies over
+  UMP still declare them
 - the tests that make an endpoint on CoreMIDI in a test binary of their own,
   which runs them on the main thread through `libtest-mimic`, as hapto-host's
   Audio Units view tests run, while the tests that make none stay in the

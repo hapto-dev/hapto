@@ -3980,6 +3980,14 @@ with no block but still fails to register two blocks there, with no error, so
 the thread wasn't the cause. The test binary now tries variants of the blocks
 and of their registration before any test, and prints how each went.
 
+On macOS 15 every static variant was registered although the call said it
+failed without an error: the endpoint held exactly its blocks, and CoreMIDI's
+manager listed them once the endpoint was on, each with direction 0. So a
+registration that fails without an error now counts as done when the
+endpoint holds exactly the registered blocks, a choice to confirm, and the
+manager test accepts direction 0 on macOS 15 alone. The variants moved into
+an ignored test.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

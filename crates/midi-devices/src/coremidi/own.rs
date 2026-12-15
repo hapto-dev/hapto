@@ -11,23 +11,26 @@
 //! The backend's own list leaves out each endpoint's source and destination,
 //! so the app never reads back what it sends there.
 //!
-//! Apple asks for every call to the endpoint to be made on the main thread.
-//! macOS 15 refuses to register an endpoint's function blocks on another
-//! thread, where macOS 26 takes them, so an endpoint is made on the main
-//! thread alone.
+//! Apple asks for every call to the endpoint to be made on the main thread,
+//! so an endpoint is made on the main thread alone.
+//!
+//! macOS 15 registers an endpoint's function blocks and then says that the
+//! call failed, without an error. So a registration that fails without an
+//! error counts as done when the endpoint holds exactly the blocks that it
+//! registered ([`Held::is`]). Any other failure refuses the endpoint.
 
 #[cfg(test)]
 mod tests;
 
 use std::ffi::c_void;
-use std::ptr::NonNull;
+use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyClass;
-use objc2::{AllocAnyThread, MainThreadMarker};
+use objc2::{AllocAnyThread, MainThreadMarker, msg_send};
 use objc2_core_midi::{
     MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel, MIDIEventList,
     MIDIProtocolID, MIDIReceivedEventList, MIDITimeStamp, MIDIUMPFunctionBlockDirection,
@@ -42,7 +45,7 @@ use super::endpoint::{Endpoint as Source, Protocol};
 use super::events::{self, Outgoing};
 use super::{client, time};
 use crate::endpoint::stream::{Replies, is_stream};
-use crate::endpoint::{BlockDirection, EndpointError, EndpointInfo, own_key};
+use crate::endpoint::{BlockDirection, EndpointError, EndpointInfo, FunctionBlock, own_key};
 use crate::error::OpenError;
 use crate::id::DeviceId;
 use crate::ring::Producer;
@@ -271,6 +274,18 @@ impl Endpoint {
                 || endpoint.0 == self.shared.destination.load(Ordering::Acquire)
         })
     }
+
+    /// Returns whether the endpoint holds exactly `blocks`, as a
+    /// registration that failed without an error must leave them, or what
+    /// it holds instead.
+    pub(crate) fn holds_blocks(&self, blocks: &[FunctionBlock]) -> Result<(), String> {
+        let held = Held::of(&self.endpoint);
+        if held.is(blocks) {
+            Ok(())
+        } else {
+            Err(format!("{held:?}"))
+        }
+    }
 }
 
 impl Drop for Endpoint {
@@ -330,8 +345,21 @@ fn made(
     if !blocks.is_empty() {
         let blocks = NSArray::from_retained_slice(&blocks);
         // SAFETY: the endpoint isn't on yet, as registering asks.
-        unsafe { endpoint.registerFunctionBlocks_markAsStatic_error(&blocks, true) }
-            .map_err(|error| refused("didn't register the function blocks", Some(&error)))?;
+        let registered =
+            unsafe { endpoint.registerFunctionBlocks_markAsStatic_error(&blocks, true) };
+        if let Err(error) = registered {
+            if !is_unreported(&error) {
+                return Err(refused("didn't register the function blocks", Some(&error)));
+            }
+            // macOS 15 registers the blocks and then fails without an error.
+            if !Held::of(&endpoint).is(&info.blocks) {
+                return Err(EndpointError::Refused(
+                    "CoreMIDI didn't register the function blocks and gave no reason, and the \
+                     endpoint doesn't hold them as registered"
+                        .to_owned(),
+                ));
+            }
+        }
     }
     // SAFETY: the endpoint and its blocks are whole.
     unsafe { endpoint.setEnabled_error(true) }
@@ -346,25 +374,111 @@ fn made(
 /// the domain [`NO_ERROR`], which says nothing to a reader, so the refusal
 /// says that CoreMIDI gave no reason.
 fn refused(what: &str, error: Option<&NSError>) -> EndpointError {
-    let reason = error
-        .filter(|error| error.domain().to_string() != NO_ERROR)
-        .map_or_else(
-            || " and gave no reason".to_owned(),
-            |error| {
-                format!(
-                    " ({}, error {} in {})",
-                    error.localizedDescription(),
-                    error.code(),
-                    error.domain()
-                )
-            },
-        );
+    let reason = error.filter(|error| !is_unreported(error)).map_or_else(
+        || " and gave no reason".to_owned(),
+        |error| {
+            format!(
+                " ({}, error {} in {})",
+                error.localizedDescription(),
+                error.code(),
+                error.domain()
+            )
+        },
+    );
     EndpointError::Refused(format!("CoreMIDI {what}{reason}"))
 }
 
 /// The domain of the error that objc2 makes when a call fails and sets no
 /// error of its own.
 const NO_ERROR: &str = "__objc2.missingError";
+
+/// Returns whether `error` is objc2's, for a call that failed without an
+/// error of CoreMIDI's.
+fn is_unreported(error: &NSError) -> bool {
+    error.domain().to_string() == NO_ERROR
+}
+
+/// What an endpoint holds of its function blocks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Held {
+    /// The endpoint's blocks, in their order, or `None` if CoreMIDI gives no
+    /// list.
+    pub(super) blocks: Option<Vec<HeldBlock>>,
+    /// Whether the endpoint's blocks are static.
+    pub(super) fixed: bool,
+}
+
+/// One function block that an endpoint holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HeldBlock {
+    /// The block's name, or `None` if CoreMIDI gives none.
+    pub(super) name: Option<String>,
+    /// CoreMIDI's id for the block.
+    pub(super) id: u8,
+    /// Whether the block names the endpoint as the one it is registered to.
+    pub(super) own: bool,
+    pub(super) first_group: u8,
+    pub(super) groups: u8,
+}
+
+impl Held {
+    /// Reads what `endpoint` holds of its function blocks.
+    ///
+    /// objc2's bindings say that the list and a block's name are never nil,
+    /// and panic if one is, but after a refused registration CoreMIDI gives
+    /// a nil list. So both are read through `msg_send!` as optional.
+    fn of(endpoint: &MIDIUMPMutableEndpoint) -> Held {
+        // SAFETY: each getter takes nothing and reads a property of the
+        // endpoint, or of a block that its list holds, which are whole and
+        // on the thread that made them.
+        unsafe {
+            let blocks: Option<Retained<NSArray<MIDIUMPMutableFunctionBlock>>> =
+                msg_send![endpoint, mutableFunctionBlocks];
+            let blocks = blocks.map(|blocks| {
+                blocks
+                    .to_vec()
+                    .iter()
+                    .map(|block| {
+                        let name: Option<Retained<NSString>> = msg_send![&**block, name];
+                        HeldBlock {
+                            name: name.map(|name| name.to_string()),
+                            id: block.functionBlockID(),
+                            own: block
+                                .UMPEndpoint()
+                                .is_some_and(|its| ptr::eq(&*its, endpoint)),
+                            first_group: block.firstGroup(),
+                            groups: block.totalGroupsSpanned(),
+                        }
+                    })
+                    .collect()
+            });
+            Held {
+                blocks,
+                fixed: endpoint.hasStaticFunctionBlocks(),
+            }
+        }
+    }
+
+    /// Returns whether this is exactly `registered`: the same number of
+    /// blocks, in the same order, each registered to the endpoint, with its
+    /// name and groups, no two with one id, and static.
+    pub(super) fn is(&self, registered: &[FunctionBlock]) -> bool {
+        let Some(blocks) = &self.blocks else {
+            return false;
+        };
+        let each = blocks.iter().zip(registered).all(|(held, block)| {
+            held.own
+                && held.name.as_deref() == Some(block.name.as_str())
+                && held.first_group == block.first_group
+                && held.groups == block.groups
+        });
+        let ids_differ = blocks
+            .iter()
+            .enumerate()
+            .all(|(at, held)| blocks[..at].iter().all(|before| before.id != held.id));
+        self.fixed && blocks.len() == registered.len() && each && ids_differ
+    }
+}
 
 /// Returns CoreMIDI's function block for `block`, on, with no SysEx8 stream,
 /// or `None` if CoreMIDI refuses it.

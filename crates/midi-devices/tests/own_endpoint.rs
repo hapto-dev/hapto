@@ -3,27 +3,27 @@
 //! elsewhere there is none.
 //!
 //! Apple asks for every call to CoreMIDI's `MIDIUMPMutableEndpoint` to be
-//! made on the main thread, and macOS 15 refuses the endpoint's function
-//! blocks on another thread. libtest runs each test on a thread of its own,
+//! made on the main thread. libtest runs each test on a thread of its own,
 //! so the file runs its tests itself, through `libtest-mimic`, one at a time
 //! on the main thread, and runs the main thread's run loop while a test
 //! waits. Before any test, it prints whether the endpoint is made off the
 //! main thread, on it with no function block, and on it with two blocks,
-//! with the reason for each refusal. Then it tries variants of the blocks
-//! and of how they are registered, each on an endpoint of its own that it
-//! releases before the next, and prints a line for each: what registering
-//! the blocks and turning the endpoint on returned, which blocks the
-//! endpoint then holds, and what CoreMIDI's manager lists of it.
+//! with the reason for each refusal.
 //!
 //! A CoreMIDI client of the test's own stands in for another app, such as a
 //! DAW, on the endpoint's source and destination. The tests check that:
 //! - the endpoint is refused off the main thread, with a reason that says so;
 //! - the app's list leaves the endpoint out, another app's list holds it, and
 //!   it goes when it drops;
+//! - the endpoint holds exactly the blocks that it registered, and not a
+//!   list with one missing, one more, or another name, which is how the app
+//!   checks a registration that macOS 15 says failed without an error;
 //! - CoreMIDI's `MIDIUMPEndpointManager`, which a DAW on macOS reads, lists
 //!   its name, product instance id, identity, protocol and static blocks,
 //!   each with its name, direction and groups, as the `EndpointInfo`
-//!   declares them, and stops listing it when it drops;
+//!   declares them, and stops listing it when it drops. macOS 15 lists
+//!   every block's direction as 0, which the test accepts there alone, and
+//!   says so;
 //! - another app discovers its name, product instance id, identity and
 //!   blocks, once each, so a reply of CoreMIDI's own would show as a second
 //!   one;
@@ -38,8 +38,13 @@
 //! - once the endpoint drops, an output open on it closes at its tick, and
 //!   its devices don't open.
 //!
-//! An ignored test prints whether releasing an endpoint that is on removes
-//! it from the manager's list without the call that turns it off.
+//! Two ignored tests print what they find. One prints whether releasing an
+//! endpoint that is on removes it from the manager's list without the call
+//! that turns it off. The other tries variants of the blocks and of how they
+//! are registered, each on an endpoint of its own that it releases before
+//! the next, and prints a line for each: what registering the blocks and
+//! turning the endpoint on returned, which blocks the endpoint then holds,
+//! and what CoreMIDI's manager lists of it.
 
 fn main() -> std::process::ExitCode {
     let mut arguments = libtest_mimic::Arguments::from_args();
@@ -80,6 +85,7 @@ mod macos {
         let trials = vec![
             trial!(the_endpoint_is_refused_off_the_main_thread_with_a_reason_that_says_so),
             trial!(the_list_leaves_the_endpoint_out_and_another_apps_holds_it_until_it_drops),
+            trial!(the_endpoint_holds_exactly_its_blocks_and_not_another_list),
             trial!(coremidis_manager_lists_the_endpoint_as_it_declares_itself_until_it_drops),
             trial!(another_app_discovers_the_endpoint_as_it_declares_itself_once),
             trial!(a_stream_configuration_request_gets_one_notification),
@@ -89,20 +95,21 @@ mod macos {
             trial!(a_second_input_on_the_endpoint_is_refused_and_the_first_still_reads),
             trial!(once_the_endpoint_drops_an_output_on_it_closes_and_its_devices_dont_open),
         ];
-        let probe = trial!(releasing_an_endpoint_that_is_on_removes_it_from_the_managers_list)
-            .with_ignored_flag(true);
+        let probes = [
+            trial!(releasing_an_endpoint_that_is_on_removes_it_from_the_managers_list),
+            trial!(each_variant_of_the_function_blocks_prints_how_it_went),
+        ];
         trials
             .into_iter()
             .map(|trial| trial.with_ignored_flag(!runs))
-            .chain([probe])
+            .chain(probes.map(|probe| probe.with_ignored_flag(true)))
             .collect()
     }
 
     /// Prints whether the endpoint is made off the main thread, on it with
     /// no block, and on it with two blocks, with the reason for each
     /// refusal, before any test, so a refusal shows whichever test fails.
-    /// Then prints how each variant of the blocks went. Returns whether this
-    /// macOS has UMP endpoints.
+    /// Returns whether this macOS has UMP endpoints.
     pub(crate) fn diagnose() -> bool {
         let off = std::thread::spawn(|| {
             let made = VirtualEndpoint::new(info("Hapto Own Off Main", "hapto-own-off-main"));
@@ -122,9 +129,7 @@ mod macos {
         println!("{}", said("on the main thread with two blocks", &full));
         let has_endpoints = !matches!(full, Err(EndpointError::OldMacOs));
         drop(full);
-        if has_endpoints {
-            coremidi::try_variants();
-        } else {
+        if !has_endpoints {
             println!("this macOS has no UMP endpoint, so every test is ignored");
         }
         has_endpoints
@@ -225,11 +230,73 @@ mod macos {
         coremidi::pump_until("CoreMIDI's manager to list the endpoint", || {
             coremidi::listed(name, id).is_some()
         });
-        assert_eq!(coremidi::listed(name, id), Some(expected(&declared)));
+        let mut listed = coremidi::listed(name, id).expect("the manager lists it");
+        let expected = expected(&declared);
+        if macos_major() == Some(15) {
+            accept_direction_zero(&mut listed, &expected);
+        }
+        assert_eq!(listed, expected);
         drop(endpoint);
         coremidi::pump_until("CoreMIDI's manager to stop listing the endpoint", || {
             coremidi::listed(name, id).is_none()
         });
+    }
+
+    /// Returns the major version of macOS, such as 15, as `sw_vers` says it,
+    /// or `None` if it doesn't.
+    fn macos_major() -> Option<u32> {
+        let said = std::process::Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()?;
+        let version = String::from_utf8(said.stdout).ok()?;
+        version.trim().split('.').next()?.parse().ok()
+    }
+
+    /// Gives each block that `listed` holds with direction 0 the direction
+    /// that `expected` gives it, and prints a line that says so, because
+    /// macOS 15's manager lists every block's direction as 0.
+    fn accept_direction_zero(listed: &mut Listed, expected: &Listed) {
+        let (Some(blocks), Some(declared)) = (listed.blocks.as_mut(), expected.blocks.as_ref())
+        else {
+            return;
+        };
+        let mut zeros = 0;
+        for (block, declared) in blocks.iter_mut().zip(declared) {
+            if block.direction == 0 {
+                block.direction = declared.direction;
+                zeros += 1;
+            }
+        }
+        if zeros > 0 {
+            println!(
+                "macOS 15's manager lists direction 0 for {zeros} of the endpoint's {} blocks, \
+                 which the test accepts on macOS 15 alone",
+                blocks.len()
+            );
+        }
+    }
+
+    fn the_endpoint_holds_exactly_its_blocks_and_not_another_list() {
+        let declared = info("Hapto Own Held", "hapto-own-held");
+        let endpoint = made(declared.clone());
+        let blocks = declared.blocks;
+        if let Err(held) = endpoint.holds_blocks_for_tests(&blocks) {
+            panic!("the endpoint holds its blocks: {held}");
+        }
+        let renamed = {
+            let mut renamed = blocks.clone();
+            renamed[1].name = "Arp".to_owned();
+            renamed
+        };
+        let wrong = [
+            ("a block missing", blocks[..1].to_vec()),
+            ("one more block", [&blocks[..], &blocks[..1]].concat()),
+            ("another name", renamed),
+        ];
+        for (what, list) in wrong {
+            assert!(endpoint.holds_blocks_for_tests(&list).is_err(), "{what}");
+        }
     }
 
     /// Returns what CoreMIDI's manager should list for the endpoint that
@@ -476,6 +543,10 @@ mod macos {
             "releasing an endpoint that is on removes it from the manager's list: {}",
             coremidi::released_alone()
         );
+    }
+
+    fn each_variant_of_the_function_blocks_prints_how_it_went() {
+        coremidi::try_variants();
     }
 }
 

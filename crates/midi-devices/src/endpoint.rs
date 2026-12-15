@@ -380,8 +380,7 @@ impl VirtualEndpoint {
     /// this returns.
     ///
     /// On macOS it must be called on the process's main thread, because
-    /// Apple asks for every call to CoreMIDI's UMP endpoint to be made there,
-    /// and macOS 15 refuses the endpoint's function blocks on another thread.
+    /// Apple asks for every call to CoreMIDI's UMP endpoint to be made there.
     /// A test that makes an endpoint runs without libtest's harness, which
     /// runs each test on a thread of its own.
     ///
@@ -446,6 +445,16 @@ impl VirtualEndpoint {
     #[doc(hidden)]
     pub fn others_devices_for_tests(&self) -> Vec<Device> {
         self.endpoint.others_devices()
+    }
+
+    /// Returns whether CoreMIDI's endpoint holds exactly `blocks`, which is
+    /// how the app checks a registration of the blocks that macOS 15 says
+    /// failed without an error, or what it holds instead, so that a test can
+    /// check that on any macOS.
+    #[doc(hidden)]
+    #[cfg(all(target_os = "macos", hapto_backend))]
+    pub fn holds_blocks_for_tests(&self, blocks: &[FunctionBlock]) -> Result<(), String> {
+        self.endpoint.holds_blocks(blocks)
     }
 }
 

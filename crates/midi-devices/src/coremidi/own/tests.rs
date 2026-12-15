@@ -7,12 +7,16 @@
 //!   finds it gone without calling CoreMIDI;
 //! - the list leaves out what an own endpoint's source or destination is;
 //! - what another app sends reaches the attached input, but no UMP Stream
-//!   message does.
+//!   message does;
+//! - a registration of the blocks that fails without an error counts as done
+//!   only when the endpoint holds exactly the registered blocks, as many, in
+//!   their order, each registered to it, with its name and groups, no two
+//!   with one id, and static.
 
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex};
 
-use super::{OFF_MAIN_THREAD, Shared, find, holds, own};
+use super::{Held, HeldBlock, OFF_MAIN_THREAD, Shared, find, holds, own};
 use crate::coremidi::endpoint::{Endpoint as Side, Protocol};
 use crate::coremidi::events::Outgoing;
 use crate::endpoint::stream::Replies;
@@ -118,4 +122,77 @@ fn what_another_app_sends_reaches_the_input_but_no_stream_message_does() {
         read.push(entry.words);
     }
     assert_eq!(read, [[note[0], note[1], 0, 0], [other[0], other[1], 0, 0]]);
+}
+
+/// Returns what an endpoint holds after registering the blocks of `info`
+/// with ids from 1, as macOS 15 leaves them.
+fn held_as_registered(info: &EndpointInfo) -> Held {
+    Held {
+        blocks: Some(
+            (1..)
+                .zip(&info.blocks)
+                .map(|(id, block)| HeldBlock {
+                    name: Some(block.name.clone()),
+                    id,
+                    own: true,
+                    first_group: block.first_group,
+                    groups: block.groups,
+                })
+                .collect(),
+        ),
+        fixed: true,
+    }
+}
+
+#[test]
+fn a_registration_without_an_error_counts_only_when_the_endpoint_holds_exactly_its_blocks() {
+    let declared = info("Test", "hapto-own-held").with_block(FunctionBlock::new(
+        "Arpeggiator",
+        2,
+        1,
+        BlockDirection::Output,
+    ));
+    let held = held_as_registered(&declared);
+    assert!(held.is(&declared.blocks), "{held:?}");
+    let changed = |change: fn(&mut Held)| {
+        let mut changed = held.clone();
+        change(&mut changed);
+        changed
+    };
+    let listed = |change: fn(&mut Vec<HeldBlock>)| {
+        let mut changed = held.clone();
+        change(changed.blocks.as_mut().expect("a list"));
+        changed
+    };
+    let wrong = [
+        ("no list", changed(|held| held.blocks = None)),
+        ("not static", changed(|held| held.fixed = false)),
+        ("a block missing", listed(|list| drop(list.pop()))),
+        (
+            "an extra block",
+            listed(|list| {
+                list.push(list[0].clone());
+                list[2].id = 3;
+            }),
+        ),
+        ("the blocks swapped", listed(|list| list.swap(0, 1))),
+        (
+            "another name",
+            listed(|list| list[1].name = Some("Arp".to_owned())),
+        ),
+        ("no name", listed(|list| list[1].name = None)),
+        (
+            "another endpoint's block",
+            listed(|list| list[0].own = false),
+        ),
+        (
+            "another first group",
+            listed(|list| list[1].first_group = 3),
+        ),
+        ("another span", listed(|list| list[0].groups = 2)),
+        ("one id twice", listed(|list| list[1].id = list[0].id)),
+    ];
+    for (what, held) in wrong {
+        assert!(!held.is(&declared.blocks), "{what}: {held:?}");
+    }
 }
