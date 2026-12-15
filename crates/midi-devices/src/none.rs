@@ -113,3 +113,14 @@ impl Output {
         match self.0 {}
     }
 }
+
+/// Returns, for each of `devices`, the product instance id of the UMP
+/// endpoint that it belongs to, which this backend never knows.
+pub(crate) fn endpoint_ids(devices: &[Device]) -> Vec<Option<String>> {
+    vec![None; devices.len()]
+}
+
+/// Returns `id` as the system lists a product instance id: as it is.
+pub(crate) fn listed_id(id: &str) -> String {
+    id.to_owned()
+}

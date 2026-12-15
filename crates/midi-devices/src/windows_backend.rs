@@ -143,3 +143,18 @@ impl Output {
         }
     }
 }
+
+/// Returns, for each of `devices`, the product instance id that its id holds
+/// as Windows MIDI Services keeps it, for a virtual device's client side
+/// and its WinMM ports.
+pub(crate) fn endpoint_ids(devices: &[Device]) -> Vec<Option<String>> {
+    devices
+        .iter()
+        .map(crate::midi_services::own::listed_product_instance_id)
+        .collect()
+}
+
+/// Returns `id` as Windows MIDI Services keeps a product instance id.
+pub(crate) fn listed_id(id: &str) -> String {
+    crate::midi_services::own::kept_id(id)
+}

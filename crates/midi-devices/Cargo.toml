@@ -59,6 +59,7 @@ objc2-core-midi = { workspace = true, features = [
     "MIDIServices",
     "MIDIUMPCI",
     "MIDIUMPEndpoint",
+    "MIDIUMPEndpointManager",
     "MIDIUMPFunctionBlock",
     "MIDIUMPMutableEndpoint",
     "MIDIUMPMutableFunctionBlock",

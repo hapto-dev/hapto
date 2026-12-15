@@ -581,14 +581,16 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
     let name = app.midi_name.as_deref().unwrap_or(P::INFO.name);
     let _ = hapto_midi_devices::set_app_name(name);
     if app.endpoint.is_some() {
-        if !P::INFO.midi_input && !P::INFO.midi_output {
+        assert!(
+            P::INFO.midi_input || P::INFO.midi_output,
+            "{}: App::with_endpoint offers a MIDI 2.0 endpoint for a plugin that takes or sends \
+             MIDI, and this one does neither; remove the call, or set PluginInfo::midi_input or \
+             midi_output",
+            P::INFO.name
+        );
+        if options.host {
             eprintln!(
-                "{}: offers no MIDI 2.0 endpoint, because the plugin takes and sends no MIDI",
-                P::INFO.name
-            );
-        } else if options.host {
-            eprintln!(
-                "{}: the dev host offers no MIDI 2.0 endpoint; the app without --host does",
+                "{}: the dev host offers no MIDI 2.0 endpoint, but the app without --host does",
                 P::INFO.name
             );
         }

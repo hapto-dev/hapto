@@ -54,9 +54,10 @@ use objc2::runtime::AnyClass;
 use objc2::{AllocAnyThread, MainThreadMarker, msg_send};
 use objc2_core_midi::{
     MIDI2DeviceInfo, MIDI2DeviceManufacturer, MIDI2DeviceRevisionLevel, MIDIEndpointDispose,
-    MIDIEventList, MIDIProtocolID, MIDIReceivedEventList, MIDITimeStamp,
-    MIDIUMPFunctionBlockDirection, MIDIUMPFunctionBlockMIDI1Info, MIDIUMPFunctionBlockUIHint,
-    MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock, kMIDINotPermitted,
+    MIDIEventList, MIDIProtocolID, MIDIReceivedEventList, MIDITimeStamp, MIDIUMPEndpoint,
+    MIDIUMPEndpointManager, MIDIUMPFunctionBlockDirection, MIDIUMPFunctionBlockMIDI1Info,
+    MIDIUMPFunctionBlockUIHint, MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock,
+    kMIDINotPermitted,
 };
 use objc2_foundation::{NSArray, NSError, NSString};
 
@@ -206,6 +207,55 @@ pub(super) fn holds(endpoint: Source) -> bool {
     })
 }
 
+/// One UMP endpoint as CoreMIDI's manager lists it: its source, its
+/// destination and its product instance id.
+pub(super) struct ListedEndpoint {
+    pub(super) source: u32,
+    pub(super) destination: u32,
+    pub(super) product_instance_id: String,
+}
+
+/// Returns the UMP endpoints that CoreMIDI's manager lists, every app's,
+/// or none before macOS 15, which has no manager.
+///
+/// objc2's bindings say that the list and an endpoint's product instance
+/// id are never nil, and panic if one is, so both are read through
+/// `msg_send!` as optional, inside a pool of their own.
+pub(super) fn listed_endpoints() -> Vec<ListedEndpoint> {
+    if AnyClass::get(c"MIDIUMPEndpointManager").is_none() {
+        return Vec::new();
+    }
+    autoreleasepool(|_| {
+        // SAFETY: the manager is CoreMIDI's singleton, which macOS 15 has.
+        let manager = unsafe { MIDIUMPEndpointManager::sharedInstance() };
+        // SAFETY: the getter takes nothing and returns a copy of the list, or
+        // nil.
+        let endpoints: Option<Retained<NSArray<MIDIUMPEndpoint>>> =
+            unsafe { msg_send![&*manager, UMPEndpoints] };
+        let Some(endpoints) = endpoints else {
+            return Vec::new();
+        };
+        endpoints
+            .to_vec()
+            .iter()
+            .filter_map(|endpoint| {
+                // SAFETY: each getter takes nothing and reads a property of an
+                // endpoint that the list holds while this reads it.
+                let id: Option<Retained<NSString>> =
+                    unsafe { msg_send![&**endpoint, productInstanceID] };
+                // SAFETY: as above, and the two return refs.
+                let (source, destination) =
+                    unsafe { (endpoint.MIDISource(), endpoint.MIDIDestination()) };
+                Some(ListedEndpoint {
+                    source,
+                    destination,
+                    product_instance_id: id?.to_string(),
+                })
+            })
+            .collect()
+    })
+}
+
 /// One of the app's own endpoints, which CoreMIDI removes when this drops.
 pub(crate) struct Endpoint {
     shared: Arc<Shared>,
@@ -240,10 +290,15 @@ impl Endpoint {
         client::get()
             .map_err(|why| refused(&format!("made no client for the app: {why}"), None))?;
         let key = info.product_instance_id.clone();
-        if own()
+        // Another app's endpoint with the id is in the manager's list, which
+        // a DAW reads and joins endpoints in by their ids.
+        let taken = own()
             .iter()
             .any(|shared| shared.key == key && !shared.is_dropped())
-        {
+            || listed_endpoints()
+                .iter()
+                .any(|endpoint| endpoint.product_instance_id == key);
+        if taken {
             return Err(EndpointError::Taken);
         }
         let shared = Arc::new(Shared {

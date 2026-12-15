@@ -165,6 +165,48 @@ impl EndpointInfo {
     }
 }
 
+/// Returns those of `devices` that are the inputs and outputs of another
+/// app's UMP endpoint whose product instance id is one of
+/// `product_instance_ids`, as the system lists them, such as the endpoints
+/// of an app's other copies, which the app leaves out of what it opens so
+/// that two copies never read each other's MIDI.
+///
+/// On Windows it reads the id that Windows MIDI Services puts in the
+/// device's own id, for Windows MIDI Services' devices and WinMM's ports
+/// alike, which holds the first 32 characters of the product instance id in
+/// lower case, and compares as much. On macOS it reads CoreMIDI's list of
+/// UMP endpoints, which may list an endpoint a moment after its source and
+/// destination. Elsewhere it returns none.
+///
+/// Thread: main.
+///
+/// # Examples
+///
+/// ```no_run
+/// use hapto_midi_devices::{Devices, endpoint_devices};
+///
+/// let devices = Devices::new();
+/// let copies = ["my-synth-2".to_owned(), "my-synth-3".to_owned()];
+/// let theirs = endpoint_devices(devices.all(), &copies);
+/// let mine: Vec<_> = devices.all().iter().filter(|device| !theirs.contains(device)).collect();
+/// assert!(mine.len() <= devices.all().len());
+/// ```
+pub fn endpoint_devices<'a>(
+    devices: &'a [Device],
+    product_instance_ids: &[String],
+) -> Vec<&'a Device> {
+    let wanted: Vec<String> = product_instance_ids
+        .iter()
+        .map(|id| backend::listed_id(id))
+        .collect();
+    devices
+        .iter()
+        .zip(backend::endpoint_ids(devices))
+        .filter(|(_, id)| id.as_ref().is_some_and(|id| wanted.contains(id)))
+        .map(|(device, _)| device)
+        .collect()
+}
+
 /// Returns whether `text` is a name of 1 to `bytes` bytes with no NUL,
 /// which would end the name early in the packets that carry it.
 fn text_fits(text: &str, bytes: usize) -> bool {

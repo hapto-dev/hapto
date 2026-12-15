@@ -17,6 +17,9 @@
 //!   or another app's device has is refused before the service sees it, and
 //!   the next endpoint is still made;
 //! - after the service restarts, the endpoint is gone and is made again.
+//!
+//! One test needs no service: a product instance id kept as the service
+//! keeps it, and read back from a device's id.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -180,6 +183,28 @@ fn replies(info: &EndpointInfo, request: [u32; 4]) -> Vec<Vec<u32>> {
     let mut sent = Vec::new();
     Replies::new(info).answer(request, |packet| sent.push(packet.to_vec()));
     sent
+}
+
+#[test]
+fn an_id_is_kept_as_the_service_keeps_it_and_read_back_from_a_devices_id() {
+    use super::{kept_id, listed_product_instance_id};
+    use crate::{Device, Direction};
+
+    let long = "Hapto-Proof-Long-Product-Instance-Id-40c";
+    assert_eq!(kept_id(long), "hapto-proof-long-product-instanc");
+    assert_eq!(kept_id("short"), "short");
+    // A client side through Windows MIDI Services, and a WinMM port of it.
+    let client = r"wms:\?\swd#midisrv#midiu_apppub_hapto-proof-ports#{e7cce071}#0";
+    let port = r"\?\swd#midisrv#MIDIU_APPPUB_Hapto-Proof-Ports#{e7cce071}#1";
+    for id in [client, port] {
+        let device = Device::for_tests(id, Direction::Input);
+        assert_eq!(
+            listed_product_instance_id(&device).as_deref(),
+            Some("hapto-proof-ports")
+        );
+    }
+    let keys = Device::for_tests("Keys", Direction::Input);
+    assert_eq!(listed_product_instance_id(&keys), None);
 }
 
 #[test]

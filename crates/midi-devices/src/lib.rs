@@ -172,6 +172,7 @@ pub use clock::Instant;
 pub use devices::{Changes, Devices};
 pub use endpoint::{
     BlockDirection, EndpointError, EndpointInfo, FunctionBlock, Identity, VirtualEndpoint,
+    endpoint_devices,
 };
 pub use error::OpenError;
 pub use id::{Device, DeviceId, Direction};

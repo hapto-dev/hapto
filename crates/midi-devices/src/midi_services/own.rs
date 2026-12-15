@@ -33,6 +33,33 @@ use crate::endpoint::stream::Replies;
 use crate::endpoint::{BlockDirection, EndpointError, EndpointInfo, own_key};
 use crate::id::{Device, DeviceId};
 
+/// How many characters of a product instance id Windows MIDI Services keeps
+/// in a virtual device's id, in lower case.
+const KEPT: usize = 32;
+
+/// What comes before the product instance id in the id of a virtual
+/// device's client side, which other apps list.
+const CLIENT_SIDE: &str = "midiu_apppub_";
+
+/// Returns `id` as Windows MIDI Services keeps a product instance id in a
+/// virtual device's id: its first 32 characters, in lower case.
+pub(crate) fn kept_id(id: &str) -> String {
+    id.chars()
+        .take(KEPT)
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+/// Returns the product instance id that the id of `device` holds, as
+/// Windows MIDI Services keeps it, when `device` is a virtual device's
+/// client side or one of its WinMM ports.
+pub(crate) fn listed_product_instance_id(device: &Device) -> Option<String> {
+    let id = device.id().as_str().to_ascii_lowercase();
+    let (_, rest) = id.split_once(CLIENT_SIDE)?;
+    let (key, _) = rest.split_once('#')?;
+    Some(key.to_owned())
+}
+
 /// How long a new endpoint waits for the list to hold its client side.
 const LISTED: std::time::Duration = std::time::Duration::from_secs(2);
 

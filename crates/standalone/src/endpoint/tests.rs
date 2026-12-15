@@ -356,6 +356,33 @@ fn the_offer_says_whether_this_system_made_the_endpoint() {
     }
 }
 
+#[cfg(hapto_app)]
+#[test]
+fn an_endpoint_with_the_research_manufacturer_says_so_in_a_line() {
+    use std::sync::Arc;
+
+    use crate::midi::Midi;
+    use crate::routing::{Filters, MidiCiOutputs};
+
+    let filters = || Filters {
+        inputs: Arc::new(|_| false),
+        outputs: Arc::new(|_| false),
+    };
+    let ci = MidiCiOutputs::default;
+    let lines = |midi: Option<Midi>| midi.expect("the plugin takes MIDI").take_lines();
+    let research =
+        Midi::for_plugin::<Listening>(filters(), ci(), None, Some(&Endpoint::new()), "x");
+    let said = lines(research.expect("the list reads"));
+    assert!(
+        said.iter()
+            .any(|line| line.contains("manufacturer ID 0x7D")),
+        "{said:?}"
+    );
+    let own = Midi::for_plugin::<Replying>(filters(), ci(), None, Some(&Endpoint::new()), "x");
+    let said = lines(own.expect("the list reads"));
+    assert!(!said.iter().any(|line| line.contains("0x7D")), "{said:?}");
+}
+
 /// The tests that need Windows MIDI Services, which
 /// `scripts/run-midi-services-tests.sh` runs on a PC with Windows 11 25H2 or
 /// later, from a folder with Microsoft's `Windows.Devices.Midi2.dll`.

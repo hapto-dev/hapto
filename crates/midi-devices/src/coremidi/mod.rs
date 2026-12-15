@@ -130,3 +130,25 @@ fn others_devices(is: impl Fn(Endpoint) -> bool) -> Vec<Device> {
         .map(|(device, _)| device)
         .collect()
 }
+
+/// Returns, for each of `devices`, the product instance id of the UMP
+/// endpoint whose source or destination it is, as CoreMIDI's list of UMP
+/// endpoints says.
+pub(crate) fn endpoint_ids(devices: &[Device]) -> Vec<Option<String>> {
+    let listed = own::listed_endpoints();
+    devices
+        .iter()
+        .map(|device| {
+            let side = find(device.direction(), device.id())?;
+            listed
+                .iter()
+                .find(|endpoint| endpoint.source == side.0 || endpoint.destination == side.0)
+                .map(|endpoint| endpoint.product_instance_id.clone())
+        })
+        .collect()
+}
+
+/// Returns `id` as CoreMIDI lists a product instance id: as it is.
+pub(crate) fn listed_id(id: &str) -> String {
+    id.to_owned()
+}
