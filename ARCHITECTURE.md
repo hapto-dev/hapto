@@ -370,8 +370,11 @@ Read these in order to change what happens to a block.
    [pieces](docs/glossary.md#piece) of at most the activation's `max_frames`,
    each with its share of the messages as `block.midi`. The responder's
    replies go out first, at frame 0, up to the shell's budget of reply
-   packets for a block, and each change to the plugin's profiles reaches
-   `Processor::profile` before the first piece. Then, once no reply waits,
+   packets for a block, and each change to the plugin's profiles from the
+   tick reaches `Processor::profile` before the first piece, where it
+   differs from what the processor was told (`engine/midi_ci/told.rs`). A
+   Set Profile On or Off in the block ends a piece at its frame and reaches
+   `Processor::profile` before the next. Then, once no reply waits,
    each MIDI Message Report that waits goes out whole, also at frame 0 and
    ahead of the processor's own MIDI, from what `Processor::report` writes,
    or waits for the next block when it doesn't fit what the replies left.

@@ -9330,12 +9330,20 @@ reports a change itself.
   profile that the plugin keeps on with another number of channels is
   reported on again, with the new number.
 - **The processor.** The engine calls `Processor::profile` on the audio
-  thread for each change, with the offer as it now stands, before `process`
-  in the first block after the tick that read the change, whether an
-  initiator asked for it or the plugin made it. A change of channels while on
-  and a profile that leaves the list, as off, are changes too. The call
-  allocates nothing, and a processor that reads raw packets can't miss it. A
-  change that doesn't fit its queue is sent again at the next tick.
+  thread for each change, with the offer as it now stands. A Set Profile On
+  or Off that an initiator sends reaches it at the request's frame, in the
+  block that carries it, between the pieces before and after, because the
+  Piano Profile resets at the moment that Set Profile On arrives and a file
+  sends its settings straight after. A Set Profile On for a profile that is
+  on comes too. The tick still calls `set_profile`, and passes its result
+  on only where it differs from what the processor took, so a change comes
+  once, and one that the plugin refuses is undone before `process` in the
+  first block after the tick. A change that the plugin makes itself, a
+  change of channels while on and a profile that leaves the list, as off,
+  come before `process` in the first block after the tick that read them.
+  The calls allocate nothing, and a processor that reads raw packets can't
+  miss them. A change that doesn't fit its queue is sent again at the next
+  tick.
 - **Details.** The engine answers target 0x00 from the offer, and
   `Plugin::profile_details` answers every other target. For a profile whose
   reply may also be a notification, such as the drum map's (M2-125), the
@@ -9369,13 +9377,23 @@ Open: whether the engine watches General MIDI's System On and Off for a plugin
 that offers the General MIDI 2 function block profile, which M2-118 asks to
 report.
 
+Open: a Set Profile On or Off to the broadcast MUID, which a MIDI Clip File
+carries, reaches neither the responder, which refuses one to every device,
+nor the processor at its frame.
+
 To confirm:
 
 - the offer read at each tick, as the articulations are
 - `set_profile` on the main thread, returning nothing, with the profiles that
   the plugin lists next showing what it did
-- `Processor::profile` before `process`, in the block after the change,
-  passed a change of channels while on and a removed profile as off
+- `Processor::profile` at the frame of an initiator's Set Profile On or Off,
+  and before `process` in the block after the tick for the plugin's own
+  change, a change of channels while on and a removed profile as off (the
+  frame chosen in the implementation, after P53's audit)
+- a Set Profile On for a profile that is on passed to the processor, and a
+  Set Profile Off for one that is off not (chosen in the implementation)
+- a request that the plugin refuses undone at the next tick, so the
+  processor acts on it for up to a tick (chosen in the implementation)
 - `Processor::profile` passed the new state alone, so a processor that resets
   the channels a profile left keeps the old state itself
 - the Reply to Discovery always announcing Profile Configuration, because a

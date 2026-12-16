@@ -3644,6 +3644,20 @@ confirm.
 
 `Processor::report` was built on 2026-12-13, and its shape is D156's.
 
+The audit of the piano's level 0x01 on 2026-12-13 found what the tick cost. A
+setting sent right after a Set Profile On played before the reset that the
+processor took a tick later, so the reset wiped it, and a host's parameter
+move or a project loaded in that tick went back to its default. One owner
+queued the change. On 2026-12-16 a block began to read each Set Profile On or
+Off that it takes for a profile that the plugin offers, and to pass it to
+`Processor::profile` at its frame. The audio thread keeps the offers as the
+processor was told of them, from the plugin's list when the processor was
+built, and the tick passes each change, and the offer as it stands after
+each request that the responder read, which a block passes on only where it
+differs. That a Set Profile On for a profile that is on reaches the
+processor, and that a refused request is undone at the next tick, were
+chosen in the implementation and are to confirm.
+
 ### D148. The dev host as a MIDI-CI initiator
 
 [The decision](decisions.md#d148-the-dev-host-as-a-midi-ci-initiator)
