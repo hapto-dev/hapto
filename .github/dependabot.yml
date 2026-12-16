@@ -1,0 +1,33 @@
+# Gives the pull requests of Dependabot's security updates a title in the
+# shape the title check accepts. The repository's settings turn security
+# updates on. Version updates stay off, because every pull request spends
+# runner minutes, so each entry sets open-pull-requests-limit to 0, which
+# stops them and leaves security updates as they were.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: fix
+      include: scope
+  - package-ecosystem: npm
+    directories:
+      - /page
+      - /examples/gain/page
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: fix
+      include: scope
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: ci
+      include: scope
