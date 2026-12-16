@@ -52,6 +52,7 @@
 #         midi_output: false,
 #         midi_groups: 1,
 #         note_controllers: &[],
+#         registered_controllers: &[],
 #     };
 #     const PRESETS: Presets = Presets::new(&[
 #         Preset::new("Init", r#"{"haptoStateVersion":1,"parameters":{"cutoff":1000.0}}"#),
