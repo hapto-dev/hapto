@@ -108,6 +108,7 @@ impl Plugin for Synth {
         midi_output: false,
         midi_groups: 1,
         note_controllers: &[],
+        registered_controllers: &[],
     };
     const PRESETS: Presets = Presets::new(FACTORY).with_kept(&["level", "window", "tuning"]);
     const SCHEMA_VERSION: u64 = 1;
