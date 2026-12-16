@@ -115,7 +115,11 @@ impl Writer {
 
     /// Runs the app with [`ARG`] and returns the bindings' text: [`HEADER`],
     /// then what the app writes.
-    fn bindings(&self) -> Result<String> {
+    ///
+    /// # Errors
+    ///
+    /// Returns why the app didn't run, or that it wrote no bindings.
+    pub(crate) fn bindings(&self) -> Result<String> {
         let app = self.app.display();
         let _ = fs::remove_dir_all(&self.scratch);
         let status = Command::new(&self.app)

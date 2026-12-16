@@ -42,9 +42,9 @@ versioning](https://semver.org/): before 1.0, a minor version may break the API.
 
 ## Start here
 
-[docs/first-plugin.md](docs/first-plugin.md) walks through `examples/gain`, a
-small plugin that uses parameters, undo, saved state, MIDI learn and the VST3
-export together. Read it first, then the crate overviews it links.
+[docs/quick-start.md](docs/quick-start.md) gets a plugin of your own running,
+from `cargo install --locked --path hapto/crates/cli` on. Then
+[docs/first-plugin.md](docs/first-plugin.md) walks through `examples/gain`.
 
 ## Layout
 
