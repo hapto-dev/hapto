@@ -35,6 +35,7 @@
 #         midi_output: true,
 #         midi_groups: 1,
 #         note_controllers: &[],
+#         registered_controllers: &[],
 #     };
 #     type Params = ();
 #     type Processor = Thru;
