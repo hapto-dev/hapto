@@ -754,20 +754,20 @@ fn a_plugin_with_an_identity_that_takes_midi_gets_the_apps_midi_for_midi_ci() {
 
     let replies = |midi: Option<Midi>| midi.map(|midi| midi.routes().replies());
     let every = MidiCiOutputs::default;
-    let piano = Midi::for_plugin::<Piano>(Filters::default(), every(), None);
+    let piano = Midi::for_plugin::<Piano>(Filters::default(), every(), None, None, "Test");
     assert_eq!(replies(piano.expect("the list reads")), Some(true));
-    let plain = Midi::for_plugin::<Plain>(Filters::default(), every(), None);
+    let plain = Midi::for_plugin::<Plain>(Filters::default(), every(), None, None, "Test");
     assert_eq!(
         replies(plain.expect("the list reads")),
         Some(false),
         "no identity"
     );
-    let deaf = Midi::for_plugin::<Deaf>(Filters::default(), every(), None);
+    let deaf = Midi::for_plugin::<Deaf>(Filters::default(), every(), None, None, "Test");
     assert_eq!(
         replies(deaf.expect("the list reads")),
         Some(false),
         "no MIDI in"
     );
-    let mute = Midi::for_plugin::<Mute>(Filters::default(), every(), None);
+    let mute = Midi::for_plugin::<Mute>(Filters::default(), every(), None, None, "Test");
     assert!(mute.expect("the list reads").is_none(), "no MIDI at all");
 }

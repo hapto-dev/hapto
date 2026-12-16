@@ -120,9 +120,12 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features --locked
         # Property tests: proptest's default 256 cases on pull requests,
-        # sixteen times as many on a run started by hand.
+        # sixteen times as many on a run started by hand. On macOS the tests
+        # of the app's own endpoint fail, rather than skip, on a runner whose
+        # macOS has no UMP endpoints.
         env:
           PROPTEST_CASES: ${{ github.event_name == 'workflow_dispatch' && '4096' || '256' }}
+          HAPTO_UMP_ENDPOINTS: ${{ runner.os == 'macOS' && '1' || '' }}
       # Three tests pop the system's menu up over a hidden window, and the
       # menu takes the focus from the app in front, so a normal run ignores
       # them. A runner has nobody at its desktop, so the Windows leg runs them
@@ -155,6 +158,7 @@ jobs:
         run: cargo test --workspace --all-features --release --locked
         env:
           PROPTEST_CASES: ${{ github.event_name == 'workflow_dispatch' && '4096' || '256' }}
+          HAPTO_UMP_ENDPOINTS: ${{ runner.os == 'macOS' && '1' || '' }}
       # A failing property test writes the case it found next to its test;
       # keep it, so the failure can be replayed and committed.
       - name: Keep the property tests' failing cases

@@ -471,6 +471,25 @@ Nothing is released yet. Not built: the CLAP exporter.
   that arms learn, or calls what a command calls, plays through the engine as
   its other tests do, where it built a `Driver` and ran learn's audio side by
   hand.
+- `hapto-standalone`'s `App::with_endpoint` offers other apps, such as a DAW,
+  a MIDI 2.0 endpoint of the app's own. `Endpoint` describes it, and the
+  plugin fills in what the author leaves out: its name, product instance id,
+  device identity and function block. A DAW plays the plugin through it,
+  reads the plugin's MIDI there and reaches its MIDI-CI replies. It needs
+  Windows MIDI Services on Windows 11 25H2 or later, or macOS 15 or later, and
+  the app runs without it elsewhere. A second copy of the app offers an
+  endpoint of its own, and the copies leave each other's endpoints out. What
+  the author gives that the endpoint can't declare panics as the app starts,
+  with what to change. The MIDI probe offers one.
+- `hapto-midi-devices`' `VirtualEndpoint` makes the app's own UMP endpoint
+  from an `EndpointInfo`, with its `FunctionBlock`s, each with a UI hint of
+  its own, and returns an `EndpointError` where it can't. Its input and output
+  open as a device's do, it replies to UMP Stream messages, it sends MIDI 2.0
+  alone, and every list leaves it out. `EndpointInfo::check` checks a
+  description against the specifications' limits, and `endpoint_devices`
+  finds the devices of another app's endpoint by its product instance id. On
+  macOS it is made on the main thread alone, and a call on another thread
+  returns an error that says so.
 - `hapto_midi::Poly::tracker` lends the `NoteTracker` that follows the voices'
   notes, to read. `Poly::notes` lists a note through its release, so a page's
   keyboard lit from it kept a key lit after it came up. A plugin now reads

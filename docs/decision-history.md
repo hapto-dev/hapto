@@ -3923,6 +3923,149 @@ The audit renamed `Request` and `Failure` to `PropertyRequest` and
 `non_exhaustive`, which the To confirm list notes. A slice API for Mcoded7
 stays open.
 
+### D158. The app as a MIDI 2.0 endpoint
+
+[The decision](decisions.md#d158-the-app-as-a-midi-20-endpoint)
+
+Built on 2026-12-14 for the draft pull request that offers the app as a
+virtual MIDI 2.0 endpoint. Every choice on the record's list to confirm was
+the implementer's, and no owner has confirmed one.
+
+Probes on the test guest, Windows 11 26H2 with Microsoft's API at the version
+that `scripts/run-midi-services-tests.sh` pins, settled what Windows MIDI
+Services does for a virtual device:
+
+- Microsoft's API replies to an Endpoint Discovery with the endpoint's info,
+  its identity, its name, its product instance id and a Stream Configuration
+  Notification, and to a Function Block Discovery for a block that the device
+  has with its info and name. It keeps both from the device side's handler,
+  and the service sends both itself when the device side opens. A
+  Stream Configuration Request, a discovery of a missing block, notes and
+  MIDI-CI pass to the handler, and nothing replies to the request unless the
+  app does.
+- The device side hears the Stream Configuration Notification that it sends.
+- Every app on the client side hears every reply, the service's included.
+- The service refuses a product instance id with a dot or a space, and a
+  second device with an id that one has. After such a refusal, every virtual
+  device that the process makes fails, and a later one is made but its device
+  side doesn't open. A new process makes devices again. A refusal right after
+  a restart of the service, by contrast, leaves the process able to make the
+  next one.
+- The client side's id holds the product instance id after `midiu_apppub_`,
+  and WinMM keys the MIDI 1.0 ports that the service makes for it by the same
+  id.
+
+Building it found that the endpoint couldn't say that the service had removed
+it until the app had seen it listed, so a new endpoint waits up to two seconds
+for the list to hold its client side.
+
+CI's first full run on macOS 15 had CoreMIDI refuse the endpoint in each of
+its five unit tests, and the error didn't say which step refused it. The
+error now names the step and carries CoreMIDI's reason, a choice to confirm,
+and a test binary without libtest's harness makes the endpoint on the main
+thread, as Apple asks, to tell whether libtest's threads are the cause.
+
+On a Mac with macOS 26.3 every test passed, on libtest's threads too, and
+releasing an endpoint that was on removed it from other apps' lists without
+the call that turns it off, which the app still makes. CI's next run on macOS
+15 gave the reason: CoreMIDI refused to register the function blocks on a
+test's thread and gave no error with it. So on macOS the endpoint is made on
+the main thread alone, as Apple asks, and a call on another thread returns a
+refusal that says so. Every test that makes an endpoint on CoreMIDI moved into
+the test binary, which runs them on the main thread, and the library's tests
+of the endpoint make none.
+
+The run after that showed that macOS 15 makes the endpoint on the main thread
+with no block but still fails to register two blocks there, with no error, so
+the thread wasn't the cause. The test binary now tries variants of the blocks
+and of their registration before any test, and prints how each went.
+
+On macOS 15 every static variant was registered although the call said it
+failed without an error: the endpoint held exactly its blocks, and CoreMIDI's
+manager listed them once the endpoint was on, each with direction 0. So a
+registration that fails without an error now counts as done when the
+endpoint holds exactly the registered blocks, a choice to confirm, and the
+manager test accepts direction 0 on macOS 15 alone. The variants moved into
+an ignored test.
+
+With that, macOS 15 made the endpoint and passed every test but the two that
+wait for it to go after it drops: it stayed in other apps' lists and in the
+manager. The check of the held blocks, which only macOS 15 runs, had read a
+block's `UMPEndpoint` with no autorelease pool on the main thread. So the
+endpoint is now made, checked, turned off and released inside pools, and
+those two tests say what is left of it if it stays.
+
+The pools didn't change it. Turning the endpoint off returned no error, and
+its source and destination stayed CoreMIDI's objects, listed by name, and in
+the manager. So the app now also disposes them when the endpoint drops, and
+on macOS 15 alone the two tests accept an endpoint that stays, with a line
+that says what is left. It stays at most until the app quits, and on macOS
+the app never makes its endpoint again.
+
+The dispose removed the source and destination on macOS 15, and only the
+manager's list kept the endpoint. In the same run, CoreMIDI refused to
+register the blocks of the next test's endpoint with `kMIDINotPermitted`,
+just after the one before had dropped. So the registration and the call that
+turns the endpoint on are now tried again after that refusal alone, for 2 s
+at most.
+
+An audit of the pull request by four reviewers, on the specifications,
+Windows, macOS, and the app and its docs, found these, each fixed unless it
+says otherwise:
+
+- The specifications. A name with a NUL put a zero in a Start packet, an
+  empty block name gave different replies on the two systems, and a MIDI-CI
+  version with reserved bits passed the check. An endpoint name of 92 to 98
+  bytes left the app's default block's name too long, so no endpoint was
+  made. The output on the endpoint passed the plugin's MIDI 1.0, JR
+  Timestamps and UMP Stream messages as they came, against what the
+  endpoint declares. A block's hint copied its direction, so a receiver that
+  replies to MIDI-CI showed as both. An author's block could declare MIDI-CI
+  where no responder replies, and an identity of the author's differed from
+  the one that MIDI-CI's Reply to Discovery declares. Windows declared no
+  block count, so a discovery of every block before any endpoint discovery
+  got none. The record said that the blocks on macOS declare no MIDI-CI
+  version, where only the manager's do. Two findings are Open: no Function
+  Block notification follows a new MUID, and an Inquiry: Endpoint
+  Information gets a NAK (D24).
+- Windows, on the test guest. The service keeps the first 32 characters of a
+  product instance id, in lower case, where the backend matched the whole id,
+  so an id over 32 characters left the endpoint in the app's own lists and
+  never gone after a restart. Copies' ids collided after the cut, so the
+  service refused one and the process made no more devices. A gone
+  endpoint's id hid another app's later endpoint with that id. A device
+  whose device side never opened kept its id while the app tried it again,
+  and its replies held the connection. A refused device side said that it
+  wasn't there.
+- macOS, on the Mac. A device was found by numbering CoreMIDI's whole list,
+  where the app's list leaves its own sides out, so a second copy's port
+  named as the endpoint opened as the endpoint's own side. What the endpoint
+  sent carried a timestamp of 0. A refused endpoint left its sides, the
+  replies waited for the endpoint to be on, a refusal for now could cost 4 s
+  in one `new`, an endpoint with no block wasn't static in CoreMIDI, and
+  objc2's private error domain told a failure without an error. Two findings
+  are Open: CoreMIDI's translation of MIDI 1.0, and the manager's block ids
+  from 1, which the manager's test now checks.
+- The app. Two copies read each other's endpoints, so notes looped between
+  them. A renamed device's name never reached the filters until a device
+  came or went. Every refusal was tried for ever, freezing the window at
+  each try of one that lasted. An author's mistakes printed a line where the
+  style guide asks for a panic. The offer's waits, lines and stops had no
+  test that a change to them failed.
+
+The first fix for two copies on macOS read CoreMIDI's manager of UMP
+endpoints, which passed in one process. On the Mac a second copy still took
+the first's id and opened its endpoint, because the manager listed the other
+process's endpoint about a quarter of a second late. So the endpoint tags
+its sides with its id, in a property of hapto's own that another process
+reads at once, and a test runs the test binary again as that other process.
+
+On 15 Dec Microsoft said on the pull request that its fix for the refusal of a
+second device with a taken id (microsoft/MIDI#1292) refuses that device alone
+and leaves the process able to make more. It reaches Windows 11 25H2 and later
+through Windows Update in the first quarter of 2027, and can take up to 45
+days after the update to be turned on.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)

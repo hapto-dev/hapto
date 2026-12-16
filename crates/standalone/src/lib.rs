@@ -3,7 +3,9 @@
 //! [`main`] runs any [`Plugin`] standalone, with its editor in a window and
 //! its output on the system's audio output. Its inputs get silence unless
 //! the command line gives a test signal. A plugin that takes or sends MIDI
-//! reaches the computer's MIDI devices, as [`App`] sets them in code.
+//! reaches the computer's MIDI devices, as [`App`] sets them in code, and
+//! with [`App::with_endpoint`] it offers other apps, such as a DAW, a MIDI
+//! 2.0 endpoint of its own.
 //!
 //! A plugin crate gives it a binary behind a `standalone` feature, so that
 //! the plugin's module never links it:
@@ -58,6 +60,7 @@ mod block;
 mod dev_host;
 #[cfg(hapto_app)]
 mod device;
+mod endpoint;
 #[cfg(hapto_keyboard)]
 mod keyboard;
 #[cfg(hapto_app)]
@@ -88,8 +91,9 @@ use std::marker::PhantomData;
 use std::process::ExitCode;
 
 use hapto_host::Plugin;
-pub use hapto_midi_devices::{Device, DeviceId, Direction, MidiApi};
+pub use hapto_midi_devices::{BlockDirection, Device, DeviceId, Direction, FunctionBlock, MidiApi};
 
+pub use crate::endpoint::Endpoint;
 use crate::routing::{Filters, MidiCiOutputs};
 
 /// Runs `P` standalone, as a binary's `main`, reading the command line, until
@@ -184,6 +188,9 @@ pub fn main<P: Plugin>() -> ExitCode {
 /// [`with_midi_api`](Self::with_midi_api) sets the API that the app reaches
 /// MIDI devices through, and [`with_midi_name`](Self::with_midi_name) the
 /// name that the system's MIDI tools show for the app.
+/// [`with_endpoint`](Self::with_endpoint) offers other apps a MIDI 2.0
+/// endpoint of the app's own, which the app opens as one more device that
+/// no filter decides.
 /// [`with_audio`](Self::with_audio) sets the audio system that the app plays
 /// through when its command line names none. [`main`] is
 /// `App::<P>::new().run()`.
@@ -252,6 +259,7 @@ pub struct App<P: Plugin> {
     audio: Option<String>,
     midi_api: Option<MidiApi>,
     midi_name: Option<String>,
+    endpoint: Option<Endpoint>,
     plugin: PhantomData<fn() -> P>,
 }
 
@@ -262,6 +270,7 @@ impl<P: Plugin> std::fmt::Debug for App<P> {
             .field("audio", &self.audio)
             .field("midi_api", &self.midi_api)
             .field("midi_name", &self.midi_name)
+            .field("endpoint", &self.endpoint)
             .finish_non_exhaustive()
     }
 }
@@ -284,6 +293,7 @@ impl<P: Plugin> App<P> {
             audio: None,
             midi_api: None,
             midi_name: None,
+            endpoint: None,
             plugin: PhantomData,
         }
     }
@@ -453,6 +463,99 @@ impl<P: Plugin> App<P> {
         self
     }
 
+    /// Offers other apps on the computer, such as a DAW, `endpoint`, a MIDI
+    /// 2.0 endpoint of the app's own, for a plugin that takes or sends MIDI.
+    ///
+    /// A DAW lists the endpoint as it lists a device, with its name, function
+    /// blocks, product instance id and device identity, which
+    /// [`Endpoint`] fills in from the plugin. What the DAW plays to it reaches
+    /// the plugin as a device's MIDI does, and for a plugin that replies to
+    /// MIDI-CI, the replies to what came on the endpoint go back out on it.
+    /// The plugin's own MIDI goes out on it too. The app opens the endpoint
+    /// whatever the filters say, as the author's own choice, and never calls
+    /// a filter with it. The app's own list leaves the endpoint out, so the
+    /// app never reads back what it sends there.
+    ///
+    /// The endpoint goes when the app ends. When Windows MIDI Services
+    /// restarts and removes it, the app makes it again. Where it can't be
+    /// made, a line says why and the app runs without it:
+    ///
+    /// - On Windows, the app makes it through Windows MIDI Services, which
+    ///   needs Windows 11 25H2 or later and the service's API, as
+    ///   [`with_midi_api`](Self::with_midi_api) says. It works whichever API
+    ///   the app's devices are read through, and the service also makes MIDI
+    ///   1.0 ports for it, which apps on WinMM open.
+    /// - On macOS, it needs macOS 15 or later.
+    /// - Linux has none yet.
+    ///
+    /// The dev host, `--host`, offers no endpoint.
+    ///
+    /// # Panics
+    ///
+    /// [`run`](Self::run) panics, with what to change, for a plugin that
+    /// takes and sends no MIDI, and when what `endpoint` gives can't be
+    /// declared, as [`Endpoint`] lists.
+    ///
+    /// # Examples
+    ///
+    /// A plugin crate's `src/bin/standalone.rs`, which offers the plugin to
+    /// a DAW as a MIDI 2.0 device, and opens none of the computer's own:
+    ///
+    /// ```no_run
+    /// # use hapto_host::layout::StereoOut;
+    /// # use hapto_host::{
+    /// #     AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    /// # };
+    /// # use hapto_params::{Declarer, Params};
+    /// # #[derive(Clone)]
+    /// # struct NoParams;
+    /// # impl Params for NoParams {
+    /// #     fn declare(_: &mut Declarer) -> Self {
+    /// #         NoParams
+    /// #     }
+    /// # }
+    /// # struct Silent;
+    /// # impl Processor for Silent {
+    /// #     type Layout = StereoOut;
+    /// #     fn process(&mut self, _: Block<'_, StereoOut>) -> Status {
+    /// #         Status::Continue
+    /// #     }
+    /// # }
+    /// # struct MyPlugin;
+    /// # impl Plugin for MyPlugin {
+    /// #     const INFO: PluginInfo = PluginInfo {
+    /// #         name: "My Plugin", vendor: "Me", url: "", email: "", description: "",
+    /// #         version: "0.1.0", id: "com.example.my-plugin", vst3_class_id: [0; 16],
+    /// #         au_codes: AuCodes { subtype: *b"mypl", manufacturer: *b"Exmp" },
+    /// #         category: Category::Instrument, features: &[], layouts: &[],
+    /// #         midi_input: true, midi_output: false, midi_groups: 1,
+    /// #         note_controllers: &[],
+    /// #         registered_controllers: &[],
+    /// #     };
+    /// #     type Params = NoParams;
+    /// #     type Processor = Silent;
+    /// #     fn new(_: NoParams, _: Parts) -> Self {
+    /// #         MyPlugin
+    /// #     }
+    /// #     fn activate(&mut self, _: &ProcessSetup) -> Silent {
+    /// #         Silent
+    /// #     }
+    /// # }
+    /// use hapto_standalone::{App, Endpoint};
+    ///
+    /// fn main() -> std::process::ExitCode {
+    ///     App::<MyPlugin>::new()
+    ///         .with_midi_inputs(|_| false)
+    ///         .with_endpoint(Endpoint::new())
+    ///         .run()
+    /// }
+    /// ```
+    #[must_use]
+    pub fn with_endpoint(mut self, endpoint: Endpoint) -> Self {
+        self.endpoint = Some(endpoint);
+        self
+    }
+
     /// Reads the command line and runs the app until its window closes.
     ///
     /// Returns the exit code, which is failure, with the reason printed, if
@@ -484,13 +587,35 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
     // name stays.
     let name = app.midi_name.as_deref().unwrap_or(P::INFO.name);
     let _ = hapto_midi_devices::set_app_name(name);
+    if app.endpoint.is_some() {
+        assert!(
+            P::INFO.midi_input || P::INFO.midi_output,
+            "{}: App::with_endpoint offers a MIDI 2.0 endpoint for a plugin that takes or sends \
+             MIDI, and this one does neither; remove the call, or set PluginInfo::midi_input or \
+             midi_output",
+            P::INFO.name
+        );
+        if options.host {
+            eprintln!(
+                "{}: the dev host offers no MIDI 2.0 endpoint, but the app without --host does",
+                P::INFO.name
+            );
+        }
+    }
     if options.host {
         #[cfg(hapto_dev_host)]
         return dev_host::run::<P>(&options, &app.filters, app.midi_api);
         #[cfg(not(hapto_dev_host))]
         anyhow::bail!("--host needs hapto-standalone's dev-host feature");
     }
-    app::run::<P>(&options, app.filters, app.midi_ci_outputs, app.midi_api)
+    let midi = app::MidiSetup {
+        filters: app.filters,
+        ci_outputs: app.midi_ci_outputs,
+        api: app.midi_api,
+        endpoint: app.endpoint,
+        name: name.to_owned(),
+    };
+    app::run::<P>(&options, midi)
 }
 
 #[cfg(not(hapto_app))]

@@ -4,7 +4,6 @@
 use super::connections;
 use super::detect::detect;
 use super::endpoints::Place;
-use super::watch;
 use crate::error::OpenError;
 use crate::id::{Device, DeviceId};
 use crate::ring::Producer;
@@ -28,7 +27,7 @@ impl Input {
         device: &Device,
         producer: Producer,
     ) -> Result<Input, (OpenError, Option<Producer>)> {
-        let (Ok(detected), Some(place)) = (detect(), watch::place(device.id())) else {
+        let (Ok(detected), Some(place)) = (detect(), super::place(device.id())) else {
             return Err((OpenError::Gone, Some(producer)));
         };
         let reading = connections::attach(detected, &place, producer)?;
@@ -40,10 +39,11 @@ impl Input {
     }
 
     /// Returns whether the device left while open. It has if the list no
-    /// longer holds it, or if its endpoint went and came back, which ended
-    /// the connection that it was open on.
+    /// longer holds it, if its endpoint went and came back, which ended the
+    /// connection that it was open on, or if the app's own endpoint that it
+    /// reads has gone.
     pub(crate) fn has_left(&self) -> bool {
-        !watch::holds(&self.device, &self.place)
+        !super::holds(&self.device, &self.place)
     }
 
     /// Closes the device and returns its ring's producer.

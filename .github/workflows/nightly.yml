@@ -253,6 +253,8 @@ jobs:
       - name: Test (release)
         if: runner.os != 'Linux'
         run: cargo test --workspace --all-features --release --locked
+        env:
+          HAPTO_UMP_ENDPOINTS: ${{ runner.os == 'macOS' && '1' || '' }}
       # The ALSA backend's sequencer tests need a VM, which the linux lane
       # runs them in, in debug.
       - name: Test (release)

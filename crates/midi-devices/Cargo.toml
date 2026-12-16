@@ -14,6 +14,9 @@ publish.workspace = true
 
 [dependencies]
 hapto-ump.workspace = true
+# The identity that the app's own endpoint declares, which MIDI-CI's Discovery
+# carries too.
+hapto-ci.workspace = true
 
 # The WinMM backend's MIDI 1.0 devices, the notification that the list
 # changed, and the thread that returns SysEx buffers. The checks that choose
@@ -43,18 +46,50 @@ libc.workspace = true
 
 # The CoreMIDI backend: the app's client, its ports and the system's
 # endpoints, the blocks that CoreMIDI calls with what a device sends, and
-# the semaphore that wakes an output's thread.
+# the semaphore that wakes an output's thread. The app's own UMP endpoint
+# and its function blocks are Objective-C classes of macOS 15, which objc2
+# and Foundation's strings and arrays reach.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace = true
 dispatch2.workspace = true
+objc2.workspace = true
 objc2-core-foundation = { workspace = true, features = ["CFRunLoop", "CFString"] }
-objc2-core-midi = { workspace = true, features = ["MIDIServices", "block2", "objc2", "objc2-core-foundation"] }
+objc2-core-midi = { workspace = true, features = [
+    "MIDIMessages",
+    "MIDIServices",
+    "MIDIUMPCI",
+    "MIDIUMPEndpoint",
+    "MIDIUMPEndpointManager",
+    "MIDIUMPFunctionBlock",
+    "MIDIUMPMutableEndpoint",
+    "MIDIUMPMutableFunctionBlock",
+    "block2",
+    "objc2",
+    "objc2-core-foundation",
+    "objc2-foundation",
+] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSError", "NSString"] }
 
 [target.'cfg(loom)'.dependencies]
 loom.workspace = true
 
 [dev-dependencies]
 hapto-testkit.workspace = true
+# The tests of the app's own endpoint, which run on the main thread.
+libtest-mimic.workspace = true
+
+# What CoreMIDI lists to other apps, which the tests of the app's own endpoint
+# read, and the main thread's run loop, which they run while they wait.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-foundation = { workspace = true, features = ["CFDate", "CFRunLoop"] }
+objc2-core-midi = { workspace = true, features = ["MIDIUMPEndpointManager"] }
+
+# The app's own endpoint, which CoreMIDI makes on the main thread alone, while
+# libtest runs each test on a thread of its own, so these tests run without
+# the harness.
+[[test]]
+name = "own_endpoint"
+harness = false
 
 [lints]
 workspace = true

@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use hapto_ump::{Bytes, Downgrade, Event, MessageType};
+use hapto_ump::{Bytes, Downgrade, Event, EventList, MessageType, Upgrade};
 
 use super::sysex::OutgoingSysex;
 use crate::Instant;
@@ -29,6 +29,19 @@ pub(crate) enum Takes {
     Midi1Packets,
     /// MIDI 2.0 packets, as they came.
     Midi2,
+    /// MIDI 2.0 packets for a device that declares the MIDI 2.0 Protocol
+    /// alone and no jitter-reduction timestamps, as the app's own endpoint
+    /// does. A MIDI 1.0 channel voice message is upgraded to MIDI 2.0, and a
+    /// utility message, such as a JR Timestamp, and a UMP Stream message,
+    /// which the endpoint replies to itself, are dropped and counted.
+    #[cfg_attr(
+        not(any(windows, target_os = "macos", test)),
+        expect(
+            dead_code,
+            reason = "only Windows and macOS make the app's own endpoint"
+        )
+    )]
+    Midi2Only,
 }
 
 /// What an output's thread sends with: its device, as the system reaches
@@ -71,6 +84,9 @@ impl<S: ByteSink> Sink for S {
     }
 }
 
+/// The most messages that one MIDI 1.0 message becomes in an upgrade.
+const UPGRADED: usize = 4;
+
 /// What an output's thread does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Next {
@@ -88,16 +104,23 @@ pub(crate) struct Feed {
     /// What the device holds down of what the output sent it.
     held: Held,
     sysex: OutgoingSysex,
+    /// The upgrade of MIDI 1.0 for [`Takes::Midi2Only`], and the room for
+    /// what one message becomes, both allocated once.
+    upgrade: Upgrade,
+    upgraded: EventList,
 }
 
 impl Feed {
     /// Returns a feed that has sent nothing, for a device that takes `takes`,
-    /// with the room of a SysEx allocated, on the output's thread.
+    /// with the room of a SysEx and of an upgrade allocated, on the output's
+    /// thread.
     pub(crate) fn new(takes: Takes) -> Feed {
         Feed {
             takes,
             held: Held::new(),
             sysex: OutgoingSysex::new(),
+            upgrade: Upgrade::new(),
+            upgraded: EventList::with_capacity(UPGRADED),
         }
     }
 
@@ -154,7 +177,7 @@ impl Feed {
         self.held.release(usize::MAX, |ending| {
             let words = match takes {
                 Takes::Midi1 | Takes::Midi1Packets => ending.midi1(),
-                Takes::Midi2 => ending.midi2(),
+                Takes::Midi2 | Takes::Midi2Only => ending.midi2(),
             };
             if !sink.packet(words) {
                 ring.count_dropped();
@@ -173,13 +196,32 @@ impl Feed {
                 ring.count_untranslated(untranslated);
             }
             Takes::Midi2 => self.pass(event, ring, sink),
+            Takes::Midi2Only => {
+                let kind = event.message_type();
+                if kind == MessageType::UTILITY || kind == MessageType::STREAM {
+                    ring.count_dropped();
+                    return;
+                }
+                // The list is taken out while its packets go, and an empty
+                // list allocates nothing.
+                let mut upgraded =
+                    std::mem::replace(&mut self.upgraded, EventList::with_capacity(0));
+                upgraded.clear();
+                self.upgrade.event(&event, &mut upgraded);
+                for packet in upgraded.as_slice() {
+                    self.pass(*packet, ring, sink);
+                }
+                self.upgraded = upgraded;
+            }
         }
     }
 
     /// Sends `packet`, or the SysEx that it ends once it is whole, and keeps
     /// what it holds down.
     fn pass(&mut self, packet: Event, ring: &Consumer, sink: &mut impl Sink) {
-        let Feed { takes, held, sysex } = self;
+        let Feed {
+            takes, held, sysex, ..
+        } = self;
         if sysex.join(&packet, ring) && !sink.sysex(packet.group(), &mut sysex.bytes) {
             ring.count_dropped();
         }
@@ -191,7 +233,7 @@ impl Feed {
         if sink.packet(packet.words) {
             held.read(match takes {
                 Takes::Midi1 => on_group_1(packet.words),
-                Takes::Midi1Packets | Takes::Midi2 => packet.words,
+                Takes::Midi1Packets | Takes::Midi2 | Takes::Midi2Only => packet.words,
             });
         } else {
             ring.count_dropped();

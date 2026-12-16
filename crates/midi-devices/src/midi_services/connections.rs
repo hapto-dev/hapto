@@ -13,6 +13,10 @@
 //! endpoint comes. So the connection of an endpoint that went is never used
 //! for the endpoint that came back, and it closes when the last input or
 //! output on it closes.
+//!
+//! One of the app's own endpoints holds its device side's connection open
+//! too, as an output holds its share, and the handler of that connection
+//! replies to the UMP Stream messages that reach it.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -23,12 +27,15 @@ use windows_core::{EventRevoker, GUID, Interface};
 
 use super::bindings::{
     IMidiEndpointConnectionSource, IMidiMessageReceivedEventSource, MidiEndpointConnection,
-    MidiMessageReceivedEventArgs, MidiSession,
+    MidiMessageProcessingPluginAddResult, MidiMessageReceivedEventArgs, MidiSession,
+    MidiVirtualDevice,
 };
 use super::detect::Detected;
 use super::endpoints::{Place, Route};
+use super::own::Answers;
 use super::{guarded, time, watch};
 use crate::app_name::app_name;
+use crate::endpoint::stream::is_stream;
 use crate::error::OpenError;
 use crate::ring::Producer;
 
@@ -60,8 +67,10 @@ struct Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        // This waits for a handler that is running to return, and the
-        // handler takes only the readings' lock, which no caller holds here.
+        // This waits for a handler that is running to return. The handler
+        // takes the readings' lock and, on an own endpoint's device side,
+        // the lock of its replies' connection, and no caller holds either
+        // here.
         self.session.DisconnectEndpointConnection(self.id);
     }
 }
@@ -99,7 +108,7 @@ pub(super) fn attach(
             // The reading is in place before the connection opens, because
             // messages can come as soon as it does.
             let readings = Arc::new(Mutex::new(vec![reading]));
-            match connect(session, detected, &place.endpoint, &readings) {
+            match connect(session, detected, &place.endpoint, &readings, &Own::No) {
                 Ok(connection) => {
                     entry.insert(connection);
                 }
@@ -150,6 +159,7 @@ impl Share {
                 detected,
                 &place.endpoint,
                 &Arc::default(),
+                &Own::No,
             )?),
         };
         connection.outputs = connection.outputs.saturating_add(1);
@@ -179,6 +189,49 @@ impl Drop for Share {
     }
 }
 
+/// Opens the device side of one of the app's own endpoints, at `place`, with
+/// `device` on the connection and `answers` replying to what reaches its
+/// handler, and returns a share that holds the connection open until it
+/// drops.
+pub(super) fn host(
+    detected: Detected,
+    place: &Place,
+    device: &MidiVirtualDevice,
+    answers: Arc<Answers>,
+) -> Result<Share, OpenError> {
+    let mut connections = connections();
+    let Connections { session, open } = &mut *connections;
+    let Entry::Vacant(entry) = open.entry(place.arrival) else {
+        return Err(OpenError::Refused);
+    };
+    let own = Own::Endpoint { device, answers };
+    let readings = Arc::default();
+    let connection = entry.insert(connect(
+        session,
+        detected,
+        &place.endpoint,
+        &readings,
+        &own,
+    )?);
+    connection.outputs = 1;
+    Ok(Share {
+        arrival: place.arrival,
+        handle: connection.handle.clone(),
+    })
+}
+
+/// Whether a connection is the device side of one of the app's own
+/// endpoints, with what that side needs.
+enum Own<'a> {
+    No,
+    Endpoint {
+        /// The virtual device, which Microsoft's API calls with each message
+        /// before the handler.
+        device: &'a MidiVirtualDevice,
+        answers: Arc<Answers>,
+    },
+}
+
 fn connections() -> MutexGuard<'static, Connections> {
     CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -191,31 +244,41 @@ fn lock(readings: &Mutex<Vec<Reading>>) -> MutexGuard<'_, Vec<Reading>> {
 /// the app's session, which opens first if it isn't open.
 ///
 /// A session that the service has forgotten, as it does when it restarts,
-/// has every connection refused. So a refusal in an older session, of an
-/// endpoint that is still listed, is tried once more in a new session.
+/// has every connection refused. So a refusal in an older session is tried
+/// once more in a new session, for an endpoint that is still listed and for
+/// an own endpoint's device side, which no list holds.
 fn connect(
     session: &mut Option<MidiSession>,
     detected: Detected,
     endpoint: &str,
     readings: &Arc<Mutex<Vec<Reading>>>,
+    own: &Own<'_>,
 ) -> Result<Connection, OpenError> {
     let older = session.is_some();
-    let mut opened = open(session, detected, endpoint, readings);
-    if opened.is_none() && older && watch::is_multi_client(endpoint).is_some() {
+    let mut opened = open(session, detected, endpoint, readings, own);
+    let there = matches!(own, Own::Endpoint { .. }) || watch::is_multi_client(endpoint).is_some();
+    if opened.is_none() && older && there {
         *session = None;
-        opened = open(session, detected, endpoint, readings);
+        opened = open(session, detected, endpoint, readings, own);
     }
-    opened.ok_or_else(|| refusal(endpoint))
+    opened.ok_or_else(|| match own {
+        // No list holds an own endpoint's device side, so the service
+        // refused it.
+        Own::Endpoint { .. } => OpenError::Refused,
+        Own::No => refusal(endpoint),
+    })
 }
 
 /// Opens a connection to `endpoint` in `session`, which opens first if it
 /// isn't open, with its handler reading into `readings`, or returns `None` if
-/// the service refuses either.
+/// the service refuses either. An own endpoint's device side has its device
+/// on the connection, and its handler replies to UMP Stream messages.
 fn open(
     session: &mut Option<MidiSession>,
     detected: Detected,
     endpoint: &str,
     readings: &Arc<Mutex<Vec<Reading>>>,
+    own: &Own<'_>,
 ) -> Option<Connection> {
     let session = match session {
         Some(session) => session.clone(),
@@ -235,20 +298,40 @@ fn open(
         outputs: 0,
     };
     // From here, a failure drops the connection, which disconnects it.
+    let answers = match own {
+        Own::No => None,
+        Own::Endpoint { device, answers } => {
+            let added = connection.handle.AddMessageProcessingPlugin(*device);
+            if added != MidiMessageProcessingPluginAddResult::Succeeded {
+                return None;
+            }
+            answers.open(&connection.handle);
+            Some(Arc::clone(answers))
+        }
+    };
     let handler = Arc::clone(readings);
+    let replies = answers.clone();
     // Nothing removes the handler. Once the connection is disconnected, the
     // API stops the thread that calls it.
-    source
+    let registered = source
         .MessageReceived(move |_, args| {
             guarded(|| {
                 if let Some(args) = args.as_ref() {
-                    deliver(detected, &handler, args);
+                    deliver(detected, &handler, replies.as_deref(), args);
                 }
             });
         })
         .map(EventRevoker::into_token)
-        .ok()?;
-    connection.handle.Open().then_some(connection)
+        .is_ok();
+    if registered && connection.handle.Open() {
+        return Some(connection);
+    }
+    // The replies hold the connection, so they let go of it here, or the
+    // two would hold each other.
+    if let Some(answers) = answers {
+        answers.close();
+    }
+    None
 }
 
 /// Returns why the service refused a connection to `endpoint`: the endpoint
@@ -263,16 +346,23 @@ fn refusal(endpoint: &str) -> OpenError {
 }
 
 /// Copies the message in `args` into the ring of each input in `readings`
-/// that it reaches, at the service's timestamp.
+/// that it reaches, at the service's timestamp. On an own endpoint's device
+/// side, `answers` replies to a UMP Stream message first.
 ///
 /// Thread: the API's. Allocates nothing.
 fn deliver(
     detected: Detected,
     readings: &Mutex<Vec<Reading>>,
+    answers: Option<&Answers>,
     args: &MidiMessageReceivedEventArgs,
 ) {
     let mut words = [0; 4];
     args.FillWordArray(0, &mut words);
+    if let Some(answers) = answers
+        && is_stream(words[0])
+    {
+        answers.answer(words);
+    }
     let at = time::instant(detected, args.Timestamp());
     for reading in lock(readings).iter_mut() {
         if let Some(words) = reading.route.pass(words) {

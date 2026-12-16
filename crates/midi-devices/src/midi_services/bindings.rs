@@ -248,9 +248,191 @@ windows_core::imp::define_winrt_interface!(
     IMidiDeclaredDeviceIdentity_Vtbl,
     0x8087b303_0519_c0de_31d1_dd0040011000
 );
+impl IMidiDeclaredDeviceIdentity {
+    pub fn IsReadOnly(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).IsReadOnly)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SystemExclusiveId(&self) -> windows_core::Array<u8> {
+        unsafe {
+            let mut result__ = core::ptr::null_mut();
+            let mut result_size__ = 0;
+            let hresult__ = (windows_core::Interface::vtable(self).SystemExclusiveId)(
+                windows_core::Interface::as_raw(self),
+                &mut result_size__,
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            windows_core::Array::<u8>::from_raw_parts(result__.cast(), result_size__)
+        }
+    }
+    pub fn SetSystemExclusiveId(&self, byte1: u8, byte2: u8, byte3: u8) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetSystemExclusiveId)(
+                windows_core::Interface::as_raw(self),
+                byte1,
+                byte2,
+                byte3,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn DeviceFamilyLsb(&self) -> u8 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).DeviceFamilyLsb)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn DeviceFamilyMsb(&self) -> u8 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).DeviceFamilyMsb)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SetDeviceFamily(&self, devicefamilylsb: u8, devicefamilymsb: u8) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetDeviceFamily)(
+                windows_core::Interface::as_raw(self),
+                devicefamilylsb,
+                devicefamilymsb,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn DeviceFamilyModelNumberLsb(&self) -> u8 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).DeviceFamilyModelNumberLsb)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn DeviceFamilyModelNumberMsb(&self) -> u8 {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).DeviceFamilyModelNumberMsb)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn SetDeviceFamilyModelNumber(
+        &self,
+        devicefamilymodelnumberlsb: u8,
+        devicefamilymodelnumbermsb: u8,
+    ) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetDeviceFamilyModelNumber)(
+                windows_core::Interface::as_raw(self),
+                devicefamilymodelnumberlsb,
+                devicefamilymodelnumbermsb,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+    pub fn SoftwareRevisionLevel(&self) -> windows_core::Array<u8> {
+        unsafe {
+            let mut result__ = core::ptr::null_mut();
+            let mut result_size__ = 0;
+            let hresult__ = (windows_core::Interface::vtable(self).SoftwareRevisionLevel)(
+                windows_core::Interface::as_raw(self),
+                &mut result_size__,
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            windows_core::Array::<u8>::from_raw_parts(result__.cast(), result_size__)
+        }
+    }
+    pub fn SetSoftwareRevisionLevel(&self, byte1: u8, byte2: u8, byte3: u8, byte4: u8) {
+        unsafe {
+            let hresult__ = (windows_core::Interface::vtable(self).SetSoftwareRevisionLevel)(
+                windows_core::Interface::as_raw(self),
+                byte1,
+                byte2,
+                byte3,
+                byte4,
+            );
+            debug_assert!(hresult__.0 == 0);
+        }
+    }
+}
 #[repr(C)]
 pub struct IMidiDeclaredDeviceIdentity_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
+    pub IsReadOnly:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub SystemExclusiveId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut u32,
+        *mut *mut u8,
+    ) -> windows_core::HRESULT,
+    pub SetSystemExclusiveId:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u8, u8, u8) -> windows_core::HRESULT,
+    pub DeviceFamilyLsb:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u8) -> windows_core::HRESULT,
+    pub DeviceFamilyMsb:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u8) -> windows_core::HRESULT,
+    pub SetDeviceFamily:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u8, u8) -> windows_core::HRESULT,
+    pub DeviceFamilyModelNumberLsb:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u8) -> windows_core::HRESULT,
+    pub DeviceFamilyModelNumberMsb:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u8) -> windows_core::HRESULT,
+    pub SetDeviceFamilyModelNumber:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u8, u8) -> windows_core::HRESULT,
+    pub SoftwareRevisionLevel: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut u32,
+        *mut *mut u8,
+    ) -> windows_core::HRESULT,
+    pub SetSoftwareRevisionLevel:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u8, u8, u8, u8) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiDeclaredDeviceIdentityFactory,
+    IMidiDeclaredDeviceIdentityFactory_Vtbl,
+    0x8087b303_0519_c0de_31d1_ff0040011000
+);
+#[repr(C)]
+pub struct IMidiDeclaredDeviceIdentityFactory_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub CreateInstance: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u8,
+        u8,
+        u8,
+        u8,
+        u8,
+        u8,
+        u8,
+        u8,
+        u8,
+        u8,
+        u8,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
 }
 windows_core::imp::define_winrt_interface!(
     IMidiDeclaredEndpointInfo,
@@ -7097,6 +7279,68 @@ windows_core::imp::interface_hierarchy!(
     windows_core::IUnknown,
     windows_core::IInspectable
 );
+impl MidiDeclaredDeviceIdentity {
+    pub fn new() -> windows_core::Result<Self> {
+        Self::IActivationFactory(|f| f.ActivateInstance::<Self>())
+    }
+    fn IActivationFactory<
+        R,
+        F: FnOnce(&windows_core::imp::IGenericFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            MidiDeclaredDeviceIdentity,
+            windows_core::imp::IGenericFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    pub fn CreateInstance(
+        sysexidbyte1: u8,
+        sysexidbyte2: u8,
+        sysexidbyte3: u8,
+        devicefamilylsb: u8,
+        devicefamilymsb: u8,
+        devicefamilymodelnumberlsb: u8,
+        devicefamilymodelnumbermsb: u8,
+        softwarerevisionlevelbyte1: u8,
+        softwarerevisionlevelbyte2: u8,
+        softwarerevisionlevelbyte3: u8,
+        softwarerevisionlevelbyte4: u8,
+    ) -> windows_core::Result<Self> {
+        Self::IMidiDeclaredDeviceIdentityFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateInstance)(
+                windows_core::Interface::as_raw(this),
+                sysexidbyte1,
+                sysexidbyte2,
+                sysexidbyte3,
+                devicefamilylsb,
+                devicefamilymsb,
+                devicefamilymodelnumberlsb,
+                devicefamilymodelnumbermsb,
+                softwarerevisionlevelbyte1,
+                softwarerevisionlevelbyte2,
+                softwarerevisionlevelbyte3,
+                softwarerevisionlevelbyte4,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        })
+    }
+    fn IMidiDeclaredDeviceIdentityFactory<
+        R,
+        F: FnOnce(&IMidiDeclaredDeviceIdentityFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            MidiDeclaredDeviceIdentity,
+            IMidiDeclaredDeviceIdentityFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
 impl windows_core::RuntimeType for MidiDeclaredDeviceIdentity {
     const SIGNATURE: windows_core::imp::ConstBuffer =
         windows_core::imp::ConstBuffer::for_class::<Self, IMidiDeclaredDeviceIdentity>();

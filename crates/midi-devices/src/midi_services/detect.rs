@@ -13,13 +13,12 @@ use windows::core::{PCWSTR, w};
 use super::bindings::{
     IMidiApiStatics, MidiApi as ServiceApi, MidiApiMode, MidiClock,
     MidiEndpointDeviceInformationFilters, MidiEndpointDeviceWatcher, MidiLegacyPortDeviceWatcher,
-    MidiSession,
+    MidiSession, MidiVirtualDevice, MidiVirtualDeviceCreationConfig, MidiVirtualDeviceManager,
 };
 #[cfg(test)]
 use super::bindings::{
     IMidiApiStatics2, MidiLoopbackCreationConfig, MidiLoopbackEndpointDefinition,
-    MidiLoopbackManager, MidiLoopbackRemovalConfig, MidiVirtualDevice,
-    MidiVirtualDeviceCreationConfig, MidiVirtualDeviceManager,
+    MidiLoopbackManager, MidiLoopbackRemovalConfig,
 };
 use crate::ApiError;
 
@@ -133,12 +132,26 @@ impl Detected {
     /// Makes a virtual device from `config`, or returns `None` if the service
     /// refuses it. The device lasts while a connection to its own side is
     /// open.
-    #[cfg(test)]
+    ///
+    /// The service refuses a device whose product instance id another has,
+    /// and every device that the process makes after that refusal fails too.
     pub(crate) fn create_virtual_device(
         self,
         config: &MidiVirtualDeviceCreationConfig,
     ) -> Option<MidiVirtualDevice> {
         MidiVirtualDeviceManager::CreateVirtualDevice(config)
+    }
+
+    /// Returns whether the service has its transport for virtual devices,
+    /// which makes the app's own endpoints.
+    pub(crate) fn makes_virtual_devices(self) -> bool {
+        MidiVirtualDeviceManager::IsTransportAvailable()
+    }
+
+    /// Returns the id of `device`'s client side, which other apps list, or
+    /// an empty string while the service hasn't made it.
+    pub(crate) fn client_side_of(self, device: &MidiVirtualDevice) -> String {
+        MidiVirtualDeviceManager::GetAssociatedClientEndpointDeviceId(device.AssociationId())
     }
 
     /// Returns whether Windows MIDI Services is set to its Hybrid mode, in

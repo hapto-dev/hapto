@@ -14,6 +14,11 @@
 //! It sends each reply to the output that pairs with the input that its
 //! inquiry came on, if that filter passes the output ([`Routes`]). A line
 //! says where each input's replies go, or why they go nowhere.
+//!
+//! The app's own endpoint, when the author asks for one ([`Offer`]), is one
+//! more input and output that no filter decides. The app opens its input
+//! for a plugin that takes MIDI, and its output for one that sends MIDI or
+//! replies to MIDI-CI, and the two pair with each other.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,6 +31,7 @@ use hapto_midi_devices::{
 };
 
 use crate::block::Dropped;
+use crate::endpoint::{Endpoint, Offer, RESEARCH};
 use crate::routes::{self, Pair, RepliesSaid, Routes};
 use crate::routing::{Filters, MidiCiOutputs, plan};
 
@@ -49,6 +55,11 @@ const LEFT_WAIT: Duration = Duration::from_secs(5);
 /// again, such as one that another app held and has let go of.
 const RETRY: Duration = Duration::from_secs(1);
 
+/// How often the app reads the system's list again while it offers an
+/// endpoint, because CoreMIDI may list another copy's endpoint a moment
+/// after its source and destination.
+const REFRESH: Duration = Duration::from_secs(1);
+
 /// How often the app looks at what its MIDI dropped, so a line says each
 /// kind at most once in this time and not once a block.
 const DROPS_LOOK: Duration = Duration::from_secs(1);
@@ -57,6 +68,17 @@ const DROPS_LOOK: Duration = Duration::from_secs(1);
 #[derive(Debug)]
 pub(crate) struct Midi {
     devices: Devices,
+    /// The app's own endpoint, if the author asked for one.
+    endpoint: Option<Offer>,
+    /// The devices that the system lists, without the endpoints of the
+    /// app's other copies, then the endpoint's input and output while it is
+    /// made, which the app follows.
+    all: Vec<Device>,
+    /// The system's list as [`all`](Self::all) was read from it, whose
+    /// change, a device's new name among them, has the app read it again.
+    seen: Vec<Device>,
+    /// When the list is read again while the app offers an endpoint.
+    next_refresh: Instant,
     /// The inputs that a stream reads while one plays, if the plugin takes
     /// MIDI.
     inputs: Option<Inputs>,
@@ -131,7 +153,11 @@ impl Midi {
             .into_iter()
             .collect();
         Ok(Midi {
+            all: devices.all().to_vec(),
+            seen: devices.all().to_vec(),
+            next_refresh: Instant::now() + REFRESH,
             devices,
+            endpoint: None,
             inputs: None,
             outputs: None,
             said: Said::default(),
@@ -156,7 +182,9 @@ impl Midi {
     /// Returns the app's MIDI for plugin `P`, or `None` for a plugin that
     /// takes and sends no MIDI. It is [`with_midi_ci`](Self::with_midi_ci),
     /// with `ci_outputs`, for a plugin that names a MIDI-CI identity and
-    /// takes MIDI, which replies to MIDI-CI.
+    /// takes MIDI, which replies to MIDI-CI, and
+    /// [`with_endpoint`](Self::with_endpoint) when the author asked for
+    /// `endpoint`, named `midi_name` unless it names itself.
     ///
     /// # Errors
     ///
@@ -166,18 +194,68 @@ impl Midi {
         filters: Filters,
         ci_outputs: MidiCiOutputs,
         api: Option<MidiApi>,
+        endpoint: Option<&Endpoint>,
+        midi_name: &str,
     ) -> anyhow::Result<Option<Midi>> {
         let (takes, sends) = (P::INFO.midi_input, P::INFO.midi_output);
         if !takes && !sends {
             return Ok(None);
         }
-        let midi = Midi::new(P::INFO.name, takes, sends, filters, api)?;
-        let replies = takes && P::MIDI_CI.is_some();
-        Ok(Some(if replies {
-            midi.with_midi_ci(ci_outputs)
-        } else {
-            midi
-        }))
+        let mut midi = Midi::new(P::INFO.name, takes, sends, filters, api)?;
+        if takes && P::MIDI_CI.is_some() {
+            midi = midi.with_midi_ci(ci_outputs);
+        }
+        if let Some(endpoint) = endpoint {
+            let info = endpoint.info::<P>(midi_name);
+            let research = info.identity == RESEARCH;
+            midi = midi.with_endpoint(Offer::new(P::INFO.name, info, endpoint.fixes_its_id()));
+            if research {
+                midi.lines.push(format!(
+                    "{}: the MIDI 2.0 endpoint declares the manufacturer ID 0x7D, which MIDI \
+                     keeps for research and development and off products that ship, so give \
+                     the plugin a MIDI-CI identity, or the endpoint one, before it ships",
+                    P::INFO.name
+                ));
+            }
+        }
+        Ok(Some(midi))
+    }
+
+    /// Returns the app's MIDI with `offer`, the app's own endpoint, among
+    /// its devices.
+    pub(crate) fn with_endpoint(mut self, (offer, line): (Offer, String)) -> Midi {
+        self.lines.push(line);
+        self.endpoint = Some(offer);
+        self.refresh(Instant::now());
+        self
+    }
+
+    /// Reads the devices that the app follows again at `now`: the system's
+    /// list, without the endpoints of the app's other copies, then the
+    /// endpoint's input and output while it is made. Returns whether they
+    /// changed.
+    fn refresh(&mut self, now: Instant) -> bool {
+        let listed = self.devices.all();
+        let all = followed(listed, self.endpoint.as_ref());
+        self.seen = listed.to_vec();
+        self.next_refresh = now + REFRESH;
+        let changed = all != self.all;
+        self.all = all;
+        changed
+    }
+
+    /// Returns whether `device` is the input or output of the app's own
+    /// endpoint, which no filter decides.
+    fn is_own(&self, device: &Device) -> bool {
+        self.endpoint
+            .as_ref()
+            .is_some_and(|offer| offer.is_own(device))
+    }
+
+    /// Returns the app's own endpoint, if the author asked for one.
+    #[cfg(test)]
+    pub(crate) fn endpoint(&self) -> Option<&Offer> {
+        self.endpoint.as_ref()
     }
 
     /// Returns the app's MIDI for a plugin that replies to MIDI-CI, which
@@ -252,6 +330,17 @@ impl Midi {
         };
         let refilter = std::mem::take(&mut self.refilter);
         let mut moved = !changes.is_empty() || refilter;
+        if let Some(offer) = &mut self.endpoint {
+            let (line, came_or_went) = offer.tick(now);
+            self.lines.extend(line);
+            moved |= came_or_went;
+        }
+        // A list that changed by a name alone, and a list whose other
+        // copies' endpoints CoreMIDI lists late, are read again too.
+        let due = self.endpoint.is_some() && now >= self.next_refresh;
+        if moved || due || self.devices.all() != self.seen.as_slice() {
+            moved |= self.refresh(now);
+        }
         // A device that was added again, or whose wait is over, can open.
         let kept = self.departed.len();
         self.departed.retain(|(id, left)| {
@@ -269,7 +358,10 @@ impl Midi {
             self.lines
                 .push(format!("{}: {} left", self.name, line(&device)));
             self.said.forget(device.id());
-            self.departed.push((device.id().clone(), now));
+            // The endpoint's devices open again as soon as it is made again.
+            if !self.is_own(&device) {
+                self.departed.push((device.id().clone(), now));
+            }
             moved = true;
         }
         moved |= self.retry.is_due(now);
@@ -300,8 +392,8 @@ impl Midi {
         let Some(inputs) = &mut self.inputs else {
             return false;
         };
-        let takes = &*self.filters.inputs;
-        let listed = listed(self.devices.all(), &self.departed, Direction::Input, takes);
+        let takes = passes(&self.endpoint, &*self.filters.inputs);
+        let listed = listed(&self.all, &self.departed, Direction::Input, &takes);
         let [none_in, _] = &mut self.none;
         say_none(
             self.name,
@@ -324,10 +416,10 @@ impl Midi {
             return false;
         }
         let paired = self.paired_outputs();
-        let all = self.devices.all();
-        let sends_to = &*self.filters.outputs;
+        let all = &self.all;
+        let sends_to = passes(&self.endpoint, &*self.filters.outputs);
         if self.sends {
-            let listed = listed(all, &self.departed, Direction::Output, sends_to);
+            let listed = listed(all, &self.departed, Direction::Output, &sends_to);
             let [_, none_out] = &mut self.none;
             say_none(
                 self.name,
@@ -338,7 +430,7 @@ impl Midi {
             );
         }
         let sends = self.sends;
-        let wanted = |device: &Device| routes::opens(device, sends, sends_to, &paired);
+        let wanted = |device: &Device| routes::opens(device, sends, &sends_to, &paired);
         let listed = listed(all, &self.departed, Direction::Output, &wanted);
         let staying: Vec<DeviceId> = listed
             .iter()
@@ -358,12 +450,10 @@ impl Midi {
     /// works them out.
     fn paired_outputs(&self) -> Vec<DeviceId> {
         match &self.inputs {
-            Some(inputs) if self.routes.replies() => routes::pairs_to_open(
-                inputs.devices(),
-                self.devices.all(),
-                &self.departed,
-                &*self.ci_outputs.0,
-            ),
+            Some(inputs) if self.routes.replies() => {
+                let ci_outputs = passes(&self.endpoint, &*self.ci_outputs.0);
+                routes::pairs_to_open(inputs.devices(), &self.all, &self.departed, &ci_outputs)
+            }
             _ => Vec::new(),
         }
     }
@@ -380,7 +470,8 @@ impl Midi {
             .filter(|device| staying.is_none_or(|staying| staying.contains(device.id())))
             .filter_map(|device| Some((outputs.slot(device.id())?, device)))
             .collect();
-        let own = routes::own(&open_outputs, self.sends, &*self.filters.outputs);
+        let sends_to = passes(&self.endpoint, &*self.filters.outputs);
+        let own_midi = routes::own(&open_outputs, self.sends, &sends_to);
         let open_inputs: Vec<(InputSlot, &Device)> = match &self.inputs {
             Some(inputs) if self.routes.replies() => inputs
                 .devices()
@@ -388,10 +479,15 @@ impl Midi {
                 .collect(),
             _ => Vec::new(),
         };
-        let all = self.devices.all();
-        let ci_outputs = &*self.ci_outputs.0;
-        let pairs = routes::pairs(&open_inputs, &open_outputs, all, &self.departed, ci_outputs);
-        (own, pairs)
+        let ci_outputs = passes(&self.endpoint, &*self.ci_outputs.0);
+        let pairs = routes::pairs(
+            &open_inputs,
+            &open_outputs,
+            &self.all,
+            &self.departed,
+            &ci_outputs,
+        );
+        (own_midi, pairs)
     }
 
     /// Stores the routes for the open devices, and adds a line for each
@@ -451,8 +547,7 @@ impl Midi {
                 Direction::Input => self.inputs.as_ref().map(open_ids),
                 Direction::Output => self.outputs.as_ref().map(open_ids),
             };
-            for (device, wanted) in listed(self.devices.all(), &self.departed, direction, &**filter)
-            {
+            for (device, wanted) in listed(&self.all, &self.departed, direction, &**filter) {
                 let is_open = open
                     .as_ref()
                     .is_some_and(|open| open.contains(&device.id()));
@@ -481,6 +576,37 @@ impl Midi {
     pub(crate) fn refilter(&mut self) {
         self.refilter = true;
     }
+}
+
+/// Returns whether `device` is the input or output of `endpoint`, the app's
+/// own, which every filter passes.
+fn own(endpoint: &Option<Offer>, device: &Device) -> bool {
+    endpoint.as_ref().is_some_and(|offer| offer.is_own(device))
+}
+
+/// Returns the devices that the app follows of `listed`, the system's list:
+/// all but the endpoints of the app's other copies, then the input and
+/// output of `endpoint`, the app's own, while it is made.
+fn followed(listed: &[Device], endpoint: Option<&Offer>) -> Vec<Device> {
+    let Some(offer) = endpoint else {
+        return listed.to_vec();
+    };
+    let copies = hapto_midi_devices::endpoint_devices(listed, &offer.copies());
+    listed
+        .iter()
+        .filter(|device| !copies.contains(device))
+        .chain(offer.devices())
+        .cloned()
+        .collect()
+}
+
+/// Returns a filter that passes what `filter` passes and the input and
+/// output of `endpoint`, the app's own, whatever `filter` says.
+fn passes<'a>(
+    endpoint: &'a Option<Offer>,
+    filter: &'a (dyn Fn(&Device) -> bool + Send + Sync),
+) -> impl Fn(&Device) -> bool + 'a {
+    move |device| own(endpoint, device) || filter(device)
 }
 
 /// Returns the ids of the devices that `ends` holds open.
@@ -721,8 +847,13 @@ mod tests {
 
     use hapto_midi_devices::OutputSlot;
 
-    use super::{Midi, RETRY, Retry, Said, drop_lines, follow, listed, look_at_drops, none_passes};
+    use super::{
+        Midi, RETRY, Retry, Said, drop_lines, follow, listed, look_at_drops, none_passes, own,
+        passes,
+    };
     use crate::block::Dropped;
+    use crate::endpoint::Offer;
+    use crate::routes;
     use crate::routing::{Filters, MidiCiOutputs};
 
     /// Returns the app's MIDI for a plugin that takes MIDI, sends none and
@@ -955,5 +1086,110 @@ mod tests {
             said.due(&keys, Ok(())),
             "after it left or closed: said again"
         );
+    }
+
+    /// Returns an endpoint named "Test Endpoint" whose input and output no
+    /// system holds.
+    fn endpoint() -> (Offer, [Device; 2]) {
+        let device = |direction| Device::for_tests("Test Endpoint", direction);
+        let devices = [device(Direction::Input), device(Direction::Output)];
+        let info = hapto_midi_devices::EndpointInfo::new(
+            "Test Endpoint",
+            "test",
+            hapto_midi_devices::Identity::default(),
+        );
+        (Offer::for_tests("Test", info, devices.clone()), devices)
+    }
+
+    #[test]
+    fn the_endpoints_input_and_output_open_whatever_the_filters_say() {
+        let (offer, _) = endpoint();
+        let filters = Filters {
+            inputs: Arc::new(|_| false),
+            outputs: Arc::new(|_| false),
+        };
+        let mut midi = Midi::new("Test", true, true, filters, None)
+            .expect("the list reads")
+            .with_endpoint((offer, "made".to_owned()));
+        assert!(midi.endpoint().is_some());
+        let _streams = midi.streams();
+        // No system holds these devices, so they don't open, but the app
+        // tries both, and no other device.
+        let lines = midi.take_lines();
+        let [through, made, input, output] = lines.as_slice() else {
+            panic!("four lines: {lines:?}");
+        };
+        assert!(
+            through.starts_with("Test: MIDI devices through"),
+            "{through}"
+        );
+        assert_eq!(made, "made");
+        assert!(input.starts_with("Test: MIDI in from Test Endpoint did not open"));
+        assert!(output.starts_with("Test: MIDI out to Test Endpoint did not open"));
+        midi.stop();
+    }
+
+    #[test]
+    fn the_endpoints_input_pairs_with_its_output_whatever_the_filter_of_midi_cis_outputs_says() {
+        let (offer, [input, output]) = endpoint();
+        let keys = Device::for_tests("Keys", Direction::Output);
+        let all = [keys, input.clone(), output.clone()];
+        let endpoint = Some(offer);
+        let refuses = |device: &Device| own(&endpoint, device);
+        let paired = routes::pairs_to_open([&input], &all, &[], &refuses);
+        assert_eq!(paired, [output.id().clone()]);
+        assert!(!own(&endpoint, &all[0]), "a device of the system's");
+        assert!(!own(&None, &input), "no endpoint");
+    }
+
+    #[test]
+    fn a_filter_passes_the_endpoints_input_and_output_and_what_it_passes_itself() {
+        let (offer, [input, output]) = endpoint();
+        let keys = Device::for_tests("Keys", Direction::Input);
+        let endpoint = Some(offer);
+        let none = passes(&endpoint, &|_| false);
+        assert!(none(&input) && none(&output));
+        assert!(!none(&keys));
+        let every = passes(&endpoint, &|_| true);
+        assert!(every(&keys));
+        let alone = passes(&None, &|_| false);
+        assert!(!alone(&input), "no endpoint");
+    }
+
+    #[test]
+    fn a_list_that_changed_is_read_again_at_the_next_tick() {
+        let filters = Filters {
+            inputs: Arc::new(|_| false),
+            outputs: Arc::new(|_| false),
+        };
+        let mut midi = Midi::new("Test", true, false, filters, None).expect("the list reads");
+        // A device that the list held when the app read it, which it holds
+        // no more, as when a device is renamed.
+        let gone = Device::for_tests("Gone", Direction::Input);
+        midi.seen.push(gone.clone());
+        midi.all.push(gone);
+        midi.tick(Instant::now());
+        assert_eq!(midi.all, midi.devices.all(), "read again");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_endpoints_of_the_apps_other_copies_are_left_out() {
+        use super::followed;
+
+        let (offer, devices) = endpoint();
+        // The client sides of virtual devices, as their ids hold them: the
+        // second copy's, whose id the service keeps in lower case, and
+        // another app's.
+        let side = |id: &str| {
+            let name = format!(r"\\?\swd#midisrv#midiu_apppub_{id}#{{e7cce071}}");
+            Device::for_tests(&name, Direction::Input)
+        };
+        let keys = Device::for_tests("Keys", Direction::Input);
+        let (copy, theirs) = (side("TEST-2"), side("theirs"));
+        let listed = [keys.clone(), copy, theirs.clone()];
+        let followed = followed(&listed, Some(&offer));
+        let [input, output] = devices;
+        assert_eq!(followed, [keys, theirs, input, output]);
     }
 }

@@ -143,6 +143,10 @@ fn a_cable_takes_its_groups_messages_on_group_1_and_a_midi_2_device_takes_every_
     let discovery = [0xF000_0101, 0x0000_001F, 0, 0];
     assert_eq!(Route::All.pass(discovery), Some(discovery));
     assert_eq!(Route::Cable(0).pass(discovery), None);
+    // The app's own endpoint replies to it, so its input never reads it, but
+    // reads every other message as it came.
+    assert_eq!(Route::Own.pass(discovery), None);
+    assert_eq!(Route::Own.pass(note), Some(note));
 }
 
 #[test]
@@ -153,6 +157,7 @@ fn a_packet_goes_out_to_a_cable_on_its_group_and_to_a_midi_2_device_as_it_is() {
     // A MIDI 2.0 note-on on group 5.
     let note = [0x4490_3C00, 0xFFFF_0000, 0, 0];
     assert_eq!(Route::All.onto(note), note);
+    assert_eq!(Route::Own.onto(note), note);
 }
 
 #[test]

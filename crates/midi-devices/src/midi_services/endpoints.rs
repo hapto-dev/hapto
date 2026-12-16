@@ -10,6 +10,7 @@
 //! A device's key is the service's id for its endpoint, and a cable's adds
 //! its group, both after [`KEY_PREFIX`].
 
+use crate::endpoint::stream::is_stream;
 use crate::group::{group_of, on_group, on_group_1};
 use crate::id::{Device, DeviceId, Direction, named};
 use crate::outputs::Takes;
@@ -139,6 +140,10 @@ pub(super) enum Route {
     All,
     /// The messages on this group, from 0, for a MIDI 1.0 cable.
     Cable(u8),
+    /// Every message but the UMP Stream messages, on its own group, for one
+    /// of the app's own endpoints, whose stream messages it replies to
+    /// itself.
+    Own,
 }
 
 impl Route {
@@ -154,6 +159,8 @@ impl Route {
             Route::All => Some(words),
             Route::Cable(cable) if group_of(first) == Some(cable) => Some(on_group_1(words)),
             Route::Cable(_) => None,
+            Route::Own if is_stream(first) => None,
+            Route::Own => Some(words),
         }
     }
 
@@ -161,7 +168,7 @@ impl Route {
     /// as it is to a MIDI 2.0 endpoint's device, and on its group to a cable.
     pub(super) fn onto(self, words: [u32; 4]) -> [u32; 4] {
         match self {
-            Route::All => words,
+            Route::All | Route::Own => words,
             Route::Cable(cable) => on_group(cable, words),
         }
     }
@@ -215,6 +222,11 @@ impl<T: Identified + PartialEq> Table<T> {
 
     pub(super) fn get(&self, id: &str) -> Option<&T> {
         self.0.iter().find(|kept| kept.id() == id)
+    }
+
+    /// Returns the ids of what the table holds.
+    pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(Identified::id)
     }
 
     fn iter(&self) -> std::slice::Iter<'_, T> {

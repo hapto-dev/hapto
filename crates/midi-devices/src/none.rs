@@ -5,6 +5,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use crate::endpoint::{EndpointError, EndpointInfo};
 use crate::error::OpenError;
 use crate::id::Device;
 use crate::ring::{Consumer, Producer, Reading};
@@ -71,6 +72,25 @@ impl Signal {
     pub(crate) fn set(&self) {}
 }
 
+/// An endpoint of the app's own that can't exist, because no backend makes
+/// one here.
+#[derive(Debug)]
+pub(crate) struct OwnEndpoint(Infallible);
+
+impl OwnEndpoint {
+    pub(crate) fn new(_info: &EndpointInfo) -> Result<OwnEndpoint, EndpointError> {
+        Err(EndpointError::NotOnThisSystem)
+    }
+
+    pub(crate) fn is_gone(&self) -> bool {
+        match self.0 {}
+    }
+
+    pub(crate) fn others_devices(&self) -> Vec<Device> {
+        match self.0 {}
+    }
+}
+
 /// An output that can't exist, because no device opens here.
 #[derive(Debug)]
 pub(crate) struct Output(Infallible);
@@ -92,4 +112,15 @@ impl Output {
     pub(crate) fn close(self) -> Option<Consumer> {
         match self.0 {}
     }
+}
+
+/// Returns, for each of `devices`, the product instance id of the UMP
+/// endpoint that it belongs to, which this backend never knows.
+pub(crate) fn endpoint_ids(devices: &[Device]) -> Vec<Option<String>> {
+    vec![None; devices.len()]
+}
+
+/// Returns `id` as the system lists a product instance id: as it is.
+pub(crate) fn listed_id(id: &str) -> String {
+    id.to_owned()
 }
