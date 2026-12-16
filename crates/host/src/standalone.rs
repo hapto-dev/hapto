@@ -229,7 +229,16 @@ impl<P: Plugin> Standalone<P> {
     /// When the plugin's declarations are refused, once a line with the
     /// reason is written, and when the plugin's own `new` panics: the app has
     /// no instance to run.
+    ///
+    /// It fails to compile for a plugin whose
+    /// [`midi_groups`](crate::PluginInfo::midi_groups),
+    /// [`note_controllers`](crate::PluginInfo::note_controllers) or
+    /// [`registered_controllers`](crate::PluginInfo::registered_controllers)
+    /// break the rules that their fields give for the build.
     pub fn new() -> Self {
+        // The other exporters' macros check the info while compiling, and an
+        // app's crate may use none of them.
+        const { crate::check_info::<P>() };
         Standalone {
             engine: ManuallyDrop::new(Arc::from(Engine::new(Some(Link)))),
             editors: Rc::new(()),

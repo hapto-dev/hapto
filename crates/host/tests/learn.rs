@@ -59,6 +59,7 @@ impl Plugin for Exclusive {
         midi_output: true,
         midi_groups: 1,
         note_controllers: &[],
+        registered_controllers: &[],
     };
     type Params = Level;
     type Processor = Level;

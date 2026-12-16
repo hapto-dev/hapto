@@ -32,6 +32,7 @@ mod timer_slot;
 mod tests;
 
 use std::cell::{Cell, RefCell};
+use std::error::Error;
 #[cfg(hapto_editor)]
 use std::fmt::Display;
 use std::num::NonZeroUsize;
@@ -89,6 +90,7 @@ use crate::commands::run_calls;
 use crate::faults::report_unticked_parts;
 use crate::faults::{Fault, Faults, report_refused_declarations};
 use crate::handle;
+use crate::info::check_keys;
 use crate::layout::Width;
 use crate::mailbox::Mailbox;
 use crate::midi_sender::MidiInbox;
@@ -604,10 +606,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         host: Option<H>,
         bind: impl FnOnce(Main<P, H>) -> MainThread<Main<P, H>>,
     ) -> Box<Self> {
-        let (params, parts) = Parts::for_plugin::<P>().unwrap_or_else(|error| {
-            report_refused_declarations(P::INFO.name, &error);
-            panic!("{}: a declaration was refused: {error}", P::INFO.name)
-        });
+        let (params, parts) = Parts::for_plugin::<P>().unwrap_or_else(|error| refuse::<P>(&error));
+        // Only the declared set can show whether a key names a parameter.
+        if let Err(error) = check_keys(P::INFO.registered_controllers, parts.set()) {
+            refuse::<P>(&error);
+        }
         // The set, the saved state and the mailbox are `Send`, so the engine
         // keeps them however it is bound. The driver keeps what the tick
         // needs of the parts, and the plugin gets the parts themselves.
@@ -1441,6 +1444,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         #[cfg(hapto_native_format)]
         self.detach_timer();
     }
+}
+
+/// Writes a line that says no instance of `P` was built because of `error`,
+/// a declaration that was refused, and then panics with `error`. The
+/// exporter catches the panic at its boundary.
+fn refuse<P: Plugin>(error: &dyn Error) -> ! {
+    report_refused_declarations(P::INFO.name, error);
+    panic!("{}: a declaration was refused: {error}", P::INFO.name)
 }
 
 /// Fails to compile unless the engine is `Send` and `Sync`, as its shell

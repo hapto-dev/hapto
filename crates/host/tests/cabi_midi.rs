@@ -52,6 +52,7 @@ impl Plugin for Thru {
         midi_output: true,
         midi_groups: 2,
         note_controllers: &[],
+        registered_controllers: &[],
     };
     type Params = ();
     type Processor = ThruProcessor;

@@ -102,6 +102,9 @@ planned for the exporter's MIDI work, ran early as a probe plugin on
 plugin has it, so the grid, first listed through `IMidiMapping` alone, is
 listed through both. Recorded 2026-11-12.
 
+On 2026-12-12 the MIDI 2.0 list gained the registered controllers that a
+plugin ties to its parameters, before the pool's proxies (D150).
+
 ### D24. Answering MIDI-CI
 
 [The decision](decisions.md#d24-answering-midi-ci)
@@ -2928,6 +2931,10 @@ exporter's order, and counts one for a note with no host id. It reads back
 every event bus that the plugin sends on. It still sends on the first bus
 alone, which carries group 1, where a MIDI 1.0 device's input lands.
 
+On 2026-12-12 the test host began to send a MIDI 2.0 registered controller
+that the plugin declares to its parameter, as a host that reads
+`IMidiMapping2` is expected to, so the dev host does too in VST3 (D150).
+
 ### D138. The controller that drives a parameter
 
 [The decision](decisions.md#d138-the-controller-that-drives-a-parameter)
@@ -3465,6 +3472,58 @@ room beside the replies' room.
 Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
 those that one owner chose for the tab included, and the other has not confirmed
 them.
+
+### D150. The registered controllers a plugin ties to its parameters
+
+[The decision](decisions.md#d150-the-registered-controllers-a-plugin-ties-to-its-parameters)
+
+Planned on 2026-12-12. Until then a registered controller, such as one of the
+Piano Profile's, reached a plugin only as an RPN through the grid, at 14
+bits, because `IMidiMapping2` listed only the grid and learn's pool. A host
+sends a MIDI 2.0 registered controller only to a parameter that the list
+names, and a host was expected to take a list that holds every controller of
+a profile as a sign that the plugin is on that profile. The plan was a
+declaration beside `PluginInfo::note_controllers` that ties each controller to
+a parameter, which Property Exchange's controller lists and the MIDI Message
+Report could read later.
+
+Built the same day. The choices on the record's list to confirm were made in
+the implementation and in the audit below, and are for the owners to confirm.
+Parameters turned out to be declared only as an instance is built, so the
+engine checks the keys then, in every format, as it checks a refused
+declaration. The VST3 test host's audio side had sent every MIDI 2.0 channel
+controller as MIDI 1.0, so it now sends a declared registered controller to
+its parameter, which lets a plugin's own test send one as a host that reads
+the list is expected to.
+
+An audit by three reviewers, the same day, checked the change against the
+VST3 SDK and the MIDI 2.0 specifications, for Rust correctness with 44
+deliberate bugs, and for docs, tests and style. In the audit:
+
+- The doc example tied the coarse tuning to a parameter, but its value holds
+  a number of semitones in its top bits, and spread over a range 63 of its
+  128 values landed on another. The example ties the fine tuning instead,
+  and the docs say that a controller whose value is a number or an entry of a
+  list suits a parameter only when the parameter's range matches it. The
+  record leaves open that a choice rounds where the SDK truncates.
+- MPE's bipolar pressure and third dimension, and the null function, are now
+  refused.
+- MIDI 2.0's centre lands just past the middle, not at it, and the record no
+  longer says that a host sends a change one way, because a host may also
+  turn a MIDI 1.0 device's RPN into the registered controller.
+- The test host's audio side had read the list from the plugin, and that read
+  freed the pool's slots, so it now takes the declared controllers from the
+  plugin's info. It finds one by a binary search, and a gate shows that it
+  allocates nothing.
+- The engine's line now names every untied key, with each controller's bank
+  and index in hex.
+- The standalone exporter now checks the info while compiling, as the other
+  exporters' macros do, because an app's crate may use none of them.
+- The doc tests of each mistake no longer claim that a stable compiler checks
+  their error code, here and in the other refusal files.
+
+Later on 2026-12-12 one owner confirmed each choice on the To confirm list, and
+the other has not confirmed them.
 
 ### D159. CI's test builds
 

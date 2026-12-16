@@ -5,6 +5,8 @@
 //! - A block's spans with their messages.
 //! - A block through an exporter with learn's audio side in it.
 //! - A block of the host's MIDI through the VST3 exporter, in and back out.
+//! - Registered controllers that the VST3 test host's audio side sends to the
+//!   parameters that a plugin ties them to.
 //! - MIDI past every room and note table, through the C interface and VST3.
 //! - A block with the MIDI that a plugin sends to its own processor.
 //! - The standalone exporter's audio side around the engine.
@@ -165,6 +167,7 @@ impl Plugin for Listening {
         midi_output: false,
         midi_groups: 1,
         note_controllers: &[],
+        registered_controllers: &[],
     };
     type Params = Gain;
     type Processor = Silent;
@@ -948,6 +951,108 @@ fn full_note_tables_and_sysex_rooms_through_the_vst3_exporter_do_not_allocate() 
             }
         }
     });
+    assert_eq!(host.faults(), 0);
+}
+
+/// The fine tuning and the azimuth, which [`Tuned`] ties to registered
+/// controllers.
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+struct Tuning {
+    _fine: Float,
+    _azimuth: Float,
+}
+
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+impl Params for Tuning {
+    fn declare(p: &mut Declarer) -> Self {
+        Tuning {
+            _fine: p.add(FloatDecl::new("fine", "Fine Tuning", -100.0..=100.0, 0.0)),
+            _azimuth: p.add(FloatDecl::new("azimuth", "Azimuth", -180.0..=180.0, 0.0)),
+        }
+    }
+}
+
+/// Listens, and ties the channel's fine tuning (bank 0, index 1) and the 3D
+/// sound controllers' azimuth (bank 0x3D, index 0) to its parameters.
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+struct Tuned;
+
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+impl Plugin for Tuned {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Tuned",
+        id: "dev.hapto.tuned",
+        registered_controllers: &[
+            hapto_host::RegisteredController::new(0, 1, "fine"),
+            hapto_host::RegisteredController::new(0x3D, 0, "azimuth"),
+        ],
+        ..Listening::INFO
+    };
+    type Params = Tuning;
+    type Processor = Silent;
+
+    fn new(_: Tuning, _: Parts) -> Self {
+        Tuned
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+#[test]
+fn registered_controllers_through_the_vst3_test_host_s_audio_side_do_not_allocate() {
+    use hapto_host::vst3::TestHost;
+    use hapto_ump::{ChannelMessage, ChannelVoice};
+
+    let host = TestHost::<Tuned>::new();
+    host.setup(48_000.0, 256).expect("set up");
+    host.activate().expect("active");
+    host.start().expect("started");
+    // The two tied controllers on every channel, and one that the plugin
+    // ties to nothing, which goes to the controller proxies as an RPN.
+    let mut midi = Vec::new();
+    for channel in 0..16_u8 {
+        for (bank, index) in [(0, 1), (0x3D, 0), (0x3D, 1)] {
+            let message = ChannelMessage::RegisteredController {
+                bank,
+                index,
+                value: u32::from(channel) << 27,
+            };
+            let voice = ChannelVoice {
+                group: 0,
+                channel,
+                message,
+            };
+            midi.push(voice.event(u32::from(channel) * 8));
+        }
+    }
+    let mut side = host.audio_side();
+    let mut out = EventList::with_capacity(hapto_host::MAX_EVENTS);
+    let input = vec![0.0f32; 256];
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    let mut play = |side: &mut hapto_host::vst3::AudioSide<'_>| {
+        let outputs = &mut [&mut left[..], &mut right[..]];
+        let dropped = side
+            .process_midi(&[&input, &input], outputs, 256, &[], &midi, &mut out)
+            .expect("played");
+        assert_eq!(dropped, 0, "every controller reached the plugin");
+    };
+    // One block first, which grows the test host's own lists to their size.
+    play(&mut side);
+    assert_no_allocations("registered controllers through the VST3 test host", || {
+        for _ in 0..8 {
+            play(&mut side);
+        }
+    });
+    drop(side);
+    // The last channel's value moved each tied parameter.
+    let last = hapto_ump::scale::unit_of_32(15 << 27);
+    for key in ["fine", "azimuth"] {
+        let moved = host.normalized(hapto_params::host_id(key));
+        assert!((moved - last).abs() < 1e-6, "{key} at {moved}");
+    }
     assert_eq!(host.faults(), 0);
 }
 

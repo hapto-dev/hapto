@@ -64,6 +64,7 @@ impl Plugin for Migrating {
         midi_output: false,
         midi_groups: 1,
         note_controllers: &[],
+        registered_controllers: &[],
     };
     const SCHEMA_VERSION: u64 = 1;
     type Params = NoParams;

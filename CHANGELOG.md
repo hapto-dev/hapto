@@ -393,6 +393,32 @@ Nothing is released yet. Not built: the CLAP exporter.
   carries, the objc2 crates that the VST3 and Audio Units exporters and a page
   bring on macOS, and the crates of the page's helper on Linux that it left out.
   It also gives the second copyright line of `javascriptcore-rs`'s licence.
+- **Breaking.** `PluginInfo` gains `registered_controllers`, the MIDI 2.0
+  registered controllers that a plugin reads through its parameters, each a
+  `RegisteredController` of a bank, an index and the key of the parameter
+  that it moves. A `PluginInfo` written out field by field adds
+  `registered_controllers: &[]`, and `manifest_info!` leaves it empty unless
+  it is given, so a plugin that uses the macro or copies another info with
+  `..` needs no change. The VST3 exporter lists each declared controller
+  through `IMidiMapping2` on every channel of each of the plugin's event
+  buses, before learn's proxies, so a host that reads the list can send it
+  to its parameter at full resolution. No host has been checked to do so.
+  An RPN through the controller proxies still reaches the plugin's MIDI at 14
+  bits and leaves the parameter.
+- A plugin's build fails for a registered controller with a bank or an index
+  past 127, for the null function (bank 127, index 127), for MPE's bipolar
+  pressure and third dimension (bank 0x20, indexes 0x20 and 0x21), for an
+  empty key, for one declared twice, for two tied to one parameter, and for a
+  declaration in a plugin that takes no MIDI. A key that names no declared
+  parameter builds no instance, in any format, and the line that Hapto writes
+  names each such controller and its key. The standalone exporter now checks
+  a plugin's `midi_groups`, `note_controllers` and `registered_controllers`
+  while compiling, as the other exporters' macros do.
+- The VST3 test host's audio side, and so the dev host in VST3, sends a
+  MIDI 2.0 registered controller that the plugin declares to its parameter,
+  as a host that reads `IMidiMapping2` is expected to. It takes the declared
+  controllers from the plugin's info, so making an audio side calls nothing
+  of the plugin's.
 
 ### Added
 

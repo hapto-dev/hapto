@@ -2,7 +2,8 @@
 //! listed through `IMidiMapping2`, and the pool, whose proxies carry the
 //! assignable controllers that learn listens to, bound as the host reports
 //! them through `IMidiLearn2` and brought in line with learn at each tick,
-//! each on its own group's bus.
+//! each on its own group's bus, after the registered controllers that the
+//! plugin ties to its parameters.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,13 +11,15 @@ use std::rc::Rc;
 use ::vst3::Steinberg::Vst::{BusDirections, BusDirections_, Midi2Controller, RestartFlags_};
 use ::vst3::Steinberg::{kInvalidArgument, kResultFalse, kResultTrue};
 use hapto_learn::{Config, Control, Learn, Mapping, Remap, Source, Takes};
-use hapto_params::{FloatDecl, ParamId, RESERVED_HOST_IDS};
+use hapto_params::{FloatDecl, ParamId, RESERVED_HOST_IDS, host_id};
 use hapto_ump::scale::unit_to_32;
 
 use super::super::{HostCall, TestHost};
 use super::{Sender, Table, play, playing};
 use crate::layout::Stereo;
-use crate::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+use crate::{
+    Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, RegisteredController, Status,
+};
 
 /// The grid's size, 16 channels by 130 controllers.
 const GRID: u32 = 16 * 130;
@@ -68,6 +71,31 @@ impl<const GROUPS: u8> Plugin for Learner<GROUPS> {
         let parts = Rc::new(RefCell::new(parts));
         PARTS.set(Some(Rc::clone(&parts)));
         Learner { _parts: parts }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Quiet {
+        Quiet
+    }
+}
+
+/// A learner that ties MIDI's 3D sound controllers' gain (bank 0x3D,
+/// index 2) to its gain parameter.
+struct TiedLearner {
+    _learner: Learner,
+}
+
+impl Plugin for TiedLearner {
+    const INFO: PluginInfo = PluginInfo {
+        registered_controllers: &[RegisteredController::new(0x3D, 2, "gain")],
+        ..<Learner as Plugin>::INFO
+    };
+    type Params = Table;
+    type Processor = Quiet;
+
+    fn new(table: Table, parts: Parts) -> Self {
+        TiedLearner {
+            _learner: Learner::new(table, parts),
+        }
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Quiet {
@@ -492,4 +520,31 @@ fn a_slot_bound_again_plays_the_controller_it_carries_now() {
     assert_eq!(listed(&host), [(pool(0), 9, 7)]);
     play(&mut host, &[], &[(pool(0), &[(0, 1.0)])]);
     assert_eq!(assignables_heard(&host), [(0, [0x4039_0007, u32::MAX])]);
+}
+
+#[test]
+fn the_pool_s_proxies_follow_the_registered_controllers_and_a_read_still_frees_a_slot() {
+    let host = ticked::<TiedLearner>();
+    let gain = host_id("gain");
+    assert_eq!(
+        host.midi2_registered(INPUT).len(),
+        16,
+        "one on each channel"
+    );
+    learn(|learn, gain| learn.map(gain, Mapping::new(nrpn(300, 4)))).expect("mapped");
+    host.tick();
+    assert!(remapped(&host));
+    let ids: Vec<u32> = host.midi2_buses(INPUT).iter().map(|&(id, _)| id).collect();
+    let mut tied_first = vec![gain; 16];
+    tied_first.push(pool(0));
+    assert_eq!(ids, tied_first);
+    assert_eq!(listed(&host), [(pool(0), 4, 300)]);
+    // The mapping goes, and the host's read of the whole list frees its
+    // slot, so the next mapping takes it again.
+    learn(Learn::unmap).expect("unmapped");
+    host.tick();
+    assert_eq!(listed(&host), []);
+    learn(|learn, gain| learn.map(gain, Mapping::new(nrpn(301, 4)))).expect("mapped");
+    host.tick();
+    assert_eq!(listed(&host), [(pool(0), 4, 301)]);
 }

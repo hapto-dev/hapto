@@ -2,9 +2,10 @@
 //! tests, one through each exporter's macro.
 //!
 //! Each `compile_fail` example sits beside a twin that has the mistake fixed
-//! and compiles. A `compile_fail` example passes on any error at all, so the
-//! twin and the error code show that the error is the failed evaluation of a
-//! constant. Each example is the gain plugin with groups of MIDI of its own.
+//! and compiles. A `compile_fail` example passes on any error at all, and a
+//! stable compiler doesn't check the error code that it names, so the twin,
+//! which differs only in the mistake, shows that the mistake causes the
+//! error. Each example is the gain plugin with groups of MIDI of its own.
 
 #![allow(dead_code, reason = "items that exist only to carry doc tests")]
 

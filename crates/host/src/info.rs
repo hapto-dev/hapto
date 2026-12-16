@@ -6,6 +6,12 @@ mod group_refusals;
 mod manifest_refusals;
 #[cfg(doctest)]
 mod note_refusals;
+mod registered;
+#[cfg(doctest)]
+mod registered_refusals;
+
+pub use registered::RegisteredController;
+pub(crate) use registered::check_keys;
 
 use crate::layout::{Layout, MAX_CHANNELS, Width};
 use crate::{Plugin, Processor};
@@ -198,6 +204,7 @@ pub struct AuCodes {
 ///     midi_output: false,
 ///     midi_groups: 1,
 ///     note_controllers: &[],
+///     registered_controllers: &[],
 /// };
 /// assert_eq!(INFO.layouts[0], Width::STEREO);
 /// ```
@@ -286,6 +293,23 @@ pub struct PluginInfo {
     /// input, or declares the same controller twice, and each
     /// [`NoteController`] constructor refuses a mistake of its own.
     pub note_controllers: &'static [NoteController],
+    /// The MIDI 2.0 registered controllers that it reads through its
+    /// parameters, each tied to one parameter by its key, which
+    /// [`manifest_info!`](crate::manifest_info) leaves empty unless it is
+    /// given.
+    ///
+    /// The VST3 exporter lists each one through `IMidiMapping2`, so a host
+    /// that reads the list can send it to its parameter at full resolution,
+    /// as [`RegisteredController`] says.
+    ///
+    /// A plugin fails to build if it declares one but doesn't take MIDI
+    /// input, declares the same controller twice, or ties two controllers to
+    /// one parameter. [`RegisteredController::new`] refuses a mistake of its
+    /// own. Parameters are declared as an instance is built, so only then can
+    /// a key be checked. No instance is built, in any format, when a key
+    /// names no parameter that the plugin declares, and Hapto writes a line
+    /// that names each such controller and its key.
+    pub registered_controllers: &'static [RegisteredController],
 }
 
 /// A MIDI 2.0 per-note controller that a plugin reads from a note or sends
@@ -445,10 +469,12 @@ impl NoteAddress {
     }
 }
 
-/// Checks plugin `P`'s [`midi_groups`](PluginInfo::midi_groups) and
-/// [`note_controllers`](PluginInfo::note_controllers) by the rules that
-/// the fields state. Every exporter evaluates it in a `const` block, so a
-/// plugin that breaks one fails to compile.
+/// Checks plugin `P`'s [`midi_groups`](PluginInfo::midi_groups),
+/// [`note_controllers`](PluginInfo::note_controllers) and
+/// [`registered_controllers`](PluginInfo::registered_controllers) by the
+/// rules that the fields state and that hold while compiling. Every exporter
+/// evaluates it in a `const` block, so a plugin that breaks one fails to
+/// compile.
 ///
 /// # Panics
 ///
@@ -458,6 +484,7 @@ pub const fn check_info<P: Plugin>() {
     let midi = P::INFO.midi_input || P::INFO.midi_output;
     check_groups(P::INFO.midi_groups, midi);
     check(P::INFO.midi_input, P::INFO.note_controllers);
+    registered::check_registered(P::INFO.midi_input, P::INFO.registered_controllers);
 }
 
 /// Checks `groups` by the rules of [`PluginInfo::midi_groups`], for a

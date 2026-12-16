@@ -158,6 +158,7 @@ use crate::values::Values;
 ///         midi_output: false,
 ///         midi_groups: 1,
 ///         note_controllers: &[],
+///         registered_controllers: &[],
 ///     };
 ///     type Params = GainParams;
 ///     type Processor = Level;
@@ -368,6 +369,7 @@ pub trait Plugin: Sized + 'static {
     /// #       midi_output: false,
     /// #       midi_groups: 1,
     /// #       note_controllers: &[],
+    /// #       registered_controllers: &[],
     /// #   };
     /// #   type Params = ();
     /// #   type Processor = Voices;
@@ -488,6 +490,7 @@ pub trait Plugin: Sized + 'static {
     /// #       midi_output: false,
     /// #       midi_groups: 1,
     /// #       note_controllers: &[],
+    /// #       registered_controllers: &[],
     /// #   };
     /// #   type Params = ();
     /// #   type Processor = Voices;
@@ -667,6 +670,7 @@ pub trait Plugin: Sized + 'static {
     /// #       midi_output: false,
     /// #       midi_groups: 1,
     /// #       note_controllers: &[],
+    /// #       registered_controllers: &[],
     /// #   };
     ///     type Params = SynthParams;
     ///     type Processor = Voices;
@@ -821,6 +825,7 @@ pub trait Plugin: Sized + 'static {
     /// #       midi_output: false,
     /// #       midi_groups: 1,
     /// #       note_controllers: &[],
+    /// #       registered_controllers: &[],
     /// #   };
     ///     type Params = GainParams;
     ///     type Processor = Level;
@@ -911,6 +916,7 @@ pub trait Plugin: Sized + 'static {
     /// #       midi_output: false,
     /// #       midi_groups: 1,
     /// #       note_controllers: &[],
+    /// #       registered_controllers: &[],
     /// #   };
     ///     const COMMANDS: Commands<Self> = Commands::methods();
     ///     type Params = ();

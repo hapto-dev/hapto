@@ -1019,18 +1019,37 @@ impl<P: Plugin> TestHost<P> {
         map
     }
 
-    /// Returns `IMidiMapping2`'s list of MIDI 2.0 controllers in
-    /// `direction`, read as a host reads it: each proxy's id, channel and
-    /// assignable controller, numbered bank × 128 + index.
+    /// Returns the assignable controllers in `IMidiMapping2`'s list of
+    /// MIDI 2.0 controllers in `direction`, read as a host reads it, each as
+    /// its proxy's id, its channel and its controller, numbered bank × 128 +
+    /// index. [`midi2_registered`](Self::midi2_registered) returns the rest.
     #[cfg(test)]
     pub(crate) fn midi2_mappings(&self, direction: BusDirections) -> Vec<(u32, u8, u16)> {
         self.midi2_assignments(direction)
             .iter()
+            .filter(|assigned| !is_registered(assigned.controller))
             .map(|assigned| {
                 let Midi2Controller { byte1, byte2 } = assigned.controller;
-                assert_eq!(byte1 & 0x80, 0, "an assignable controller");
                 let number = (u16::from(byte1) << 7) | u16::from(byte2 & 0x7F);
                 (assigned.pId, assigned.channel, number)
+            })
+            .collect()
+    }
+
+    /// Returns the registered controllers in `IMidiMapping2`'s list of
+    /// MIDI 2.0 controllers in `direction`, read as a host reads it, in the
+    /// list's order.
+    #[cfg(test)]
+    pub(crate) fn midi2_registered(&self, direction: BusDirections) -> Vec<Registered> {
+        self.midi2_assignments(direction)
+            .iter()
+            .filter(|assigned| is_registered(assigned.controller))
+            .map(|assigned| Registered {
+                bus: assigned.busIndex,
+                channel: assigned.channel,
+                bank: assigned.controller.byte1 & 0x7F,
+                index: assigned.controller.byte2 & 0x7F,
+                id: assigned.pId,
             })
             .collect()
     }
@@ -1355,6 +1374,7 @@ impl<P: Plugin> TestHost<P> {
                 P::INFO.midi_groups,
                 P::INFO.note_controllers,
                 |channel, controller| self.midi_mapping(channel, controller),
+                P::INFO.registered_controllers,
             ),
             host: PhantomData,
         }
@@ -1826,10 +1846,15 @@ impl AudioSide<'_> {
     /// MIDI goes into `out` as packets, and `out` counts what finds no room
     /// there.
     ///
-    /// A host turns MIDI into VST3's note and data events, and into points
-    /// on the proxies that [`TestHost::midi_mapping`] returns. It turns the
-    /// plugin's events back into packets as Hapto's VST3 exporter reads a
-    /// host's. The test host's module docs say what each message becomes.
+    /// A host turns MIDI into VST3's note and data events, into points on
+    /// the proxies that [`TestHost::midi_mapping`] returns, and into points
+    /// on the parameters that the plugin's
+    /// [`registered_controllers`](crate::PluginInfo::registered_controllers)
+    /// are tied to. The test host takes those controllers from the plugin's
+    /// info, as the exporter lists them, so making an audio side calls
+    /// nothing of the plugin's. It turns the plugin's events back into
+    /// packets as Hapto's VST3 exporter reads a host's. The test host's module
+    /// docs say what each message becomes.
     ///
     /// Returns how many of `midi`'s packets reached the plugin in no form,
     /// because VST3 has none for them, the plugin maps no proxy to their
@@ -2803,6 +2828,30 @@ impl IBStreamTrait for Stream {
         unsafe { *position = self.position.get() as int64 };
         kResultOk
     }
+}
+
+/// A registered controller that `IMidiMapping2` maps to one of the plugin's
+/// parameters on one channel of one event bus.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Registered {
+    /// The event bus, which carries the group of the same number.
+    pub(crate) bus: i32,
+    /// The channel, 0 to 15.
+    pub(crate) channel: u8,
+    /// The controller's bank, 0 to 127.
+    pub(crate) bank: u8,
+    /// The controller's index in its bank, 0 to 127.
+    pub(crate) index: u8,
+    /// The parameter's id.
+    pub(crate) id: u32,
+}
+
+/// Returns whether `controller` is a registered one, which bit 7 of its
+/// first byte marks.
+#[cfg(test)]
+fn is_registered(controller: Midi2Controller) -> bool {
+    controller.byte1 & 0x80 != 0
 }
 
 /// A blank MIDI 2.0 assignment, as a host's list holds before the plugin

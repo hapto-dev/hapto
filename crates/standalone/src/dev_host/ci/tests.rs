@@ -87,6 +87,7 @@ const INFO: PluginInfo = PluginInfo {
     midi_output: false,
     midi_groups: 1,
     note_controllers: &[],
+    registered_controllers: &[],
 };
 
 #[derive(Clone)]

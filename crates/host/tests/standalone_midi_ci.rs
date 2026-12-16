@@ -64,6 +64,7 @@ impl Plugin for Piano {
         midi_output: true,
         midi_groups: 1,
         note_controllers: &[],
+        registered_controllers: &[],
     };
     const MIDI_CI: Option<Identity> = Some(Identity {
         manufacturer: [0x7D, 0, 0],
