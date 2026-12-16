@@ -12,7 +12,7 @@ use hapto_host::play::Play;
 use hapto_host::vst3::TestHost;
 use hapto_host::{
     AuCodes, Audio, Block, Category, Driver, EditorParts, EventList, MidiOut, Parts, Plugin,
-    PluginInfo, ProcessSetup, Processor, SavedState,
+    PluginInfo, ProcessSetup, Processor, SavedState, db_to_gain,
 };
 use hapto_learn::Takes;
 use hapto_params::{ParamId, host_id};
@@ -137,7 +137,7 @@ fn the_gain_applies_through_the_exporter() {
         host.process_in_place(&mut [&mut left, &mut right], 8, &[(gain, plus_six)]),
         Ok(())
     );
-    let factor = 10.0_f32.powf(6.0 / 20.0);
+    let factor = db_to_gain(6.0);
     assert!((left[7] - 0.5 * factor).abs() < 1e-6, "{}", left[7]);
     assert!((right[0] + 0.25 * factor).abs() < 1e-6, "{}", right[0]);
 }
@@ -152,7 +152,7 @@ fn the_gain_applies_to_audio_played_through_it() {
     params.audio().host_write(gain, plus_six);
     let (left, right) = ([0.5_f32; 64], [-0.25_f32; 64]);
     let sound = play.render_through(&[&left, &right]);
-    let factor = 10.0_f32.powf(6.0 / 20.0);
+    let factor = db_to_gain(6.0);
     assert!((sound.rms(0..64) - 0.5 * factor).abs() < 1e-6);
 }
 
@@ -288,7 +288,7 @@ fn the_meter_shows_the_peak_of_the_output_since_the_last_tick() {
     assert!(ui.write(gain, 6.0));
     play(0.25);
     driver.tick();
-    let factor = 10.0_f32.powf(6.0 / 20.0);
+    let factor = db_to_gain(6.0);
     assert_eq!(plugin.level(), [0.25 * factor, 0.125 * factor]);
 
     // The bypass plays its input, which the meter shows too.

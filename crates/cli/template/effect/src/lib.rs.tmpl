@@ -15,7 +15,7 @@ hapto_host::export_au!({{type}});
 hapto_host::export_cabi!({{type}});
 
 use hapto_host::layout::Stereo;
-use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status, db_to_gain};
 {{#page}}
 use hapto_host::{Editor, EditorParts, Size};
 {{/page}}
@@ -100,7 +100,7 @@ impl {{type}}Processor {
         if !self.changes.moved([gain, bypass]) {
             return;
         }
-        self.gain = 10.0_f32.powf(gain.get() / 20.0);
+        self.gain = db_to_gain(gain.get());
         self.bypassed = bypass.get();
     }
 }

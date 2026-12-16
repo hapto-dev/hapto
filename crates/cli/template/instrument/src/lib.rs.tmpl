@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 
 use hapto_host::layout::StereoOut;
 use hapto_host::midi::{Expression, NoteOff, NoteOn, Poly, Voice, VoiceAudio};
-use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+use hapto_host::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status, db_to_gain};
 {{#page}}
 use hapto_host::{Editor, EditorParts, Size};
 {{/page}}
@@ -161,7 +161,7 @@ impl Voice for Sine {
         let step = expression.pitch.hz() / self.sample_rate;
         // Read for each span, so a move of the level reaches the notes that
         // already sound.
-        let gain = 10.0_f32.powf(self.level.get() / 20.0);
+        let gain = db_to_gain(self.level.get());
         for frame in out.frames_mut() {
             // Into both channels, at the note's pan.
             frame.add((self.phase * TAU).sin() * self.envelope * gain);

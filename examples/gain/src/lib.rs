@@ -19,7 +19,7 @@ hapto_host::export_au!(Gain);
 use hapto_host::layout::Stereo;
 use hapto_host::{
     Audio, Block, Commands, Editor, EditorParts, Parts, Plugin, PluginInfo, ProcessSetup,
-    Processor, Size, Status, ValueFields, Values,
+    Processor, Size, Status, ValueFields, Values, db_to_gain,
 };
 use hapto_learn::Config;
 use hapto_params::{Bool, Changes, Choice, Choices, Float, LiveValue, LiveWriter, Params, Value};
@@ -196,7 +196,7 @@ impl GainProcessor {
         if !self.changes.moved([gain, mode, bypass]) {
             return;
         }
-        self.gain = 10.0_f32.powf(gain.get() / 20.0);
+        self.gain = db_to_gain(gain.get());
         self.mode = mode.get();
         self.bypassed = bypass.get();
     }

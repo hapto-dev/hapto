@@ -3,7 +3,7 @@
 # use hapto_host::layout::{Stereo, Width};
 # use hapto_host::{
 #     Audio, AuCodes, Block, Category, EventList, Parts, Plugin, PluginInfo, ProcessSetup,
-#     Processor, Status, Tail,
+#     Processor, Status, Tail, db_to_gain,
 # };
 # use hapto_params::{Declarer, Float, FloatDecl, Params};
 #
@@ -36,7 +36,7 @@
 #     type Layout = Stereo;
 #
 #     fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
-#         block.audio.apply_gain(10.0_f32.powf(self.0.gain.get() / 20.0));
+#         block.audio.apply_gain(db_to_gain(self.0.gain.get()));
 #         if block.audio.peak() == 0.0 { Status::Sleep } else { Status::Continue }
 #     }
 # }

@@ -377,6 +377,9 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_audio::db_to_gain`, also `hapto_host::db_to_gain`, returns the gain
+  factor for a value in decibels. The example gain, the templates, the guide
+  and `hapto-host`'s docs call it where each wrote `10^(dB / 20)` by hand.
 - `hapto_host::play::Play::render_through` plays an effect's input through
   the plugin in the play's blocks and returns the output, where `render` plays
   silence in, and `Sound::rms` gives the level of the loudest channel over any
