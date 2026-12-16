@@ -11,16 +11,17 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
-- `Processor::profile` gets a Set Profile On or Off at the request's frame,
-  in the block that carries it, between the calls of `process` for the
-  frames before and after, where it came in the first block after the
-  main thread's next tick. So a setting sent right after a Set Profile On
-  follows the reset that the profile makes, as the Piano Profile asks, and
-  a host's parameter move after the tick is no longer undone. A Set Profile
-  On for a profile that is on now reaches the processor too, and a request
-  that `Plugin::set_profile` refuses is undone before `process` in the
-  first block after the tick. A change that the plugin makes itself comes
-  as before.
+- `Processor::profile` gets an initiator's Set Profile On or Off at the
+  request's frame, between the calls of `process` for the frames before
+  and after it, where the engine replies in-band. It used to get it before
+  `process` in the first block after the main thread's next tick. So a
+  setting sent right after a Set Profile On follows the reset that the
+  profile makes, and a plugin whose reset sets parameters no longer undoes
+  a host's move made while the request waited for the tick. A Set Profile
+  On for a profile that is already on now reaches the processor too. When
+  `Plugin::set_profile` refuses a request, the processor gets the offer as
+  the plugin left it, before `process` in the first block after the tick.
+  A change that the plugin makes itself arrives as before.
 - The example gain smooths its gain. A change takes 20 ms to arrive, through
   a `Smoother` that its processor owns, where it stepped at the start of the
   block. The guide no longer says that Hapto has no smoothing.

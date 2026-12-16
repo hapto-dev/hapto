@@ -483,7 +483,8 @@ pub trait Plugin: Sized + 'static {
     /// with a profile that stays on with another number of channels
     /// reported on again. In every format, it passes each profile that
     /// turned on or off, changed its channels while on, or left the list, to
-    /// [`Processor::profile`] at the start of the next block. So an
+    /// [`Processor::profile`] at the start of the next block, unless the
+    /// processor took the change already at a request's frame. So an
     /// instrument whose patches change its profiles lists what the patch
     /// that it loaded plays, and reports nothing itself. The list keeps its
     /// room from tick to tick, so a list that doesn't grow allocates nothing.
@@ -1381,31 +1382,47 @@ pub trait Processor: Send + 'static {
     /// Receives a change to one of the plugin's MIDI-CI profiles, with
     /// `offer` as it now stands. The profile turned on or off, changed its
     /// channels while on, or left the plugin's list, which arrives as off.
+    /// An initiator's Set Profile On for a profile that is on already comes
+    /// too, because a profile's rules may reset at it.
     ///
     /// For a plugin with a [`MIDI_CI`](Plugin::MIDI_CI) identity that takes
-    /// MIDI, the engine calls it at the frame of a Set Profile On or Off
-    /// that an initiator sends, in the block that carries it, between the
-    /// calls of [`process`](Self::process) for the frames before it and
+    /// MIDI, in a block whose host passes it MIDI-CI and sends the replies
+    /// on, as the C interface, the standalone app and Audio Units can, the
+    /// engine calls it at the frame of each Set Profile On or Off that an
+    /// initiator sends. The call comes between the calls of
+    /// [`process`](Self::process) for the frames before the request and
     /// those for its frame and after. So the messages before the request
-    /// play before the change, and a setting sent right after it follows a
-    /// reset that the change makes. A Set Profile On for a profile that is
-    /// on already comes too. [`Plugin::set_profile`] runs at the next tick,
-    /// and a change that the plugin refuses there is undone, by a call with
-    /// the offer as the plugin left it, before `process` in the first block
-    /// after the tick.
+    /// play before the change, a message at its frame or after plays after
+    /// it, and a setting sent right after a Set Profile On follows the reset
+    /// that the change makes. A Set Profile On at a channel brings the
+    /// channels that it asks for, from 1 to the offer's most. A block takes
+    /// up to 16 requests this way, each of at most 24 bytes, which holds
+    /// every Set Profile On and Off that MIDI-CI version 2 writes.
     ///
-    /// A change that the plugin makes itself, a change of channels while on,
-    /// and a profile that leaves the plugin's list come before `process` in
-    /// the first block after the tick that read them. Each change comes
-    /// once. None comes for the state that a new processor starts with,
-    /// which the processor reads from the plugin in `activate`.
+    /// [`Plugin::set_profile`] runs at the next tick. Where the plugin
+    /// refuses the request, grants another number of channels, or turns
+    /// another profile off to make room, the processor gets the offer as the
+    /// plugin left it, or the other profile's change, before `process` in
+    /// the first block after that tick. An undo is a change of its own, so a
+    /// processor whose profile resets when it turns on resets for a refused
+    /// request too. A processor whose profiles can't play together turns the
+    /// other off itself when one turns on at its frame, and finds the
+    /// plugin's change to the other, a tick later, already made.
     ///
-    /// The processor applies the profile's own rules for a change. The
-    /// common rules for profiles reset the controllers that a profile
-    /// assigns when it turns on, and MPE stops every note and resets its
-    /// channels when it turns on or off. The offer carries only the new
-    /// state, so a processor that resets the channels that a profile left
-    /// keeps what it needs of the old one.
+    /// Every other change comes before `process` in the first block after
+    /// the tick that read it: a change that the plugin makes itself, the
+    /// change that a request past a block's 16 makes, and a profile that
+    /// leaves the plugin's list. Each change comes once. None comes for the
+    /// state that a new processor starts with, which the processor reads
+    /// from the plugin in `activate`.
+    ///
+    /// The processor applies the profile's own rules for a change. When a
+    /// profile turns on, the common rules for profiles reset where its
+    /// Control Change messages go, and leave it to each profile whether
+    /// their values reset too. MPE stops every note and resets its channels
+    /// when it turns on or off. The offer carries only the new state, so a
+    /// processor that resets the channels that a profile left keeps what it
+    /// needs of the old one.
     ///
     /// Thread: audio. Never allocates, locks or makes a system call.
     fn profile(&mut self, offer: &Offer) {

@@ -1,6 +1,6 @@
 //! The audio thread's take of MIDI-CI out of a block, for the main thread's
-//! responder, which also keeps each short message whole for the block to
-//! read at its frame.
+//! responder. The take also keeps each Set Profile On and Off whole, so the
+//! block can read it at its frame.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -9,9 +9,17 @@ use hapto_ump::{Event, EventList, SysEx7};
 use super::GROUPS;
 use crate::boundary::queue::{Queue, Timed};
 
-/// The most bytes of a MIDI-CI message that [`take_ci`] keeps whole, which
-/// a Set Profile On of MIDI-CI version 2, at 20 bytes, fits.
+/// The most bytes of a Set Profile On or Off that [`take_ci`] keeps whole.
+/// A Set Profile On of MIDI-CI version 2 has 20.
 pub(in crate::engine) const SHORT: usize = 24;
+
+/// MIDI-CI's Sub-ID #2 of a Set Profile On and of a Set Profile Off, the
+/// fourth byte of each.
+const SET_PROFILE: [u8; 2] = [0x22, 0x23];
+
+// `Taking` keeps the bytes of one message under way, which is right while
+// the take reads one group, because SysEx on several groups may interleave.
+const _: () = assert!(GROUPS == 1, "`Taking` needs its bytes for each group");
 
 /// What [`take_ci`] keeps from one block to the next, one bit for each
 /// group.
@@ -32,8 +40,8 @@ pub(in crate::engine) struct Taking {
     length: usize,
 }
 
-/// A MIDI-CI message of at most [`SHORT`] bytes that a block took whole,
-/// every packet of it in the inbox, at the frame of its last packet.
+/// A Set Profile On or Off of at most [`SHORT`] bytes that a block took
+/// whole, every packet of it in the inbox, at the frame of its last packet.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::engine) struct Found {
     /// The frame of its last packet in the block.
@@ -85,10 +93,10 @@ impl Found {
 /// into the inbox as its `offset`. A packet past `ports`, as every packet is
 /// when `ports` is empty, is on port 0.
 ///
-/// Each message of at most [`SHORT`] bytes that ends in the block, with all
-/// of its packets in the inbox, goes to `found` as far as its room allows,
-/// so the block can read a Set Profile On or Off at its frame. A message
-/// that `found` has no room for reaches the responder all the same.
+/// Each Set Profile On or Off of at most [`SHORT`] bytes that ends in the
+/// block, with all of its packets in the inbox, goes to `found` as far as
+/// its room allows, so the block can read it at its frame. One that `found`
+/// has no room for reaches the responder all the same.
 #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
 pub(in crate::engine) fn take_ci<const N: usize>(
     events: &mut EventList,
@@ -130,7 +138,10 @@ pub(in crate::engine) fn take_ci<const N: usize>(
                 taking.open &= !bit;
                 return true;
             }
-            if !packet.form.ends() {
+            // A whole message in one packet ends one that was under way.
+            if packet.form.ends() {
+                taking.open &= !bit;
+            } else {
                 taking.open |= bit;
             }
             taking.port = port;
@@ -166,8 +177,8 @@ pub(in crate::engine) fn take_ci<const N: usize>(
 
 /// Adds `packet`'s bytes, at `frame` on `group`, to the message under way in
 /// `taking`, which its first packet starts afresh, and puts the message in
-/// `found` when its last packet completes it within [`SHORT`] bytes and
-/// `found` has room. Thread: audio.
+/// `found` when its last packet completes a Set Profile On or Off within
+/// [`SHORT`] bytes and `found` has room. Thread: audio.
 fn keep(taking: &mut Taking, found: &mut Vec<Found>, frame: u32, group: u8, packet: &SysEx7) {
     if packet.form.begins() {
         taking.length = 0;
@@ -178,7 +189,12 @@ fn keep(taking: &mut Taking, found: &mut Vec<Found>, frame: u32, group: u8, pack
         }
         taking.length = taking.length.saturating_add(1);
     }
-    if packet.form.ends() && taking.length <= SHORT && found.len() < found.capacity() {
+    let set_profile = taking
+        .bytes
+        .get(3)
+        .is_some_and(|sub| SET_PROFILE.contains(sub));
+    if packet.form.ends() && set_profile && taking.length <= SHORT && found.len() < found.capacity()
+    {
         found.push(Found {
             frame,
             group,

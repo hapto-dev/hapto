@@ -1072,6 +1072,9 @@ unsafe fn pieces<R: Processor>(
         ..
     } = audio;
     let in_band = ci.as_deref().is_some_and(CiQueues::in_band);
+    if let Some(ci) = ci.as_deref() {
+        ci.take_changes(ci_changes);
+    }
     // Before learn and the processor, so that neither reads a MIDI-CI
     // message that the responder replies to.
     if let Some(ci) = ci.as_deref()
@@ -1143,8 +1146,8 @@ unsafe fn pieces<R: Processor>(
 
 /// Drops what the processor sent on a group past the plugin's `groups`, and
 /// what it sent past its own room, `own_room`, beside the `replies` packets
-/// at the front of `out_events`, a SysEx whole, and counts the latter as
-/// dropped. Thread: audio.
+/// at the front of `out_events`, and counts the latter as dropped. A SysEx
+/// that passes the room is dropped whole. Thread: audio.
 fn keep_to_room(out_events: &mut EventList, groups: u8, replies: usize, own_room: usize) {
     // A packet on a group past the plugin's has no place in any format, so
     // it is dropped, which only this tells the plugin's author.

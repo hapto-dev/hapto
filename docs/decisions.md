@@ -183,7 +183,7 @@ comments never cite an id: they state the reason in words, and
 | D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. | to confirm |
 | D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the profile modules, and the responder, the initiator and the conformance suite for management, Profile Configuration, Property Exchange and Process Inquiry are built. | to confirm |
-| D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives a change through `Processor::profile`, before `process` in the block after the tick that read the change, and writes a MIDI Message Report through `Processor::report` (D156). Built through the C interface, and VST3's own signal to its host through the VST3 exporter (D154), apart from the details that a profile sends as notifications and another format's signal, such as a CLAP host's extension. | to confirm |
+| D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives an initiator's Set Profile On or Off through `Processor::profile` at the request's frame where the engine replies in-band, and any other change before `process` in the block after the tick that read it, and writes a MIDI Message Report through `Processor::report` (D156). Built through the C interface, and VST3's own signal to its host through the VST3 exporter (D154), apart from the details that a profile sends as notifications and another format's signal, such as a CLAP host's extension. | to confirm |
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, asks for a MIDI Message Report, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
 | D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses unless a profile that the plugin offers claims it (D154), before the pool's proxies, so a host that reads the list can send it to the parameter at full resolution. An RPN through the grid still reaches the plugin's MIDI at 14 bits and leaves the parameter. A bank or an index past 127, the null function, MPE's bipolar pressure and third dimension, an empty key, a plugin without MIDI input, a controller declared twice and two controllers on one parameter fail the build, and a key that names no parameter builds no instance. Open: no host has been checked to send a registered controller to a listed parameter. | to confirm |
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
@@ -9330,20 +9330,34 @@ reports a change itself.
   profile that the plugin keeps on with another number of channels is
   reported on again, with the new number.
 - **The processor.** The engine calls `Processor::profile` on the audio
-  thread for each change, with the offer as it now stands. A Set Profile On
-  or Off that an initiator sends reaches it at the request's frame, in the
-  block that carries it, between the pieces before and after, because the
-  Piano Profile resets at the moment that Set Profile On arrives and a file
-  sends its settings straight after. A Set Profile On for a profile that is
-  on comes too. The tick still calls `set_profile`, and passes its result
-  on only where it differs from what the processor took, so a change comes
-  once, and one that the plugin refuses is undone before `process` in the
-  first block after the tick. A change that the plugin makes itself, a
-  change of channels while on and a profile that leaves the list, as off,
-  come before `process` in the first block after the tick that read them.
-  The calls allocate nothing, and a processor that reads raw packets can't
-  miss them. A change that doesn't fit its queue is sent again at the next
-  tick.
+  thread for each change, with the offer as it now stands. Where the engine
+  replies in-band, a Set Profile On or Off that an initiator sends reaches
+  it at the request's frame, in the block that carries it, between the
+  pieces before and after. The Piano Profile resets its values at the
+  moment that Set Profile On arrives, and a sequencer sends a file's
+  settings straight after its own Set Profile On, so a tick later is too
+  late. A Set Profile On for a profile that is on comes too, and one at a
+  channel brings the channels that it asks for, from 1 to the offer's
+  most. The block numbers each request that it passes and hands it to the
+  main thread, and the tick, after `set_profile`, sends the offer at that
+  place as it stands. So the processor ends with the plugin's offers,
+  whatever the plugin, the responder or the host did with the request. A
+  block passes on only what differs from what the processor was told, and
+  drops what a tick sent before it read a request that the processor took
+  since. So a change comes once, and one that the plugin refuses is undone
+  before `process` in the first block after the tick, as a change of its
+  own. A profile that the plugin turns off to make room for another turns
+  off then too, after the other turned on. A change that the plugin makes
+  itself, the change that a request past a block's 16 makes, and a profile
+  that leaves the list, as off, come before `process` in the first block
+  after the tick that read them. The calls allocate nothing, and a
+  processor that reads raw packets can't miss them. A change, a removal or
+  a request's offer that doesn't fit its queue is sent again at the next
+  tick. A Set Profile On or Off to the broadcast MUID reaches neither the
+  responder nor the processor, because MIDI-CI allows the broadcast MUID
+  only for the messages that it names. A MIDI Clip File's Set Profile On,
+  from and to the broadcast MUID, tags the file for a sequencer, which
+  sends its own to the receiver (M2-116).
 - **Details.** The engine answers target 0x00 from the offer, and
   `Plugin::profile_details` answers every other target. For a profile whose
   reply may also be a notification, such as the drum map's (M2-125), the
@@ -9377,23 +9391,23 @@ Open: whether the engine watches General MIDI's System On and Off for a plugin
 that offers the General MIDI 2 function block profile, which M2-118 asks to
 report.
 
-Open: a Set Profile On or Off to the broadcast MUID, which a MIDI Clip File
-carries, reaches neither the responder, which refuses one to every device,
-nor the processor at its frame.
-
 To confirm:
 
 - the offer read at each tick, as the articulations are
 - `set_profile` on the main thread, returning nothing, with the profiles that
   the plugin lists next showing what it did
-- `Processor::profile` at the frame of an initiator's Set Profile On or Off,
-  and before `process` in the block after the tick for the plugin's own
-  change, a change of channels while on and a removed profile as off (the
-  frame chosen in the implementation, after P53's audit)
+- `Processor::profile` at the frame of an initiator's Set Profile On or Off
+  where the engine replies in-band, and before `process` in the block after
+  the tick for every other change (chosen in the implementation)
 - a Set Profile On for a profile that is on passed to the processor, and a
   Set Profile Off for one that is off not (chosen in the implementation)
-- a request that the plugin refuses undone at the next tick, so the
-  processor acts on it for up to a tick (chosen in the implementation)
+- a request that the plugin refuses undone at the next tick as a change of
+  its own, so the processor acts on it for up to a tick, and a profile that
+  the plugin turns off for another turned off a tick after the other turned
+  on (chosen in the implementation)
+- a Set Profile On's channels passed at its frame as asked, from 1 to the
+  offer's most, and at the tick as the plugin grants them (chosen in the
+  implementation)
 - `Processor::profile` passed the new state alone, so a processor that resets
   the channels a profile left keeps the old state itself
 - the Reply to Discovery always announcing Profile Configuration, because a

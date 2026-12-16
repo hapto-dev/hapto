@@ -263,8 +263,12 @@ fn a_set_profile_that_the_plugin_refuses_is_undone_at_the_next_tick() {
     play(&host, &set(piano, false, 3));
     assert_eq!(seen::<1>(), [Seen::Piano(false)]);
     host.idle();
-    let replies = play(&host, &[]);
-    assert_eq!(seen::<1>(), [Seen::Piano(true)], "undone before the block");
+    let replies = play(&host, &[note(0, 60)]);
+    assert_eq!(
+        seen::<1>(),
+        [Seen::Piano(true), Seen::Note(60)],
+        "undone before the block's first note"
+    );
     let report = Message::read(0, &replies[0]).expect("a report");
     assert!(
         matches!(report.body, Body::ProfileEnabled { profile: PIANO, .. }),

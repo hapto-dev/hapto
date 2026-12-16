@@ -11,14 +11,19 @@
 //! - Replies that don't fit the queue wait in order, and a block continues
 //!   until they have gone out. Past the outbox's room, a reply is dropped,
 //!   and a reply in several chunks is dropped whole.
-//! - The take keeps a short message whole, at its last packet's frame, once
-//!   every packet of it is in the inbox, across blocks too, and not one that
-//!   is longer, lost a packet, or finds no room.
+//! - The take keeps a Set Profile On or Off of up to 24 bytes whole, at its
+//!   last packet's frame, once every packet of it is in the inbox, across
+//!   blocks too, and not one that is longer, lost a packet or finds no room,
+//!   nor another short message, nor packets that no start began.
 //! - The offers that reach the processor: the first at each place, only the
 //!   changes that it acts on, and a change that waits for room. An offer
-//!   that stays off is listed or gone and reaches no processor. After each
-//!   Set Profile On or Off that the responder read, the tick passes the
-//!   offer that it names as it stands, or as gone.
+//!   that stays off is listed or gone and reaches no processor. The tick
+//!   sends the offer at each place where a block passed a request as it
+//!   stands, or as gone, ahead of its other changes, each with the number
+//!   of the last request that it read, and keeps a place whose offer
+//!   doesn't fit for the next tick.
+//! - A tick that runs between a block's take and its processor passes a
+//!   request that the plugin grants once, and undoes one that it refuses.
 //! - A block's status while MIDI-CI waits for the tick or its replies wait
 //!   for a block.
 //! - The replies that each block sends under a budget: a burst of them, each
@@ -28,8 +33,9 @@
 //! - A MIDI Message Report waits while a reply that a budget sends over
 //!   several blocks goes out, and follows it in the block that ends it.
 
+use super::changes::{Kind, decode, encode};
 use super::*;
-use hapto_ci::{Body, Categories, Discovery, Identity, Message, ProfileId};
+use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, ProfileId};
 use hapto_ump::SysEx7;
 
 const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
@@ -264,10 +270,14 @@ fn an_offer_goes_through_a_queue_s_packet_unchanged() {
         Offer::group(MPE, 15, false),
         Offer::function_block(MPE, true),
     ] {
-        let packet = encode(&offer, Kind::State).expect("an address on the wire");
+        let packet = encode(&offer, Kind::State, 7).expect("an address on the wire");
         assert_eq!(decode(&packet), Some(offer));
+        assert_eq!(decode_kind(&packet), Some((offer, Kind::State, 7)));
     }
-    assert_eq!(encode(&Offer::channel(MPE, 0, 16, true), Kind::State), None);
+    assert_eq!(
+        encode(&Offer::channel(MPE, 0, 16, true), Kind::State, 0),
+        None
+    );
 }
 
 #[test]
@@ -303,6 +313,14 @@ fn passed(changes: &Queue<CHANGES>) -> Vec<Offer> {
 
 /// Returns each offer in `changes` with its kind.
 fn kinds(changes: &Queue<CHANGES>) -> Vec<(Offer, Kind)> {
+    numbered(changes)
+        .into_iter()
+        .map(|(offer, kind, _)| (offer, kind))
+        .collect()
+}
+
+/// Returns each offer in `changes` with its kind and number.
+fn numbered(changes: &Queue<CHANGES>) -> Vec<(Offer, Kind, u32)> {
     let mut packets = Vec::new();
     let _ = changes.drain(|packet| packets.extend(decode_kind(&packet)));
     packets
@@ -325,7 +343,7 @@ fn a_profile_turned_on_or_off_recounted_while_on_or_removed_while_on_is_passed()
         // The same profile on another group is another offer.
         Offer::group(DRUMS, 1, true),
     ];
-    pass_changes(&before, &mut fresh, &changes);
+    pass_changes(&before, &mut fresh, &changes, 0);
     assert_eq!(
         passed(&changes),
         [
@@ -352,7 +370,7 @@ fn a_profile_that_stays_off_is_listed_or_gone_and_reaches_no_processor() {
         Offer { channels: 4, ..mpe },
         Offer::channel(PIANO, 0, 0, false),
     ];
-    pass_changes(&before, &mut fresh, &changes);
+    pass_changes(&before, &mut fresh, &changes, 0);
     let sent = kinds(&changes);
     assert_eq!(
         sent,
@@ -364,7 +382,7 @@ fn a_profile_that_stays_off_is_listed_or_gone_and_reaches_no_processor() {
     );
     let mut told = Told::new(before.to_vec());
     for (offer, kind) in sent {
-        assert_eq!(told.pass(offer, kind), None, "{offer:?}");
+        assert_eq!(told.pass(offer, kind, 0), None, "{offer:?}");
     }
 }
 
@@ -372,7 +390,7 @@ fn a_profile_that_stays_off_is_listed_or_gone_and_reaches_no_processor() {
 fn a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick() {
     let changes = Queue::<CHANGES>::new();
     let filler =
-        encode(&Offer::channel(PIANO, 0, 0, true), Kind::State).expect("an address on the wire");
+        encode(&Offer::channel(PIANO, 0, 0, true), Kind::State, 0).expect("an address on the wire");
     while changes.push_whole(&[filler]) {}
     let mpe = Offer {
         max_channels: 16,
@@ -390,12 +408,12 @@ fn a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick() {
         drums,
     ];
     let mut fresh = now.clone();
-    pass_changes(&before, &mut fresh, &changes);
+    pass_changes(&before, &mut fresh, &changes, 0);
     // None fit, so what the processor was sent stays as it was.
     assert_eq!(fresh, [mpe, Offer { on: false, ..drums }, piano]);
     let _ = changes.drain(|_| {});
     let mut again = now.clone();
-    pass_changes(&fresh, &mut again, &changes);
+    pass_changes(&fresh, &mut again, &changes, 0);
     assert_eq!(
         passed(&changes),
         [
@@ -422,6 +440,7 @@ fn queues(in_band: bool) -> CiQueues {
         inbox: Queue::new(),
         replies: Queue::new(),
         changes: Queue::new(),
+        passed: Passed::new(),
         reports: Reports::new(),
         taken: AtomicU32::new(0),
         answered: AtomicU32::new(0),
@@ -1013,12 +1032,24 @@ fn the_take_keeps_a_short_message_whole_at_its_last_packet_s_frame() {
 #[test]
 fn the_take_keeps_no_message_that_is_longer_lost_a_packet_or_finds_no_room() {
     let mut take = Take::<16>::new();
-    let long: Vec<u8> = SET_ON.iter().chain(&[0, 0, 0, 0, 0]).copied().collect();
-    take.block(&packets(0, &long));
+    let longer = |extra: usize| -> Vec<u8> {
+        SET_ON
+            .iter()
+            .copied()
+            .chain(std::iter::repeat_n(0, extra))
+            .collect()
+    };
+    take.block(&packets(0, &longer(4)));
+    assert_eq!(take.found(), [(0, longer(4))], "24 bytes");
+    take.block(&packets(0, &longer(5)));
     assert_eq!(take.found(), [], "25 bytes");
     // An inbox with room for two packets keeps the first two, and drops the
     // rest of the message.
     let mut small = Take::<2>::new();
+    small.block(&packets(0, &SET_ON));
+    assert_eq!(small.found(), []);
+    // One with room for three drops its last.
+    let mut small = Take::<3>::new();
     small.block(&packets(0, &SET_ON));
     assert_eq!(small.found(), []);
     // Three messages, and room for two.
@@ -1030,26 +1061,210 @@ fn the_take_keeps_no_message_that_is_longer_lost_a_packet_or_finds_no_room() {
 }
 
 #[test]
-fn the_tick_passes_the_offer_that_each_set_profile_names_as_it_stands() {
+fn the_tick_sends_the_offer_at_each_passed_place_as_it_stands_and_keeps_one_that_doesn_t_fit() {
     let changes = Queue::<CHANGES>::new();
     let piano = Offer::channel(PIANO, 0, 0, true);
     let mpe = Offer {
         max_channels: 16,
         ..Offer::channel(MPE, 0, 1, true)
     };
-    let requests = [
-        // At the highest level, which names the piano at its own.
-        (PIANO.with_level(0x7F), Address::Channel(0), 0),
-        (MPE, Address::Channel(1), 0),
-        (DRUMS, Address::Channel(9), 0),
-    ];
-    // MPE left the list, and the plugin offers no drums.
-    pass_requests(&requests, &[piano, mpe], &[piano], &changes);
+    // Where blocks passed requests, as they made the offers. MPE has left
+    // the plugin's list.
+    let mut places = vec![Offer { on: false, ..piano }, mpe];
+    settle(&mut places, &[piano], &changes, 9);
     assert_eq!(
-        kinds(&changes),
+        numbered(&changes),
         [
-            (piano, Kind::State),
-            (Offer { on: false, ..mpe }, Kind::Gone)
+            (piano, Kind::State, 9),
+            (Offer { on: false, ..mpe }, Kind::Gone, 9)
         ]
     );
+    assert_eq!(places, [], "both fit");
+    let filler = encode(&piano, Kind::State, 0).expect("an address on the wire");
+    while changes.push_whole(&[filler]) {}
+    let mut places = vec![piano];
+    settle(&mut places, &[piano], &changes, 10);
+    assert_eq!(places, [piano], "kept for the next tick");
+}
+
+#[test]
+fn the_take_keeps_no_other_short_message_nor_packets_that_no_start_began() {
+    let mut take = Take::<16>::new();
+    // A Profile Inquiry's 13 bytes.
+    let inquiry = [0x7E, 0x00, 0x0D, 0x20, 0x02, 1, 2, 3, 4, 9, 9, 9, 9];
+    take.block(&packets(0, &inquiry));
+    assert_eq!(take.found(), []);
+    // A start of another message, a whole message in one packet, then the
+    // rest of a Set Profile On with no start of its own.
+    let block = [
+        packet(0, 1, &CI[..6]),
+        packet(0, 0, &SET_ON[..6]),
+        packet(0, 2, &SET_ON[6..12]),
+        packet(0, 2, &SET_ON[12..18]),
+        packet(0, 3, &SET_ON[18..]),
+    ];
+    let stayed = take.block(&block);
+    // The whole packet is kept, and a block reads no request from it.
+    assert_eq!(take.found(), [(0, SET_ON[..6].to_vec())]);
+    assert_eq!(stayed.len(), 3, "the packets that no start began stay");
+}
+
+/// A piano that offers the Piano Profile on channel 1, off, and refuses
+/// every change while `refuse` is set.
+struct Refuses {
+    on: bool,
+    refuse: bool,
+}
+
+impl Plugin for Refuses {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Refuses",
+        vendor: "Hapto",
+        url: "",
+        email: "",
+        description: "",
+        version: "0.1.0",
+        id: "dev.hapto.refuses",
+        vst3_class_id: [0; 16],
+        au_codes: crate::AuCodes {
+            subtype: *b"Rfse",
+            manufacturer: *b"Hapt",
+        },
+        category: crate::Category::Instrument,
+        features: &[],
+        layouts: &[],
+        midi_input: true,
+        midi_output: false,
+        midi_groups: 1,
+        note_controllers: &[],
+        registered_controllers: &[],
+    };
+    const MIDI_CI: Option<Identity> = Some(Identity {
+        manufacturer: [0x7D, 0, 0],
+        family: 1,
+        model: 1,
+        revision: [0, 1, 0, 0],
+    });
+    type Params = ();
+    type Processor = Quiet;
+
+    fn new(_: (), _: crate::Parts) -> Self {
+        Refuses {
+            on: false,
+            refuse: false,
+        }
+    }
+
+    fn activate(&mut self, _: &crate::ProcessSetup) -> Quiet {
+        Quiet
+    }
+
+    fn profiles(&self, offers: &mut Vec<Offer>) {
+        offers.push(Offer::channel(PIANO, 0, 0, self.on));
+    }
+
+    fn set_profile(&mut self, change: &ProfileChange) {
+        if !self.refuse {
+            self.on = change.on;
+        }
+    }
+}
+
+/// Keeps each state of the piano that it receives.
+#[derive(Debug, Default)]
+struct Turns {
+    on: Vec<bool>,
+}
+
+impl Processor for Turns {
+    type Layout = crate::layout::AnyLayout;
+
+    fn process(&mut self, _: crate::Block<'_, crate::layout::AnyLayout>) -> Status {
+        Status::Sleep
+    }
+
+    fn profile(&mut self, offer: &Offer) {
+        self.on.push(offer.on);
+    }
+}
+
+/// The audio thread's side of a block, as `Active` keeps it.
+struct Audio {
+    taking: Taking,
+    told: Told,
+    changes: Vec<Timed>,
+    to: Vec<To>,
+}
+
+impl Audio {
+    /// The start of a block: the changes, then the take of `events`.
+    fn take(&mut self, queues: &CiQueues, events: &[Event]) {
+        let mut list = EventList::with_capacity(64);
+        for &event in events {
+            list.push(event);
+        }
+        queues.take_changes(&mut self.changes);
+        queues.take(&mut list, &[], &mut self.taking, self.told.found());
+    }
+
+    /// The rest of the block: the changes and the requests, which reach
+    /// `processor`.
+    fn rest(&mut self, queues: &CiQueues, processor: &mut Turns) {
+        let mut out = EventList::with_capacity(ROOM);
+        let lists = CiLists {
+            to: &mut self.to,
+            changes: &mut self.changes,
+            reports: None,
+            told: &mut self.told,
+        };
+        before_process(queues, true, processor, &mut out, lists);
+        self.told.pass_until(u32::MAX, processor);
+    }
+}
+
+/// Plays a block with a Set Profile On, with the tick between its take and
+/// its processor, then a quiet tick and a block twice, and returns what
+/// the processor received and the plugin's state.
+fn tick_inside_a_block(refuse: bool) -> (Vec<bool>, bool) {
+    let queues = queues(true);
+    let mut plugin = Refuses { on: false, refuse };
+    let mut main = CiMain::new(&plugin, &queues);
+    let muid = queues.muid().expect("a responder");
+    let mut offers = Vec::new();
+    plugin.profiles(&mut offers);
+    let mut audio = Audio {
+        taking: Taking::default(),
+        told: Told::new(offers),
+        changes: Vec::with_capacity(CHANGES),
+        to: Vec::with_capacity(ROOM),
+    };
+    let mut bytes = Vec::new();
+    Message::new(
+        0,
+        Address::Channel(0),
+        hapto_ci::Muid::new(0x0A1B2C3).expect("28 bits"),
+        muid,
+        Body::SetProfileOn {
+            profile: PIANO,
+            channels: 1,
+        },
+    )
+    .write(&mut bytes)
+    .expect("a message");
+    let mut processor = Turns::default();
+    audio.take(&queues, &at_frames(&bytes, &[10; 4]));
+    main.tick(&mut plugin, &queues);
+    audio.rest(&queues, &mut processor);
+    for _ in 0..2 {
+        main.tick(&mut plugin, &queues);
+        audio.take(&queues, &[]);
+        audio.rest(&queues, &mut processor);
+    }
+    (processor.on, plugin.on)
+}
+
+#[test]
+fn a_tick_inside_a_block_passes_a_granted_request_once_and_undoes_a_refused_one() {
+    assert_eq!(tick_inside_a_block(false), (vec![true], true));
+    assert_eq!(tick_inside_a_block(true), (vec![true, false], false));
 }

@@ -344,13 +344,14 @@ fn the_processor_receives_each_change_before_process_and_the_replies_leave_a_plu
         Body::SetProfileOff { profile: PIANO },
     );
     play(&host, &packets(&off));
-    host.idle();
-    let out = play(&host, &[]);
     assert_eq!(
         RECEIVED.load(Ordering::Relaxed),
         1,
-        "off, in that block's process"
+        "off, at the request's frame"
     );
+    host.idle();
+    let out = play(&host, &[]);
+    assert_eq!(RECEIVED.load(Ordering::Relaxed), 1, "and not again");
     let reports = joined(&out);
     let report = Message::read(0, &reports[0]).expect("a report");
     assert_eq!(

@@ -380,37 +380,43 @@ impl Plugin for Profiled {
     }
 }
 
+/// Returns `message` as packets at `frame`.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+fn ci_packets(message: &hapto_ci::Message<'_>, frame: u32) -> Vec<hapto_host::cabi::HaptoPacket> {
+    let mut bytes = Vec::new();
+    message.write(&mut bytes).expect("a message");
+    let mut packets = Vec::new();
+    hapto_ump::SysEx7::packets(0, &bytes, |words| {
+        packets.push(hapto_host::cabi::HaptoPacket { frame, words });
+    });
+    packets
+}
+
 #[cfg(all(feature = "cabi", feature = "test-host"))]
 #[test]
 fn midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate() {
     use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
     use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
-    use hapto_ump::{Event, SysEx7, SysExJoin};
+    use hapto_ump::{Event, SysExJoin};
 
     let host = TestHost::<Profiled>::new();
     assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
     let daw = Muid::new(0x0A1B2C3).expect("28 bits");
-    let packets = |message: Message<'_>| {
-        let mut bytes = Vec::new();
-        message.write(&mut bytes).expect("a message");
-        let mut packets = Vec::new();
-        SysEx7::packets(0, &bytes, |words| {
-            packets.push(HaptoPacket { frame: 0, words })
-        });
-        packets
-    };
-    let discovery = packets(Message::new(
+    let discovery = ci_packets(
+        &Message::new(
+            0,
+            Address::FunctionBlock,
+            daw,
+            Muid::BROADCAST,
+            Body::Discovery(Discovery {
+                identity: Identity::default(),
+                categories: Categories::PROFILES,
+                max_sysex: 4096,
+                output_path: 0,
+            }),
+        ),
         0,
-        Address::FunctionBlock,
-        daw,
-        Muid::BROADCAST,
-        Body::Discovery(Discovery {
-            identity: Identity::default(),
-            categories: Categories::PROFILES,
-            max_sysex: 4096,
-            output_path: 0,
-        }),
-    ));
+    );
     let mut out = [HaptoPacket::NONE; 256];
     let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
     // A block with `midi_in`, the tick, and the block after it, which
@@ -444,25 +450,24 @@ fn midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate() {
         })
         .expect("a Reply to Discovery");
     let piano = Message::read(0, &reply).expect("a reply").source;
-    let to_piano = |address, body| packets(Message::new(0, address, daw, piano, body));
+    let to_piano =
+        |address, body, frame| ci_packets(&Message::new(0, address, daw, piano, body), frame);
+    let piano_off = Body::SetProfileOff { profile: PIANO };
+    let piano_on = Body::SetProfileOn {
+        profile: PIANO,
+        channels: 1,
+    };
+    let details = Body::DetailsInquiry {
+        profile: PIANO,
+        target: 0,
+    };
     let round = [
         discovery,
-        to_piano(Address::FunctionBlock, Body::ProfileInquiry),
-        to_piano(
-            Address::Channel(0),
-            Body::DetailsInquiry {
-                profile: PIANO,
-                target: 0,
-            },
-        ),
-        to_piano(Address::Channel(0), Body::SetProfileOff { profile: PIANO }),
-        to_piano(
-            Address::Channel(0),
-            Body::SetProfileOn {
-                profile: PIANO,
-                channels: 1,
-            },
-        ),
+        to_piano(Address::FunctionBlock, Body::ProfileInquiry, 0),
+        to_piano(Address::Channel(0), details, 0),
+        // At frame 100 of the block's 256, so the block splits there.
+        to_piano(Address::Channel(0), piano_off, 100),
+        to_piano(Address::Channel(0), piano_on, 0),
     ];
     // Once, so the responder's lists reach the room they keep.
     let mut warm = 0;

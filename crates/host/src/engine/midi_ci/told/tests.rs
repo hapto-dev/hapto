@@ -1,18 +1,25 @@
 //! Tests of the offers as the processor was told of them:
 //! - A Set Profile On or Off for the responder's MUID, for a profile that
 //!   the processor knows of, reaches it at its frame, in order, at any level
-//!   of a standard profile, with the channels that a Set Profile On asks
-//!   for at a channel. A Set Profile On for a profile that is on reaches it
-//!   too, and a Set Profile Off for one that is off doesn't.
+//!   of a standard profile. A Set Profile On at a channel gives the channels
+//!   that it asks for, from 1 to the offer's most, and the offer's own for
+//!   one that asks for none. A Set Profile On for a profile that is on
+//!   reaches it too, and a Set Profile Off for one that is off doesn't.
 //! - None reaches it for another MUID, every device, the broadcast MUID or
 //!   the responder's own as the sender, another address or group, a profile
 //!   that it doesn't know of, another message, or a block that has no MUID.
-//! - A change from the tick reaches it only when it differs from what it was
-//!   told, so one that it took at its frame doesn't reach it again, and one
-//!   that the plugin refused is undone. A listed offer changes nothing that
-//!   it was told, and a gone one turns off what was on.
+//! - Each request that reaches it is numbered for the tick, which reads each
+//!   place once and the last number.
+//! - A change from the tick reaches it only where it differs from what it
+//!   was told, so one that it took at its frame doesn't reach it again, and
+//!   one that the plugin refused is undone. A listed offer changes nothing
+//!   that it was told, and a gone one turns off what was on. A change that
+//!   a tick sent before it read a request that the processor took since is
+//!   dropped. An offer that it hears of first as on reaches it, and one
+//!   that leaves a full list reaches it as off.
 //! - A block passes at most its room's Set Profile messages at their frames,
-//!   and the tick passes the rest.
+//!   and none once the tick's queue is full.
+//! - Request numbers compare across the wrap past `u32::MAX`.
 
 use hapto_ci::Body;
 
@@ -49,30 +56,40 @@ fn daw() -> Muid {
     Muid::new(0x0A1B2C3).expect("28 bits")
 }
 
-/// The Piano Profile on channel 1 and MPE on channel 2 for up to 16
-/// channels, the piano on.
+/// The Piano Profile on channel 1, on, and MPE on channel 2, off, for up to
+/// 16 channels.
 fn offers() -> Vec<Offer> {
-    vec![
-        Offer::channel(PIANO, 0, 0, true),
-        Offer {
-            max_channels: 16,
-            ..Offer::channel(MPE, 0, 1, false)
-        },
-    ]
+    vec![Offer::channel(PIANO, 0, 0, true), mpe(false, 0)]
 }
 
-/// Returns `body` at `address` from the DAW to `to` as a block found it at
-/// `frame`.
+/// MPE on channel 2, on or off with `channels`, for up to 16.
+fn mpe(on: bool, channels: u16) -> Offer {
+    Offer {
+        channels,
+        max_channels: 16,
+        ..Offer::channel(MPE, 0, 1, on)
+    }
+}
+
+/// Returns `body` at `address` on group 1 from the DAW to `to` as a block
+/// found it at `frame`.
 fn found_at(frame: u32, address: Address, to: Muid, body: Body<'_>) -> Found {
-    found_from(frame, address, daw(), to, body)
+    found_from(frame, 0, address, daw(), to, body)
 }
 
-fn found_from(frame: u32, address: Address, from: Muid, to: Muid, body: Body<'_>) -> Found {
+fn found_from(
+    frame: u32,
+    group: u8,
+    address: Address,
+    from: Muid,
+    to: Muid,
+    body: Body<'_>,
+) -> Found {
     let mut bytes = Vec::new();
-    Message::new(0, address, from, to, body)
+    Message::new(group, address, from, to, body)
         .write(&mut bytes)
         .expect("a message");
-    Found::of(frame, 0, &bytes)
+    Found::of(frame, group, &bytes)
 }
 
 fn on(profile: ProfileId, channels: u16) -> Body<'static> {
@@ -85,9 +102,9 @@ fn off(profile: ProfileId) -> Body<'static> {
 
 /// Reads `found` as one block does, and returns what reached the processor
 /// at each frame from 0 to 63.
-fn play(told: &mut Told, found: &[Found]) -> Vec<(u32, Offer)> {
+fn play(told: &mut Told, passed: &Passed, found: &[Found]) -> Vec<(u32, Offer)> {
     told.found().extend_from_slice(found);
-    told.read(Some(responder()));
+    told.read(Some(responder()), passed);
     let mut seen = Seen::default();
     let mut at = Vec::new();
     for frame in 0..64 {
@@ -97,9 +114,17 @@ fn play(told: &mut Told, found: &[Found]) -> Vec<(u32, Offer)> {
     at
 }
 
+/// Returns the places that the tick reads from `passed`, and the last
+/// number.
+fn drained(passed: &Passed) -> (Vec<Offer>, u32) {
+    let (mut places, mut seen) = (Vec::new(), 0);
+    passed.drain(&mut places, &mut seen);
+    (places, seen)
+}
+
 #[test]
 fn a_set_profile_reaches_the_processor_at_its_frame_in_order() {
-    let mut told = Told::new(offers());
+    let passed = Passed::new();
     let found = [
         found_at(10, Address::Channel(0), responder(), off(PIANO)),
         found_at(20, Address::Channel(1), responder(), on(MPE, 4)),
@@ -110,144 +135,207 @@ fn a_set_profile_reaches_the_processor_at_its_frame_in_order() {
             on(PIANO.with_level(0x7F), 0),
         ),
     ];
+    let mut told = Told::new(offers());
     assert_eq!(told.next_frame(), None);
     told.found().extend_from_slice(&found);
-    told.read(Some(responder()));
+    told.read(Some(responder()), &passed);
     assert_eq!(told.next_frame(), Some(10));
-    told.found().clear();
-    let mpe = Offer {
-        channels: 4,
-        max_channels: 16,
-        ..Offer::channel(MPE, 0, 1, true)
-    };
     assert_eq!(
-        play(&mut Told::new(offers()), &found),
+        play(&mut Told::new(offers()), &passed, &found),
         [
             (10, Offer::channel(PIANO, 0, 0, false)),
-            (20, mpe),
+            (20, mpe(true, 4)),
             (30, Offer::channel(PIANO, 0, 0, true)),
         ]
     );
 }
 
 #[test]
-fn a_set_profile_on_for_a_profile_that_is_on_reaches_it_and_an_off_for_one_that_is_off_doesn_t() {
+fn a_set_profile_on_gives_the_channels_that_it_asks_for_within_the_offer_s_most() {
+    let passed = Passed::new();
+    let asks = |channels: u16, address: Address, profile: ProfileId| {
+        let found = [found_at(0, address, responder(), on(profile, channels))];
+        play(&mut Told::new(offers()), &passed, &found)
+            .first()
+            .map(|&(_, offer)| offer.channels)
+    };
+    assert_eq!(asks(4, Address::Channel(1), MPE), Some(4));
+    assert_eq!(asks(300, Address::Channel(1), MPE), Some(16), "at most 16");
+    assert_eq!(asks(0, Address::Channel(1), MPE), Some(1), "at least 1");
+    assert_eq!(asks(5, Address::Channel(0), PIANO), Some(1), "one channel");
+    // One that asks for none keeps the offer's own number, which a listed
+    // offer that is off sets.
+    let mut told = Told::new(vec![mpe(true, 6)]);
+    let found = [found_at(0, Address::Channel(1), responder(), on(MPE, 0))];
+    assert_eq!(play(&mut told, &passed, &found), [(0, mpe(true, 6))]);
     let mut told = Told::new(offers());
+    assert_eq!(told.pass(mpe(false, 8), Kind::Listed, 0), None);
+    assert_eq!(play(&mut told, &passed, &found), [(0, mpe(true, 8))]);
+}
+
+#[test]
+fn a_set_profile_on_for_a_profile_that_is_on_reaches_it_and_an_off_for_one_that_is_off_doesn_t() {
+    let passed = Passed::new();
     let found = [
         found_at(5, Address::Channel(0), responder(), on(PIANO, 1)),
         found_at(6, Address::Channel(1), responder(), off(MPE)),
     ];
     assert_eq!(
-        play(&mut told, &found),
+        play(&mut Told::new(offers()), &passed, &found),
         [(5, Offer::channel(PIANO, 0, 0, true))]
     );
 }
 
 #[test]
 fn no_request_that_the_responder_ignores_or_refuses_reaches_it() {
+    let passed = Passed::new();
     let other = Muid::new(0x0765_4321).expect("28 bits");
+    let channel = Address::Channel(0);
     let found = [
-        found_at(1, Address::Channel(0), other, off(PIANO)),
-        found_at(2, Address::Channel(0), Muid::BROADCAST, off(PIANO)),
-        found_from(
-            3,
-            Address::Channel(0),
-            Muid::BROADCAST,
-            responder(),
-            off(PIANO),
-        ),
-        found_from(4, Address::Channel(0), responder(), responder(), off(PIANO)),
+        found_at(1, channel, other, off(PIANO)),
+        found_at(2, channel, Muid::BROADCAST, off(PIANO)),
+        found_from(3, 0, channel, Muid::BROADCAST, responder(), off(PIANO)),
+        found_from(4, 0, channel, responder(), responder(), off(PIANO)),
         found_at(5, Address::Channel(1), responder(), off(PIANO)),
         found_at(6, Address::Group, responder(), off(PIANO)),
+        // The piano's channel 1 on group 2.
+        found_from(7, 1, channel, daw(), responder(), off(PIANO)),
         found_at(
-            7,
-            Address::Channel(0),
+            8,
+            channel,
             responder(),
             off(ProfileId::standard(0x21, 0x00, 0x01, 0x01)),
         ),
-        found_at(8, Address::Channel(0), responder(), Body::ProfileInquiry),
+        found_at(9, channel, responder(), Body::ProfileInquiry),
     ];
-    assert_eq!(play(&mut Told::new(offers()), &found), []);
+    assert_eq!(play(&mut Told::new(offers()), &passed, &found), []);
     let mut told = Told::new(offers());
     told.found()
-        .push(found_at(1, Address::Channel(0), responder(), off(PIANO)));
-    told.read(None);
+        .push(found_at(1, channel, responder(), off(PIANO)));
+    told.read(None, &passed);
     assert_eq!(told.next_frame(), None, "no MUID yet");
+    assert_eq!(drained(&passed), (Vec::new(), 0), "nothing numbered");
 }
 
 #[test]
-fn a_change_from_the_tick_reaches_it_only_when_it_differs_from_what_it_was_told() {
+fn each_request_that_reaches_it_is_numbered_and_the_tick_reads_each_place_once() {
+    let passed = Passed::new();
+    let mut told = Told::new(offers());
+    let found = [
+        found_at(1, Address::Channel(0), responder(), off(PIANO)),
+        found_at(2, Address::Channel(0), responder(), on(PIANO, 1)),
+        found_at(3, Address::Channel(1), responder(), on(MPE, 2)),
+    ];
+    play(&mut told, &passed, &found);
+    assert_eq!(
+        drained(&passed),
+        (vec![Offer::channel(PIANO, 0, 0, false), mpe(true, 2)], 3)
+    );
+    play(
+        &mut told,
+        &passed,
+        &[found_at(0, Address::Channel(1), responder(), off(MPE))],
+    );
+    assert_eq!(drained(&passed), (vec![mpe(false, 2)], 4));
+}
+
+#[test]
+fn a_change_from_the_tick_reaches_it_only_where_it_differs_from_what_it_was_told() {
+    let passed = Passed::new();
     let mut told = Told::new(offers());
     let piano_off = Offer::channel(PIANO, 0, 0, false);
-    // Taken at its frame, so the tick's report of it is no change.
-    play(
-        &mut told,
-        &[found_at(0, Address::Channel(0), responder(), off(PIANO))],
-    );
-    assert_eq!(told.pass(piano_off, Kind::State), None);
-    // A Set Profile On that the plugin refused is undone.
-    play(
-        &mut told,
-        &[found_at(0, Address::Channel(0), responder(), on(PIANO, 1))],
-    );
-    assert_eq!(told.pass(piano_off, Kind::State), Some(piano_off));
-    // The plugin's own change.
     let piano_on = Offer::channel(PIANO, 0, 0, true);
-    assert_eq!(told.pass(piano_on, Kind::State), Some(piano_on));
-    assert_eq!(told.pass(piano_on, Kind::State), None);
+    // Taken at its frame, so the tick's report of it is no change.
+    let set_off = [found_at(0, Address::Channel(0), responder(), off(PIANO))];
+    play(&mut told, &passed, &set_off);
+    assert_eq!(told.pass(piano_off, Kind::State, 1), None);
+    // A Set Profile On that the plugin refused is undone.
+    let set_on = [found_at(0, Address::Channel(0), responder(), on(PIANO, 1))];
+    play(&mut told, &passed, &set_on);
+    assert_eq!(told.pass(piano_off, Kind::State, 2), Some(piano_off));
+    // The plugin's own change.
+    assert_eq!(told.pass(piano_on, Kind::State, 2), Some(piano_on));
+    assert_eq!(told.pass(piano_on, Kind::State, 2), None);
+}
+
+#[test]
+fn a_change_that_a_tick_sent_before_it_read_a_later_request_is_dropped() {
+    let passed = Passed::new();
+    let mut told = Told::new(offers());
+    let piano_off = Offer::channel(PIANO, 0, 0, false);
+    let piano_on = Offer::channel(PIANO, 0, 0, true);
+    let set_off = [found_at(0, Address::Channel(0), responder(), off(PIANO))];
+    let set_on = [found_at(0, Address::Channel(0), responder(), on(PIANO, 1))];
+    play(&mut told, &passed, &set_off);
+    play(&mut told, &passed, &set_on);
+    // A tick that had read only the first request sends the piano off.
+    assert_eq!(told.pass(piano_off, Kind::State, 1), None);
+    assert_eq!(told.pass(piano_off, Kind::Gone, 1), None);
+    assert_eq!(told.pass(piano_off, Kind::Listed, 1), None);
+    // The tick that read the second sends it as it stands, which undoes
+    // the second when the plugin refused it.
+    assert_eq!(told.pass(piano_off, Kind::State, 2), Some(piano_off));
+    // A later change of the plugin's own reaches it.
+    assert_eq!(told.pass(piano_on, Kind::State, 2), Some(piano_on));
+    // So does another offer's change, from a tick that read neither.
+    assert_eq!(told.pass(mpe(true, 3), Kind::State, 0), Some(mpe(true, 3)));
 }
 
 #[test]
 fn a_listed_offer_changes_nothing_that_it_was_told_and_a_gone_one_turns_off() {
+    let passed = Passed::new();
     let mut told = Told::new(Vec::new());
     let piano_on = Offer::channel(PIANO, 0, 0, true);
+    let set_on = [found_at(3, Address::Channel(0), responder(), on(PIANO, 1))];
     // A profile that it hears of first as listed can be named.
     assert_eq!(
-        told.pass(Offer::channel(PIANO, 0, 0, false), Kind::Listed),
+        told.pass(Offer::channel(PIANO, 0, 0, false), Kind::Listed, 0),
         None
     );
-    assert_eq!(
-        play(
-            &mut told,
-            &[found_at(3, Address::Channel(0), responder(), on(PIANO, 1))]
-        ),
-        [(3, piano_on)]
-    );
+    assert_eq!(play(&mut told, &passed, &set_on), [(3, piano_on)]);
     // A listed offer keeps what the processor was told of its state.
     let wider = Offer {
         max_channels: 4,
         ..Offer::channel(PIANO, 0, 0, false)
     };
-    assert_eq!(told.pass(wider, Kind::Listed), None);
+    assert_eq!(told.pass(wider, Kind::Listed, 1), None);
     assert_eq!(
-        told.pass(Offer { on: true, ..wider }, Kind::State),
+        told.pass(Offer { on: true, ..wider }, Kind::State, 1),
         None,
         "still on, as it was told"
     );
-    assert_eq!(
-        told.pass(Offer { on: false, ..wider }, Kind::Gone),
-        Some(Offer { on: false, ..wider })
-    );
-    assert_eq!(told.pass(Offer { on: false, ..wider }, Kind::Gone), None);
+    let gone = Offer { on: false, ..wider };
+    assert_eq!(told.pass(gone, Kind::Gone, 1), Some(gone));
+    assert_eq!(told.pass(gone, Kind::Gone, 1), None);
     // A gone profile can't be named.
-    assert_eq!(
-        play(
-            &mut told,
-            &[found_at(3, Address::Channel(0), responder(), on(PIANO, 1))]
-        ),
-        []
-    );
+    assert_eq!(play(&mut told, &passed, &set_on), []);
 }
 
 #[test]
-fn a_block_passes_at_most_its_room_at_their_frames() {
+fn a_block_passes_at_most_its_room_at_their_frames_and_none_once_the_tick_s_queue_is_full() {
     let found: Vec<Found> = (0..20)
         .map(|frame| found_at(frame, Address::Channel(0), responder(), on(PIANO, 1)))
         .collect();
-    let mut told = Told::new(offers());
-    let passed = play(&mut told, &found);
-    assert_eq!(passed.len(), AT_FRAMES);
-    assert_eq!(passed.last().map(|&(frame, _)| frame), Some(15));
+    let passed = Passed::new();
+    let at = play(&mut Told::new(offers()), &passed, &found);
+    assert_eq!(at.len(), AT_FRAMES);
+    assert_eq!(at.last().map(|&(frame, _)| frame), Some(15));
+    // The tick hasn't read the queue for many blocks.
+    let full = Passed::new();
+    let mut count = 0;
+    while count < CHANGES * 2 && !play(&mut Told::new(offers()), &full, &found[..1]).is_empty() {
+        count += 1;
+    }
+    assert_eq!(count, CHANGES);
+}
+
+#[test]
+fn request_numbers_compare_across_the_wrap() {
+    assert!(is_after(2, 1));
+    assert!(!is_after(1, 2));
+    assert!(!is_after(7, 7));
+    assert!(is_after(0, u32::MAX), "0 follows the last number");
+    assert!(!is_after(u32::MAX, 0));
 }
 
 #[test]
@@ -255,4 +343,28 @@ fn a_kind_goes_through_a_packet_s_word() {
     for kind in [Kind::State, Kind::Listed, Kind::Gone] {
         assert_eq!(Kind::of(kind.word()), kind);
     }
+}
+
+#[test]
+fn an_offer_heard_of_first_as_on_reaches_it_and_one_gone_from_a_full_list_turns_off() {
+    let mut told = Told::new(Vec::new());
+    let piano_on = Offer::channel(PIANO, 0, 0, true);
+    assert_eq!(told.pass(piano_on, Kind::State, 0), Some(piano_on));
+    assert_eq!(told.pass(mpe(false, 0), Kind::State, 0), None, "off");
+    // A list as full as its room, which knows nothing of a fresh offer.
+    let full: Vec<Offer> = (0..CHANGES)
+        .map(|index| {
+            let byte = u8::try_from(index % 128).unwrap_or(0);
+            let group = u8::try_from(index / 128).unwrap_or(0);
+            Offer::channel(ProfileId::standard(0x40, byte, 1, 1), group, 0, false)
+        })
+        .collect();
+    let mut told = Told::new(full);
+    let off = Offer {
+        on: false,
+        ..mpe(true, 2)
+    };
+    assert_eq!(told.pass(off, Kind::Gone, 0), Some(off), "off to be safe");
+    let mut told = Told::new(Vec::new());
+    assert_eq!(told.pass(off, Kind::Gone, 0), None, "room, so never on");
 }

@@ -139,7 +139,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   responder at each tick. Replies that don't fit a block's room wait on the
   main thread, and each message goes to its destination's port
   (`engine/midi_ci/outbox.rs`). `engine/midi_ci/take.rs` takes MIDI-CI out
-  of a block. `engine/midi_ci/report.rs` writes a report in a block: the
+  of a block. `engine/midi_ci/told.rs` keeps the offers as the processor
+  was told of them and passes a block's Set Profile On and Off at their
+  frames, and `engine/midi_ci/changes.rs` holds what each tick sends it.
+  `engine/midi_ci/report.rs` writes a report in a block: the
   processor's state from `Processor::report` (`MidiReport`, `report.rs`,
   which keeps what the request covers and says where each message goes), put
   in MIDI-CI's order between the report's beginning and end.
@@ -372,12 +375,12 @@ Read these in order to change what happens to a block.
    replies go out first, at frame 0, up to the shell's budget of reply
    packets for a block, and each change to the plugin's profiles from the
    tick reaches `Processor::profile` before the first piece, where it
-   differs from what the processor was told (`engine/midi_ci/told.rs`). A
-   Set Profile On or Off in the block ends a piece at its frame and reaches
-   `Processor::profile` before the next. Then, once no reply waits,
-   each MIDI Message Report that waits goes out whole, also at frame 0 and
-   ahead of the processor's own MIDI, from what `Processor::report` writes,
-   or waits for the next block when it doesn't fit what the replies left.
+   differs from what the processor was told (`engine/midi_ci/told.rs`).
+   Then, once no reply waits, each MIDI Message Report that waits goes out
+   whole, also at frame 0 and ahead of the processor's own MIDI, from what
+   `Processor::report` writes, or waits for the next block when it doesn't
+   fit what the replies left. A Set Profile On or Off in the block ends a
+   piece at its frame and reaches `Processor::profile` before the next.
    `Channels::run` (`boundary/channels.rs`) builds each piece's channels in
    place, and `pieces` lends them to the processor as `Audio` in its
    layout. Channel `c` is the host's output buffer `c` when that overlaps no
