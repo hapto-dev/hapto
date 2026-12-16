@@ -568,8 +568,14 @@ fn a_reply_sent_over_several_blocks_keeps_its_destination_in_each() {
     let queues = replying(Some(96));
     let mut room = Vec::new();
     let mut outbox = Outbox::default();
+    // The long reply's initiator, MUID 1, was last heard on port 9. MUID 2
+    // was never heard, so its reply goes to every port.
+    outbox.heard(
+        &[0x7E, 0x7F, 0x0D, 0x34, 0x02, 1, 0, 0, 0, 9, 9, 9, 9],
+        To::Port(9),
+    );
     outbox.send(&queues, &mut room, 0, &long, To::Port(9));
-    outbox.send(&queues, &mut room, 0, &discovery_reply(1), To::Every);
+    outbox.send(&queues, &mut room, 0, &discovery_reply(2), To::Every);
     let blocks = send_all_to(&queues);
     let to: Vec<Vec<To>> = blocks.into_iter().map(|(_, to, _)| to).collect();
     let mut rest = vec![To::Port(9); length - 96];
