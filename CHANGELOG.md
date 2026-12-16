@@ -1434,6 +1434,11 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- A new crate's page, the example gain's and `@hapto/page` use Vite 8.3.7,
+  past the advisory GHSA-p4f5-76q4-ffq7, under which a development server
+  that listens on the network lets anyone who reaches it run code. Vite 8.3.0
+  to 8.3.6 have the flaw, and `cargo hapto init` wrote 8.3.5, so a crate made
+  before this change moves its `vite` to 8.3.7 or later.
 - `hapto_host::play::Sound::sent` gives each packet at its frame of its own
   render, as its docs say. A render after a play's first gave the frame of the
   whole play, so a packet's frame didn't index the render's samples.
