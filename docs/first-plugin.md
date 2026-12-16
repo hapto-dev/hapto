@@ -1092,6 +1092,49 @@ computer's MIDI inputs reach the plugin, as the app's
 `App` says, but no automation does: the app is the host, and an edit the
 page makes lands in the parameters with no one else to tell.
 
+## 12. When a host refuses the plugin
+
+Hapto catches a panic where a host calls in and answers the call as refused,
+so the host never crashes on it. To a user the plugin goes quiet, or does not
+load, and the host says little about why. Hapto counts each such fault and
+writes one line for the first of each kind
+([`faults.rs`](../crates/host/src/faults.rs) has the rule in full). The line
+starts with `hapto:` and says what happened. Where it goes depends on where
+the plugin runs:
+
+- **In `cargo hapto dev`**, the terminal that ran the command. The window's
+  title counts the faults.
+- **In the dev host**, `cargo hapto dev --host`, the same terminal. The bar
+  shows the count, and so does the settings window's Faults tab. Start here:
+  the plugin runs through the format as it does in a host, and nothing is
+  hidden.
+- **In a host on Windows**, an attached debugger alone, because a plugin in a
+  host has no terminal. A debugger attached to the host shows the line, and so
+  does Sysinternals' DebugView with no debugger.
+- **In a host on macOS or Linux**, the host's standard error. Start the host
+  from a terminal to read it. On macOS that is the program under
+  `Contents/MacOS` in the host's bundle.
+
+Three lines come up first for a new plugin:
+
+- **"no instance was built, since a declaration was refused"**, with the
+  plugin's name and the reason, such as a key that two parameters share
+  (section 1). The host lists the plugin and can't create it.
+- **"no instance was built, because the plugin is `Send` and dropped
+  parts"**, in the C interface alone (section 3). The test of the C interface
+  that `cargo hapto init` writes fails for the same reason before any host
+  loads the plugin.
+- **"a call from the host panicked and was answered as refused"**. The panic's
+  own message goes to standard error from Rust's panic hook, which a host on
+  Windows shows nowhere, so run the same steps in the dev host to read it.
+
+A test meets a fault sooner than a host does: `Play` fails a render or a
+tick that had one, and `hapto_host::boundary_faults()` counts them for the
+process ([testing.md](testing.md)).
+
+Open: Hapto writes no log file. A fault in a host with no terminal and no
+debugger attached leaves nothing to read afterwards.
+
 ## Your own crate
 
 Install the command from a checkout of Hapto, check the machine with it, then
