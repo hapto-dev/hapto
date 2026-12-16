@@ -11,8 +11,14 @@
 //! - Replies that don't fit the queue wait in order, and a block continues
 //!   until they have gone out. Past the outbox's room, a reply is dropped,
 //!   and a reply in several chunks is dropped whole.
+//! - The take keeps a short message whole, at its last packet's frame, once
+//!   every packet of it is in the inbox, across blocks too, and not one that
+//!   is longer, lost a packet, or finds no room.
 //! - The offers that reach the processor: the first at each place, only the
-//!   changes that it acts on, and a change that waits for room.
+//!   changes that it acts on, and a change that waits for room. An offer
+//!   that stays off is listed or gone and reaches no processor. After each
+//!   Set Profile On or Off that the responder read, the tick passes the
+//!   offer that it names as it stands, or as gone.
 //! - A block's status while MIDI-CI waits for the tick or its replies wait
 //!   for a block.
 //! - The replies that each block sends under a budget: a burst of them, each
@@ -79,11 +85,13 @@ fn words(events: &[Event]) -> Vec<[u32; 4]> {
     events.iter().map(|event| event.words).collect()
 }
 
-/// The audio thread's side of the take, with an inbox of `N` packets.
+/// The audio thread's side of the take, with an inbox of `N` packets, and
+/// room for two short messages a block.
 struct Take<const N: usize> {
     taking: Taking,
     inbox: Queue<N>,
     taken: AtomicU32,
+    found: Vec<Found>,
 }
 
 impl<const N: usize> Take<N> {
@@ -92,6 +100,7 @@ impl<const N: usize> Take<N> {
             taking: Taking::default(),
             inbox: Queue::new(),
             taken: AtomicU32::new(0),
+            found: Vec::with_capacity(2),
         }
     }
 
@@ -101,8 +110,25 @@ impl<const N: usize> Take<N> {
         for &event in events {
             list.push(event);
         }
-        take_ci(&mut list, &[], &mut self.taking, &self.inbox, &self.taken);
+        self.found.clear();
+        take_ci(
+            &mut list,
+            &[],
+            &mut self.taking,
+            &self.inbox,
+            &self.taken,
+            &mut self.found,
+        );
         words(list.as_slice())
+    }
+
+    /// Returns the frame and bytes of each short message that the last
+    /// block kept whole.
+    fn found(&self) -> Vec<(u32, Vec<u8>)> {
+        self.found
+            .iter()
+            .map(|found| (found.frame, found.bytes().to_vec()))
+            .collect()
     }
 
     /// Returns the packets that wait in the inbox.
@@ -238,10 +264,10 @@ fn an_offer_goes_through_a_queue_s_packet_unchanged() {
         Offer::group(MPE, 15, false),
         Offer::function_block(MPE, true),
     ] {
-        let packet = encode(&offer).expect("an address on the wire");
+        let packet = encode(&offer, Kind::State).expect("an address on the wire");
         assert_eq!(decode(&packet), Some(offer));
     }
-    assert_eq!(encode(&Offer::channel(MPE, 0, 16, true)), None);
+    assert_eq!(encode(&Offer::channel(MPE, 0, 16, true), Kind::State), None);
 }
 
 #[test]
@@ -268,9 +294,18 @@ fn the_first_offer_at_each_place_is_kept_and_one_off_the_wire_is_removed() {
 
 /// Returns the offers that `changes` holds.
 fn passed(changes: &Queue<CHANGES>) -> Vec<Offer> {
-    let mut offers = Vec::new();
-    let _ = changes.drain(|packet| offers.extend(decode(&packet)));
-    offers
+    kinds(changes)
+        .into_iter()
+        .filter(|&(_, kind)| kind != Kind::Listed)
+        .map(|(offer, _)| offer)
+        .collect()
+}
+
+/// Returns each offer in `changes` with its kind.
+fn kinds(changes: &Queue<CHANGES>) -> Vec<(Offer, Kind)> {
+    let mut packets = Vec::new();
+    let _ = changes.drain(|packet| packets.extend(decode_kind(&packet)));
+    packets
 }
 
 #[test]
@@ -303,7 +338,7 @@ fn a_profile_turned_on_or_off_recounted_while_on_or_removed_while_on_is_passed()
 }
 
 #[test]
-fn a_profile_that_stays_off_is_not_passed() {
+fn a_profile_that_stays_off_is_listed_or_gone_and_reaches_no_processor() {
     let changes = Queue::<CHANGES>::new();
     let mpe = Offer {
         max_channels: 16,
@@ -318,13 +353,26 @@ fn a_profile_that_stays_off_is_not_passed() {
         Offer::channel(PIANO, 0, 0, false),
     ];
     pass_changes(&before, &mut fresh, &changes);
-    assert!(passed(&changes).is_empty());
+    let sent = kinds(&changes);
+    assert_eq!(
+        sent,
+        [
+            (Offer { channels: 4, ..mpe }, Kind::Listed),
+            (Offer::channel(PIANO, 0, 0, false), Kind::Listed),
+            (drums, Kind::Gone),
+        ]
+    );
+    let mut told = Told::new(before.to_vec());
+    for (offer, kind) in sent {
+        assert_eq!(told.pass(offer, kind), None, "{offer:?}");
+    }
 }
 
 #[test]
 fn a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick() {
     let changes = Queue::<CHANGES>::new();
-    let filler = encode(&Offer::channel(PIANO, 0, 0, true)).expect("an address on the wire");
+    let filler =
+        encode(&Offer::channel(PIANO, 0, 0, true), Kind::State).expect("an address on the wire");
     while changes.push_whole(&[filler]) {}
     let mpe = Offer {
         max_channels: 16,
@@ -379,6 +427,7 @@ fn queues(in_band: bool) -> CiQueues {
         answered: AtomicU32::new(0),
         pushed: AtomicU32::new(0),
         sent: AtomicU32::new(0),
+        muid: AtomicU32::new(NO_MUID),
     }
 }
 
@@ -399,7 +448,7 @@ fn a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_
     for event in packets(0, &CI) {
         events.push(event);
     }
-    queues.take(&mut events, &[], &mut Taking::default());
+    queues.take(&mut events, &[], &mut Taking::default(), &mut Vec::new());
     assert_eq!(queues.status(Status::Sleep), Status::Continue);
     // The tick reads what was taken and pushes a reply.
     let asked = queues.taken.load(Ordering::Acquire);
@@ -631,11 +680,11 @@ fn a_taken_message_keeps_its_first_packets_port_across_blocks() {
     let mut list = EventList::with_capacity(8);
     list.push(ci[0]);
     list.push(ci[1]);
-    take_ci(&mut list, &[5, 5], taking, inbox, taken);
+    take_ci(&mut list, &[5, 5], taking, inbox, taken, &mut Vec::new());
     let mut list = EventList::with_capacity(8);
     list.push(ci[2]);
     list.push(NOTE);
-    take_ci(&mut list, &[2, 2], taking, inbox, taken);
+    take_ci(&mut list, &[2, 2], taking, inbox, taken, &mut Vec::new());
     assert_eq!(words(list.as_slice()), words(&[NOTE]));
     let mut ports = Vec::new();
     let _ = take.inbox.drain(|packet| ports.push(packet.offset));
@@ -678,7 +727,14 @@ fn a_packet_past_the_ports_is_on_port_0() {
     for &event in &ci {
         list.push(event);
     }
-    take_ci(&mut list, &[], &mut take.taking, &take.inbox, &take.taken);
+    take_ci(
+        &mut list,
+        &[],
+        &mut take.taking,
+        &take.inbox,
+        &take.taken,
+        &mut Vec::new(),
+    );
     let mut ports = Vec::new();
     let _ = take.inbox.drain(|packet| ports.push(packet.offset));
     assert_eq!(ports, vec![0; ci.len()]);
@@ -901,6 +957,7 @@ fn a_report_waits_while_a_reply_that_a_budget_splits_goes_out() {
     asked.initiator = Muid::from_random(2);
     assert!(queues.reports.push(&asked, 0, &mut Vec::new()));
     let mut room = ReportRoom::new();
+    let mut told = Told::default();
     let mut block = || {
         let mut out = EventList::with_capacity(ROOM);
         let (mut to, mut changes) = (Vec::with_capacity(ROOM), Vec::with_capacity(CHANGES));
@@ -908,6 +965,7 @@ fn a_report_waits_while_a_reply_that_a_budget_splits_goes_out() {
             to: &mut to,
             changes: &mut changes,
             reports: Some(&mut room),
+            told: &mut told,
         };
         before_process(&queues, true, &mut Quiet, &mut out, lists)
     };
@@ -917,4 +975,81 @@ fn a_report_waits_while_a_reply_that_a_budget_splits_goes_out() {
     assert!(second > length - 96, "the reply's rest, then the report");
     assert!(second <= 96);
     assert!(!queues.reports.waiting());
+}
+
+/// A Set Profile On's 20 bytes, from MUID 1 2 3 4 to MUID 9 9 9 9, which
+/// take four packets.
+const SET_ON: [u8; 20] = [
+    0x7E, 0x00, 0x0D, 0x22, 0x02, 1, 2, 3, 4, 9, 9, 9, 9, 0x20, 0x00, 0x01, 0x01, 0x01, 1, 0,
+];
+
+/// Returns `bytes` as SysEx7 packets on group 1 at `frames`, one each.
+fn at_frames(bytes: &[u8], frames: &[u32]) -> Vec<Event> {
+    packets(0, bytes)
+        .into_iter()
+        .zip(frames)
+        .map(|(event, &frame)| Event::new(frame, event.words))
+        .collect()
+}
+
+#[test]
+fn the_take_keeps_a_short_message_whole_at_its_last_packet_s_frame() {
+    let mut take = Take::<16>::new();
+    let set_on = at_frames(&SET_ON, &[3, 5, 7, 9]);
+    assert_eq!(set_on.len(), 4);
+    assert!(take.block(&set_on).is_empty());
+    assert_eq!(take.found(), [(9, SET_ON.to_vec())]);
+    // Across two blocks, at the frame of its last packet in the second.
+    take.block(&set_on[..2]);
+    assert_eq!(take.found(), []);
+    take.block(&[
+        Event::new(1, set_on[2].words),
+        Event::new(2, set_on[3].words),
+    ]);
+    assert_eq!(take.found(), [(2, SET_ON.to_vec())]);
+    assert_eq!(take.drain().len(), 8, "every packet went to the responder");
+}
+
+#[test]
+fn the_take_keeps_no_message_that_is_longer_lost_a_packet_or_finds_no_room() {
+    let mut take = Take::<16>::new();
+    let long: Vec<u8> = SET_ON.iter().chain(&[0, 0, 0, 0, 0]).copied().collect();
+    take.block(&packets(0, &long));
+    assert_eq!(take.found(), [], "25 bytes");
+    // An inbox with room for two packets keeps the first two, and drops the
+    // rest of the message.
+    let mut small = Take::<2>::new();
+    small.block(&packets(0, &SET_ON));
+    assert_eq!(small.found(), []);
+    // Three messages, and room for two.
+    let mut take = Take::<16>::new();
+    let three: Vec<Event> = (0..3).flat_map(|_| packets(0, &SET_ON)).collect();
+    take.block(&three);
+    assert_eq!(take.found().len(), 2);
+    assert_eq!(take.drain().len(), 12, "the third reaches the responder");
+}
+
+#[test]
+fn the_tick_passes_the_offer_that_each_set_profile_names_as_it_stands() {
+    let changes = Queue::<CHANGES>::new();
+    let piano = Offer::channel(PIANO, 0, 0, true);
+    let mpe = Offer {
+        max_channels: 16,
+        ..Offer::channel(MPE, 0, 1, true)
+    };
+    let requests = [
+        // At the highest level, which names the piano at its own.
+        (PIANO.with_level(0x7F), Address::Channel(0), 0),
+        (MPE, Address::Channel(1), 0),
+        (DRUMS, Address::Channel(9), 0),
+    ];
+    // MPE left the list, and the plugin offers no drums.
+    pass_requests(&requests, &[piano, mpe], &[piano], &changes);
+    assert_eq!(
+        kinds(&changes),
+        [
+            (piano, Kind::State),
+            (Offer { on: false, ..mpe }, Kind::Gone)
+        ]
+    );
 }

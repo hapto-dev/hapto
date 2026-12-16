@@ -16,10 +16,16 @@
 //!   it sends some of them and the blocks after it send the rest
 //!   ([`CiQueues::send_replies`]). A reply that doesn't fit the queue waits
 //!   on the main thread ([`outbox`]) for a later tick.
-//! - **Changes.** After the responder, the main thread reads the plugin's
-//!   profiles again and pushes each offer that turned on or off, or changed
-//!   its channels, to [`CiQueues::changes`]. The next block passes each to
-//!   [`Processor::profile`](crate::Processor::profile) before `process`.
+//! - **Changes.** A block passes each Set Profile On or Off that it took for
+//!   a profile that the plugin offers to
+//!   [`Processor::profile`](crate::Processor::profile) at the request's
+//!   frame ([`told`]). After the responder, the main thread reads the
+//!   plugin's profiles again and pushes each offer that turned on or off,
+//!   or changed its channels, to [`CiQueues::changes`], and the offer as it
+//!   stands after each Set Profile On or Off that the responder read. The
+//!   next block passes each before `process` when it differs from what the
+//!   processor was told, so a change that the processor took at its frame
+//!   doesn't reach it again, and one that the plugin refused is undone.
 //! - **Reports.** The responder hands each MIDI Message Report that it
 //!   accepts to [`CiQueues::reports`], for a plugin that declares kinds to
 //!   report. A block writes the report whole after the replies, from
@@ -76,12 +82,15 @@ use crate::{Plugin, PluginInfo, Processor, Status};
 mod outbox;
 mod report;
 mod take;
+mod told;
 
 use outbox::Outbox;
 pub(super) use report::ReportRoom;
 use report::{Queued, Reports, send_reports};
 pub(super) use take::Taking;
-use take::take_ci;
+use take::{Found, take_ci};
+pub(super) use told::Told;
+use told::{Kind, names};
 
 /// The packets that each queue of MIDI-CI SysEx holds, 6 bytes each, so
 /// room for a message of [`MAX_SYSEX`] bytes and more. A block's MIDI out
@@ -226,7 +235,14 @@ pub(crate) struct CiQueues {
     /// The packets of the replies that blocks have sent. Only the audio
     /// thread writes it.
     sent: AtomicU32,
+    /// The responder's MUID as the main thread last set it, for a block to
+    /// read a Set Profile On or Off for it, or [`NO_MUID`].
+    muid: AtomicU32,
 }
+
+/// What [`CiQueues::muid`] holds before a responder has a MUID, which no MUID
+/// is.
+const NO_MUID: u32 = u32::MAX;
 
 /// Returns whether plugin `P` takes part in MIDI-CI, which it does when it
 /// names an identity and takes MIDI.
@@ -261,7 +277,20 @@ impl CiQueues {
             answered: AtomicU32::new(0),
             pushed: AtomicU32::new(0),
             sent: AtomicU32::new(0),
+            muid: AtomicU32::new(NO_MUID),
         })
+    }
+
+    /// Sets the responder's MUID, which a block reads a Set Profile On or Off
+    /// for. Thread: main.
+    fn set_muid(&self, muid: Muid) {
+        self.muid.store(muid.value(), Ordering::Release);
+    }
+
+    /// Returns the responder's MUID as the main thread last set it.
+    /// Thread: audio.
+    pub(super) fn muid(&self) -> Option<Muid> {
+        Muid::new(self.muid.load(Ordering::Acquire))
     }
 
     /// Returns whether the plugin's shell may reply in-band.
@@ -322,11 +351,18 @@ impl CiQueues {
         self.reports.set_protocol(protocol);
     }
 
-    /// Takes MIDI-CI out of `events` into the inbox, as [`take_ci`] says.
-    /// `ports` holds the port of each packet of `events`, or nothing for a
-    /// host with one port. Thread: audio.
-    pub(super) fn take(&self, events: &mut EventList, ports: &[u8], taking: &mut Taking) {
-        take_ci(events, ports, taking, &self.inbox, &self.taken);
+    /// Takes MIDI-CI out of `events` into the inbox, and each short message
+    /// whole into `found`, as [`take_ci`] says. `ports` holds the port of
+    /// each packet of `events`, or nothing for a host with one port.
+    /// Thread: audio.
+    pub(super) fn take(
+        &self,
+        events: &mut EventList,
+        ports: &[u8],
+        taking: &mut Taking,
+        found: &mut Vec<Found>,
+    ) {
+        take_ci(events, ports, taking, &self.inbox, &self.taken, found);
     }
 
     /// Moves the replies that wait into `out` at frame 0, and their
@@ -431,6 +467,10 @@ pub(crate) struct CiMain {
     /// The reports that wait for a block, which a later Invalidate MUID
     /// cancels.
     queued: Vec<Queued>,
+    /// The profile, address and group of each Set Profile On or Off that
+    /// the responder read in a tick, whose offer the tick then passes as it
+    /// stands.
+    requests: Vec<(ProfileId, Address, u8)>,
 }
 
 impl std::fmt::Debug for CiMain {
@@ -478,6 +518,9 @@ impl CiMain {
             }
             _ => None,
         };
+        if let Some(responder) = &responder {
+            queues.set_muid(responder.muid());
+        }
         let mut offers = Vec::new();
         plugin.profiles(&mut offers);
         keep_first(&mut offers);
@@ -492,6 +535,7 @@ impl CiMain {
             outbox: Outbox::default(),
             started: Instant::now(),
             queued: Vec::with_capacity(report::REPORTS),
+            requests: Vec::new(),
         }
     }
 
@@ -516,7 +560,9 @@ impl CiMain {
             outbox,
             started,
             queued,
+            requests,
         } = self;
+        requests.clear();
         // Before the drain, so the drain holds every packet that it counts.
         let asked = queues.taken.load(Ordering::Acquire);
         drained.clear();
@@ -542,6 +588,11 @@ impl CiMain {
                     let to = To::from_offset(packet.offset);
                     outbox.heard(message.data(), to);
                     device.to = to;
+                    if let Some(place) =
+                        set_profile(message.group, message.data(), responder.muid())
+                    {
+                        requests.push(place);
+                    }
                     let mut send = |group: u8, bytes: &[u8]| {
                         outbox.send(queues, reply, group, bytes, to);
                     };
@@ -557,6 +608,7 @@ impl CiMain {
             let mut send =
                 |group: u8, bytes: &[u8]| outbox.send(queues, reply, group, bytes, To::Every);
             responder.tick(&device, &mut send);
+            queues.set_muid(responder.muid());
         }
         // After the replies' pushes, as `CiQueues::status` reads them.
         queues.answered.store(asked, Ordering::Release);
@@ -565,7 +617,52 @@ impl CiMain {
         keep_first(fresh);
         listed.clone_from(fresh);
         pass_changes(offers, fresh, &queues.changes);
+        pass_requests(requests, offers, fresh, &queues.changes);
         std::mem::swap(offers, fresh);
+    }
+}
+
+/// Returns the profile, address and group of a Set Profile On or Off in
+/// `sysex` on `group` for the responder whose MUID is `muid`, which it would
+/// read, or `None` for any other message.
+fn set_profile(group: u8, sysex: &[u8], muid: Muid) -> Option<(ProfileId, Address, u8)> {
+    let message = Message::read(group, sysex).ok()?;
+    if message.destination != muid || message.source.is_broadcast() || message.source == muid {
+        return None;
+    }
+    match message.body {
+        Body::SetProfileOn { profile, .. } | Body::SetProfileOff { profile } => {
+            Some((profile, message.address, message.group))
+        }
+        _ => None,
+    }
+}
+
+/// Pushes to `changes` the offer that each of `requests` names as it now
+/// stands in `fresh`, or as gone when only `offers` held it, so a block
+/// undoes a change that it passed at its frame and the plugin refused. A
+/// block passes on only what differs from what the processor was told, so
+/// one that the processor has already is no change to it.
+fn pass_requests(
+    requests: &[(ProfileId, Address, u8)],
+    offers: &[Offer],
+    fresh: &[Offer],
+    changes: &Queue<CHANGES>,
+) {
+    for &(profile, address, group) in requests {
+        let named = |offer: &&Offer| names(offer, address, group, profile);
+        let packet = match (fresh.iter().find(named), offers.iter().find(named)) {
+            (Some(now), _) => encode(now, Kind::State),
+            (None, Some(gone)) => encode(&Offer { on: false, ..*gone }, Kind::Gone),
+            (None, None) => None,
+        };
+        if let Some(packet) = packet {
+            // A packet that doesn't fit is lost, and the processor keeps
+            // what it took at the request's frame until the profile's next
+            // change. The queue holds far more packets than a tick's
+            // requests.
+            let _fits = changes.push_whole(&[packet]);
+        }
     }
 }
 
@@ -573,7 +670,7 @@ impl CiMain {
 /// past 16, and each one at a place that an earlier offer holds, as the
 /// responder does, so the processor is sent the offers that MIDI-CI's peers
 /// read.
-fn keep_first(offers: &mut Vec<Offer>) {
+pub(super) fn keep_first(offers: &mut Vec<Offer>) {
     let mut index = 0_usize;
     while let Some(&offer) = offers.get(index) {
         let earlier = offers.iter().take(index).any(|was| same_place(was, &offer));
@@ -586,10 +683,11 @@ fn keep_first(offers: &mut Vec<Offer>) {
 }
 
 /// Pushes to `changes` each offer in `fresh` that turned on or off, or
-/// changed its channels while on, since `offers`, and an off for each one
-/// that was on and left the list. A change that doesn't fit is undone in
-/// `fresh`, which becomes what the processor was sent, so the next tick
-/// sends it again.
+/// changed its channels while on, since `offers`, each one that is new or
+/// changed otherwise as listed, and each one that left the list as gone. A
+/// change that doesn't fit is undone in `fresh`, which becomes what the
+/// processor was sent, so the next tick sends it again, and so is the
+/// removal of one that was on.
 fn pass_changes(offers: &[Offer], fresh: &mut Vec<Offer>, changes: &Queue<CHANGES>) {
     let mut index = 0_usize;
     while let Some(&now) = fresh.get(index) {
@@ -598,19 +696,26 @@ fn pass_changes(offers: &[Offer], fresh: &mut Vec<Offer>, changes: &Queue<CHANGE
             Some(was) => was.on != now.on || (now.on && was.channels != now.channels),
             None => now.on,
         };
-        if changed
-            && !encode(&now).is_some_and(|packet| changes.push_whole(&[packet]))
-            && let Some(slot) = fresh.get_mut(index)
-        {
-            *slot = was.unwrap_or(Offer { on: false, ..now });
+        if changed {
+            if !encode(&now, Kind::State).is_some_and(|packet| changes.push_whole(&[packet]))
+                && let Some(slot) = fresh.get_mut(index)
+            {
+                *slot = was.unwrap_or(Offer { on: false, ..now });
+            }
+        } else if was != Some(now) {
+            // Only so a block knows of the offer, which a Set Profile On may
+            // then name. One that doesn't fit is read again at the offer's
+            // next change.
+            let _fits =
+                encode(&now, Kind::Listed).is_some_and(|packet| changes.push_whole(&[packet]));
         }
         index = index.saturating_add(1);
     }
     for gone in offers {
         let off = Offer { on: false, ..*gone };
-        if gone.on
-            && !fresh.iter().any(|now| same_place(gone, now))
-            && !encode(&off).is_some_and(|packet| changes.push_whole(&[packet]))
+        if !fresh.iter().any(|now| same_place(gone, now))
+            && !encode(&off, Kind::Gone).is_some_and(|packet| changes.push_whole(&[packet]))
+            && gone.on
         {
             fresh.push(*gone);
         }
@@ -637,9 +742,10 @@ fn same_place(a: &Offer, b: &Offer) -> bool {
         && (a.address == Address::FunctionBlock || a.group == b.group)
 }
 
-/// Returns an offer as a queue's packet, or `None` for one whose address has
-/// no byte on the wire, which [`keep_first`] removes.
-fn encode(offer: &Offer) -> Option<Timed> {
+/// Returns an offer and what the processor is to do with it as a queue's
+/// packet, or `None` for one whose address has no byte on the wire, which
+/// [`keep_first`] removes.
+fn encode(offer: &Offer, kind: Kind) -> Option<Timed> {
     let [a, b, c, d, e] = offer.profile.0;
     let address = offer.address.to_byte()?;
     Some(Timed {
@@ -648,9 +754,16 @@ fn encode(offer: &Offer) -> Option<Timed> {
             u32::from_le_bytes([a, b, c, d]),
             u32::from_le_bytes([e, offer.group, address, u8::from(offer.on)]),
             u32::from(offer.channels) | u32::from(offer.max_channels) << 16,
-            0,
+            kind.word(),
         ],
     })
+}
+
+/// Returns the offer that a queue's packet carries and what the processor
+/// is to do with it, or `None` for one that [`encode`] didn't write.
+fn decode_kind(packet: &Timed) -> Option<(Offer, Kind)> {
+    let [.., kind] = packet.words;
+    Some((decode(packet)?, Kind::of(kind)))
 }
 
 /// Returns the offer that a queue's packet carries, or `None` for one that
@@ -721,12 +834,17 @@ pub(super) struct CiLists<'a> {
     pub(super) to: &'a mut Vec<To>,
     pub(super) changes: &'a mut Vec<Timed>,
     pub(super) reports: Option<&'a mut ReportRoom>,
+    /// The offers as the processor was told of them, and the block's Set
+    /// Profile On and Off.
+    pub(super) told: &'a mut Told,
 }
 
 /// Sends the replies at frame 0 of `out` and passes the profiles' changes
-/// to `processor`, then sends the reports, and returns how many packets the
-/// replies and the reports took. Only the changes go to a block whose host
-/// doesn't reply in-band. Thread: audio.
+/// to `processor` where they differ from what it was told, then sends the
+/// reports, reads the block's Set Profile On and Off for their frames
+/// ([`Told::read`]), and returns how many packets the replies and the
+/// reports took. Only the changes go to a block whose host doesn't reply
+/// in-band. Thread: audio.
 pub(super) fn before_process<R: Processor>(
     ci: &CiQueues,
     in_band: bool,
@@ -738,6 +856,7 @@ pub(super) fn before_process<R: Processor>(
         to,
         changes,
         reports,
+        told,
     } = lists;
     // The replies go out at frame 0, ahead of the processor's own MIDI.
     let mut replies = if in_band { ci.send_replies(out, to) } else { 0 };
@@ -745,9 +864,13 @@ pub(super) fn before_process<R: Processor>(
     // panic in the processor still leaves the queue empty.
     changes.clear();
     ci.changes.drain(|packet| changes.push(packet));
-    for offer in changes.iter().filter_map(decode) {
-        processor.profile(&offer);
+    for (offer, kind) in changes.iter().filter_map(decode_kind) {
+        if let Some(offer) = told.pass(offer, kind) {
+            processor.profile(&offer);
+        }
     }
+    // After the tick's changes, which a Set Profile in this block follows.
+    told.read(if in_band { ci.muid() } else { None });
     // After the changes, so a report holds the state that the block starts
     // from, and ahead of the processor's own MIDI. A report waits while any
     // reply does, so it never overtakes one, nor starts inside a reply that

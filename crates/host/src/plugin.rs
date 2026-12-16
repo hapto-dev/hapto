@@ -621,6 +621,10 @@ pub trait Plugin: Sized + 'static {
     /// grants. A plugin that turns another profile off to turn this one on,
     /// because the two can't play together, lists both as they are.
     ///
+    /// The processor has usually taken the request already, at its frame
+    /// ([`Processor::profile`]), so a refusal reaches it as a second change
+    /// that undoes the first.
+    ///
     /// Thread: main.
     fn set_profile(&mut self, change: &ProfileChange) {
         let _ = change;
@@ -1378,12 +1382,23 @@ pub trait Processor: Send + 'static {
     /// `offer` as it now stands. The profile turned on or off, changed its
     /// channels while on, or left the plugin's list, which arrives as off.
     ///
-    /// The engine calls it before [`process`](Self::process), in the first
-    /// block after the tick that read the change, whether an initiator asked
-    /// for the change or the plugin made it, for a plugin with a
-    /// [`MIDI_CI`](Plugin::MIDI_CI) identity that takes MIDI. It isn't
-    /// called for the state that a new processor starts with, which the
-    /// processor reads from the plugin in `activate`.
+    /// For a plugin with a [`MIDI_CI`](Plugin::MIDI_CI) identity that takes
+    /// MIDI, the engine calls it at the frame of a Set Profile On or Off
+    /// that an initiator sends, in the block that carries it, between the
+    /// calls of [`process`](Self::process) for the frames before it and
+    /// those for its frame and after. So the messages before the request
+    /// play before the change, and a setting sent right after it follows a
+    /// reset that the change makes. A Set Profile On for a profile that is
+    /// on already comes too. [`Plugin::set_profile`] runs at the next tick,
+    /// and a change that the plugin refuses there is undone, by a call with
+    /// the offer as the plugin left it, before `process` in the first block
+    /// after the tick.
+    ///
+    /// A change that the plugin makes itself, a change of channels while on,
+    /// and a profile that leaves the plugin's list come before `process` in
+    /// the first block after the tick that read them. Each change comes
+    /// once. None comes for the state that a new processor starts with,
+    /// which the processor reads from the plugin in `activate`.
     ///
     /// The processor applies the profile's own rules for a change. The
     /// common rules for profiles reset the controllers that a profile

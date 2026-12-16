@@ -115,6 +115,10 @@ pub(super) struct Active<R> {
     /// The changes to the plugin's profiles that a block takes from their
     /// queue before it hands them to the processor, with room for all.
     ci_changes: Vec<Timed>,
+    /// The offers as the processor was told of them, from the plugin's list
+    /// as the processor was built, and the block's Set Profile On and Off
+    /// at their frames.
+    ci_told: midi_ci::Told,
     /// The lists that a MIDI Message Report needs, for a plugin that replies
     /// in-band and declares kinds to report.
     ci_reports: Option<midi_ci::ReportRoom>,
@@ -165,6 +169,12 @@ impl<R> Active<R> {
         }
         if ci.is_some() {
             audio.ci_changes = Vec::with_capacity(midi_ci::CHANGES);
+            // The processor read the same offers from the plugin as it was
+            // built.
+            let mut offers = Vec::new();
+            plugin.profiles(&mut offers);
+            midi_ci::keep_first(&mut offers);
+            audio.ci_told = midi_ci::Told::new(offers);
         }
         if ci.as_deref().is_some_and(CiQueues::sends_reports) {
             audio.ci_reports = Some(midi_ci::ReportRoom::new());
@@ -218,6 +228,7 @@ impl<R> Active<R> {
             ci: None,
             ci_taking: midi_ci::Taking::default(),
             ci_changes: Vec::new(),
+            ci_told: midi_ci::Told::default(),
             ci_reports: None,
             own_room: max_out_events,
         }
@@ -1027,6 +1038,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 /// past the block. A later piece finds the earlier pieces' events already
 /// there.
 ///
+/// A Set Profile On or Off that the take found for a profile that the
+/// processor knows of ends a piece at its frame, and reaches the processor
+/// before the next piece starts. So the messages before it in the block
+/// play before the change, and those at its frame or after play after it.
+///
 /// # Safety
 ///
 /// As [`Engine::process`].
@@ -1050,6 +1066,7 @@ unsafe fn pieces<R: Processor>(
         ci,
         ci_taking,
         ci_changes,
+        ci_told,
         ci_reports,
         own_room,
         ..
@@ -1060,7 +1077,7 @@ unsafe fn pieces<R: Processor>(
     if let Some(ci) = ci.as_deref()
         && in_band
     {
-        ci.take(events, &ci_ports.events, ci_taking);
+        ci.take(events, &ci_ports.events, ci_taking, ci_told.found());
     }
     if let Some(learn) = learn {
         learn.process(events);
@@ -1076,6 +1093,7 @@ unsafe fn pieces<R: Processor>(
                 to: &mut ci_ports.replies,
                 changes: ci_changes,
                 reports: ci_reports.as_mut(),
+                told: &mut *ci_told,
             };
             midi_ci::before_process(ci, in_band, processor, out_events, lists)
         }
@@ -1084,11 +1102,17 @@ unsafe fn pieces<R: Processor>(
     let mut status = Status::Continue;
     let mut offset = 0;
     while offset < frames {
-        // At least a frame, since the activation's frames are never 0, so
-        // the loop ends.
-        let length = frames
+        let at = u32::try_from(offset).unwrap_or(u32::MAX);
+        ci_told.pass_until(at, processor);
+        // At least a frame, since the activation's frames are never 0 and
+        // the next Set Profile is past `offset`, so the loop ends.
+        let mut length = frames
             .saturating_sub(offset)
             .min(channels.max_frames().get());
+        if let Some(next) = ci_told.next_frame() {
+            let until = usize::try_from(next.saturating_sub(at)).unwrap_or(usize::MAX);
+            length = length.min(until.max(1));
+        }
         let piece = midi.midi().between(offset, offset.saturating_add(length));
         let sent = out_events.as_slice().len();
         // SAFETY: each non-null channel holds `frames` floats (this
@@ -1108,11 +1132,25 @@ unsafe fn pieces<R: Processor>(
         }
         offset = offset.saturating_add(length);
     }
+    // One at a frame past the block's last reaches the processor after it.
+    ci_told.pass_until(u32::MAX, processor);
+    keep_to_room(out_events, *groups, replies, *own_room);
+    match ci.as_deref() {
+        Some(ci) if in_band => ci.status(status),
+        _ => status,
+    }
+}
+
+/// Drops what the processor sent on a group past the plugin's `groups`, and
+/// what it sent past its own room, `own_room`, beside the `replies` packets
+/// at the front of `out_events`, a SysEx whole, and counts the latter as
+/// dropped. Thread: audio.
+fn keep_to_room(out_events: &mut EventList, groups: u8, replies: usize, own_room: usize) {
     // A packet on a group past the plugin's has no place in any format, so
     // it is dropped, which only this tells the plugin's author.
     let mut strays = 0_u32;
     out_events.retain(|event| {
-        let kept = on_a_group(event, *groups);
+        let kept = on_a_group(event, groups);
         strays = strays.saturating_add(u32::from(!kept));
         kept
     });
@@ -1129,11 +1167,11 @@ unsafe fn pieces<R: Processor>(
     // The replies' room is theirs alone, so what the processor sent past its
     // own room is dropped and counted, as it would be without the replies,
     // and all of it for a plugin that declares no MIDI out.
-    let limit = whole_within(out_events.as_slice(), replies, *own_room);
+    let limit = whole_within(out_events.as_slice(), replies, own_room);
     let over = out_events.as_slice().len().saturating_sub(limit);
     if over > 0 {
         debug_assert!(
-            *own_room > 0,
+            own_room > 0,
             "the processor sent MIDI with no room for it: set `midi_output` in its PluginInfo"
         );
         let mut kept = 0_usize;
@@ -1142,10 +1180,6 @@ unsafe fn pieces<R: Processor>(
             kept <= limit
         });
         out_events.add_dropped(u32::try_from(over).unwrap_or(u32::MAX));
-    }
-    match ci.as_deref() {
-        Some(ci) if in_band => ci.status(status),
-        _ => status,
     }
 }
 
