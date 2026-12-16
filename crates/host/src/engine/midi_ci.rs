@@ -3,7 +3,7 @@
 //! for it when the block's host passes it MIDI-CI's SysEx and sends its
 //! replies on.
 //!
-//! Three queues join the threads:
+//! Four queues join the threads:
 //!
 //! - **In.** The audio thread takes each MIDI-CI SysEx on the group that the
 //!   responder replies on out of the block, before learn and the processor
@@ -20,6 +20,12 @@
 //!   profiles again and pushes each offer that turned on or off, or changed
 //!   its channels, to [`CiQueues::changes`]. The next block passes each to
 //!   [`Processor::profile`](crate::Processor::profile) before `process`.
+//! - **Reports.** The responder hands each MIDI Message Report that it
+//!   accepts to [`CiQueues::reports`], for a plugin that declares kinds to
+//!   report. A block writes the report whole after the replies, from
+//!   [`Processor::report`](crate::Processor::report), or the NAK that
+//!   refuses it, as the `report` module says. A report that doesn't fit
+//!   waits for the next block.
 //!
 //! A host with several MIDI ports, such as the standalone app with each of
 //! the computer's devices, says the port of each packet ([`Ports`]). A take
@@ -38,9 +44,9 @@
 //! of that size. A reply that doesn't fit behind the replies in the queue
 //! waits in the [`outbox`].
 //!
-//! A block that took MIDI-CI, or whose replies haven't all gone out yet,
-//! returns [`Status::Continue`], so a host that stops calling a plugin that
-//! sleeps still sends the replies.
+//! A block that took MIDI-CI, or whose replies or reports haven't all gone
+//! out yet, returns [`Status::Continue`], so a host that stops calling a
+//! plugin that sleeps still sends them.
 #![cfg_attr(
     not(test),
     deny(
@@ -59,16 +65,23 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
 use hapto_ci::{
-    Address, Config, Device, Muid, Offer, ProfileChange, ProfileId, PropertyExchange, Responder,
+    Address, Body, Config, Device, Message, Muid, Offer, ProfileChange, ProfileId,
+    PropertyExchange, ReportKinds, ReportRequest, Responder,
 };
 use hapto_ump::{Event, EventList, SysExJoin};
 
 use crate::boundary::queue::{Queue, Timed};
-use crate::{Plugin, PluginInfo, Status};
+use crate::{Plugin, PluginInfo, Processor, Status};
 
 mod outbox;
+mod report;
+mod take;
 
 use outbox::Outbox;
+pub(super) use report::ReportRoom;
+use report::{Queued, Reports, send_reports};
+pub(super) use take::Taking;
+use take::take_ci;
 
 /// The packets that each queue of MIDI-CI SysEx holds, 6 bytes each, so
 /// room for a message of [`MAX_SYSEX`] bytes and more. A block's MIDI out
@@ -94,9 +107,22 @@ pub(crate) enum To {
     /// The port that the last message from the reply's destination came in
     /// on, which for a reply is the message that it replies to.
     Port(u8),
-    /// Every port, for a message to the broadcast MUID, such as a report,
-    /// and for one to a MUID that hasn't been heard from.
+    /// Every port, for a message to the broadcast MUID, such as a Profile
+    /// Enabled Report, and for one to a MUID that hasn't been heard from.
     Every,
+}
+
+/// What a block's host takes out, as far as the engine knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum OutProtocol {
+    /// Either protocol, as where the standalone app's outputs may take
+    /// MIDI 1.0 or MIDI 2.0.
+    Either = 0,
+    /// MIDI 1.0, which the host downgrades the block's MIDI to.
+    Midi1 = 1,
+    /// MIDI 2.0.
+    Midi2 = 2,
 }
 
 impl To {
@@ -171,6 +197,9 @@ pub(crate) struct CiQueues {
     /// Whether the plugin's shell may reply in-band, which the C interface's,
     /// the standalone exporter's and the Audio Units exporter's do.
     answers: bool,
+    /// The kinds that the plugin reports: those that it declares, or none
+    /// where the shell turned reports off.
+    report: ReportKinds,
     /// Whether the last block's host passed MIDI-CI's SysEx and sent the
     /// replies on, which the shell says for each block.
     in_band: AtomicBool,
@@ -184,6 +213,8 @@ pub(crate) struct CiQueues {
     /// ([`reply_offset`]), for [`send_replies`](Self::send_replies) to read.
     pub(super) replies: Queue<ROOM>,
     pub(super) changes: Queue<CHANGES>,
+    /// The MIDI Message Reports that wait for a block.
+    pub(super) reports: Reports,
     /// The packets that blocks have pushed to the inbox. Only the audio
     /// thread writes it.
     taken: AtomicU32,
@@ -205,16 +236,27 @@ pub(crate) const fn takes_part_in_midi_ci<P: Plugin>() -> bool {
 
 impl CiQueues {
     /// Returns the queues of plugin `P`, or `None` when it takes no part in
-    /// MIDI-CI. `answers` is whether its shell may reply in-band, and
-    /// `budget` the most packets of replies that one block sends.
-    pub(super) fn of<P: Plugin>(answers: bool, budget: Option<NonZeroUsize>) -> Option<CiQueues> {
+    /// MIDI-CI. `answers` is whether its shell may reply in-band, `reports`
+    /// whether it may send the plugin's MIDI Message Reports, and `budget`
+    /// the most packets of replies and reports that one block sends.
+    pub(super) fn of<P: Plugin>(
+        answers: bool,
+        reports: bool,
+        budget: Option<NonZeroUsize>,
+    ) -> Option<CiQueues> {
         takes_part_in_midi_ci::<P>().then(|| CiQueues {
             answers,
+            report: if reports {
+                P::MIDI_REPORT
+            } else {
+                ReportKinds::NONE
+            },
             in_band: AtomicBool::new(false),
             budget,
             inbox: Queue::new(),
             replies: Queue::new(),
             changes: Queue::new(),
+            reports: Reports::new(),
             taken: AtomicU32::new(0),
             answered: AtomicU32::new(0),
             pushed: AtomicU32::new(0),
@@ -227,15 +269,28 @@ impl CiQueues {
         self.answers
     }
 
-    /// Returns the room that a block's MIDI out keeps for the replies, which
-    /// is the most that one block sends, or 0 when the shell may not reply
-    /// in-band.
+    /// Returns the room that a block's MIDI out keeps for the replies and
+    /// the reports, which is the most that one block sends, or 0 when the
+    /// shell may not reply in-band.
     pub(super) fn reply_room(&self) -> usize {
         match self.budget {
             _ if !self.answers => 0,
             Some(budget) => budget.get().min(ROOM),
             None => ROOM,
         }
+    }
+
+    /// Returns whether replies that the main thread has pushed, or that wait
+    /// in its outbox, haven't all gone out yet. Thread: audio.
+    fn replies_waiting(&self) -> bool {
+        self.pushed.load(Ordering::Acquire) != self.sent.load(Ordering::Relaxed)
+    }
+
+    /// Returns whether blocks send MIDI Message Reports for the plugin, which
+    /// replies in-band and reports some kind, so that the block keeps the
+    /// lists that a report needs.
+    pub(super) fn sends_reports(&self) -> bool {
+        self.answers && !self.report.intersection(ReportKinds::ALL).is_empty()
     }
 
     /// Sets whether this block's host passes MIDI-CI's SysEx and sends the
@@ -255,6 +310,16 @@ impl CiQueues {
     /// allowed.
     pub(super) fn in_band(&self) -> bool {
         self.answers && self.in_band.load(Ordering::Relaxed)
+    }
+
+    /// Sets what this block's host takes out, which a report's room
+    /// counts. Thread: audio.
+    #[cfg_attr(
+        not(feature = "cabi"),
+        expect(dead_code, reason = "only the C interface's caller says it")
+    )]
+    pub(super) fn set_protocol(&self, protocol: OutProtocol) {
+        self.reports.set_protocol(protocol);
     }
 
     /// Takes MIDI-CI out of `events` into the inbox, as [`take_ci`] says.
@@ -309,8 +374,8 @@ impl CiQueues {
     }
 
     /// Returns `status`, or [`Status::Continue`] while MIDI-CI that a block
-    /// took waits for the tick or its replies wait for a block. Thread:
-    /// audio.
+    /// took waits for the tick, or its replies or reports wait for a block.
+    /// Thread: audio.
     pub(super) fn status(&self, status: Status) -> Status {
         // `answered` first: the main thread stores it after the pushes that
         // `pushed` counts, so a block that reads the new value also reads
@@ -318,7 +383,8 @@ impl CiQueues {
         let answered = self.answered.load(Ordering::Acquire);
         let pushed = self.pushed.load(Ordering::Acquire);
         let waiting = answered != self.taken.load(Ordering::Relaxed)
-            || pushed != self.sent.load(Ordering::Relaxed);
+            || pushed != self.sent.load(Ordering::Relaxed)
+            || self.reports.waiting();
         if waiting { Status::Continue } else { status }
     }
 
@@ -362,6 +428,9 @@ pub(crate) struct CiMain {
     /// When the responder's clock started, for Property Exchange's
     /// timeouts.
     started: Instant,
+    /// The reports that wait for a block, which a later Invalidate MUID
+    /// cancels.
+    queued: Vec<Queued>,
 }
 
 impl std::fmt::Debug for CiMain {
@@ -398,6 +467,7 @@ impl CiMain {
                 config.max_reply = Some(MAX_SYSEX);
                 config.groups = GROUPS;
                 config.property_exchange = Some(property_exchange(&P::INFO));
+                config.report = queues.report;
                 Some(Responder::new(config, random()).unwrap_or_else(|error| {
                     panic!(
                         "{}: MIDI-CI refuses the plugin's identity, {error}: check its `midi-ci` \
@@ -421,6 +491,7 @@ impl CiMain {
             offers,
             outbox: Outbox::default(),
             started: Instant::now(),
+            queued: Vec::with_capacity(report::REPORTS),
         }
     }
 
@@ -444,6 +515,7 @@ impl CiMain {
             fresh,
             outbox,
             started,
+            queued,
         } = self;
         // Before the drain, so the drain holds every packet that it counts.
         let asked = queues.taken.load(Ordering::Acquire);
@@ -451,7 +523,12 @@ impl CiMain {
         // A block drops the rest of a message that lost a packet, so the
         // inbox holds no packet past a gap, and the drops need no count.
         let _ = queues.inbox.drain(|packet| drained.push(packet));
-        let mut device = PluginDevice(plugin);
+        let mut device = PluginDevice {
+            plugin,
+            queues,
+            to: To::Port(0),
+            queued,
+        };
         if let Some(responder) = responder
             && queues.in_band()
         {
@@ -464,10 +541,17 @@ impl CiMain {
                     // the last packet's is the message's.
                     let to = To::from_offset(packet.offset);
                     outbox.heard(message.data(), to);
+                    device.to = to;
                     let mut send = |group: u8, bytes: &[u8]| {
                         outbox.send(queues, reply, group, bytes, to);
                     };
                     responder.receive(message.group, message.data(), &mut device, &mut send);
+                    // A report that waits from a MUID that the responder no
+                    // longer has, or to one that an Invalidate MUID named,
+                    // goes out no more.
+                    let invalidated = invalidated(message.group, message.data());
+                    let queued = &mut *device.queued;
+                    queues.reports.cancel(queued, responder.muid(), invalidated);
                 }
             }
             let mut send =
@@ -477,7 +561,7 @@ impl CiMain {
         // After the replies' pushes, as `CiQueues::status` reads them.
         queues.answered.store(asked, Ordering::Release);
         fresh.clear();
-        device.0.profiles(fresh);
+        device.plugin.profiles(fresh);
         keep_first(fresh);
         listed.clone_from(fresh);
         pass_changes(offers, fresh, &queues.changes);
@@ -585,181 +669,98 @@ pub(super) fn decode(packet: &Timed) -> Option<Offer> {
     })
 }
 
-/// What [`take_ci`] keeps from one block to the next, one bit for each
-/// group.
-#[derive(Debug, Default, Clone, Copy)]
-pub(super) struct Taking {
-    /// The groups whose MIDI-CI SysEx is under way.
-    open: u16,
-    /// The groups whose MIDI-CI SysEx ended early, because another message
-    /// on the group cut it or a packet didn't fit the inbox. The rest of its
-    /// packets are taken out of the block and dropped.
-    skip: u16,
-    /// The port of the message under way, its first packet's.
-    port: u8,
-}
-
-/// Moves each MIDI-CI SysEx on the groups that the responder replies on out
-/// of `events`, pushes its packets to `inbox` unread, and adds how many it
-/// pushed to `taken`. Thread: audio.
-///
-/// A SysEx is MIDI-CI when its first three bytes are `7E`, a Device ID and
-/// `0D`. When its first packet holds fewer, the next packets on its group in
-/// the same block show them. A SysEx whose first three bytes come in two
-/// blocks stays in the block, as any other SysEx does.
-///
-/// `taking` holds the groups whose MIDI-CI SysEx is under way across
-/// blocks. Any other packet on the group, except a real-time message, ends
-/// one, as it ends any SysEx, and the rest of its packets are dropped.
-///
-/// `ports` holds the port of each packet of `events`, at the same index. A
-/// message keeps its first packet's port, which each of its packets carries
-/// into the inbox as its `offset`. A packet past `ports`, as every packet is
-/// when `ports` is empty, is on port 0.
-#[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-pub(super) fn take_ci<const N: usize>(
-    events: &mut EventList,
-    ports: &[u8],
-    taking: &mut Taking,
-    inbox: &Queue<N>,
-    taken: &AtomicU32,
-) {
-    let short = short_starts(events.as_slice());
-    let mut shorts = 0_u32;
-    let mut pushed = 0_u32;
-    let mut ports = ports.iter().copied();
-    events.retain(|event| {
-        let port = ports.next().unwrap_or(0);
-        let group = event.group();
-        if group >= GROUPS || !event.message_type().has_group() {
-            return true;
-        }
-        let bit = 1_u16 << group;
-        let Some(packet) = event.sysex7() else {
-            if !event.is_real_time() && taking.open & bit != 0 {
-                taking.open &= !bit;
-                taking.skip |= bit;
-            }
-            return true;
-        };
-        if packet.form.begins() {
-            taking.skip &= !bit;
-            let data = packet.data();
-            let starts = if data.len() >= 3 {
-                matches!(data, [0x7E, _, 0x0D, ..])
-            } else {
-                let index = shorts;
-                shorts = shorts.saturating_add(1);
-                short.checked_shr(index).is_some_and(|bits| bits & 1 != 0)
-            };
-            if !starts {
-                taking.open &= !bit;
-                return true;
-            }
-            if !packet.form.ends() {
-                taking.open |= bit;
-            }
-            taking.port = port;
-        } else if taking.open & bit != 0 {
-            if packet.form.ends() {
-                taking.open &= !bit;
-            }
-        } else if taking.skip & bit != 0 {
-            if packet.form.ends() {
-                taking.skip &= !bit;
-            }
-            return false;
-        } else {
-            return true;
-        }
-        let (offset, words) = (u32::from(taking.port), event.words);
-        if inbox.push_whole(&[Timed { offset, words }]) {
-            pushed = pushed.wrapping_add(1);
-        } else if taking.open & bit != 0 {
-            // The rest of the message would reach the main thread with a
-            // packet missing, so it is dropped too.
-            taking.open &= !bit;
-            taking.skip |= bit;
-        }
-        false
-    });
-    if pushed > 0 {
-        let before = taken.load(Ordering::Relaxed);
-        taken.store(before.wrapping_add(pushed), Ordering::Release);
+/// Returns the MUID that `sysex` invalidates, if it's an Invalidate MUID.
+fn invalidated(group: u8, sysex: &[u8]) -> Option<Muid> {
+    match Message::read(group, sysex).ok()?.body {
+        Body::InvalidateMuid { target } => Some(target),
+        _ => None,
     }
 }
 
-/// Returns a bit for each SysEx on the responder's groups whose first packet
-/// holds fewer than three bytes, in the order that they start in `events`,
-/// up to 64. A bit is set when the SysEx's first three bytes, read on
-/// through its next packets in `events`, mark MIDI-CI.
-fn short_starts(events: &[Event]) -> u64 {
-    let mut bits = 0_u64;
-    let mut count = 0_u32;
-    // For each group, the short start being read: its number, its first
-    // bytes and how many it has.
-    let mut reading: [Option<(u32, [u8; 3], usize)>; GROUPS as usize] = [None; GROUPS as usize];
-    for event in events {
-        let group = event.group();
-        if group >= GROUPS || !event.message_type().has_group() {
-            continue;
-        }
-        let Some(slot) = reading.get_mut(usize::from(group)) else {
-            continue;
-        };
-        let Some(packet) = event.sysex7() else {
-            if !event.is_real_time() {
-                *slot = None;
-            }
-            continue;
-        };
-        if packet.form.begins() {
-            *slot = None;
-            if packet.data().len() < 3 {
-                *slot = Some((count, [0; 3], 0));
-                count = count.saturating_add(1);
-            }
-        }
-        let Some((index, first, length)) = slot.as_mut() else {
-            continue;
-        };
-        for &byte in packet.data() {
-            if let Some(place) = first.get_mut(*length) {
-                *place = byte;
-                *length = length.saturating_add(1);
-            }
-        }
-        if *length >= 3 {
-            if matches!(first, [0x7E, _, 0x0D]) {
-                bits |= 1_u64.checked_shl(*index).unwrap_or(0);
-            }
-            *slot = None;
-        } else if packet.form.ends() {
-            *slot = None;
-        }
-    }
-    bits
+/// A plugin as the responder's device, with the queue that its reports wait
+/// in.
+struct PluginDevice<'p, P> {
+    plugin: &'p mut P,
+    queues: &'p CiQueues,
+    /// Where the replies to the message that the responder reads go.
+    to: To,
+    /// The reports that wait for a block.
+    queued: &'p mut Vec<Queued>,
 }
-
-/// A plugin as the responder's device.
-struct PluginDevice<'p, P>(&'p mut P);
 
 impl<P: Plugin> Device for PluginDevice<'_, P> {
     fn offers(&self, offers: &mut Vec<Offer>) {
-        self.0.profiles(offers);
+        self.plugin.profiles(offers);
     }
 
     fn set_profile(&mut self, change: &ProfileChange) {
-        self.0.set_profile(change);
+        self.plugin.set_profile(change);
     }
 
     fn details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
-        self.0.profile_details(offer, target, reply)
+        self.plugin.profile_details(offer, target, reply)
     }
 
     fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
-        self.0.profile_data(offer, data, from, reply);
+        self.plugin.profile_data(offer, data, from, reply);
     }
+
+    /// Queues the report for a block, which sends it to the port that
+    /// asked, or returns `false` when the queue is full.
+    fn report(&mut self, request: &ReportRequest) -> bool {
+        let To::Port(port) = self.to else {
+            return false;
+        };
+        self.queues.reports.push(request, port, self.queued)
+    }
+}
+
+/// The lists that a block uses for MIDI-CI before `process`.
+pub(super) struct CiLists<'a> {
+    /// The destination of each reply and report packet.
+    pub(super) to: &'a mut Vec<To>,
+    pub(super) changes: &'a mut Vec<Timed>,
+    pub(super) reports: Option<&'a mut ReportRoom>,
+}
+
+/// Sends the replies at frame 0 of `out` and passes the profiles' changes
+/// to `processor`, then sends the reports, and returns how many packets the
+/// replies and the reports took. Only the changes go to a block whose host
+/// doesn't reply in-band. Thread: audio.
+pub(super) fn before_process<R: Processor>(
+    ci: &CiQueues,
+    in_band: bool,
+    processor: &mut R,
+    out: &mut EventList,
+    lists: CiLists<'_>,
+) -> usize {
+    let CiLists {
+        to,
+        changes,
+        reports,
+    } = lists;
+    // The replies go out at frame 0, ahead of the processor's own MIDI.
+    let mut replies = if in_band { ci.send_replies(out, to) } else { 0 };
+    // Drained in full before the first call to `Processor::profile`, so a
+    // panic in the processor still leaves the queue empty.
+    changes.clear();
+    ci.changes.drain(|packet| changes.push(packet));
+    for offer in changes.iter().filter_map(decode) {
+        processor.profile(&offer);
+    }
+    // After the changes, so a report holds the state that the block starts
+    // from, and ahead of the processor's own MIDI. A report waits while any
+    // reply does, so it never overtakes one, nor starts inside a reply that
+    // a budget sends over several blocks.
+    if let Some(room) = reports
+        && in_band
+        && !ci.replies_waiting()
+    {
+        let limit = ci.reply_room();
+        let taken = send_reports(&ci.reports, room, &*processor, out, to, replies, limit);
+        replies = replies.saturating_add(taken);
+    }
+    replies
 }
 
 /// Returns 32 random bits for a MUID, hashed with the standard library's

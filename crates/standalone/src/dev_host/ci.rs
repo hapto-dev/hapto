@@ -18,6 +18,10 @@
 //! reaches the wrong one. The suite stops when no block plays for about two
 //! seconds, because a plugin that doesn't process can't pass it.
 //!
+//! Report asks for a MIDI Message Report of everything, and the log shows
+//! each message of the report between its beginning and its end, which
+//! reach the tab through the same ring as the plugin's SysEx.
+//!
 //! The plugin replies in-band only through the C interface, so in VST3 the
 //! tab shows why it sends nothing, as it does for a plugin that names no
 //! identity or takes no MIDI.
@@ -44,8 +48,9 @@ use hapto_host::Plugin;
 use hapto_host::ci::conformance::{self, Outcome, Port, Results};
 use hapto_host::ci::{
     Address, Body, Categories, Discovered, Discovery, Identity, Initiator, Message, Muid,
-    ProfileId, nak,
+    ProfileId, ReportKinds, nak, report,
 };
+use hapto_host::midi::Decoder;
 use hapto_ump::{Event, SysEx7, SysExJoin};
 use serde_json::{Value as Json, json};
 
@@ -112,6 +117,8 @@ pub(crate) enum CiRequest {
     Get { resource: String },
     /// Start a subscription to `resource`, or end the one under way.
     Subscribe { resource: String },
+    /// Ask for a MIDI Message Report of everything that the plugin reports.
+    Report,
 }
 
 /// A profile as the tab lists it.
@@ -286,6 +293,9 @@ pub(crate) struct MidiCi {
     results: Option<Results>,
     /// Whether a Discover follows the suite, which takes the plugin's MUID.
     rediscover: bool,
+    /// The messages of the MIDI Message Report under way so far, from its
+    /// beginning, or `None` while none is.
+    reported: Option<usize>,
     /// The blocks played at the last tick, and the ticks since that count
     /// last moved.
     blocks: u64,
@@ -346,6 +356,7 @@ impl MidiCi {
             suite: None,
             results: None,
             rediscover: false,
+            reported: None,
             blocks: 0,
             idle_ticks: 0,
             missed: 0,
@@ -427,6 +438,15 @@ impl MidiCi {
             ) => {
                 let body = Body::DetailsInquiry { profile, target };
                 let _ = self.initiator.send(group, address, to, body, &mut out);
+            }
+            (CiRequest::Report, Some(to)) => {
+                let body = Body::ReportInquiry {
+                    control: report::FULL,
+                    kinds: ReportKinds::ALL,
+                };
+                let _ = self
+                    .initiator
+                    .send(0, Address::FunctionBlock, to, body, &mut out);
             }
             (CiRequest::Suite, _) => return self.start_suite(),
             (CiRequest::Resources, Some(to)) => {
@@ -593,7 +613,12 @@ impl MidiCi {
             self.note("The plugin sent more SysEx than the tab could read, and some was lost.");
         }
         for words in packets {
-            let joined = self.join.push(&Event::new(0, words));
+            let event = Event::new(0, words);
+            if event.sysex7().is_none() {
+                self.reported_message(&event);
+                continue;
+            }
+            let joined = self.join.push(&event);
             if let Some(message) = joined.whole {
                 let (group, data) = (message.group, message.data().to_vec());
                 self.received(group, &data);
@@ -617,6 +642,27 @@ impl MidiCi {
         if replied {
             self.finish();
         }
+    }
+
+    /// Logs a message of the MIDI Message Report under way, which isn't
+    /// MIDI-CI's own. The plugin sends no other packet to the tab.
+    fn reported_message(&mut self, event: &Event) {
+        let Some(count) = self.reported.as_mut() else {
+            return;
+        };
+        *count += 1;
+        let mut decoder = Decoder::new();
+        let lines: Vec<String> = decoder
+            .decode(event)
+            .map(|message| message.to_string())
+            .collect();
+        let text = if lines.is_empty() {
+            format!("packet {:08X}", event.words[0])
+        } else {
+            lines.join(", ")
+        };
+        self.push_line(Some(false), format!("In the report: {text}"));
+        self.version += 1;
     }
 
     /// Follows a stall of about two seconds with no block: the suite stops,
@@ -832,6 +878,13 @@ impl MidiCi {
             }
             Body::ProfileRemoved { profile } => {
                 self.profiles.retain(|row| !row.is(group, address, profile));
+            }
+            Body::ReportReply(_) => self.reported = Some(0),
+            Body::ReportEnd | Body::Nak(_) => {
+                if let Some(count) = self.reported.take() {
+                    let s = if count == 1 { "" } else { "s" };
+                    self.note(&format!("The report held {count} message{s}."));
+                }
             }
             Body::DetailsReply {
                 profile,
@@ -1120,7 +1173,8 @@ fn found_json(found: &Discovered) -> Json {
         "muid": format!("{:07X}", found.muid.value()),
         "identity": identity_json(&found.device.identity),
         "maxSysex": found.device.max_sysex,
-        "profiles": found.device.categories.bits() & Categories::PROFILES.bits() != 0,
+        "profiles": found.device.categories.contains(Categories::PROFILES),
+        "report": found.device.categories.contains(Categories::PROCESS_INQUIRY),
     })
 }
 
@@ -1245,6 +1299,18 @@ fn describe(message: &Message<'_>) -> String {
         Body::ProfileData { profile, data } => {
             format!("Profile Specific Data: {}, {}", hex(&profile.0), hex(data))
         }
+        Body::ProcessCapabilities => "Inquiry: Process Inquiry Capabilities".to_owned(),
+        Body::ProcessCapabilitiesReply { features } => {
+            format!("Reply to Process Inquiry Capabilities: features {features:02X}")
+        }
+        Body::ReportInquiry { control, kinds } => format!(
+            "Inquiry: MIDI Message Report, control {control:02X}, {}",
+            kinds_text(*kinds)
+        ),
+        Body::ReportReply(kinds) => {
+            format!("Reply to MIDI Message Report: {}", kinds_text(*kinds))
+        }
+        Body::ReportEnd => "End of MIDI Message Report".to_owned(),
         other => property::describe_message(other).unwrap_or_else(|| format!("{other:?}")),
     };
     let to = if message.destination.is_broadcast() {
@@ -1253,6 +1319,14 @@ fn describe(message: &Message<'_>) -> String {
         ""
     };
     format!("{what}, at {}{to}", place(message.group, at))
+}
+
+/// Returns a report's kinds as its three bitmaps.
+fn kinds_text(kinds: ReportKinds) -> String {
+    format!(
+        "system {:02X}, channel {:02X}, note {:02X}",
+        kinds.system, kinds.channel, kinds.note
+    )
 }
 
 /// Returns 32 random bits for a MUID, hashed with the standard library's

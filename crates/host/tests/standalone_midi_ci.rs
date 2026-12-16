@@ -9,6 +9,8 @@
 //!   change that the plugin made itself, at the tick or ahead of a reply to
 //!   one port, and the report that follows one initiator's Set Profile On.
 //! - The plugin's own MIDI comes after the replies, apart from them.
+//! - A MIDI Message Report, its channel messages included, goes to the port
+//!   that asked for it alone, ahead of the plugin's own MIDI.
 //! - A block that the app doesn't mark for MIDI-CI gets no reply, even after
 //!   a block that sent replies, and its processor receives MIDI-CI as any
 //!   SysEx.
@@ -19,11 +21,13 @@ use std::cell::Cell;
 
 use hapto_ci::{
     Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileChange, ProfileId,
+    ReportKinds, report,
 };
 use hapto_host::layout::{StereoOut, Width};
 use hapto_host::standalone::{Port, ReplyTo, Sent, Standalone, StandaloneAudio, StandaloneBlock};
 use hapto_host::{
-    AuCodes, Block, Category, Event, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    AuCodes, Block, Category, Event, MidiReport, Parts, Plugin, PluginInfo, ProcessSetup,
+    Processor, Status,
 };
 use hapto_ump::{SysEx7, SysExJoin};
 
@@ -38,7 +42,7 @@ thread_local! {
 
 /// A piano with a MIDI-CI identity that offers the Piano Profile, off until
 /// it turns it on itself, and whose processor sends back every SysEx that
-/// it receives and a note in each block.
+/// it receives and a note in each block, and reports [`VOLUME`].
 struct Piano {
     on: bool,
 }
@@ -72,6 +76,7 @@ impl Plugin for Piano {
         model: 2,
         revision: [0, 1, 0, 0],
     });
+    const MIDI_REPORT: ReportKinds = ReportKinds::CONTROL_CHANGE;
     type Params = ();
     type Processor = Echo;
 
@@ -101,6 +106,9 @@ impl Plugin for Piano {
 /// The note that an [`Echo`] sends in each block, at frame 5.
 const NOTE: Event = Event::new(5, [0x4090_3C00, 0xFFFF_0000, 0, 0]);
 
+/// The control change that an [`Echo`] reports, the volume of channel 1.
+const VOLUME: Event = Event::new(0, [0x40B0_0700, 0x8000_0000, 0, 0]);
+
 /// Sends back each SysEx packet that it receives, then [`NOTE`].
 struct Echo;
 
@@ -117,20 +125,27 @@ impl Processor for Echo {
         out.send_packet(NOTE);
         Status::Continue
     }
+
+    fn report(&self, report: &mut MidiReport<'_>) {
+        report.send_packet(VOLUME);
+    }
 }
 
-/// What a block sent: each reply message with where it goes, and the
-/// plugin's own MIDI.
+/// What a block sent: each reply message with where it goes, each run of
+/// packets with where it goes, and the plugin's own MIDI.
 #[derive(Debug, Default)]
 struct Out {
     replies: Vec<(ReplyTo, Message<'static>)>,
+    runs: Vec<(ReplyTo, Vec<Event>)>,
     own: Vec<Event>,
 }
 
 /// Returns the replies and own MIDI of `sent`, each reply read whole.
 fn out(sent: Sent<'_>) -> Out {
     let mut replies = Vec::new();
+    let mut runs = Vec::new();
     for (to, packets) in sent.replies() {
+        runs.push((to, packets.to_vec()));
         let mut join = SysExJoin::with_room(4096);
         for packet in packets {
             assert_eq!(packet.offset, 0, "a reply at frame 0");
@@ -143,6 +158,7 @@ fn out(sent: Sent<'_>) -> Out {
     }
     Out {
         replies,
+        runs,
         own: sent.own().to_vec(),
     }
 }
@@ -267,6 +283,39 @@ fn each_reply_goes_to_the_port_that_its_inquiry_came_on() {
         ]
     );
     assert_eq!(replied.own, [NOTE], "after the replies, apart from them");
+    assert_eq!(app.faults(), 0);
+}
+
+#[test]
+fn a_report_goes_to_the_port_that_asked_alone_ahead_of_the_plugin_s_own_midi() {
+    let (app, mut audio) = app();
+    let asking = muid(0x0034_5678);
+    let piano = discover(&app, &mut audio, asking, Port(2));
+    let body = Body::ReportInquiry {
+        control: report::FULL,
+        kinds: ReportKinds::ALL,
+    };
+    play_from(
+        &mut audio,
+        &packets(Address::FunctionBlock, asking, piano, body),
+        Port(2),
+    );
+    app.tick();
+    let reported = play(&mut audio, &[], &[], true);
+    let [(to, run)] = reported.runs.as_slice() else {
+        panic!("one run: {:?}", reported.runs);
+    };
+    assert_eq!(*to, ReplyTo::Port(Port(2)));
+    // The beginning and the end, three packets each, around the volume.
+    assert_eq!(run.len(), 7);
+    assert_eq!(run[3], VOLUME);
+    let bodies: Vec<u8> = reported
+        .replies
+        .iter()
+        .map(|(_, message)| message.body.sub_id())
+        .collect();
+    assert_eq!(bodies, [0x43, 0x44]);
+    assert_eq!(reported.own, [NOTE], "after the report, apart from it");
     assert_eq!(app.faults(), 0);
 }
 

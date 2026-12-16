@@ -115,6 +115,9 @@ pub(super) struct Active<R> {
     /// The changes to the plugin's profiles that a block takes from their
     /// queue before it hands them to the processor, with room for all.
     ci_changes: Vec<Timed>,
+    /// The lists that a MIDI Message Report needs, for a plugin that replies
+    /// in-band and declares kinds to report.
+    ci_reports: Option<midi_ci::ReportRoom>,
     /// The packets that the processor may send in a block, the room that its
     /// plugin declares, 0 for a plugin that declares no MIDI out. The block's
     /// MIDI out also has room for the responder's replies, and what the
@@ -162,6 +165,9 @@ impl<R> Active<R> {
         }
         if ci.is_some() {
             audio.ci_changes = Vec::with_capacity(midi_ci::CHANGES);
+        }
+        if ci.as_deref().is_some_and(CiQueues::sends_reports) {
+            audio.ci_reports = Some(midi_ci::ReportRoom::new());
         }
         audio.ci = ci;
         audio.own_room = max_out_events;
@@ -212,6 +218,7 @@ impl<R> Active<R> {
             ci: None,
             ci_taking: midi_ci::Taking::default(),
             ci_changes: Vec::new(),
+            ci_reports: None,
             own_room: max_out_events,
         }
     }
@@ -1043,6 +1050,7 @@ unsafe fn pieces<R: Processor>(
         ci,
         ci_taking,
         ci_changes,
+        ci_reports,
         own_room,
         ..
     } = audio;
@@ -1062,20 +1070,17 @@ unsafe fn pieces<R: Processor>(
     midi.add_sysex_dropped(sysex_dropped.saturating_add(sysex_lost));
     out_events.clear();
     ci_ports.replies.clear();
-    let mut replies = 0;
-    if let Some(ci) = ci.as_deref() {
-        // The replies go out at frame 0, ahead of the processor's own MIDI.
-        if in_band {
-            replies = ci.send_replies(out_events, &mut ci_ports.replies);
+    let replies = match ci.as_deref() {
+        Some(ci) => {
+            let lists = midi_ci::CiLists {
+                to: &mut ci_ports.replies,
+                changes: ci_changes,
+                reports: ci_reports.as_mut(),
+            };
+            midi_ci::before_process(ci, in_band, processor, out_events, lists)
         }
-        // Drained in full before the first call to `Processor::profile`, so
-        // a panic in the processor still leaves the queue empty.
-        ci_changes.clear();
-        ci.changes.drain(|packet| ci_changes.push(packet));
-        for offer in ci_changes.iter().filter_map(midi_ci::decode) {
-            processor.profile(&offer);
-        }
-    }
+        None => 0,
+    };
     let mut status = Status::Continue;
     let mut offset = 0;
     while offset < frames {

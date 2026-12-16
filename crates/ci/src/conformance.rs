@@ -1,6 +1,6 @@
 //! A conformance suite, which checks a MIDI-CI device's management, Profile
-//! Configuration and, with the `pe` feature, Property Exchange against
-//! MIDI-CI's rules, from an initiator's side.
+//! Configuration, Process Inquiry and, with the `pe` feature, Property
+//! Exchange against MIDI-CI's rules, from an initiator's side.
 //!
 //! [`run`] sends a device the messages that MIDI-CI's rules cover through a
 //! [`Port`], and returns [`Results`] with a [`Check`] for each rule. A rule
@@ -23,10 +23,11 @@ use core::fmt;
 
 use crate::{
     Acknowledgement, Address, Body, Categories, Device, Discovered, Discovery, Identity, Message,
-    Muid, ProfileId, ReadError, Responder,
+    Muid, Offer, ProfileChange, ProfileId, ReadError, ReportRequest, Responder,
 };
 
 mod management;
+mod process;
 mod profiles;
 #[cfg(feature = "pe")]
 mod property;
@@ -69,12 +70,16 @@ pub trait Port {
 /// A [`Port`] to a [`Responder`] and its [`Device`], in the same process.
 ///
 /// Each exchange passes the SysEx to [`Responder::receive`] and then calls
-/// [`Responder::tick`], and keeps what both send.
+/// [`Responder::tick`], and keeps what both send. A MIDI Message Report of no
+/// data, which the responder passes to the device, gets its beginning and its
+/// end from the port, because a port carries SysEx alone. A report of data
+/// goes to the device's [`Device::report`].
 ///
 /// # Examples
 ///
-/// A device that offers no profile passes, and the checks that need a profile
-/// are skipped:
+/// A device that offers no profile passes. The checks that need a profile
+/// are skipped, and so are those of Process Inquiry, which it doesn't
+/// announce:
 ///
 /// ```
 /// use hapto_ci::conformance::{self, Loopback, Outcome};
@@ -91,7 +96,7 @@ pub trait Port {
 /// let results = conformance::run(&mut Loopback::new(&mut responder, &mut Plain), 0, 2);
 /// assert!(results.passed(), "{results}");
 /// let skipped = results.checks.iter().filter(|check| matches!(check.outcome, Outcome::Skipped(_)));
-/// assert_eq!(skipped.count(), 2);
+/// assert_eq!(skipped.count(), 4);
 /// # Ok::<(), hapto_ci::ConfigError>(())
 /// ```
 #[derive(Debug)]
@@ -110,9 +115,58 @@ impl<'a, D: Device + ?Sized> Loopback<'a, D> {
 impl<D: Device + ?Sized> Port for Loopback<'_, D> {
     fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
         let mut keep = |group: u8, bytes: &[u8]| replies.push((group, bytes.to_vec()));
+        let mut framing = Framing {
+            device: &mut *self.device,
+            empty: Vec::new(),
+        };
         self.responder
-            .receive(group, sysex, &mut *self.device, &mut keep);
+            .receive(group, sysex, &mut framing, &mut keep);
+        for request in &framing.empty {
+            for message in [request.begin(), request.end()] {
+                let mut bytes = Vec::new();
+                // A report's beginning and end fit the wire.
+                if message.write(&mut bytes).is_ok() {
+                    keep(message.group, &bytes);
+                }
+            }
+        }
         self.responder.tick(&*self.device, &mut keep);
+    }
+}
+
+/// A device as a [`Loopback`] passes it to its responder: it takes each
+/// report of no data, whose beginning and end the port sends, and passes the
+/// rest to the device.
+struct Framing<'d, D: ?Sized> {
+    device: &'d mut D,
+    /// The reports of no data that the responder accepted.
+    empty: Vec<ReportRequest>,
+}
+
+impl<D: Device + ?Sized> Device for Framing<'_, D> {
+    fn offers(&self, offers: &mut Vec<Offer>) {
+        self.device.offers(offers);
+    }
+
+    fn set_profile(&mut self, change: &ProfileChange) {
+        self.device.set_profile(change);
+    }
+
+    fn details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
+        self.device.details(offer, target, reply)
+    }
+
+    fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
+        self.device.profile_data(offer, data, from, reply);
+    }
+
+    fn report(&mut self, request: &ReportRequest) -> bool {
+        if request.is_empty() {
+            self.empty.push(*request);
+            true
+        } else {
+            self.device.report(request)
+        }
     }
 }
 
@@ -270,8 +324,10 @@ const NOBODY_S: ProfileId = ProfileId([0x7D, 0x00, 0x00, 0x7F, 0x7F]);
 ///    another MUID that takes 512 bytes, a Get of a resource that no device
 ///    serves, a Set of `DeviceInfo`, a subscription started and ended, and
 ///    the header and the chunks of every reply.
-/// 5. An Invalidate MUID for the device's MUID, and a Discovery after it.
-/// 6. Every message that the device sent, against [`Message::check_rules`].
+/// 5. Process Inquiry, when the device announces it: the capabilities, and
+///    the reply and the end of a MIDI Message Report that asks for no data.
+/// 6. An Invalidate MUID for the device's MUID, and a Discovery after it.
+/// 7. Every message that the device sent, against [`Message::check_rules`].
 ///
 /// The suite ignores what it sent itself, which a port that echoes brings
 /// back, and what other devices on the port send.
@@ -332,6 +388,12 @@ pub fn run<P: Port + ?Sized>(port: &mut P, group: u8, random: u32) -> Results {
             .device
             .categories
             .contains(Categories::PROPERTY_EXCHANGE),
+    );
+    suite.process_inquiry(
+        found
+            .device
+            .categories
+            .contains(Categories::PROCESS_INQUIRY),
     );
     suite.invalidate();
     suite.rules();

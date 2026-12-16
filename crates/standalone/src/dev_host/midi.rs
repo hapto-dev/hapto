@@ -19,10 +19,13 @@
 //! a block reads first, at frame 0, ahead of the devices' MIDI. The plugin's
 //! SysEx out on its first group comes back to the tab through a ring of its
 //! own, and for a plugin that replies to MIDI-CI in-band, the devices get
-//! none of its MIDI-CI. A device then gets no reply until the dev host sends
-//! each reply to the output paired with its input, as the app does, so no
-//! reply goes to a port that didn't ask.
+//! none of its MIDI-CI. That includes the channel messages of a MIDI Message
+//! Report, which describe the plugin's state rather than ask a device to do
+//! anything, so they go to the tab too. A device then gets no reply until
+//! the dev host sends each reply to the output paired with its input, as the
+//! app does, so no reply goes to a port that didn't ask.
 
+mod logged;
 #[cfg(test)]
 mod tests;
 
@@ -32,17 +35,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
+use hapto_host::Event;
 use hapto_host::layout::Width;
-use hapto_host::standalone::StandaloneBlock;
-use hapto_host::{Event, MAX_EVENTS};
 use hapto_midi_devices::{Device, Direction, Instant, MidiApi};
 
 use super::hosted::Hosted;
 use crate::block::{Player, Render};
-use crate::keyboard::{Link, first_group_sysex};
+use crate::keyboard::Link;
 use crate::midi::{Listed, Midi};
 use crate::ring::{Entry, Ring};
 use crate::routing::{Filter, Filters};
+use logged::Logged;
 
 /// The packets of MIDI-CI's replies that a block of the C interface writes
 /// beside the plugin's own.
@@ -209,121 +212,6 @@ impl MidiLog {
         if !self.ring.push(entry) {
             self.missed.fetch_add(1, Ordering::Relaxed);
         }
-    }
-}
-
-/// A format's render, with the MIDI-CI tab's SysEx put in first and each
-/// MIDI message in and out logged.
-struct Logged {
-    inner: Box<dyn Render>,
-    log: MidiLog,
-    injection: Injection,
-    /// The tab's packets followed by the block's own, with capacity for both
-    /// from the start, so a block allocates nothing.
-    merged: Vec<Event>,
-    /// Whether the plugin replies to MIDI-CI in-band, so its MIDI-CI goes to
-    /// the tab and not to the devices.
-    in_band: bool,
-    /// What the plugin sent, without its MIDI-CI, for the devices, with
-    /// capacity for a block's packets out from the start.
-    outgoing: Vec<Event>,
-    /// Whether a device's SysEx on the first group is under way at the end
-    /// of the last block, so the tab's packets wait.
-    device_sysex: bool,
-    /// Whether the plugin's MIDI-CI on the first group is under way, so its
-    /// packets stay off the devices.
-    plugin_ci: bool,
-    rate: f64,
-    /// When the next block starts.
-    start: Instant,
-}
-
-impl Render for Logged {
-    fn starts_at(&mut self, start: Instant) {
-        self.start = start;
-    }
-
-    fn render(&mut self, block: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
-        let Logged {
-            inner,
-            log,
-            injection,
-            merged,
-            in_band,
-            outgoing,
-            device_sysex,
-            plugin_ci,
-            rate,
-            start,
-        } = self;
-        let (rate, start) = (*rate, *start);
-        // The tab's packets wait while a device's SysEx on the first group is
-        // under way, which they would cut, and while the block has no room
-        // for them beside the devices' MIDI.
-        let waiting = injection.ring.waiting();
-        let room = MAX_EVENTS.saturating_sub(block.midi.len());
-        let own = block.midi;
-        let block = if waiting > 0 && !*device_sysex && waiting <= room {
-            merged.clear();
-            while let Some(entry) = injection.ring.pop() {
-                merged.push(Event::new(0, entry.words));
-            }
-            merged.extend(own.iter().copied());
-            let frames = block.frames;
-            block.with_midi(frames, merged)
-        } else {
-            block
-        };
-        *device_sysex = first_group_sysex(*device_sysex, own);
-        let incoming = block.midi;
-        let mut next = 0;
-        let mut see_incoming_up_to = |frame: u32| {
-            while let Some(event) = incoming.get(next).filter(|event| event.offset <= frame) {
-                log.see(Direction::Input, start, rate, event);
-                next += 1;
-            }
-        };
-        inner.render(block, &mut |events| {
-            outgoing.clear();
-            for event in events {
-                // What went in at or before this message's frame goes first,
-                // so the log keeps the block's order.
-                see_incoming_up_to(event.offset);
-                log.see(Direction::Output, start, rate, event);
-                if !*in_band {
-                    continue;
-                }
-                let Some(packet) = event.sysex7().filter(|_| event.group() == 0) else {
-                    let cuts = event.group() == 0
-                        && event.message_type().has_group()
-                        && !event.is_real_time();
-                    *plugin_ci &= !cuts;
-                    outgoing.push(*event);
-                    continue;
-                };
-                if !injection.replies.push(Entry {
-                    at: 0,
-                    frame: event.offset,
-                    incoming: false,
-                    words: event.words,
-                }) {
-                    injection.missed.fetch_add(1, Ordering::Relaxed);
-                }
-                if packet.form.begins() {
-                    *plugin_ci = matches!(packet.data(), [0x7E, _, 0x0D, ..]);
-                }
-                if !*plugin_ci {
-                    outgoing.push(*event);
-                }
-                if packet.form.ends() {
-                    *plugin_ci = false;
-                }
-            }
-            sent(if *in_band { outgoing } else { events });
-        });
-        see_incoming_up_to(u32::MAX);
-        // After the log, so a block that counts has logged what it sent.
-        injection.blocks.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -537,18 +425,13 @@ impl DevMidi {
         layout: Width,
     ) -> Result<Box<dyn Render>> {
         let inner = hosted.start(rate, max, layout, &self.log)?;
-        Ok(Box::new(Logged {
+        Ok(Box::new(Logged::new(
             inner,
-            log: self.log.clone(),
-            injection: self.injection.clone(),
-            merged: Vec::with_capacity(INJECT_ROOM + MAX_EVENTS),
-            in_band: hosted.replies_in_band(),
-            outgoing: Vec::with_capacity(MAX_EVENTS + MIDI_CI_EVENTS),
-            device_sysex: false,
-            plugin_ci: false,
+            &self.log,
+            &self.injection,
+            hosted.replies_in_band(),
             rate,
-            start: Instant::now(),
-        }))
+        )))
     }
 
     /// Returns where the MIDI-CI tab's SysEx waits for the plugin's next

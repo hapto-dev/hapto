@@ -4,8 +4,8 @@
 use hapto_params::{HostEvent, ParamId, ParamSet};
 
 use super::abi::{
-    HaptoHost, HaptoProcess, RESTART_LATENCY, RESTART_STATE, RESTART_VALUES, STATUS_CONTINUE,
-    STATUS_CONTINUE_IF_NOT_QUIET, STATUS_SLEEP, STATUS_TAIL,
+    HOST_NO_MIDI_REPORT, HaptoHost, HaptoProcess, RESTART_LATENCY, RESTART_STATE, RESTART_VALUES,
+    STATUS_CONTINUE, STATUS_CONTINUE_IF_NOT_QUIET, STATUS_SLEEP, STATUS_TAIL,
 };
 use crate::Status;
 use crate::engine::{Engine, HostLink, Restart};
@@ -36,6 +36,11 @@ impl HostLink for Callbacks {
     /// whether it passes the plugin SysEx and sends on the SysEx that the
     /// plugin sends back, without handling MIDI-CI for the plugin itself.
     const ANSWERS_MIDI_CI: bool = true;
+
+    /// The caller turns them off with `HAPTO_HOST_NO_MIDI_REPORT`.
+    fn reports_midi(&self) -> bool {
+        self.0.flags & HOST_NO_MIDI_REPORT == 0
+    }
 
     fn tell(&self, _set: &ParamSet, event: HostEvent) {
         let host = self.0;

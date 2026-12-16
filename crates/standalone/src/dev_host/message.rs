@@ -132,6 +132,7 @@ fn ci_request(value: &Json) -> Option<CiRequest> {
         "discover" => CiRequest::Discover,
         "inquire" => CiRequest::Inquire,
         "suite" => CiRequest::Suite,
+        "report" => CiRequest::Report,
         "profile" => CiRequest::Profile {
             group: group()?,
             address: address()?,

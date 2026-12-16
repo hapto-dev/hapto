@@ -861,7 +861,7 @@ fn null_pointers_are_answered_not_followed() {
 fn the_header_declares_every_struct_and_asserts_its_layout() {
     let text = header();
     assert!(text.starts_with("// hapto.h"));
-    assert!(text.contains("#define HAPTO_ABI_VERSION 3u"));
+    assert!(text.contains("#define HAPTO_ABI_VERSION 4u"));
     assert!(text.contains("#define HAPTO_TAIL_INFINITE 4294967295u"));
     assert!(text.contains("const HaptoPlugin* hapto_plugin(void);"));
     // An array spells its length after the name, as C declares one.
@@ -1349,6 +1349,7 @@ impl Reentrant {
             perform_edit: Some(reentrant_perform),
             end_edit: Some(reentrant_end),
             restart: Some(reentrant_restart),
+            flags: 0,
         }
     }
 }
@@ -2189,7 +2190,7 @@ fn activated_during_a_tick<const GATE: usize>(
 
 #[test]
 fn an_activation_while_a_tick_runs_elsewhere_waits_and_takes_it() {
-    let host = TestHost::<HeldTick<0>>::create(watched::<0>(), true);
+    let host = TestHost::<HeldTick<0>>::create(watched::<0>(), true, 0);
     assert!(
         activated_during_a_tick(&host, Some(&WAITS[0])),
         "it waited for the tick, then took the plugin"

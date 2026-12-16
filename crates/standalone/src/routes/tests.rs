@@ -9,6 +9,9 @@
 //!   with an input: a report of the plugin's own change, and the report of
 //!   one of two initiators' Set Profile On.
 //! - A reply to an input that pairs with no output goes nowhere.
+//! - A MIDI Message Report, its channel messages included, goes to the
+//!   output that pairs with the inquiry's input, and not to the outputs of
+//!   the plugin's own MIDI.
 //! - An output that pairs with an open input opens whatever the outputs'
 //!   filter says, and gets none of the plugin's own MIDI unless the filter
 //!   passes it. By default every such output opens.
@@ -30,11 +33,13 @@ use std::time::Instant as SystemInstant;
 
 use hapto_host::ci::{
     Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileChange, ProfileId,
+    ReportKinds, report,
 };
 use hapto_host::layout::{StereoOut, Width};
 use hapto_host::standalone::{Standalone, StandaloneAudio};
 use hapto_host::{
-    AuCodes, Block, Category, Event, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    AuCodes, Block, Category, Event, MidiReport, Parts, Plugin, PluginInfo, ProcessSetup,
+    Processor, Status,
 };
 use hapto_midi_devices::{
     Device, Direction, InputSlot, Inputs, Instant, OutputSlot, Outputs, inputs, outputs,
@@ -51,6 +56,10 @@ const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
 /// The note that a [`Piano`]'s processor sends at the first frame of each
 /// block.
 const NOTE: [u32; 4] = [0x4090_3C00, 0xFFFF_0000, 0, 0];
+
+/// The control change that a [`Piano`]'s processor reports, the volume of
+/// channel 1.
+const VOLUME: [u32; 4] = [0x40B0_0700, 0x8000_0000, 0, 0];
 
 thread_local! {
     /// Set to have a [`Piano`] turn its profile on in its next idle, on the
@@ -94,6 +103,7 @@ impl Plugin for Piano {
         model: 3,
         revision: [0, 1, 0, 0],
     });
+    const MIDI_REPORT: ReportKinds = ReportKinds::CONTROL_CHANGE;
     type Params = ();
     type Processor = Notes;
 
@@ -122,7 +132,7 @@ impl Plugin for Piano {
 
 /// Sends [`NOTE`] at the first frame of each block, then each SysEx7
 /// packet that it receives, so MIDI-CI that reached the processor would show
-/// among the plugin's own MIDI.
+/// among the plugin's own MIDI. It reports [`VOLUME`].
 struct Notes;
 
 impl Processor for Notes {
@@ -137,6 +147,10 @@ impl Processor for Notes {
             }
         }
         Status::Continue
+    }
+
+    fn report(&self, report: &mut MidiReport<'_>) {
+        report.send_packet(Event::new(0, VOLUME));
     }
 }
 
@@ -295,6 +309,35 @@ fn a_reply_goes_to_the_output_paired_with_its_inquirys_input_and_no_other() {
     );
     // Output 0 gets the plugin's notes alone, one a block, and output 1,
     // which nothing routes to, gets nothing.
+    assert_eq!(rig.taken(0), [NOTE, NOTE]);
+    assert_eq!(rig.taken(1), Vec::<[u32; 4]>::new());
+    assert_eq!(rig.app.faults(), 0);
+}
+
+#[test]
+fn a_report_goes_to_the_output_paired_with_its_inquirys_input_and_not_with_the_plugins_own_midi() {
+    let mut rig = Rig::new();
+    let daw = muid(0x00B0_C0DE);
+    rig.exchange(1, &discovery(daw));
+    let piano = messages(&rig.taken(2))[0].source;
+    rig.taken(0);
+    let body = Body::ReportInquiry {
+        control: report::FULL,
+        kinds: ReportKinds::ALL,
+    };
+    rig.exchange(1, &packets(Address::FunctionBlock, daw, piano, body));
+    let sent = rig.taken(2);
+    let bodies: Vec<u8> = messages(&sent)
+        .iter()
+        .map(|message| message.body.sub_id())
+        .collect();
+    assert_eq!(bodies, [0x43, 0x44]);
+    let reported: Vec<[u32; 4]> = sent
+        .into_iter()
+        .filter(|words| words[0] >> 28 == 0x4)
+        .collect();
+    assert_eq!(reported, [VOLUME]);
+    // The outputs of the plugin's own MIDI get its notes alone.
     assert_eq!(rig.taken(0), [NOTE, NOTE]);
     assert_eq!(rig.taken(1), Vec::<[u32; 4]>::new());
     assert_eq!(rig.app.faults(), 0);

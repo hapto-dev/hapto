@@ -53,15 +53,16 @@ extern "C" {
 // The interface's version: the adapter refuses a plugin built against
 // another. The header and the plugin are built from one commit, so it
 // moves only when the interface does.
-#define HAPTO_ABI_VERSION 3u
+#define HAPTO_ABI_VERSION 4u
 
 // A `HaptoProcess` flag for a caller that takes only MIDI 1.0 out, as
 // JUCE's `MidiBuffer` does.
 //
 // The plugin then downgrades what it sends with the specification's
-// Default Translation, to channel and system messages and 7-bit SysEx.
-// A caller that does not set it accepts any packet type, MIDI 2.0's and
-// those that MIDI 1.0 has no bytes for, such as utility and flex data.
+// Default Translation, to channel and system messages and 7-bit SysEx,
+// and sizes and ends a MIDI Message Report for MIDI 1.0. A caller that
+// does not set it accepts any packet type, MIDI 2.0's and those that
+// MIDI 1.0 has no bytes for, such as utility and flex data.
 #define HAPTO_MIDI_OUT_1 1u
 
 // A `HaptoProcess` flag for a caller that passes the plugin MIDI-CI's
@@ -73,15 +74,36 @@ extern "C" {
 // the block, so its processor never reads one, and writes the replies
 // to `midi_out` at frame 0 of a later block, ahead of its own MIDI, in
 // up to `HAPTO_MIDI_CI_EVENTS` packets beside `HAPTO_MAX_EVENTS`. So a
-// caller that sets it gives `midi_out` room for both. A caller that
-// handles MIDI-CI for its plugins, as a VST3 host does, or that sends
-// the plugin's MIDI elsewhere, leaves it clear, and the processor then
-// receives MIDI-CI as any other SysEx.
+// caller that sets it gives `midi_out` room for both.
+//
+// For a plugin that reports its state, the replies include MIDI-CI's
+// MIDI Message Report. Its beginning and end are SysEx, and between
+// them go channel messages, such as notes and controllers, that
+// describe the plugin's state to the initiator that asked. A caller
+// that sends `midi_out` anywhere but to that initiator's port, such as
+// to a track or to another plugin, plays those messages there.
+//
+// A caller that handles MIDI-CI for its plugins, as a VST3 host does,
+// or that sends the plugin's MIDI elsewhere, leaves it clear, and the
+// processor then receives MIDI-CI as any other SysEx.
 #define HAPTO_MIDI_CI 2u
 
-// The most packets of MIDI-CI's replies that a block writes to
-// `midi_out` under `HAPTO_MIDI_CI`, beside `HAPTO_MAX_EVENTS`.
+// The most packets that a block writes to `midi_out` under
+// `HAPTO_MIDI_CI` for MIDI-CI's replies, a MIDI Message Report's
+// channel messages included, beside `HAPTO_MAX_EVENTS`.
 #define HAPTO_MIDI_CI_EVENTS 1024u
+
+// A `HaptoHost` flag for a caller that sets `HAPTO_MIDI_CI` but can't
+// show that what it sends on from `midi_out` reaches the port that
+// asked, as the JUCE adapter's Audio Units builds can't.
+//
+// The plugin then answers MIDI-CI as one that reports nothing: its
+// Reply to Discovery doesn't announce Process Inquiry, it refuses both
+// of Process Inquiry's inquiries with a NAK, and no MIDI Message Report
+// reaches `midi_out`. So none of a report's notes and controllers can
+// play into a track. Its other replies, such as its profiles', don't
+// change.
+#define HAPTO_HOST_NO_MIDI_REPORT 1u
 
 // A parameter whose value is a number in a range, continuous or
 // stepped; a stepped range stays continuous to the host.
@@ -294,8 +316,9 @@ typedef struct HaptoProcess {
 } HaptoProcess;
 
 // What the plugin calls back, only inside `idle` or `destroy`, on the
-// thread that made that call. Any callback may be null. `context` and
-// the callbacks stay valid until `destroy` returns.
+// thread that made that call, and the flags that `create` reads. Any
+// callback may be null. `context` and the callbacks stay valid until
+// `destroy` returns.
 typedef struct HaptoHost {
     // Handed back to every callback.
     void* context;
@@ -311,6 +334,9 @@ typedef struct HaptoHost {
     // or'd together, or `HAPTO_RESTART_STATE` alone. One `idle` calls it
     // at most twice: with the first two, then with the third.
     void (*restart)(void* context, uint32_t flags);
+    // `HAPTO_HOST_` flags, or'd together, which hold for the
+    // instance's life, or 0 for none.
+    uint32_t flags;
 } HaptoHost;
 
 // The plugin, as `hapto_plugin` returns it: its facts and every call
@@ -469,12 +495,13 @@ HAPTO_LAYOUT(offsetof(HaptoProcess, midi_out_count) == 48);
 HAPTO_LAYOUT(offsetof(HaptoProcess, midi_out_capacity) == 56);
 HAPTO_LAYOUT(offsetof(HaptoProcess, flags) == 60);
 HAPTO_LAYOUT(offsetof(HaptoProcess, midi_in_dropped) == 64);
-HAPTO_LAYOUT(sizeof(HaptoHost) == 40);
+HAPTO_LAYOUT(sizeof(HaptoHost) == 48);
 HAPTO_LAYOUT(offsetof(HaptoHost, context) == 0);
 HAPTO_LAYOUT(offsetof(HaptoHost, begin_edit) == 8);
 HAPTO_LAYOUT(offsetof(HaptoHost, perform_edit) == 16);
 HAPTO_LAYOUT(offsetof(HaptoHost, end_edit) == 24);
 HAPTO_LAYOUT(offsetof(HaptoHost, restart) == 32);
+HAPTO_LAYOUT(offsetof(HaptoHost, flags) == 40);
 HAPTO_LAYOUT(sizeof(HaptoPlugin) == 160);
 HAPTO_LAYOUT(offsetof(HaptoPlugin, abi_version) == 0);
 HAPTO_LAYOUT(offsetof(HaptoPlugin, layout_count) == 8);

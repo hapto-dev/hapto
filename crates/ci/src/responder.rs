@@ -1,10 +1,10 @@
 //! A responder, which replies to MIDI-CI for one device.
 //!
 //! [`Responder::receive`] reads each SysEx that reaches the device, and
-//! replies to management and Profile Configuration. It refuses the rest with
-//! a NAK. The [`Device`] lists the profiles that it offers and turns them on
-//! and off, and the responder keeps the last list that it read, so that
-//! [`Responder::tick`] can report what changed since.
+//! replies to management, Profile Configuration and Process Inquiry. It
+//! refuses the rest with a NAK. The [`Device`] lists the profiles that it
+//! offers and turns them on and off, and the responder keeps the last list
+//! that it read, so that [`Responder::tick`] can report what changed since.
 //!
 //! With the `pe` feature it also replies to Property Exchange, for a device
 //! whose [`Config`] names what it serves.
@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod device;
+mod process;
 mod profiles;
 #[cfg(feature = "pe")]
 mod property;
@@ -56,7 +57,8 @@ struct Scratch {
     disabled: Vec<ProfileId>,
 }
 
-/// Replies to MIDI-CI for one device: management and Profile Configuration.
+/// Replies to MIDI-CI for one device: management, Profile Configuration and
+/// Process Inquiry.
 ///
 /// It replies to:
 ///
@@ -68,7 +70,10 @@ struct Scratch {
 /// - a Profile Details Inquiry, and Profile Specific Data that the device
 ///   writes a reply to;
 /// - with the `pe` feature, Property Exchange, for a device whose
-///   [`Config`] names what it serves, as `PropertyExchange` says.
+///   [`Config`] names what it serves, as `PropertyExchange` says;
+/// - Process Inquiry Capabilities and a MIDI Message Report inquiry, for a
+///   device whose [`Config::report`] names the kinds that it reports. The
+///   device sends a report of data itself ([`Device::report`]).
 ///
 /// When a Discovery comes from its own MUID, it resolves the collision as
 /// MIDI-CI section 5.9.1 says. If it hasn't sent anything with its MUID yet,
@@ -78,8 +83,8 @@ struct Scratch {
 /// Discovery. An Invalidate MUID for its own MUID gives it a new one.
 ///
 /// It refuses what it doesn't support with a NAK, such as Property Exchange
-/// for a device without it,
-/// a profile that the device doesn't offer at that address, a reserved
+/// for a device without it, a profile that the device doesn't offer at that
+/// address, Process Inquiry for a device that reports nothing, a reserved
 /// version or a malformed message. It sends no NAK to a message for every
 /// device, because every device would send one, except to a Discovery that it
 /// can't read, which every device replies to anyway. It ignores a message for
@@ -358,10 +363,11 @@ impl Responder {
                 let details = request_of(&chunk);
                 self.refuse(message, nak::MESSAGE_NOT_SUPPORTED, details, out);
             }
-            Body::PropertyCapabilities(_)
-            | Body::ProcessCapabilities
-            | Body::ReportInquiry { .. }
-            | Body::Unknown { .. } => {
+            Body::ProcessCapabilities => self.process_capabilities(message, out),
+            Body::ReportInquiry { control, kinds } => {
+                self.report_inquiry(message, control, kinds, device, out);
+            }
+            Body::PropertyCapabilities(_) | Body::Unknown { .. } => {
                 self.refuse(message, nak::MESSAGE_NOT_SUPPORTED, [0; 5], out);
             }
             // A responder sends no inquiry, so a reply, a report, an ACK or a
@@ -407,10 +413,6 @@ impl Responder {
             self.renew();
         }
         self.remember(message.source, theirs.max_sysex);
-        #[cfg_attr(
-            not(feature = "pe"),
-            expect(unused_mut, reason = "only Property Exchange adds a category")
-        )]
         let mut categories = if self.config.profiles {
             Categories::PROFILES
         } else {
@@ -419,6 +421,9 @@ impl Responder {
         #[cfg(feature = "pe")]
         if self.config.property_exchange.is_some() {
             categories = categories | Categories::PROPERTY_EXCHANGE;
+        }
+        if !self.reported().is_empty() {
+            categories = categories | Categories::PROCESS_INQUIRY;
         }
         let ours = Discovery {
             identity: self.config.identity,

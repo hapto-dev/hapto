@@ -9,7 +9,12 @@
 //! - A device that breaks one rule fails or warns on the check for that rule,
 //!   for the reason that it broke it, and passes the rest.
 //! - A device that doesn't announce Profile Configuration skips its five
-//!   checks.
+//!   checks, and one that doesn't announce Process Inquiry its two.
+//! - A device that announces Process Inquiry gets a reply to its
+//!   capabilities and the framing of a report of no data checked, and fails
+//!   for a capabilities reply from a channel or with a reserved feature, a
+//!   report with no end, and a report's reply that announces a reserved kind
+//!   or a kind that the inquiry didn't ask for, or sets its reserved byte.
 
 #![cfg(feature = "alloc")]
 
@@ -20,7 +25,7 @@ use common::{DEFAULT_CC, MPE, PIANO, PIANO_DETAILS, piano};
 use hapto_ci::conformance::{self, Loopback, Outcome, Port, Results};
 use hapto_ci::{
     Acknowledgement, Address, Body, Categories, Config, Discovery, Identity, Message, Muid, Offer,
-    ProfileId, ProfileIds,
+    ProfileId, ProfileIds, ReportKinds,
 };
 use hapto_ci::{ReadError, Responder};
 
@@ -73,6 +78,21 @@ enum Fault {
     LongChannels,
     /// Its reply to details target 0x00 has three bytes.
     ShortChannels,
+    /// Its reply to Process Inquiry Capabilities comes from channel 1.
+    CapabilitiesFromChannel,
+    /// It sends no End of MIDI Message Report.
+    NoReportEnd,
+    /// Its Reply to MIDI Message Report announces a kind that MIDI-CI
+    /// reserves.
+    ReportsReserved,
+    /// Its Reply to MIDI Message Report announces every kind, whatever the
+    /// inquiry asked for.
+    ReportsAll,
+    /// Its Reply to MIDI Message Report sets the reserved byte between the
+    /// system and the channel bitmaps.
+    ReservedByte,
+    /// Its reply to Process Inquiry Capabilities sets a reserved feature.
+    ReservedFeature,
 }
 
 /// The profile that the suite's Set Profile On names, which no device
@@ -108,6 +128,43 @@ impl Faulty {
             data,
         };
         written(Message { body, ..message })
+    }
+
+    /// Returns what the responder sent of Process Inquiry, broken as the
+    /// fault says, or `None` for a message that the fault leaves alone.
+    fn break_process(&self, message: Message<'_>) -> Option<Vec<(u8, Vec<u8>)>> {
+        Some(match (self.fault, message.body) {
+            (Fault::CapabilitiesFromChannel, Body::ProcessCapabilitiesReply { .. }) => {
+                vec![written(Message {
+                    address: Address::Channel(0),
+                    ..message
+                })]
+            }
+            (Fault::NoReportEnd, Body::ReportEnd) => vec![],
+            (Fault::ReportsReserved, Body::ReportReply(kinds)) => {
+                let body = Body::ReportReply(ReportKinds {
+                    note: kinds.note | 0x40,
+                    ..kinds
+                });
+                vec![written(Message { body, ..message })]
+            }
+            (Fault::ReportsAll, Body::ReportReply(_)) => {
+                let body = Body::ReportReply(ReportKinds::ALL);
+                vec![written(Message { body, ..message })]
+            }
+            (Fault::ReservedByte, Body::ReportReply(_)) => {
+                let (group, mut bytes) = written(message);
+                bytes[14] = 0x01;
+                vec![(group, bytes)]
+            }
+            (Fault::ReservedFeature, Body::ProcessCapabilitiesReply { features }) => {
+                let body = Body::ProcessCapabilitiesReply {
+                    features: features | 0x02,
+                };
+                vec![written(Message { body, ..message })]
+            }
+            _ => return None,
+        })
     }
 
     /// Returns what the responder sent, broken as the fault says.
@@ -252,7 +309,10 @@ impl Port for Faulty {
         let mut broken: Vec<(u8, Vec<u8>)> = Vec::new();
         for (group, bytes) in sent {
             let message = Message::read(group, &bytes).expect("a message");
-            broken.extend(self.break_rule(message, bytes.clone()));
+            match self.break_process(message) {
+                Some(process) => broken.extend(process),
+                None => broken.extend(self.break_rule(message, bytes.clone())),
+            }
         }
         // A reply moves to the front: the function block's, or each group's.
         let first = match self.fault {
@@ -393,7 +453,7 @@ fn not_passed(results: &Results) -> Vec<(String, &'static str, String)> {
 fn passes_and_restores(device: TestDevice) -> TestDevice {
     let mut device = device;
     let before = device.offers.clone();
-    let mut rig = Rig::new(TestDevice::default());
+    let mut rig = Rig::reporting(TestDevice::default());
     let results = conformance::run(
         &mut Loopback::new(&mut rig.responder, &mut device),
         0,
@@ -406,7 +466,7 @@ fn passes_and_restores(device: TestDevice) -> TestDevice {
             .all(|check| check.outcome == Outcome::Passed),
         "{results}"
     );
-    assert_eq!(results.checks.len(), 15);
+    assert_eq!(results.checks.len(), 17);
     assert_eq!(device.offers, before);
     device
 }
@@ -437,7 +497,7 @@ fn a_device_with_fixed_replacing_or_multichannel_profiles_ends_as_it_was() {
 #[test]
 fn the_responder_passes_on_a_port_that_echoes() {
     let mut device = piano_device();
-    let mut rig = Rig::new(TestDevice::default());
+    let mut rig = Rig::reporting(TestDevice::default());
     let mut port = Echoing(Loopback::new(&mut rig.responder, &mut device));
     let results = conformance::run(&mut port, 0, 0xC0FFEE);
     assert!(not_passed(&results).is_empty(), "{results}");
@@ -455,7 +515,7 @@ fn the_responder_passes_on_a_port_shared_with_another_device() {
         responder: Responder::new(other, 0xB0B).expect("a valid configuration"),
         device: TestDevice::piano(),
     };
-    let port = &mut Shared(Rig::new(piano_device()), second);
+    let port = &mut Shared(Rig::reporting(piano_device()), second);
     let results = conformance::run(port, 0, 0xC0FFEE);
     assert!(not_passed(&results).is_empty(), "{results}");
     assert_eq!(
@@ -469,7 +529,7 @@ fn the_responder_passes_on_a_port_shared_with_another_device() {
 #[test]
 fn the_responder_passes_beside_a_device_that_misbehaves() {
     let mut port = Noisy {
-        rig: Rig::new(piano_device()),
+        rig: Rig::reporting(piano_device()),
         exchanges: 0,
     };
     let results = conformance::run(&mut port, 0, 0xC0FFEE);
@@ -481,6 +541,7 @@ fn the_responder_passes_with_profiles_on_another_group() {
     let mut config = Config::new(identity());
     config.function_block = Some(0);
     config.groups = 2;
+    config.report = ReportKinds::NOTES;
     let device = TestDevice {
         offers: vec![
             Offer::channel(PIANO, 1, 0, true),
@@ -512,7 +573,7 @@ fn a_device_that_does_not_reply_fails_the_first_check_and_the_suite_stops() {
 }
 
 /// Each fault, with the checks that it breaks.
-const FAULTS: [(Fault, Expected); 22] = [
+const FAULTS: [(Fault, Expected); 28] = [
     (
         Fault::OutputPath,
         &[("A Reply to Discovery repeats t", "failed", "output path 0")],
@@ -635,13 +696,52 @@ const FAULTS: [(Fault, Expected); 22] = [
             "3 bytes instead of 4",
         )],
     ),
+    (
+        Fault::CapabilitiesFromChannel,
+        &[
+            ("An Inquiry: Process Inquiry Ca", "failed", "Channel(0)"),
+            (
+                "Every message that the device ",
+                "failed",
+                "an address that MIDI-CI doesn't allow",
+            ),
+        ],
+    ),
+    (
+        Fault::NoReportEnd,
+        &[(
+            "A MIDI Message Report of no da",
+            "failed",
+            "0x43 from FunctionBlock",
+        )],
+    ),
+    (
+        Fault::ReportsReserved,
+        &[("A MIDI Message Report of no da", "failed", "announces")],
+    ),
+    (
+        Fault::ReportsAll,
+        &[("A MIDI Message Report of no da", "failed", "announces")],
+    ),
+    (
+        Fault::ReservedByte,
+        &[("A MIDI Message Report of no da", "failed", "reserved byte")],
+    ),
+    (
+        Fault::ReservedFeature,
+        &[(
+            "An Inquiry: Process Inquiry Ca",
+            "failed",
+            "reserved features",
+        )],
+    ),
 ];
 
 #[test]
 fn a_device_that_breaks_one_rule_fails_or_warns_on_that_rule_alone() {
     for (fault, expected) in FAULTS {
         let mut port = Faulty {
-            rig: Rig::new(piano_device()),
+            rig: Rig::reporting(piano_device()),
             fault,
         };
         let results = conformance::run(&mut port, 0, 0xC0FFEE);
@@ -659,7 +759,7 @@ fn a_device_that_breaks_one_rule_fails_or_warns_on_that_rule_alone() {
 }
 
 #[test]
-fn a_device_without_profile_configuration_skips_its_five_checks() {
+fn a_device_without_profile_configuration_or_process_inquiry_skips_their_checks() {
     let mut config = Config::new(identity());
     config.profiles = false;
     let mut rig = Rig::with(config, TestDevice::piano());
@@ -678,6 +778,8 @@ fn a_device_without_profile_configuration_skips_its_five_checks() {
             "A Profile Details Inquiry for ",
             "Set Profile On for a profile t",
             "Set Profile On and Off each ge",
+            "An Inquiry: Process Inquiry Ca",
+            "A MIDI Message Report of no da",
         ]
     );
     assert!(skipped.iter().all(|(_, kind, _)| *kind == "skipped"));

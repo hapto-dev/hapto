@@ -168,7 +168,7 @@ pub trait BoundTestHost<P: Plugin> {
 
 impl<P: Plugin> BoundTestHost<P> for Table<P> {
     fn test_host() -> TestHost<P> {
-        TestHost::create(plugin::<P>(), false)
+        TestHost::create(plugin::<P>(), false, 0)
     }
 }
 
@@ -176,7 +176,7 @@ impl<P: Plugin + Send> Table<P> {
     /// A test host from [`plugin_moving`]'s table, made on this thread.
     #[doc(hidden)]
     pub fn test_host() -> TestHost<P> {
-        TestHost::create(plugin_moving::<P>(), false)
+        TestHost::create(plugin_moving::<P>(), false, 0)
     }
 }
 
@@ -238,7 +238,29 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// When `create` answers null.
     pub fn new() -> Self {
-        Self::create(plugin::<P>(), false)
+        Self::create(plugin::<P>(), false, 0)
+    }
+
+    /// Creates the instance as [`new`](Self::new) does, with `flags` in
+    /// the `HaptoHost` that `create` reads, such as
+    /// [`HOST_NO_MIDI_REPORT`](super::HOST_NO_MIDI_REPORT).
+    ///
+    /// # Panics
+    ///
+    /// As [`new`](Self::new).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/gain.rs")]
+    /// use hapto_host::cabi::{HOST_NO_MIDI_REPORT, TestHost};
+    ///
+    /// // A caller that can't show where its MIDI out goes keeps reports off.
+    /// let host = TestHost::<Gain>::with_host_flags(HOST_NO_MIDI_REPORT);
+    /// assert_eq!(host.faults(), 0);
+    /// ```
+    pub fn with_host_flags(flags: u32) -> Self {
+        Self::create(plugin::<P>(), false, flags)
     }
 
     /// Creates the instance on another thread, as a host may, from the
@@ -252,12 +274,12 @@ impl<P: Plugin> TestHost<P> {
     where
         P: Send,
     {
-        Self::create(plugin_moving::<P>(), true)
+        Self::create(plugin_moving::<P>(), true, 0)
     }
 
     /// Creates the instance from `table`, on another thread when
-    /// `elsewhere`.
-    pub(super) fn create(table: &'static HaptoPlugin, elsewhere: bool) -> Self {
+    /// `elsewhere`, with `flags` in its `HaptoHost`.
+    pub(super) fn create(table: &'static HaptoPlugin, elsewhere: bool, flags: u32) -> Self {
         let calls = Rc::new(RefCell::new(Vec::new()));
         let host = HaptoHost {
             context: Rc::as_ptr(&calls).cast_mut().cast::<c_void>(),
@@ -265,6 +287,7 @@ impl<P: Plugin> TestHost<P> {
             perform_edit: Some(perform_edit),
             end_edit: Some(end_edit),
             restart: Some(restart),
+            flags,
         };
         let host = Carried(host);
         let create = move || {

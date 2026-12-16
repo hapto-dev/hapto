@@ -290,8 +290,9 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/muid.rs`: `Muid`, `Muid::from_random`, `Muid::is_reserved`, `Renewal`
 - `crates/ci/src/read.rs`: module, `Message::read`
 - `crates/ci/src/responder.rs`: `Responder`, `Responder::receive`, `Responder::invalidate`
-- `crates/host/src/engine/midi_ci.rs`: module, `takes_part_in_midi_ci`, `CiQueues`, `CiQueues::status`, `CiQueues::clear_changes`, `CiQueues::send_replies`, `CiQueues::reply_room`, `CiMain::tick`, `Taking`, `take_ci`, `short_starts`, `To`, `Ports`, `tag`, `reply_offset`, `rest_of_reply`
+- `crates/host/src/engine/midi_ci.rs`: module, `takes_part_in_midi_ci`, `CiQueues`, `CiQueues::status`, `CiQueues::clear_changes`, `CiQueues::send_replies`, `CiQueues::reply_room`, `CiMain::tick`, `To`, `Ports`, `tag`, `reply_offset`, `rest_of_reply`, `CiLists`, `before_process`
 - `crates/host/src/engine/midi_ci/outbox.rs`: `Outbox::destination`, `Outbox::heard`
+- `crates/host/src/engine/midi_ci/take.rs`: module, `Taking`, `take_ci`, `short_starts`
 - `crates/host/src/engine/mod.rs`: `HostLink::ANSWERS_MIDI_CI`, `HostLink::MIDI_CI_REPLY_BUDGET`, `Engine::set_midi_ci`, `Engine::midi_out_room`
 - `crates/host/src/boundary/queue.rs`: `Queue::drain_while`
 - `crates/host/src/engine/process.rs`: `pieces`, `install`, `fill`, `keep`, `Arrivals`, `MidiIn::push_from`, `Engine::process_routed`, `out_room`
@@ -2172,7 +2173,8 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d135-midi-in-the-dev-host)
 
-- `crates/standalone/src/dev_host/midi.rs`: module, `Seen`, `MidiLog`, `MidiLog::count_dropped`, `MidiLog::see`, `Logged`, `Picks`, `Picks::over`, `MidiSettings`, `MidiSettings::read`, `MidiSettings::write`, `DeviceShown`, `DeviceShown::picked`, `DevMidi`, `DevMidi::new`, `DevMidi::none`, `DevMidi::render`, `DevMidi::wire`, `DevMidi::stop`, `DevMidi::tick`, `DevMidi::shown`, `DevMidi::pick`, `DevMidi::rescan`, `DevMidi::settings`, `LOG_ROOM`
+- `crates/standalone/src/dev_host/midi/logged.rs`: module, `Logged`
+- `crates/standalone/src/dev_host/midi.rs`: module, `Seen`, `MidiLog`, `MidiLog::count_dropped`, `MidiLog::see`, `Picks`, `Picks::over`, `MidiSettings`, `MidiSettings::read`, `MidiSettings::write`, `DeviceShown`, `DeviceShown::picked`, `DevMidi`, `DevMidi::new`, `DevMidi::none`, `DevMidi::render`, `DevMidi::wire`, `DevMidi::stop`, `DevMidi::tick`, `DevMidi::shown`, `DevMidi::pick`, `DevMidi::rescan`, `DevMidi::settings`, `LOG_ROOM`
 - test `crates/standalone/src/dev_host/midi/tests.rs`: `the_settings_read_back_as_they_were_written_and_a_line_they_cant_read_is_skipped`, `the_author_s_choice_of_a_device_wins_over_the_plugin_s_filter`, `a_switch_that_agrees_with_the_plugin_s_filter_is_not_kept_as_a_choice`, `a_device_s_switch_is_picked_when_it_differs_from_the_filter`, `the_kept_switches_come_back_and_a_new_one_is_kept`, `each_message_in_and_out_reaches_the_log_in_frame_order_at_its_frame_s_time`, `a_log_with_no_room_counts_what_it_missed_and_says_so_once`, `a_tick_takes_at_most_the_messages_it_asks_for_and_leaves_the_rest`
 - `crates/standalone/src/ring.rs`: module, `Ring`, `Ring::push`, `Ring::pop`
 - test `crates/standalone/src/ring/tests.rs`: `entries_come_out_in_the_order_they_went_in`, `a_full_ring_refuses_an_entry_until_one_is_taken`, `entries_pushed_on_one_thread_arrive_whole_and_in_order_on_another`
@@ -2223,7 +2225,7 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/lib.rs`: module
 - `crates/ci/Cargo.toml`: `[features]`, `[dependencies]`
 - `.github/workflows/ci.yml`: `core-alone:`
-- `crates/ci/src/conformance.rs`: module, `run`, `Port`, `Loopback`, `Results`, `Check`, `Outcome`
+- `crates/ci/src/conformance.rs`: module, `run`, `Port`, `Loopback`, `Framing`, `Results`, `Check`, `Outcome`
 - `crates/ci/src/conformance/management.rs`: module
 - `crates/ci/src/conformance/profiles.rs`: module
 - `crates/ci/src/initiator.rs`: module, `Initiator`, `Discovered`
@@ -2245,8 +2247,13 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/responder/profiles.rs`: module, `Responder::set_profile`, `Responder::report_changes`
 - `crates/ci/src/rules.rs`: module, `Message::check_rules`, `RuleError`
 - `crates/ci/src/write.rs`: module, `Message::write`, `Message::write_to`, `Message::wire_len`
+- `crates/ci/src/process.rs`: module, `ReportKinds`, `ReportKinds::union`, `ReportKinds::intersection`, `ReportRequest`, `ReportRequest::new`, `ReportRequest::is_full`, `ReportRequest::is_empty`, `ReportRequest::begin`, `ReportRequest::end`, `ReportRequest::nak`, `ReportRequest::covers`, `ReportRequest::covers_group`, `report`
+- `crates/ci/src/responder/process.rs`: module, `Responder::process_capabilities`, `Responder::report_inquiry`
+- `crates/ci/src/responder/device.rs`: `Config::report`, `Config::channels`, `Device::report`
+- `crates/ci/src/conformance/process.rs`: module, `Suite::process_inquiry`
 - test `crates/ci/tests/alloc_gate.rs`: `reading_and_writing_every_message_does_not_allocate`, `reading_and_writing_each_profile_s_data_does_not_allocate`
-- test `crates/ci/tests/conformance.rs`: module, `the_responder_passes_every_check_and_its_profiles_end_as_they_were`, `the_responder_passes_on_a_port_that_echoes`, `the_responder_passes_on_a_port_shared_with_another_device`, `a_device_that_breaks_one_rule_fails_or_warns_on_that_rule_alone`
+- test `crates/ci/tests/conformance.rs`: module, `the_responder_passes_every_check_and_its_profiles_end_as_they_were`, `the_responder_passes_on_a_port_that_echoes`, `the_responder_passes_on_a_port_shared_with_another_device`, `a_device_that_breaks_one_rule_fails_or_warns_on_that_rule_alone`, `a_device_without_profile_configuration_or_process_inquiry_skips_their_checks`
+- test `crates/ci/tests/process.rs`: module, `a_device_that_reports_announces_process_inquiry_and_its_capabilities`, `a_device_that_reports_nothing_announces_no_process_inquiry_and_refuses_it`, `a_report_at_a_channel_that_the_device_does_not_use_gets_nak_0x03`, `a_reserved_message_data_control_gets_nak_0x00`, `the_reply_announces_what_was_asked_for_and_is_reported_and_system_messages_only_at_the_block`, `a_report_of_no_data_or_no_kind_is_empty_and_gets_one_reply_and_one_end_from_its_address`, `every_report_goes_to_the_device_in_the_order_asked`, `a_discovery_from_the_responder_s_own_muid_after_a_report_invalidates_the_muid`, `process_inquiry_s_messages_and_a_report_s_nak_are_laid_out_as_midi_ci_s_tables`, `a_report_of_data_goes_to_the_device_with_what_it_covers`, `a_device_that_cannot_send_a_report_makes_the_responder_send_nak_0x40`
 - test `crates/ci/tests/initiator.rs`: module, `the_initiator_finds_a_responder_and_asks_it_about_profiles`, `two_devices_that_reply_with_one_muid_get_an_invalidate_muid`
 - test `crates/ci/tests/messages.rs`: module, `every_message_round_trips_at_version_2`, `every_message_round_trips_at_version_1_without_version_2_s_fields`, `a_later_minor_version_is_read_and_its_extra_bytes_are_ignored`, `a_sub_id_that_midi_ci_does_not_define_reads_as_unknown`, `a_reserved_version_bit_is_refused_with_the_header`, `every_message_cut_short_anywhere_is_malformed`, `a_message_that_cannot_be_written_is_refused_and_writes_nothing`
 - test `crates/ci/tests/properties.rs`: module, `a_message_read_from_any_bytes_writes_back_and_reads_the_same`, `a_message_of_any_fields_reads_back_as_its_version_carries_it`
@@ -2281,13 +2288,14 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d148-the-dev-host-as-a-midi-ci-initiator)
 
 - `crates/standalone/src/dev_host/ci.rs`: module, `MidiCi`, `MidiCi::request`, `MidiCi::tick`, `MidiCi::before_tick`, `MidiCi::after_tick`, `MidiCi::read`, `MidiCi::json`, `MidiCi::end_suite`, `CiRequest`, `SuitePort`, `FromSuite`
-- `crates/standalone/src/dev_host/midi.rs`: `Injection`, `Logged`, `DevMidi::injection`
+- `crates/standalone/src/dev_host/midi.rs`: `Injection`, `DevMidi::injection`
+- `crates/standalone/src/dev_host/midi/logged.rs`: `Logged`
 - `crates/standalone/src/keyboard.rs`: `first_group_sysex`
 - `crates/standalone/src/dev_host/hosted.rs`: `Hosted::replies_in_band`, `Hosted::start`
 - `crates/standalone/src/ring.rs`: `Ring::push_whole`, `Ring::waiting`
 - `crates/standalone/src/dev_host/mod.rs`: `DevHost::tick`
 - `crates/standalone/src/dev_host/message.rs`: `Message::Ci`, `ci_request`
-- `crates/standalone/src/dev_host/settings.html`: `showCi`, `ciButtons`
+- `crates/standalone/src/dev_host/settings.html`: `showCi`, `ciButtons`, `ci-report`
 - `crates/standalone/tests/fixtures/midi_ci_tab.json`: module
 - test `crates/standalone/src/dev_host/ci/tests.rs`: module, `discover_finds_the_plugin_lists_its_profiles_and_reads_their_channels`, `a_second_request_while_one_is_under_way_is_ignored`, `a_request_before_discover_gets_a_note_to_discover_first`, `a_profile_turned_on_and_off_shows_as_the_plugin_reports_it`, `a_profile_that_the_plugin_turns_on_itself_shows_from_its_report`, `a_full_inquiry_drops_a_profile_at_a_place_that_no_longer_replies`, `details_at_target_0_show_the_channels_in_use_and_the_most`, `details_at_target_0_that_are_not_four_bytes_long_leave_the_counts_as_they_were`, `the_suite_passes_the_plugin_and_the_tab_finds_it_again_afterwards`, `the_tab_reaches_the_plugin_under_the_muid_that_it_found_last`, `the_tab_takes_no_request_while_the_suite_runs`, `an_exchange_with_no_block_waits_for_one_and_notes_it`, `the_suite_stops_when_no_block_plays_and_a_new_run_reads_only_its_own_replies`, `a_reply_to_an_exchange_that_ran_out_of_time_reaches_no_later_one`, `an_exchange_counts_only_the_replies_to_the_muid_that_sent_it`, `an_exchange_waits_for_the_block_that_took_its_message_and_two_after_its_tick`, `an_idle_tab_shows_why_and_sends_nothing`, `the_page_s_fixture_has_the_tab_s_shape_and_posts_what_the_tab_reads`, `an_exchange_with_no_reply_says_so`, `a_suite_whose_thread_ends_without_results_says_so`, `a_suite_s_message_that_waits_when_the_suite_ends_is_not_sent`, `a_suite_s_message_too_long_for_the_queue_is_dropped_and_gets_no_reply`, `a_message_waits_while_the_queue_has_no_room_and_one_exchange_runs_at_a_time`, `quiet_ticks_leave_the_page_s_version_as_it_was`, `a_plugin_that_fills_its_midi_out_still_gets_its_replies_to_the_tab`, `a_request_made_long_after_the_blocks_stopped_is_still_noted_as_waiting`, `a_suite_started_long_after_the_blocks_stopped_still_stops`
 - test `crates/standalone/src/dev_host/midi/tests.rs`: `the_midi_ci_tab_s_packets_go_in_first_at_frame_0_and_each_block_counts`, `a_message_too_long_for_the_tab_s_queue_does_not_go_in`, `the_plugin_s_midi_ci_goes_to_the_tab_and_its_other_midi_to_the_devices`, `the_tab_s_packets_wait_while_a_device_s_sysex_is_under_way_or_the_block_is_full`
@@ -2450,6 +2458,39 @@ move its line here; when a decision gains code, add one.
 
 - test `crates/midi-devices/src/outputs/feed/tests.rs`: `the_apps_own_endpoint_gets_midi_1_upgraded_and_no_utility_or_stream_message`
 - test `crates/standalone/src/endpoint/offer/tests.rs`: module, `Fake`, `Calls`, `maker`, `tries_at`, `a_failure_that_may_pass_is_tried_again_after_waits_that_double_up_to_a_minute`, `each_line_is_said_once_until_it_changes`, `a_refusal_stops_the_tries_after_three_in_a_row`, `an_endpoint_that_the_system_removed_is_made_again_a_second_later_keeping_its_old_ids`, `the_copies_ids_are_the_first_copys_and_with_2_to_9_unless_the_author_fixed_it`
+
+### D156. The MIDI Message Report
+
+[Record section](decisions.md#d156-the-midi-message-report)
+
+- `crates/host/src/plugin.rs`: `Plugin::MIDI_REPORT`, `Processor::report`
+- `crates/host/src/report.rs`: module, `MidiReport`, `MidiReport::new`, `MidiReport::kinds`, `MidiReport::is_full`, `MidiReport::covers`, `MidiReport::covers_group`, `MidiReport::send`, `MidiReport::send_packet`, `kind_of`, `is_left_out`, `Place`, `place`, `rank`
+- `crates/host/src/engine/midi_ci/report.rs`: module, `REPORTS`, `Reports`, `Reports::push`, `Reports::cancel`, `Queued`, `ReportRoom`, `encode`, `decode`, `send_reports`, `Report`, `Report::new`, `Report::send`, `Report::order`, `Report::packets`, `Report::after_run`, `key`, `null_number`, `note_off`
+- `crates/host/src/engine/midi_ci.rs`: `OutProtocol`, `CiQueues::of`, `CiQueues::sends_reports`, `CiQueues::set_protocol`, `CiMain::new`, `CiMain::tick`, `invalidated`, `PluginDevice`, `PluginDevice::report`, `CiLists`, `before_process`
+- `crates/host/src/engine/mod.rs`: `Engine::set_midi_1_out`, `HostLink::reports_midi`
+- `crates/host/src/boundary/queue.rs`: `Queue::drain_while`
+- `crates/host/src/engine/process.rs`: `Active::new`
+- `crates/host/src/cabi/abi.rs`: `MIDI_OUT_1`, `MIDI_CI`, `MIDI_CI_EVENTS`, `HOST_NO_MIDI_REPORT`, `HaptoHost`, `ABI_VERSION`
+- `crates/host/src/cabi/instance.rs`: `Callbacks`
+- `crates/host/src/cabi/test_host.rs`: `TestHost::with_host_flags`
+- `adapters/juce/HaptoPluginProcessor.cpp`: `PluginProcessor`
+- `crates/ci/src/process.rs`: `ReportKinds`, `ReportRequest`, `ReportRequest::new`
+- `crates/standalone/src/dev_host/midi/logged.rs`: `Logged::render`, `to_tab`
+- `crates/standalone/src/dev_host/ci.rs`: `CiRequest::Report`, `MidiCi::reported_message`
+- `examples/midi-probe/src/lib.rs`: `MidiProbe`, `Probe::process`, `Probe::report`
+- test `crates/host/tests/midi_report.rs`: module, `a_plugin_that_declares_kinds_announces_process_inquiry_and_one_that_declares_none_refuses_it`, `a_full_report_goes_out_whole_in_midi_ci_s_order_ahead_of_the_plugin_s_own_midi`, `a_report_at_a_channel_covers_that_channel_alone`, `a_report_holds_the_state_after_a_profile_s_change_in_the_same_block`, `a_report_played_into_a_second_instance_leaves_both_in_the_same_state`, `to_a_host_that_takes_midi_1_0_a_report_ends_its_parameter_numbers_and_leaves_out_per_note_kinds`, `control_changes_below_64_keep_the_order_sent_so_high_bytes_lead_their_low_bytes`, `a_report_leaves_out_bank_select_and_the_parameter_numbers_sent_as_control_changes`, `a_block_continues_until_the_tick_and_sleeps_once_the_report_went_out`, `a_report_of_no_data_waits_behind_a_report_of_data_asked_before_it`, `with_reports_turned_off_a_plugin_that_declares_kinds_acts_as_one_that_declares_none`
+- test `crates/host/tests/midi_report_room.rs`: module, `a_report_of_exactly_the_room_goes_out_and_one_packet_more_gets_nak_0x20`, `a_report_that_never_fits_gets_nak_0x20`, `what_the_request_leaves_out_takes_no_room`, `a_report_beside_the_block_s_other_replies_fits_to_the_last_packet_or_waits`, `two_reports_that_do_not_fit_one_block_go_out_in_two`, `a_nak_that_does_not_fit_beside_a_report_goes_out_in_the_next_block`, `sixteen_reports_go_out_in_one_block_and_a_seventeenth_gets_nak_0x40`, `a_report_waits_through_a_deactivation_a_reset_and_a_block_without_midi_ci`, `a_report_goes_out_from_no_muid_that_the_tick_retired`, `a_report_goes_to_no_initiator_that_an_invalidate_muid_named`
+- test `crates/host/tests/midi_report_authors.rs`: module, `a_synth_s_report_played_into_a_second_instance_sets_the_same_state`, `a_synth_s_report_through_midi_1_0_sets_the_same_state_in_a_second_instance`, `a_synth_s_report_at_one_channel_holds_that_channel_alone`
+- test `crates/host/tests/reporting/mod.rs`: module
+- test `crates/host/src/report/tests.rs`: module, `each_kind_has_the_rank_of_its_bit_and_goes_only_where_it_is_asked_for`, `a_message_and_the_packet_that_it_encodes_to_report_the_same_kind`, `a_report_leaves_out_what_holds_no_state_that_it_carries`, `control_changes_below_64_keep_the_order_sent_and_the_rest_go_by_number`, `a_report_keeps_only_what_its_request_covers_so_the_rest_takes_no_room`
+- test `crates/host/src/engine/midi_ci/report/tests.rs`: module, `a_request_goes_through_its_packet_whole`, `a_key_sorts_system_messages_then_each_channel_s_kinds_in_order`, `a_key_leaves_out_what_the_request_does_not_cover`, `a_note_on_s_note_off_names_its_note`, `a_message_counts_the_packets_that_it_takes_for_the_block_s_host`, `a_report_to_midi_1_0_counts_a_null_number_after_each_run_of_parameter_numbers`, `the_main_thread_cancels_a_stale_report_and_no_other`
+- test `crates/host/src/boundary/queue.rs`: `a_drain_while_leaves_the_packet_that_it_refuses_and_those_after_it`
+- test `crates/host/tests/alloc_gate.rs`: `a_midi_message_report_through_the_c_interface_does_not_allocate`
+- test `crates/host/tests/standalone_midi_ci.rs`: `a_report_goes_to_the_port_that_asked_alone_ahead_of_the_plugin_s_own_midi`
+- test `crates/standalone/src/routes/tests.rs`: `a_report_goes_to_the_output_paired_with_its_inquirys_input_and_not_with_the_plugins_own_midi`
+- test `crates/standalone/src/dev_host/midi/tests.rs`: `a_report_s_channel_messages_go_to_the_tab_and_not_to_the_devices`, `a_report_with_no_end_keeps_no_later_block_s_messages_off_the_devices`
+- test `crates/standalone/src/dev_host/ci/tests.rs`: `report_shows_each_message_of_the_report_between_its_beginning_and_its_end`
+- test `examples/midi-probe/tests/midi_ci.rs`: `a_report_holds_the_controllers_that_the_probe_read_and_its_notes_held`, `a_report_holds_no_bank_select_and_only_the_current_mode`, `a_report_of_one_channel_or_of_the_notes_fits_beside_a_large_state`
 
 ### D159. CI's test builds
 

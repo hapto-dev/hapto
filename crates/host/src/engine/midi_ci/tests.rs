@@ -19,6 +19,8 @@
 //!   whole in one block, and a reply longer than the budget over several
 //!   blocks, read back whole and with its destination in each. Without a
 //!   budget, one block sends them all. The room that a block keeps for them.
+//! - A MIDI Message Report waits while a reply that a budget sends over
+//!   several blocks goes out, and follows it in the block that ends it.
 
 use super::*;
 use hapto_ci::{Body, Categories, Discovery, Identity, Message, ProfileId};
@@ -366,11 +368,13 @@ fn a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick() {
 fn queues(in_band: bool) -> CiQueues {
     CiQueues {
         answers: true,
+        report: ReportKinds::NONE,
         in_band: AtomicBool::new(in_band),
         budget: None,
         inbox: Queue::new(),
         replies: Queue::new(),
         changes: Queue::new(),
+        reports: Reports::new(),
         taken: AtomicU32::new(0),
         answered: AtomicU32::new(0),
         pushed: AtomicU32::new(0),
@@ -859,4 +863,58 @@ fn a_reply_in_chunks_without_room_to_wait_whole_is_dropped_whole() {
     }
     let two = u32::try_from(2 * each).expect("a count");
     assert_eq!(queues.pushed.load(Ordering::Acquire), before + two);
+}
+
+/// A processor that reports nothing of its own, so a report holds its
+/// beginning and end alone.
+struct Quiet;
+
+impl Processor for Quiet {
+    type Layout = crate::layout::AnyLayout;
+
+    fn process(&mut self, _: crate::Block<'_, crate::layout::AnyLayout>) -> Status {
+        Status::Sleep
+    }
+}
+
+#[test]
+fn a_report_waits_while_a_reply_that_a_budget_splits_goes_out() {
+    let queues = replying(Some(96));
+    let data = [0x33; 1000];
+    let long = reply(
+        1,
+        Body::DetailsReply {
+            profile: PIANO,
+            target: 0x40,
+            data: &data,
+        },
+    );
+    let length = packets(0, &long).len();
+    assert!(length > 96 && length - 96 < 96, "two blocks");
+    Outbox::default().send(&queues, &mut Vec::new(), 0, &long, To::Port(0));
+    let mut asked = ReportRequest::new(
+        Address::FunctionBlock,
+        hapto_ci::report::FULL,
+        ReportKinds::ALL,
+    );
+    asked.responder = Muid::from_random(1);
+    asked.initiator = Muid::from_random(2);
+    assert!(queues.reports.push(&asked, 0, &mut Vec::new()));
+    let mut room = ReportRoom::new();
+    let mut block = || {
+        let mut out = EventList::with_capacity(ROOM);
+        let (mut to, mut changes) = (Vec::with_capacity(ROOM), Vec::with_capacity(CHANGES));
+        let lists = CiLists {
+            to: &mut to,
+            changes: &mut changes,
+            reports: Some(&mut room),
+        };
+        before_process(&queues, true, &mut Quiet, &mut out, lists)
+    };
+    assert_eq!(block(), 96, "the reply's first part alone");
+    assert!(queues.reports.waiting());
+    let second = block();
+    assert!(second > length - 96, "the reply's rest, then the report");
+    assert!(second <= 96);
+    assert!(!queues.reports.waiting());
 }
