@@ -269,6 +269,15 @@ pub(crate) trait HostLink: Clone + 'static {
     /// default.
     const MIDI_CI_REPLY_BUDGET: Option<NonZeroUsize> = None;
 
+    /// Whether the engine may send the plugin's MIDI Message Reports where
+    /// it replies to MIDI-CI. Read once, as the engine is built, because
+    /// the Reply to Discovery can't change while the plugin keeps its MUID.
+    /// The C interface's caller can turn them off, and the Audio Units
+    /// exporter keeps them off, so the other shells keep this default.
+    fn reports_midi(&self) -> bool {
+        true
+    }
+
     /// Tells the host of one edit.
     fn tell(&self, set: &ParamSet, event: HostEvent);
 
@@ -732,7 +741,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let answers = Answers::new(layout, &plugin);
         let mut played = played_room::<P, H>();
         read_articulations(&plugin, &mut played);
-        let ci = CiQueues::of::<P>(H::ANSWERS_MIDI_CI, H::MIDI_CI_REPLY_BUDGET).map(Arc::new);
+        let reports = host.as_ref().is_none_or(HostLink::reports_midi);
+        let ci =
+            CiQueues::of::<P>(H::ANSWERS_MIDI_CI, reports, H::MIDI_CI_REPLY_BUDGET).map(Arc::new);
         let ci_main = ci.as_deref().map(|queues| CiMain::new(&plugin, queues));
         let profiles = match &ci_main {
             Some(ci) if H::READS_PROFILES => ci.listed().to_vec(),
@@ -1241,6 +1252,22 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     #[cfg(hapto_au)]
     pub(crate) fn midi_out_room(&self) -> usize {
         process::out_room(events_room(P::INFO.midi_output), self.ci.as_deref())
+    }
+
+    /// Sets whether this block's host takes only MIDI 1.0 out, as the C
+    /// interface's caller says with each block, so a MIDI Message Report is
+    /// sized and closed for the protocol that the host sends on. Thread:
+    /// audio.
+    #[cfg(feature = "cabi")]
+    pub(crate) fn set_midi_1_out(&self, midi_1: bool) {
+        if let Some(ci) = self.ci.as_deref() {
+            let protocol = if midi_1 {
+                midi_ci::OutProtocol::Midi1
+            } else {
+                midi_ci::OutProtocol::Midi2
+            };
+            ci.set_protocol(protocol);
+        }
     }
 
     /// Runs the closures that the plugin's handles sent, each panic that

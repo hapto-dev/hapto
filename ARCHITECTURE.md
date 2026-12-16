@@ -65,9 +65,11 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   and written back (`write.rs`), with the header's types beside them
   (`muid.rs`, `address.rs`). The rules of MIDI-CI that a message's bytes
   don't enforce, such as the address each message allows, are in `rules.rs`.
-  The responder replies for a `Device` (`responder.rs`, with the device's
-  types in `responder/device.rs` and Profile Configuration in
-  `responder/profiles.rs`), the initiator finds devices and sends them
+  Process Inquiry's report kinds and the request that a device sends a
+  report for are in `process.rs`. The responder replies for a `Device`
+  (`responder.rs`, with the device's types in `responder/device.rs`, Profile
+  Configuration in `responder/profiles.rs` and Process Inquiry in
+  `responder/process.rs`), the initiator finds devices and sends them
   messages (`initiator.rs`), and the conformance suite checks a device
   through a `Port` (`conformance.rs`, with its checks in `conformance/`), all
   behind the `alloc` feature. Each published profile's ID and the formats of
@@ -129,10 +131,15 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   `MidiSender` (`midi_sender.rs`), and waits for the next block. For a plugin
   that names a MIDI-CI identity and takes MIDI, `engine/midi_ci.rs` holds the
   queues between the threads, which carry MIDI-CI's SysEx to the main thread
-  and the replies and the profiles' changes back to the audio thread, and the
-  main thread's part, which runs the responder at each tick. Replies that
-  don't fit a block's room wait on the main thread, and each message goes to
-  its destination's port (`engine/midi_ci/outbox.rs`).
+  and the replies, the profiles' changes and the MIDI Message Reports to
+  write back to the audio thread, and the main thread's part, which runs the
+  responder at each tick. Replies that don't fit a block's room wait on the
+  main thread, and each message goes to its destination's port
+  (`engine/midi_ci/outbox.rs`). `engine/midi_ci/take.rs` takes MIDI-CI out
+  of a block. `engine/midi_ci/report.rs` writes a report in a block: the
+  processor's state from `Processor::report` (`MidiReport`, `report.rs`,
+  which keeps what the request covers and says where each message goes), put
+  in MIDI-CI's order between the report's beginning and end.
   The values that its page shows are the fields of a struct that the plugin
   names (`values.rs`), and `typescript.rs` writes the page's bindings, the
   types of the commands and values, the remaps' keys and the hooks bound to
@@ -245,20 +252,22 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   sees. The bar and the settings window are pages that `hapto-webview` shows
   (`dev_host/panel.rs`). The dev host plays the computer's MIDI devices into
   the plugin, and the plugin's MIDI out to them, as a host of the format does
-  (`dev_host/midi.rs`, and the VST3 test host's `vst3/test_host/midi.rs`).
+  (`dev_host/midi.rs` and `dev_host/midi/logged.rs`, and the VST3 test
+  host's `vst3/test_host/midi.rs`).
   Its MIDI-CI tab (`dev_host/ci.rs`) is an initiator that sends SysEx into the
   plugin's next block through a queue, reads the replies from a ring of the
   plugin's SysEx out, and runs `hapto-ci`'s conformance suite from a thread
   of its own. It browses the plugin's Property Exchange resources
-  (`dev_host/ci/property.rs`). It works for a plugin hosted through the C
-  interface, and for one hosted as VST3 it says why it sends nothing. None of
-  the plugin's
-  MIDI-CI goes to the computer's devices until the dev host sends each reply
-  to the output paired with its input, as the app does. Under `cargo hapto
-  dev`, the app and the dev host open a keyboard for a plugin that takes MIDI
-  (`keyboard.rs`, the `keyboard` feature): a page in a window of its own,
-  whose notes the player joins ahead of the devices' MIDI through a wait-free
-  ring (`ring.rs`).
+  (`dev_host/ci/property.rs`) and asks for a MIDI Message Report, whose
+  channel messages reach it through the same ring. It works for a plugin
+  hosted through the C interface, and for one hosted as VST3 it says why it
+  sends nothing. None of the plugin's MIDI-CI, a report's channel messages
+  included, goes to the computer's devices until the dev host sends each
+  reply to the output paired with its input, as the app does. Under `cargo
+  hapto dev`, the app and the dev host open a keyboard for a plugin that
+  takes MIDI (`keyboard.rs`, the `keyboard` feature): a page in a window of
+  its own, whose notes the player joins ahead of the devices' MIDI through a
+  wait-free ring (`ring.rs`).
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved
@@ -339,7 +348,7 @@ Read these in order to change what happens to a block.
    For a plugin that names a MIDI-CI identity, in a block whose host lets
    the engine reply in-band, the engine first takes each MIDI-CI SysEx on the
    plugin's first group out of the block's MIDI and queues it for the tick
-   (`engine/midi_ci.rs`), so neither learn nor the processor reads it.
+   (`engine/midi_ci/take.rs`), so neither learn nor the processor reads it.
    When the plugin's parts have learn on, learn's audio side, which the
    activation took through the parts' `Driver`, runs once over the block's
    MIDI, so learned writes land before the processor reads. A learned write to
@@ -359,7 +368,10 @@ Read these in order to change what happens to a block.
    each with its share of the messages as `block.midi`. The responder's
    replies go out first, at frame 0, up to the shell's budget of reply
    packets for a block, and each change to the plugin's profiles reaches
-   `Processor::profile` before the first piece.
+   `Processor::profile` before the first piece. Then, once no reply waits,
+   each MIDI Message Report that waits goes out whole, also at frame 0 and
+   ahead of the processor's own MIDI, from what `Processor::report` writes,
+   or waits for the next block when it doesn't fit what the replies left.
    `Channels::run` (`boundary/channels.rs`) builds each piece's channels in
    place, and `pieces` lends them to the processor as `Audio` in its
    layout. Channel `c` is the host's output buffer `c` when that overlaps no

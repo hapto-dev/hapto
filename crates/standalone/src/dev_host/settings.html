@@ -396,6 +396,7 @@
           <button type="button" class="action small" id="ci-discover" disabled>Discover</button>
           <button type="button" class="action small" id="ci-inquire" disabled>Profile Inquiry</button>
           <button type="button" class="action small" id="ci-suite" disabled>Run conformance</button>
+          <button type="button" class="action small" id="ci-report" disabled>Report</button>
         </div>
       </div>
       <div id="ci-why"></div>
@@ -948,6 +949,7 @@
     $("ci-inquire").addEventListener("click", () => post({ kind: "ci", do: "inquire" }));
     $("ci-suite").addEventListener("click", () => post({ kind: "ci", do: "suite" }));
     $("ci-resources").addEventListener("click", () => post({ kind: "ci", do: "resources" }));
+    $("ci-report").addEventListener("click", () => post({ kind: "ci", do: "report" }));
   }
 
   function showCi(next) {
@@ -998,12 +1000,14 @@
 
   // The buttons are on only while the tab can reach the plugin, has no
   // exchange under way or waiting, isn't running the suite, and the plugin
-  // processes.
+  // processes. Report is on only for a plugin that announces Process
+  // Inquiry.
   function ciButtons() {
     const idle = ci.why === null && !ci.busy && ci.suite === null && state.audio.processing;
     $("ci-discover").disabled = !idle;
     $("ci-inquire").disabled = !idle || ci.found === null;
     $("ci-suite").disabled = !idle;
+    $("ci-report").disabled = !idle || ci.found === null || !ci.found.report;
     $("ci-resources").disabled = !idle || !ci.properties.announced;
     for (const button of document.querySelectorAll("#ci-profiles button, #ci-resource-list button")) {
       button.disabled = !idle;

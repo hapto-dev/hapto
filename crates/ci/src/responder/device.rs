@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{Address, Identity, Muid, ProfileId};
+use crate::{Address, Identity, Muid, ProfileId, ReportKinds, ReportRequest};
 
 /// What a [`Responder`](crate::Responder) announces, and the groups that it
 /// replies on.
@@ -63,6 +63,17 @@ pub struct Config {
     #[cfg(feature = "pe")]
     #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
     pub property_exchange: Option<super::PropertyExchange>,
+    /// The kinds of message that the device reports in a MIDI Message
+    /// Report. With any, the Reply to Discovery announces Process Inquiry,
+    /// the responder replies to it, and the device sends each report through
+    /// [`Device::report`], which it then implements. With none, the
+    /// responder refuses Process Inquiry with a NAK. Bits that MIDI-CI
+    /// reserves are ignored. None by default.
+    pub report: ReportKinds,
+    /// The channels that the device uses on each of its groups, a bit each
+    /// with channel 1 the lowest. A MIDI Message Report covers only these,
+    /// and one at another channel gets a NAK. Every channel by default.
+    pub channels: u16,
 }
 
 impl Config {
@@ -80,6 +91,8 @@ impl Config {
             max_reply: None,
             #[cfg(feature = "pe")]
             property_exchange: None,
+            report: ReportKinds::NONE,
+            channels: 0xFFFF,
         }
     }
 
@@ -402,5 +415,25 @@ pub trait Device {
     /// The default ignores it and sends nothing back.
     fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
         let _ = (offer, data, from, reply);
+    }
+
+    /// Takes a MIDI Message Report that an initiator requests, and returns
+    /// whether the device sends it.
+    ///
+    /// The device sends the report as [`ReportRequest`] says, now or later,
+    /// in the stream that carries both its SysEx and its other MIDI, so the
+    /// report stays in order. The responder calls it for a device whose
+    /// [`Config::report`] names a kind, for every report that it accepts, in
+    /// the order asked. That includes a report of no data, for which the
+    /// device sends the beginning and the end alone, so that one never
+    /// overtakes a report of data asked for before it.
+    ///
+    /// When this returns `false`, the responder sends a NAK with
+    /// [`nak::ERROR`](crate::nak::ERROR), which asks the initiator to try
+    /// again. The default returns `false`, so a device that names kinds in
+    /// [`Config::report`] implements this too.
+    fn report(&mut self, request: &ReportRequest) -> bool {
+        let _ = request;
+        false
     }
 }

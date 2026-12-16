@@ -145,6 +145,14 @@ impl HostLink for Host {
     /// leaves room for 32 of the plugin's own messages.
     const MIDI_CI_REPLY_BUDGET: Option<NonZeroUsize> = NonZeroUsize::new(96);
 
+    /// The exporter sends no MIDI Message Report. No Audio Units host has
+    /// been checked to keep a reply off the track's MIDI output, where a
+    /// report's notes and controllers could be recorded or played on, as the
+    /// JUCE adapter keeps them off as Audio Units for the same reason.
+    fn reports_midi(&self) -> bool {
+        false
+    }
+
     /// Sends the host's listeners one edit, as a gesture's begin, a value
     /// or its end. The event carries no value, because a listener
     /// reads the parameter, which already holds the plugin's edit.

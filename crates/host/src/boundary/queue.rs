@@ -194,29 +194,43 @@ impl<const ROOM: usize> Queue<ROOM> {
         // drain that `wanted` doesn't stop takes no push in part.
         let end = self.tail.load(Ordering::Relaxed);
         while position != end {
-            let slot = self.slot(position);
-            if slot.sequence.load(Ordering::Acquire) != position.wrapping_add(1) {
+            let Some(packet) = self.read(position) else {
                 break;
-            }
-            let packet = Timed {
-                offset: slot.offset.load(Ordering::Relaxed),
-                words: slot
-                    .words
-                    .each_ref()
-                    .map(|word| word.load(Ordering::Relaxed)),
             };
             // Before the slot is freed, so a packet that stays is never
             // written over.
             if !wanted(&packet) {
                 break;
             }
-            slot.sequence
-                .store(position.wrapping_add(ROOM), Ordering::Release);
+            self.release(position);
             position = position.wrapping_add(1);
             each(packet);
         }
         self.head.store(position, Ordering::Relaxed);
         self.dropped.swap(0, Ordering::Relaxed)
+    }
+
+    /// Returns the packet at `position`, or `None` while no producer has
+    /// published it. For the one thread that drains.
+    fn read(&self, position: usize) -> Option<Timed> {
+        let slot = self.slot(position);
+        if slot.sequence.load(Ordering::Acquire) != position.wrapping_add(1) {
+            return None;
+        }
+        Some(Timed {
+            offset: slot.offset.load(Ordering::Relaxed),
+            words: slot
+                .words
+                .each_ref()
+                .map(|word| word.load(Ordering::Relaxed)),
+        })
+    }
+
+    /// Frees the slot at `position` for a producer's push a lap later.
+    fn release(&self, position: usize) {
+        self.slot(position)
+            .sequence
+            .store(position.wrapping_add(ROOM), Ordering::Release);
     }
 
     /// Drops every waiting packet and resets the dropped count, as
@@ -335,6 +349,26 @@ mod tests {
         queue.drain_while(|_| false, |packet| none.push(packet));
         assert!(none.is_empty());
         assert_eq!(taken(&queue), packets[1..]);
+    }
+
+    #[test]
+    fn a_drain_while_leaves_the_packet_that_it_refuses_and_those_after_it() {
+        let queue = Queue::<4>::new();
+        let packets: Vec<Timed> = (0..3).map(packet).collect();
+        assert!(queue.push_whole(&packets));
+        let mut first = Vec::new();
+        queue.drain_while(
+            |packet| {
+                first.push(*packet);
+                packet.offset == 0
+            },
+            |_| {},
+        );
+        assert_eq!(first, packets[..2], "the second, read and refused");
+        // Room for one more beside the two that stay.
+        assert!(queue.push_whole(&[packet(3), packet(4)]));
+        assert!(!queue.push_whole(&[packet(5)]), "full");
+        assert_eq!(taken(&queue), [packet(1), packet(2), packet(3), packet(4)]);
     }
 
     #[test]

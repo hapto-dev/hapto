@@ -243,7 +243,14 @@ PluginProcessor::PluginProcessor()
     if (! isCurrent (plugin_))
         return;
 
-    const HaptoHost host { this, &onBeginEdit, &onPerformEdit, &onEndEdit, &onRestart };
+    // As Audio Units the plugin replies to MIDI-CI itself (processBlock),
+    // but no Audio Units host has been shown to send its MIDI to the port
+    // that asked, so a MIDI Message Report's notes and controllers could
+    // play into a track. It reports nothing there until one is, which the
+    // instance must know before its first reply.
+    HaptoHost host { this, &onBeginEdit, &onPerformEdit, &onEndEdit, &onRestart, 0 };
+    if (wrapperType == wrapperType_AudioUnit || wrapperType == wrapperType_AudioUnitv3)
+        host.flags |= HAPTO_HOST_NO_MIDI_REPORT;
     instance_ = plugin_.create (&host);
     if (instance_ == nullptr)
         return;

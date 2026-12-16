@@ -51,7 +51,7 @@ cargo hapto dev -p hapto-example-gain   # by hand, Windows, Linux and macOS: the
 cargo run -p hapto-example-gain --features standalone,hapto-standalone/pipewire -- --signal sine   # by hand, Linux with PipeWire: the app as a node named after the plugin, which follows a new default output and plays again after PipeWire restarts
 cargo hapto dev -p hapto-example-gain --host   # by hand, Windows, Linux and macOS: the same through the dev host, in VST3 and, after its switch, the C interface
 cargo hapto info   # by hand, Windows, Linux and macOS: on a machine set up for Hapto, every line that Hapto needs says ok and the command exits 0. With Node off the PATH, node's and npm's lines say missing with what to install, and it exits 1. On Linux without pkg-config, the libraries' lines say not checked, and the last line names the packages that apt installs
-cargo run -p hapto-example-midi-probe --features standalone,hapto-standalone/dev-host -- --host   # by hand, Windows, Linux and macOS: the probe through the dev host on the computer's MIDI devices, in VST3 and the C interface. A keyboard's notes, controllers, RPNs and SysEx reach the probe, each device's switch opens and closes that device, Rescan finds a device plugged in, and Activity shows each message in and the probe's echo out. In the C interface, the MIDI-CI tab's Discover finds the probe and lists its profile and its Property Exchange resources, its buttons turn the profile off and on, Get shows each resource, a subscription to ChannelList shows the list again when the profile turns off, and Run conformance passes it, after which a Profile Inquiry still lists the profile
+cargo run -p hapto-example-midi-probe --features standalone,hapto-standalone/dev-host -- --host   # by hand, Windows, Linux and macOS: the probe through the dev host on the computer's MIDI devices, in VST3 and the C interface. A keyboard's notes, controllers, RPNs and SysEx reach the probe, each device's switch opens and closes that device, Rescan finds a device plugged in, and Activity shows each message in and the probe's echo out. In the C interface, the MIDI-CI tab's Discover finds the probe and lists its profile and its Property Exchange resources, its buttons turn the profile off and on, Get shows each resource, a subscription to ChannelList shows the list again when the profile turns off, and Run conformance passes it, after which a Profile Inquiry still lists the profile. With keys held and a controller moved, Report shows the controller and each held note between the report's beginning and end, and the devices get none of it
 cargo test -p cargo-hapto -- --ignored   # full run, Windows, Linux and macOS: `cargo hapto init` writes an effect and an instrument, each with its page and without it, with this checkout's crates, and each builds and passes its tests and its page type-checks and builds, and so does an effect with the quick start's change made to it. It needs Node and the network, for npm
 cargo hapto validate -p hapto-example-eq   # full run (the validator lane), Windows, Linux and macOS, with pluginval 1.0.4 on the PATH or in PLUGINVAL, and on macOS `auval -strict` on the component, in process and out of process
 cargo hapto validate -p hapto-example-midi-probe   # full run (the validator lane): the same, for a plugin that takes and sends MIDI
@@ -370,7 +370,9 @@ note's attributes, the Audio Units exporter's render and MIDI out
 plugin's MIDI to its own processor
 (`crates/host/src/midi_sender.rs`), the queue of MIDI from other threads
 (`crates/host/src/boundary/queue.rs`), the take of MIDI-CI from a block and
-its queues (`crates/host/src/engine/midi_ci.rs`), a plugin's handoffs
+its queues (`crates/host/src/engine/midi_ci.rs` and
+`crates/host/src/engine/midi_ci/take.rs`), the MIDI Message Reports that a
+block sends (`crates/host/src/engine/midi_ci/report.rs`), a plugin's handoffs
 (`crates/host/src/handoff.rs`), the MIDI crate's decoder, block lists and
 encoder, the devices crate's rings, reader and writer, and the example EQ's
 filters and block. A site that cannot fail says why in an `#[expect(..., reason
@@ -458,8 +460,11 @@ audio thread's entry points. These carry it, in `hapto-host`:
 - a handoff's receiver (`crates/host/src/handoff.rs`), which a plugin's
   processor calls;
 - the take of MIDI-CI from a block, `take_ci`
-  (`crates/host/src/engine/midi_ci.rs`), which the engine calls before learn
-  reads the block.
+  (`crates/host/src/engine/midi_ci/take.rs`), which the engine calls before
+  learn reads the block;
+- the MIDI Message Reports that a block sends, `send_reports`
+  (`crates/host/src/engine/midi_ci/report.rs`), which calls the processor's
+  `report`.
 
 The parameter store's audio-side reads and writes (`crates/params/src/set.rs`,
 `host_events.rs`), a live value's writes (`live.rs`), learn's audio side

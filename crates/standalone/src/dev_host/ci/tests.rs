@@ -29,6 +29,8 @@
 //!   reply. Quiet ticks leave the page's version as it was.
 //! - A plugin that fills its MIDI out still gets its replies to the tab, and
 //!   every note to the devices.
+//! - Report shows each message of the plugin's MIDI Message Report between
+//!   its beginning and its end, and how many it held.
 //! - The page's fixture has the tab's shape, and posts what the tab reads.
 //! - In VST3, and for a plugin without an identity or MIDI, the tab shows
 //!   why it sends nothing, and sends nothing.
@@ -41,11 +43,14 @@ use std::time::Duration;
 
 use hapto_host::ci::{
     Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileChange, ProfileId,
+    ReportKinds,
 };
 use hapto_host::layout::{AnyLayout, Width};
+use hapto_host::midi::{Channel, Group, Message as MidiMessage};
 use hapto_host::standalone::StandaloneBlock;
 use hapto_host::{
-    AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    AuCodes, Block, Category, MidiReport, Parts, Plugin, PluginInfo, ProcessSetup, Processor,
+    Status,
 };
 use hapto_params::{Declarer, Params};
 use hapto_ump::SysEx7;
@@ -110,7 +115,8 @@ static MPE_ON: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
 static DROP_MPE: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
 
 /// A plugin that offers the Piano Profile on channel 1, on, and MPE on
-/// channel 2 for up to 16 channels, off, and that slot `K` changes.
+/// channel 2 for up to 16 channels, off, that slot `K` changes, and whose
+/// processor reports its control changes.
 struct Profiled<const K: usize> {
     piano: bool,
     mpe: Option<Offer>,
@@ -119,6 +125,7 @@ struct Profiled<const K: usize> {
 impl<const K: usize> Plugin for Profiled<K> {
     const INFO: PluginInfo = INFO;
     const MIDI_CI: Option<Identity> = Some(IDENTITY);
+    const MIDI_REPORT: ReportKinds = ReportKinds::CONTROL_CHANGE;
     type Params = NoParams;
     type Processor = Quiet;
 
@@ -163,6 +170,7 @@ impl<const K: usize> Plugin for Profiled<K> {
     }
 }
 
+/// Sends nothing, and reports the volume of channel 1 at half.
 struct Quiet;
 
 impl Processor for Quiet {
@@ -170,6 +178,15 @@ impl Processor for Quiet {
 
     fn process(&mut self, _: Block<'_, AnyLayout>) -> Status {
         Status::Continue
+    }
+
+    fn report(&self, report: &mut MidiReport<'_>) {
+        report.send(MidiMessage::Control {
+            group: Group::FIRST,
+            channel: Channel::FIRST,
+            controller: 7,
+            value: 0.5,
+        });
     }
 }
 
@@ -509,6 +526,31 @@ fn the_suite_passes_the_plugin_and_the_tab_finds_it_again_afterwards() {
 }
 
 #[test]
+fn report_shows_each_message_of_the_report_between_its_beginning_and_its_end() {
+    let mut rig = Rig::new::<Profiled<0>>();
+    rig.discovered();
+    assert_eq!(rig.ci.json()["found"]["report"], true);
+    rig.ci.request(CiRequest::Report);
+    rig.settle();
+    let texts = rig.texts();
+    let from = texts
+        .iter()
+        .position(|text| text.starts_with("Inquiry: MIDI Message Report"))
+        .expect("the inquiry");
+    assert_eq!(
+        texts[from..],
+        [
+            "Inquiry: MIDI Message Report, control 7F, system 07, channel 3F, note 1F, at the \
+             function block",
+            "Reply to MIDI Message Report: system 00, channel 02, note 00, at the function block",
+            "In the report: controller 7 (Channel Volume) 0.500, channel 1, group 1",
+            "End of MIDI Message Report, at the function block",
+            "The report held 1 message.",
+        ]
+    );
+}
+
+#[test]
 fn the_tab_reaches_the_plugin_under_the_muid_that_it_found_last() {
     let mut rig = Rig::new::<Profiled<0>>();
     rig.discovered();
@@ -803,7 +845,7 @@ fn the_page_s_fixture_has_the_tab_s_shape_and_posts_what_the_tab_reads() {
     let vst3 = MidiCi::new::<Profiled<0>>(Format::Vst3);
     assert_eq!(shape(&fixture["vst3"]), shape(&vst3.json()));
     let posts = fixture["posts"].as_object().expect("the posts");
-    assert_eq!(posts.len(), 8);
+    assert_eq!(posts.len(), 9);
     for (button, post) in posts {
         let read = crate::dev_host::message::Message::read(&post.to_string());
         assert!(

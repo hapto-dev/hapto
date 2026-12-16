@@ -17,7 +17,8 @@
 //! - [`PropertyCapabilities`] and [`PropertyChunk`], Property Exchange's
 //!   fields, and the [`property`] module, which cuts a message into chunks
 //!   and holds the status codes and the Mcoded7 encoding of its common rules.
-//! - [`ReportKinds`], with the values in [`report`], Process Inquiry's.
+//! - [`ReportKinds`], the values in [`report`], and [`ReportRequest`], for
+//!   Process Inquiry's MIDI Message Report.
 //!
 //! The [`profiles`] module has a module for each published profile, with its
 //! ID and the formats of its details replies and its Profile Specific Data.
@@ -37,12 +38,14 @@
     doc = "With the `alloc` feature, which is on by default, the crate also takes
 part in MIDI-CI:
 
-- [`Responder`] replies to management and Profile Configuration for a
-  [`Device`], which lists the profiles that it offers as [`Offer`]s.
+- [`Responder`] replies to management, Profile Configuration and Process
+  Inquiry for a [`Device`], which lists the profiles that it offers as
+  [`Offer`]s and sends the MIDI Message Reports that it accepts.
 - [`Initiator`] finds devices with Discovery and sends them inquiries and
   requests.
-- [`conformance::run`] checks a MIDI-CI device's management and Profile
-  Configuration against MIDI-CI's rules through a [`conformance::Port`].
+- [`conformance::run`] checks a MIDI-CI device's management, Profile
+  Configuration and Process Inquiry against MIDI-CI's rules through a
+  [`conformance::Port`].
 "
 )]
 // The items that this paragraph links to exist only with the feature.
@@ -143,7 +146,7 @@ pub use initiator::{
 };
 pub use message::{Body, Discovery, Header, Message, ReadError, VERSION, WriteError};
 pub use muid::Muid;
-pub use process::{ReportKinds, report};
+pub use process::{ReportKinds, ReportRequest, report};
 pub use profile::{ProfileId, ProfileIds, ProfileIter, level};
 pub use property::{PropertyCapabilities, PropertyChunk};
 #[cfg(feature = "pe")]

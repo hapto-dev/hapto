@@ -161,7 +161,8 @@
         },
         "maxSysex": 4096,
         "muid": "4BA1176",
-        "profiles": true
+        "profiles": true,
+        "report": true
       },
       "identity": {
         "family": "0x03",
@@ -342,6 +343,10 @@
     "suite": {
       "kind": "ci",
       "do": "suite"
+    },
+    "report": {
+      "kind": "ci",
+      "do": "report"
     },
     "turn": {
       "kind": "ci",

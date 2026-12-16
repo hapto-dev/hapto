@@ -182,12 +182,13 @@ comments never cite an id: they state the reason in words, and
 | D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, unless the plugin shares it, and the newer mapping wins. The plugin's shared controllers stay in the block (D155). | to confirm |
 | D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. | to confirm |
 | D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
-| D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the profile modules, and the responder, the initiator and the conformance suite for management and Profile Configuration are built, and Property Exchange and Process Inquiry are not. | to confirm |
-| D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives a change through `Processor::profile`, before `process` in the block after the tick that read the change, and writes a MIDI Message Report through `Processor::report`. Built through the C interface, and VST3's own signal to its host through the VST3 exporter (D154), apart from the report, the details that a profile sends as notifications and another format's signal, such as a CLAP host's extension. | to confirm |
-| D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
+| D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the profile modules, and the responder, the initiator and the conformance suite for management, Profile Configuration, Property Exchange and Process Inquiry are built. | to confirm |
+| D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives a change through `Processor::profile`, before `process` in the block after the tick that read the change, and writes a MIDI Message Report through `Processor::report` (D156). Built through the C interface, and VST3's own signal to its host through the VST3 exporter (D154), apart from the details that a profile sends as notifications and another format's signal, such as a CLAP host's extension. | to confirm |
+| D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, asks for a MIDI Message Report, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
 | D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses unless a profile that the plugin offers claims it (D154), before the pool's proxies, so a host that reads the list can send it to the parameter at full resolution. An RPN through the grid still reaches the plugin's MIDI at 14 bits and leaves the parameter. A bank or an index past 127, the null function, MPE's bipolar pressure and third dimension, an empty key, a plugin without MIDI input, a controller declared twice and two controllers on one parameter fail the build, and a key that names no parameter builds no instance. Open: no host has been checked to send a registered controller to a listed parameter. | to confirm |
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
 | D155 | [Which controllers can a plugin keep working beside the user's learned mappings, as a profile requires? (D142, D143, D147)](#d155-controllers-that-learn-shares) | Those that `Plugin::shared_controllers` names, by group and channel, which the engine reads at creation and at each tick, so the list follows a profile as it turns on and off. A shared message moves its target and stays in the block, a remap whose own controller is shared plays from both controllers, and a shared message that plays a remap on another controller is followed by a copy as that remap, so a shared controller taught to a pedal plays both. Learn captures and maps a shared message as it does any other, and the list is empty by default. | to confirm |
+| D156 | [How does a plugin reply to MIDI-CI's MIDI Message Report with its state? (D24, D146, D147)](#d156-the-midi-message-report) | A plugin declares the kinds that it reports in `Plugin::MIDI_REPORT`, and its processor writes its state through `Processor::report` into a `MidiReport`, in any order. The responder replies at the tick, and the next block calls `report` before `process` and sends the report whole, at frame 0 after the replies and ahead of the plugin's own MIDI, to the port that asked: the beginning, the messages that the request covers in MIDI-CI's order with a note-off after each note-on, and the end. A report that never fits the replies' room gets a NAK, and one that doesn't fit beside the block's other replies waits for the next block. Built through the C interface, the standalone app and the dev host. | to confirm |
 | D157 | [How does a plugin take part in MIDI-CI's Property Exchange, before it declares programs or controllers of its own? (D24, D146, D147, D148)](#d157-property-exchange) | Through `hapto-ci`'s `pe` feature, which hapto-host turns on, so a plugin with a MIDI-CI identity serves ResourceList, DeviceInfo from its `PluginInfo`, and ChannelList from its profiles, with no code of its own, wherever the engine replies in-band. The responder chunks each reply to the initiator's largest SysEx, refuses a Set of each of the three with status 405, and sends a subscriber of ChannelList a notify when it changes. Time reaches it through `set_time`, and chunks that don't fit a block wait on the main thread. The initiator gets, sets and subscribes, and the suite checks a device from the initiator's side. ProgramList and the controller lists will come from the plugin's declarations, in a later change. | to confirm |
 | D158 | [How does the standalone app offer itself to a DAW as a MIDI 2.0 device? (D24, D115, D121, D124)](#d158-the-app-as-a-midi-20-endpoint) | Through `App::with_endpoint`, which makes the app's own UMP endpoint with `hapto-midi-devices`' `VirtualEndpoint`: a virtual device of Windows MIDI Services, or a UMP endpoint of CoreMIDI's on macOS 15 and later. It declares a name, a product instance id, a device identity and function blocks, which the plugin fills in, and replies to UMP Stream messages. Its input and output pair with each other, so a DAW plays the plugin and reaches its MIDI-CI responder through it. The app's own lists leave it out, no filter decides it, and the app makes it again after the MIDI service restarts. Not on Linux or in the dev host. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
@@ -716,10 +717,13 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
   replies in a render while its host has set a MIDI output callback, which the
   replies go out through, and a plugin that sends no MIDI of its own names a
   MIDI output for them (D122). Without a callback, MIDI-CI stays in the block,
-  as in a block of the C interface without `HAPTO_MIDI_CI`. A CLAP host that
-  offers an extension for MIDI-CI profiles, such as MultitrackStudio's preview,
-  reads the declarations through it too, and so does an AUv3 host through
-  `AUAudioUnit`'s profile methods.
+  as in a block of the C interface without `HAPTO_MIDI_CI`. As Audio Units,
+  AUv3 included, the JUCE adapter also creates the instance with
+  `HAPTO_HOST_NO_MIDI_REPORT`, and Hapto's exporter turns reports off too, so
+  the plugin sends no MIDI Message Report there (D156). A CLAP host that
+  offers an extension for MIDI-CI profiles, such as MultitrackStudio's
+  preview, reads the declarations through it too, and so does an AUv3 host
+  through `AUAudioUnit`'s profile methods.
 - **VST3.** The exporter answers nothing in-band, because a host that speaks
   for the plugin would then meet a second responder with another MUID on the
   same port. It projects the declarations onto `IInfo` (D132), note
@@ -733,6 +737,10 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
   loopback port echoes back, except a Discovery. A responder sends no
   Discovery, so one from its own MUID is a collision with an initiator, which
   it resolves as MIDI-CI's section 5.9.1 says.
+- **The report.** A MIDI Message Report goes out as a reply does, to the
+  port that asked, in the next block, its channel messages included, and
+  ahead of the plugin's own MIDI, except where the C interface's caller
+  turns reports off (D156).
 - **The block.** The engine takes every MIDI-CI message on the plugin's
   first group out of the block, before learn and the processor read it,
   including one whose first packet holds fewer than three bytes. So a
@@ -770,12 +778,13 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
 
 Built so far: the projection onto VST3's interfaces (D154), and in-band replies
 through the C interface, in a block whose caller sets `HAPTO_MIDI_CI`, which the
-JUCE adapter does as Audio Units, through the standalone app, which pairs each
-input with its output, and through Hapto's Audio Units exporter, while its host
-has set a MIDI output callback. The dev host sets the flag too, for its MIDI-CI
-tab (D148), and sends none of the plugin's MIDI-CI to the computer's devices. So
-the tab reads every reply, and a device that asks the plugin gets none, though
-the plugin acts on what the device sent. Not built yet:
+JUCE adapter does as Audio Units, and through the standalone app, which pairs
+each input with its output, both with MIDI Message Reports (D156), and through
+Hapto's Audio Units exporter, while its host has set a MIDI output callback,
+without them. The dev host sets the flag too, for its MIDI-CI tab (D148), and
+sends none of the plugin's MIDI-CI to the computer's devices. So the tab reads
+every reply, and a device that asks the plugin gets none, though the plugin
+acts on what the device sent. Not built yet:
 
 - the dev host's replies to a device, which wait until the dev host routes
   them as the app does. It opens no paired output, so it doesn't call the
@@ -785,7 +794,10 @@ the plugin acts on what the device sent. Not built yet:
 Open: no Audio Units host has been checked to send a plugin's MIDI to the port
 that its MIDI came from. Until one is, a reply from the JUCE adapter or from
 Hapto's Audio Units exporter may reach the track's MIDI output or nothing at
-all.
+all. The adapter and the exporter keep MIDI Message Reports off there until
+one is (D156), because a report's notes and controllers would otherwise reach
+the track, where a host may record them or play them into a MIDI effect or an
+instrument after the plugin.
 
 Open: no initiator on a hardware port or a DAW's virtual port has read the
 app's replies yet. The tests run the app's routing with the MIDI devices' test
@@ -861,6 +873,9 @@ To confirm, each chosen by one owner:
   learn and the processor read it
 - the C interface replying in-band only in a block whose caller sets
   `HAPTO_MIDI_CI`, and the JUCE adapter setting it as Audio Units alone
+- the JUCE adapter's Audio Units and AUv3 builds keeping MIDI Message
+  Reports off until an Audio Units host is shown to send a plugin's MIDI to
+  the port that asked (D156), chosen on 2026-12-14
 - the responder on one group with no function block
 - the replies kept and the changes dropped at an activation
 - a shell's budget of reply packets for each block, under which a reply that
@@ -9134,11 +9149,20 @@ controller's firmware can use it as a plugin does.
   plugin, `cargo hapto` against a device on a MIDI port, and a plugin's tests
   against its `Device` in the same process.
 
-Built so far: the messages, the rules, the profile modules, and the
-responder, the initiator and the conformance suite for management, Profile
-Configuration and Property Exchange (D157). Not built yet: the parts of the
-responder, the initiator and the suite for Process Inquiry, which the responder
-refuses with NAK 0x01 until then.
+Built so far: the messages, the rules, the profile modules, and the responder,
+the initiator and the conformance suite for management, Profile Configuration,
+Property Exchange (D157) and Process Inquiry. For Process Inquiry the responder
+replies to the capabilities itself, and hands every report that it accepts, one
+of no data too, to `Device::report` as a `ReportRequest`, which writes the
+report's beginning, its end and the NAK that ends one cut short, and says what
+the report covers. The device sends each report in the stream that carries its
+own MIDI, in the order asked, so the report stays in order, as D156 does for a
+plugin. `Loopback` sends a report of no data itself for a device in the same
+process, because a port carries SysEx alone. The suite checks the capabilities
+reply and its reserved features, and the framing of a report of no data that
+asks for every kind but one of each bitmap, so a reply that announces a kind not
+asked for, or sets its reserved byte, fails. The initiator sends Process
+Inquiry's messages as it sends any other.
 
 Open: the conformance suite has run against this crate's responder and
 against JUCE 8.0.12's `juce_midi_ci` in the same process, but not yet over a
@@ -9234,6 +9258,40 @@ To confirm, each chosen by one owner:
   the audit, as tables in their modules
 - a NAK in place of a details reply to target 0x00 whose count is past 14
   bits
+- `Config::report`, the kinds that a device reports, which also decides
+  whether Discovery announces Process Inquiry, and `Config::channels`, one
+  set of channels in use for every group the responder replies on, every
+  channel by default
+- every report that the responder accepts, one of no data too, handed to
+  `Device::report` for the device to send in the order asked, which NAK 0x40
+  refuses when the device can't take it. The responder could answer a report
+  of no data itself, but it then overtakes an earlier report of data that the
+  device still has to send, and an initiator that matches the two by order
+  reads the wrong one.
+- `Device::report` returning false by default, so a device that sets
+  `Config::report` without it gets NAK 0x40. A default that sends NAK 0x20
+  would tell the initiator not to ask again.
+- `ReportRequest` non-exhaustive, with `new` for a device's test, and its
+  Message Data Control as `control`, with `is_full` and `is_empty`
+- `Loopback` sending the beginning and end of a report of no data itself, for
+  a device in the same process, because a `Port` carries SysEx alone. The
+  suite could skip the framing check for a device in the same process
+  instead.
+- the capabilities reply from the function block even to an inquiry at
+  another address, as a Discovery's reply is
+- NAK 0x00 for a reserved Message Data Control, NAK 0x03 for a report at a
+  channel that the device doesn't use, and system kinds left out of a reply
+  away from the function block, in place of a NAK
+- the suite's Process Inquiry checks skipped for a device that doesn't
+  announce it, and its framing check skipped for one whose capabilities reply
+  doesn't set the report's bit
+- the report's framing checked with a report of no data alone, which asks for
+  every kind but one of each bitmap, so a reply that announces a kind not
+  asked for fails, and the capabilities reply's reserved features and the
+  report's reply's reserved byte checked as MIDI-CI fixes them
+- a constant of `ReportKinds` for each kind, with const `union` and
+  `intersection`, so a plugin declares its kinds in a constant, and
+  `report::FEATURE` for the capabilities reply's bit
 
 **Alternatives.** `midi2`'s `ci` module holds a Discovery query only (D24), and
 a C++ library would bring a C++ build into every plugin. A JSON parser and
@@ -9279,8 +9337,8 @@ reports a change itself.
 - **Profile data.** `Plugin::profile_data` takes Profile Specific Data, with
   its profile and address checked, and may answer it.
 - **The report.** `Processor::report` writes the messages that would set
-  another device to the processor's state, for a MIDI Message Report. The
-  engine sends the report's beginning and end around them.
+  another device to the processor's state, for a MIDI Message Report, and
+  the engine sends the report's beginning and end around them (D156).
 - **Property Exchange.** The engine serves ResourceList, DeviceInfo from the
   plugin's `PluginInfo` and ChannelList from its profiles, with no method of
   the plugin's own (D157). A profile that turns on or off changes ChannelList,
@@ -9291,9 +9349,9 @@ reports a change itself.
 Built so far: the offer, on and off, the details of target 0x00 and those
 that `Plugin::profile_details` writes, profile data, the three resources of
 Property Exchange, all through the C interface, `Processor::profile` in every
-format, and VST3's own signal to its host (D154). Not built yet:
+format, `Processor::report` (D156), and VST3's own signal to its host (D154).
+Not built yet:
 
-- `Processor::report`, which comes with Process Inquiry
 - the details that a profile sends as notifications, such as the drum map's
   reply when a program change changes its sounds, which come with the
   engine's rules for the profiles, in a later change
@@ -9317,7 +9375,8 @@ To confirm:
   plugin may list profiles later
 - the details of a profile whose reply is also a notification read again at
   each tick
-- `Processor::report` for a MIDI Message Report
+- `Processor::report` for a MIDI Message Report, whose shape D156 lists to
+  confirm
 - the three resources of Property Exchange served with no code of the
   plugin's own, and its later resources through methods of `Plugin` (chosen
   in the implementation)
@@ -9362,6 +9421,15 @@ device or a DAW? (D24, D135, D146) Not applicable.
   SysEx, its profiles at each address with buttons to turn them on and off,
   each details reply decoded by `hapto-ci`'s profile types, its Property
   Exchange resources, and each transaction, decoded, in a log.
+- **The report.** Report, on for a plugin that announces Process Inquiry,
+  asks for a full MIDI Message Report of every kind at the function block
+  (D156). The log shows each message of the report between its beginning and
+  its end, decoded, and how many it held. For a plugin that replies in-band,
+  the report's channel messages go to the tab with the plugin's MIDI-CI, and
+  none of them to the devices, from the report's beginning to its end or the
+  end of its block, because the engine sends a report whole in one block. A
+  beginning that the processor's own SysEx sends then keeps no later block's
+  MIDI off the devices.
 - **Conformance.** A button runs `hapto-ci`'s suite against the live plugin
   from a thread of its own, which waits for each exchange while the main
   thread ticks. Each exchange carries a number, so a reply never reaches the
@@ -9375,8 +9443,9 @@ device or a DAW? (D24, D135, D146) Not applicable.
 Built so far: the tab in the C interface. It shows the plugin's identity and
 the MUID, identity and largest SysEx that Discover finds, and lists the
 plugin's profiles at each address, with buttons to turn each on and off and
-to read its details at target 0x00. It runs the conformance suite, and logs
-its messages and the plugin's replies, decoded. The dev host's C interface
+to read its details at target 0x00. It runs the conformance suite, asks for a
+MIDI Message Report, and logs its messages and the plugin's replies,
+decoded. The dev host's C interface
 gives the plugin's MIDI out room for the replies. It lists the plugin's
 Property Exchange resources, gets each one and shows its data, and starts and
 ends a subscription, which gets the resource again at each notify and which a
@@ -9406,6 +9475,9 @@ To confirm, each chosen by one owner:
 - the VST3 tab showing what it can't do yet, until the declarations are read
 - none of the plugin's MIDI-CI going to the devices until the dev host sends
   each reply to the output paired with its input, as the app does
+- Report asking for a full report of every kind at the function block, with
+  the report's channel messages kept off the devices until its end or the end
+  of its block
 
 To confirm, chosen in the implementation:
 
@@ -9898,6 +9970,267 @@ the profile, and keeping it as itself alone would stop the user's pedal playing
 the remap there.
 
 [History](decision-history.md#d155-controllers-that-learn-shares)
+
+### D156. The MIDI Message Report
+
+**Question and C++ Seam.** How does a plugin reply to MIDI-CI's MIDI Message
+Report with its state? (D24, D146, D147) Not applicable.
+
+**Rust.** A DAW that opens a project, or that connects to a running
+instrument, can ask it for its controllers and notes held instead of guessing
+them. A plugin declares what it reports, its processor writes its state, and
+the engine replies, orders the messages and sends the report whole.
+
+- **The declaration.** `Plugin::MIDI_REPORT`, a `ReportKinds` constant beside
+  `Plugin::MIDI_CI`, which names no kind by default. For a plugin with an
+  identity that takes MIDI, a kind makes the Reply to Discovery announce
+  Process Inquiry, the capabilities reply set the report's bit, and the reply
+  to a report announce the kinds that were asked for and are declared
+  (`hapto-ci`'s `Config::report`, D146). A plugin that declares none refuses
+  both inquiries with NAK 0x01, so it needs no new code. It's a constant
+  because the Reply to Discovery can't change while the plugin keeps its MUID.
+- **The threads.** The responder reads the inquiry at the tick, on the main
+  thread, and hands every report that it accepts, one of no data too, to a
+  queue of its own. The queue holds one packet for each report, with the port
+  that asked and the report's sequence number, and 16 reports at most, so
+  the 17th that waits gets NAK 0x40. The next block calls `Processor::report`
+  after `Processor::profile` and before `process`, so the report holds the
+  state that the block starts from, and sends the beginning, the processor's
+  messages and the end at frame 0, after the block's replies and ahead of the
+  plugin's own MIDI. So the report's SysEx and its channel messages go out in
+  order in one stream, as MIDI-CI section 9.8.2 asks, nothing of the
+  plugin's own lands between its beginning and its end, and the reports go
+  out in the order asked. A report of no data, or of no kind that the plugin
+  declares, doesn't call `report`.
+- **The processor.** `Processor::report(&self, &mut MidiReport)`, which
+  writes nothing by default. `MidiReport` says the kinds, whether the report
+  is full or of what changed, and which groups and channels it covers, and
+  takes typed `hapto_midi` messages or UMP packets in any order. It keeps a
+  message of a kind that the report asks for, at a place that the request
+  covers, and drops the rest as the processor sends them, so they take no
+  room. Its docs give the kind of each message. A plugin's test reads what
+  its processor reports through `MidiReport::new` and `ReportRequest::new`.
+- **What a report leaves out.** Note-offs, relative controllers and per-note
+  management, which hold no state that a report carries. The control changes
+  All Sound Off, Reset All Controllers and All Notes Off (120, 121 and 123),
+  which act rather than hold a value. Bank select (0 and 32), data entry (6
+  and 38) and the parameter numbers (98 to 101), because MIDI-CI section
+  9.7.2 says that a report carries the bank with its program, and MIDI 2.0
+  carries the registered and assignable controllers as messages of their own.
+  Hapto's upgrade passes bank select on as control changes as well as with
+  the program, so a plugin that reports the control changes that it read
+  would otherwise send the bank twice. Of the mode messages, the processor
+  sends only the current mode's, as section 9.7.2 asks, because only the
+  processor knows which is current.
+- **The order.** The engine sends what the report keeps in MIDI-CI's order
+  (section 9.7.1): each group's system messages, then each channel in turn,
+  its kinds in the order of their bits. Control changes 0 to 63 keep the
+  order that the processor sent them in, because section 9.7.2 gives two
+  orders for them, each high byte followed by its low byte for a device that
+  reads 32 to 63 as low bytes, and by number for one that doesn't, and only
+  the processor knows which it is. Control changes 64 to 127 go by number,
+  and the rest of a kind in the order sent. The engine sends a note-off after
+  each note-on, at the end of the note's channel, so a receiver hears each
+  note's per-note controllers while it sounds. So a synth that reports its
+  control changes and the notes that it holds takes a few lines.
+- **A full report.** A full report holds every controller of the kinds that
+  it asks for, at its value now, on each channel that it covers, the notes
+  held, and each held note's per-note controllers. A report of what changed
+  holds the controllers and per-note controllers away from their defaults,
+  and the notes held. MIDI-CI's section 9.5.1 says that a full report should
+  send a note-on for each held note and a note-off for each idle key. The
+  idle keys' note-offs would sound nothing, but on 16 channels they take
+  2,048 packets, twice the replies' room, so a report holds the notes held
+  alone.
+- **Room.** A report goes out whole in one block, in the replies' room of 1,024
+  packets (`HAPTO_MIDI_CI_EVENTS`), or the shell's smaller budget of reply
+  packets where it sets one (D24), which the block's other replies share. A
+  report waits while any reply waits, so it never overtakes one. A message
+  counts the packets that it takes in the host's protocol, one in MIDI 2.0, and
+  in MIDI 1.0 as many as the downgrade makes of it, so a registered controller
+  counts four. Where the engine can't tell the protocol, it counts the larger. A
+  report larger than the room, or one whose processor kept more than the list's
+  1,024 packets, gets NAK 0x20, which ends it. One that fits the room but not
+  beside the block's other replies waits for the next block, with the reports
+  after it, and so does a NAK that doesn't fit. The lists have their room from
+  the activation, for a plugin that declares a kind, so a block that reports
+  allocates nothing.
+- **A stale report.** A report waits in the queue from the tick to the block
+  that sends it. A later message that retires the plugin's MUID, through an
+  Invalidate MUID or a collision, or that invalidates the initiator's MUID,
+  makes the main thread cancel each report that waits from that MUID or to
+  that initiator, and the block drops it with no NAK, because MIDI-CI section
+  5.9 lets neither MUID take part in a transaction any longer.
+- **MIDI 1.0.** The engine reports in MIDI 2.0. Through the C interface, a
+  block whose caller sets `HAPTO_MIDI_OUT_1` tells the engine that its host
+  takes MIDI 1.0. The engine then leaves the per-note kinds out of the
+  report and out of its beginning, because MIDI 1.0 can't carry them. After
+  a channel's last registered controller it sends control changes 101 and
+  100 at their full value, and after its last assignable one 99 and 98,
+  which the downgrade turns into the null RPN or NRPN that section 9.7.2
+  asks for. The downgrade sends a
+  program's bank select before its program, and each registered or
+  assignable controller as its four control changes.
+  `MidiReport::send_packet` drops a MIDI 1.0 packet, because the engine
+  reads the report in MIDI 2.0.
+- **Where it goes.** Every packet of a report carries the port that asked, as
+  a reply does (D24). In the standalone app it goes to the output that pairs
+  with that input, and to none of the outputs of the plugin's own MIDI,
+  because its messages describe the plugin rather than ask another device to
+  do anything. The dev host sends a report's channel messages to its MIDI-CI
+  tab with the plugin's MIDI-CI, and none of them to the devices.
+- **Formats.** The C interface and the standalone app send reports, and the
+  dev host asks for one. VST3 has no in-band MIDI-CI (D24). Hapto's own Audio
+  Units exporter replies in-band (D24) but keeps reports off, as the JUCE
+  adapter does as Audio Units, below.
+- **Reports off.** A caller of the C interface that can't show that its MIDI
+  out reaches the port that asked turns reports off with
+  `HAPTO_HOST_NO_MIDI_REPORT`, a flag of `HaptoHost`'s `flags`, which
+  `create` reads. The plugin then acts as one that declares no kind: its
+  Reply to Discovery doesn't announce Process Inquiry, it refuses both
+  inquiries with NAK 0x01, and no report reaches its MIDI out. Its other
+  replies, such as its profiles', don't change. One owner chose on
+  2026-12-14 that the JUCE adapter's Audio Units and AUv3 builds, which set
+  `HAPTO_MIDI_CI` (D24), turn reports off until an Audio Units host is shown
+  to send a plugin's MIDI to the port that asked, because a report's notes
+  and controllers would otherwise reach the track. Its VST3 and standalone
+  builds don't set `HAPTO_MIDI_CI`, and the C interface's other callers,
+  the test host included, keep reports on.
+
+Built so far: the declaration, the responder's replies, the report through
+the C interface and the standalone app, reports off through
+`HAPTO_HOST_NO_MIDI_REPORT` and in the JUCE adapter's Audio Units builds, the
+dev host's Report (D148), and the MIDI probe's report of its control changes
+and the notes that it holds.
+
+Open: no Audio Units host has been checked to send a plugin's MIDI to the
+port that asked (D24), so the JUCE adapter's Audio Units and AUv3 builds keep
+reports off. Once a host is shown to do so, the adapter can stop setting
+`HAPTO_HOST_NO_MIDI_REPORT` there, for that host or for all.
+
+Open: a render of Audio Units out of process carries about 128 MIDI 2.0
+packets. Once that exporter replies in-band, a report larger than that needs
+a room of its own there, or a way to continue across renders.
+
+Open: an Invalidate MUID or a collision that the main thread reads while a
+block sends a report comes too late to cancel it, so that report still goes
+out once from the old MUID, or to the invalidated initiator.
+
+Open: the standalone app doesn't know whether a device takes MIDI 1.0 or
+MIDI 2.0. So it counts the larger size, announces the per-note kinds and
+sends no null parameter number, and a MIDI 1.0 device keeps the report's
+last parameter number selected, so a data entry that it reads later changes
+that parameter.
+
+Open: no initiator outside Hapto has read a report. JUCE 8.0.12's
+`juce_midi_ci` doesn't support Process Inquiry, and the conformance suite
+checks only a report of no data, because its port carries SysEx alone.
+
+To confirm, each chosen in the implementation:
+
+- `Plugin::MIDI_REPORT`, a constant beside the plugin's other MIDI-CI
+  declarations
+- `Processor::report(&self, &mut MidiReport)`, called after
+  `Processor::profile` and before `process` in the block after the tick, its
+  packets at frame 0 after the block's replies and ahead of the plugin's own
+  MIDI
+- every report that the responder accepts, one of no data too, going
+  through the engine's queue, so the reports go out in the order asked. The
+  responder could answer a report of no data itself, a block sooner, but it
+  then overtakes a report of data asked for before it.
+- a queue of 16 reports, with NAK 0x40 for the 17th that waits, which goes
+  out with the tick's replies, ahead of the reports that wait. A larger
+  queue costs a packet of room for each report.
+- a report whole in one block in the replies' room, with NAK 0x20 for one
+  that never fits, and a report that doesn't fit beside the block's other
+  replies waiting for the next block, as does a NAK that doesn't fit. NAK
+  0x40 could refuse such a report instead, which asks the initiator to try
+  again, and room for a NAK could be held back for each report that waits.
+- each message counted in the host's protocol where the C interface's
+  `HAPTO_MIDI_OUT_1` tells it, and as the larger of MIDI 1.0's and MIDI
+  2.0's where nothing does, as in the standalone app. Counting the larger
+  always is simpler, but refuses a report that fits a MIDI 2.0 host, such as
+  300 assignable controllers.
+- for a host that takes MIDI 1.0, the per-note kinds left out of the report
+  and its beginning, and control changes 101 and 100, or 99 and 98, at their
+  full value after a channel's last registered controller and its last
+  assignable one, so the downgrade sends the null RPN or NRPN. The
+  downgrade could add the null instead, but it reads one message at a time
+  and keeps no state between them.
+- `MidiReport` dropping what the request doesn't cover as the processor
+  sends it, so only what the report keeps takes room. The processor could
+  check `covers` and `kinds` itself, but then one that writes all that it
+  holds is refused even a report of one channel beside a large state.
+- `MidiReport::send_packet` dropping a MIDI 1.0 packet, which it could
+  upgrade instead
+- the engine putting the processor's messages in MIDI-CI's order, with
+  control changes 0 to 63 in the order sent and 64 to 127 by number, and
+  writing each note-off itself, at the end of its channel, with release
+  velocity 0x8000. Control changes 0 to 63 by number would break the order
+  of a device that reads 32 to 63 as low bytes, and a declaration of which
+  order the plugin follows would be one more constant.
+- note-offs, relative controllers, per-note management, the control changes
+  120, 121 and 123, bank select (0 and 32), data entry (6 and 38) and the
+  parameter numbers (98 to 101) left out of a report. The processor could
+  leave out bank select and the parameter numbers itself, as its docs would
+  say, but each plugin that reports the control changes that it read would
+  have to.
+- the mode messages left to the processor, which sends only the current
+  mode's. The engine could keep only the last of Omni Off and Omni On and of
+  Mono On and Poly On, but it would then pick by the order sent.
+- a full report of notes covering the notes held, as the processor writes
+  them, for the room's sake. The engine could keep a processor's note-off for
+  a key that has no note-on on its channel, so a plugin with few channels
+  could send them.
+- a report cancelled with no NAK when a later message retires its MUID or
+  invalidates its initiator. A new MUID could send a NAK instead, but MIDI-CI
+  gives it no transaction with the initiator to refuse.
+- a report's packets sent to the port that asked alone, in the standalone app
+  and the dev host, and the dev host keeping a report's channel messages off
+  the devices until the report's end or the end of its block
+- reports turned off by `HAPTO_HOST_NO_MIDI_REPORT`, a flag in a new
+  `flags` field of `HaptoHost`, which `create` reads once, so the setting
+  holds for the instance's life and is known before the first Reply to
+  Discovery. It moves `HAPTO_ABI_VERSION` to 4. A flag of `HaptoProcess`
+  would arrive with each block, so it could change under one MUID, and a
+  call in the plugin's table after `create` could come after the first
+  reply.
+- a plugin with reports off acting as one that declares no kind, with NAK
+  0x01 for both inquiries and its profiles' replies unchanged. Its blocks
+  keep no room for a report.
+- the JUCE adapter setting the flag from JUCE's `wrapperType`, which JUCE
+  sets before the adapter's constructor runs, for Audio Units and AUv3
+  alike
+- the MIDI probe reporting the control changes that it read, of the mode
+  messages only the current mode's, and the notes that it holds, the same in
+  a full report and one of what changed
+- `MidiReport::new` public, so a plugin's own test can read what its
+  processor reports
+- Hapto's Audio Units exporter keeping reports off, for the reason that keeps
+  the JUCE adapter's off as Audio Units, chosen in the rebase onto the
+  exporter's MIDI out
+- a report counting against a shell's budget of reply packets, with NAK 0x20
+  for one larger than the budget, chosen in the same rebase
+- a report waiting while any reply waits, so it never overtakes one nor starts
+  inside a reply that a budget sends over several blocks, chosen in the same
+  rebase. A report could go out in the room that the replies leave instead.
+
+**Alternatives.** The declaration could be a constant on `Processor`, beside
+`report`, but the plugin holds MIDI-CI's other declarations, and a method
+read at each tick would let the kinds change where the Reply to Discovery
+can't. The main thread can't reach the processor, so a report from the plugin
+there would miss the controllers and notes that only the processor holds. The
+audio thread could write the messages into a queue for the main thread to
+frame, which costs a block more and a queue as large as a report. A report
+that spans blocks, as a snapshot that the engine drains or one that the
+processor resumes from a position, would let the plugin's own MIDI land
+inside it, or need room to hold that MIDI back, and a resumed report isn't one
+state. The processor could keep MIDI-CI's order itself, and send its own
+note-offs, but the order across channels and kinds is easy to get wrong in
+every plugin. A full report with a note-off for every idle key would take
+2,048 packets for 16 channels, twice the replies' room.
+
+[History](decision-history.md#d156-the-midi-message-report)
 
 ### D157. Property Exchange
 

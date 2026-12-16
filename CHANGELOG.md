@@ -51,6 +51,20 @@ Nothing is released yet. Not built: the CLAP exporter.
   `PluginInfo` is: an empty name, two presets with one name or one MIDI
   program, and `Presets::with_program_change` without `midi_input` fail the
   build.
+- **Breaking.** `HaptoHost` gains `flags`, read once at `create`, so
+  `HAPTO_ABI_VERSION` is 4. `HAPTO_HOST_NO_MIDI_REPORT` there turns MIDI
+  Message Reports off for a caller that can't show that its MIDI out
+  reaches the port that asked: the plugin then acts as one that declares no
+  kind to report. The JUCE adapter sets it in its Audio Units and AUv3
+  builds. `HaptoHost::NONE` fills it with 0 for a Rust caller, and the test
+  host gains `TestHost::with_host_flags`.
+- `hapto-ci`'s conformance suite checks Process Inquiry: the capabilities
+  reply and its reserved features, and the reply and the end of a MIDI
+  Message Report of no data, which asks for every kind but one of each bitmap
+  and fails a reply that announces a kind not asked for. It records both
+  checks as skipped for a device that doesn't announce Process Inquiry, so
+  such a device's results hold two more checks. `Loopback` sends a report of
+  no data itself, for a device in the same process.
 - `cargo hapto init` writes a test that makes the plugin's instance through
   the C interface, with `hapto_host::cabi_test_host!`. A `Send` plugin that
   the C interface would refuse then fails its own tests from the start, where
@@ -516,6 +530,38 @@ Nothing is released yet. Not built: the CLAP exporter.
   a plugin's program list as a host's preset menu does.
 - The example synth ships three factory presets, Init, Warm pad and Pluck,
   which MIDI Program Change chooses.
+- MIDI-CI's MIDI Message Report, for a plugin to reply with its state. A
+  plugin declares the kinds that it reports in `Plugin::MIDI_REPORT`, and its
+  processor writes its controllers, its program and its notes held through
+  `Processor::report` into a `MidiReport`, in any order. `MidiReport` keeps
+  what the request covers and drops the rest as it comes, and
+  `MidiReport::new` lets a plugin's test read what its processor reports.
+  Where the engine replies to MIDI-CI, in the C interface and the standalone
+  app, the Reply to Discovery then announces Process Inquiry, and the block
+  after the tick that read an inquiry sends the report whole, ahead of the
+  plugin's own MIDI and to the port that asked: its beginning, the
+  processor's messages in MIDI-CI's order with a note-off after each note-on,
+  and its end. A report that never fits the replies' room gets a NAK, and
+  one that doesn't fit beside the block's other replies waits for the next
+  block. Through the C interface, a block with `HAPTO_MIDI_OUT_1` gets a
+  report counted and ended for MIDI 1.0, and a caller can turn reports off
+  with `HAPTO_HOST_NO_MIDI_REPORT`, as the JUCE adapter does in its Audio
+  Units builds. A plugin that declares no kind refuses Process Inquiry, as
+  it did.
+- `hapto-ci`'s responder replies to Process Inquiry for a device whose
+  `Config::report` names the kinds that it reports, and passes every report
+  that it accepts, one of no data too, to `Device::report` as a
+  `ReportRequest`, which writes the report's beginning, its end and a NAK
+  that ends it, and has `new` for a test. `Config::channels` names the
+  channels in use, and a report at another channel gets a NAK. `ReportKinds`
+  has a constant for each kind, and `union`, `intersection`, `contains` and
+  `is_empty`, and `report::FEATURE` is the capabilities reply's bit.
+- The dev host's MIDI-CI tab asks a plugin that announces Process Inquiry
+  for a MIDI Message Report, and logs each of its messages, decoded. The dev
+  host sends a report's channel messages to the tab and none of them to the
+  computer's devices.
+- The MIDI probe reports the control changes that it read, of the mode
+  messages only the current mode, and the notes that it holds.
 - `hapto_host::play::Play::render_through` plays an effect's input through
   the plugin in the play's blocks and returns the output, where `render` plays
   silence in, and `Sound::rms` gives the level of the loudest channel over any

@@ -93,6 +93,7 @@ describe("the dev host's MIDI-CI tab", () => {
     $("ci-discover").click();
     $("ci-inquire").click();
     $("ci-suite").click();
+    $("ci-report").click();
     rows[0]?.querySelectorAll("button")[0]?.dispatchEvent(new MouseEvent("click"));
     rows[1]?.querySelectorAll("button")[1]?.dispatchEvent(new MouseEvent("click"));
     const resources = [...$("ci-resource-list").querySelectorAll("tbody tr")];
@@ -101,18 +102,26 @@ describe("the dev host's MIDI-CI tab", () => {
     resources[1]?.querySelectorAll("button")[1]?.dispatchEvent(new MouseEvent("click"));
     const posts = fixture.posts;
     expect(posted).toEqual([
-      posts.discover, posts.inquire, posts.suite, posts.turn, posts.details,
+      posts.discover, posts.inquire, posts.suite, posts.report, posts.turn, posts.details,
       posts.resources, posts.get, posts.subscribe,
     ]);
   });
 
-  test("keeps its buttons off while busy, while stopped, and in VST3", () => {
+  test("keeps its buttons off while busy, while stopped, in VST3, and Report for a plugin that reports nothing", () => {
     update(fixture.state);
     expect(($("ci-discover") as HTMLButtonElement).disabled).toBe(false);
     update(fixture.state, { ...fixture.state.midiCi, busy: true });
     expect(($("ci-discover") as HTMLButtonElement).disabled).toBe(true);
     const resourceButtons = [...$("ci-resource-list").querySelectorAll("button")];
     expect(resourceButtons.every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
+    // Report waits for a plugin that announces Process Inquiry.
+    expect(($("ci-report") as HTMLButtonElement).disabled).toBe(true);
+    update(fixture.state);
+    expect(($("ci-report") as HTMLButtonElement).disabled).toBe(false);
+    const found = { ...fixture.state.midiCi.found, report: false };
+    update(fixture.state, { ...fixture.state.midiCi, found });
+    expect(($("ci-report") as HTMLButtonElement).disabled).toBe(true);
+    expect(($("ci-inquire") as HTMLButtonElement).disabled).toBe(false);
     update(fixture.state);
     // An update without the tab's state keeps the tab, and stopped
     // processing turns its buttons off.
@@ -121,7 +130,7 @@ describe("the dev host's MIDI-CI tab", () => {
     expect(($("ci-discover") as HTMLButtonElement).disabled).toBe(true);
     update(fixture.state, fixture.vst3);
     expect($("ci-why").textContent).toBe(fixture.vst3.why);
-    for (const id of ["ci-discover", "ci-inquire", "ci-suite", "ci-resources"]) {
+    for (const id of ["ci-discover", "ci-inquire", "ci-suite", "ci-report", "ci-resources"]) {
       expect(($(id) as HTMLButtonElement).disabled).toBe(true);
     }
   });

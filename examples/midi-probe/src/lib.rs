@@ -32,6 +32,12 @@
 //!   writes no details beyond the engine's reply to target `0x00`, and
 //!   offers no Default Control Change Mapping Profile, which the profile asks
 //!   a device to support beside it.
+//! - It reports the control changes that it read on the first group and the
+//!   notes held in a MIDI Message Report, so an initiator such as the dev
+//!   host's MIDI-CI tab can ask for them. It reports what it read in either
+//!   kind of report, because it keeps no defaults of its own. Of the mode
+//!   messages, it keeps only the last of Omni Off and Omni On and the last
+//!   of Mono On and Poly On, so it reports the current mode alone.
 //! - The sustain pedal holds released notes, and all notes off and all sound
 //!   off end the channel's notes.
 //!
@@ -58,15 +64,15 @@ hapto_host::export_cabi!(MidiProbe);
 use std::f32::consts::TAU;
 
 use hapto_host::ci::profiles::orchestral;
-use hapto_host::ci::{Identity, Offer, ProfileChange};
+use hapto_host::ci::{Identity, Offer, ProfileChange, ReportKinds};
 use hapto_host::layout::StereoOut;
 use hapto_host::midi::controller::{MOD_WHEEL, VOLUME, number};
 use hapto_host::midi::{
-    Articulations, Channel, Classification, Expression, Group, NoteOff, NoteOn, Poly, Voice,
-    VoiceAudio,
+    Articulations, Channel, Classification, Expression, Group, Message, NoteOff, NoteOn, Poly,
+    Voice, VoiceAudio,
 };
 use hapto_host::{
-    Block, NoteController, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    Block, MidiReport, NoteController, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
 use hapto_params::{Choice, Choices, Params};
 
@@ -132,6 +138,8 @@ impl Plugin for MidiProbe {
 
     const MIDI_CI: Option<Identity> = hapto_host::midi_ci!();
 
+    const MIDI_REPORT: ReportKinds = ReportKinds::CONTROL_CHANGE.union(ReportKinds::NOTES);
+
     type Params = ProbeParams;
 
     type Processor = Probe;
@@ -147,6 +155,7 @@ impl Plugin for MidiProbe {
         let sample_rate = setup.sample_rate as f32;
         Probe {
             voices: Poly::new(VOICES, || Tone::new(sample_rate)),
+            controls: Box::new([[None; 128]; 16]),
         }
     }
 
@@ -171,12 +180,37 @@ impl Plugin for MidiProbe {
 #[derive(Debug)]
 pub struct Probe {
     voices: Poly<Tone>,
+    /// The last value of each control change on each channel of the first
+    /// group, for the report.
+    controls: Box<[[Option<f32>; 128]; 16]>,
 }
 
 impl Processor for Probe {
     type Layout = StereoOut;
 
     fn process(&mut self, block: Block<'_, StereoOut>) -> Status {
+        for (_, message) in block.midi {
+            if let Message::Control {
+                group: Group::FIRST,
+                channel,
+                controller,
+                value,
+            } = message
+                && let Some(controls) = self.controls.get_mut(usize::from(channel.wire()))
+            {
+                if let Some(slot) = controls.get_mut(usize::from(controller)) {
+                    *slot = Some(value);
+                }
+                // Omni Off (124) and Omni On (125) end each other, and so
+                // do Mono On (126) and Poly On (127), so the other of the
+                // pair is no longer the channel's mode.
+                if (124..=127).contains(&controller)
+                    && let Some(other) = controls.get_mut(usize::from(controller ^ 1))
+                {
+                    *other = None;
+                }
+            }
+        }
         // Every packet goes back out at its frame, as it came.
         let mut midi_out = block.midi_out;
         midi_out.thru(block.midi);
@@ -187,6 +221,29 @@ impl Processor for Probe {
         // A note or pedal held when the host stopped processing doesn't
         // sound on when it starts again.
         self.voices.reset();
+    }
+
+    fn report(&self, report: &mut MidiReport<'_>) {
+        let group = Group::FIRST;
+        for (number, controls) in (1..).zip(self.controls.iter()) {
+            let channel = Channel::number(number);
+            if !report.covers(group, channel) {
+                continue;
+            }
+            for (controller, value) in (0..).zip(controls) {
+                if let Some(value) = *value {
+                    report.send(Message::Control {
+                        group,
+                        channel,
+                        controller,
+                        value,
+                    });
+                }
+            }
+        }
+        for note in self.voices.tracker().held() {
+            report.send(*note.on);
+        }
     }
 }
 

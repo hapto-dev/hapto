@@ -3,7 +3,7 @@
 
 use hapto_ci::{
     Address, Body, Categories, Config, Device, Discovery, Identity, Message, Muid, Offer,
-    ProfileChange, ProfileId, Responder,
+    ProfileChange, ProfileId, ReportKinds, ReportRequest, Responder,
 };
 
 use super::{DEFAULT_CC, MPE, PIANO, daw};
@@ -37,6 +37,10 @@ pub(crate) struct TestDevice {
     pub(crate) changes: Vec<ProfileChange>,
     /// Every Profile Specific Data that reached it, with its sender.
     pub(crate) data: Vec<(ProfileId, Vec<u8>, Muid)>,
+    /// Every MIDI Message Report that the responder passed on.
+    pub(crate) reports: Vec<ReportRequest>,
+    /// Whether it can't send a report, as a device whose queue is full.
+    pub(crate) busy: bool,
 }
 
 impl TestDevice {
@@ -119,6 +123,11 @@ impl Device for TestDevice {
         self.data.push((offer.profile, data.to_vec(), from));
         reply.extend(data_reply(data));
     }
+
+    fn report(&mut self, request: &ReportRequest) -> bool {
+        self.reports.push(*request);
+        !self.busy
+    }
 }
 
 /// Returns who the rig's responder says it is.
@@ -164,6 +173,16 @@ impl Rig {
         Rig::with(config, device)
     }
 
+    /// Returns a rig as [`Rig::new`] does, whose device reports its control
+    /// changes and notes in a MIDI Message Report.
+    pub(crate) fn reporting(device: TestDevice) -> Rig {
+        let mut rig = Rig::new(device);
+        let mut config = rig.responder.config().clone();
+        config.report = ReportKinds::CONTROL_CHANGE | ReportKinds::NOTES;
+        rig.responder = Responder::new(config, 0x5EED_0001).expect("a valid configuration");
+        rig
+    }
+
     /// Returns a rig with `config`.
     pub(crate) fn with(config: Config, device: TestDevice) -> Rig {
         Rig {
@@ -182,9 +201,12 @@ impl Rig {
         self.send_bytes(message.group, &bytes)
     }
 
-    /// Passes `sysex` to the responder on `group`, and returns what it sent.
+    /// Passes `sysex` to the responder on `group`, and returns what it sent,
+    /// with the beginning and the end of each report of no data that the
+    /// device took, as a device sends them.
     pub(crate) fn send_bytes(&mut self, group: u8, sysex: &[u8]) -> Sent {
         let mut sent = Vec::new();
+        let before = self.device.reports.len();
         self.responder.receive(
             group,
             sysex,
@@ -193,6 +215,17 @@ impl Rig {
                 sent.push((group, bytes.to_vec()));
             },
         );
+        if !self.device.busy {
+            for request in &self.device.reports[before..] {
+                if request.is_empty() {
+                    for message in [request.begin(), request.end()] {
+                        let mut bytes = Vec::new();
+                        message.write(&mut bytes).expect("a report's message");
+                        sent.push((message.group, bytes));
+                    }
+                }
+            }
+        }
         sent
     }
 

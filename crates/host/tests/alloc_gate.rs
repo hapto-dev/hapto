@@ -33,6 +33,11 @@
 //! - A block through the C interface that carries a bank select and a
 //!   Program Change, which a plugin with Program Change on looks up among
 //!   its factory presets.
+//! - A MIDI Message Report through the C interface: the tick that accepts
+//!   it, and the block that writes the processor's state, puts it in order
+//!   and sends it, or the NAK that refuses one too large. Sixteen reports
+//!   in one tick, with a NAK for a seventeenth, and reports that wait for a
+//!   later block.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -599,6 +604,258 @@ fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_alloca
         }
     }
     assert_eq!(host.faults(), 0);
+}
+
+/// A plugin like [`Profiled`] whose processor reports its state, which
+/// [`Holds`] holds.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct Reporting;
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Plugin for Reporting {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.reporting",
+        ..Listening::INFO
+    };
+    const MIDI_CI: Option<hapto_ci::Identity> = Profiled::MIDI_CI;
+    const MIDI_REPORT: hapto_ci::ReportKinds = hapto_ci::ReportKinds::ALL;
+    type Params = Gain;
+    type Processor = Holds;
+
+    fn new(_: Gain, _: Parts) -> Self {
+        Reporting
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Holds {
+        Holds { controls: 4 }
+    }
+}
+
+/// A processor that reports a control change of each of its first
+/// `controls` numbers and a note on every channel, in the reverse of
+/// MIDI-CI's order.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct Holds {
+    controls: u8,
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Processor for Holds {
+    type Layout = AnyLayout;
+
+    fn process(&mut self, block: Block<'_, AnyLayout>) -> Status {
+        // A note-on asks for a report of the whole room next.
+        if block.midi.messages().next().is_some() {
+            self.controls = 127;
+        }
+        Status::Sleep
+    }
+
+    fn report(&self, report: &mut hapto_host::MidiReport<'_>) {
+        use hapto_host::midi::{Channel, Group, Key, Message, NoteOn};
+        for number in (1..=16).rev() {
+            let channel = Channel::number(number);
+            let mut note = NoteOn::new(Key::A4, 0.5);
+            note.channel = channel;
+            report.send(note);
+            for controller in (1..=self.controls).rev() {
+                let group = Group::FIRST;
+                report.send(Message::Control {
+                    group,
+                    channel,
+                    controller,
+                    value: 0.5,
+                });
+            }
+        }
+    }
+}
+
+/// An instance of [`Reporting`] through the C interface, with the room that
+/// its blocks write to.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct ReportRig {
+    host: hapto_host::cabi::TestHost<Reporting>,
+    out: Vec<hapto_host::cabi::HaptoPacket>,
+    left: Vec<f32>,
+    right: Vec<f32>,
+    /// The MUID of the initiator that asks.
+    daw: hapto_ci::Muid,
+    /// The plugin's MUID, once it replied to the Discovery.
+    piano: hapto_ci::Muid,
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl ReportRig {
+    /// Activates an instance and discovers it.
+    fn new() -> ReportRig {
+        use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
+        use hapto_host::cabi::{HaptoPacket, TestHost};
+        use hapto_ump::{Event, SysExJoin};
+
+        let host = TestHost::<Reporting>::new();
+        assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+        let daw = Muid::new(0x0A1B2C3).expect("28 bits");
+        let mut rig = ReportRig {
+            host,
+            out: vec![HaptoPacket::NONE; 4096],
+            left: vec![0.0; 256],
+            right: vec![0.0; 256],
+            daw,
+            piano: Muid::BROADCAST,
+        };
+        let discovery = Self::packets(Message::new(
+            0,
+            Address::FunctionBlock,
+            daw,
+            Muid::BROADCAST,
+            Body::Discovery(Discovery {
+                identity: Identity::default(),
+                categories: Categories::PROFILES,
+                max_sysex: 4096,
+                output_path: 0,
+            }),
+        ));
+        let sent = rig.exchange(&discovery, 1);
+        let mut join = SysExJoin::with_room(4096);
+        let reply = rig.out[..sent]
+            .iter()
+            .find_map(|packet| {
+                let whole = join.push(&Event::new(0, packet.words)).whole;
+                whole.map(|message| message.data().to_vec())
+            })
+            .expect("a Reply to Discovery");
+        rig.piano = Message::read(0, &reply).expect("a reply").source;
+        rig
+    }
+
+    /// Returns `message` as SysEx7 packets at frame 0.
+    fn packets(message: hapto_ci::Message<'_>) -> Vec<hapto_host::cabi::HaptoPacket> {
+        use hapto_host::cabi::HaptoPacket;
+        let mut bytes = Vec::new();
+        message.write(&mut bytes).expect("a message");
+        let mut packets = Vec::new();
+        hapto_ump::SysEx7::packets(0, &bytes, |words| {
+            packets.push(HaptoPacket { frame: 0, words })
+        });
+        packets
+    }
+
+    /// Returns an inquiry for a report of every kind at `address`.
+    fn ask(&self, address: hapto_ci::Address, control: u8) -> Vec<hapto_host::cabi::HaptoPacket> {
+        use hapto_ci::{Body, Message, ReportKinds};
+        let kinds = ReportKinds::ALL;
+        Self::packets(Message::new(
+            0,
+            address,
+            self.daw,
+            self.piano,
+            Body::ReportInquiry { control, kinds },
+        ))
+    }
+
+    /// Plays a block with `midi_in`, ticks, and plays `blocks` blocks after
+    /// the tick, and returns how many packets those sent.
+    fn exchange(&mut self, midi_in: &[hapto_host::cabi::HaptoPacket], blocks: usize) -> usize {
+        use hapto_host::cabi::MidiBlock;
+        let ReportRig {
+            host,
+            out,
+            left,
+            right,
+            ..
+        } = self;
+        let midi = MidiBlock {
+            midi_in,
+            midi_out: out,
+            midi_1_out: true,
+            midi_in_dropped: 0,
+        };
+        host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi);
+        host.idle();
+        let mut sent = 0;
+        for _ in 0..blocks {
+            let midi = MidiBlock {
+                midi_in: &[],
+                midi_out: out,
+                midi_1_out: true,
+                midi_in_dropped: 0,
+            };
+            sent += host
+                .process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi)
+                .1;
+        }
+        sent
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn a_midi_message_report_through_the_c_interface_does_not_allocate() {
+    use hapto_ci::Address;
+    use hapto_host::cabi::HaptoPacket;
+    use hapto_ump::SysEx7;
+
+    let mut rig = ReportRig::new();
+    let round = [
+        rig.ask(Address::FunctionBlock, hapto_ci::report::FULL),
+        rig.ask(Address::Channel(3), hapto_ci::report::CHANGED),
+    ];
+    // Once, so the responder's lists reach the room they keep.
+    let mut warm = 0;
+    for message in &round {
+        warm += rig.exchange(message, 1);
+    }
+    // A note-on, four control changes and a note-off on each channel that
+    // a report covers, sixteen and then one, each report between a
+    // beginning and an end of three packets each.
+    assert_eq!(warm, (16 * 6 + 6) + (6 + 6));
+    let rounds = assert_no_allocations("a MIDI Message Report through the C interface", || {
+        let mut rounds = [0; 3];
+        for sent in &mut rounds {
+            for message in &round {
+                *sent += rig.exchange(message, 1);
+            }
+        }
+        rounds
+    });
+    assert_eq!(rounds, [warm; 3], "each round sends what the first did");
+    // A note-on makes the report too large, and it is refused.
+    let note = [HaptoPacket {
+        frame: 0,
+        words: [0x4090_3C00, 0xFFFF_0000, 0, 0],
+    }];
+    rig.exchange(&note, 1);
+    let refused = assert_no_allocations("a MIDI Message Report refused for its size", || {
+        rig.exchange(&round[0], 1)
+    });
+    assert_eq!(refused, SysEx7::count(23), "a NAK");
+    assert_eq!(rig.host.faults(), 0);
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn sixteen_midi_message_reports_in_a_tick_and_those_that_wait_do_not_allocate() {
+    use hapto_ci::Address;
+    use hapto_host::cabi::HaptoPacket;
+
+    let mut rig = ReportRig::new();
+    let full = rig.ask(Address::FunctionBlock, hapto_ci::report::FULL);
+    let changed = rig.ask(Address::Channel(3), hapto_ci::report::CHANGED);
+    // Seventeen reports in one tick, of which sixteen wait and the last gets
+    // a NAK, then twelve full ones, of which ten fit the next block and two
+    // wait for the one after.
+    let seventeen: Vec<HaptoPacket> = (0..17).flat_map(|_| changed.clone()).collect();
+    let twelve: Vec<HaptoPacket> = (0..12).flat_map(|_| full.clone()).collect();
+    let many = |rig: &mut ReportRig| rig.exchange(&seventeen, 1) + rig.exchange(&twelve, 2);
+    let warm = many(&mut rig);
+    let again = assert_no_allocations(
+        "sixteen MIDI Message Reports in a tick, and reports that wait",
+        || many(&mut rig),
+    );
+    // Sixteen of 12 packets and a NAK of 4, then twelve of 102.
+    assert_eq!((warm, again), (16 * 12 + 4 + 12 * 102, warm));
+    assert_eq!(rig.host.faults(), 0);
 }
 
 #[cfg(all(feature = "cabi", feature = "test-host"))]

@@ -433,7 +433,7 @@ main thread ([handle.rs](../crates/host/src/handle.rs)).
 
 ### Room
 
-Two senses:
+Three senses:
 
 - **A block's automation room**: the fixed capacity a block's automation has: 8
   points per parameter on average, shared by the block's queues and fixed when
@@ -445,6 +445,10 @@ Two senses:
   and the keys the last load kept. The session's sections take it first, then
   the [parameters made at run time](#parameter-made-at-run-time)
   ([state.rs](../crates/host/src/state.rs)).
+- **The replies' room**: the packets that MIDI-CI's replies, MIDI Message
+  Reports included, may take in a block beside the plugin's own MIDI, 1,024
+  (`HAPTO_MIDI_CI_EVENTS`). What doesn't fit waits for the next block
+  ([midi_ci.rs](../crates/host/src/engine/midi_ci.rs)).
 
 ### Scope
 

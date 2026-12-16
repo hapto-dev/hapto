@@ -17,6 +17,7 @@ use crate::info::PluginInfo;
 use crate::layout::Layout;
 use crate::parts::Parts;
 use crate::presets::Presets;
+use crate::report::MidiReport;
 use crate::values::Values;
 
 /// A plugin, written once for every format.
@@ -36,8 +37,9 @@ use crate::values::Values;
 ///   nothing tied to a thread, such as a thread-local, a window handle or
 ///   its [`Parts`]. `cabi::HaptoPlugin` states the C contract. Through VST3
 ///   it has a main thread, as above.
-/// - **Audio thread:** only the [`Processor`]'s `process` and `reset`. The
-///   processor is built by [`activate`](Self::activate) and handed back to
+/// - **Audio thread:** only the [`Processor`]'s `process`, `reset`,
+///   `profile` and `report`. The processor is built by
+///   [`activate`](Self::activate) and handed back to
 ///   [`deactivate`](Self::deactivate), so it never drops on the audio
 ///   thread.
 /// - **Whatever thread they arrive on:** the host's save and load calls,
@@ -441,6 +443,35 @@ pub trait Plugin: Sized + 'static {
     /// carry, such as a family past 14 bits, panics when the C interface, the
     /// standalone exporter or the Audio Units exporter creates the plugin.
     const MIDI_CI: Option<ci::Identity> = None;
+
+    /// The kinds of message that the processor reports in MIDI-CI's MIDI
+    /// Message Report, or none, the default, for a plugin that reports
+    /// nothing.
+    ///
+    /// For a plugin with a [`MIDI_CI`](Self::MIDI_CI) identity that takes
+    /// MIDI, where the engine replies to MIDI-CI, a kind here makes the Reply
+    /// to Discovery announce Process Inquiry. An initiator can then ask the
+    /// plugin for its state, such as a DAW that opens a project or connects
+    /// to a running instrument and asks for the controllers and the notes
+    /// held instead of guessing them. The engine replies to the inquiry, and
+    /// in the next block it sends the report's beginning, what
+    /// [`Processor::report`] writes, and the report's end, ahead of the
+    /// plugin's own MIDI and only to the port that asked. With no kind, the
+    /// engine refuses Process Inquiry with a NAK.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_host::ci::ReportKinds;
+    ///
+    /// // A synth reports its controllers, its program and its notes.
+    /// const MIDI_REPORT: ReportKinds = ReportKinds::PITCH_BEND
+    ///     .union(ReportKinds::CONTROL_CHANGE)
+    ///     .union(ReportKinds::PROGRAM)
+    ///     .union(ReportKinds::NOTES);
+    /// assert!(MIDI_REPORT.contains(ReportKinds::NOTES));
+    /// ```
+    const MIDI_REPORT: ci::ReportKinds = ci::ReportKinds::NONE;
 
     /// Adds every MIDI-CI profile that the plugin offers now, on or off, to
     /// `offers`.
@@ -1364,5 +1395,103 @@ pub trait Processor: Send + 'static {
     /// Thread: audio. Never allocates, locks or makes a system call.
     fn profile(&mut self, offer: &Offer) {
         let _ = offer;
+    }
+
+    /// Writes the messages that would set another device to the processor's
+    /// state into `report`, for MIDI-CI's MIDI Message Report.
+    ///
+    /// The engine calls it for a plugin that declares kinds in
+    /// [`Plugin::MIDI_REPORT`], in the first block after the tick that read
+    /// the inquiry, after [`profile`](Self::profile) and before
+    /// [`process`](Self::process), so it reports the state that the block
+    /// starts from. The engine sends the report's beginning and end around
+    /// what it writes, in MIDI-CI's order, as [`MidiReport`] says, at frame
+    /// 0 after the block's other replies and ahead of the plugin's own MIDI.
+    /// So nothing of the plugin's own lands inside a report.
+    ///
+    /// A report goes out whole in one block, in the room that MIDI-CI's
+    /// replies have beside the plugin's own MIDI, 1,024 packets that the
+    /// block's other replies share. Only what the report keeps takes room,
+    /// so a message on a channel or of a kind that the request leaves out
+    /// costs nothing. A message counts one packet for a host that takes MIDI
+    /// 2.0, and as many as a downgrade makes of it for a host that takes
+    /// MIDI 1.0, so a registered controller counts four, and the larger of
+    /// the two where the engine can't tell. A report that never fits is
+    /// refused with a NAK that ends it, and one that doesn't fit beside the
+    /// block's other replies waits for the next block. A processor with more
+    /// state than the room holds sends only what is away from its defaults
+    /// when [`MidiReport::is_full`] is false, so a report of what changed
+    /// fits.
+    ///
+    /// The default writes nothing, so the report has only its beginning and
+    /// its end.
+    ///
+    /// Thread: audio. Never allocates, locks or makes a system call.
+    ///
+    /// # Examples
+    ///
+    /// A synth that reports two controllers of each channel and the notes
+    /// that it holds:
+    ///
+    /// ```
+    /// use hapto_host::ci::{Address, ReportKinds, ReportRequest, report};
+    /// use hapto_host::layout::Mono;
+    /// use hapto_host::midi::controller::{self, Controller};
+    /// use hapto_host::midi::{Channel, Group, Key, NoteOn};
+    /// use hapto_host::{Block, EventList, MidiReport, Processor, Status};
+    ///
+    /// /// The controllers that the synth reads on each channel.
+    /// const CONTROLS: [Controller<f32>; 2] = [controller::VOLUME, controller::MOD_WHEEL];
+    ///
+    /// struct Synth {
+    ///     /// The value of each of `CONTROLS` on each channel of the first
+    ///     /// group.
+    ///     controls: [[f32; 2]; 16],
+    ///     held: Vec<NoteOn>,
+    /// }
+    ///
+    /// impl Processor for Synth {
+    ///     type Layout = Mono;
+    ///
+    ///     fn process(&mut self, _block: Block<'_, Mono>) -> Status {
+    ///         Status::Continue
+    ///     }
+    ///
+    ///     fn report(&self, report: &mut MidiReport<'_>) {
+    ///         let group = Group::FIRST;
+    ///         for (number, values) in (1..).zip(&self.controls) {
+    ///             let channel = Channel::number(number);
+    ///             // A report of one channel skips the other fifteen.
+    ///             if !report.covers(group, channel) {
+    ///                 continue;
+    ///             }
+    ///             for (control, &value) in CONTROLS.iter().zip(values) {
+    ///                 // A full report sends every controller, and one of
+    ///                 // what changed only those away from their defaults.
+    ///                 if report.is_full() || value != control.default() {
+    ///                     report.send(control.message(group, channel, value));
+    ///                 }
+    ///             }
+    ///         }
+    ///         for note in &self.held {
+    ///             report.send(*note);
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let mut synth = Synth {
+    ///     controls: [CONTROLS.map(|control| control.default()); 16],
+    ///     held: vec![NoteOn::new(Key::A4, 0.5)],
+    /// };
+    /// synth.controls[0][0] = 0.8;
+    /// let kinds = ReportKinds::CONTROL_CHANGE | ReportKinds::NOTES;
+    /// let request = ReportRequest::new(Address::FunctionBlock, report::CHANGED, kinds);
+    /// let mut sent = EventList::with_capacity(8);
+    /// synth.report(&mut MidiReport::new(&request, &mut sent));
+    /// // Channel 1's volume, which changed, and the note.
+    /// assert_eq!(sent.as_slice().len(), 2);
+    /// ```
+    fn report(&self, report: &mut MidiReport<'_>) {
+        let _ = report;
     }
 }

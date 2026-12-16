@@ -155,6 +155,7 @@ mod midi_sender;
 mod parts;
 mod plugin;
 mod presets;
+mod report;
 mod spans;
 mod state;
 mod typescript;
@@ -224,8 +225,10 @@ pub use values::{ValueFields, Values};
 // Inlined: a block's audio is `hapto_audio`'s, shown here as this crate's.
 #[doc(inline)]
 pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, Smoother, db_to_gain, layout};
-/// MIDI's Capability Inquiry: the identity, the profiles and the messages
-/// that a plugin's [`Plugin::MIDI_CI`] and its profile methods use.
+/// MIDI's Capability Inquiry: the identity, the profiles, the report's
+/// kinds and the messages that a plugin's [`Plugin::MIDI_CI`],
+/// [`Plugin::MIDI_REPORT`], its profile methods and
+/// [`Processor::report`] use.
 pub use hapto_ci as ci;
 /// Makes a struct of a plugin's [`Value`](hapto_params::Value)s and
 /// [`LiveValue`](hapto_params::LiveValue)s the values of its page, each keyed
@@ -577,6 +580,7 @@ pub use presets::{
     CurrentPreset, MidiProgram, Preset, PresetError, PresetLibrary, PresetRef, Presets,
     check_presets,
 };
+pub use report::MidiReport;
 pub use state::{LoadError, MAX_STATE_BYTES, STATE_VERSION, SavedState};
 
 /// Not for plugins: the items that the code written by [`commands`] and

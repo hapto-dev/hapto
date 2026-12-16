@@ -18,7 +18,8 @@
 //! - The suite gets the replies at 512 bytes from another MUID, which it
 //!   invalidates afterwards, and replies to a device's Subscription message.
 //! - A device that doesn't announce Property Exchange gets none of the
-//!   checks.
+//!   checks. None of these devices announces Process Inquiry, so its checks
+//!   are skipped.
 
 #![cfg(feature = "pe")]
 
@@ -452,8 +453,16 @@ impl Port for Faulty {
     }
 }
 
+/// Returns whether `check` is one of Process Inquiry's, which the suite
+/// skips for these devices, because none of them announces it.
+fn process_inquiry(check: &conformance::Check) -> bool {
+    check.rule.starts_with("An Inquiry: Process Inquiry")
+        || check.rule.starts_with("A MIDI Message Report")
+}
+
 /// Returns the checks that didn't pass, as the start of their rule, their
-/// outcome without its reason, and the reason.
+/// outcome without its reason, and the reason. Process Inquiry's skipped
+/// checks are left out.
 fn not_passed(results: &Results) -> Vec<(String, &'static str, String)> {
     results
         .checks
@@ -461,6 +470,7 @@ fn not_passed(results: &Results) -> Vec<(String, &'static str, String)> {
         .filter_map(|check| {
             let (kind, reason) = match &check.outcome {
                 Outcome::Passed => return None,
+                Outcome::Skipped(_) if process_inquiry(check) => return None,
                 Outcome::Failed(reason) => ("failed", reason),
                 Outcome::Warned(reason) => ("warned", reason),
                 Outcome::Skipped(reason) => ("skipped", reason),
@@ -480,16 +490,10 @@ fn the_responder_passes_every_check_of_property_exchange() {
         0,
         0xC0FFEE,
     );
-    assert!(
-        results
-            .checks
-            .iter()
-            .all(|check| check.outcome == Outcome::Passed),
-        "{results}"
-    );
-    // Fifteen checks of management and profiles, and ten of Property
-    // Exchange.
-    assert_eq!(results.checks.len(), 25, "{results}");
+    assert!(not_passed(&results).is_empty(), "{results}");
+    // Fifteen checks of management and profiles, ten of Property Exchange,
+    // and two of Process Inquiry, which the device doesn't announce.
+    assert_eq!(results.checks.len(), 27, "{results}");
     assert!(
         results
             .checks
@@ -739,7 +743,8 @@ fn a_device_without_property_exchange_gets_none_of_its_checks() {
         0,
         7,
     );
-    assert_eq!(results.checks.len(), 15, "{results}");
+    // And two of Process Inquiry, which it doesn't announce either.
+    assert_eq!(results.checks.len(), 17, "{results}");
     assert!(results.passed());
 }
 

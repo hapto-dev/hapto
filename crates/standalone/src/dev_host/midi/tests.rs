@@ -1,5 +1,7 @@
 //! The dev host's MIDI: its settings and picks, the log of each message in
-//! and out, and the MIDI-CI tab's queue into a block and ring out of one.
+//! and out, and the MIDI-CI tab's queue into a block and ring out of one. A
+//! MIDI Message Report's channel messages go to the tab until its end or
+//! the end of its block.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -159,18 +161,7 @@ fn logged(midi: &DevMidi) -> Logged {
 /// Returns `inner`, logged in `midi`'s log, for a plugin that replies to
 /// MIDI-CI in-band or not.
 fn logged_with(midi: &DevMidi, in_band: bool, inner: Box<dyn Render>) -> Logged {
-    Logged {
-        inner,
-        log: midi.log.clone(),
-        injection: midi.injection.clone(),
-        merged: Vec::with_capacity(INJECT_ROOM + MAX_EVENTS),
-        in_band,
-        outgoing: Vec::with_capacity(MAX_EVENTS + super::MIDI_CI_EVENTS),
-        device_sysex: false,
-        plugin_ci: false,
-        rate: 1000.0,
-        start: Instant::now(),
-    }
+    Logged::new(inner, &midi.log, &midi.injection, in_band, 1000.0)
 }
 
 /// Returns `bytes` as SysEx7 packets on the first group.
@@ -233,6 +224,69 @@ fn the_plugin_s_midi_ci_goes_to_the_tab_and_its_other_midi_to_the_devices() {
     let mut packets = 0;
     midi.injection().read(|_| packets += 1);
     assert_eq!(packets, 0);
+}
+
+/// A render that sends a MIDI Message Report of a control change, as the
+/// engine writes one, then a note of the plugin's own.
+struct Reports;
+
+impl Render for Reports {
+    fn render(&mut self, _: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
+        let header = [0x7E, 0x7F, 0x0D, 0x43, 0x02, 1, 2, 3, 4, 5, 6, 7, 8];
+        let mut back = sysex(&[&header[..], &[0, 0, 0x02, 0]].concat());
+        back.push(Event::new(0, [0x40B0_0700, 0x8000_0000, 0, 0]));
+        back.extend(sysex(&[
+            0x7E, 0x7F, 0x0D, 0x44, 0x02, 1, 2, 3, 4, 5, 6, 7, 8,
+        ]));
+        back.push(note(5));
+        sent(&back);
+    }
+}
+
+#[test]
+fn a_report_s_channel_messages_go_to_the_tab_and_not_to_the_devices() {
+    let midi = DevMidi::none();
+    let mut render = logged_with(&midi, true, Box::new(Reports));
+    assert_eq!(play(&mut render, &[]), [note(5)], "the plugin's own note");
+    let mut packets = Vec::new();
+    midi.injection().read(|words| packets.push(words));
+    assert_eq!(
+        packets.len(),
+        7,
+        "the report's six SysEx packets and its control change"
+    );
+    assert_eq!(packets[3], [0x40B0_0700, 0x8000_0000, 0, 0]);
+}
+
+/// A render that sends the beginning of a report and a control change in
+/// its first block, with no end, as a processor's own SysEx could, then a
+/// note of the plugin's own in each later block.
+struct Unended {
+    blocks: usize,
+}
+
+impl Render for Unended {
+    fn render(&mut self, _: StandaloneBlock<'_, '_>, sent: &mut dyn FnMut(&[Event])) {
+        let back = if self.blocks == 0 {
+            let header = [0x7E, 0x7F, 0x0D, 0x43, 0x02, 1, 2, 3, 4, 5, 6, 7, 8];
+            let mut back = sysex(&[&header[..], &[0, 0, 0x02, 0]].concat());
+            back.push(Event::new(0, [0x40B0_0700, 0x8000_0000, 0, 0]));
+            back
+        } else {
+            vec![note(5)]
+        };
+        self.blocks += 1;
+        sent(&back);
+    }
+}
+
+#[test]
+fn a_report_with_no_end_keeps_no_later_block_s_messages_off_the_devices() {
+    let midi = DevMidi::none();
+    let mut render = logged_with(&midi, true, Box::new(Unended { blocks: 0 }));
+    assert_eq!(play(&mut render, &[]), [], "the report's control change");
+    let later: Vec<Event> = (0..3).flat_map(|_| play(&mut render, &[])).collect();
+    assert_eq!(later, [note(5); 3], "the plugin's own notes");
 }
 
 #[test]

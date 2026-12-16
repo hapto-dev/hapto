@@ -237,6 +237,17 @@ To confirm item that a reply is carried with its destination "rather than
 routed by the initiator's MUID" no longer holds, and the routing by the
 destination's last port was chosen in the implementation and is to confirm.
 
+On 2026-12-13 the MIDI Message Report (D156) went out as a reply does, to
+the port that asked, its channel messages included. The implementer chose
+that, in place of sending the channel messages with the plugin's own MIDI,
+because they describe the plugin's state rather than ask another device to
+do anything. It is on D156's list to confirm.
+
+The audit of 2026-12-14 found that the JUCE adapter's Audio Units and AUv3
+builds, which set `HAPTO_MIDI_CI`, already sent reports. The same day one
+owner chose to keep reports off there until an Audio Units host is shown to
+send a plugin's MIDI to the port that asked (D156), and the Open says so.
+
 ### D30. An NRPN data entry with only its high byte
 
 [The decision](decisions.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
@@ -3509,6 +3520,43 @@ allows, and the time reaches the responder and the initiator through
 responder until Property Exchange needed one. Each was chosen in the
 implementation and is to confirm.
 
+Process Inquiry's parts of the responder and the suite were built on
+2026-12-13 with D156. The implementer chose these, and the owners have not
+confirmed them:
+
+- The responder hands a report of data to `Device::report`, and the device
+  sends it, because a plugin's state lives on its audio thread, and MIDI-CI
+  asks for the report's SysEx and its channel messages in one stream. A
+  responder that wrote the report itself would need a second output for
+  channel messages, which a device's firmware joins to its SysEx as it can.
+  The responder answers a report of no data itself.
+- `Config::report` names the kinds, and an empty set keeps the NAK 0x01 for
+  both inquiries. `Config::channels` names the channels in use, the same on
+  every group, where a method of `Device` would let them differ by group.
+- NAK 0x00 refuses a reserved Message Data Control, because MIDI-CI names no
+  status for it, and NAK 0x03, a channel not in use, refuses a report at a
+  channel that the device doesn't use, as section 9.5 asks.
+- The capabilities reply comes from the function block even to an inquiry at
+  a channel, and system kinds asked for away from the function block are left
+  out of the reply, because the responder replies to what it can read.
+- The suite skips its two checks of Process Inquiry for a device that doesn't
+  announce it, as it skips Profile Configuration's, and checks the framing of
+  a report of no data only, because a `Port` carries SysEx alone.
+
+The audit of 2026-12-14 (D156) changed three of these, each still to
+confirm. The responder hands every report to `Device::report`, one of no
+data too, because its own answer to a report of no data went out with the
+tick's replies, ahead of a report of data asked for before it, and an
+initiator that matches them by order read the wrong one. `Loopback` then
+writes a report of no data itself, so the suite still runs against a device
+in the same process. The suite's framing check had asked for every kind, so
+it couldn't catch a reply that announces a kind not asked for, which its
+rule says it checks. It now asks for every kind but one of each bitmap, and
+fails a reserved feature in the capabilities reply and a reserved byte that
+isn't 0. `ReportRequest` became non-exhaustive, with `new` for a test, and
+its `full` flag became the Message Data Control itself, with `is_full` and
+`is_empty`.
+
 ### D147. The profiles a plugin offers
 
 [The decision](decisions.md#d147-the-profiles-a-plugin-offers)
@@ -3593,6 +3641,8 @@ for every plugin with an identity, with no method of the plugin's own (D157).
 That ProgramList, the controller lists and a plugin's own resources come
 later through methods of `Plugin` was chosen in the implementation, and is to
 confirm.
+
+`Processor::report` was built on 2026-12-13, and its shape is D156's.
 
 ### D148. The dev host as a MIDI-CI initiator
 
@@ -4065,6 +4115,112 @@ second device with a taken id (microsoft/MIDI#1292) refuses that device alone
 and leaves the process able to make more. It reaches Windows 11 25H2 and later
 through Windows Update in the first quarter of 2027, and can take up to 45
 days after the update to be turned on.
+
+On 2026-12-13 the tab gained Report with the MIDI Message Report (D156). The
+implementer chose a full report of every kind at the function block, the
+widest that an initiator can ask for, and kept the report's channel messages
+off the devices, as the tab keeps the plugin's MIDI-CI. Both are to confirm.
+
+The audit of 2026-12-14 found that a processor's own SysEx that begins like
+a Reply to MIDI Message Report, with no end after it, kept every later
+block's MIDI off the devices. The dev host now ends the report's window at
+the end of each block, because the engine sends a report whole in one.
+
+### D156. The MIDI Message Report
+
+[The decision](decisions.md#d156-the-midi-message-report)
+
+Built on 2026-12-13 from the queue's card, which sketched
+`Processor::report(&self, request, out: &mut MidiOut)` and the threads: the
+main thread queues the request, and the next block writes the reply, calls
+`report` and writes the end, so the three stay in order in one stream. The
+implementer kept that shape and chose the rest, and the owners have not
+confirmed it. Each choice is on D156's To confirm list, with these reasons:
+
+- The processor writes into a `MidiReport`, which takes messages in any
+  order, and the engine sorts them, because MIDI-CI's order across groups,
+  channels and kinds is easy to get wrong in each plugin. The card's
+  `MidiOut` took a frame that a report doesn't have.
+- A report goes out whole in one block. A report that spans blocks would let
+  the plugin's own MIDI land between its beginning and its end, where an
+  initiator reads it as state, or would need room to hold that MIDI back.
+  The replies' room of 1,024 packets holds a typical synth's controllers and
+  notes, and a report of what changed holds less.
+- A report that doesn't fit beside the block's other replies gets NAK 0x40,
+  in place of waiting for the next block, which would need a list on the
+  audio thread of the reports that wait.
+- The engine counts each message as a MIDI 1.0 downgrade makes it, because
+  the JUCE adapter's room for MIDI 1.0 out is four times its own room plus
+  the replies' room, so a report counted in MIDI 2.0 packets alone could
+  take the room of the plugin's own MIDI.
+- A note-off follows each channel's messages, not each note-on, so a
+  receiver that plays the report hears each note's pressure while it
+  sounds. MIDI-CI's example in section 9.7.1 puts each note's on and off
+  before its poly pressure, so a receiver that plays it gets the pressure
+  after the note has ended.
+
+Questions that the card left open were settled the same way: MIDI 1.0's null
+RPN and NRPN are recorded as Open, Audio Units gets reports with its in-band
+replies, the dev host gained a Report button, and the conformance suite
+checks a report of no data (D146).
+
+Four reviewers audited the report on 2026-12-14, for the specification, the
+engine, the API and the docs. The audit changed these, each still to
+confirm:
+
+- A report that doesn't fit beside the block's other replies waits for the
+  next block, in place of NAK 0x40, and so does a NAK that doesn't fit,
+  which was lost before, though the inquiry had been counted as answered.
+  The queue keeps a report until a block answers it, so the audio thread
+  needs no list of its own for the reports that wait.
+- A report that waits when a later message retires the plugin's MUID or
+  invalidates the initiator's is dropped, as MIDI-CI section 5.9 asks.
+  Before, it went out from the old MUID, or to the invalidated initiator.
+- `MidiReport` drops what the request doesn't cover as the processor sends
+  it. Before, all that the processor sent counted toward the list's 1,024
+  packets, so the MIDI probe, which sends every control change that it read,
+  was refused even a report of one channel.
+- Control changes 0 to 63 keep the order sent, because section 9.7.2 gives
+  them a pair order and a number order. The record had said that Hapto's
+  upgrade reads each control change on its own, but `hapto-learn` reads 32
+  to 63 as low bytes.
+- The engine drops bank select, data entry and the parameter numbers from a
+  report, because a report carries them in the program change and in the
+  registered and assignable controllers, and the MIDI probe keeps only the
+  current mode of the mode messages.
+- Through the C interface, the block's `HAPTO_MIDI_OUT_1` now reaches the
+  engine, so a report counts the host's protocol, and to a host that takes
+  MIDI 1.0 it leaves out the per-note kinds and sends the null parameter
+  number, which had been Open.
+- The record had read section 9.5.1 as a note-on and a note-off for every
+  key, and rejected that because a receiver would sound 128 notes. The
+  section asks for a note-on for each held note and a note-off for each idle
+  key, which sounds nothing. The engine still sends the notes held alone,
+  because the idle keys' note-offs take 2,048 packets on 16 channels.
+- Every report goes through the queue, one of no data too, because the
+  responder's own answer to one overtook a report of data asked for before
+  it (D146).
+- The record named only Hapto's own Audio Units exporter, which isn't built,
+  but the JUCE adapter's Audio Units and AUv3 builds set `HAPTO_MIDI_CI`, so
+  they sent reports already (D24).
+
+After the audit, one owner chose on 2026-12-14 to keep reports off in the
+JUCE adapter's Audio Units and AUv3 builds until an Audio Units host is
+shown to send a plugin's MIDI to the port that asked, because a report's
+notes and controllers could otherwise play into a track. The implementer
+chose how, and the owners have not confirmed it: a flag in a new `flags`
+field of `HaptoHost`, which `create` reads, so the setting is known before
+the first reply and holds for the instance's life. That moved
+`HAPTO_ABI_VERSION` to 4.
+
+On 2026-12-16 one owner asked for every open pull request to be merged, so
+this change was rebased onto the Audio Units exporter's MIDI out and its
+budget of reply packets (D24), and onto Property Exchange's outbox (D157). The
+rebase chose these, and the owners have not confirmed them: Hapto's Audio Units
+exporter keeps reports off, for the reason that keeps the JUCE adapter's off as
+Audio Units; a report shares a shell's budget, with NAK 0x20 for one larger
+than it; and a report waits while any reply waits, so it never overtakes one
+nor starts inside a reply that the budget sends over several blocks.
 
 ### D159. CI's test builds
 
