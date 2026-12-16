@@ -78,6 +78,7 @@ const INFO: PluginInfo = PluginInfo {
     midi_output: true,
     midi_groups: 1,
     note_controllers: &[],
+    registered_controllers: &[],
 };
 
 /// Turns on an exclusive learn with the expression pedal (11) taught to the
